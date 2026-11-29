@@ -57,6 +57,7 @@ export const invitationEmails = identityRows.invitationEmails;
 export const totpCredentials = identityRows.totpCredentials;
 export const backupCodes = identityRows.backupCodes;
 export const secondFactorEvents = identityRows.secondFactorEvents;
+export const supportResetRecords = identityRows.supportResetRecords;
 
 const peopleRows = peopleTables(appNamespace, { encryptedColumn, blindIndexColumn });
 

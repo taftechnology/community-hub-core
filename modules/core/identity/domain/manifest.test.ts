@@ -72,6 +72,8 @@ describe("core.identity manifest", () => {
         "operator_events.role_key": "internal",
         "operator_events.request_id": "internal",
         "operator_events.occurred_at": "internal",
+        "operator_events.target_user_id": "internal",
+        "operator_events.ticket_reference": "internal",
         "invitation_emails.invitation_id": "internal",
         "invitation_emails.region": "internal",
         "invitation_emails.email": "confidential-blind",
@@ -96,6 +98,11 @@ describe("core.identity manifest", () => {
         "second_factor_events.user_id": "internal",
         "second_factor_events.event": "internal",
         "second_factor_events.occurred_at": "internal",
+        "second_factor_events.actor_user_id": "internal",
+        "second_factor_events.operator_event_id": "internal",
+        "support_reset_records.operator_event_id": "internal",
+        "support_reset_records.organisation_count": "internal",
+        "support_reset_records.recorded_at": "internal",
       },
     });
   });

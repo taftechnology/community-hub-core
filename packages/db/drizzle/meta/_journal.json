@@ -176,6 +176,13 @@
       "when": 1795666180591,
       "tag": "0024_lumpy_calypso",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "7",
+      "when": 1795965054440,
+      "tag": "0025_hard_black_bird",
+      "breakpoints": true
     }
   ]
 }
