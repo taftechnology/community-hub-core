@@ -808,6 +808,48 @@ function detailOf(
   );
 }
 
+// One read, with the household-read audit rows it added: their target ids, and each whole row as
+// text.
+async function auditedDetail(
+  fixture: Fixture,
+  householdId: string,
+  childView: "admin" | "presence",
+  includeRestricted: boolean,
+) {
+  const readRows = () => fixture.directSql<{ target_ids: string[]; payload: string }[]>`
+    select target_ids::text[] as target_ids, to_jsonb(a)::text as payload
+    from app.audit_events a
+    where org_id = ${fixture.scope.orgId}::uuid and action = 'people.household.read'
+    order by seq
+  `;
+  const before = (await readRows()).length;
+  const detail = await detailOf(fixture, householdId, childView, includeRestricted);
+  return { detail, rows: (await readRows()).slice(before) };
+}
+
+// The product links a guardian to a child of the same family only. A link across two families can
+// exist from older data, so it is seeded in SQL as the migrator.
+async function linkAcrossFamilies(
+  fixture: Fixture,
+  family: Family,
+  childIds: readonly string[],
+): Promise<void> {
+  await withAppTransaction(fixture.directSql, fixture.scope, async (tx) => {
+    for (const childId of childIds) {
+      await tx`
+        insert into app.guardian_links (
+          id, org_id, community_id, household_id, guardian_person_id, child_person_id,
+          consent, pickup, view, manage
+        ) values (
+          ${newId()}::uuid, ${fixture.scope.orgId}::uuid, ${fixture.scope.communityId}::uuid,
+          ${family.householdId}::uuid, ${family.adultId}::uuid, ${childId}::uuid,
+          true, false, true, false
+        )
+      `;
+    }
+  });
+}
+
 describe("household detail: a child is a count, or an id and a label (Task 4)", () => {
   it("pin 30: presence answers { childCount } only, with no child row, id, label, guardian link or field", async () => {
     await withFixture(async (fixture) => {
@@ -1071,6 +1113,94 @@ describe("household detail: a child is a count, or an id and a label (Task 4)", 
         expect(JSON.stringify(presence)).not.toContain(other.childBId);
       }
       expectNoChildValue([admin, unrestricted]);
+    });
+  });
+
+  // Plan amendment A9. The read opens another family's restricted label to say where a guarded
+  // child lives, so its one audit row names that family too, by id and nothing else.
+  it("pin 146: the household read's audit row also names another family whose label it opened, by id only", async () => {
+    await withFixture(async (fixture) => {
+      const family = await seedFamily(fixture);
+      const other = await seedFamily(
+        fixture,
+        "Harbourne",
+        "aurelia.vanterpool@parish.example.test",
+      );
+      // Two children of the same other family: its label is opened once and it is named once.
+      await linkAcrossFamilies(fixture, family, [other.childAId, other.childBId]);
+
+      const read = await auditedDetail(fixture, family.householdId, "admin", true);
+      expect(
+        read.detail?.guardians.filter((link) => link.childFamilyLabel === "Harbourne"),
+      ).toHaveLength(2);
+      expect(read.rows.map((row) => row.target_ids)).toEqual([
+        [family.householdId, other.householdId],
+      ]);
+      const { payload } = read.rows[0]!;
+      for (const forbidden of [
+        "Harbourne",
+        "Marchetti",
+        "Child ",
+        other.childAId,
+        other.childBId,
+      ]) {
+        expect(payload).not.toContain(forbidden);
+      }
+    });
+  });
+
+  it("the household read's audit row names each of two other families whose labels it opened", async () => {
+    await withFixture(async (fixture) => {
+      const family = await seedFamily(fixture);
+      const first = await seedFamily(
+        fixture,
+        "Harbourne",
+        "aurelia.vanterpool@parish.example.test",
+      );
+      const second = await seedFamily(fixture, "Quillfeather", "aurelia.quill@parish.example.test");
+      await linkAcrossFamilies(fixture, family, [first.childAId, second.childAId]);
+
+      const read = await auditedDetail(fixture, family.householdId, "admin", true);
+      expect(read.rows).toHaveLength(1);
+      const [own, ...others] = read.rows[0]!.target_ids;
+      expect(own).toBe(family.householdId);
+      expect(others.sort()).toEqual([first.householdId, second.householdId].sort());
+      for (const forbidden of ["Harbourne", "Quillfeather", first.childAId, second.childAId]) {
+        expect(read.rows[0]!.payload).not.toContain(forbidden);
+      }
+    });
+  });
+
+  it("the household read's audit row names only the family read when no other family's label is opened", async () => {
+    await withFixture(async (fixture) => {
+      const family = await seedFamily(fixture);
+      const alone = [[family.householdId]];
+      const targetsOf = async (childView: "admin" | "presence", includeRestricted: boolean) =>
+        (await auditedDetail(fixture, family.householdId, childView, includeRestricted)).rows.map(
+          (row) => row.target_ids,
+        );
+
+      // No link to a child of another family: only the family's own children are guarded.
+      expect(await targetsOf("admin", true)).toEqual(alone);
+
+      // A child of a family with no label: there is no label to open.
+      const bare = await seedFamily(fixture, null, "aurelia.bare@parish.example.test");
+      await linkAcrossFamilies(fixture, family, [bare.childAId]);
+      expect(await targetsOf("admin", true)).toEqual(alone);
+
+      // A child of a labelled family, read by a caller who may not read family labels, or under
+      // the view that lists no child.
+      const other = await seedFamily(
+        fixture,
+        "Harbourne",
+        "aurelia.vanterpool@parish.example.test",
+      );
+      await linkAcrossFamilies(fixture, family, [other.childAId]);
+      expect(await targetsOf("admin", false)).toEqual(alone);
+      expect(await targetsOf("presence", true)).toEqual(alone);
+      expect(await targetsOf("presence", false)).toEqual(alone);
+      // The control: the same link, read with the label, is named.
+      expect(await targetsOf("admin", true)).toEqual([[family.householdId, other.householdId]]);
     });
   });
 

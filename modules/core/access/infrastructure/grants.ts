@@ -77,6 +77,12 @@ function holdsOrgAdmin(actor: ActorGrants): boolean {
   return actor.organisationRoleKeys.includes("org_admin");
 }
 
+// `loadActor` reads the community grants of the transaction's community only, so this is
+// community_admin here and not in another community.
+function holdsCommunityAdmin(actor: ActorGrants): boolean {
+  return actor.communityRoleKeys.includes("community_admin");
+}
+
 export type RoleToGrant =
   | { kind: "builtin"; roleKey: string }
   | { kind: "custom"; permissions: readonly string[] | string[] };
@@ -89,6 +95,12 @@ export function roleGrantAllowed(actor: ActorGrants, role: RoleToGrant): boolean
       }
     } else if (ORGANISATION_ROLES.has(role.roleKey)) {
       if (!holdsOrgOwner(actor) && !holdsOrgAdmin(actor)) {
+        return false;
+      }
+    } else if (role.roleKey === "community_admin") {
+      // community_admin also opens a child's details (ADR 0017), and a custom role can hold every
+      // permission of its bundle. So holding the permissions is not enough to give it.
+      if (!holdsOrgOwner(actor) && !holdsOrgAdmin(actor) && !holdsCommunityAdmin(actor)) {
         return false;
       }
     }

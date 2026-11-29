@@ -17,8 +17,16 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 import { createHousehold, createPerson } from "@community-hub/people";
+import { catalogue } from "@community-hub/policy";
 
-import { AccessError, bootstrapOwner, createCustomRole, grantRole } from "../public/index.js";
+import {
+  AccessError,
+  bootstrapOwner,
+  createCustomRole,
+  grantRole,
+  isCommunityAdmin,
+  revokeRole,
+} from "../public/index.js";
 import {
   createInvitation,
   deleteInvitationAfterMailFailure,
@@ -154,6 +162,25 @@ async function createAdultAndMinor(
     actorUserId: null,
   });
   return { adultId: adult.personId, minorId: minor.personId };
+}
+
+async function lastAuditSeq(tx: AppTransaction): Promise<string> {
+  const rows = await tx<{ seq: string }[]>`
+    select coalesce(max(seq), 0)::text as seq from app.audit_events
+  `;
+  return rows[0]!.seq;
+}
+
+async function auditAfter(
+  tx: AppTransaction,
+  seq: string,
+): Promise<{ action: string; purpose: string; target_ids: string[] }[]> {
+  return tx<{ action: string; purpose: string; target_ids: string[] }[]>`
+    select action, purpose, target_ids::text[] as target_ids
+    from app.audit_events
+    where seq > ${seq}::bigint
+    order by seq
+  `;
 }
 
 async function assertNoSensitiveDataInAudit(
@@ -797,7 +824,9 @@ describe("invitations repository integration (pins & behaviour)", () => {
         }),
       );
 
-      // Inviting with community_admin gives forbidden and no row
+      // Inviting with safeguarding_officer, whose bundle holds people.restricted.read, gives
+      // forbidden and no row. Not community_admin: that one is refused to this inviter whatever its
+      // bundle holds (plan amendment A9), so it would not show that the bundle is checked.
       const stub = new MemoryInvitationAddresses();
       const invId = newId();
 
@@ -806,7 +835,7 @@ describe("invitations repository integration (pins & behaviour)", () => {
           invitationId: invId,
           actorUserId: inviter,
           address: "forbidden-bundle@example.test",
-          roleKey: "community_admin",
+          roleKey: "safeguarding_officer",
           now: NOW,
         }),
       ).then(
@@ -894,6 +923,232 @@ describe("invitations repository integration (pins & behaviour)", () => {
         `;
         expect(rows).toHaveLength(0);
         await assertNoSensitiveDataInAudit(tx, ["forbidden-custom-perm@example.test"]);
+      });
+    });
+  });
+
+  // Plan amendment A9. community_admin holds the same permissions as a custom role with the whole
+  // catalogue, but it also opens a child's fields (ADR 0017). Holding them is not enough to invite
+  // someone to it.
+  it("pin 144: a custom role holding the whole catalogue cannot invite anyone to community_admin", async () => {
+    await withTwoOrgs(async ({ app, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = newId();
+      await runInCommunity(app, scope, (tx) =>
+        bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner }),
+      );
+      const holder = newId();
+      await runInCommunity(app, scope, async (tx) => {
+        await addMember(tx, holder);
+        const everything = await createCustomRole(tx, {
+          now: NOW,
+          key: "everything",
+          permissions: [...catalogue()],
+          actorUserId: owner,
+        });
+        await grantRole(tx, {
+          now: NOW,
+          userId: holder,
+          roleKey: null,
+          customRoleId: everything.customRoleId,
+          actorUserId: owner,
+        });
+      });
+      const before = await runInCommunity(app, scope, (tx) => lastAuditSeq(tx));
+
+      const stub = new MemoryInvitationAddresses();
+      // The refusal is returned, not thrown, so that its denial row is committed as the route
+      // commits it.
+      const res = await runInCommunity(app, scope, (tx) =>
+        createInvitation(tx, stub, {
+          invitationId: newId(),
+          actorUserId: holder,
+          address: "wanted-admin@example.test",
+          roleKey: "community_admin",
+          now: NOW,
+        }).then(
+          () => "resolved",
+          (e) => e,
+        ),
+      );
+      expect(res).toBeInstanceOf(AccessError);
+      expect((res as AccessError).code).toBe("forbidden");
+
+      // Nothing was written but the existing denial row: no invitation and no address.
+      expect(stub.calls.filter((call) => call.method === "create")).toEqual([]);
+      await runInCommunity(app, scope, async (tx) => {
+        const invitations = await tx<{ id: string }[]>`
+          select id::text as id from app.invitations
+        `;
+        expect(invitations).toEqual([]);
+        expect(await auditAfter(tx, before)).toEqual([
+          {
+            action: "access.permission.denied",
+            purpose: "access.roles.manage",
+            target_ids: [holder],
+          },
+        ]);
+      });
+
+      // Another role the same permissions cover is still theirs to invite to.
+      await expect(
+        runInCommunity(app, scope, (tx) =>
+          createInvitation(tx, stub, {
+            invitationId: newId(),
+            actorUserId: holder,
+            address: "wanted-officer@example.test",
+            roleKey: "safeguarding_officer",
+            now: NOW,
+          }),
+        ),
+      ).resolves.toMatchObject({ token: expect.any(String) });
+    });
+  });
+
+  it("lets an org_owner, an org_admin and a community admin each invite someone to community_admin", async () => {
+    await withTwoOrgs(async ({ app, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = newId();
+      const orgAdmin = newId();
+      const communityAdmin = newId();
+      await runInCommunity(app, scope, async (tx) => {
+        const boot = await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+        await addMember(tx, orgAdmin);
+        await addMember(tx, communityAdmin);
+        // Bootstrap gave the owner community_admin too. Without it only the organisation role is
+        // left.
+        await revokeRole(tx, {
+          now: NOW,
+          grantId: boot.communityGrantId,
+          scope: "community",
+          actorUserId: owner,
+        });
+        for (const [userId, roleKey] of [
+          [orgAdmin, "org_admin"],
+          [communityAdmin, "community_admin"],
+        ] as const) {
+          await grantRole(tx, {
+            now: NOW,
+            userId,
+            roleKey,
+            customRoleId: null,
+            actorUserId: owner,
+          });
+        }
+        expect(await isCommunityAdmin(tx, owner)).toBe(false);
+        expect(await isCommunityAdmin(tx, orgAdmin)).toBe(false);
+      });
+
+      const stub = new MemoryInvitationAddresses();
+      const inviters = [owner, orgAdmin, communityAdmin];
+      for (const [index, actorUserId] of inviters.entries()) {
+        await runInCommunity(app, scope, (tx) =>
+          createInvitation(tx, stub, {
+            invitationId: newId(),
+            actorUserId,
+            address: `admin-invitee-${index}@example.test`,
+            roleKey: "community_admin",
+            now: NOW,
+          }),
+        );
+      }
+
+      await runInCommunity(app, scope, async (tx) => {
+        const rows = await tx<{ invited_by: string; role_key: string }[]>`
+          select invited_by::text as invited_by, role_key from app.invitations order by invited_by
+        `;
+        expect(rows).toEqual(
+          [...inviters].sort().map((id) => ({ invited_by: id, role_key: "community_admin" })),
+        );
+      });
+    });
+  });
+
+  it("refuses a community admin of another community who would grant community_admin here or invite to it, even holding every permission here", async () => {
+    await withTwoOrgs(async ({ app, orgA }) => {
+      const here = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const there = { orgId: orgA.organisationId, communityId: orgA.community2Id };
+      const owner = newId();
+      const elsewhere = newId();
+      const target = newId();
+      await runInCommunity(app, here, async (tx) => {
+        await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+        await addMember(tx, elsewhere);
+        await addMember(tx, target);
+      });
+      const grant = (
+        scope: { orgId: string; communityId: string },
+        actorUserId: string,
+        userId: string,
+      ) =>
+        runInCommunity(app, scope, (tx) =>
+          grantRole(tx, {
+            now: NOW,
+            userId,
+            roleKey: "community_admin",
+            customRoleId: null,
+            actorUserId,
+          }),
+        );
+      const stub = new MemoryInvitationAddresses();
+      const invite = (
+        scope: { orgId: string; communityId: string },
+        actorUserId: string,
+        address: string,
+      ) =>
+        runInCommunity(app, scope, (tx) =>
+          createInvitation(tx, stub, {
+            invitationId: newId(),
+            actorUserId,
+            address,
+            roleKey: "community_admin",
+            now: NOW,
+          }),
+        );
+      await grant(there, owner, elsewhere);
+
+      // With nothing here they have no permission here at all.
+      await expect(grant(here, elsewhere, target)).rejects.toMatchObject({ code: "forbidden" });
+      await expect(invite(here, elsewhere, "from-elsewhere@example.test")).rejects.toMatchObject({
+        code: "forbidden",
+      });
+
+      // With every permission here, through a custom role, the answer is the same: their
+      // community_admin is of the other community.
+      await runInCommunity(app, here, async (tx) => {
+        const everything = await createCustomRole(tx, {
+          now: NOW,
+          key: "everything",
+          permissions: [...catalogue()],
+          actorUserId: owner,
+        });
+        await grantRole(tx, {
+          now: NOW,
+          userId: elsewhere,
+          roleKey: null,
+          customRoleId: everything.customRoleId,
+          actorUserId: owner,
+        });
+      });
+      for (const userId of [target, elsewhere]) {
+        await expect(grant(here, elsewhere, userId)).rejects.toMatchObject({ code: "forbidden" });
+      }
+      await expect(invite(here, elsewhere, "from-elsewhere@example.test")).rejects.toMatchObject({
+        code: "forbidden",
+      });
+      await runInCommunity(app, here, async (tx) => {
+        expect(await isCommunityAdmin(tx, target)).toBe(false);
+        expect(await isCommunityAdmin(tx, elsewhere)).toBe(false);
+        const invitations = await tx<{ id: string }[]>`
+          select id::text as id from app.invitations
+        `;
+        expect(invitations).toEqual([]);
+      });
+
+      // In their own community they can do both.
+      await expect(grant(there, elsewhere, target)).resolves.toMatchObject({ scope: "community" });
+      await expect(invite(there, elsewhere, "to-there@example.test")).resolves.toMatchObject({
+        token: expect.any(String),
       });
     });
   });

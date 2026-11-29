@@ -509,15 +509,6 @@ export async function readHouseholdDetail(
     return null;
   }
 
-  const recorded = actor(input.actorUserId);
-  await appendAuditEvent(tx, {
-    actorKind: recorded.actorKind,
-    actorId: recorded.actorId,
-    action: HOUSEHOLD_READ,
-    purpose: HOUSEHOLD_READ,
-    targetIds: [household.id],
-  });
-
   let label: string | null = null;
   let enc: webcrypto.CryptoKey | null = null;
   const communityId = await setting(tx, "app.community_id");
@@ -627,6 +618,17 @@ export async function readHouseholdDetail(
       }
     }
   }
+
+  // One audit row for the read, ids only. It also names each other family whose label was opened
+  // above, so it is written once those are known, in the same transaction as the read.
+  const recorded = actor(input.actorUserId);
+  await appendAuditEvent(tx, {
+    actorKind: recorded.actorKind,
+    actorId: recorded.actorId,
+    action: HOUSEHOLD_READ,
+    purpose: HOUSEHOLD_READ,
+    targetIds: [household.id, ...familyLabelOf.keys()],
+  });
 
   const guardians: HouseholdGuardianLink[] = [];
   for (const row of linkRows) {

@@ -23,6 +23,7 @@ import { rejectingSecondFactorNotice, type OtpMail } from "@community-hub/identi
 import * as identity from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import { createPerson } from "@community-hub/people";
+import { catalogue } from "@community-hub/policy";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { accessRoutes } from "./access-routes.js";
@@ -965,6 +966,105 @@ describe("invitations and members-only access", () => {
       `,
     );
     expect(listDenied[0]!.n).toBe(1);
+  }, 60_000);
+
+  // Plan amendment A9: only an owner, an admin or a Community Admin gives community_admin. A custom
+  // role with the whole catalogue passes every permission check and is refused by that rule, with
+  // the routes' ordinary refusal.
+  it("a custom role with the whole catalogue cannot grant Community Admin or invite to it: the routes answer 403 and write only the denial", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const slug = org.communities[0]!.slug;
+    const scope = scopeOf(org);
+    const role = await api(
+      "/v1/access/custom-roles",
+      { communitySlug: slug, key: "everything", permissions: [...catalogue()] },
+      owner.bearer,
+    );
+    expect(role.status, role.text).toBe(200);
+    const customRoleId = (JSON.parse(role.text) as { customRoleId: string }).customRoleId;
+    const holder = await createSession(uniqueEmail("everything"));
+    const other = newId();
+    await inScope(scope, async (tx) => {
+      await addMember(tx, holder.userId);
+      await addMember(tx, other);
+    });
+    const granted = await api(
+      "/v1/access/grants",
+      { communitySlug: slug, userId: holder.userId, customRoleId },
+      owner.bearer,
+    );
+    expect(granted.status, granted.text).toBe(200);
+
+    const written = () =>
+      inScope(scope, async (tx) => ({
+        grants: await tx<{ id: string }[]>`
+          select id::text as id from app.organisation_role_grants
+          union all
+          select id::text as id from app.community_role_grants
+          order by id
+        `,
+        invitations: await tx<{ id: string }[]>`select id::text as id from app.invitations`,
+        audit: await tx<{ id: string }[]>`select id::text as id from app.audit_events`,
+      }));
+    const addressIds = async () =>
+      (
+        await identitySql<{ id: string }[]>`
+          select invitation_id::text as id from identity.invitation_emails
+        `
+      ).map((row) => row.id);
+    const before = await written();
+    const addressesBefore = await addressIds();
+    const mailsBefore = invitationMail.sent.length;
+
+    for (const userId of [holder.userId, other]) {
+      const grant = await api(
+        "/v1/access/grants",
+        { communitySlug: slug, userId, roleKey: "community_admin" },
+        holder.bearer,
+      );
+      expect(grant).toEqual({ status: 403, text: "" });
+    }
+    const invitation = await api(
+      "/v1/access/invitations/create",
+      { communitySlug: slug, email: uniqueEmail("wanted"), roleKey: "community_admin" },
+      holder.bearer,
+    );
+    expect(invitation).toEqual({ status: 403, text: "" });
+
+    const after = await written();
+    expect(after.grants).toEqual(before.grants);
+    expect(after.invitations).toEqual([]);
+    expect((await addressIds()).filter((id) => !addressesBefore.includes(id))).toEqual([]);
+    expect(invitationMail.sent).toHaveLength(mailsBefore);
+    const known = new Set(before.audit.map((row) => row.id));
+    const added = await inScope(scope, async (tx) => {
+      const rows = await tx<
+        { id: string; action: string; purpose: string; target_ids: string[] }[]
+      >`
+        select id::text as id, action, purpose, target_ids::text[] as target_ids
+        from app.audit_events
+        order by seq
+      `;
+      return rows.filter((row) => !known.has(row.id));
+    });
+    expect(
+      added.map(({ action, purpose, target_ids }) => ({ action, purpose, target_ids })),
+    ).toEqual(
+      [1, 2, 3].map(() => ({
+        action: "access.permission.denied",
+        purpose: "access.roles.manage",
+        target_ids: [holder.userId],
+      })),
+    );
+
+    // The control: the owner gives the same role through the same route.
+    const byOwner = await api(
+      "/v1/access/grants",
+      { communitySlug: slug, userId: other, roleKey: "community_admin" },
+      owner.bearer,
+    );
+    expect(byOwner.status, byOwner.text).toBe(200);
   }, 60_000);
 
   it("already invited rolls back to one invitation and one created audit row", async () => {
