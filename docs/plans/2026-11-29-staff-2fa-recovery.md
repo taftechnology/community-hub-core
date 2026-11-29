@@ -5,6 +5,12 @@ Spec: docs/specs/2026-11-29-staff-2fa-recovery.md
 Slug: staff-2fa-recovery
 Status: approved (2026-11-29, Adnan Bin Hossen)
 
+Amendment A1 (2026-11-29, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Task 2 stopped correctly on three points.
+
+- `packages/db/test/two-factor-migration.integration.test.ts` asserts the exact column list of `identity.second_factor_events` (`:534`), which `0025` extends. Task 2 adds `actor_user_id` and `operator_event_id` (uuid, nullable) to that exact list, with a comment naming `0025`. The assertion stays exact; `expect.arrayContaining` is not used.
+- `packages/db/drizzle.schema.ts` joins Task 2's files: it exports the new `supportResetRecords` table so `drizzle-kit generate` includes it, as `0024` did.
+- The O6 audit rows carry purpose `access.role.revoked_by_support`, the same as their action, as every other access audit row does.
+
 Revision 4 (2026-11-29) applies plan check 3 (Claude Haiku 5.5, NOT READY, 1 High, 4 Medium, 7 Low): pin 14's counters are sequences (not rolled back); the admin route joins `accessRoutes` so the billing guard is real; spec tests 10 and 17 are amended in the spec (revision 9), signed with this plan; pins 38 and 65 use credentials with `sign_count` 0; the address is checked by the route through an identity export, not in `packages/contracts`; the lock-wait predicate, the `ops.reset:` lock, the D6 test's name and pin 66b are added.
 
 Revision 3 (2026-11-29) applies plan check 2 (Claude Haiku 5.5, NOT READY, 3 High, 7 Medium, 12 Low): pins 9, 14 and 64 now fail on an assertion (named messages, an attempt counter, a seam between steps 2 and 5); pins 37, 60, 62 and 63 distinguish; the `afterSupportStep` route dep is replaced by a test-only trigger and the admin route gains no hook (spec test 10's mid-flight spend is covered at identity level, P8); `findUserByEmail` is reused; Task 8 is split, so 13 tasks; P8 records one spec clarification (test 17's revoked-role answer).
