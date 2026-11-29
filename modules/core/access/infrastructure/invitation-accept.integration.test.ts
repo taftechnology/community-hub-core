@@ -488,7 +488,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         }),
       );
 
-      // Inviter invites with community_admin
+      // Inviter invites with safeguarding_officer, whose bundle holds people.restricted.read. Not
+      // community_admin: a custom role cannot invite to that one (plan amendment A9).
       const stub = new MemoryInvitationAddresses();
       const invId = newId();
       const address = "invitee-26ii@example.test";
@@ -497,7 +498,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
           invitationId: invId,
           actorUserId: inviter,
           address,
-          roleKey: "community_admin",
+          roleKey: "safeguarding_officer",
           now: NOW,
         }),
       );
@@ -550,6 +551,118 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
 
         await assertNoSensitiveDataInAudit(tx, [address, created.token]);
       });
+    });
+  });
+
+  // Plan amendment A9. The inviter's right to give community_admin is checked again on acceptance:
+  // an inviter who has lost the owner, admin or community_admin role cannot give it, even while a
+  // custom role still holds every permission of its bundle.
+  it("pin 145: an invitation to community_admin is void at acceptance once the inviter is no owner, admin or community admin here, though every permission remains", async () => {
+    await withTwoOrgs(async ({ app, orgA }) => {
+      const scope = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const owner = newId();
+      await runInCommunity(app, scope, (tx) =>
+        bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner }),
+      );
+      const everything = await runInCommunity(app, scope, (tx) =>
+        createCustomRole(tx, {
+          now: NOW,
+          key: "everything",
+          permissions: [...catalogue()],
+          actorUserId: owner,
+        }),
+      );
+
+      const stub = new MemoryInvitationAddresses();
+      const accept = async (
+        created: { token: string },
+        userId: string,
+      ): Promise<"accepted" | "void"> =>
+        // invitation_void is returned, not thrown, so that the void is committed.
+        runInCommunity(app, scope, (tx) =>
+          acceptInvitation(tx, stub, { token: created.token, userId, now: NOW }).then(
+            () => "accepted" as const,
+            (e) => {
+              if (e instanceof AccessError && e.code === "invitation_void") {
+                return "void" as const;
+              }
+              throw e;
+            },
+          ),
+        );
+      const countFor = (userId: string) =>
+        runInCommunity(app, scope, async (tx) => {
+          const rows = await tx<{ members: number; grants: number }[]>`
+            select
+              (select count(*)::int from app.organisation_members
+                where user_id = ${userId}::uuid) as members,
+              (select count(*)::int from app.community_role_grants
+                where user_id = ${userId}::uuid) as grants
+          `;
+          return rows[0]!;
+        });
+
+      for (const lost of ["community_admin", "org_admin"] as const) {
+        const inviter = newId();
+        const role = await runInCommunity(app, scope, async (tx) => {
+          await addMember(tx, inviter);
+          await grantRole(tx, {
+            now: NOW,
+            userId: inviter,
+            roleKey: null,
+            customRoleId: everything.customRoleId,
+            actorUserId: owner,
+          });
+          return grantRole(tx, {
+            now: NOW,
+            userId: inviter,
+            roleKey: lost,
+            customRoleId: null,
+            actorUserId: owner,
+          });
+        });
+        const invite = (address: string) =>
+          runInCommunity(app, scope, (tx) =>
+            createInvitation(tx, stub, {
+              invitationId: newId(),
+              actorUserId: inviter,
+              address,
+              roleKey: "community_admin",
+              now: NOW,
+            }),
+          );
+        const firstAddress = `first-${lost}@example.test`;
+        const secondAddress = `second-${lost}@example.test`;
+        const first = await invite(firstAddress);
+        const second = await invite(secondAddress);
+
+        // While the inviter holds the role, an invitation is accepted.
+        const kept = newId();
+        stub.userAddresses.set(kept, firstAddress);
+        expect(await accept(first, kept), lost).toBe("accepted");
+        expect(await countFor(kept), lost).toEqual({ members: 1, grants: 1 });
+
+        await runInCommunity(app, scope, (tx) =>
+          revokeRole(tx, {
+            now: NOW,
+            grantId: role.grantId,
+            scope: role.scope,
+            actorUserId: owner,
+          }),
+        );
+
+        const refused = newId();
+        stub.userAddresses.set(refused, secondAddress);
+        expect(await accept(second, refused), lost).toBe("void");
+        expect(await countFor(refused), lost).toEqual({ members: 0, grants: 0 });
+        await runInCommunity(app, scope, async (tx) => {
+          const rows = await tx<{ status: string }[]>`
+            select status from app.invitations where id = ${second.invitationId}::uuid
+          `;
+          expect(rows, lost).toEqual([{ status: "void" }]);
+          await assertNoSensitiveDataInAudit(tx, [secondAddress, second.token]);
+        });
+      }
     });
   });
 

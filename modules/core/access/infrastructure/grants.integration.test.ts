@@ -17,15 +17,18 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 import { createHousehold, createPerson } from "@community-hub/people";
+import { catalogue } from "@community-hub/policy";
 
 import { addMember } from "@community-hub/access/testing";
 
+import { COMMUNITY_ROLE_KEYS } from "../domain/role.js";
 import {
   AccessError,
   bootstrapOwner,
   createCustomRole,
   findOwner,
   grantRole,
+  isCommunityAdmin,
   linkUser,
   revokeRole,
   unlinkUser,
@@ -172,6 +175,35 @@ async function householdWithPeople(
     actorUserId: null,
   });
   return { adultId: adult.personId, minorId: minor.personId };
+}
+
+// Every role grant of the organisation and of this community, by id.
+async function grantIds(tx: AppTransaction): Promise<{ id: string }[]> {
+  return tx<{ id: string }[]>`
+    select id::text as id from app.organisation_role_grants
+    union all
+    select id::text as id from app.community_role_grants
+    order by id
+  `;
+}
+
+async function lastAuditSeq(tx: AppTransaction): Promise<string> {
+  const rows = await tx<{ seq: string }[]>`
+    select coalesce(max(seq), 0)::text as seq from app.audit_events
+  `;
+  return rows[0]!.seq;
+}
+
+async function auditAfter(
+  tx: AppTransaction,
+  seq: string,
+): Promise<{ action: string; purpose: string; target_ids: string[] }[]> {
+  return tx<{ action: string; purpose: string; target_ids: string[] }[]>`
+    select action, purpose, target_ids::text[] as target_ids
+    from app.audit_events
+    where seq > ${seq}::bigint
+    order by seq
+  `;
 }
 
 async function revokeInTransaction(
@@ -891,11 +923,13 @@ describe("links, bootstrap, and grants", () => {
       });
       const target3 = newId();
       await addMember(tx, target3);
+      // Not community_admin: that one is refused to this actor whatever its bundle holds (plan
+      // amendment A9), so it would not show that the bundle is checked.
       await expect(
         grantRole(tx, {
           now: NOW,
           userId: target3,
-          roleKey: "community_admin",
+          roleKey: "safeguarding_officer",
           customRoleId: null,
           actorUserId: holder,
         }),
@@ -919,6 +953,128 @@ describe("links, bootstrap, and grants", () => {
           actorUserId: holder,
         }),
       ).rejects.toMatchObject({ code: "forbidden" });
+    });
+  });
+
+  // Plan amendment A9. community_admin holds the same permissions as a custom role with the whole
+  // catalogue, but it also opens a child's fields (ADR 0017). Holding them is not enough to give it.
+  it("pin 143: a custom role holding the whole catalogue cannot grant community_admin to itself or to anyone else", async () => {
+    await withParish("pin-143", async (tx) => {
+      const owner = newId();
+      const holder = newId();
+      const other = newId();
+      await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+      await addMember(tx, holder);
+      await addMember(tx, other);
+      const everything = await createCustomRole(tx, {
+        now: NOW,
+        key: "everything",
+        permissions: [...catalogue()],
+        actorUserId: owner,
+      });
+      await grantRole(tx, {
+        now: NOW,
+        userId: holder,
+        roleKey: null,
+        customRoleId: everything.customRoleId,
+        actorUserId: owner,
+      });
+
+      const grantsBefore = await grantIds(tx);
+      const auditBefore = await lastAuditSeq(tx);
+      for (const userId of [holder, other]) {
+        await expect(
+          grantRole(tx, {
+            now: NOW,
+            userId,
+            roleKey: "community_admin",
+            customRoleId: null,
+            actorUserId: holder,
+          }),
+        ).rejects.toMatchObject({ code: "forbidden" });
+      }
+      // Nothing was written but the existing denial row, one for each attempt.
+      expect(await grantIds(tx)).toEqual(grantsBefore);
+      const denial = {
+        action: "access.permission.denied",
+        purpose: "access.roles.manage",
+        target_ids: [holder],
+      };
+      expect(await auditAfter(tx, auditBefore)).toEqual([denial, denial]);
+      expect(await isCommunityAdmin(tx, holder)).toBe(false);
+      expect(await isCommunityAdmin(tx, other)).toBe(false);
+
+      // Every other community role is still theirs to give.
+      for (const roleKey of COMMUNITY_ROLE_KEYS.filter((key) => key !== "community_admin")) {
+        await expect(
+          grantRole(tx, {
+            now: NOW,
+            userId: other,
+            roleKey,
+            customRoleId: null,
+            actorUserId: holder,
+          }),
+        ).resolves.toMatchObject({ scope: "community" });
+      }
+    });
+  });
+
+  it("lets an org_owner, an org_admin and a community admin each grant community_admin, the owner and the admin to themselves too", async () => {
+    await withParish("grant-ca-allowed", async (tx) => {
+      const owner = newId();
+      const orgAdmin = newId();
+      const communityAdmin = newId();
+      const [byOwner, byOrgAdmin, byCommunityAdmin] = [newId(), newId(), newId()];
+      const boot = await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+      for (const userId of [orgAdmin, communityAdmin, byOwner, byOrgAdmin, byCommunityAdmin]) {
+        await addMember(tx, userId);
+      }
+      // Bootstrap gave the owner community_admin too. Without it only the organisation role is left.
+      await revokeRole(tx, {
+        now: NOW,
+        grantId: boot.communityGrantId,
+        scope: "community",
+        actorUserId: owner,
+      });
+      await grantRole(tx, {
+        now: NOW,
+        userId: orgAdmin,
+        roleKey: "org_admin",
+        customRoleId: null,
+        actorUserId: owner,
+      });
+
+      const give = async (actorUserId: string, userId: string): Promise<void> => {
+        const auditBefore = await lastAuditSeq(tx);
+        const granted = await grantRole(tx, {
+          now: NOW,
+          userId,
+          roleKey: "community_admin",
+          customRoleId: null,
+          actorUserId,
+        });
+        expect(granted.scope).toBe("community");
+        // The grant is audited as every grant is.
+        expect(await auditAfter(tx, auditBefore)).toEqual([
+          {
+            action: "access.role.granted",
+            purpose: "access.role.granted",
+            target_ids: [granted.grantId],
+          },
+        ]);
+        expect(await isCommunityAdmin(tx, userId)).toBe(true);
+      };
+      // Each gives it to another person first, so that the organisation role alone is shown to be
+      // enough, and then to themselves.
+      expect(await isCommunityAdmin(tx, owner)).toBe(false);
+      await give(owner, byOwner);
+      await give(owner, owner);
+      expect(await isCommunityAdmin(tx, orgAdmin)).toBe(false);
+      await give(orgAdmin, byOrgAdmin);
+      await give(orgAdmin, orgAdmin);
+      // A community admin with no organisation role.
+      await give(owner, communityAdmin);
+      await give(communityAdmin, byCommunityAdmin);
     });
   });
 

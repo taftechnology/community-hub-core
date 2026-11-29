@@ -2,16 +2,17 @@ import {
   AccessError,
   deleteBlockers,
   holdsPermission,
+  isCommunityAdmin,
   readPersonForActor,
 } from "@community-hub/access";
 import {
+  type AdultPersonListItem,
   createPersonBody,
   listPeopleBody,
   peopleSummaryBody,
   type PeopleSummaryResponse,
   personDeleteBody,
   type PersonDeleteResponse,
-  type PersonListItem,
   personRestoreBody,
   type PersonRestoreResponse,
   personStatusBody,
@@ -24,6 +25,7 @@ import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import {
   createPerson,
+  guardianHasMinorLink,
   hidePerson,
   listDeletedPersons,
   listPersons,
@@ -54,6 +56,7 @@ const RESTRICTED = "people.restricted.read";
 const ADULT_VIEW_PURPOSE = "people.person.view";
 const DIRECTORY_ENTITLEMENT = "people.directory";
 const GROUPS_BASIC_ENTITLEMENT = "groups.basic";
+const HOUSEHOLDS_ENTITLEMENT = "people.households";
 
 type Scope = { orgId: string; communityId: string };
 
@@ -291,8 +294,10 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
         try {
           const isMinorsMode = body.kind === "minors";
           if (isMinorsMode) {
-            const allowed = await holdsPermission(tx, actor.userId, RESTRICTED);
-            if (!allowed) {
+            // The children's list is for a Community Admin only: people.restricted.read covers
+            // adults (ADR 0017). Everyone else gets 403 with an empty body.
+            const isAdmin = await isCommunityAdmin(tx, actor.userId);
+            if (!isAdmin) {
               await appendAuditEvent(tx, {
                 actorKind: "user",
                 actorId: actor.userId,
@@ -302,11 +307,22 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
               });
               return finish(request, noStore(empty(403)));
             }
+            // The Minors tab sits behind people.households, as every other children route does.
+            // It comes after the role check, so a caller who is not a Community Admin is refused
+            // and audited whatever the community holds.
+            const blockedEntitlement = await guardEntitlement(
+              { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog },
+              scope,
+              HOUSEHOLDS_ENTITLEMENT,
+            );
+            if (blockedEntitlement !== null) {
+              return finish(request, noStore(blockedEntitlement));
+            }
             const result = await listPersons(tx, deps.kms, deps.keyArn, {
               kind: "minors",
               cursor: body.cursor ?? null,
               ...(body.limit !== undefined ? { limit: body.limit } : {}),
-              includeRestricted: true,
+              childView: "admin",
               actorUserId: actor.userId,
             });
             return finish(request, noStore(Response.json(result)));
@@ -351,7 +367,8 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
 
           let personIds: string[] | undefined;
           if (body.groupId !== undefined) {
-            personIds = await personIdsInGroup(tx, body.groupId);
+            // This list is adults only, so the group filter never carries a child's id.
+            personIds = await personIdsInGroup(tx, body.groupId, { childView: "presence" });
           }
 
           const result = await listPersons(tx, deps.kms, deps.keyArn, {
@@ -367,21 +384,16 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
             ...(personIds !== undefined ? { personIds } : {}),
           });
 
-          let items: PersonListItem[] = result.items;
+          let items: AdultPersonListItem[] = result.items;
           if (hasGroups) {
-            const adultIds = result.items
-              .filter((item) => !item.isMinor)
-              .map((item) => item.personId);
-            const groupsMap = await activeGroupsForPersons(tx, adultIds);
-            items = result.items.map((item): PersonListItem => {
-              if (item.isMinor) {
-                return item;
-              }
-              return {
-                ...item,
-                groups: groupsMap.get(item.personId) ?? [],
-              };
+            const adultIds = result.items.map((item) => item.personId);
+            const groupsMap = await activeGroupsForPersons(tx, adultIds, {
+              childView: "presence",
             });
+            items = result.items.map((item): AdultPersonListItem => ({
+              ...item,
+              groups: groupsMap.get(item.personId) ?? [],
+            }));
           }
 
           sweepAfter = true;
@@ -692,6 +704,27 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
             // Lock order: the contact first (lockPersonForDelete, FOR UPDATE), then the blockers
             // under that lock, then hidePerson, which locks the contact's children by id.
             await lockPersonForDelete(tx, { personId: body.personId, version: body.version });
+            // Only a Community Admin deletes an adult who guards a child who is a minor now (ADR
+            // 0017). A refusal that said "only guardian" would tell anyone else that an adult guards a
+            // child, so they get one empty 403 whether or not the adult is the only guardian, ahead of
+            // the user-link, invitation and sole-guardian answers. It is read under the contact's
+            // lock: a guardian link being added at the same moment locks the guardian (FOR SHARE)
+            // first, so it is counted here or waits for this delete. The read takes no row lock, so
+            // the order above (the contact, then its children by id) is unchanged. The audit row
+            // names the adult and never a child.
+            if (
+              !(await isCommunityAdmin(tx, actor.userId)) &&
+              (await guardianHasMinorLink(tx, body.personId))
+            ) {
+              await appendAuditEvent(tx, {
+                actorKind: "user",
+                actorId: actor.userId,
+                action: DENIED,
+                purpose: RESTRICTED,
+                targetIds: [body.personId],
+              });
+              return finish(request, empty(403));
+            }
             const blockers = await deleteBlockers(tx, body.personId);
             if (blockers.userLink) {
               throw new PeopleError("linked_user");
