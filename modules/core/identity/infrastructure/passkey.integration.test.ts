@@ -3993,7 +3993,7 @@ describe("passkeys", () => {
       const enrolled = await registerTenantPasskey(sql, kms, KEY_ARN, userId, now);
       const notice = new MemoryNotice();
 
-      // Non-tenant and recovery sessions are refused on beginFreshPasskey and verifyFreshPasskey
+      // Non-tenant sessions are refused and recovery sessions answer recovery on beginFreshPasskey and verifyFreshPasskey
       const sf = await createSession(sql, kms, KEY_ARN, { userId, now: t1, kind: "second_factor" });
       await expect(
         beginFreshPasskey(sql, kms, KEY_ARN, {
@@ -4016,15 +4016,15 @@ describe("passkeys", () => {
           now: t1,
           adminRpId: ADMIN_RP_ID,
         }),
-      ).resolves.toEqual({ outcome: "refused" });
-      // Still refused after the 10-minute recovery window ends
+      ).resolves.toEqual({ outcome: "recovery" });
+      // Still gives recovery after the 10-minute recovery window ends
       await expect(
         beginFreshPasskey(sql, kms, KEY_ARN, {
           accessToken: recovery.accessToken,
           now: new Date(t1.getTime() + TEN_MINUTES_MS + 1000),
           adminRpId: ADMIN_RP_ID,
         }),
-      ).resolves.toEqual({ outcome: "refused" });
+      ).resolves.toEqual({ outcome: "recovery" });
 
       // Stale tenant session passes fresh check via passkey
       const admin = enrolled.tokens;

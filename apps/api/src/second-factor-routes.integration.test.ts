@@ -1586,4 +1586,41 @@ describe("second-factor HTTP routes", () => {
     expect(ended.recoveryUntil).toBeNull();
     expect(ended.freshUntil).toBeNull();
   });
+
+  // Pin 7 (Staff 2FA recovery)
+  it("pin 7: POST /v1/auth/second-factor/fresh answers 401 for a recovery session", async () => {
+    await cleanIdentity();
+    const h = makeHarness({ adminOrigin: ADMIN_ORIGIN });
+    const email = `pin7-${newId()}@example.test`;
+    const user = await signUpWithTotp(h, email);
+
+    h.advanceMs(60_000);
+    await h.call("POST", "/v1/auth/email-otp/start", { email });
+    const pre2fa = verifyEmailOtpAnswer.parse(
+      await (
+        await h.call("POST", "/v1/auth/email-otp/verify", {
+          email,
+          code: h.mail.last?.code ?? "",
+        })
+      ).json(),
+    );
+    const recoveryRes = await h.call(
+      "POST",
+      "/v1/auth/second-factor/verify",
+      { method: "backup_code", code: user.backupCodes[0]! },
+      `Bearer ${pre2fa.accessToken}`,
+    );
+    expect(recoveryRes.status).toBe(200);
+    const recovery = secondFactorVerifyAnswer.parse(await recoveryRes.json());
+
+    h.advanceMs(31_000);
+    const freshRes = await h.call(
+      "POST",
+      "/v1/auth/second-factor/fresh",
+      { code: totpCodeAt(user.secret, h.advanceMs(0)) },
+      `Bearer ${recovery.accessToken}`,
+    );
+    expect(freshRes.status).toBe(401);
+    expect(await freshRes.text()).toBe("");
+  });
 });

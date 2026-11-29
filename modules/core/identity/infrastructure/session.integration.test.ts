@@ -8,8 +8,22 @@ import { createPlaintextDirectSql, createPlaintextIdentitySql } from "@community
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { IdentityError } from "../domain/error.js";
+import type { OtpMail } from "../domain/otp-mail.js";
+import type { SecondFactorNotice } from "../domain/second-factor-notice.js";
+import { base32Decode, stepAt, totpCode } from "../domain/totp.js";
 import { insertIdentityUser } from "./identity-user.js";
-import { endSession, readSession, readSessionWithKind, refreshSession } from "../public/index.js";
+import {
+  confirmTotpSetup,
+  endSession,
+  freshCheckTotp,
+  readSession,
+  readSessionWithKind,
+  refreshSession,
+  startEmailOtp,
+  startTotpSetup,
+  verifyEmailOtp,
+  verifySecondStep,
+} from "../public/index.js";
 import { deriveIdentityEmailKeys } from "./email-lookup.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
 import {
@@ -1960,7 +1974,7 @@ describe("second_factor sessions and the 2fa lock", () => {
   });
 
   // Pin 20
-  it("does not carry fresh_factor_at or recovery_until on refresh", async () => {
+  it("carries recovery_until and second_factor_attempts on refresh, not fresh_factor_at", async () => {
     const now = new Date("2026-10-22T00:00:00.000Z");
     const freshAt = new Date(now.getTime() - 10_000);
     const recoveryUntil = new Date(now.getTime() + 10 * 60 * 1000);
@@ -2019,13 +2033,25 @@ describe("second_factor sessions and the 2fa lock", () => {
         }),
       );
       const recHash = await sessionAccessHash(sql, kms, KEY_ARN, recoverySession.accessToken);
-      const [recRow] = await sql<{ fresh_factor_at: Date | null; recovery_until: Date | null }[]>`
-        select fresh_factor_at, recovery_until
+      await sql`
+        update identity.sessions
+        set second_factor_attempts = 2
+        where access_hash = ${recHash}
+      `;
+      const [recRow] = await sql<
+        {
+          fresh_factor_at: Date | null;
+          recovery_until: Date | null;
+          second_factor_attempts: number;
+        }[]
+      >`
+        select fresh_factor_at, recovery_until, second_factor_attempts
         from identity.sessions
         where access_hash = ${recHash}
       `;
       expect(recRow?.fresh_factor_at).toBeNull();
       expect(recRow?.recovery_until).toEqual(recoveryUntil);
+      expect(recRow?.second_factor_attempts).toBe(2);
 
       const recRotated = await refreshSession(sql, kms, KEY_ARN, {
         refreshToken: recoverySession.refreshToken,
@@ -2034,15 +2060,21 @@ describe("second_factor sessions and the 2fa lock", () => {
       expect(recRotated).not.toBeNull();
       const recRotatedHash = await sessionAccessHash(sql, kms, KEY_ARN, recRotated!.accessToken);
       const [recRotatedRow] = await sql<
-        { factor: string | null; fresh_factor_at: Date | null; recovery_until: Date | null }[]
+        {
+          factor: string | null;
+          fresh_factor_at: Date | null;
+          recovery_until: Date | null;
+          second_factor_attempts: number;
+        }[]
       >`
-        select factor, fresh_factor_at, recovery_until
+        select factor, fresh_factor_at, recovery_until, second_factor_attempts
         from identity.sessions
         where access_hash = ${recRotatedHash}
       `;
       expect(recRotatedRow?.factor).toBe("otp_backup_code");
       expect(recRotatedRow?.fresh_factor_at).toBeNull();
-      expect(recRotatedRow?.recovery_until).toBeNull();
+      expect(recRotatedRow?.recovery_until).toEqual(recoveryUntil);
+      expect(recRotatedRow?.second_factor_attempts).toBe(2);
     } finally {
       await sql.end({ timeout: 1 });
     }
@@ -2606,6 +2638,193 @@ describe("second_factor sessions and the 2fa lock", () => {
           kinds: ["tenant", "second_factor"],
         }),
       ).toBeNull();
+    } finally {
+      await sql.end({ timeout: 1 });
+    }
+  });
+
+  // Pin 1 & Spec test 1
+  it("pin 1: a backup-code sign-in that sets up TOTP and refreshes keeps recovery_until and gets recovery from freshCheckTotp", async () => {
+    const now = new Date("2026-11-29T00:00:00.000Z");
+    const t1 = new Date(now.getTime() + 30_000);
+    const t2 = new Date(t1.getTime() + 30_000);
+    const t3 = new Date(t2.getTime() + 30_000);
+    const t4 = new Date(t3.getTime() + 30_000);
+    const runtime = loadRuntime();
+    const sql = createPlaintextIdentitySql(identityUrl(runtime));
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    const email = `pin1-${newId()}@example.test`;
+    const mail: OtpMail & { last?: { to: string; code: string } } = {
+      send(input) {
+        this.last = input;
+        return Promise.resolve();
+      },
+    };
+    const notice: SecondFactorNotice = {
+      send() {
+        return Promise.resolve();
+      },
+    };
+
+    let createdUserId: string | undefined;
+    try {
+      await startEmailOtp(sql, kms, KEY_ARN, mail, { email, now });
+      const pre1 = await verifyEmailOtp(sql, kms, KEY_ARN, {
+        email,
+        code: mail.last?.code ?? "",
+        now,
+      });
+      if (pre1 === null) {
+        throw new Error("expected pre1");
+      }
+      createdUserId = pre1.userId;
+      const start1 = await startTotpSetup(sql, kms, KEY_ARN, {
+        accessToken: pre1.accessToken,
+        now,
+        adminRpId: null,
+      });
+      if (start1.outcome !== "started") {
+        throw new Error("expected started");
+      }
+      const key1 = base32Decode(start1.secret)!;
+      const conf1 = await confirmTotpSetup(
+        sql,
+        kms,
+        KEY_ARN,
+        { accessToken: pre1.accessToken, now, code: totpCode(key1, stepAt(now)), adminRpId: null },
+        { notice },
+      );
+      if (conf1.outcome !== "confirmed" || !conf1.backupCodes) {
+        throw new Error("expected confirmed");
+      }
+
+      await startEmailOtp(sql, kms, KEY_ARN, mail, { email, now: t1 });
+      const pre2 = await verifyEmailOtp(sql, kms, KEY_ARN, {
+        email,
+        code: mail.last?.code ?? "",
+        now: t1,
+      });
+      if (pre2 === null) {
+        throw new Error("expected pre2");
+      }
+      const recovery = await verifySecondStep(sql, kms, KEY_ARN, {
+        accessToken: pre2.accessToken,
+        now: t1,
+        method: "backup_code",
+        code: conf1.backupCodes[0]!,
+      });
+      if (recovery.outcome !== "verified") {
+        throw new Error("expected verified");
+      }
+
+      const start2 = await startTotpSetup(sql, kms, KEY_ARN, {
+        accessToken: recovery.tokens.accessToken,
+        now: t2,
+        adminRpId: null,
+      });
+      if (start2.outcome !== "started") {
+        throw new Error("expected replacement start");
+      }
+      const key2 = base32Decode(start2.secret)!;
+      const conf2 = await confirmTotpSetup(
+        sql,
+        kms,
+        KEY_ARN,
+        {
+          accessToken: recovery.tokens.accessToken,
+          now: t2,
+          code: totpCode(key2, stepAt(t2)),
+          adminRpId: null,
+        },
+        { notice },
+      );
+      expect(conf2).toEqual({ outcome: "confirmed" });
+
+      const preHash = await sessionAccessHash(sql, kms, KEY_ARN, recovery.tokens.accessToken);
+      const [preRow] = await sql<{ recovery_until: Date | null; second_factor_attempts: number }[]>`
+        select recovery_until, second_factor_attempts
+        from identity.sessions
+        where access_hash = ${preHash}
+      `;
+      expect(preRow?.recovery_until).toEqual(new Date(t1.getTime() + 10 * 60 * 1000));
+
+      const refreshed = await refreshSession(sql, kms, KEY_ARN, {
+        refreshToken: recovery.tokens.refreshToken,
+        now: t3,
+      });
+      expect(refreshed).not.toBeNull();
+      const succHash = await sessionAccessHash(sql, kms, KEY_ARN, refreshed!.accessToken);
+      const [succRow] = await sql<
+        {
+          factor: string | null;
+          fresh_factor_at: Date | null;
+          recovery_until: Date | null;
+          second_factor_attempts: number;
+        }[]
+      >`
+        select factor, fresh_factor_at, recovery_until, second_factor_attempts
+        from identity.sessions
+        where access_hash = ${succHash}
+      `;
+      expect(succRow?.factor).toBe("otp_backup_code");
+      expect(succRow?.fresh_factor_at).toBeNull();
+      expect(succRow?.recovery_until).toEqual(preRow?.recovery_until);
+      expect(succRow?.second_factor_attempts).toBe(preRow?.second_factor_attempts);
+
+      await expect(
+        freshCheckTotp(sql, kms, KEY_ARN, {
+          accessToken: refreshed!.accessToken,
+          now: t4,
+          code: totpCode(key2, stepAt(t4)),
+        }),
+      ).resolves.toEqual({ outcome: "recovery" });
+    } finally {
+      if (createdUserId !== undefined) {
+        await direct`delete from identity.second_factor_events where user_id = ${createdUserId}`;
+        await sql`delete from identity.backup_codes where user_id = ${createdUserId}`;
+        await sql`delete from identity.totp_credentials where user_id = ${createdUserId}`;
+        await sql`delete from identity.sessions where user_id = ${createdUserId}`;
+        await sql`delete from identity.users where id = ${createdUserId}`;
+      }
+      await sql.end({ timeout: 1 });
+      await direct.end({ timeout: 1 });
+    }
+  });
+
+  // Pin 2
+  it("pin 2: refresh carries second_factor_attempts to the successor row", async () => {
+    const now = new Date("2026-11-29T00:00:00.000Z");
+    const later = new Date(now.getTime() + 30_000);
+    const sql = createPlaintextIdentitySql(identityUrl(loadRuntime()));
+    try {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: `pin2-${newId()}@example.test`,
+      });
+      const session = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const preHash = await sessionAccessHash(sql, kms, KEY_ARN, session.accessToken);
+      await sql`
+        update identity.sessions
+        set second_factor_attempts = 3
+        where access_hash = ${preHash}
+      `;
+
+      const rotated = await refreshSession(sql, kms, KEY_ARN, {
+        refreshToken: session.refreshToken,
+        now: later,
+      });
+      expect(rotated).not.toBeNull();
+      const succHash = await sessionAccessHash(sql, kms, KEY_ARN, rotated!.accessToken);
+      const [succRow] = await sql<{ second_factor_attempts: number }[]>`
+        select second_factor_attempts
+        from identity.sessions
+        where access_hash = ${succHash}
+      `;
+      expect(succRow?.second_factor_attempts).toBe(3);
     } finally {
       await sql.end({ timeout: 1 });
     }

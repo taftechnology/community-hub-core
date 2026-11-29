@@ -2544,7 +2544,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
   });
 
   // Pin 120
-  it("a recovery session answers refused to a correct TOTP fresh check and stays without a fresh factor", async () => {
+  it("a recovery session answers recovery to a correct TOTP fresh check and stays without a fresh factor", async () => {
     const now = new Date("2026-11-28T00:00:00.000Z");
     const t1 = new Date(now.getTime() + 30_000);
     const t2 = new Date(t1.getTime() + 30_000);
@@ -2585,14 +2585,14 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
       expect(before?.fresh_factor_at).toBeNull();
       expect(before?.recovery_until).toEqual(new Date(t1.getTime() + TEN_MINUTES_MS));
 
-      // A correct code, inside the recovery window, is refused.
+      // A correct code, inside the recovery window, gives recovery.
       await expect(
         freshCheckTotp(sql, kms, KEY_ARN, {
           accessToken: recovery.tokens.accessToken,
           now: t2,
           code: totpCode(enrolled.key, stepAt(t2)),
         }),
-      ).resolves.toEqual({ outcome: "refused" });
+      ).resolves.toEqual({ outcome: "recovery" });
 
       // Control: the same code from the user's ordinary tenant session is fresh, so the code was
       // right and the recovery session is the only thing wrong with the check above.
@@ -2611,14 +2611,14 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
           now: t3,
           code: totpCode(enrolled.key, stepAt(t3)),
         }),
-      ).resolves.toEqual({ outcome: "refused" });
+      ).resolves.toEqual({ outcome: "recovery" });
 
       expect((await readRecovery())?.fresh_factor_at).toBeNull();
     });
   });
 
   // Pin 121
-  it("a recovery session answers refused to a correct passkey fresh check and stays without a fresh factor", async () => {
+  it("a recovery session answers recovery to a correct passkey fresh check and stays without a fresh factor", async () => {
     const now = new Date("2026-11-28T00:00:00.000Z");
     const t1 = new Date(now.getTime() + 30_000);
     const t2 = new Date(t1.getTime() + 30_000);
@@ -2682,7 +2682,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
           now: t2,
           ...assertion,
         }),
-      ).resolves.toEqual({ outcome: "refused" });
+      ).resolves.toEqual({ outcome: "recovery" });
       expect((await readRecovery())?.fresh_factor_at).toBeNull();
 
       // Control: the same assertion answered by the user's ordinary tenant session is fresh, so
