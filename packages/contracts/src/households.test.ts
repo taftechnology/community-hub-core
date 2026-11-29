@@ -908,6 +908,46 @@ describe("household contract schemas (pin 10)", () => {
     );
   });
 
+  it("a guardian link may carry the label of the family the child lives in, on the link and not in the child", () => {
+    const link = {
+      linkId: VALID_UUID,
+      id: VALID_UUID,
+      guardianId: OTHER_UUID,
+      childId: OTHER_UUID,
+      child: { personId: OTHER_UUID, label: "Child 2" },
+      rights: { consent: true, pickup: false, view: true, manage: false },
+    };
+    expect(
+      householdGuardianLink.safeParse({ ...link, childFamilyLabel: "Harbourne" }).success,
+    ).toBe(true);
+    // It is optional, and it is a label: not empty, not a number.
+    expect(householdGuardianLink.safeParse(link).success).toBe(true);
+    for (const bad of ["", "   ", 7, null, "x".repeat(101)]) {
+      expect(householdGuardianLink.safeParse({ ...link, childFamilyLabel: bad }).success).toBe(
+        false,
+      );
+    }
+    // The child's own entry stays an id and a label: the family's label is not one of its fields.
+    expect(
+      householdGuardianLink.safeParse({
+        ...link,
+        child: { personId: OTHER_UUID, label: "Child 2", familyLabel: "Harbourne" },
+      }).success,
+    ).toBe(false);
+    // And a whole household read answer carries it.
+    expect(
+      readHouseholdResponse.safeParse({
+        householdId: VALID_UUID,
+        version: 1,
+        status: "active",
+        label: "Quillonwick",
+        adults: [],
+        minors: { childCount: 0, children: [] },
+        guardians: [{ ...link, childFamilyLabel: "Harbourne" }],
+      }).success,
+    ).toBe(true);
+  });
+
   it("a household read answer with an adult and a guardian link parses, with the ids it carries", () => {
     // The shape /v1/households/read answers: an adult and a link carry `id` beside their own id.
     const adult = {

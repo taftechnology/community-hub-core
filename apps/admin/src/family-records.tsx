@@ -84,6 +84,9 @@ type GuardianLink = {
   childId: string;
   // Present for a Community Admin only.
   child?: ChildRef | undefined;
+  // Present for a Community Admin only, for a child who lives in another family that has a label:
+  // that family's label. It is the family's own name, an adult-level field, not a field of the child.
+  childFamilyLabel?: string | undefined;
   rights: GuardianRights;
 };
 
@@ -239,11 +242,16 @@ function parseGuardianLink(value: unknown): GuardianLink | null {
   }
   const rightsRecord = isRecord(value.rights) ? value.rights : {};
   const child = parseChildRef(value.child);
+  const childFamilyLabel =
+    typeof value.childFamilyLabel === "string" && value.childFamilyLabel !== ""
+      ? value.childFamilyLabel
+      : null;
   return {
     linkId: value.linkId,
     guardianId: value.guardianId,
     childId: value.childId,
     ...(child === null ? {} : { child }),
+    ...(child === null || childFamilyLabel === null ? {} : { childFamilyLabel }),
     rights: {
       consent: Boolean(rightsRecord.consent),
       pickup: Boolean(rightsRecord.pickup),
@@ -345,7 +353,13 @@ function getGuardianLinkDetails(link: GuardianLink, household: HouseholdDetail) 
   const guardian = household.adults.find((a) => a.personId === link.guardianId);
   const child = link.child ?? household.minors?.children?.find((c) => c.personId === link.childId);
   const guardianName = guardian ? `${guardian.givenName} ${guardian.familyName}` : link.guardianId;
-  const childName = child ? child.label : "Child";
+  // "Child 2 · Harbourne" when the child lives in another family, so the two families' children are
+  // told apart; "Child 1" for a child of this family.
+  const childName = child
+    ? link.childFamilyLabel === undefined
+      ? child.label
+      : `${child.label} · ${link.childFamilyLabel}`
+    : "Child";
   const rightsList = [
     link.rights.consent && "Consent",
     link.rights.pickup && "Pickup",

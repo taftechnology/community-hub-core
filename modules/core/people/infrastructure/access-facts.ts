@@ -82,6 +82,32 @@ export async function householdHasMinor(
   return rows[0]?.found === true;
 }
 
+// Whether an adult has a guardian link to a child who is a minor now (is_minor = true): a child who
+// has turned 18 keeps their links and does not count. A hidden child counts, as it does for the
+// delete's sole-guardian check, which this answers ahead of. It reads clear columns only, writes no
+// audit row and takes no row lock: the delete route calls it after it has locked the contact, so a
+// link added at the same moment (which locks the guardian) is counted or waits for the delete.
+export async function guardianHasMinorLink(
+  tx: AppTransaction,
+  guardianPersonId: string,
+): Promise<boolean> {
+  const rows = await tx<{ found: boolean }[]>`
+    select exists (
+      select 1
+      from app.guardian_links gl
+      join app.persons child
+        on child.id = gl.child_person_id
+       and child.org_id = gl.org_id
+       and child.community_id = gl.community_id
+      where gl.guardian_person_id = ${guardianPersonId}::uuid
+        and gl.org_id = current_setting('app.org_id')::uuid
+        and gl.community_id = current_setting('app.community_id')::uuid
+        and child.is_minor = true
+    ) as found
+  `;
+  return rows[0]?.found === true;
+}
+
 // Whether the child end of a guardian link is a minor; null when the family has no such link. A
 // hidden child counts, because unlinkGuardian reaches their link too.
 export async function guardianLinkChildIsMinor(

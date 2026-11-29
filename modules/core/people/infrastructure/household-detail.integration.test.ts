@@ -1004,6 +1004,76 @@ describe("household detail: a child is a count, or an id and a label (Task 4)", 
     });
   });
 
+  // Second review, L3 (plan amendment A8; spec Behaviour: an adult's guardian links list each child
+  // by their household label, "with the family label when the child lives in another household").
+  // The family's own label is an adult-level field, so it is read only for the caller who may read
+  // it, and it sits on the link, never inside the child's entry, which stays an id and a label.
+  it("pin 140: under admin a guardian link to a child who lives in another family carries that family's label, and only then", async () => {
+    await withFixture(async (fixture) => {
+      const family = await seedFamily(fixture);
+      const other = await seedFamily(
+        fixture,
+        "Harbourne",
+        "aurelia.vanterpool@parish.example.test",
+      );
+      const bare = await seedFamily(fixture, null, "aurelia.bare@parish.example.test");
+      // The product links a guardian to a child of the same family only. A link across two families
+      // can exist from older data, so it is seeded in SQL as the migrator.
+      const crossLinkId = newId();
+      const bareLinkId = newId();
+      await withAppTransaction(fixture.directSql, fixture.scope, async (tx) => {
+        for (const [linkId, childId] of [
+          [crossLinkId, other.childBId],
+          [bareLinkId, bare.childAId],
+        ] as const) {
+          await tx`
+            insert into app.guardian_links (
+              id, org_id, community_id, household_id, guardian_person_id, child_person_id,
+              consent, pickup, view, manage
+            ) values (
+              ${linkId}::uuid, ${fixture.scope.orgId}::uuid, ${fixture.scope.communityId}::uuid,
+              ${family.householdId}::uuid, ${family.adultId}::uuid, ${childId}::uuid,
+              true, false, true, false
+            )
+          `;
+        }
+      });
+
+      const admin = await detailOf(fixture, family.householdId, "admin", true);
+      expect(admin?.guardians).toHaveLength(4);
+      const cross = admin?.guardians.find((link) => link.linkId === crossLinkId);
+      // Child 2 of the other family, by that family's own numbering, with that family's label.
+      expect(cross?.child).toEqual({ personId: other.childBId, label: "Child 2" });
+      expect(cross?.childFamilyLabel).toBe("Harbourne");
+      expect(Object.keys(cross?.child ?? {}).sort()).toEqual(["label", "personId"]);
+      // A child of a family with no label has nothing to add, and neither has a child of this family.
+      const noLabel = admin?.guardians.find((link) => link.linkId === bareLinkId);
+      expect(noLabel?.child).toEqual({ personId: bare.childAId, label: "Child 1" });
+      expect(noLabel).not.toHaveProperty("childFamilyLabel");
+      for (const linkId of [family.linkAId, family.linkBId]) {
+        expect(admin?.guardians.find((link) => link.linkId === linkId)).not.toHaveProperty(
+          "childFamilyLabel",
+        );
+      }
+
+      // The family's label is a restricted field: without the permission to read it, the link
+      // still names the child and says nothing of the family.
+      const unrestricted = await detailOf(fixture, family.householdId, "admin", false);
+      const crossUnrestricted = unrestricted?.guardians.find((link) => link.linkId === crossLinkId);
+      expect(crossUnrestricted?.child).toEqual({ personId: other.childBId, label: "Child 2" });
+      expect(JSON.stringify(unrestricted)).not.toContain("Harbourne");
+
+      // Presence: the links to children are still left out, and the other family's label with them.
+      for (const includeRestricted of [false, true]) {
+        const presence = await detailOf(fixture, family.householdId, "presence", includeRestricted);
+        expect(presence?.guardians).toEqual([]);
+        expect(JSON.stringify(presence)).not.toContain("Harbourne");
+        expect(JSON.stringify(presence)).not.toContain(other.childBId);
+      }
+      expectNoChildValue([admin, unrestricted]);
+    });
+  });
+
   it("pin 34c: readHousehold answers childCount and no child row under presence", async () => {
     await withFixture(async (fixture) => {
       const family = await seedFamily(fixture);

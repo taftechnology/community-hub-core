@@ -498,6 +498,42 @@ describe("contact delete routes against a real database", () => {
     return personId;
   }
 
+  // A child who has turned 18: the row and the guardian link stay, the date of birth stays, and
+  // is_minor is false with the name in its plain columns (persons_name_split). Nothing in the
+  // product does this yet, so it is done in a short committed transaction as the migrator.
+  async function growUp(org: Org, childId: string): Promise<void> {
+    await withAppTransaction(
+      migrator,
+      { orgId: org.orgId, communityId: org.communityId },
+      async (tx) => {
+        await tx`
+          update app.persons
+          set is_minor = false,
+              given_name = 'Grown',
+              family_name = 'Child',
+              given_name_restricted = null,
+              family_name_restricted = null
+          where id = ${childId}::uuid
+        `;
+      },
+    );
+  }
+
+  async function guardianLinkCount(org: Org, guardianId: string): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: org.orgId, communityId: org.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select count(*)::int as n
+          from app.guardian_links
+          where guardian_person_id = ${guardianId}::uuid
+        `;
+        return rows[0]!.n;
+      },
+    );
+  }
+
   async function stateOf(org: Org, personId: string): Promise<PersonState> {
     return withAppTransaction(
       app,
@@ -806,6 +842,183 @@ describe("contact delete routes against a real database", () => {
     expect(await stateOf(org, guardianB)).toEqual(beforeSole);
     expect(await stateOf(org, minorId)).toEqual(minorBefore);
     expect(await auditRows(org, "people.person.deleted")).toHaveLength(1);
+  });
+
+  // Second review of the pull request, M1 (plan amendment A8). A refusal that says "sole guardian"
+  // tells a caller who may not see children that an adult guards one, and that no one else does. So
+  // only a Community Admin deletes an adult who guards a child who is a minor now. Everyone else
+  // gets one empty 403, the sole guardian or not, before the user-link, invitation and
+  // sole-guardian checks, and the denial row names the adult and never a child.
+  it("pin 138: a non-admin deleting an adult who guards a child gets one empty 403, the only guardian or not, and nothing is hidden", async () => {
+    const org = await createOrg("pin138");
+    const caller = await customCaller(org, ["people.view", "people.delete"]);
+    const soleHousehold = await addHousehold(org);
+    const sole = await addAdult(org, "Sole", { householdId: soleHousehold });
+    const soleChild = await addChild(org, soleHousehold, sole);
+    const pairHousehold = await addHousehold(org);
+    const first = await addAdult(org, "First", { householdId: pairHousehold });
+    const second = await addAdult(org, "Second", { householdId: pairHousehold });
+    const pairChild = await addChild(org, pairHousehold, first);
+    await addCoGuardian(org, pairHousehold, second, pairChild.minorId);
+
+    const people = [sole, first, second, soleChild.minorId, pairChild.minorId];
+    const before = await Promise.all(people.map((id) => stateOf(org, id)));
+    expect(await deniedRows(org, caller.userId)).toHaveLength(0);
+
+    const answers: { status: number; body: string }[] = [];
+    for (const adult of [sole, first, second]) {
+      const res = await del(org, caller.accessToken, adult, 1);
+      answers.push({ status: res.status, body: await res.text() });
+    }
+    // One answer for all three: the only guardian, and each of two guardians.
+    expect(answers).toEqual([
+      { status: 403, body: "" },
+      { status: 403, body: "" },
+      { status: 403, body: "" },
+    ]);
+
+    // Nothing is hidden, changed or deleted.
+    expect(await Promise.all(people.map((id) => stateOf(org, id)))).toEqual(before);
+    expect(await auditRows(org, "people.person.deleted")).toHaveLength(0);
+
+    // One denial row for each call. It names the adult only, never a child.
+    const denied = await deniedRows(org, caller.userId);
+    expect(denied.map((row) => row.ids)).toEqual([[sole], [first], [second]]);
+    for (const row of denied) {
+      expect(row.purpose).toBe("people.restricted.read");
+    }
+    const deniedText = JSON.stringify(denied);
+    expect(deniedText).not.toContain(soleChild.minorId);
+    expect(deniedText).not.toContain(pairChild.minorId);
+
+    // The Community Admin keeps today's answers: the only guardian is refused with its code, and
+    // one of two guardians is deleted.
+    const adminSole = await del(org, org.owner.accessToken, sole, 1);
+    expect(adminSole.status).toBe(409);
+    expect(await codeBody(adminSole)).toEqual({ code: "sole_guardian" });
+    expect((await stateOf(org, sole)).deletedAt).toBeNull();
+    const adminPair = await del(org, org.owner.accessToken, first, 1);
+    expect(adminPair.status).toBe(200);
+    expect((await stateOf(org, first)).deletedAt).not.toBeNull();
+    // The admin's calls wrote no denial row.
+    expect(await deniedRows(org, org.owner.userId)).toHaveLength(0);
+  });
+
+  it("pin 141: a non-admin still deletes a parent whose children are all adults, and is refused for a parent of a minor in the same family", async () => {
+    const org = await createOrg("pin141");
+    const caller = await customCaller(org, ["people.view", "people.delete"]);
+    const household = await addHousehold(org);
+    const parent = await addAdult(org, "Parent", { householdId: household });
+    const grown = await addChild(org, household, parent);
+    const other = await addAdult(org, "Other", { householdId: household });
+    const young = await addChild(org, household, other);
+    await growUp(org, grown.minorId);
+    // The link to the grown child stays, and the adult is not a minor any more.
+    expect(await guardianLinkCount(org, parent)).toBe(1);
+
+    const refused = await del(org, caller.accessToken, other, 1);
+    expect(refused.status).toBe(403);
+    expect(await refused.text()).toBe("");
+    expect((await stateOf(org, other)).deletedAt).toBeNull();
+    expect((await stateOf(org, young.minorId)).deletedAt).toBeNull();
+
+    const res = await del(org, caller.accessToken, parent, 1);
+    expect(res.status).toBe(200);
+    personDeleteResponse.parse(await res.json());
+    expect((await stateOf(org, parent)).deletedAt).not.toBeNull();
+    // The refusal above is the only denial row, and it names the other adult.
+    expect((await deniedRows(org, caller.userId)).map((row) => row.ids)).toEqual([[other]]);
+  });
+
+  // The gate is read under the contact's lock, so a guardian link that is being added at the same
+  // moment is either counted or has to wait for the delete. The delete route locks the contact
+  // (FOR UPDATE) before anything else; a link locks the guardian (FOR SHARE) and then the child, the
+  // same order, so the two cannot deadlock. Here the link holds its lock, the delete waits for it,
+  // the link commits, and the delete then sees it. The wait is detected from lock state, not time.
+  it("pin 138c: a guardian link committed while the delete waits for the contact's lock is seen, and the delete is refused", async () => {
+    const org = await createOrg("pin138c");
+    const caller = await customCaller(org, ["people.view", "people.delete"]);
+    const household = await addHousehold(org);
+    const first = await addAdult(org, "First", { householdId: household });
+    const target = await addAdult(org, "Target", { householdId: household });
+    const child = await addChild(org, household, first);
+    // The target guards no child yet, so a delete that did not see the link would go through.
+    expect(await guardianLinkCount(org, target)).toBe(0);
+    const targetBefore = await stateOf(org, target);
+
+    const holder = createPlaintextAppSql(roleUrl(loadRuntime(), "app"));
+    let holderPid = 0;
+    let linked!: () => void;
+    const isLinked = new Promise<void>((resolve) => {
+      linked = resolve;
+    });
+    let release!: () => void;
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    try {
+      const linking = withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(
+          holder,
+          { orgId: org.orgId, communityId: org.communityId },
+          async (tx) => {
+            const rows = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+            holderPid = rows[0]!.pid;
+            await linkGuardian(tx, {
+              now,
+              householdId: household,
+              guardianPersonId: target,
+              childPersonId: child.minorId,
+              consent: true,
+              pickup: false,
+              view: true,
+              manage: false,
+              actorUserId: org.owner.userId,
+            });
+            linked();
+            await released;
+          },
+        ),
+      );
+      linking.catch(() => linked());
+      await isLinked;
+
+      let answered = false;
+      const deleting = del(org, caller.accessToken, target, 1).then((res) => {
+        answered = true;
+        return res;
+      });
+      // Go on when the delete is waiting for a lock the link holds (or has answered without waiting).
+      let blocked = false;
+      for (let tries = 0; tries < 500 && !answered && !blocked; tries += 1) {
+        const rows = await migrator<{ waiting: number }[]>`
+          select count(*)::int as waiting
+          from pg_stat_activity
+          where datname = current_database() and ${holderPid} = any(pg_blocking_pids(pid))
+        `;
+        blocked = (rows[0]?.waiting ?? 0) > 0;
+        if (!blocked) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+      }
+      release();
+      await linking;
+      const res = await deleting;
+
+      expect(blocked, "the delete waited for the link's lock").toBe(true);
+      expect(res.status).toBe(403);
+      expect(await res.text()).toBe("");
+      // The link was committed, and the target was not deleted.
+      expect(await guardianLinkCount(org, target)).toBe(1);
+      expect(await stateOf(org, target)).toEqual(targetBefore);
+      expect(await auditRows(org, "people.person.deleted")).toHaveLength(0);
+      const denied = await deniedRows(org, caller.userId);
+      expect(denied.map((row) => row.ids)).toEqual([[target]]);
+      expect(JSON.stringify(denied)).not.toContain(child.minorId);
+    } finally {
+      release();
+      await holder.end({ timeout: 1 });
+    }
   });
 
   it("delete maps a deadlock to an empty 409", async () => {

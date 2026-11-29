@@ -102,6 +102,7 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   hasGuardianView: ["checked", "a fact about a link; no field"],
   personIsMinor: ["checked", "a fact about a person; no field"],
   householdHasMinor: ["checked", "a fact about a family; no field"],
+  guardianHasMinorLink: ["checked", "a fact about a guardian; no field"],
   guardianLinkChildIsMinor: ["checked", "a fact about a guardian link; no field"],
   lifeEventPersonIsMinor: ["checked", "a fact about a life event; no field"],
   moveAdult: ["minor-refused", "a minor cannot be moved"],
@@ -588,6 +589,7 @@ addForEachChild("hasGuardianView", false, (x, child) =>
   people.hasGuardianView(x.tx, x.t.adultId, child.id),
 );
 add("householdHasMinor", false, "", (x) => people.householdHasMinor(x.tx, x.t.householdId));
+add("guardianHasMinorLink", false, "", (x) => people.guardianHasMinorLink(x.tx, x.t.adultId));
 for (const slot of [0, 1] as const) {
   add("guardianLinkChildIsMinor", false, `link ${slot + 1}`, (x) =>
     people.guardianLinkChildIsMinor(x.tx, {

@@ -350,6 +350,10 @@ export const householdGuardianLink = z
     childId: uuid,
     // Present only for a Community Admin: the child as an id and a label.
     child: householdChildRef.optional(),
+    // Present only for a Community Admin who may read the family's own label, and only for a link
+    // to a child who lives in another family that has one: that family's label (an adult-level
+    // field). It sits here, not in `child`, which stays an id and a label.
+    childFamilyLabel: name.optional(),
     rights: householdGuardianRights,
   })
   .strict();

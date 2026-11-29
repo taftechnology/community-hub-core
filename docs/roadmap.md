@@ -461,6 +461,8 @@ A child's life event can be added in the admin but not edited, because the child
 
 Add minor with a child as the guardian answers 400 to a Community Admin, where a missing id answers 404. Only a Community Admin can send a child's id, so it is not an oracle.
 
+A refused delete of an adult, or a refused move of an adult (`409 adult_cannot_move_with_links`, sent to staff who hold `people.manage` and `people.restricted.read` and are not a Community Admin), can show that an adult is a guardian of a child, but not whose. The project owner accepted this residual on 2026-11-29 (ADR 0017 point 7). Only a Community Admin deletes an adult who is a guardian of a child under 18; anyone else gets an empty 403.
+
 The child write gates (`community_admin`) live in the routes, as every permission check in this codebase does. No in-process caller exists outside the routes. A later caller must apply the same gate.
 
 Some `apps/api` integration files depend on the order of the tests inside the file, found by shuffled runs while this chunk was built. A later chore should make each file order-independent.

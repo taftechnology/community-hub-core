@@ -2130,6 +2130,39 @@ describe("household routes real-database integration (finding 4)", () => {
     expect((await rename(family.householdId, "Marazion", ownerA1Token)).status).toBe(200);
   });
 
+  // Second review of the pull request, "settings no test pins" 5. A hidden child is still the
+  // family's child until they are purged, so a family whose only child is hidden is still a family
+  // with a child: only a Community Admin renames it. The function-level answer was pinned already;
+  // this pins it where a caller meets it.
+  it("pin 142: a non-admin with people.manage and people.restricted.read renaming a family whose only child is hidden gets 403, and nothing changes", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    await setChildHidden(scope, family.childId!, true);
+    const rename = (householdId: string) =>
+      post(
+        "/v1/households/rename",
+        { communitySlug: slugA1, householdId, version: 1, label: "Marazion" },
+        orgAdminToken,
+      );
+
+    const before = await familyState(scope, family.householdId);
+    const res = await rename(family.householdId);
+    expect(res.status).toBe(403);
+    expect(await res.text()).toBe("");
+    const after = await familyState(scope, family.householdId);
+    expect(after.rows).toEqual(before.rows);
+    expect(after.audit).toBe(before.audit + 1);
+    expect(await lastAudit(scope)).toEqual({
+      action: "people.permission.denied",
+      purpose: "people.restricted.read",
+      target_ids: [orgIdA, communityIdA1],
+    });
+
+    // The same caller renames a family that has no child at all, so the refusal is the child's.
+    const adultsOnly = await seedFamily(scope, { child: false });
+    expect((await rename(adultsOnly.householdId)).status).toBe(200);
+  });
+
   it("a non-admin rename waits for a child who is being added, and is then refused", async () => {
     const scope = { orgId: orgIdA, communityId: communityIdA1 };
     const family = await seedFamily(scope, { child: false });
@@ -2192,6 +2225,55 @@ describe("household routes real-database integration (finding 4)", () => {
     } finally {
       release();
       await direct.end({ timeout: 1 });
+    }
+  });
+
+  // Second review of the pull request, L3. A Community Admin's household read shows a guardian link to
+  // a child who lives in another family with that family's label (spec Behaviour), on the link, and
+  // the strict contract carries it. Everyone else gets no link to a child at all, and so no label.
+  it("a Community Admin's household read carries the label of the family a guarded child lives in, and no one else's read carries the link", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const mine = await seedFamily(scope, { child: false });
+    const theirs = await seedFamily(scope, { child: true });
+    const crossLinkId = newId();
+    const direct = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+    try {
+      // The product links a guardian to a child of the same family only, so a link across two
+      // families (which older data can hold) is seeded in SQL as the migrator.
+      await withAppTransaction(direct, scope, async (tx) => {
+        await tx`
+          insert into app.guardian_links (
+            id, org_id, community_id, household_id, guardian_person_id, child_person_id,
+            consent, pickup, view, manage
+          ) values (
+            ${crossLinkId}::uuid, ${scope.orgId}::uuid, ${scope.communityId}::uuid,
+            ${mine.householdId}::uuid, ${mine.firstAdultId}::uuid, ${theirs.childId}::uuid,
+            true, false, true, false
+          )
+        `;
+      });
+    } finally {
+      await direct.end({ timeout: 1 });
+    }
+    const read = (token: string) =>
+      post("/v1/households/read", { communitySlug: slugA1, householdId: mine.householdId }, token);
+
+    const admin = await read(ownerA1Token);
+    expect(admin.status).toBe(200);
+    // Strict: the answer parses only if the contract names the field.
+    const parsed = readHouseholdResponse.parse(await admin.json());
+    const link = parsed.guardians.find((entry) => entry.linkId === crossLinkId);
+    expect(link?.child).toEqual({ personId: theirs.childId, label: "Child 1" });
+    expect(link?.childFamilyLabel).toBe("Wexcombe");
+
+    for (const token of [orgAdminToken, restrictedOnlyToken, viewOnlyToken]) {
+      const res = await read(token);
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(readHouseholdResponse.parse(JSON.parse(text)).guardians).toEqual([]);
+      expect(text).not.toContain(theirs.childId);
+      expect(text).not.toContain("childFamilyLabel");
+      expect(text).not.toContain("Child 1");
     }
   });
 

@@ -21,6 +21,7 @@ import {
   createHousehold,
   createLifeEvent,
   createPerson,
+  guardianHasMinorLink,
   guardianLinkChildIsMinor,
   hasGuardianView,
   householdHasMinor,
@@ -354,6 +355,130 @@ describe("access facts", () => {
         expect(await householdHasMinor(tx, seeded.familyId)).toBe(true);
         expect(await guardianLinkChildIsMinor(tx, linkOf)).toBe(true);
         expect(await lifeEventPersonIsMinor(tx, seeded.childEventId)).toBeNull();
+      });
+    } finally {
+      await direct.end({ timeout: 1 });
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("guardianHasMinorLink: an adult who guards a child who is a minor now, a hidden child included, an adult child and another community not", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    const organisationId = newId();
+    const communityId = newId();
+    const otherCommunityId = newId();
+    const kms = createLocalKmsPort();
+    const inCommunity = <T>(id: string, run: (tx: AppTransaction) => Promise<T>): Promise<T> =>
+      withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, { orgId: organisationId, communityId: id }, run),
+      );
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${organisationId}, ${`access-facts-guard-${organisationId}`}, 'au', 'implicit')
+        `;
+        for (const id of [communityId, otherCommunityId]) {
+          await tx`
+            insert into platform.communities (id, organisation_id, slug, region)
+            values (${id}, ${organisationId}, ${`access-facts-guard-${id}`}, 'au')
+          `;
+        }
+      });
+
+      const seeded = await inCommunity(communityId, async (tx) => {
+        const family = await createHousehold(tx, kms, KEY_ARN, {
+          now: NOW,
+          label: null,
+          actorUserId: null,
+        });
+        const person = (declaredAdult: boolean, givenName: string) =>
+          createPerson(tx, kms, KEY_ARN, {
+            now: NOW,
+            declaredAdult,
+            householdId: family.householdId,
+            dateOfBirth: null,
+            givenName,
+            familyName: "Example",
+            email: null,
+            phone: null,
+            actorUserId: null,
+          });
+        const link = (guardianId: string, childId: string) =>
+          linkGuardian(tx, {
+            now: NOW,
+            householdId: family.householdId,
+            guardianPersonId: guardianId,
+            childPersonId: childId,
+            consent: true,
+            pickup: false,
+            view: true,
+            manage: false,
+            actorUserId: null,
+          });
+        const ofMinor = await person(true, "Ada");
+        const ofGrown = await person(true, "Bea");
+        const ofHidden = await person(true, "Cleo");
+        const noLinks = await person(true, "Dot");
+        const minor = await person(false, "Quillon");
+        const grown = await person(false, "Zephyrine");
+        const hidden = await person(false, "Marigold");
+        await link(ofMinor.personId, minor.personId);
+        await link(ofGrown.personId, grown.personId);
+        await link(ofHidden.personId, hidden.personId);
+        return {
+          ofMinor: ofMinor.personId,
+          ofGrown: ofGrown.personId,
+          ofHidden: ofHidden.personId,
+          noLinks: noLinks.personId,
+          grownId: grown.personId,
+          hiddenId: hidden.personId,
+        };
+      });
+
+      // One child turns 18 (the row and the link stay, is_minor is false), and one is hidden. The
+      // user triggers refuse both today, so they are done as the migrator.
+      await withAppTransaction(direct, { orgId: organisationId, communityId }, async (tx) => {
+        await tx`
+          update app.persons
+          set is_minor = false,
+              age_basis = 'declared_adult',
+              given_name = 'Grown',
+              family_name = 'Child',
+              given_name_restricted = null,
+              family_name_restricted = null
+          where id = ${seeded.grownId}::uuid
+        `;
+        await tx.unsafe("ALTER TABLE app.persons DISABLE TRIGGER USER");
+        await tx`
+          update app.persons
+          set deleted_at = now() - interval '1 hour', deleted_by = ${newId()}::uuid
+          where id = ${seeded.hiddenId}::uuid
+        `;
+        await tx.unsafe("ALTER TABLE app.persons ENABLE TRIGGER USER");
+      });
+
+      await inCommunity(communityId, async (tx) => {
+        const audits = () => tx<{ n: number }[]>`select count(*)::int as n from app.audit_events`;
+        const before = await audits();
+        expect(await guardianHasMinorLink(tx, seeded.ofMinor)).toBe(true);
+        // A child who has turned 18 is not a minor now: the adult's link to them does not count.
+        expect(await guardianHasMinorLink(tx, seeded.ofGrown)).toBe(false);
+        // A hidden child is still a child, as for the delete's sole-guardian check.
+        expect(await guardianHasMinorLink(tx, seeded.ofHidden)).toBe(true);
+        expect(await guardianHasMinorLink(tx, seeded.noLinks)).toBe(false);
+        expect(await guardianHasMinorLink(tx, newId())).toBe(false);
+        expect(await audits()).toEqual(before);
+      });
+
+      // Another community of the same organisation sees none of it.
+      await inCommunity(otherCommunityId, async (tx) => {
+        expect(await guardianHasMinorLink(tx, seeded.ofMinor)).toBe(false);
+        expect(await guardianHasMinorLink(tx, seeded.ofHidden)).toBe(false);
       });
     } finally {
       await direct.end({ timeout: 1 });

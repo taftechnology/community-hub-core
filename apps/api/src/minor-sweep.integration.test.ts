@@ -290,6 +290,64 @@ const SEEDS: Record<
   },
 };
 
+// Second review, M1 and M2 (plan amendment A8). In each community, a second family: an adult with no
+// user link and no invitation, who is the only guardian of one child. A delete of that adult is the
+// call that used to answer 409 sole_guardian to a caller who may not see children. The child's
+// values are searched for in every answer like the others', and no child's month and day is any
+// adult's.
+type SoloSeed = { guardian: AdultSeed; child: Omit<ChildSeed, "place" | "notes"> };
+
+const SOLO: Record<TenantKey, SoloSeed> = {
+  a1: {
+    guardian: {
+      givenName: "Philomena",
+      familyName: "Ashgrove",
+      email: "philomena.ashgrove@sweep.example.test",
+      phone: "+61400555340",
+      dateOfBirth: "1981-10-09",
+    },
+    child: {
+      givenName: "Thaddeline",
+      familyName: "Ravenscombe",
+      email: "thaddeline.ravenscombe@sweep.example.test",
+      phone: "+61400555351",
+      dateOfBirth: "2017-04-22",
+    },
+  },
+  a2: {
+    guardian: {
+      givenName: "Isidora",
+      familyName: "Pennywhistle",
+      email: "isidora.pennywhistle@sweep.example.test",
+      phone: "+61400555341",
+      dateOfBirth: "1977-12-12",
+    },
+    child: {
+      givenName: "Bartholomina",
+      familyName: "Lindqvistrow",
+      email: "bartholomina.lindqvistrow@sweep.example.test",
+      phone: "+61400555352",
+      dateOfBirth: "2019-08-13",
+    },
+  },
+  b1: {
+    guardian: {
+      givenName: "Leopold",
+      familyName: "Wrenfield",
+      email: "leopold.wrenfield@sweep.example.test",
+      phone: "+61400555342",
+      dateOfBirth: "1983-05-15",
+    },
+    child: {
+      givenName: "Evangelina",
+      familyName: "Moorcroftly",
+      email: "evangelina.moorcroftly@sweep.example.test",
+      phone: "+61400555353",
+      dateOfBirth: "2020-10-31",
+    },
+  },
+};
+
 function birthdayMd(dateOfBirth: string): number {
   const [, month, day] = dateOfBirth.split("-");
   return Number(month) * 100 + Number(day);
@@ -304,6 +362,9 @@ type Target = {
   eventIds: [string, string];
   adultEventId: string;
   linkIds: [string, string];
+  // The second family: its only guardian (version 1) and the child they alone guard.
+  soloGuardianId: string;
+  soloChildId: string;
 };
 
 // What the sweep looks for. A field value of a child is checked in every answer. A child's person
@@ -338,8 +399,109 @@ function seededChildren(targets: readonly Target[]): SeededChild[] {
         ],
       });
     });
+    const solo = SOLO[target.key].child;
+    out.push({
+      label: `${target.key} solo child`,
+      fields: [
+        ["given name", solo.givenName],
+        ["family name", solo.familyName],
+        ["email", solo.email],
+        ["phone", solo.phone],
+        ["phone digits", solo.phone.slice(1)],
+        ["date of birth", solo.dateOfBirth],
+      ],
+      birthdayMd: birthdayMd(solo.dateOfBirth),
+      ids: [["person id", target.soloChildId]],
+    });
   }
   return out;
+}
+
+// What a caller who is not a Community Admin may never be sent about a child, as keys and shapes
+// (second review, M2). The value and id scans above catch a seeded value; they cannot see a key such
+// as ageBasis, a flag, or a child entry with more fields than an id and a label. An adult's own
+// record has some of these keys (the adult read and the adult list send ageBasis, birthdayMd,
+// dateOfBirth and age) and says so with `isMinor: false` beside them, so only an object that does not
+// say so is checked for them.
+const CHILD_ONLY_KEYS: readonly string[] = ["ageBasis", "age", "birthdayMd", "dateOfBirth"];
+
+function walkKeys(
+  value: unknown,
+  path: string,
+  visit: (record: Record<string, unknown>, path: string) => void,
+): void {
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      walkKeys(item, `${path}[]`, visit);
+    }
+    return;
+  }
+  if (typeof value !== "object" || value === null) {
+    return;
+  }
+  const record = value as Record<string, unknown>;
+  visit(record, path);
+  for (const [key, inner] of Object.entries(record)) {
+    walkKeys(inner, `${path}.${key}`, visit);
+  }
+}
+
+function parsedAnswer(text: string): unknown {
+  if (text === "") {
+    return undefined;
+  }
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+// For a caller who is not a Community Admin. Names the leaks without printing a value.
+function childKeyLeaks(text: string): string[] {
+  const found: string[] = [];
+  walkKeys(parsedAnswer(text), "$", (record, path) => {
+    const adultRecord = record.isMinor === false;
+    for (const [key, inner] of Object.entries(record)) {
+      if (!adultRecord && CHILD_ONLY_KEYS.includes(key)) {
+        found.push(`${path}.${key}`);
+      }
+      if ((key === "isMinor" || key === "minor") && inner === true) {
+        found.push(`${path}.${key}: true`);
+      }
+      // A list of children, or one child, is for a Community Admin only: a family answers a count.
+      if (key === "children" || key === "child") {
+        found.push(`${path}.${key}`);
+      }
+    }
+  });
+  // A child's display label, wherever it sits.
+  if (/"label"\s*:\s*"Child \d+/.test(text)) {
+    found.push("a child label");
+  }
+  return found;
+}
+
+// For a Community Admin's answers: a child entry is an id and a label and nothing more.
+function childEntryLeaks(text: string): string[] {
+  const found: string[] = [];
+  walkKeys(parsedAnswer(text), "$", (record, path) => {
+    for (const key of ["children", "child"]) {
+      const inner = record[key];
+      const entries = Array.isArray(inner) ? inner : inner === undefined ? [] : [inner];
+      for (const entry of entries) {
+        if (typeof entry !== "object" || entry === null) {
+          found.push(`${path}.${key}: not an object`);
+          continue;
+        }
+        const extra = Object.keys(entry).filter((k) => k !== "personId" && k !== "label");
+        if (extra.length > 0) {
+          found.push(`${path}.${key}: ${extra.join(", ")}`);
+        }
+      }
+    }
+  });
+  return found;
 }
 
 // Names the leaks without printing a value.
@@ -480,6 +642,11 @@ const ROUTES: Record<string, RouteSpec> = {
     schema: personDeleteBody,
     nonAdmin: ({ target }) => [
       call("a child", { personId: target.childIds[0], version: NO_VERSION }),
+      // Second review, M1. The adult has no user link and no invitation, and the right version, so
+      // the call gets past the version check to the guardian checks. A caller who is not a Community
+      // Admin is refused with an empty 403 before them. Where the gate is missing, the only
+      // guardian is told so with a 409 and a code (and a guardian of two would be deleted).
+      call("the only guardian of a child", { personId: target.soloGuardianId, version: 1 }),
     ],
   },
   "POST /v1/people/restore": {
@@ -860,13 +1027,22 @@ const ROUTES: Record<string, RouteSpec> = {
 // ---------------------------------------------------------------------------------------------
 
 type CallerName =
-  "staff" | "safeguarding_officer" | "custom_restricted" | "custom_all" | "org_admin" | "member";
+  | "staff"
+  | "safeguarding_officer"
+  | "custom_restricted"
+  | "custom_all"
+  | "org_admin"
+  | "org_owner"
+  | "member";
 const NON_ADMIN: readonly CallerName[] = [
   "staff",
   "safeguarding_officer",
   "custom_restricted",
   "custom_all",
   "org_admin",
+  // Second review, L2: the owner of the organisation, with no community_admin grant. The spec names
+  // the role, and it holds every permission an organisation role can.
+  "org_owner",
   "member",
 ];
 
@@ -910,6 +1086,7 @@ describe("the route sweep (pins 79, 80)", () => {
 
   const targets = {} as Record<TenantKey, Target>;
   const tokens = {} as Record<CallerName | "community_admin", string>;
+  const callerUserIds = {} as Record<CallerName | "community_admin", string>;
   let memberUserId = "";
   let groupId = "";
   let registry: Array<{ file: string; key: string }> = [];
@@ -1013,6 +1190,38 @@ describe("the route sweep (pins 79, 80)", () => {
           actorUserId,
           now,
         });
+        // The second family: one adult, who is the only guardian of one child. The adult has no user
+        // link and no invitation, so a delete of them reaches the guardian checks.
+        const soloHousehold = await createHousehold(tx, kms, KEY_ARN, {
+          now,
+          label: "Solo family",
+          actorUserId,
+        });
+        const soloGuardian = await createPerson(tx, kms, KEY_ARN, {
+          now,
+          declaredAdult: true,
+          householdId: soloHousehold.householdId,
+          ...SOLO[key].guardian,
+          actorUserId,
+        });
+        const soloChild = await createPerson(tx, kms, KEY_ARN, {
+          now,
+          declaredAdult: false,
+          householdId: soloHousehold.householdId,
+          ...SOLO[key].child,
+          actorUserId,
+        });
+        await linkGuardian(tx, {
+          now,
+          householdId: soloHousehold.householdId,
+          guardianPersonId: soloGuardian.personId,
+          childPersonId: soloChild.personId,
+          consent: true,
+          pickup: true,
+          view: true,
+          manage: false,
+          actorUserId,
+        });
         const [childOne, childTwo] = childIds;
         const [eventOne, eventTwo] = eventIds;
         const [linkOne, linkTwo] = linkIds;
@@ -1035,6 +1244,8 @@ describe("the route sweep (pins 79, 80)", () => {
           eventIds: [eventOne, eventTwo] as [string, string],
           adultEventId: adultEvent.eventId,
           linkIds: [linkOne, linkTwo] as [string, string],
+          soloGuardianId: soloGuardian.personId,
+          soloChildId: soloChild.personId,
         };
       }),
     );
@@ -1186,16 +1397,19 @@ describe("the route sweep (pins 79, 80)", () => {
     // The callers: one per role the spec names, and a Community Admin.
     const admin = await signIn("sw-admin");
     tokens.community_admin = admin.accessToken;
+    callerUserIds.community_admin = admin.userId;
     const sessions = {
       staff: await signIn("sw-staff"),
       safeguarding_officer: await signIn("sw-safeguarding"),
       custom_restricted: await signIn("sw-restricted"),
       custom_all: await signIn("sw-all"),
       org_admin: await signIn("sw-orgadmin"),
+      org_owner: await signIn("sw-orgowner"),
       member: await signIn("sw-member"),
     };
     for (const name of NON_ADMIN) {
       tokens[name] = sessions[name].accessToken;
+      callerUserIds[name] = sessions[name].userId;
     }
     memberUserId = sessions.member.userId;
     const childLinked = await signIn("sw-childlinked");
@@ -1243,6 +1457,7 @@ describe("the route sweep (pins 79, 80)", () => {
         });
         await grant(sessions.custom_all.userId, null, allRole.customRoleId);
         await grant(sessions.org_admin.userId, "org_admin", null);
+        await grant(sessions.org_owner.userId, "org_owner", null);
         await grant(sessions.member.userId, "member", null);
         await grant(childLinked.userId, "member", null);
       }),
@@ -1312,7 +1527,7 @@ describe("the route sweep (pins 79, 80)", () => {
         { aim: "other community", target: targets.a2, slug: slugs.a1 },
         { aim: "other organisation", target: targets.b1, slug: slugs.a1 },
       ];
-      if (name === "org_admin") {
+      if (name === "org_admin" || name === "org_owner") {
         aims.push({ aim: "own, second community", target: targets.a2, slug: slugs.a2 });
       }
       for (const [route, spec] of Object.entries(ROUTES)) {
@@ -1416,7 +1631,8 @@ describe("the route sweep (pins 79, 80)", () => {
 
   it("pin 80: no non-admin response carries a seeded minor's name, id, life-event id, email, phone or DOB", () => {
     const children = seededChildren(everyTarget());
-    expect(children).toHaveLength(6);
+    // Two children in each family, and the one child of each second family.
+    expect(children).toHaveLength(9);
     const nonAdmin = results.filter((r) => r.caller !== "community_admin");
     expect(nonAdmin.length).toBeGreaterThan(500);
 
@@ -1428,6 +1644,222 @@ describe("the route sweep (pins 79, 80)", () => {
       }
     }
     expect(leaks).toEqual([]);
+  });
+
+  // Second review, M2. The scans above look for the values the sweep seeded. A leak of anything
+  // else, a derived value such as an age basis, a flag, or a child entry with a field the contract
+  // does not name, passes them. So every answer a caller who is not a Community Admin gets is also
+  // checked by its keys and shapes, with no seeded value needed.
+  it("pin 139: no non-admin response carries a child's age, age basis, birthday, date of birth, minor flag, child entry or child label", () => {
+    const nonAdmin = results.filter((r) => r.caller !== "community_admin");
+    expect(nonAdmin.length).toBeGreaterThan(500);
+    // The answers that hold an object are the ones the scan reads, so it is not looking at nothing.
+    expect(nonAdmin.filter((r) => parsedAnswer(r.text) !== undefined).length).toBeGreaterThan(100);
+
+    const leaks: string[] = [];
+    for (const result of nonAdmin) {
+      for (const kind of childKeyLeaks(result.text)) {
+        leaks.push(`${result.caller} ${result.route} (${result.aim}, ${result.label}): ${kind}`);
+      }
+    }
+    expect(leaks).toEqual([]);
+
+    // The Community Admin's child entries are an id and a label and nothing more.
+    const adminLeaks: string[] = [];
+    for (const result of results.filter((r) => r.caller === "community_admin")) {
+      for (const kind of childEntryLeaks(result.text)) {
+        adminLeaks.push(`${result.route} (${result.label}): ${kind}`);
+      }
+    }
+    expect(adminLeaks).toEqual([]);
+    // And the admin does get child entries, so that scan is not vacuous either.
+    const family = results.find(
+      (r) => r.caller === "community_admin" && r.route === "POST /v1/households/read",
+    );
+    expect(childEntryLeaks(family?.text ?? "")).toEqual([]);
+    expect(JSON.parse(family?.text ?? "{}")).toMatchObject({
+      minors: {
+        children: [{ personId: targets.a1.childIds[0] }, { personId: targets.a1.childIds[1] }],
+      },
+    });
+  });
+
+  it("the key scanner finds each kind of child key and shape it is looking for, and leaves an adult's own record alone", () => {
+    const hit = (text: string): boolean => childKeyLeaks(text).length > 0;
+    expect(hit('{"minors":{"childCount":2,"ageBasis":"date_of_birth"}}')).toBe(true);
+    expect(hit('{"items":[{"personId":"x","age":7}]}')).toBe(true);
+    expect(hit('{"birthdayMd":314}')).toBe(true);
+    expect(hit('{"dateOfBirth":"2018-03-14"}')).toBe(true);
+    expect(hit('{"contact":{"personId":"x","isMinor":true}}')).toBe(true);
+    expect(hit('{"contact":{"personId":"x","minor":true}}')).toBe(true);
+    expect(hit('{"minors":{"childCount":1,"children":[{"personId":"x","label":"Child 1"}]}}')).toBe(
+      true,
+    );
+    expect(hit('{"guardians":[{"linkId":"x","child":{"personId":"x","label":"Child 1"}}]}')).toBe(
+      true,
+    );
+    expect(hit('{"rows":[{"label":"Child 2 \\u00b7 Harbourne"}]}')).toBe(true);
+    // An adult's own record has these keys and says it is an adult's.
+    expect(
+      hit(
+        '{"personId":"x","isMinor":false,"ageBasis":"declared_adult","birthdayMd":202,"dateOfBirth":"1984-02-02"}',
+      ),
+    ).toBe(false);
+    expect(hit('{"items":[{"personId":"x","isMinor":false,"age":41}],"nextCursor":null}')).toBe(
+      false,
+    );
+    // A count, a flag that is false and an empty answer are fine.
+    expect(hit('{"minors":{"childCount":2}}')).toBe(false);
+    expect(hit('{"contact":{"personId":"x","minor":false}}')).toBe(false);
+    expect(hit("")).toBe(false);
+
+    const entry = (extra: string): string =>
+      `{"minors":{"children":[{"personId":"x","label":"Child 1"${extra}}]}}`;
+    expect(childEntryLeaks(entry(""))).toEqual([]);
+    expect(childEntryLeaks(entry(',"ageBasis":"unknown"'))).not.toEqual([]);
+    expect(childEntryLeaks(entry(',"givenName":"x"'))).not.toEqual([]);
+    expect(
+      childEntryLeaks('{"guardians":[{"child":{"personId":"x","label":"Child 1","age":7}}]}'),
+    ).not.toEqual([]);
+  });
+
+  // Second review, M1. Each caller who is not a Community Admin deleted the adult who is the only
+  // guardian of a child, in its own community (and, for the two organisation roles, in the second
+  // community). The answer is one empty 403 for all of them, whatever their permissions. For the
+  // callers whose permissions carry them to the new gate, the gate refused them, and its denial row
+  // names the adult and no child.
+  it("pin 138b: deleting the only guardian of a child is an empty 403 for every caller who is not a Community Admin, and nothing is hidden", async () => {
+    const route = "POST /v1/people/delete";
+    const label = "the only guardian of a child";
+    const answerOf = (caller: CallerName, aim: string): Result | undefined =>
+      results.find(
+        (r) => r.route === route && r.caller === caller && r.aim === aim && r.label === label,
+      );
+
+    for (const name of NON_ADMIN) {
+      const own = answerOf(name, "own");
+      expect(own, `${name} own`).toBeDefined();
+      expect([own?.status, own?.text], name).toEqual([403, ""]);
+    }
+    for (const name of ["org_admin", "org_owner"] as const) {
+      const second = answerOf(name, "own, second community");
+      expect([second?.status, second?.text], `${name} second community`).toEqual([403, ""]);
+    }
+    // A guardian in another community or organisation is a missing person to everyone.
+    for (const name of NON_ADMIN) {
+      for (const aim of ["other community", "other organisation"]) {
+        const other = answerOf(name, aim);
+        expect(other?.status, `${name} ${aim}`).toBeDefined();
+        expect(other?.text, `${name} ${aim}`).toBe("");
+      }
+    }
+
+    // The callers that hold people.view and people.delete were refused by the gate, once each in the
+    // community they called, and the row names the adult only.
+    const reaches = ["custom_all", "org_admin", "org_owner"];
+    const denialsFor = async (userId: string, adultId: string) =>
+      directSql<{ purpose: string; target_ids: string[] }[]>`
+        select purpose, target_ids::text[] as target_ids
+        from app.audit_events
+        where action = 'people.permission.denied'
+          and actor_id = ${userId}::uuid
+          and ${adultId}::uuid = any(target_ids)
+      `;
+    for (const name of NON_ADMIN) {
+      const rows = await denialsFor(callerUserIds[name], targets.a1.soloGuardianId);
+      expect(rows.length, `${name} denial rows for the adult`).toBe(reaches.includes(name) ? 1 : 0);
+      for (const row of rows) {
+        expect(row.purpose).toBe("people.restricted.read");
+        expect(row.target_ids).toEqual([targets.a1.soloGuardianId]);
+        expect(JSON.stringify(row)).not.toContain(targets.a1.soloChildId);
+      }
+    }
+    for (const name of ["org_admin", "org_owner"] as const) {
+      const rows = await denialsFor(callerUserIds[name], targets.a2.soloGuardianId);
+      expect(rows.length, `${name} second community`).toBe(1);
+    }
+
+    // Nothing was deleted, and the guardian and the child are still there.
+    for (const target of everyTarget()) {
+      const left = await directSql<{ id: string; deleted_at: Date | null; version: number }[]>`
+        select id::text as id, deleted_at, version
+        from app.persons
+        where id in (${target.soloGuardianId}::uuid, ${target.soloChildId}::uuid)
+      `;
+      expect(left.length, target.key).toBe(2);
+      expect(left.filter((row) => row.deleted_at !== null)).toEqual([]);
+      expect(
+        left.every((row) => row.version === 1),
+        target.key,
+      ).toBe(true);
+    }
+
+    // The caller who holds every permission is not refused for an adult who guards no child, so
+    // the 403 above is the gate's and not a missing permission or a missing route.
+    const control = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopes.a1, async (tx) => {
+        const created = await createPerson(tx, kms, KEY_ARN, {
+          now,
+          declaredAdult: true,
+          householdId: null,
+          dateOfBirth: null,
+          givenName: "Controlla",
+          familyName: "Nochild",
+          email: null,
+          phone: null,
+          actorUserId: callerUserIds.community_admin,
+        });
+        return created.personId;
+      }),
+    );
+    const deleted = await postRoute(
+      "/v1/people/delete",
+      { communitySlug: slugs.a1, personId: control, version: 1 },
+      tokens.custom_all,
+    );
+    expect(deleted.status).toBe(200);
+  });
+
+  // Second review, L2. An organisation owner with no community_admin grant holds every permission an
+  // organisation role can and still sees no child: the same answers as the organisation
+  // administrator's, with the count only.
+  it("an org_owner with no community_admin grant is reached, is not a Community Admin, and sees no child", () => {
+    const pick = (route: string, label: string, aim = "own"): Result => {
+      const found = results.find(
+        (r) => r.caller === "org_owner" && r.route === route && r.label === label && r.aim === aim,
+      );
+      if (found === undefined) {
+        throw new Error(`no result for org_owner ${route} ${label}`);
+      }
+      return found;
+    };
+    const family = pick("POST /v1/households/read", "the family");
+    expect(family.status).toBe(200);
+    expect(JSON.parse(family.text)).toMatchObject({ minors: { childCount: 2 } });
+    expect(JSON.parse(family.text).minors).toEqual({ childCount: 2 });
+    expect(pick("POST /v1/households/read", "the family", "own, second community").status).toBe(
+      200,
+    );
+    expect(pick("POST /v1/people/list", "adults").status).toBe(200);
+    expect(pick("POST /v1/people/list", "minors").status).toBe(403);
+    expect(pick("POST /v1/people/read", "a child").status).toBe(404);
+    expect(pick("POST /v1/people/life-events/list", "a child").status).toBe(404);
+    for (const label of ["a name", "a date of birth"]) {
+      expect(pick("POST /v1/people/minors/view", label).status).toBe(403);
+    }
+    const children = seededChildren(everyTarget());
+    const mine = results.filter((r) => r.caller === "org_owner");
+    expect(mine.length).toBeGreaterThan(80);
+    for (const result of mine) {
+      expect(
+        [
+          ...fieldLeaks(result.text, children),
+          ...idLeaks(result.text, children),
+          ...childKeyLeaks(result.text),
+        ],
+        `${result.route} (${result.aim}, ${result.label})`,
+      ).toEqual([]);
+    }
   });
 
   it("pin 80b: the grants list leaves out a user's link to a child for a non-admin, and shows it to a Community Admin", () => {
@@ -1648,6 +2080,9 @@ describe("the route sweep (pins 79, 80)", () => {
     // and is not a Community Admin in either
     expect(rolesOf("org_admin", "own")).toEqual({ communityAdmin: false });
     expect(rolesOf("org_admin", "own, second community")).toEqual({ communityAdmin: false });
+    // So is the owner of the organisation, with no community_admin grant (second review, L2)
+    expect(rolesOf("org_owner", "own")).toEqual({ communityAdmin: false });
+    expect(rolesOf("org_owner", "own, second community")).toEqual({ communityAdmin: false });
     // A safeguarding officer reads restricted data and is not a Community Admin
     expect(rolesOf("safeguarding_officer", "own")).toEqual({ communityAdmin: false });
     const officer = results.find(

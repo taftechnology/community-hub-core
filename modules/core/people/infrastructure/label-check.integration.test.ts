@@ -101,6 +101,18 @@ async function newScope(): Promise<Scope> {
   return { orgId, communityId };
 }
 
+// A second community of the same organisation.
+async function newCommunityIn(scope: Scope): Promise<Scope> {
+  const communityId = newId();
+  await platform.begin(async (tx) => {
+    await tx`
+      insert into platform.communities (id, organisation_id, slug, region)
+      values (${communityId}, ${scope.orgId}, ${`label-check-comm-${communityId}`}, 'au')
+    `;
+  });
+  return { orgId: scope.orgId, communityId };
+}
+
 function inScope<T>(scope: Scope, run: (tx: AppTransaction) => Promise<T>): Promise<T> {
   return withRequest({ requestId: REQUEST_ID }, () => withAppTransaction(app, scope, run));
 }
@@ -787,4 +799,86 @@ describe("the family label check (O3)", () => {
 
     expect(ended).toEqual({ blocked: true, outcome: REFUSED });
   }, 30_000);
+
+  // Second review of the pull request, L1. The check reads one family's label and children, in the
+  // scope of the write. A write in another organisation, or in another community of the same
+  // organisation, is never refused by this community's children or label, and cannot tell what they
+  // are: given this community's family id and a label or a name that holds one of its values, it
+  // answers exactly as it does for a neutral one.
+  it("a rename and an add-minor in another organisation, and in another community, neither see nor are refused by this community's family", async () => {
+    const home = await newScope();
+    const away: Array<[string, Scope]> = [
+      ["another organisation", await newScope()],
+      ["another community", await newCommunityIn(home)],
+    ];
+    const mine = await seedFamily(home, {
+      label: "Brambleford",
+      adults: ["Aurelia"],
+      children: ["Zephyrine"],
+    });
+
+    // How a write ended, whatever it ended with: a refusal's code, the database's code, or the class
+    // of any other error. A foreign id may end in a way the other tests never see.
+    const outcome = async (run: () => Promise<unknown>): Promise<string> => {
+      try {
+        await run();
+      } catch (error) {
+        if (error instanceof PeopleError) {
+          return error.code;
+        }
+        const code = (error as { code?: unknown }).code;
+        return typeof code === "string" ? `error ${code}` : `error ${(error as Error).name}`;
+      }
+      return "resolved";
+    };
+
+    for (const [where, scope] of away) {
+      // Their family has a label and no child yet: the check runs on every write below.
+      const theirs = await seedFamily(scope, { label: "Cottesloe", adults: ["Mary"] });
+
+      // A child called like this community's family label is added: not refused by it.
+      expect(await tryAddChild(scope, theirs.householdId, "Brambleford"), where).toBe("resolved");
+      // A label holding the name of this community's child is allowed: it is not their child.
+      expect(await tryRename(scope, theirs.householdId, "Zephyrine's family"), where).toBe(
+        "resolved",
+      );
+      // The check is live in their scope: their own child's name is refused.
+      expect(await tryRename(scope, theirs.householdId, "Brambleford's family"), where).toBe(
+        REFUSED,
+      );
+
+      // This community's family id, used from their scope, is no family there. A label or a name
+      // that holds this community's child's name or label gets the answer a neutral one gets, and it
+      // is not a refusal by the check.
+      const renamed = await outcome(() =>
+        inScope(scope, (tx) => rename(tx, mine.householdId, "Zephyrine's family")),
+      );
+      const neutralRename = await outcome(() =>
+        inScope(scope, (tx) => rename(tx, mine.householdId, "Neutral family")),
+      );
+      expect(renamed, `${where}: a rename of a foreign family`).toBe(neutralRename);
+      expect(renamed, `${where}: a rename of a foreign family`).not.toBe(REFUSED);
+      expect(renamed, `${where}: a rename of a foreign family`).not.toBe("resolved");
+
+      const added = await outcome(() =>
+        inScope(scope, (tx) => addChild(tx, mine.householdId, "Brambleford")),
+      );
+      const neutralAdd = await outcome(() =>
+        inScope(scope, (tx) => addChild(tx, mine.householdId, "Neutralchild")),
+      );
+      expect(added, `${where}: an add-minor into a foreign family`).toBe(neutralAdd);
+      expect(added, `${where}: an add-minor into a foreign family`).not.toBe(REFUSED);
+      expect(added, `${where}: an add-minor into a foreign family`).not.toBe("resolved");
+    }
+
+    // This community is unchanged by all of it, and its own check is live with theirs around it.
+    await inScope(home, async (tx) => {
+      const row = await householdRow(tx, mine.householdId);
+      expect(row.version).toBe(1);
+      expect(await childCount(tx, mine.householdId)).toBe(1);
+    });
+    expect(await tryRename(home, mine.householdId, "Zephyrine's family")).toBe(REFUSED);
+    // Their child's name, Brambleford, is not this community's child's: allowed here.
+    expect(await tryRename(home, mine.householdId, "Brambleford and sons")).toBe("resolved");
+  }, 60_000);
 });

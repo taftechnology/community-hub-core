@@ -120,6 +120,7 @@ export {
   type PersonListItem,
 } from "../infrastructure/list-persons.js";
 export {
+  guardianHasMinorLink,
   guardianLinkChildIsMinor,
   hasGuardianView,
   householdHasMinor,

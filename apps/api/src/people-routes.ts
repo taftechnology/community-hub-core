@@ -25,6 +25,7 @@ import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import {
   createPerson,
+  guardianHasMinorLink,
   hidePerson,
   listDeletedPersons,
   listPersons,
@@ -703,6 +704,27 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
             // Lock order: the contact first (lockPersonForDelete, FOR UPDATE), then the blockers
             // under that lock, then hidePerson, which locks the contact's children by id.
             await lockPersonForDelete(tx, { personId: body.personId, version: body.version });
+            // Only a Community Admin deletes an adult who guards a child who is a minor now (ADR
+            // 0017). A refusal that said "only guardian" would tell anyone else that an adult guards a
+            // child, so they get one empty 403 whether or not the adult is the only guardian, ahead of
+            // the user-link, invitation and sole-guardian answers. It is read under the contact's
+            // lock: a guardian link being added at the same moment locks the guardian (FOR SHARE)
+            // first, so it is counted here or waits for this delete. The read takes no row lock, so
+            // the order above (the contact, then its children by id) is unchanged. The audit row
+            // names the adult and never a child.
+            if (
+              !(await isCommunityAdmin(tx, actor.userId)) &&
+              (await guardianHasMinorLink(tx, body.personId))
+            ) {
+              await appendAuditEvent(tx, {
+                actorKind: "user",
+                actorId: actor.userId,
+                action: DENIED,
+                purpose: RESTRICTED,
+                targetIds: [body.personId],
+              });
+              return finish(request, empty(403));
+            }
             const blockers = await deleteBlockers(tx, body.personId);
             if (blockers.userLink) {
               throw new PeopleError("linked_user");

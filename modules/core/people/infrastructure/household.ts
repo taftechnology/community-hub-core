@@ -445,6 +445,10 @@ export type HouseholdGuardianLink = {
   childId: string;
   // Only under the "admin" view, for a link to a child: the child as an id and a label.
   child?: HouseholdChildRef;
+  // Only under the "admin" view, for a caller who may read the family's own label, and only for a
+  // link to a child who lives in another family that has a label: that family's label. It is on the
+  // link and not in `child`, which stays an id and a label.
+  childFamilyLabel?: string;
   rights: {
     consent: boolean;
     pickup: boolean;
@@ -599,14 +603,28 @@ export async function readHouseholdDetail(
     order by gl.id asc
   `;
 
-  // Under "admin" a link to a child names the child by the label it has in its own household.
+  // Under "admin" a link to a child names the child by the label it has in its own household, and,
+  // when that is another family, by that family's label too (spec Behaviour). The family's label is
+  // an adult-level field, so it is read only for a caller who may read it, as the family's own is.
   const labelOf = new Map<string, string>();
+  const familyLabelOf = new Map<string, string>();
   if (input.childView === "admin") {
     const households = linkRows
       .filter((row) => row.child_is_minor && row.child_household_id !== null)
       .map((row) => row.child_household_id as string);
     for (const child of await childLabels(tx, households)) {
       labelOf.set(child.personId, child.label);
+    }
+    if (input.includeRestricted) {
+      for (const otherHouseholdId of new Set(households)) {
+        if (otherHouseholdId === household.id) {
+          continue;
+        }
+        const opened = await openHouseholdLabel(tx, kms, keyArn, otherHouseholdId);
+        if (opened?.label) {
+          familyLabelOf.set(otherHouseholdId, opened.label);
+        }
+      }
     }
   }
 
@@ -638,7 +656,13 @@ export async function readHouseholdDetail(
       // The child was hidden between the two reads: leave the link out.
       continue;
     }
-    guardians.push({ ...link, child: { personId: row.child_person_id, label } });
+    const familyLabel =
+      row.child_household_id === null ? undefined : familyLabelOf.get(row.child_household_id);
+    guardians.push({
+      ...link,
+      child: { personId: row.child_person_id, label },
+      ...(familyLabel === undefined ? {} : { childFamilyLabel: familyLabel }),
+    });
   }
 
   return {

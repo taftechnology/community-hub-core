@@ -2840,6 +2840,59 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     ).toBeTruthy();
   });
 
+  // Second review of the pull request, L3: a guardian link to a child who lives in another family
+  // names that family beside the child's label, so the two Child 2s of two families are told apart.
+  // A link to a child of this family is as before.
+  it("shows the label of the other family beside the child's label on a guardian link to a child who lives there", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    const otherChildId = "00000000-0000-4000-8000-000000000021";
+    mockApi({
+      access: { householdsEnabled: true, canView: true, canManage: true, canReadMinors: true },
+      listResult: {
+        items: [
+          {
+            householdId: sampleDetail.householdId,
+            version: 1,
+            label: sampleDetail.label,
+            adultCount: 1,
+          },
+        ],
+        nextCursor: null,
+      },
+      detailResult: {
+        ...sampleDetail,
+        guardians: [
+          ...sampleDetail.guardians,
+          {
+            linkId: "00000000-0000-4000-8000-000000000031",
+            guardianId: "00000000-0000-4000-8000-000000000010",
+            childId: otherChildId,
+            child: { personId: otherChildId, label: "Child 2" },
+            childFamilyLabel: "Harbourne",
+            rights: { consent: true, pickup: false, view: true, manage: false },
+          },
+        ],
+      },
+    });
+
+    await showFamilyRecords();
+    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
+      target: { value: SLUG },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
+
+    expect(
+      await screen.findByRole("button", { name: "Unlink Arthur Clarke from Child 2 · Harbourne" }),
+    ).toBeTruthy();
+    expect(screen.getByText("Child 2 · Harbourne")).toBeTruthy();
+    // The child of this family keeps its own label alone.
+    expect(screen.getByRole("button", { name: "Unlink Arthur Clarke from Child 1" })).toBeTruthy();
+    expect(screen.queryByText("Child 1 · Harbourne")).toBeNull();
+    // The other family's child is not one of this family's children.
+    expect(screen.getAllByTestId(/^child-/)).toHaveLength(1);
+  });
+
   it("independently hides 'Add minor' button in MinorsSection when caller lacks people.restricted.read: the caller is told the count only", () => {
     render(
       <MinorsSection
