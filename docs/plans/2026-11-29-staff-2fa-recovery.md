@@ -5,6 +5,21 @@ Spec: docs/specs/2026-11-29-staff-2fa-recovery.md
 Slug: staff-2fa-recovery
 Status: approved (2026-11-29, Adnan Bin Hossen)
 
+Amendment A4 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Checkpoint 2 (Claude Haiku 5.5, CHANGES NEEDED, 1 High, 2 Medium, 3 Low; range `40f8638..1697f63`) and two items from Task 10. Fix commit C2, before Task 11:
+
+- H1: a user id in upper case took a different advisory lock from the same id in lower case, so an admin reset with an upper-case `userId` did not wait for P's refresh or set-up (shown by a probe). `lockSecondFactor` and `lockOperatorUser` key on `${userId}::uuid::text`, so every caller gets the canonical form; the admin route lowercases `body.userId` once and uses that everywhere. Tests: the route answers an upper-case id exactly as the lower-case one, and the 13(c) race holds with an upper-case id. Pin 73.
+- M1: `authoriseSecondFactorReset` writes the denial row for `self_reset` too (spec "Admin answers": refusals 2.1 to 2.4 write the denial row); the AR assertion that said "without denial row" flips.
+- M2: the support reset's passkey verification is pinned for `requireUserVerified` (pin 71) and `requireUvFlag` (pin 72): an assertion with the UV flag clear answers `403 fresh_required` and changes nothing.
+- Inferred by Checkpoint 2, now tested: a schema-valid but malformed assertion answers `403 fresh_required`, not `500`; if `verifyPasskeyAssertion` throws for it, the route maps that throw to `403 fresh_required`.
+- Task 10: runbook query (b) also excludes an event whose person has a later `reset_by_support` row, so an attempt that stopped at S3 is not listed once a later support reset of that person completed. OF's constant and its assertion change with it.
+- Recorded, no change: L1 (the admin route's step-3 freshness read is not observable; the fresh check is still enforced inside identity transaction B), L2 (the reviewer runs package builds before direct `apps/api` test runs), L3 (the barrier's wait predicate does not name the lock; per-request pid grouping bounds it).
+
+| #   | Setting                                   | Weakening                                       | File | The failing test asserts                                                          |
+| --- | ----------------------------------------- | ----------------------------------------------- | ---- | --------------------------------------------------------------------------------- |
+| 71  | Support verify requires user verification | `requireUserVerified: false` in the reset route | OR   | an assertion with the UV flag clear answers `403 fresh_required`, nothing changed |
+| 72  | Support verify requires the UV flag       | `requireUvFlag: false` in the reset route       | OR   | the same                                                                          |
+| 73  | Lock keys are canonical                   | Key `lockSecondFactor` on the raw text again    | RT   | an upper-case `userId` reset waits on P's held `2fa:` lock like a lower-case one  |
+
 Amendment A3 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Task 6 stopped correctly (implementer Claude Sonnet 5.5, after Antigravity's quota ran out): `lockOrganisation` is internal to access and `apps/api` cannot take it. Decision: `authoriseSecondFactorReset` takes `lockOrganisation(tx)` as its first statement, so the route's transaction A holds the organisation lock from its first access call; the lock stays internal to access and is the same lock `grantRole`, `revokeRole` and `acceptInvitation` take. `modules/core/access/infrastructure/second-factor-reset.ts` joins Task 6's files. Pin 60's weakening becomes "remove the `lockOrganisation` call in `authoriseSecondFactorReset`". `notice` and `adminOrigin` may be optional route dependencies so test files that build `accessRoutes({...})` by hand need no change; the route answers `500` when either is missing at a reset (fail closed).
 
 Amendment A2 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Checkpoint 1 (Claude Haiku 5.5, APPROVE WITH NOTES, 0 High, 1 Medium, 4 Low; range `5219d27..40f8638`). Fix commit C1, before Task 5:
