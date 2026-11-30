@@ -59,6 +59,7 @@
 # Exact fingerprint only.
 5c6b005b496e7016cdcccad1fd5608c14ce0283f:modules/core/people/infrastructure/life-event.integration.test.ts:generic-api-key:747
 
-# Staff 2FA recovery (PR #96): a synthetic custom-role key, "everything_pin24", in a test
-# fixture. It is a role name, not a credential.
+# Staff 2FA recovery (PR #96): a synthetic custom-role name in a test fixture, and the comment
+# that named it in commit b49533d. Neither is a credential. Exact fingerprints only.
 45f943261779153c61a131746ee3c432be133937:modules/core/access/infrastructure/invitation-accept.integration.test.ts:generic-api-key:2657
+b49533d36f44dc85b63ee4ed4a467dccaa4052df:.gitleaksignore:generic-api-key:62
