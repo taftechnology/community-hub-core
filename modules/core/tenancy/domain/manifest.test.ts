@@ -11,7 +11,7 @@ describe("core.tenancy manifest", () => {
       publishes: [],
       subscribes: [],
       ports: [],
-      permissions: ["ops.directory.view"],
+      permissions: ["ops.directory.view", "ops.second_factor.reset"],
       dataClasses: {
         "organisations.id": "internal",
         "organisations.slug": "internal",

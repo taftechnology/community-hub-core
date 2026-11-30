@@ -21,6 +21,8 @@ import {
   opsPasskeyRegisterOptionsResponse,
   opsPasskeyRegisterVerifyBody,
   opsRolesResponse,
+  opsSecondFactorResetBody,
+  opsSecondFactorResetOptionsBody,
   opsSessionEndBody,
   opsSessionRefreshBody,
   passkeyAuthenticateOptionsBody,
@@ -417,5 +419,63 @@ describe("ops response schemas", () => {
         extra: 1,
       }).success,
     ).toBe(false);
+  });
+});
+
+describe("ops support reset schemas", () => {
+  const assertion = {
+    credentialId: "base64url-credId",
+    clientDataJSON: "base64url-clientData",
+    authenticatorData: "base64url-authData",
+    signature: "base64url-sig",
+  };
+  const valid = { email: "ada@example.test", ticketReference: "SUP-1234", assertion };
+
+  it("the options body is empty and strict", () => {
+    expect(opsSecondFactorResetOptionsBody.safeParse({}).success).toBe(true);
+    expect(opsSecondFactorResetOptionsBody.safeParse({ extra: 1 }).success).toBe(false);
+  });
+
+  it("the reset body accepts a valid body and rejects extra, missing and malformed fields", () => {
+    expect(opsSecondFactorResetBody.safeParse(valid).success).toBe(true);
+    expect(opsSecondFactorResetBody.safeParse({ ...valid, extra: 1 }).success).toBe(false);
+    expect(opsSecondFactorResetBody.safeParse({ ...valid, assertion: undefined }).success).toBe(
+      false,
+    );
+    expect(
+      opsSecondFactorResetBody.safeParse({ ...valid, assertion: { ...assertion, extra: 1 } })
+        .success,
+    ).toBe(false);
+    expect(opsSecondFactorResetBody.safeParse({ ...valid, email: "" }).success).toBe(false);
+    expect(opsSecondFactorResetBody.safeParse({ ...valid, email: 5 }).success).toBe(false);
+  });
+
+  it("the address is a string of 1 to 254 characters (the route checks its format)", () => {
+    expect(opsSecondFactorResetBody.safeParse({ ...valid, email: "x" }).success).toBe(true);
+    expect(opsSecondFactorResetBody.safeParse({ ...valid, email: "x".repeat(254) }).success).toBe(
+      true,
+    );
+    expect(opsSecondFactorResetBody.safeParse({ ...valid, email: "x".repeat(255) }).success).toBe(
+      false,
+    );
+  });
+
+  it("the ticket reference is 3 to 32 ASCII letters, digits and dashes", () => {
+    for (const ticketReference of ["abc", "SUP-1234", "a-b-c", "A".repeat(32)]) {
+      expect(opsSecondFactorResetBody.safeParse({ ...valid, ticketReference }).success).toBe(true);
+    }
+    for (const ticketReference of [
+      "ab",
+      "A".repeat(33),
+      "has space",
+      "under_score",
+      "dot.dot",
+      "tab\t",
+      "line\n",
+      "café-1",
+      "",
+    ]) {
+      expect(opsSecondFactorResetBody.safeParse({ ...valid, ticketReference }).success).toBe(false);
+    }
   });
 });

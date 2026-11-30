@@ -375,6 +375,8 @@ describe("ops flow integration", () => {
       env: envFor(PORT),
       routes: opsRoutes({
         checkout,
+        // The support reset is not exercised here, so no `app` connection is opened.
+        appCheckout: () => Promise.reject(new Error("the app checkout is not used by this suite")),
         kms,
         keyArn: KEY_ARN,
         mail: testMail,

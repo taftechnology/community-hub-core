@@ -407,6 +407,8 @@ export function bindServices(
     billing,
     ops: {
       checkout: shared.checkout,
+      // The support reset route's own `app` checkout (P2). No other ops route is given it.
+      appCheckout: shared.checkout,
       get kms() {
         return shared.kms;
       },
@@ -418,6 +420,8 @@ export function bindServices(
       log: (message: string) => {
         logger.info(message);
       },
+      notice,
+      adminOrigin: env.ADMIN_ORIGIN,
     },
     invitations: {
       checkout: shared.checkout,

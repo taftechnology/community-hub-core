@@ -124,3 +124,16 @@ export const directoryResponse = z.strictObject({
   truncated: z.boolean(),
 });
 export const opsDirectoryResponse = directoryResponse;
+
+// The support reset of a staff member's second factor (spec "Support reset (ops console)"). The
+// options body is empty. The reset body carries the address, the ticket reference and a passkey
+// assertion of the operator. The address is only a string here: the route checks its format after
+// the operator's role and before the passkey, so a malformed one answers 400 and says nothing about
+// any account. The ticket reference is an ASCII id that carries no personal data.
+export const opsSecondFactorResetOptionsBody = passkeyAuthenticateOptionsBody;
+
+export const opsSecondFactorResetBody = z.strictObject({
+  email: z.string().min(1).max(254),
+  ticketReference: z.string().regex(/^[A-Za-z0-9-]{3,32}$/),
+  assertion: passkeyAuthenticateVerifyBody,
+});
