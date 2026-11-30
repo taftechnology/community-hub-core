@@ -5,6 +5,16 @@ Spec: docs/specs/2026-11-29-staff-2fa-recovery.md
 Slug: staff-2fa-recovery
 Status: approved (2026-11-29, Adnan Bin Hossen)
 
+Amendment A7 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Checkpoint 3 (Claude Haiku 5.5, APPROVE WITH NOTES, 0 High, 2 Medium, 5 Low; range `8dba67c..6e79a02`). Fix commit C3 (Claude Sonnet 5.5), before Task 13:
+
+- M1: the focus-trap tests can fail. With no new dependency, each test opens the dialog, focuses an element outside it, and asserts focus is returned inside the dialog (or that the outside element cannot take focus) while it is open; it fails when the trap is removed. For both the ops reset dialog and the admin reset dialog.
+- M2: the ops screen clears the address after every outcome, including an options failure, a cancelled or failed passkey prompt, and a lost response. Test: the field is empty after a passkey failure.
+- L1: the comment in `apps/ops/src/session.ts` says that a 401 always comes before any write, and that a repeated assertion is refused because the challenge is single use.
+- L2: a screen test where the reset POST answers 401, refresh answers 200 and the repeat answers 204 (one passkey prompt, the 204 message), and one where refresh answers 401 (the ended state, no reset sent again).
+- L3: the ops navigation link and the route show only when `GET /v1/ops/me` grants `ops.second_factor.reset`; others see neither.
+- L4: a `400` whose ticket reference is valid shows "Check the address and try again." instead of the address-only message; the extra copy (`RESET_INTRO_MESSAGE`, `RESET_FORBIDDEN_MESSAGE`, the admin FreshCheck reason, the admin `422` message) is recorded in the pull request.
+- L5: on the ops screen, a network failure or lost response after the reset was sent shows "We couldn't confirm the result. Check the runbook before trying again." instead of the `500` message.
+
 Amendment A6 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Task 11 stopped a second time (Antigravity) on file-list questions. Decisions:
 
 - Any test file whose change is only the capabilities answer's new `userId` field (its type literals, mocks or `toEqual` assertions) joins Task 11's files, including `apps/api/src/access-flow.integration.test.ts` and the admin tests that mock `/v1/access/capabilities` or build a `PeopleAccess` value. No such test's other expectations change.
