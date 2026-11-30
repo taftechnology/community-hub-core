@@ -1,7 +1,7 @@
 import { appendAuditEvent, type AppTransaction } from "@community-hub/db";
 
 import { parseUuid } from "../domain/role.js";
-import { isMember } from "./membership.js";
+import { isMember, lockOrganisation } from "./membership.js";
 
 const DENIED = "access.permission.denied";
 const RESET = "access.second_factor.reset";
@@ -38,13 +38,17 @@ async function writeDenial(
 }
 
 /**
- * Authorises a tenant admin second-factor reset inside the caller's locked `app` transaction.
+ * Authorises a tenant admin second-factor reset inside the caller's `app` transaction. It takes
+ * the organisation lock first, the same lock `grantRole`, `revokeRole` and `acceptInvitation` take,
+ * so no organisation role of the resetter or the person changes until that transaction ends.
  * Refusals write committed denial rows and return a status rather than throwing.
  */
 export async function authoriseSecondFactorReset(
   tx: AppTransaction,
   input: SecondFactorResetAccessInput,
 ): Promise<AuthoriseSecondFactorResetResult> {
+  await lockOrganisation(tx);
+
   const actorUserId = parseUuid(input.actorUserId);
   const targetUserId = parseUuid(input.targetUserId);
 

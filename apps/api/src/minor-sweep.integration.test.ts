@@ -23,6 +23,7 @@ import {
   listInvitationsBody,
   listUsersBody,
   revokeGrantBody,
+  secondFactorResetRequest,
   unlinkUserBody,
 } from "@community-hub/contracts/access";
 import {
@@ -939,6 +940,13 @@ const ROUTES: Record<string, RouteSpec> = {
     file: ACCESS_FILE,
     schema: unlinkUserBody,
     nonAdmin: () => [call("a user with no link", { userId: newId() })],
+  },
+  // The sweep's access routes carry no notice sender or admin origin, so a reset that got past its
+  // guards would answer 500 and change nothing. A caller with no organisation role is refused.
+  "POST /v1/access/second-factor/reset": {
+    file: ACCESS_FILE,
+    schema: secondFactorResetRequest,
+    nonAdmin: ({ memberUserId }) => [call("a member's second factor", { userId: memberUserId })],
   },
 
   // --- invitation-routes.ts (checkpoint 2, L5). Invitations are access routes by path. A child

@@ -323,6 +323,8 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
+      notice,
+      adminOrigin: env.ADMIN_ORIGIN,
     },
     people: {
       checkout: shared.checkout,

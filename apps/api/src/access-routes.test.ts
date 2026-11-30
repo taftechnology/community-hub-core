@@ -283,7 +283,7 @@ describe("access routes", () => {
     identity.readUserEmails.mockResolvedValue(new Map());
   });
 
-  it("registers nine tenant posts", () => {
+  it("registers ten tenant posts", () => {
     const routes = accessRoutes(deps());
     expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
       "POST /v1/access/grants/list",
@@ -295,6 +295,7 @@ describe("access routes", () => {
       "POST /v1/access/custom-roles/delete",
       "POST /v1/access/user-links",
       "POST /v1/access/user-links/delete",
+      "POST /v1/access/second-factor/reset",
     ]);
     expect(routes.every((item) => item.surface === "tenant")).toBe(true);
   });

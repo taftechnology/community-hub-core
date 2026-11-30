@@ -7,12 +7,14 @@ import {
   listGrantsBody,
   listUsersBody,
   revokeGrantBody,
+  secondFactorResetRequest,
   unlinkUserBody,
   CAPABILITIES_ALLOW_LIST,
   type CapabilitiesResponse,
 } from "@community-hub/contracts/access";
 import {
   AccessError,
+  authoriseSecondFactorReset,
   createCustomRole,
   deleteCustomRole,
   grantRole,
@@ -20,16 +22,27 @@ import {
   holdsPermission,
   isCommunityAdmin,
   linkUser,
+  recordAdminReset,
+  recordSupportRequired,
   revokeRole,
+  targetInOtherOrganisation,
   unlinkUser,
 } from "@community-hub/access";
 import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import { bundle, catalogue, decide } from "@community-hub/policy";
 import { findCommunityBySlug } from "@community-hub/tenancy";
-import { readSession, readUserEmails } from "@community-hub/identity";
+import {
+  readSession,
+  readSessionFreshness,
+  readUserEmails,
+  runAdminResetB,
+  sendResetNotice,
+  type SecondFactorNotice,
+} from "@community-hub/identity";
 import { personIsMinor, readLinkedContacts, type LinkedContact } from "@community-hub/people";
 import { getRequestContext } from "@community-hub/kernel";
 
+import { adminRpIdFrom } from "./auth-routes.js";
 import type { Checkout } from "./checkout.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
@@ -101,6 +114,11 @@ export type AccessDeps = {
   apiHostname: string;
   log: AccessLog;
   guardLog: (message: string, fields: BillingLogFields) => void;
+  // The admin second-factor reset needs both. They are optional so the tests that build
+  // accessRoutes by hand need not carry them; a reset with either missing answers 500 and
+  // changes nothing (fail closed).
+  notice?: SecondFactorNotice | undefined;
+  adminOrigin?: string | undefined;
 };
 
 function empty(status: number): Response {
@@ -479,6 +497,147 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
       targetIds: [actorUserId],
     });
     throw new AccessError("forbidden");
+  }
+
+  function errorBody(status: number, error: string): Response {
+    return noStore(Response.json({ error }, { status }));
+  }
+
+  // Admin reset of another member's second factor (spec "Admin answers and the order of checks").
+  // Every answer carries Cache-Control: no-store, and none echoes the user id or personal data.
+  //
+  //   1. session (401), body (400), community (403)
+  //   2. transaction A (`app`, tenant scope) takes the organisation lock and authorises the reset:
+  //      403, 422 self_reset or 404, returned from the callback so the denial row commits
+  //   3. the caller's fresh check is read, before anything about the person's other memberships
+  //   4. the person's other memberships are read, still inside A
+  //   5. identity transaction B resets the person, or spends only the caller's fresh check (409)
+  //   6. A writes its audit row and commits; the answer is 204 with no body
+  //   7. after both commits the person gets a notice; a send failure never changes the answer
+  async function resetSecondFactor(request: Request, context: RouteContext): Promise<Response> {
+    try {
+      const hidden = foreignHost(request);
+      if (hidden !== undefined) {
+        return noStore(hidden);
+      }
+      const body = await parse(request, secondFactorResetRequest);
+      if (body === undefined) {
+        return noStore(empty(400));
+      }
+      const actor = await sessionUser(request);
+      if (actor instanceof Response) {
+        return noStore(actor);
+      }
+      const token = bearer(request);
+      if (token === undefined) {
+        return noStore(empty(401));
+      }
+      const scope = await communityScope(body.communitySlug, context, actor.userId);
+      if (scope === null) {
+        return noStore(empty(403));
+      }
+      if (scope instanceof Response) {
+        return noStore(scope);
+      }
+
+      const input = { actorUserId: actor.userId, targetUserId: body.userId };
+      const outcomeState = { reset: false };
+      const answer = await transact(scope, async (tx): Promise<Response> => {
+        const authorised = await authoriseSecondFactorReset(tx, input);
+        if (authorised === "forbidden") {
+          return noStore(empty(403));
+        }
+        if (authorised === "self_reset") {
+          return errorBody(422, "self_reset");
+        }
+        if (authorised === "not_found") {
+          return noStore(empty(404));
+        }
+
+        const freshness = await deps.checkout("identity", (sql) =>
+          readSessionFreshness(sql, deps.kms, deps.keyArn, {
+            accessToken: token,
+            now: deps.now(),
+          }),
+        );
+        if (freshness.recovery) {
+          return errorBody(403, "recovery_session");
+        }
+        if (!freshness.fresh) {
+          return errorBody(403, "fresh_required");
+        }
+
+        // Fail closed before identity changes anything: without the admin relying-party id the
+        // reset could not remove the admin passkeys, and without a sender the person gets no notice.
+        const adminRpId = adminRpIdFrom(deps.adminOrigin);
+        if (adminRpId === null || deps.notice === undefined) {
+          deps.log("request", {
+            path: new URL(request.url).pathname,
+            status: 500,
+            requestId: getRequestContext().requestId,
+            errorClass: "ResetNotConfigured",
+          });
+          return noStore(empty(500));
+        }
+
+        const otherOrganisation = await targetInOtherOrganisation(tx, body.userId);
+        const outcome = await deps.checkout("identity", (sql) =>
+          runAdminResetB(sql, deps.kms, deps.keyArn, {
+            accessToken: token,
+            targetUserId: body.userId,
+            otherOrganisation,
+            adminRpId,
+            now: deps.now(),
+          }),
+        );
+        if (outcome.outcome === "recovery_session") {
+          return errorBody(403, "recovery_session");
+        }
+        if (outcome.outcome === "fresh_required") {
+          return errorBody(403, "fresh_required");
+        }
+        if (outcome.outcome === "support_required") {
+          await recordSupportRequired(tx, input);
+          return errorBody(409, "support_required");
+        }
+        await recordAdminReset(tx, input);
+        outcomeState.reset = true;
+        return noStore(empty(204));
+      });
+      if (answer instanceof AccessError) {
+        throw answer;
+      }
+
+      const notice = deps.notice;
+      if (outcomeState.reset && notice !== undefined) {
+        const logNotice = (fields: { event: string; kind: string }): void => {
+          deps.log(fields.event, { kind: fields.kind });
+        };
+        try {
+          await deps.checkout("identity", (sql) =>
+            sendResetNotice(
+              sql,
+              deps.kms,
+              deps.keyArn,
+              { notice, log: logNotice },
+              { userId: body.userId, kind: "reset_by_admin" },
+            ),
+          );
+        } catch {
+          logNotice({ event: "second_factor_notice_failed", kind: "reset_by_admin" });
+        }
+      }
+      return answer;
+    } catch (error) {
+      // The reset may already have committed in identity; the identity event names both people.
+      deps.log("request", {
+        path: new URL(request.url).pathname,
+        status: 500,
+        requestId: getRequestContext().requestId,
+        errorClass: errorClassFor(error),
+      });
+      return noStore(empty(500));
+    }
   }
 
   return [
@@ -1029,6 +1188,13 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
         });
         return finish(outcome, () => empty(200));
       },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/access/second-factor/reset",
+      surface: "tenant",
+      billing: "read",
+      handle: (request, context) => resetSecondFactor(request, context),
     },
   ];
 }
