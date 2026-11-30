@@ -13,6 +13,7 @@ import type { OpsDeps } from "./deps.js";
 import {
   CHECKING_SESSION_MESSAGE,
   GENERIC_ERROR_MESSAGE,
+  RESET_HEADING,
   SESSION_ENDED_MESSAGE,
   SIGN_OUT_BUTTON_LABEL,
   SIGN_OUT_NETWORK_ERROR_MESSAGE,
@@ -23,6 +24,7 @@ import { createSessionClient } from "./session.js";
 import { SignIn } from "./sign-in.js";
 import { Enrol } from "./enrol.js";
 import { Directory } from "./directory.js";
+import { SecondFactorReset } from "./second-factor-reset.js";
 
 function DirectoryRoute() {
   const { status } = useAuthState();
@@ -32,6 +34,16 @@ function DirectoryRoute() {
   }
 
   return <Directory />;
+}
+
+function SecondFactorResetRoute({ deps }: { deps: OpsDeps }) {
+  const { status } = useAuthState();
+
+  if (status === "signed-out") {
+    return <Navigate to="/sign-in" replace />;
+  }
+
+  return <SecondFactorReset deps={deps} />;
 }
 
 function SignInRoute({ deps }: { deps: OpsDeps }) {
@@ -138,6 +150,12 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
               <a href="#/" className="text-sm font-medium text-foreground hover:underline">
                 Directory
               </a>
+              <a
+                href="#/second-factor-reset"
+                className="text-sm font-medium text-foreground hover:underline"
+              >
+                {RESET_HEADING}
+              </a>
               <Button
                 type="button"
                 variant="outline"
@@ -184,6 +202,10 @@ export function createOpsRouter(deps: OpsDeps) {
         {
           path: "/",
           element: <DirectoryRoute />,
+        },
+        {
+          path: "/second-factor-reset",
+          element: <SecondFactorResetRoute deps={deps} />,
         },
         {
           path: "/sign-in",
