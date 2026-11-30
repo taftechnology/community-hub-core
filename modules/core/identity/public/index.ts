@@ -135,6 +135,7 @@ export {
   runSupportResetS1,
   runSupportResetS3,
   sendResetNotice,
+  type CheckEmailFormatResult,
   type ReadSessionFreshnessInput,
   type ReadSessionFreshnessResult,
   type ResetNoticeKind,

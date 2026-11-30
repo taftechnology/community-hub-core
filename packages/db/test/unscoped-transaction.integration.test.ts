@@ -60,6 +60,25 @@ describe.sequential("withUnscopedAppTransaction", () => {
   });
 
   // Spec test 24 / Pin 20
+  it("sets app.org_id and app.community_id to empty string at the first statement inside the helper (L3)", async () => {
+    const runtime = loadRuntime();
+    const sql = createPlaintextAppSql(pooledAppUrl(runtime, "hub"));
+    try {
+      const settings = await withUnscopedAppTransaction(sql, async (tx) => {
+        const [row] = await tx<{ org_id: string | null; community_id: string | null }[]>`
+          select
+            current_setting('app.org_id', true) as org_id,
+            current_setting('app.community_id', true) as community_id
+        `;
+        return row;
+      });
+
+      expect(settings).toEqual({ org_id: "", community_id: "" });
+    } finally {
+      await sql.end({ timeout: 1 });
+    }
+  });
+
   it("pin 20: sets neither app.org_id nor app.community_id inside the transaction", async () => {
     const runtime = loadRuntime();
     const sql = createPlaintextAppSql(pooledAppUrl(runtime, "hub"));

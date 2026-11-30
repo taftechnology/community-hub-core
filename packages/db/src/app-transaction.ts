@@ -14,10 +14,13 @@ export async function withAppTransaction<T>(
   }) as Promise<T>;
 }
 
-/** Opens an `app` transaction without setting `app.org_id` or `app.community_id`. */
+/** Opens an `app` transaction with `app.org_id` and `app.community_id` cleared. */
 export async function withUnscopedAppTransaction<T>(
   sql: Sql,
   fn: (tx: TransactionSql) => Promise<T>,
 ): Promise<T> {
-  return sql.begin(async (tx) => fn(tx)) as Promise<T>;
+  return sql.begin(async (tx) => {
+    await tx`select set_config('app.org_id', '', true), set_config('app.community_id', '', true)`;
+    return fn(tx);
+  }) as Promise<T>;
 }

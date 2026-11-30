@@ -124,7 +124,10 @@ async function clearTenantFactorsAndSessions(
   tx: TransactionSql,
   input: { userId: string; adminRpId: string | null; now: Date },
 ): Promise<void> {
-  const adminRpId = input.adminRpId !== null && input.adminRpId.length > 0 ? input.adminRpId : null;
+  if (input.adminRpId === null || input.adminRpId.length === 0) {
+    throw new IdentityError("invalid_input");
+  }
+  const adminRpId = input.adminRpId;
 
   await tx`
     delete from identity.totp_credentials
@@ -133,7 +136,7 @@ async function clearTenantFactorsAndSessions(
   await tx`
     delete from identity.passkey_credentials
     where user_id = ${input.userId}
-      and ((${adminRpId}::text is not null and rp_id = ${adminRpId}) or rp_id is null)
+      and (rp_id = ${adminRpId} or rp_id is null)
   `;
   await tx`
     delete from identity.backup_codes
@@ -197,6 +200,9 @@ export async function runAdminResetB(
   const resolved = await resolveSessionBeforeLock(sql, kms, keyArn, input.accessToken);
   if (resolved === null) {
     return { outcome: "fresh_required" };
+  }
+  if (resolved.userId === input.targetUserId) {
+    throw new IdentityError("invalid_input");
   }
 
   try {
@@ -298,13 +304,15 @@ export async function runSupportResetS3(
   });
 }
 
-/** Normalises an email address or returns "invalid" without throwing. */
-export function checkEmailFormat(email: string): string {
+export type CheckEmailFormatResult = { ok: true; email: string } | { ok: false };
+
+/** Normalises an email address or returns `{ ok: false }` without throwing. */
+export function checkEmailFormat(email: string): CheckEmailFormatResult {
   try {
-    return normaliseEmail(email);
+    return { ok: true, email: normaliseEmail(email) };
   } catch (error) {
     if (error instanceof IdentityError && error.code === "invalid_email") {
-      return "invalid";
+      return { ok: false };
     }
     throw error;
   }

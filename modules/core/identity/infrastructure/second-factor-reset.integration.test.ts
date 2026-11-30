@@ -19,6 +19,7 @@ import {
 import { base32Decode, stepAt, totpCode } from "../domain/totp.js";
 import * as identityPublic from "../public/index.js";
 import {
+  IdentityError,
   beginOperatorAuthentication,
   beginOperatorPasskeyRegistration,
   beginTenantPasskeyRegistration,
@@ -503,6 +504,17 @@ async function startOperatorEnrolmentSession(
     throw new Error("expected single ops passkey registration to succeed");
   }
   return { enrolmentTokens: verified.session, opsCredentialId: c1 };
+}
+
+async function expectInvalidInput(run: () => Promise<unknown>): Promise<void> {
+  let caught: unknown;
+  try {
+    await run();
+  } catch (error) {
+    caught = error;
+  }
+  expect(caught).toBeInstanceOf(IdentityError);
+  expect((caught as IdentityError).code).toBe("invalid_input");
 }
 
 async function readUserFactorSnapshot(sql: Sql, userId: string) {
@@ -1671,42 +1683,169 @@ describe("identity second-factor reset (SR)", () => {
           select rp_id from identity.passkey_credentials where user_id = ${pExp.userId}
         `;
         expect(expPasskeys).toEqual([{ rp_id: OPS_RP_ID }]);
+      });
+    });
 
-        // 5. When adminRpId is null, legacy null-rp_id passkey is still deleted and ops passkeys still survive.
-        const resetterNullRp = await enrolTotpAndPasskey(sql, kms, "r-nullrp@example.test", now);
-        const pNullRp = await insertIdentityUser(sql, kms, KEY_ARN, {
-          email: "p-nullrp@example.test",
+    it("pin 69: with adminRpId null or empty, runAdminResetB and runSupportResetS3 throw invalid_input with factors, sessions, and R's fresh check unchanged", async () => {
+      const now = new Date("2026-11-30T03:30:00.000Z");
+      await withSql(async (sql) => {
+        const resetter = await enrolTotpAndPasskey(sql, kms, "r-pin69@example.test", now);
+        const target = await enrolTotpAndPasskey(sql, kms, "p-pin69@example.test", now);
+        const opUser = await insertIdentityUser(sql, kms, KEY_ARN, {
+          email: "op-pin69@example.test",
         });
-        await direct`
-          insert into identity.passkey_credentials (
-            id, user_id, credential_id, cose_key, sign_count, rp_id, user_verified, created_at
-          ) values
-          (${newId()}, ${pNullRp.userId}, ${crypto.getRandomValues(new Uint8Array(32))}, ${crypto.getRandomValues(new Uint8Array(32))}, 0, null, false, ${now}),
-          (${newId()}, ${pNullRp.userId}, ${crypto.getRandomValues(new Uint8Array(32))}, ${crypto.getRandomValues(new Uint8Array(32))}, 0, ${OPS_RP_ID}, true, ${now})
+        const actionNow = new Date(resetter.readyAt.getTime() + 5000);
+
+        const s1 = await runSupportResetS1(sql, {
+          operatorUserId: opUser.userId,
+          targetUserId: target.userId,
+          ticketReference: "SUP-PIN69",
+          now: actionNow,
+        });
+        if (s1.outcome !== "recorded") {
+          throw new Error("expected recorded");
+        }
+
+        const before = await readUserFactorSnapshot(sql, target.userId);
+        expect(before.totp).toHaveLength(1);
+        expect(before.passkeys).toEqual([{ id: expect.any(String), rp_id: ADMIN_RP_ID }]);
+        expect(before.backupCodes).toHaveLength(10);
+        expect(before.sessions.filter((s) => s.revoked_at === null)).toHaveLength(2);
+
+        const [rSessionBefore] = await sql<{ fresh_factor_at: Date | null }[]>`
+          select fresh_factor_at from identity.sessions
+          where user_id = ${resetter.userId} and kind = 'tenant'
         `;
-        await expect(
+        expect(rSessionBefore?.fresh_factor_at).not.toBeNull();
+
+        for (const badRpId of [null, ""]) {
+          await expectInvalidInput(() =>
+            runAdminResetB(sql, kms, KEY_ARN, {
+              accessToken: resetter.tenantTokens.accessToken,
+              targetUserId: target.userId,
+              otherOrganisation: false,
+              adminRpId: badRpId,
+              now: actionNow,
+            }),
+          );
+          expect(await readUserFactorSnapshot(sql, target.userId)).toEqual(before);
+
+          const [rSessionAfter] = await sql<{ fresh_factor_at: Date | null }[]>`
+            select fresh_factor_at from identity.sessions
+            where user_id = ${resetter.userId} and kind = 'tenant'
+          `;
+          expect(rSessionAfter?.fresh_factor_at?.getTime()).toBe(
+            rSessionBefore?.fresh_factor_at?.getTime(),
+          );
+
+          await expectInvalidInput(() =>
+            runSupportResetS3(sql, {
+              operatorUserId: opUser.userId,
+              targetUserId: target.userId,
+              eventId: s1.eventId,
+              adminRpId: badRpId,
+              now: actionNow,
+            }),
+          );
+          expect(await readUserFactorSnapshot(sql, target.userId)).toEqual(before);
+        }
+
+        const resetEvents = await sql<{ id: string }[]>`
+          select id from identity.second_factor_events
+          where user_id = ${target.userId} and event in ('reset_by_admin', 'reset_by_support')
+        `;
+        expect(resetEvents).toHaveLength(0);
+      });
+    });
+
+    it("pin 70: with R as the target, runAdminResetB throws invalid_input and R's factors and fresh check are unchanged", async () => {
+      const now = new Date("2026-11-30T03:45:00.000Z");
+      await withSql(async (sql) => {
+        const resetter = await enrolTotpAndPasskey(sql, kms, "r-pin70@example.test", now);
+        const actionNow = new Date(resetter.readyAt.getTime() + 5000);
+        const before = await readUserFactorSnapshot(sql, resetter.userId);
+        const [rSessionBefore] = await sql<{ fresh_factor_at: Date | null }[]>`
+          select fresh_factor_at from identity.sessions
+          where user_id = ${resetter.userId} and kind = 'tenant'
+        `;
+        expect(rSessionBefore?.fresh_factor_at).not.toBeNull();
+
+        await expectInvalidInput(() =>
           runAdminResetB(sql, kms, KEY_ARN, {
-            accessToken: resetterNullRp.tenantTokens.accessToken,
-            targetUserId: pNullRp.userId,
+            accessToken: resetter.tenantTokens.accessToken,
+            targetUserId: resetter.userId,
             otherOrganisation: false,
-            adminRpId: null,
-            now: new Date(resetterNullRp.readyAt.getTime() + 5000),
+            adminRpId: ADMIN_RP_ID,
+            now: actionNow,
           }),
-        ).resolves.toEqual({ outcome: "reset" });
-        const nullRpRemaining = await sql<{ rp_id: string | null }[]>`
-          select rp_id from identity.passkey_credentials where user_id = ${pNullRp.userId}
+        );
+
+        expect(await readUserFactorSnapshot(sql, resetter.userId)).toEqual(before);
+        const [rSessionAfter] = await sql<{ fresh_factor_at: Date | null }[]>`
+          select fresh_factor_at from identity.sessions
+          where user_id = ${resetter.userId} and kind = 'tenant'
         `;
-        expect(nullRpRemaining).toEqual([{ rp_id: OPS_RP_ID }]);
+        expect(rSessionAfter?.fresh_factor_at?.getTime()).toBe(
+          rSessionBefore?.fresh_factor_at?.getTime(),
+        );
+        const resetEvents = await sql<{ id: string }[]>`
+          select id from identity.second_factor_events
+          where user_id = ${resetter.userId} and event = 'reset_by_admin'
+        `;
+        expect(resetEvents).toHaveLength(0);
+      });
+    });
+
+    it("runAdminResetB refuses a self reset before acquiring any lock or writing", async () => {
+      const now = new Date("2026-11-30T03:50:00.000Z");
+      await withSql(async (sql, direct) => {
+        const resetter = await enrolTotpAndPasskey(sql, kms, "r-self-nolock@example.test", now);
+        const actionNow = new Date(resetter.readyAt.getTime() + 5000);
+
+        let releaseLock!: () => void;
+        const holdLock = new Promise<void>((resolve) => {
+          releaseLock = resolve;
+        });
+        let locked = false;
+        const holder = direct.begin(async (tx) => {
+          await lockSecondFactor(tx, resetter.userId);
+          locked = true;
+          await holdLock;
+        });
+        try {
+          const waitStart = Date.now();
+          while (!locked && Date.now() - waitStart < 3_000) {
+            await new Promise((r) => setTimeout(r, 15));
+          }
+          expect(locked).toBe(true);
+
+          await expectInvalidInput(() =>
+            runAdminResetB(sql, kms, KEY_ARN, {
+              accessToken: resetter.tenantTokens.accessToken,
+              targetUserId: resetter.userId,
+              otherOrganisation: false,
+              adminRpId: ADMIN_RP_ID,
+              now: actionNow,
+            }),
+          );
+        } finally {
+          releaseLock();
+          await holder;
+        }
       });
     });
   });
 
   describe("checkEmailFormat and sendResetNotice", () => {
-    it("checkEmailFormat normalises valid addresses and returns invalid without throwing", () => {
-      expect(checkEmailFormat("Ada@Example.Test")).toBe("ada@example.test");
-      expect(checkEmailFormat("  staff.1+tag@parish.example.test  ")).toBe(
-        "staff.1+tag@parish.example.test",
-      );
+    it("checkEmailFormat returns { ok: true, email } for valid addresses and { ok: false } without throwing", () => {
+      expect(checkEmailFormat("Ada@Example.Test")).toEqual({
+        ok: true,
+        email: "ada@example.test",
+      });
+      expect(checkEmailFormat("  staff.1+tag@parish.example.test  ")).toEqual({
+        ok: true,
+        email: "staff.1+tag@parish.example.test",
+      });
 
       for (const bad of [
         "",
@@ -1718,7 +1857,7 @@ describe("identity second-factor reset (SR)", () => {
         "ada@example.test\n",
         "@example.test",
       ]) {
-        expect(checkEmailFormat(bad)).toBe("invalid");
+        expect(checkEmailFormat(bad)).toEqual({ ok: false });
       }
     });
 
