@@ -835,7 +835,15 @@ describe(
             reset: {
               pid: resetLane.identity.pid,
               start: () => {
-                started.reset = track(callReset(resetLane, ownerA.accessToken, target.userId));
+                // The reset names the person in upper case in one of the two rounds: the lock it
+                // waits for is the same one, so both requests queue behind the held lock.
+                started.reset = track(
+                  callReset(
+                    resetLane,
+                    ownerA.accessToken,
+                    first === "refresh" ? target.userId.toUpperCase() : target.userId,
+                  ),
+                );
                 return started.reset;
               },
             },
@@ -897,6 +905,31 @@ describe(
           }
           expect((await snapshot(target.userId)).totp, `${first} first`).toBe(0);
         }
+      });
+    });
+
+    describe("canonical lock keys: a reset that names the person in upper case", () => {
+      it("waits on the person's held lower-case 2fa: lock, then completes", async () => {
+        await setFresh(ownerA.userId, now);
+        const target = await newTarget("rb-pin73", "staff");
+        const hold = await holdSecondFactorLock(target.userId);
+        const lane = await newLane();
+        let running: Tracked<Answer> | undefined;
+        try {
+          running = track(callReset(lane, ownerA.accessToken, target.userId.toUpperCase()));
+          expect(await waitUntilBlocked([[lane.identity.pid]], [running]), "queued").toBe(true);
+          expect(running.settled).toBe(false);
+          expect((await snapshot(target.userId)).totp).toBe(1);
+        } finally {
+          await hold.release();
+          await Promise.allSettled([running?.promise]);
+        }
+
+        expectAnswer(await must(running, "reset").promise, 204);
+        const after = await snapshot(target.userId);
+        expect(after.totp).toBe(0);
+        expect(after.resetEvents).toBe(1);
+        expect(await liveRestrictedSessions(target.userId)).toBe(0);
       });
     });
 

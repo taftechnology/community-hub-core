@@ -123,13 +123,14 @@ type AssertionBody = {
 function assertionFor(
   credential: { id: Uint8Array; signer: Signer },
   challenge: string,
+  options: { flags?: number } = {},
 ): AssertionBody {
   const clientData = new TextEncoder().encode(
     JSON.stringify({ type: "webauthn.get", challenge, origin: OPS_ORIGIN }),
   );
   const authData = concat([
     sha256(new TextEncoder().encode(OPS_RP_ID)),
-    Uint8Array.of(0x05),
+    Uint8Array.of(options.flags ?? 0x05),
     new Uint8Array(4),
   ]);
   const signature = credential.signer.sign(concat([authData, sha256(clientData)]));
@@ -763,6 +764,104 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       const answer = await resetWithFreshCheck(operator, { email: target.email });
       expectError(answer, 403, "fresh_required");
       expect(await snapshot(target.userId)).toEqual(before);
+    });
+
+    it("pin 71: a credential stored as not user-verified is refused even for a good user-verified assertion, and nothing changes", async () => {
+      const operator = await newOperator("rst-uv-stored", ["platform_security"]);
+      const target = await newTarget("rst-uv-stored-target");
+      await direct`
+        update identity.passkey_credentials set user_verified = false where user_id = ${operator.userId}
+      `;
+      const before = await snapshot(target.userId);
+
+      const challenge = await begin(operator);
+      expectError(
+        await reset(operator, {
+          email: target.email,
+          assertion: assertionFor(operator.credential, challenge),
+        }),
+        403,
+        "fresh_required",
+      );
+      expect(await snapshot(target.userId)).toEqual(before);
+      expect((await challengeState(challenge)).consumed).toBe(false);
+      expect(notice.calls).toEqual([]);
+    });
+
+    it("pin 72: an assertion whose authenticator data has the user-verified flag clear is refused, even when the challenge does not ask for it, and nothing changes", async () => {
+      const operator = await newOperator("rst-uv-flag", ["platform_security"]);
+      const target = await newTarget("rst-uv-flag-target");
+      const before = await snapshot(target.userId);
+      const userPresentOnly = { flags: 0x01 };
+
+      // The challenge asks for user verification: refused (the challenge's own check).
+      const required = await begin(operator);
+      expectError(
+        await reset(operator, {
+          email: target.email,
+          assertion: assertionFor(operator.credential, required, userPresentOnly),
+        }),
+        403,
+        "fresh_required",
+      );
+      expect(await snapshot(target.userId)).toEqual(before);
+
+      // The challenge row is made weaker by hand, so only the route's own flag requirement refuses.
+      const preferred = await begin(operator);
+      await direct`
+        update identity.passkey_challenges set user_verification = 'preferred'
+        where challenge = ${Buffer.from(bytesFrom(preferred))}
+      `;
+      expectError(
+        await reset(operator, {
+          email: target.email,
+          assertion: assertionFor(operator.credential, preferred, userPresentOnly),
+        }),
+        403,
+        "fresh_required",
+      );
+      expect(await snapshot(target.userId)).toEqual(before);
+      expect((await challengeState(preferred)).consumed).toBe(false);
+      expect(notice.calls).toEqual([]);
+    });
+
+    it("a schema-valid but malformed assertion is 403 fresh_required, not 500, and nothing changes", async () => {
+      const operator = await newOperator("rst-malformed", ["platform_security"]);
+      const target = await newTarget("rst-malformed-target");
+      const before = await snapshot(target.userId);
+      const challenge = await begin(operator);
+      const good = assertionFor(operator.credential, challenge);
+      const random = (length: number): string => b64(new Uint8Array(Buffer.alloc(length, 0xa7)));
+      const clientDataOf = (value: unknown): string =>
+        b64(new TextEncoder().encode(JSON.stringify(value)));
+
+      const variants: Record<string, AssertionBody> = {
+        "random authenticator data and signature of the right shape": {
+          ...good,
+          authenticatorData: random(37),
+          signature: random(64),
+        },
+        "valid authenticator data, a random signature": { ...good, signature: random(64) },
+        "valid authenticator data, a one-byte signature": { ...good, signature: random(1) },
+        "a one-byte authenticator data": { ...good, authenticatorData: random(1) },
+        "client data that is not JSON": { ...good, clientDataJSON: random(40) },
+        "client data whose challenge is not base64url": {
+          ...good,
+          clientDataJSON: clientDataOf({
+            type: "webauthn.get",
+            challenge: "!!!",
+            origin: OPS_ORIGIN,
+          }),
+        },
+        "client data with the wrong shape": { ...good, clientDataJSON: clientDataOf([1, 2, 3]) },
+      };
+      for (const [name, assertion] of Object.entries(variants)) {
+        const answer = await reset(operator, { email: target.email, assertion });
+        expectError(answer, 403, "fresh_required");
+        expect(await snapshot(target.userId), name).toEqual(before);
+        expect((await challengeState(challenge)).consumed, name).toBe(false);
+      }
+      expect(notice.calls).toEqual([]);
     });
 
     it("pin 39: an unknown address with a schema-valid wrong assertion answers 403 fresh_required, as a known one does", async () => {

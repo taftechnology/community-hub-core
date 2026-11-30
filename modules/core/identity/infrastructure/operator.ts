@@ -51,9 +51,10 @@ export type OperatorAction =
 
 /**
  * Internal to identity; exported only so identity's own tests can take the real lock and write events; never re-export from public/.
+ * The key is the canonical (lower-case) text of the uuid, so any spelling of an id takes the same lock.
  */
 export async function lockOperatorUser(tx: TransactionSql, userId: string): Promise<void> {
-  await tx`select pg_advisory_xact_lock(hashtextextended('operator:' || ${userId}::text, 0))`;
+  await tx`select pg_advisory_xact_lock(hashtextextended('operator:' || ${userId}::uuid::text, 0))`;
 }
 
 /**

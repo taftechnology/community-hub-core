@@ -665,6 +665,41 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
       expect(notice.calls).toEqual([{ to: other.email, kind: "reset_by_admin" }]);
     });
 
+    it("an upper-case userId gets the same answers and effects as the lower-case one", async () => {
+      // 204: the same effects, one event, the audit row names the lower-case id, one notice.
+      const target = await newTarget("target-upper", "staff");
+      expectAnswer(await call(ownerA.accessToken, target.userId.toUpperCase()), 204);
+      const after = await snapshot(target.userId);
+      expect(after.totp).toBe(0);
+      expect(after.backup).toBe(0);
+      expect(after.passkeys).toEqual([OPS_RP_ID]);
+      expect(after.resetEvents).toBe(1);
+      const events = await direct<{ actor_user_id: string | null }[]>`
+        select actor_user_id::text as actor_user_id from identity.second_factor_events
+        where user_id = ${target.userId} and event = 'reset_by_admin'
+      `;
+      expect(events.map((row) => row.actor_user_id)).toEqual([ownerA.userId]);
+      expect(await auditFor(scopeA, target.userId)).toEqual([
+        {
+          action: RESET_PURPOSE,
+          purpose: RESET_PURPOSE,
+          actor_id: ownerA.userId,
+          target_ids: [target.userId],
+        },
+      ]);
+      expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_admin" }]);
+
+      // The refusals answer as they do for the lower-case id.
+      await setFresh(adminA.userId, now);
+      expectAnswer(await call(adminA.accessToken, adminA.userId.toUpperCase()), 422, "self_reset");
+      const owner = await newTarget("target-upper-owner", "org_owner");
+      const ownerBefore = await snapshot(owner.userId);
+      expectAnswer(await call(adminA.accessToken, owner.userId.toUpperCase()), 403);
+      expect(await snapshot(owner.userId)).toEqual(ownerBefore);
+      expectAnswer(await call(adminA.accessToken, newId().toUpperCase()), 404);
+      expect(await freshAt(adminA.userId)).not.toBeNull();
+    });
+
     it("a person with no factor yet still gets 204", async () => {
       const mail = new CapturingMail();
       const email = `target-no-factor-${newId().slice(-8)}@users.example.test`;

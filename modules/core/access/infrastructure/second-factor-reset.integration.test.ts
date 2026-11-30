@@ -568,7 +568,7 @@ describe("second-factor reset access service", () => {
     });
   });
 
-  it("spec test 9: self returns self_reset for owner and admin without denial row, while non-admin targeting self hits step 1 forbidden", async () => {
+  it("spec test 9: self returns self_reset for owner and admin with exactly one denial row each, while non-admin targeting self hits step 1 forbidden", async () => {
     await withTwoParishes(async ({ app, orgA, orgB, ownerA, ownerB }) => {
       const { orgAdmin, staff } = await inScope(app, orgA, async (tx) => {
         const { userId: orgAdmin } = await seedRoleMember(tx, ownerA, "org_admin");
@@ -585,6 +585,16 @@ describe("second-factor reset access service", () => {
         expect(
           await authoriseSecondFactorReset(tx, { actorUserId: ownerA, targetUserId: ownerA }),
         ).toBe("self_reset");
+        const afterOwnerSelf = await readAuditRows(tx);
+        expect(afterOwnerSelf.slice(before.length)).toEqual([
+          {
+            actor_kind: "user",
+            actor_id: ownerA,
+            action: DENIED,
+            purpose: RESET,
+            target_ids: [ownerA],
+          },
+        ]);
         expect(
           await authoriseSecondFactorReset(tx, {
             actorUserId: orgAdmin,
@@ -592,13 +602,21 @@ describe("second-factor reset access service", () => {
           }),
         ).toBe("self_reset");
         const afterSelf = await readAuditRows(tx);
-        expect(afterSelf.slice(before.length)).toEqual([]);
+        expect(afterSelf.slice(afterOwnerSelf.length)).toEqual([
+          {
+            actor_kind: "user",
+            actor_id: orgAdmin,
+            action: DENIED,
+            purpose: RESET,
+            target_ids: [orgAdmin],
+          },
+        ]);
 
         expect(
           await authoriseSecondFactorReset(tx, { actorUserId: staff, targetUserId: staff }),
         ).toBe("forbidden");
         const afterStaff = await readAuditRows(tx);
-        expect(afterStaff.slice(before.length)).toEqual([
+        expect(afterStaff.slice(afterSelf.length)).toEqual([
           {
             actor_kind: "user",
             actor_id: staff,

@@ -61,6 +61,7 @@ export async function authoriseSecondFactorReset(
   }
 
   if (actorUserId.toLowerCase() === targetUserId.toLowerCase()) {
+    await writeDenial(tx, actorUserId, targetUserId);
     return "self_reset";
   }
 

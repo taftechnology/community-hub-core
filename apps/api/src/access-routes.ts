@@ -540,7 +540,10 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
         return noStore(scope);
       }
 
-      const input = { actorUserId: actor.userId, targetUserId: body.userId };
+      // One spelling of the id from here on: the identity locks, the sorted lock order and the
+      // notice all read it.
+      const targetUserId = body.userId.toLowerCase();
+      const input = { actorUserId: actor.userId, targetUserId };
       const outcomeState = { reset: false };
       const answer = await transact(scope, async (tx): Promise<Response> => {
         const authorised = await authoriseSecondFactorReset(tx, input);
@@ -580,11 +583,11 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           return noStore(empty(500));
         }
 
-        const otherOrganisation = await targetInOtherOrganisation(tx, body.userId);
+        const otherOrganisation = await targetInOtherOrganisation(tx, targetUserId);
         const outcome = await deps.checkout("identity", (sql) =>
           runAdminResetB(sql, deps.kms, deps.keyArn, {
             accessToken: token,
-            targetUserId: body.userId,
+            targetUserId,
             otherOrganisation,
             adminRpId,
             now: deps.now(),
@@ -620,7 +623,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
               deps.kms,
               deps.keyArn,
               { notice, log: logNotice },
-              { userId: body.userId, kind: "reset_by_admin" },
+              { userId: targetUserId, kind: "reset_by_admin" },
             ),
           );
         } catch {

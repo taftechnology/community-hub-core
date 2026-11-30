@@ -49,6 +49,7 @@ import {
 } from "../public/index.js";
 import { deriveIdentityEmailKeys, emailBlindIndex } from "./email-lookup.js";
 import { insertIdentityUser } from "./identity-user.js";
+import { lockOperatorUser } from "./operator.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
 import { createSession, type SessionTokens } from "./session.js";
 
@@ -1831,6 +1832,58 @@ describe("identity second-factor reset (SR)", () => {
         } finally {
           releaseLock();
           await holder;
+        }
+      });
+    });
+  });
+
+  describe("canonical advisory lock keys", () => {
+    it("pin 73: lockSecondFactor and lockOperatorUser take the same lock for an upper-case id as for the lower-case one", async () => {
+      await withSql(async (_sql, direct) => {
+        const userId = newId();
+        expect(userId).toBe(userId.toLowerCase());
+        // The holder keeps the one connection of `direct`, so the probe has its own.
+        const prober = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+
+        try {
+          const cases = [
+            { name: "lockSecondFactor", take: lockSecondFactor, prefix: "2fa:" },
+            { name: "lockOperatorUser", take: lockOperatorUser, prefix: "operator:" },
+          ] as const;
+          for (const { name, take, prefix } of cases) {
+            let releaseLock!: () => void;
+            const holdLock = new Promise<void>((resolve) => {
+              releaseLock = resolve;
+            });
+            let locked = false;
+            const holder = direct.begin(async (tx) => {
+              await take(tx, userId.toUpperCase());
+              locked = true;
+              await holdLock;
+            });
+            try {
+              const waitStart = Date.now();
+              while (!locked && Date.now() - waitStart < 3_000) {
+                await new Promise((r) => setTimeout(r, 15));
+              }
+              expect(locked, name).toBe(true);
+
+              // The lock the lower-case spelling takes is held: a try-lock on another
+              // connection does not get it.
+              const probe = await prober.begin(async (tx) => {
+                const rows = await tx<{ got: boolean }[]>`
+                select pg_try_advisory_xact_lock(hashtextextended(${prefix + userId}, 0)) as got
+              `;
+                return rows[0]?.got;
+              });
+              expect(probe, name).toBe(false);
+            } finally {
+              releaseLock();
+              await holder;
+            }
+          }
+        } finally {
+          await prober.end({ timeout: 1 });
         }
       });
     });

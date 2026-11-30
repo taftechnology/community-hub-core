@@ -176,8 +176,9 @@ type Snapshot = {
 //     person changed, and the attempt is not replayed (the operator's retry made a new event).
 // (b) Attempts that stopped at S3: an operator event with a recorded-event row and no
 //     second_factor_events row that names it. The operator runs the reset again (a new event),
-//     unless S3 answered operator_target. A retry that completes pairs with its own event, so the
-//     first event stays listed.
+//     unless S3 answered operator_target. An event is not listed once its person has a later
+//     reset_by_support row: a retry that completed (its own event pairs with that row) settles
+//     the earlier attempt too.
 const RUNBOOK_QUERY_A = `
 select e.id::text as id, e.occurred_at
 from identity.operator_events e
@@ -199,6 +200,13 @@ where e.action = 'second_factor_reset'
     select 1
     from identity.second_factor_events s
     where s.operator_event_id = e.id
+  )
+  and not exists (
+    select 1
+    from identity.second_factor_events later
+    where later.user_id = e.target_user_id
+      and later.event = 'reset_by_support'
+      and later.occurred_at > e.occurred_at
   )
 order by e.occurred_at, e.id
 `.trim();
@@ -872,6 +880,9 @@ describe("the support reset's failure and reconciliation tests", () => {
 
     // The operator's retry is a new event E2. It completes, and the notice goes out once.
     await dropS3Failure();
+    // The retry happens later, so its reset_by_support row is later than E1 (the tests' clock
+    // is fixed unless a test moves it).
+    currentTime = new Date(baseNow.getTime() + 60_000);
     expectEmpty(await resetWithFreshCheck(operator, { email: target.email }), 204);
     const retried = await eventsOf(target.userId);
     expect(retried).toHaveLength(2);
@@ -887,11 +898,12 @@ describe("the support reset's failure and reconciliation tests", () => {
     expect(after.passkeys).toEqual([OPS_RP_ID]);
     expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_support" }]);
 
-    // The spec's bullet: (b) lists events with a recorded-event row and no second_factor_events row
-    // that names the event. E2 pairs with its own row, so it is not listed; E1 still is (nothing
-    // names it), and the operator does not replay it. Query (a) lists neither.
+    // Query (b) lists events with a recorded-event row, no second_factor_events row that names the
+    // event, and no later reset_by_support row for the person. E2 pairs with its own row, and E1's
+    // person was reset by support after E1, so after the retry (b) lists neither. Query (a) lists
+    // neither either.
     const stoppedAtS3 = await listed(RUNBOOK_QUERY_B);
-    expect(stoppedAtS3).toContain(first);
+    expect(stoppedAtS3).not.toContain(first);
     expect(stoppedAtS3).not.toContain(second);
     const stoppedAtS2 = await listed(RUNBOOK_QUERY_A);
     expect(stoppedAtS2).not.toContain(first);
