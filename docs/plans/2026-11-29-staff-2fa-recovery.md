@@ -5,6 +5,18 @@ Spec: docs/specs/2026-11-29-staff-2fa-recovery.md
 Slug: staff-2fa-recovery
 Status: approved (2026-11-29, Adnan Bin Hossen)
 
+Amendment A8 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): the pull request's second review (Claude Haiku 5.5, APPROVE WITH NOTES, 0 High, 1 Medium, 4 Low; range `eb6406d..b49533d`). Fix commit C4 (Claude Sonnet 5.5):
+
+- M1: in `app.record_support_factor_reset`, for each organisation (in the existing sorted order), right after `set_config('app.org_id', …)`, take the same organisation lock `lockOrganisation` takes: `pg_advisory_xact_lock(hashtextextended('access.org:' || current_setting('app.org_id'), 0))`. A `community_admin` grant to P that races S2 then either commits before S2 scans that organisation (and is removed) or waits until S2 commits (a grant after S2, D10). `0025` is not yet released, so the function is changed in `0025` itself. Pin 74 and a barrier test: with S2 blocked on a held lock after taking the organisation lock, a `grantRole` of `community_admin` to P waits.
+- L1: `identity.support_reset_records.organisation_count` is renamed `audit_row_count` in `0025` (unreleased), the schema, the manifest and the tests.
+- L2: ADR 0023 records that `app.user_in_other_organisation` lets any `app` transaction learn, as a boolean, whether a member of its own organisation belongs to another organisation; only the admin reset route calls it; accepted.
+- L3: the runbook notes that an admin reset can commit in identity without its access audit row if transaction A fails (the route answers `500`; the `reset_by_admin` identity event names R and P); accepted.
+- L4: no change (the fixture account id is AWS's public documentation example).
+
+| #   | Setting                           | Weakening                                                         | File | The failing test asserts                                                                     |
+| --- | --------------------------------- | ----------------------------------------------------------------- | ---- | -------------------------------------------------------------------------------------------- |
+| 74  | S2 takes each organisation's lock | Remove the organisation lock in `app.record_support_factor_reset` | MG   | a `grantRole` of `community_admin` to P waits while S2 holds the organisation lock (P7 seam) |
+
 Amendment A7 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Checkpoint 3 (Claude Haiku 5.5, APPROVE WITH NOTES, 0 High, 2 Medium, 5 Low; range `8dba67c..6e79a02`). Fix commit C3 (Claude Sonnet 5.5), before Task 13:
 
 - M1: the focus-trap tests can fail. With no new dependency, each test opens the dialog, focuses an element outside it, and asserts focus is returned inside the dialog (or that the outside element cannot take focus) while it is open; it fails when the trap is removed. For both the ops reset dialog and the admin reset dialog.
