@@ -5,6 +5,13 @@ Spec: docs/specs/2026-11-29-staff-2fa-recovery.md
 Slug: staff-2fa-recovery
 Status: approved (2026-11-29, Adnan Bin Hossen)
 
+Amendment A5 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Task 11 stopped correctly (Antigravity): the admin cannot know the caller's own user id. Decisions:
+
+- The capabilities answer (`packages/contracts/src/access.ts` `capabilitiesResponse`, `apps/api/src/access-routes.ts`) gains `userId`, the caller's own id (their own data; never another person's). `apps/admin/src/people-access.tsx` parses it; when it is missing, the reset action is hidden everywhere (fail closed). Those files, `packages/contracts/src/access.test.ts`, `apps/api/src/access-routes.test.ts`, and any admin test that mocks capabilities join Task 11's files.
+- The action appears once per person, on that person's first row in the Users & Roles grants list (`directory.grants`). "An owner's row" means the person holds any `org_owner` grant in `directory.grants`, so an `org_admin` sees the owner note, not the action, on every one of an owner's rows. A person with no grant listed in this community gets no action here. The existing list-item count test changes only if the layout must; prefer no new list.
+- Billing read-only: the action stays visible (D7), unlike the other write controls hidden by `hideWrites`.
+- The dialog uses `packages/ui` `ConfirmDialog` with title "Reset two-factor?", the spec's description and buttons. Confirm sends the reset; on `403 fresh_required` the `FreshCheck` opens inside the dialog and the reset is retried once after it passes; on `204` the dialog closes and focus returns to the row's action button; every other answer shows the spec's message in the dialog.
+
 Amendment A4 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Checkpoint 2 (Claude Haiku 5.5, CHANGES NEEDED, 1 High, 2 Medium, 3 Low; range `40f8638..1697f63`) and two items from Task 10. Fix commit C2, before Task 11:
 
 - H1: a user id in upper case took a different advisory lock from the same id in lower case, so an admin reset with an upper-case `userId` did not wait for P's refresh or set-up (shown by a probe). `lockSecondFactor` and `lockOperatorUser` key on `${userId}::uuid::text`, so every caller gets the canonical form; the admin route lowercases `body.userId` once and uses that everywhere. Tests: the route answers an upper-case id exactly as the lower-case one, and the 13(c) race holds with an upper-case id. Pin 73.
