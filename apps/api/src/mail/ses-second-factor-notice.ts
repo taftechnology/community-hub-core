@@ -17,6 +17,24 @@ const NOTICE_TEXT_BY_KIND: Record<SecondFactorNoticeKind, string> = {
   passkey_added: "A passkey was added to your Community Hub account",
   passkey_removed: "A passkey was removed from your Community Hub account",
   backup_codes_made: "New backup codes were generated for your Community Hub account",
+  reset_by_admin:
+    "An administrator of your organisation reset the two-factor sign-in for your Community Hub account and signed you out",
+  reset_by_support:
+    "Community Hub support reset the two-factor sign-in for your Community Hub account and signed you out",
+};
+
+const OWNER_CLOSING = "If this wasn't you, contact your organisation's owner.";
+
+const NOTICE_CLOSING_BY_KIND: Record<SecondFactorNoticeKind, string> = {
+  totp_set_up: OWNER_CLOSING,
+  totp_removed: OWNER_CLOSING,
+  passkey_added: OWNER_CLOSING,
+  passkey_removed: OWNER_CLOSING,
+  backup_codes_made: OWNER_CLOSING,
+  reset_by_admin:
+    "Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, contact your organisation's owner.",
+  reset_by_support:
+    "Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, reply to your support ticket or contact Community Hub support.",
 };
 
 function errorClassOf(error: unknown): string | undefined {
@@ -39,7 +57,7 @@ class TimeoutError extends Error {
 }
 
 function noticeBody(kind: SecondFactorNoticeKind, now: Date): string {
-  return `${NOTICE_TEXT_BY_KIND[kind]} at ${now.toISOString()}. If this wasn't you, contact your organisation's owner.`;
+  return `${NOTICE_TEXT_BY_KIND[kind]} at ${now.toISOString()}. ${NOTICE_CLOSING_BY_KIND[kind]}`;
 }
 
 export function createSesSecondFactorNotice(options: {

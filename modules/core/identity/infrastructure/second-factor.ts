@@ -42,14 +42,16 @@ const BACKUP_CODE_LABEL = "identity.backup_code";
 
 type TotpLabel = typeof TOTP_SECRET_LABEL | typeof TOTP_PENDING_SECRET_LABEL;
 
-type SecondFactorEvent =
+export type SecondFactorEvent =
   | "totp_enrolled"
   | "totp_removed"
   | "passkey_enrolled"
   | "passkey_removed"
   | "backup_codes_generated"
   | "backup_code_used"
-  | "verify_failed";
+  | "verify_failed"
+  | "reset_by_admin"
+  | "reset_by_support";
 
 type SessionRow = {
   id: string;
@@ -178,7 +180,8 @@ function canManageTenantFactors(session: SessionRow, now: Date): boolean {
   return isFreshFactor(session, now) || isInRecoveryWindow(session, now);
 }
 
-async function resolveSessionBeforeLock(
+// Internal helper; not exported from public/.
+export async function resolveSessionBeforeLock(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
@@ -233,15 +236,31 @@ async function readActiveSessionInTx(
   return session;
 }
 
-async function appendSecondFactorEvent(
+// Internal helper; not exported from public/.
+export async function appendSecondFactorEvent(
   tx: TransactionSql,
   userId: string,
   event: SecondFactorEvent,
   now: Date,
+  options?: {
+    actorUserId?: string | null | undefined;
+    operatorEventId?: string | null | undefined;
+  },
 ): Promise<void> {
+  const actorUserId = options?.actorUserId ?? null;
+  const operatorEventId = options?.operatorEventId ?? null;
   await tx`
-    insert into identity.second_factor_events (id, user_id, event, occurred_at)
-    values (${newId()}, ${userId}, ${event}, ${now.toISOString()}::timestamptz)
+    insert into identity.second_factor_events (
+      id, user_id, event, occurred_at, actor_user_id, operator_event_id
+    )
+    values (
+      ${newId()},
+      ${userId},
+      ${event},
+      ${now.toISOString()}::timestamptz,
+      ${actorUserId},
+      ${operatorEventId}
+    )
   `;
 }
 
@@ -959,7 +978,8 @@ async function hasCountingPasskey(
   return rows[0] !== undefined;
 }
 
-async function sendFactorNotice(
+// Internal helper; not exported from public/.
+export async function sendFactorNotice(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
@@ -1715,4 +1735,9 @@ export async function signInWithPasskey(
     tenant: { adminRpId: input.adminRpId },
   });
   return tokens === null ? { outcome: "refused" } : { outcome: "signed_in", tokens };
+}
+
+// Internal helper; not exported from public/.
+export function isSessionFresh(session: SessionRow, now: Date): boolean {
+  return isFreshFactor(session, now);
 }

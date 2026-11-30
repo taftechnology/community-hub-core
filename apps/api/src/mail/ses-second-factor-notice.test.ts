@@ -270,4 +270,113 @@ describe("createSesSecondFactorNotice", () => {
       .catch((e: unknown) => e);
     expect(err).toBeInstanceOf(IdentityError);
   });
+
+  it("keeps every existing notice kind body byte-for-byte unchanged", async () => {
+    const expectedBodies: Record<
+      "totp_set_up" | "totp_removed" | "passkey_added" | "passkey_removed" | "backup_codes_made",
+      string
+    > = {
+      totp_set_up:
+        "An authenticator app was set up for your Community Hub account at 2026-11-26T01:23:45.000Z. If this wasn't you, contact your organisation's owner.",
+      totp_removed:
+        "The authenticator app was removed from your Community Hub account at 2026-11-26T01:23:45.000Z. If this wasn't you, contact your organisation's owner.",
+      passkey_added:
+        "A passkey was added to your Community Hub account at 2026-11-26T01:23:45.000Z. If this wasn't you, contact your organisation's owner.",
+      passkey_removed:
+        "A passkey was removed from your Community Hub account at 2026-11-26T01:23:45.000Z. If this wasn't you, contact your organisation's owner.",
+      backup_codes_made:
+        "New backup codes were generated for your Community Hub account at 2026-11-26T01:23:45.000Z. If this wasn't you, contact your organisation's owner.",
+    };
+
+    const commands: SendEmailCommand[] = [];
+    const client: SesClientLike = {
+      send: vi.fn(async (command) => {
+        commands.push(command);
+        return { MessageId: "msg-existing-123" };
+      }),
+    };
+
+    const notice = createSesSecondFactorNotice({
+      client: () => client,
+      from,
+      configurationSet,
+      now: () => fixedNow,
+      info: () => undefined,
+    });
+
+    const entries = Object.entries(expectedBodies) as [keyof typeof expectedBodies, string][];
+    for (const [kind, expectedBody] of entries) {
+      commands.length = 0;
+      await notice.send({ to, kind });
+      expect(commands).toHaveLength(1);
+      expect(commands[0]?.input.Content?.Simple?.Body?.Text?.Data).toBe(expectedBody);
+    }
+  });
+
+  it("builds exact body for reset_by_admin without naming resetter, organisation, or ticket", async () => {
+    const commands: SendEmailCommand[] = [];
+    const infoCalls: SesInfoFields[] = [];
+    const client: SesClientLike = {
+      send: vi.fn(async (command) => {
+        commands.push(command);
+        return { MessageId: "msg-reset-admin-123" };
+      }),
+    };
+
+    const notice = createSesSecondFactorNotice({
+      client: () => client,
+      from,
+      configurationSet,
+      now: () => fixedNow,
+      info: (fields) => infoCalls.push(fields),
+    });
+
+    await notice.send({ to, kind: "reset_by_admin" });
+
+    expect(commands).toHaveLength(1);
+    const simple = commands[0]?.input.Content?.Simple;
+    expect(simple?.Subject?.Data).toBe("Your Community Hub sign-in methods changed");
+    expect(Object.keys(simple ?? {})).toEqual(["Subject", "Body"]);
+    expect(Object.keys(simple?.Body ?? {})).toEqual(["Text"]);
+    const body = simple?.Body?.Text?.Data ?? "";
+    expect(body).toBe(
+      "An administrator of your organisation reset the two-factor sign-in for your Community Hub account and signed you out at 2026-11-26T01:23:45.000Z. Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, contact your organisation's owner.",
+    );
+    expect(body).not.toContain(to);
+    expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
+  });
+
+  it("pin 44: builds exact body for reset_by_support with no mention of owner", async () => {
+    const commands: SendEmailCommand[] = [];
+    const infoCalls: SesInfoFields[] = [];
+    const client: SesClientLike = {
+      send: vi.fn(async (command) => {
+        commands.push(command);
+        return { MessageId: "msg-reset-support-123" };
+      }),
+    };
+
+    const notice = createSesSecondFactorNotice({
+      client: () => client,
+      from,
+      configurationSet,
+      now: () => fixedNow,
+      info: (fields) => infoCalls.push(fields),
+    });
+
+    await notice.send({ to, kind: "reset_by_support" });
+
+    expect(commands).toHaveLength(1);
+    const simple = commands[0]?.input.Content?.Simple;
+    expect(simple?.Subject?.Data).toBe("Your Community Hub sign-in methods changed");
+    expect(Object.keys(simple ?? {})).toEqual(["Subject", "Body"]);
+    expect(Object.keys(simple?.Body ?? {})).toEqual(["Text"]);
+    const body = simple?.Body?.Text?.Data ?? "";
+    expect(body.toLowerCase()).not.toContain("owner");
+    expect(body).toBe(
+      "Community Hub support reset the two-factor sign-in for your Community Hub account and signed you out at 2026-11-26T01:23:45.000Z. Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, reply to your support ticket or contact Community Hub support.",
+    );
+    expect(body).not.toContain(to);
+    expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
+  });
 });
