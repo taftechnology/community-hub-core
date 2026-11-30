@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { decode } from "./base64url.js";
 import {
   GENERIC_ERROR_MESSAGE,
+  RESET_BAD_REQUEST_MESSAGE,
   RESET_BUTTON_LABEL,
   RESET_DIALOG_CANCEL_LABEL,
   RESET_DIALOG_CONFIRM_LABEL,
@@ -14,6 +15,7 @@ import {
   RESET_EMAIL_LABEL,
   RESET_FORBIDDEN_MESSAGE,
   RESET_HEADING,
+  RESET_LOST_MESSAGE,
   RESET_NOT_FOUND_MESSAGE,
   RESET_OPERATOR_TARGET_MESSAGE,
   RESET_PASSKEY_FAILED_MESSAGE,
@@ -182,15 +184,39 @@ describe("Second-factor reset screen", () => {
     expect(callsTo(deps, RESET_PATH)).toHaveLength(0);
   });
 
-  it("keeps focus inside the open dialog", async () => {
+  it("hides the page behind the open dialog from assistive technology", async () => {
+    await openScreen(stubDeps(routesFor({ status: 204 })));
+    fill(ADDRESS, TICKET);
+    expect(screen.getByRole("button", { name: RESET_BUTTON_LABEL })).not.toBeNull();
+    const dialog = await openDialog();
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    expect(screen.queryByRole("button", { name: RESET_BUTTON_LABEL })).toBeNull();
+  });
+
+  it("wraps focus inside the open dialog on Tab and Shift+Tab", async () => {
     await openScreen(stubDeps(routesFor({ status: 204 })));
     fill(ADDRESS, TICKET);
     const dialog = await openDialog();
     await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+
+    // jsdom does not move focus on a key press. Tab from the last control lands on the next
+    // stop in the tab order, which is the guard just after the dialog; Shift+Tab from the first
+    // control lands on the guard just before it. The trap must send focus back in.
     const buttons = within(dialog).getAllByRole("button");
+    const after = dialog.nextElementSibling as HTMLElement | null;
+    const before = dialog.previousElementSibling as HTMLElement | null;
+    expect(after?.getAttribute("tabindex")).toBe("0");
+    expect(before?.getAttribute("tabindex")).toBe("0");
+
     buttons[buttons.length - 1]!.focus();
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Tab" });
-    expect(dialog.contains(document.activeElement)).toBe(true);
+    after!.focus();
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    expect(document.activeElement).not.toBe(after);
+
+    buttons[0]!.focus();
+    before!.focus();
+    await waitFor(() => expect(dialog.contains(document.activeElement)).toBe(true));
+    expect(document.activeElement).not.toBe(before);
   });
 
   it("runs the passkey step and posts the assertion, with POST only and the right bodies", async () => {
@@ -256,7 +282,7 @@ describe("Second-factor reset screen", () => {
       {
         name: "400",
         reset: { status: 400 },
-        message: RESET_EMAIL_INVALID_MESSAGE,
+        message: RESET_BAD_REQUEST_MESSAGE,
         role: "alert",
       },
       {
@@ -279,11 +305,11 @@ describe("Second-factor reset screen", () => {
         role: "alert",
       },
       {
-        name: "network failure",
+        name: "network failure after the reset was sent",
         reset: () => {
           throw new Error("network down");
         },
-        message: RESET_SERVER_ERROR_MESSAGE,
+        message: RESET_LOST_MESSAGE,
         role: "alert",
       },
     ];
@@ -332,7 +358,7 @@ describe("Second-factor reset screen", () => {
     expect(callsTo(deps, OPTIONS_PATH)).toHaveLength(0);
   });
 
-  it("shows the passkey message when the prompt is cancelled, fails or returns nothing", async () => {
+  it("shows the passkey message and clears the address when the prompt is cancelled, fails or returns nothing", async () => {
     const rejections: unknown[] = [
       new DOMException("cancelled", "NotAllowedError"),
       new DOMException("secret detail", "UnknownError"),
@@ -353,6 +379,9 @@ describe("Second-factor reset screen", () => {
       expect(document.body.textContent).not.toContain("secret detail");
       // The reset was never sent, so nothing about the person was asked.
       expect(callsTo(deps, RESET_PATH)).toHaveLength(0);
+      // The address is gone from the field after a passkey failure too.
+      expect(emailField().value).toBe("");
+      expect(document.body.textContent).not.toContain(ADDRESS);
       unmount();
     }
   });
@@ -368,6 +397,7 @@ describe("Second-factor reset screen", () => {
       await confirm();
       expect((await screen.findByRole("alert")).textContent).toBe(GENERIC_ERROR_MESSAGE);
       expect(callsTo(deps, RESET_PATH)).toHaveLength(0);
+      expect(emailField().value).toBe("");
       unmount();
     }
   });
@@ -380,6 +410,7 @@ describe("Second-factor reset screen", () => {
     await runReset(deps);
     expect((await screen.findByRole("alert")).textContent).toBe(RESET_FORBIDDEN_MESSAGE);
     expect(deps.credentials.get).not.toHaveBeenCalled();
+    expect(emailField().value).toBe("");
   });
 
   it("a session that has ended goes back to sign-in with the ended message", async () => {
@@ -407,6 +438,42 @@ describe("Second-factor reset screen", () => {
     await runReset(deps);
     await screen.findByText(RESET_DONE_MESSAGE);
     expect(callsTo(deps, "/v1/ops/session/refresh")).toHaveLength(1);
+  });
+
+  it("a reset POST that answers 401 is refreshed and repeated: one passkey prompt, then the done message", async () => {
+    const deps = stubDeps({
+      ...routesFor([{ status: 401 }, { status: 401 }, { status: 204 }]),
+      "POST /v1/ops/session/refresh": { status: 200 },
+    });
+    await runReset(deps);
+    await screen.findByText(RESET_DONE_MESSAGE);
+
+    expect(deps.credentials.get).toHaveBeenCalledTimes(1);
+    expect(callsTo(deps, OPTIONS_PATH)).toHaveLength(1);
+    expect(callsTo(deps, "/v1/ops/session/refresh")).toHaveLength(1);
+    // The same body, with the same assertion, is repeated: the screen never asks for a second one.
+    const resets = callsTo(deps, RESET_PATH);
+    expect(resets).toHaveLength(3);
+    expect(resets[1]!.rawBody).toBe(resets[0]!.rawBody);
+    expect(resets[2]!.rawBody).toBe(resets[0]!.rawBody);
+    expect(emailField().value).toBe("");
+  });
+
+  it("a reset POST whose refresh answers 401 ends the session and sends nothing more", async () => {
+    const deps = stubDeps({
+      ...routesFor([{ status: 401 }, { status: 401 }]),
+      "POST /v1/ops/session/refresh": { status: 401 },
+    });
+    await runReset(deps);
+    await screen.findByRole("heading", { level: 1, name: "Sign in" });
+    expect((await screen.findByRole("alert")).textContent).toBe(SESSION_ENDED_MESSAGE);
+
+    expect(deps.credentials.get).toHaveBeenCalledTimes(1);
+    expect(callsTo(deps, "/v1/ops/session/refresh")).toHaveLength(1);
+    // The first send and the repeat under the refresh lock; none after the refresh was refused.
+    expect(callsTo(deps, RESET_PATH)).toHaveLength(2);
+    expect(document.body.textContent).not.toContain(ADDRESS);
+    expect(screen.queryByText(RESET_DONE_MESSAGE)).toBeNull();
   });
 
   it("ignores a second confirm while the passkey step is running", async () => {
@@ -494,5 +561,67 @@ describe("Second-factor reset screen", () => {
     await screen.findByText(RESET_TICKET_INVALID_MESSAGE);
     results = await axe.run(container, options);
     expect(results.violations).toEqual([]);
+  });
+});
+
+describe("Second-factor reset navigation (needs the reset permission)", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+  });
+
+  const directory = {
+    "GET /v1/ops/directory": { status: 200, body: { organisations: [], truncated: false } },
+  };
+
+  it("shows the link and the screen when me grants ops.second_factor.reset", async () => {
+    const deps = stubDeps({ "GET /v1/ops/me": meOk, ...directory });
+    renderAt("#/", deps);
+    expect(await screen.findByRole("link", { name: RESET_HEADING })).not.toBeNull();
+  });
+
+  it("shows the link when me lists the platform_security role, as the real answer does", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": { status: 200, body: { roles: ["platform_security"] } },
+      ...directory,
+    });
+    renderAt("#/", deps);
+    expect(await screen.findByRole("link", { name: RESET_HEADING })).not.toBeNull();
+  });
+
+  it("shows neither the link nor the screen to an operator without the permission", async () => {
+    for (const body of [
+      { roleKeys: ["ops.directory.view"] },
+      { roles: ["platform_support"] },
+      { roles: ["platform_admin"] },
+      {},
+    ]) {
+      const deps = stubDeps({ "GET /v1/ops/me": { status: 200, body }, ...directory });
+      const { unmount } = renderAt("#/second-factor-reset", deps);
+      // They land on the directory instead, and the navigation has no reset link.
+      await screen.findByRole("heading", { level: 1, name: "Directory" });
+      expect(screen.queryByRole("link", { name: RESET_HEADING })).toBeNull();
+      expect(screen.queryByRole("heading", { name: RESET_HEADING })).toBeNull();
+      expect(location.hash).toBe("#/");
+      unmount();
+      history.replaceState(null, "", "#/");
+    }
+  });
+
+  it("shows the link after a fresh sign-in, from the roles me then reports", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": [
+        { status: 401 },
+        { status: 401 },
+        { status: 200, body: { roles: ["platform_security"] } },
+      ],
+      "POST /v1/ops/session/refresh": { status: 401 },
+      "POST /v1/ops/passkey/authenticate/options": { status: 200, body: sampleOptions },
+      "POST /v1/ops/passkey/authenticate/verify": { status: 200, body: { expiresIn: 900 } },
+      ...directory,
+    });
+    renderAt("#/sign-in", deps);
+    fireEvent.click(await screen.findByRole("button", { name: "Sign in with a passkey" }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    expect(await screen.findByRole("link", { name: RESET_HEADING })).not.toBeNull();
   });
 });

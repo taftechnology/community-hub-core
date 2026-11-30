@@ -82,6 +82,10 @@ export const RESET_PASSKEY_FAILED_MESSAGE =
   "Your passkey check failed or took too long. Try again.";
 export const RESET_SERVER_ERROR_MESSAGE =
   "Something went wrong. Nothing about this person changed, or their admin roles were removed but their two-factor was not reset. Check the runbook, then try again.";
+export const RESET_BAD_REQUEST_MESSAGE = "Check the address and try again.";
+// The reset was sent and no answer came back, so it may or may not have been applied.
+export const RESET_LOST_MESSAGE =
+  "We couldn't confirm the result. Check the runbook before trying again.";
 export const RESET_FORBIDDEN_MESSAGE = "Your role does not include the second-factor reset.";
 
 // U14

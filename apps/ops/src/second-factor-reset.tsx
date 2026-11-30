@@ -11,12 +11,14 @@ import {
   RESET_DIALOG_CONFIRM_LABEL,
   RESET_DIALOG_DESCRIPTION,
   RESET_DIALOG_TITLE,
+  RESET_BAD_REQUEST_MESSAGE,
   RESET_DONE_MESSAGE,
   RESET_EMAIL_INVALID_MESSAGE,
   RESET_EMAIL_LABEL,
   RESET_FORBIDDEN_MESSAGE,
   RESET_HEADING,
   RESET_INTRO_MESSAGE,
+  RESET_LOST_MESSAGE,
   RESET_NOT_FOUND_MESSAGE,
   RESET_OPERATOR_TARGET_MESSAGE,
   RESET_PASSKEY_FAILED_MESSAGE,
@@ -132,6 +134,8 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
       return;
     }
     running.current = true;
+    // Set once the reset itself has been sent: from then on a lost answer is not "nothing changed".
+    let sent = false;
     setIsPending(true);
     setNotice(undefined);
     const address = email.trim();
@@ -177,13 +181,13 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
         return;
       }
 
-      // 3. The reset. The address is gone from the form once this has been sent.
+      // 3. The reset. The address leaves the form in the `finally` below, after every outcome.
+      sent = true;
       const resetRes = await sessionClient.authedPost(RESET_PATH, {
         email: address,
         ticketReference,
         assertion: assertionBody(credential),
       });
-      setEmail("");
       setDialogOpen(false);
 
       if (resetRes.kind === "ended") {
@@ -191,7 +195,8 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
         return;
       }
       if (resetRes.kind !== "response") {
-        say(RESET_SERVER_ERROR_MESSAGE, "error");
+        // A lost response: the server may have applied the reset.
+        say(RESET_LOST_MESSAGE, "error");
         return;
       }
 
@@ -214,9 +219,10 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
           }
           return;
         case 400:
-          // The screen checked the ticket first, so a 400 now is most likely the address.
+          // The screen checked the ticket first, so a 400 now is most likely the address. It may
+          // also be the request body, so the message does not claim the address is empty.
           if (TICKET_PATTERN.test(ticketReference)) {
-            say(RESET_EMAIL_INVALID_MESSAGE, "error", "email");
+            say(RESET_BAD_REQUEST_MESSAGE, "error", "email");
           } else {
             say(RESET_TICKET_INVALID_MESSAGE, "error", "ticket");
           }
@@ -231,10 +237,12 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
           say(RESET_SERVER_ERROR_MESSAGE, "error");
       }
     } catch {
-      setEmail("");
       setDialogOpen(false);
-      say(RESET_SERVER_ERROR_MESSAGE, "error");
+      say(sent ? RESET_LOST_MESSAGE : RESET_SERVER_ERROR_MESSAGE, "error");
     } finally {
+      // The address is cleared after every outcome: an answer, a failed options request, a
+      // cancelled or failed passkey prompt, a lost response. The ticket stays until a success.
+      setEmail("");
       running.current = false;
       setIsPending(false);
     }

@@ -2979,6 +2979,54 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     expect(resultIds(results, "violations")).toEqual([]);
   });
 
+  it("hides the page behind the open reset dialog from assistive technology", async () => {
+    await open();
+    const button = await action(STAFF);
+    expect(screen.getByRole("button", { name: button.getAttribute("aria-label") ?? "" })).toBe(
+      button,
+    );
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    expect(
+      screen.queryByRole("button", { name: button.getAttribute("aria-label") ?? "" }),
+    ).toBeNull();
+  });
+
+  it("wraps focus inside the open reset dialog on Tab and Shift+Tab", async () => {
+    await open();
+    fireEvent.click(await action(STAFF));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+
+    // jsdom does not move focus on a key press. Tab from the last control lands on the next
+    // stop in the tab order, which is the guard just after the dialog; Shift+Tab from the first
+    // control lands on the guard just before it. The trap must send focus back in.
+    const buttons = within(dialog).getAllByRole("button");
+    const after = dialog.nextElementSibling as HTMLElement | null;
+    const before = dialog.previousElementSibling as HTMLElement | null;
+    expect(after?.getAttribute("tabindex")).toBe("0");
+    expect(before?.getAttribute("tabindex")).toBe("0");
+
+    buttons[buttons.length - 1]?.focus();
+    after?.focus();
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    expect(document.activeElement).not.toBe(after);
+
+    buttons[0]?.focus();
+    before?.focus();
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    expect(document.activeElement).not.toBe(before);
+  });
+
   it("Escape and Cancel send nothing and return focus to the row's action", async () => {
     const { resets } = await open();
     const button = await action(STAFF);

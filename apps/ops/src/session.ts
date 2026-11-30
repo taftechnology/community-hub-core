@@ -16,7 +16,11 @@ export type SessionClientOptions = {
 
 export function createSessionClient({ api, locks }: SessionClientOptions): SessionClient {
   // A request that answers 401 is repeated once under the refresh lock, then once more after a
-  // refresh. The 401 comes before the route does any work, so repeating a POST is safe.
+  // refresh. Repeating a POST is safe: a 401 always comes before the route writes anything, so a
+  // request that answered 401 changed nothing. On the second-factor reset route the 401 can come
+  // after the passkey check, which consumed the challenge; a repeated assertion is then refused
+  // (403, the passkey message) because the challenge is single use. That is harmless: the screen
+  // repeats only on 401, never on a 204, so it cannot reset the same person twice.
   async function authed(call: () => Promise<ApiResult>): Promise<SessionResult> {
     const initial = await call();
     if (initial.kind !== "response" || initial.status !== 401) {
