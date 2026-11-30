@@ -330,11 +330,13 @@ describe("access flow", () => {
       );
       expect(capRes.status).toBe(200);
       const capData = (await capRes.json()) as {
+        userId: string;
         permissions: Record<string, boolean>;
         entitlements: Record<string, boolean>;
         roles: Record<string, boolean>;
       };
       expect(capData).toEqual({
+        userId,
         permissions: {
           "people.view": true,
           "people.manage": true,
@@ -359,11 +361,13 @@ describe("access flow", () => {
       );
       expect(capRes2.status).toBe(200);
       const capData2 = (await capRes2.json()) as {
+        userId: string;
         permissions: Record<string, boolean>;
         entitlements: Record<string, boolean>;
         roles: Record<string, boolean>;
       };
       expect(capData2).toEqual({
+        userId,
         permissions: {
           "people.view": true,
           "people.manage": true,
@@ -391,11 +395,13 @@ describe("access flow", () => {
       );
       expect(memberCapRes.status).toBe(200);
       const memberCapData = (await memberCapRes.json()) as {
+        userId: string;
         permissions: Record<string, boolean>;
         entitlements: Record<string, boolean>;
         roles: Record<string, boolean>;
       };
       expect(memberCapData).toEqual({
+        userId: memberUserId,
         permissions: {
           "people.view": false,
           "people.manage": false,

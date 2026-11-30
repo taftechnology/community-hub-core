@@ -108,6 +108,18 @@ export async function viewChildField(
   return postNoStore(path, { communitySlug, ...target });
 }
 
+// An organisation owner's or admin's reset of another member's two-factor (staff two-factor
+// recovery). The person's id goes in the body only, never in the address, and no answer is cached.
+export async function resetSecondFactor(input: {
+  communitySlug: string;
+  userId: string;
+}): Promise<Response | "unavailable"> {
+  return postNoStore("/v1/access/second-factor/reset", {
+    communitySlug: input.communitySlug,
+    userId: input.userId,
+  });
+}
+
 // A call to the auth service with the signed-in token, for Settings → Security. Unlike `post`, a 401
 // leaves the token where it is: there it can mean "confirm it's you first" and not "signed out", and
 // the page tells the two apart by asking the factor list.

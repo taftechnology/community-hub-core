@@ -961,6 +961,8 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
         ) as CapabilitiesResponse["entitlements"];
 
         const response: CapabilitiesResponse = {
+          // The caller's own id, from their session, never another person's.
+          userId: actor.userId,
           permissions: perms.permissions,
           entitlements,
           roles: perms.roles,

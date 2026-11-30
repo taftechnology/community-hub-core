@@ -1750,7 +1750,8 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
               "people.delete": false,
               "service_times.manage": false,
             },
-            roles: { communityAdmin: true },
+            userId: null,
+            roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
           }}
           isReadOnly={false}
         />
@@ -1788,7 +1789,8 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
               "people.delete": false,
               "service_times.manage": false,
             },
-            roles: { communityAdmin: false },
+            userId: null,
+            roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
           }}
           isReadOnly={false}
         />
@@ -1818,7 +1820,8 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
               "people.delete": false,
               "service_times.manage": false,
             },
-            roles: { communityAdmin: true },
+            userId: null,
+            roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
           }}
           isReadOnly={true}
         />
@@ -2910,7 +2913,8 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
             "people.households": true,
             "module.engagement": false,
           },
-          roles: { communityAdmin: false },
+          userId: null,
+          roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         }}
         isReadOnly={false}
       />,
@@ -2937,7 +2941,8 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
             "people.households": true,
             "module.engagement": false,
           },
-          roles: { communityAdmin: false },
+          userId: null,
+          roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         }}
         isReadOnly={false}
       />,
@@ -2963,7 +2968,8 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
             "people.households": true,
             "module.engagement": false,
           },
-          roles: { communityAdmin: false },
+          userId: null,
+          roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         }}
         isReadOnly={false}
       />,
@@ -2989,7 +2995,8 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
             "people.households": true,
             "module.engagement": false,
           },
-          roles: { communityAdmin: true },
+          userId: null,
+          roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         }}
         isReadOnly={false}
       />,
@@ -3016,7 +3023,8 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
             "people.households": true,
             "module.engagement": false,
           },
-          roles: { communityAdmin: true },
+          userId: null,
+          roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         }}
         isReadOnly={false}
       />,
@@ -5625,7 +5633,8 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       "people.households": true,
       "module.engagement": false,
     },
-    roles: { communityAdmin: true },
+    userId: null,
+    roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
   };
 
   const accessWithoutRestricted: PeopleAccess = {
@@ -5635,7 +5644,8 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       "people.restricted.read": false,
     },
     // A Community Admin holds the key, so a caller without it is not one
-    roles: { communityAdmin: false },
+    userId: null,
+    roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
   };
 
   it("renders move adult target select with data-slot and aria-describedby referencing target hint (and paged notice when paged)", async () => {
@@ -6486,7 +6496,8 @@ describe("Family Records - Create new adult", () => {
       "people.households": true,
       "module.engagement": false,
     },
-    roles: { communityAdmin: true },
+    userId: null,
+    roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
   };
 
   type Recorded = Array<{ path: string; body: unknown }>;
@@ -7320,7 +7331,8 @@ describe("Family Records status, delete and restore (Task 8)", () => {
           "people.households": true,
           "module.engagement": false,
         },
-        roles: { communityAdmin: true },
+        userId: null,
+        roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
       };
       function tree(access: PeopleAccess) {
         return (
@@ -8275,7 +8287,8 @@ describe("Family Records status, delete and restore (Task 8)", () => {
         "people.households": true,
         "module.engagement": false,
       },
-      roles: { communityAdmin: true },
+      userId: null,
+      roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
     };
     function accessTree(access: PeopleAccess) {
       return (
@@ -9298,7 +9311,8 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
               "people.households": false,
               "module.engagement": false,
             },
-            roles: { communityAdmin: true },
+            userId: null,
+            roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
           }}
           isReadOnly={false}
         />

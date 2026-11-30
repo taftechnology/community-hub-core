@@ -687,6 +687,8 @@ describe("access routes", () => {
       expect(res.status).toBe(200);
       const data = (await res.json()) as CapabilitiesResponse;
       expect(data).toEqual({
+        // The caller's own id, from the session
+        userId: USER,
         permissions: {
           "people.view": true,
           "people.manage": true,

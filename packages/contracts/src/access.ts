@@ -134,6 +134,9 @@ export const CAPABILITIES_ALLOW_LIST = {
 
 export const capabilitiesResponse = z
   .object({
+    // The caller's own user id, so the admin can tell which row is theirs (staff two-factor
+    // recovery, amendment A5). It is the caller's own data and never another person's.
+    userId: uuid,
     permissions: z
       .object({
         "people.view": z.boolean(),

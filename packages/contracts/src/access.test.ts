@@ -118,18 +118,21 @@ describe("access bodies", () => {
         "module.engagement": true,
       };
       const roles = { communityAdmin: false, orgOwner: false, orgAdmin: false };
-      expect(capabilitiesResponse.safeParse({ permissions, entitlements, roles }).success).toBe(
-        true,
-      );
+      const userId = "00000000-0000-4000-8000-000000000002";
+      expect(
+        capabilitiesResponse.safeParse({ userId, permissions, entitlements, roles }).success,
+      ).toBe(true);
       expect(CAPABILITIES_ALLOW_LIST.permissions).toContain("people.delete");
 
       const without: Record<string, boolean> = { ...permissions };
       delete without["people.delete"];
       expect(
-        capabilitiesResponse.safeParse({ permissions: without, entitlements, roles }).success,
+        capabilitiesResponse.safeParse({ userId, permissions: without, entitlements, roles })
+          .success,
       ).toBe(false);
       expect(
         capabilitiesResponse.safeParse({
+          userId,
           permissions: { ...permissions, "people.delete": "yes" },
           entitlements,
           roles,
@@ -139,6 +142,7 @@ describe("access bodies", () => {
 
     it("matches the allow-list exactly and rejects unknown keys in response", () => {
       const validResponse = {
+        userId: "00000000-0000-4000-8000-000000000002",
         permissions: {
           "people.view": true,
           "people.manage": false,
@@ -250,6 +254,18 @@ describe("access bodies", () => {
           entitlements: missingEngagementEnt,
         }).success,
       ).toBe(false);
+
+      // The caller's own user id is required, and is a uuid
+      const withoutUserId: Record<string, unknown> = { ...validResponse };
+      delete withoutUserId.userId;
+      expect(capabilitiesResponse.safeParse(withoutUserId).success).toBe(false);
+      expect(capabilitiesResponse.safeParse({ ...validResponse, userId: "" }).success).toBe(false);
+      expect(
+        capabilitiesResponse.safeParse({ ...validResponse, userId: "not-a-uuid" }).success,
+      ).toBe(false);
+      expect(capabilitiesResponse.safeParse({ ...validResponse, userId: null }).success).toBe(
+        false,
+      );
 
       // The role flags are required booleans, and nothing else sits beside them
       const withoutRoles: Record<string, unknown> = { ...validResponse };

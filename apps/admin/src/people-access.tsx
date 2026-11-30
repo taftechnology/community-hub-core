@@ -24,10 +24,17 @@ export type PeopleAccess = {
     "people.households": boolean;
     "module.engagement": boolean;
   };
+  // The caller's own user id, as the service answers it, so a list can tell which row is theirs.
+  // Null when it is missing: whatever needs it then stays hidden. It is never written to the
+  // address, to storage, to a title or to the console.
+  userId: string | null;
   // Which role the caller holds here, as the service answers it. A Community Admin is the only
   // caller who sees children, and no permission says so: an organisation admin holds the same keys.
+  // An organisation owner or admin may reset another member's two-factor.
   roles: {
     communityAdmin: boolean;
+    orgOwner: boolean;
+    orgAdmin: boolean;
   };
 };
 
@@ -44,8 +51,11 @@ export const defaultAccess: PeopleAccess = {
     "people.households": false,
     "module.engagement": false,
   },
+  userId: null,
   roles: {
     communityAdmin: false,
+    orgOwner: false,
+    orgAdmin: false,
   },
 };
 
@@ -73,6 +83,7 @@ export function parseAccess(value: unknown): PeopleAccess {
   const ents = isRecord(value.entitlements) ? value.entitlements : {};
   const roles = isRecord(value.roles) ? value.roles : {};
   return {
+    userId: typeof value.userId === "string" && value.userId !== "" ? value.userId : null,
     permissions: {
       "people.view": perms["people.view"] === true,
       "people.manage": perms["people.manage"] === true,
@@ -87,6 +98,8 @@ export function parseAccess(value: unknown): PeopleAccess {
     },
     roles: {
       communityAdmin: roles.communityAdmin === true,
+      orgOwner: roles.orgOwner === true,
+      orgAdmin: roles.orgAdmin === true,
     },
   };
 }
