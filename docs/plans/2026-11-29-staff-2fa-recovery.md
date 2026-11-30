@@ -5,6 +5,8 @@ Spec: docs/specs/2026-11-29-staff-2fa-recovery.md
 Slug: staff-2fa-recovery
 Status: approved (2026-11-29, Adnan Bin Hossen)
 
+Amendment A3 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Task 6 stopped correctly (implementer Claude Sonnet 5.5, after Antigravity's quota ran out): `lockOrganisation` is internal to access and `apps/api` cannot take it. Decision: `authoriseSecondFactorReset` takes `lockOrganisation(tx)` as its first statement, so the route's transaction A holds the organisation lock from its first access call; the lock stays internal to access and is the same lock `grantRole`, `revokeRole` and `acceptInvitation` take. `modules/core/access/infrastructure/second-factor-reset.ts` joins Task 6's files. Pin 60's weakening becomes "remove the `lockOrganisation` call in `authoriseSecondFactorReset`". `notice` and `adminOrigin` may be optional route dependencies so test files that build `accessRoutes({...})` by hand need no change; the route answers `500` when either is missing at a reset (fail closed).
+
 Amendment A2 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Checkpoint 1 (Claude Haiku 5.5, APPROVE WITH NOTES, 0 High, 1 Medium, 4 Low; range `5219d27..40f8638`). Fix commit C1, before Task 5:
 
 - M1: `clearTenantFactorsAndSessions` throws `IdentityError("invalid_input")` when `adminRpId` is null or empty, before any delete; `runAdminResetB` and `runSupportResetS3` therefore never report `reset` without removing admin-origin passkeys. Pin 69.
