@@ -5,6 +5,20 @@ Spec: docs/specs/2026-11-29-staff-2fa-recovery.md
 Slug: staff-2fa-recovery
 Status: approved (2026-11-29, Adnan Bin Hossen)
 
+Amendment A2 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Checkpoint 1 (Claude Haiku 5.5, APPROVE WITH NOTES, 0 High, 1 Medium, 4 Low; range `5219d27..40f8638`). Fix commit C1, before Task 5:
+
+- M1: `clearTenantFactorsAndSessions` throws `IdentityError("invalid_input")` when `adminRpId` is null or empty, before any delete; `runAdminResetB` and `runSupportResetS3` therefore never report `reset` without removing admin-origin passkeys. Pin 69.
+- L2: `runAdminResetB` throws `IdentityError("invalid_input")` when R's resolved user id equals the target, before any lock or write. Pin 70.
+- L3: `withUnscopedAppTransaction` first runs `set_config('app.org_id', '', true)` and `set_config('app.community_id', '', true)`. Pin 20 still applies.
+- L4: `checkEmailFormat` returns `{ ok: true, email } | { ok: false }`.
+- L1, recorded, no code change: `acceptInvitation` takes the organisation lock after its invitation row lock (`invitations.ts:702`, `:732-734`), not at the top. Checkpoint 1 and the reviewer both found no path that takes the organisation lock and then an invitation row lock, so there is no cycle. The spec's and this plan's "at the top" wording is read as "before `loadActor` and the membership insert".
+- Informational, for Task 13 and the pull request: a `community_admin` grant committed by P's own owner, admin or Community Admin between S2's read and S2's commit survives, as D10 accepts.
+
+| #   | Setting                              | Weakening                                                | File | The failing test asserts                                                                                     |
+| --- | ------------------------------------ | -------------------------------------------------------- | ---- | ------------------------------------------------------------------------------------------------------------ |
+| 69  | Reset refuses without an admin rp id | Remove the null check in `clearTenantFactorsAndSessions` | SR   | with `adminRpId` null, `runAdminResetB` throws and P's admin-rp passkey, TOTP and backup codes are unchanged |
+| 70  | Identity refuses a self reset        | Remove the self check in `runAdminResetB`                | SR   | with R as the target, `runAdminResetB` throws and R's factors and fresh check are unchanged                  |
+
 Amendment A1 (2026-11-29, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Task 2 stopped correctly on three points.
 
 - `packages/db/test/two-factor-migration.integration.test.ts` asserts the exact column list of `identity.second_factor_events` (`:534`), which `0025` extends. Task 2 adds `actor_user_id` and `operator_event_id` (uuid, nullable) to that exact list, with a comment naming `0025`. The assertion stays exact; `expect.arrayContaining` is not used.
