@@ -5,6 +5,13 @@ Spec: docs/specs/2026-11-29-staff-2fa-recovery.md
 Slug: staff-2fa-recovery
 Status: approved (2026-11-29, Adnan Bin Hossen)
 
+Amendment A6 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Task 11 stopped a second time (Antigravity) on file-list questions. Decisions:
+
+- Any test file whose change is only the capabilities answer's new `userId` field (its type literals, mocks or `toEqual` assertions) joins Task 11's files, including `apps/api/src/access-flow.integration.test.ts` and the admin tests that mock `/v1/access/capabilities` or build a `PeopleAccess` value. No such test's other expectations change.
+- `packages/ui`'s `ConfirmDialog` does not change. The reset dialog is composed in `apps/admin/src/users-roles.tsx` from the existing `packages/ui` dialog primitives, tone "danger", so the `FreshCheck` can render inside it; focus returns to the row's action button on close.
+- When `access.userId` is null, both the action and the owner note are hidden.
+- For the rest of Task 11, the implementer decides small layout and wording questions itself, within the spec's messages and WCAG 2.2 AA, and records each in its report instead of stopping.
+
 Amendment A5 (2026-11-30, approved by Adnan Bin Hossen, standing instruction of 2026-11-28): Task 11 stopped correctly (Antigravity): the admin cannot know the caller's own user id. Decisions:
 
 - The capabilities answer (`packages/contracts/src/access.ts` `capabilitiesResponse`, `apps/api/src/access-routes.ts`) gains `userId`, the caller's own id (their own data; never another person's). `apps/admin/src/people-access.tsx` parses it; when it is missing, the reset action is hidden everywhere (fail closed). Those files, `packages/contracts/src/access.test.ts`, `apps/api/src/access-routes.test.ts`, and any admin test that mocks capabilities join Task 11's files.
