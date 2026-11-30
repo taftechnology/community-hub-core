@@ -693,8 +693,10 @@ export async function grantRole(
   if (hasRole === hasCustom) {
     throw new AccessError("invalid_role");
   }
-  if (input.customRoleId !== null) {
-    return grantCustomRole(tx, userId, actorUserId, parseUuid(input.customRoleId));
+  const customRoleId = input.customRoleId !== null ? parseUuid(input.customRoleId) : null;
+  await lockOrganisation(tx);
+  if (customRoleId !== null) {
+    return grantCustomRole(tx, userId, actorUserId, customRoleId);
   }
   const roleKey = input.roleKey ?? "";
   const organisationRole = ORGANISATION_ROLES.has(roleKey);
@@ -732,6 +734,9 @@ export async function revokeRole(
 ): Promise<void> {
   const grantId = parseUuid(input.grantId);
   const actorUserId = parseUuid(input.actorUserId);
+  if (input.scope === "organisation") {
+    await lockOrganisation(tx);
+  }
   const actor = await loadActor(tx, actorUserId);
   if (!allows(actor, MANAGE)) {
     await deny(tx, actorUserId);
@@ -758,7 +763,6 @@ export async function revokeRole(
       }
     }
     if (roleKey === "org_owner") {
-      await lockOrganisation(tx);
       const owners = await tx<{ n: number }[]>`
         select count(*)::int as n
         from app.organisation_role_grants

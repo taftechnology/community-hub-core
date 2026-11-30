@@ -729,6 +729,10 @@ export async function acceptInvitation(
     throw new AccessError("wrong_address");
   }
 
+  // Acquire the organisation lock after the invitation row FOR UPDATE and address match so
+  // concurrent accepts still serialise on FOR UPDATE while role checks and writes share the org lock.
+  await lockOrganisation(tx);
+
   const inviter = await loadActor(tx, row.invited_by);
   if (!allows(inviter, "access.users.manage")) {
     await voidInvitation(tx, addresses, row.id, userId, now);
