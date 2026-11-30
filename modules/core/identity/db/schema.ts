@@ -307,7 +307,7 @@ export function identityTables(identity: PgSchema) {
     operatorEventId: uuid("operator_event_id")
       .primaryKey()
       .references(() => operatorEvents.id),
-    organisationCount: integer("organisation_count").notNull().default(0),
+    auditRowCount: integer("audit_row_count").notNull().default(0),
     recordedAt: tz("recorded_at").notNull().defaultNow(),
   });
 

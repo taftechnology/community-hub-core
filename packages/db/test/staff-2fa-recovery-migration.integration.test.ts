@@ -739,10 +739,10 @@ describe("staff 2FA recovery migration 0025", () => {
     expect(remaining).toEqual([]);
 
     // Recorded-event row matches
-    const [rec] = await sql<{ organisation_count: number }[]>`
-      select organisation_count from identity.support_reset_records where operator_event_id = ${eventId}
+    const [rec] = await sql<{ audit_row_count: number }[]>`
+      select audit_row_count from identity.support_reset_records where operator_event_id = ${eventId}
     `;
-    expect(rec?.organisation_count).toBe(4);
+    expect(rec?.audit_row_count).toBe(4);
 
     // Both orgs have reset_started_by_support + revoked_by_support with p_request_id and valid audit chain
     for (const [orgId, grantId] of [
@@ -850,6 +850,161 @@ describe("staff 2FA recovery migration 0025", () => {
     );
   });
 
+  // Pin 74 / A8 M1: the support reset takes each organisation's lock (the one lockOrganisation takes).
+  it("pin 74: record_support_factor_reset takes the organisation lock, so a community_admin grant to P waits for it", async () => {
+    const { orgId, communityIds } = await seedOrgWithCommunities({ communities: 1 });
+    const communityId = communityIds[0]!;
+    const targetP = await seedUser();
+    await seedMembership(orgId, targetP);
+    const eventId = await seedSupportResetEvent({ targetUserId: targetP });
+    const grantId = newId();
+
+    // Holds a test-only advisory lock so that S2 stops on its first audit insert, which is after the
+    // point where S2 takes the organisation lock.
+    await sql.unsafe(`
+      create or replace function public.test_hold_audit_insert()
+      returns trigger
+      language plpgsql
+      security definer
+      set search_path = pg_catalog, public
+      as $$
+      begin
+        if NEW.org_id = TG_ARGV[0]::uuid then
+          perform pg_catalog.pg_advisory_xact_lock(pg_catalog.hashtextextended('test.pin74.hold', 0));
+        end if;
+        return NEW;
+      end;
+      $$
+    `);
+    await sql.unsafe(`
+      create trigger zz_test_hold_audit_trigger
+      before insert on app.audit_events
+      for each row
+      execute function public.test_hold_audit_insert('${orgId}')
+    `);
+
+    const holder = createPlaintextDirectSql(database.url);
+    const s2Sql = createPlaintextAppSql(
+      roleDatabaseUrl(database.url, "app", runtime.passwords.app),
+    );
+    const grantSql = createPlaintextAppSql(
+      roleDatabaseUrl(database.url, "app", runtime.passwords.app),
+    );
+    let releaseHold!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      releaseHold = resolve;
+    });
+    let holding!: () => void;
+    const holdingPromise = new Promise<void>((resolve) => {
+      holding = resolve;
+    });
+    const holderDone = holder.begin(async (tx) => {
+      await tx`select pg_advisory_xact_lock(hashtextextended('test.pin74.hold', 0))`;
+      holding();
+      await gate;
+    });
+    holderDone.catch(() => holding());
+
+    async function isWaitingOnAdvisoryLock(pid: number): Promise<boolean> {
+      const rows = await sql<{ waiting: boolean }[]>`
+        select (wait_event_type = 'Lock' and wait_event = 'advisory') as waiting
+        from pg_stat_activity
+        where pid = ${pid}
+      `;
+      return rows[0]?.waiting === true;
+    }
+
+    async function pollUntil(done: () => boolean, check: () => Promise<boolean>): Promise<boolean> {
+      const deadline = Date.now() + 5_000;
+      while (!done() && Date.now() < deadline) {
+        if (await check()) {
+          return true;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 15));
+      }
+      return false;
+    }
+
+    let s2Pid: number | undefined;
+    let s2Settled = false;
+    let grantPid: number | undefined;
+    let grantSettled = false;
+    let s2Promise: Promise<number | undefined> = Promise.resolve(undefined);
+    let grantPromise: Promise<void> = Promise.resolve();
+    try {
+      await holdingPromise;
+
+      s2Promise = s2Sql
+        .begin(async (tx) => {
+          const [pidRow] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+          s2Pid = pidRow?.pid;
+          const [row] = await tx<{ n: number }[]>`
+            select app.record_support_factor_reset(${targetP}, ${eventId}, ${newId()}) as n
+          `;
+          return row?.n;
+        })
+        .finally(() => {
+          s2Settled = true;
+        });
+      s2Promise.catch(() => undefined);
+
+      // S2 is stopped on the test lock, after it set the organisation and took its lock.
+      const s2Blocked = await pollUntil(
+        () => s2Settled,
+        async () => s2Pid !== undefined && (await isWaitingOnAdvisoryLock(s2Pid)),
+      );
+      expect(s2Blocked, "S2 stopped on the test lock").toBe(true);
+
+      // The grant path takes the same organisation lock lockOrganisation takes, then writes.
+      grantPromise = grantSql
+        .begin(async (tx) => {
+          const [pidRow] = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+          grantPid = pidRow?.pid;
+          await tx`select set_config('app.org_id', ${orgId}, true)`;
+          await tx`select set_config('app.community_id', ${communityId}, true)`;
+          await tx`
+            select pg_advisory_xact_lock(
+              hashtextextended('access.org:' || current_setting('app.org_id'), 0)
+            )
+          `;
+          await tx`
+            insert into app.community_role_grants (id, org_id, community_id, user_id, role_key)
+            values (${grantId}, ${orgId}, ${communityId}, ${targetP}, 'community_admin')
+          `;
+        })
+        .finally(() => {
+          grantSettled = true;
+        });
+      grantPromise.catch(() => undefined);
+
+      const grantWaited = await pollUntil(
+        () => grantSettled,
+        async () => grantPid !== undefined && (await isWaitingOnAdvisoryLock(grantPid)),
+      );
+      expect(grantWaited, "the grant waited while S2 held the organisation lock").toBe(true);
+      expect(grantSettled, "the grant had not committed while S2 held the lock").toBe(false);
+
+      releaseHold();
+      const written = await s2Promise;
+      await grantPromise;
+
+      // S2 committed first with only its start row; the grant landed after S2, so S2 did not remove it.
+      expect(written).toBe(1);
+      const remaining = await sql<{ id: string }[]>`
+        select id::text from app.community_role_grants where id = ${grantId}
+      `;
+      expect(remaining).toEqual([{ id: grantId }]);
+    } finally {
+      releaseHold();
+      await Promise.allSettled([holderDone, s2Promise, grantPromise]);
+      await sql.unsafe("drop trigger if exists zz_test_hold_audit_trigger on app.audit_events");
+      await sql.unsafe("drop function if exists public.test_hold_audit_insert()");
+      await holder.end({ timeout: 1 });
+      await s2Sql.end({ timeout: 1 });
+      await grantSql.end({ timeout: 1 });
+    }
+  });
+
   // Spec test 15: no-organisation person, old event (> 5 minutes), fresh connection
   it("records a person with no organisation cleanly once and refuses a second call, and accepts an event older than 5 minutes", async () => {
     const oldEventId = await seedSupportResetEvent({
@@ -871,10 +1026,10 @@ describe("staff 2FA recovery migration 0025", () => {
       });
       expect(written).toBe(0);
 
-      const [rec] = await sql<{ organisation_count: number }[]>`
-        select organisation_count from identity.support_reset_records where operator_event_id = ${oldEventId}
+      const [rec] = await sql<{ audit_row_count: number }[]>`
+        select audit_row_count from identity.support_reset_records where operator_event_id = ${oldEventId}
       `;
-      expect(rec?.organisation_count).toBe(0);
+      expect(rec?.audit_row_count).toBe(0);
 
       const audits = await sql<{ count: number }[]>`
         select count(*)::int as count from app.audit_events where request_id = ${req1}

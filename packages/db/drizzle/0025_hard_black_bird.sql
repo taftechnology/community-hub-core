@@ -1,6 +1,6 @@
 CREATE TABLE "identity"."support_reset_records" (
 	"operator_event_id" uuid PRIMARY KEY NOT NULL,
-	"organisation_count" integer DEFAULT 0 NOT NULL,
+	"audit_row_count" integer DEFAULT 0 NOT NULL,
 	"recorded_at" timestamp with time zone DEFAULT now() NOT NULL
 );
 --> statement-breakpoint
@@ -118,6 +118,9 @@ BEGIN
   FOREACH v_org_id IN ARRAY v_org_ids LOOP
     PERFORM set_config('app.org_id', v_org_id::text, true);
     PERFORM set_config('app.community_id', '', true);
+    PERFORM pg_advisory_xact_lock(
+      hashtextextended('access.org:' || current_setting('app.org_id'), 0)
+    );
 
     v_attempts := 0;
     LOOP
@@ -199,7 +202,7 @@ BEGIN
   END LOOP;
 
   UPDATE identity.support_reset_records
-  SET organisation_count = v_written
+  SET audit_row_count = v_written
   WHERE operator_event_id = p_operator_event_id;
 
   PERFORM set_config('app.org_id', '', true);

@@ -97,7 +97,7 @@ export default defineModule({
     "second_factor_events.actor_user_id": "internal",
     "second_factor_events.operator_event_id": "internal",
     "support_reset_records.operator_event_id": "internal",
-    "support_reset_records.organisation_count": "internal",
+    "support_reset_records.audit_row_count": "internal",
     "support_reset_records.recorded_at": "internal",
   },
 });

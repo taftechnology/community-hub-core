@@ -4569,8 +4569,8 @@
           "primaryKey": true,
           "notNull": true
         },
-        "organisation_count": {
-          "name": "organisation_count",
+        "audit_row_count": {
+          "name": "audit_row_count",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
