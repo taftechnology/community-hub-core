@@ -150,11 +150,26 @@ export const capabilitiesResponse = z
         "module.engagement": z.boolean(),
       })
       .strict(),
-    roles: z.object({ communityAdmin: z.boolean() }).strict(),
+    roles: z
+      .object({
+        communityAdmin: z.boolean(),
+        orgOwner: z.boolean(),
+        orgAdmin: z.boolean(),
+      })
+      .strict(),
   })
   .strict();
 
 export type CapabilitiesResponse = z.infer<typeof capabilitiesResponse>;
+
+export const secondFactorResetRequest = z
+  .object({
+    communitySlug: slug,
+    userId: uuid,
+  })
+  .strict();
+
+export type SecondFactorResetRequest = z.infer<typeof secondFactorResetRequest>;
 
 export const createInvitationBody = z
   .object({

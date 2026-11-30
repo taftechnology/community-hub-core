@@ -755,13 +755,24 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                 async (perm) => [perm, await holdsPermission(tx, actor.userId, perm)] as const,
               ),
             );
+            const orgRoleRows = await tx<{ role_key: string }[]>`
+              select role_key
+              from app.organisation_role_grants
+              where user_id = ${actor.userId}::uuid
+                and org_id = current_setting('app.org_id')::uuid
+            `;
+            const orgRoles = new Set(orgRoleRows.map((row) => row.role_key));
             // The role flag comes from the grant itself, not from a permission the
             // owner and admin roles also hold (children's data access, amendment A7).
             return {
               permissions: Object.fromEntries(
                 permissionEntries,
               ) as CapabilitiesResponse["permissions"],
-              roles: { communityAdmin: await isCommunityAdmin(tx, actor.userId) },
+              roles: {
+                communityAdmin: await isCommunityAdmin(tx, actor.userId),
+                orgOwner: orgRoles.has("org_owner"),
+                orgAdmin: orgRoles.has("org_admin"),
+              },
             };
           }),
         );

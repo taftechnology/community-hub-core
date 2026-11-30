@@ -2074,17 +2074,41 @@ describe("the route sweep (pins 79, 80)", () => {
       expect(found?.status, `${caller} ${aim}`).toBe(200);
       return (JSON.parse(found?.text ?? "{}") as { roles?: unknown }).roles;
     };
-    // The Community Admin of the community
-    expect(rolesOf("community_admin", "own")).toEqual({ communityAdmin: true });
+    // The Community Admin of the community (bootstrapped owner holds both org_owner and community_admin)
+    expect(rolesOf("community_admin", "own")).toEqual({
+      communityAdmin: true,
+      orgOwner: true,
+      orgAdmin: false,
+    });
     // An organisation admin holds the same permissions, here and in the second community,
     // and is not a Community Admin in either
-    expect(rolesOf("org_admin", "own")).toEqual({ communityAdmin: false });
-    expect(rolesOf("org_admin", "own, second community")).toEqual({ communityAdmin: false });
+    expect(rolesOf("org_admin", "own")).toEqual({
+      communityAdmin: false,
+      orgOwner: false,
+      orgAdmin: true,
+    });
+    expect(rolesOf("org_admin", "own, second community")).toEqual({
+      communityAdmin: false,
+      orgOwner: false,
+      orgAdmin: true,
+    });
     // So is the owner of the organisation, with no community_admin grant (second review, L2)
-    expect(rolesOf("org_owner", "own")).toEqual({ communityAdmin: false });
-    expect(rolesOf("org_owner", "own, second community")).toEqual({ communityAdmin: false });
+    expect(rolesOf("org_owner", "own")).toEqual({
+      communityAdmin: false,
+      orgOwner: true,
+      orgAdmin: false,
+    });
+    expect(rolesOf("org_owner", "own, second community")).toEqual({
+      communityAdmin: false,
+      orgOwner: true,
+      orgAdmin: false,
+    });
     // A safeguarding officer reads restricted data and is not a Community Admin
-    expect(rolesOf("safeguarding_officer", "own")).toEqual({ communityAdmin: false });
+    expect(rolesOf("safeguarding_officer", "own")).toEqual({
+      communityAdmin: false,
+      orgOwner: false,
+      orgAdmin: false,
+    });
     const officer = results.find(
       (r) => r.caller === "safeguarding_officer" && r.route === route && r.aim === "own",
     );

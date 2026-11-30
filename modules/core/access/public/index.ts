@@ -48,6 +48,8 @@ defineAuditPurpose("people.minor_view.life_event_type");
 defineAuditPurpose("people.minor_view.life_event_date");
 defineAuditPurpose("people.minor_view.life_event_place");
 defineAuditPurpose("people.minor_view.life_event_notes");
+defineAuditAction("access.second_factor.reset");
+defineAuditPurpose("access.second_factor.reset");
 
 export { AccessError } from "../domain/error.js";
 export type { InvitationAddresses } from "../domain/invitation-addresses.js";
@@ -95,3 +97,11 @@ export {
 } from "../infrastructure/invitations.js";
 export { readPersonForActor } from "../infrastructure/restricted-read.js";
 export { deleteBlockers, type DeleteBlockersResult } from "../infrastructure/delete-blockers.js";
+export {
+  authoriseSecondFactorReset,
+  recordAdminReset,
+  recordSupportRequired,
+  targetInOtherOrganisation,
+  type AuthoriseSecondFactorResetResult,
+  type SecondFactorResetAccessInput,
+} from "../infrastructure/second-factor-reset.js";

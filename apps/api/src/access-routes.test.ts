@@ -698,7 +698,7 @@ describe("access routes", () => {
           "people.households": true,
           "module.engagement": true,
         },
-        roles: { communityAdmin: true },
+        roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
       });
 
       // Pin 17: response key set equals the constant allow-list
@@ -744,8 +744,67 @@ describe("access routes", () => {
       expect(res.status).toBe(200);
       const data = (await res.json()) as CapabilitiesResponse;
       expect(data.permissions["people.restricted.read"]).toBe(true);
-      expect(data.roles).toEqual({ communityAdmin: false });
+      expect(data.roles).toEqual({ communityAdmin: false, orgOwner: true, orgAdmin: false });
       expect(access.isCommunityAdmin).toHaveBeenCalledTimes(1);
+    });
+
+    it("fills orgOwner and orgAdmin for owner, admin and staff callers with communityAdmin unchanged and no audit row", async () => {
+      access.holdsAnyGrant.mockResolvedValue(true);
+      access.holdsPermission.mockResolvedValue(true);
+      entitlementGuard.checkEntitlement.mockResolvedValue(true);
+
+      customOrgGrants = [{ grant_id: ORG_GRANT, user_id: USER, role_key: "org_owner" }];
+      access.isCommunityAdmin.mockResolvedValueOnce(false);
+      const ownerRes = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(ownerRes.status).toBe(200);
+      expect(((await ownerRes.json()) as CapabilitiesResponse).roles).toEqual({
+        communityAdmin: false,
+        orgOwner: true,
+        orgAdmin: false,
+      });
+
+      customOrgGrants = [{ grant_id: ORG_GRANT, user_id: USER, role_key: "org_admin" }];
+      access.isCommunityAdmin.mockResolvedValueOnce(true);
+      const adminRes = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(adminRes.status).toBe(200);
+      expect(((await adminRes.json()) as CapabilitiesResponse).roles).toEqual({
+        communityAdmin: true,
+        orgOwner: false,
+        orgAdmin: true,
+      });
+
+      customOrgGrants = [];
+      access.isCommunityAdmin.mockResolvedValueOnce(false);
+      const staffRes = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(staffRes.status).toBe(200);
+      expect(((await staffRes.json()) as CapabilitiesResponse).roles).toEqual({
+        communityAdmin: false,
+        orgOwner: false,
+        orgAdmin: false,
+      });
+
+      expect(db.appendAuditEvent).not.toHaveBeenCalled();
     });
 
     it("returns 200 with all permissions false when caller has role grant with no people permissions (finding 2)", async () => {

@@ -347,7 +347,7 @@ describe("access flow", () => {
           "people.households": true,
           "module.engagement": false,
         },
-        roles: { communityAdmin: true },
+        roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
       });
 
       // Second community in the same organisation has households toggled off
@@ -379,7 +379,7 @@ describe("access flow", () => {
         // The same caller is the Community Admin of the first community, so this is the case of
         // a Community Admin elsewhere in the organisation, who reaches this one by an
         // organisation role and has the permissions without the role (pin 136)
-        roles: { communityAdmin: false },
+        roles: { communityAdmin: false, orgOwner: true, orgAdmin: false },
       });
 
       // Finding 2: caller with member role grant (no people permissions) gets 200 with all permissions false
@@ -408,7 +408,7 @@ describe("access flow", () => {
           "people.households": true,
           "module.engagement": false,
         },
-        roles: { communityAdmin: false },
+        roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
       });
 
       // Asking for the role writes no audit row, as the admin screens do on every load
