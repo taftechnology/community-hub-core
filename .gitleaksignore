@@ -58,3 +58,7 @@
 # Synthetic life events fixture (a made-up place name) in an already-pushed commit (PR #71).
 # Exact fingerprint only.
 5c6b005b496e7016cdcccad1fd5608c14ce0283f:modules/core/people/infrastructure/life-event.integration.test.ts:generic-api-key:747
+
+# Staff 2FA recovery (PR #96): a synthetic custom-role key, "everything_pin24", in a test
+# fixture. It is a role name, not a credential.
+45f943261779153c61a131746ee3c432be133937:modules/core/access/infrastructure/invitation-accept.integration.test.ts:generic-api-key:2657
