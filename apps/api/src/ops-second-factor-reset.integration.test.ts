@@ -4,7 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { passkeyAuthenticateOptionsAnswer } from "@community-hub/contracts";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
-import { applyProductMigrations, newId } from "@community-hub/db";
+import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
   createPlaintextAppSql,
   createPlaintextDirectSql,
@@ -143,9 +143,10 @@ function assertionFor(
 
 class MemoryNotice implements SecondFactorNotice {
   calls: { to: string; kind: SecondFactorNoticeKind }[] = [];
-  send(input: { to: string; kind: SecondFactorNoticeKind }): Promise<void> {
+  onSend: (() => Promise<void>) | undefined;
+  async send(input: { to: string; kind: SecondFactorNoticeKind }): Promise<void> {
+    await this.onSend?.();
     this.calls.push(input);
-    return Promise.resolve();
   }
 }
 
@@ -156,7 +157,7 @@ type Operator = {
   token: string;
   credential: Credential;
 };
-type Answer = { status: number; text: string; cacheControl: string | null };
+type Answer = { status: number; text: string; cacheControl: string | null; headers: string };
 type Snapshot = {
   totp: number;
   backup: number;
@@ -257,6 +258,9 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       status: response.status,
       text: await response.text(),
       cacheControl: response.headers.get("cache-control"),
+      headers: [...response.headers.entries()]
+        .map(([name, value]) => `${name}: ${value}`)
+        .join("\n"),
     };
   }
 
@@ -515,6 +519,7 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
     permissions = undefined;
     logged = [];
     notice.calls = [];
+    notice.onSend = undefined;
   });
 
   afterEach(async () => {
@@ -1000,6 +1005,386 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
         });
         expectEmpty(answer, 500);
         expect(await snapshot(target.userId)).toEqual(before);
+      }
+    });
+  });
+
+  describe("the success path and the answer bodies", () => {
+    type Scope = { orgId: string; communityId: string };
+    type SupportAudit = {
+      action: string;
+      purpose: string;
+      actor_kind: string;
+      actor_id: string | null;
+      target_ids: string[];
+      request_id: string | null;
+    };
+    type Grant = { id: string; role_key: string };
+    type FixtureTarget = {
+      userId: string;
+      email: string;
+      adminGrants: [string, string];
+      staffGrants: [string, string];
+    };
+
+    const orgX = newId();
+    const orgY = newId();
+    const communityX = newId();
+    const communityY = newId();
+    const scopeX: Scope = { orgId: orgX, communityId: communityX };
+    const scopeY: Scope = { orgId: orgY, communityId: communityY };
+    const STARTED = "access.second_factor.reset_started_by_support";
+    const REVOKED = "access.role.revoked_by_support";
+    let otherQ: { userId: string; adminGrantId: string };
+
+    // A membership and a grant for `userId`, written as the owner of the tables (migrator), as the
+    // migration tests do, so no organisation owner is needed in the fixture.
+    async function addMembership(scope: Scope, userId: string): Promise<void> {
+      await direct.begin(async (tx) => {
+        await tx.unsafe("set local role migrator");
+        await tx`select set_config('app.org_id', ${scope.orgId}, true)`;
+        await tx`
+          insert into app.organisation_members (org_id, user_id, source, created_at)
+          values (${scope.orgId}, ${userId}, 'provision', now())
+        `;
+      });
+    }
+
+    async function addGrant(
+      scope: Scope,
+      userId: string,
+      roleKey: "community_admin" | "staff",
+    ): Promise<string> {
+      const grantId = newId();
+      await direct.begin(async (tx) => {
+        await tx.unsafe("set local role migrator");
+        await tx`select set_config('app.org_id', ${scope.orgId}, true)`;
+        await tx`select set_config('app.community_id', ${scope.communityId}, true)`;
+        await tx`
+          insert into app.community_role_grants (id, org_id, community_id, user_id, role_key)
+          values (${grantId}, ${scope.orgId}, ${scope.communityId}, ${userId}, ${roleKey})
+        `;
+      });
+      return grantId;
+    }
+
+    // Person P: TOTP, an admin-rp passkey, a legacy passkey, an ops-rp passkey, backup codes and a
+    // tenant session (newTarget), an operator and an enrolment session, and in each of two
+    // organisations a membership with a community_admin and a staff grant.
+    async function newFixtureTarget(label: string): Promise<FixtureTarget> {
+      const target = await newTarget(label);
+      await createSession(identity, kms, KEY_ARN, {
+        userId: target.userId,
+        now: baseNow,
+        kind: "operator",
+        absoluteExpiresAt: new Date(baseNow.getTime() + 3_600_000),
+      });
+      await createSession(identity, kms, KEY_ARN, {
+        userId: target.userId,
+        now: baseNow,
+        kind: "enrolment",
+      });
+      const adminGrants: string[] = [];
+      const staffGrants: string[] = [];
+      for (const scope of [scopeX, scopeY]) {
+        await addMembership(scope, target.userId);
+        adminGrants.push(await addGrant(scope, target.userId, "community_admin"));
+        staffGrants.push(await addGrant(scope, target.userId, "staff"));
+      }
+      return {
+        ...target,
+        adminGrants: [adminGrants[0] ?? "", adminGrants[1] ?? ""],
+        staffGrants: [staffGrants[0] ?? "", staffGrants[1] ?? ""],
+      };
+    }
+
+    async function supportAudit(scope: Scope, userId: string): Promise<SupportAudit[]> {
+      const rows = await withAppTransaction(
+        app,
+        scope,
+        (tx) =>
+          tx<SupportAudit[]>`
+            select action, purpose, actor_kind, actor_id::text as actor_id,
+                   target_ids::text[] as target_ids, request_id::text as request_id
+            from app.audit_events
+            where action in (${STARTED}, ${REVOKED})
+            order by seq
+          `,
+      );
+      return rows.filter((row) => row.target_ids.includes(userId));
+    }
+
+    async function grantsOf(scope: Scope, userId: string): Promise<Grant[]> {
+      return withAppTransaction(
+        app,
+        scope,
+        (tx) =>
+          tx<Grant[]>`
+            select id::text as id, role_key from app.community_role_grants
+            where user_id = ${userId}::uuid
+            order by role_key
+          `,
+      );
+    }
+
+    async function operatorSessions(
+      userId: string,
+    ): Promise<{ id: string; kind: string; revoked_at: Date | null }[]> {
+      return direct<{ id: string; kind: string; revoked_at: Date | null }[]>`
+        select id::text as id, kind, revoked_at from identity.sessions
+        where user_id = ${userId} and kind in ('operator', 'enrolment')
+        order by kind, id
+      `;
+    }
+
+    async function liveTenantSessions(userId: string): Promise<number> {
+      const rows = await direct<{ n: number }[]>`
+        select count(*)::int as n from identity.sessions
+        where user_id = ${userId} and kind in ('tenant', 'second_factor') and revoked_at is null
+      `;
+      return rows[0]?.n ?? 0;
+    }
+
+    async function supportResetEvents(
+      userId: string,
+    ): Promise<
+      { event: string; actor_user_id: string | null; operator_event_id: string | null }[]
+    > {
+      return direct<
+        { event: string; actor_user_id: string | null; operator_event_id: string | null }[]
+      >`
+        select event, actor_user_id::text as actor_user_id,
+               operator_event_id::text as operator_event_id
+        from identity.second_factor_events
+        where user_id = ${userId} and event = 'reset_by_support'
+      `;
+    }
+
+    beforeAll(async () => {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values
+            (${orgX}::uuid, ${`or-org-x-${newId().slice(-8)}`}, 'au', 'implicit'),
+            (${orgY}::uuid, ${`or-org-y-${newId().slice(-8)}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${communityX}::uuid, ${orgX}::uuid, ${`or-com-x-${newId().slice(-8)}`}, 'au'),
+            (${communityY}::uuid, ${orgY}::uuid, ${`or-com-y-${newId().slice(-8)}`}, 'au')
+        `;
+      });
+      // Q: another user with a community_admin grant in organisation X, which a reset of P keeps.
+      const email = `other-q-${newId().slice(-8)}@users.example.test`;
+      addresses.push(email);
+      const { userId } = await findOrCreateUserByEmail(identity, kms, KEY_ARN, { email });
+      userIds.push(userId);
+      await addMembership(scopeX, userId);
+      otherQ = { userId, adminGrantId: await addGrant(scopeX, userId, "community_admin") };
+    });
+
+    it("writes every row S1 to S3 write, removes only P's community_admin grants, and keeps what it must", async () => {
+      const operator = await newOperator("ok-operator", ["platform_security"]);
+      const target = await newFixtureTarget("ok-target");
+
+      const before = await snapshot(target.userId);
+      expect(before.passkeys).toEqual([ADMIN_RP_ID, OPS_RP_ID, "legacy"].sort());
+      expect(await liveTenantSessions(target.userId)).toBeGreaterThan(0);
+      const operatorSessionsBefore = await operatorSessions(target.userId);
+      expect(operatorSessionsBefore.map((row) => row.kind)).toEqual(["enrolment", "operator"]);
+      expect(await grantsOf(scopeX, target.userId)).toHaveLength(2);
+      expect(await grantsOf(scopeY, target.userId)).toHaveLength(2);
+
+      // The notice is sent after the commit: what S1 to S3 wrote is already visible to a reader.
+      const seenAtSend: { events: number; liveSessions: number }[] = [];
+      notice.onSend = async () => {
+        seenAtSend.push({
+          events: (await supportResetEvents(target.userId)).length,
+          liveSessions: await liveTenantSessions(target.userId),
+        });
+      };
+
+      const answer = await resetWithFreshCheck(operator, { email: target.email });
+      expectEmpty(answer, 204);
+
+      // S1: one operator event, naming the operator, P and the ticket reference.
+      const events = await direct<
+        { id: string; action: string; user_id: string; target_user_id: string; ticket: string }[]
+      >`
+        select id::text as id, action, user_id::text as user_id,
+               target_user_id::text as target_user_id, ticket_reference as ticket
+        from identity.operator_events
+        where target_user_id = ${target.userId}
+      `;
+      expect(events).toHaveLength(1);
+      const eventId = events[0]?.id ?? "";
+      expect(events[0]).toEqual({
+        id: eventId,
+        action: "second_factor_reset",
+        user_id: operator.userId,
+        target_user_id: target.userId,
+        ticket: TICKET,
+      });
+
+      // S2: one recorded-event row for that event.
+      const records = await direct<{ operator_event_id: string }[]>`
+        select operator_event_id::text as operator_event_id
+        from identity.support_reset_records where operator_event_id = ${eventId}
+      `;
+      expect(records).toEqual([{ operator_event_id: eventId }]);
+
+      // S2: in each organisation, one started row (actor kind support, actor the operator, targets
+      // P and the event, the request's id) and one removal row per community_admin grant.
+      const adminGrantByScope: [Scope, string][] = [
+        [scopeX, target.adminGrants[0]],
+        [scopeY, target.adminGrants[1]],
+      ];
+      for (const [scope, grantId] of adminGrantByScope) {
+        expect(await supportAudit(scope, target.userId)).toEqual([
+          {
+            action: STARTED,
+            purpose: STARTED,
+            actor_kind: "support",
+            actor_id: operator.userId,
+            target_ids: [target.userId, eventId],
+            request_id: REQUEST_ID,
+          },
+          {
+            action: REVOKED,
+            purpose: REVOKED,
+            actor_kind: "support",
+            actor_id: operator.userId,
+            target_ids: [grantId, target.userId, eventId],
+            request_id: REQUEST_ID,
+          },
+        ]);
+      }
+
+      // O6: P's community_admin grants are gone and their staff grants stay, in both organisations.
+      const staffByScope: [Scope, string][] = [
+        [scopeX, target.staffGrants[0]],
+        [scopeY, target.staffGrants[1]],
+      ];
+      for (const [scope, staffId] of staffByScope) {
+        expect(await grantsOf(scope, target.userId)).toEqual([{ id: staffId, role_key: "staff" }]);
+      }
+      // Q's grant is still there, and Q has no support row.
+      expect(await grantsOf(scopeX, otherQ.userId)).toEqual([
+        { id: otherQ.adminGrantId, role_key: "community_admin" },
+      ]);
+      expect(await supportAudit(scopeX, otherQ.userId)).toEqual([]);
+
+      // S3: one reset_by_support row naming the operator and the operator event.
+      expect(await supportResetEvents(target.userId)).toEqual([
+        { event: "reset_by_support", actor_user_id: operator.userId, operator_event_id: eventId },
+      ]);
+
+      // S3: tenant factors and tenant sessions are gone; the ops passkey, the operator session and
+      // the enrolment session are untouched (spec test 12, support part).
+      const after = await snapshot(target.userId);
+      expect(after.totp).toBe(0);
+      expect(after.backup).toBe(0);
+      expect(after.passkeys).toEqual([OPS_RP_ID]);
+      expect(await liveTenantSessions(target.userId)).toBe(0);
+      expect(await operatorSessions(target.userId)).toEqual(operatorSessionsBefore);
+      for (const row of await operatorSessions(target.userId)) {
+        expect(row.revoked_at).toBeNull();
+      }
+
+      // The notice went out once, to P, and only after S3 had committed.
+      expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_support" }]);
+      expect(seenAtSend).toEqual([{ events: 1, liveSessions: 0 }]);
+    });
+
+    it("answers each status with the body the spec fixes, no-store, and nothing about P or the organisations", async () => {
+      const operator = await newOperator("body-operator", ["platform_security"]);
+      const supportOnly = await newOperator("body-support", ["platform_support"]);
+      const target = await newFixtureTarget("body-target");
+      const operatorTarget = await newFixtureTarget("body-optarget");
+      await insertGrant(operatorTarget.userId, "platform_support", "activated");
+      const unknown = `nobody-${newId().slice(-8)}@users.example.test`;
+
+      const noNotice = opsRoutes(depsWith({ notice: undefined }));
+      const noNoticeChallenge = await begin(operator, noNotice);
+
+      type Case = { name: string; answer: Answer; status: number; error?: string };
+      const cases: Case[] = [];
+      const add = async (
+        name: string,
+        status: number,
+        run: () => Promise<Answer>,
+        error?: string,
+      ): Promise<void> => {
+        const answer = await run();
+        cases.push({ name, answer, status, ...(error === undefined ? {} : { error }) });
+      };
+
+      await add("401 no cookie", 401, () => post(RESET_PATH, { body: {} }));
+      await add("403 plain", 403, () =>
+        reset(supportOnly, { email: target.email, assertion: wrongAssertion() }),
+      );
+      await add("400 ticket", 400, () =>
+        resetWithFreshCheck(operator, { email: target.email, ticketReference: "ab" }),
+      );
+      await add(
+        "403 fresh_required",
+        403,
+        () => reset(operator, { email: target.email, assertion: wrongAssertion() }),
+        "fresh_required",
+      );
+      await add("404", 404, () => resetWithFreshCheck(operator, { email: unknown }));
+      await add(
+        "422 self_reset",
+        422,
+        () => resetWithFreshCheck(operator, { email: operator.email }),
+        "self_reset",
+      );
+      await add(
+        "422 operator_target",
+        422,
+        () => resetWithFreshCheck(operator, { email: operatorTarget.email }),
+        "operator_target",
+      );
+      await add("500", 500, () =>
+        post(RESET_PATH, {
+          token: operator.token,
+          routes: noNotice,
+          body: {
+            email: target.email,
+            ticketReference: TICKET,
+            assertion: assertionFor(operator.credential, noNoticeChallenge),
+          },
+        }),
+      );
+      await add("204", 204, () => resetWithFreshCheck(operator, { email: target.email }));
+
+      const hidden = [
+        target.email,
+        operatorTarget.email,
+        unknown,
+        TICKET,
+        target.userId,
+        operatorTarget.userId,
+        orgX,
+        orgY,
+        communityX,
+        communityY,
+      ];
+      for (const item of cases) {
+        expect(item.answer.status, item.name).toBe(item.status);
+        expect(item.answer.cacheControl, item.name).toBe("no-store");
+        expect(item.answer.text, item.name).toBe(
+          item.error === undefined ? "" : JSON.stringify({ error: item.error }),
+        );
+        // No answer, header or log line carries the address, the ticket, an id or a count.
+        for (const value of hidden) {
+          expect(item.answer.text, item.name).not.toContain(value);
+          expect(item.answer.headers, item.name).not.toContain(value);
+        }
+      }
+      for (const value of hidden) {
+        expect(logged.join("\n")).not.toContain(value);
       }
     });
   });
