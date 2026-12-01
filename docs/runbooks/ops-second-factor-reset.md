@@ -38,6 +38,16 @@ Do this before you open the reset screen.
 3. If the person is the only owner and nobody else can confirm, rely on the call-back alone. If you cannot reach the parish on the number on record, stop. The organisation waits. Do not reset on a request you cannot verify.
 4. Write the ticket system's id on the ticket and use only that id as the ticket reference.
 
+## Cancel pending Community Admin invitations
+
+Do this after the identity check and before you open the reset screen.
+
+A `community_admin` invitation sent to the person before the reset is still valid after it. Whoever reads their inbox could accept it, set up a factor and View a child's details, with no new grant. The reset does not cancel invitations (ADR 0023).
+
+1. Ask the parish to revoke any pending invitation that would give the person `community_admin`, in every community of every organisation they belong to. Ask the person which organisations those are.
+2. Ask the parish not to send them a new `community_admin` invitation until the person has signed in and set up their new factor.
+3. Note on the ticket that you asked. Do not write the person's address, organisations or communities on it.
+
 ## Steps on the ops screen
 
 1. Sign in to the ops console with your passkey. The link **Second-factor reset** shows only when your role is `platform_security`.
@@ -64,7 +74,7 @@ After "Done", tell the person, on the ticket:
 
 1. They are signed out of the admin everywhere. They get an email that says Community Hub support reset their two-factor.
 2. They sign in with an email code. The admin then asks them to set up an authenticator app or a passkey, and shows ten backup codes once. They keep the codes.
-3. If they held the `community_admin` role, it was removed in every community and organisation. They ask an owner, an admin or a Community Admin of their community to grant it again. Until then they cannot View a child's details. An owner or admin can grant it to themselves.
+3. If they held the `community_admin` role, it was removed in every community and organisation. They ask an owner, an admin or a Community Admin of their community to grant it again. Until then they cannot View a child's details. An owner or admin can grant it to themselves. The parish sends a new `community_admin` invitation only after the person has set up their new factor.
 4. If they did not ask for the reset, they reply to the ticket.
 
 If a reset stopped before it finished (query (b) below lists it), the person's `community_admin` role is gone and their two-factor is not reset. Explain that to the parish before you try again.
@@ -147,7 +157,7 @@ A retry after a lost response, or after a stopped third step, writes another set
 
 ### An admin reset without its audit row
 
-These two queries cover the support reset only. An admin reset (an owner, admin or Community Admin resetting a person in their own organisation) commits in `identity` first and writes its access audit row second. If the second write fails, the route answers `500`, the reset stands, and the person's `reset_by_admin` row in `identity.second_factor_events` names both the resetter and the person. There is no query for it. Accepted (ADR 0023).
+These two queries cover the support reset only. An admin reset (an owner or admin resetting a person in their own organisation) commits in `identity` first and writes its access audit row second. If the second write fails, the route answers `500`, the reset stands, and the person's `reset_by_admin` row in `identity.second_factor_events` names both the resetter and the person. There is no query for it. Accepted (ADR 0023).
 
 ## If the answer is lost
 

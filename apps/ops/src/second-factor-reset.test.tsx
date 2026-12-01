@@ -258,63 +258,64 @@ describe("Second-factor reset screen", () => {
     }
   });
 
-  it("shows every answer's message, announced, and clears the address", async () => {
-    const cases: Array<{
-      name: string;
-      reset: StubRoutes[string];
-      message: string;
-      role: "status" | "alert";
-    }> = [
-      { name: "204", reset: { status: 204 }, message: RESET_DONE_MESSAGE, role: "status" },
-      { name: "404", reset: { status: 404 }, message: RESET_NOT_FOUND_MESSAGE, role: "alert" },
-      {
-        name: "422 operator_target",
-        reset: { status: 422, body: { error: "operator_target" } },
-        message: RESET_OPERATOR_TARGET_MESSAGE,
-        role: "alert",
+  const answerCases: Array<{
+    name: string;
+    reset: StubRoutes[string];
+    message: string;
+    role: "status" | "alert";
+  }> = [
+    { name: "204", reset: { status: 204 }, message: RESET_DONE_MESSAGE, role: "status" },
+    { name: "404", reset: { status: 404 }, message: RESET_NOT_FOUND_MESSAGE, role: "alert" },
+    {
+      name: "422 operator_target",
+      reset: { status: 422, body: { error: "operator_target" } },
+      message: RESET_OPERATOR_TARGET_MESSAGE,
+      role: "alert",
+    },
+    {
+      name: "422 self_reset",
+      reset: { status: 422, body: { error: "self_reset" } },
+      message: RESET_SELF_MESSAGE,
+      role: "alert",
+    },
+    {
+      name: "400",
+      reset: { status: 400 },
+      message: RESET_BAD_REQUEST_MESSAGE,
+      role: "alert",
+    },
+    {
+      name: "403 fresh_required",
+      reset: { status: 403, body: { error: "fresh_required" } },
+      message: RESET_PASSKEY_FAILED_MESSAGE,
+      role: "alert",
+    },
+    {
+      name: "403 plain",
+      reset: { status: 403 },
+      message: RESET_FORBIDDEN_MESSAGE,
+      role: "alert",
+    },
+    { name: "500", reset: { status: 500 }, message: RESET_SERVER_ERROR_MESSAGE, role: "alert" },
+    {
+      name: "502",
+      reset: { status: 502 },
+      message: RESET_SERVER_ERROR_MESSAGE,
+      role: "alert",
+    },
+    {
+      name: "network failure after the reset was sent",
+      reset: () => {
+        throw new Error("network down");
       },
-      {
-        name: "422 self_reset",
-        reset: { status: 422, body: { error: "self_reset" } },
-        message: RESET_SELF_MESSAGE,
-        role: "alert",
-      },
-      {
-        name: "400",
-        reset: { status: 400 },
-        message: RESET_BAD_REQUEST_MESSAGE,
-        role: "alert",
-      },
-      {
-        name: "403 fresh_required",
-        reset: { status: 403, body: { error: "fresh_required" } },
-        message: RESET_PASSKEY_FAILED_MESSAGE,
-        role: "alert",
-      },
-      {
-        name: "403 plain",
-        reset: { status: 403 },
-        message: RESET_FORBIDDEN_MESSAGE,
-        role: "alert",
-      },
-      { name: "500", reset: { status: 500 }, message: RESET_SERVER_ERROR_MESSAGE, role: "alert" },
-      {
-        name: "502",
-        reset: { status: 502 },
-        message: RESET_SERVER_ERROR_MESSAGE,
-        role: "alert",
-      },
-      {
-        name: "network failure after the reset was sent",
-        reset: () => {
-          throw new Error("network down");
-        },
-        message: RESET_LOST_MESSAGE,
-        role: "alert",
-      },
-    ];
+      message: RESET_LOST_MESSAGE,
+      role: "alert",
+    },
+  ];
 
-    for (const c of cases) {
+  it.each(answerCases)(
+    "shows the $name answer's message, announced, and clears the address",
+    async (c) => {
       const deps = stubDeps(routesFor(c.reset));
       const { unmount } = await openScreen(deps);
       fill(ADDRESS, TICKET);
@@ -325,8 +326,8 @@ describe("Second-factor reset screen", () => {
       expect(screen.queryByRole("dialog"), c.name).toBeNull();
       expect(document.body.textContent, c.name).not.toContain(ADDRESS);
       unmount();
-    }
-  });
+    },
+  );
 
   it("refuses a malformed ticket before the dialog, with the ticket message on the field", async () => {
     const deps = stubDeps(routesFor({ status: 400 }));
