@@ -408,7 +408,7 @@ describe("hidden contact, access side", () => {
                target_ids::text[] as target_ids
         from app.audit_events
         where action = 'access.permission.denied'
-        order by id asc
+        order by seq asc
       `;
       expect(denied).toEqual([
         {
