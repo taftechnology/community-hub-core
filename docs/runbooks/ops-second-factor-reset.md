@@ -147,7 +147,7 @@ A retry after a lost response, or after a stopped third step, writes another set
 
 ### An admin reset without its audit row
 
-These two queries cover the support reset only. An admin reset (an owner, admin or Community Admin resetting a person in their own organisation) commits in `identity` first and writes its access audit row second. If the second write fails, the route answers `500`, the reset stands, and the person's `reset_by_admin` row in `identity.second_factor_events` names both the resetter and the person. There is no query for it. Accepted (ADR 0023).
+These two queries cover the support reset only. An admin reset (an owner or admin resetting a person in their own organisation) commits in `identity` first and writes its access audit row second. If the second write fails, the route answers `500`, the reset stands, and the person's `reset_by_admin` row in `identity.second_factor_events` names both the resetter and the person. There is no query for it. Accepted (ADR 0023).
 
 ## If the answer is lost
 
