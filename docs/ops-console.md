@@ -6,17 +6,18 @@ The Community Hub **ops console** is the SaaS admin surface. SaaS operators sign
 
 ## What exists today
 
-| Piece                     | Path                              | What it does                                                                                                                                          |
-| ------------------------- | --------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ops UI shell              | `apps/ops`                        | Sign-in with passkeys, enrolment, read-only directory (`docs/specs/2026-10-26-ops-console-ui.md`)                                                     |
-| Ops HTTP routes           | `apps/api/src/ops-routes.ts`      | Enrolment, passkeys, session, `GET /v1/ops/me`, `GET /v1/ops/directory`; role → permission map with `ops.directory.view` for all three platform roles |
-| Operator cookies          | `apps/api/src/ops-cookies.ts`     | `__Host-ops_at` / `__Host-ops_rt`, Origin check                                                                                                       |
-| Static bundle             | `apps/api/src/ops-static.ts`      | Serves `apps/ops` when `OPS_STATIC_DIR` is set                                                                                                        |
-| First tenant bootstrap    | `apps/api/src/provision-owner.ts` | One-off: creates an organisation, community and owner user (`docs/runbooks/apply-staging-au.md`, **Provision the first owner**)                       |
-| Operator administration   | `apps/api/src/ops-operator.ts`    | One-off: grant, revoke, recover operators (`docs/runbooks/ops-operator.md`)                                                                           |
-| Stripe plan / price setup | `apps/api/src/billing-admin.ts`   | One-off: Stripe products, prices, tax rate, billing mode (`docs/runbooks/apply-staging-au.md`, **Stripe billing**)                                    |
+| Piece                     | Path                                     | What it does                                                                                                                                          |
+| ------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ops UI shell              | `apps/ops`                               | Sign-in with passkeys, enrolment, read-only directory (`docs/specs/2026-10-26-ops-console-ui.md`)                                                     |
+| Ops HTTP routes           | `apps/api/src/ops-routes.ts`             | Enrolment, passkeys, session, `GET /v1/ops/me`, `GET /v1/ops/directory`; role → permission map with `ops.directory.view` for all three platform roles |
+| Operator cookies          | `apps/api/src/ops-cookies.ts`            | `__Host-ops_at` / `__Host-ops_rt`, Origin check                                                                                                       |
+| Static bundle             | `apps/api/src/ops-static.ts`             | Serves `apps/ops` when `OPS_STATIC_DIR` is set                                                                                                        |
+| First tenant bootstrap    | `apps/api/src/provision-owner.ts`        | One-off: creates an organisation, community and owner user (`docs/runbooks/apply-staging-au.md`, **Provision the first owner**)                       |
+| Operator administration   | `apps/api/src/ops-operator.ts`           | One-off: grant, revoke, recover operators (`docs/runbooks/ops-operator.md`)                                                                           |
+| Stripe plan / price setup | `apps/api/src/billing-admin.ts`          | One-off: Stripe products, prices, tax rate, billing mode (`docs/runbooks/apply-staging-au.md`, **Stripe billing**)                                    |
+| Second-factor reset       | `apps/ops`, `apps/api/src/ops-routes.ts` | A screen and two routes for `platform_security`: reset a person's tenant second factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)          |
 
-Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026-10-25-ops-console-api.md`, `docs/specs/2026-10-26-ops-operator-oneoff.md`, `docs/specs/2026-10-26-ops-console-ui.md`, `docs/specs/2026-10-27-ops-console-proof.md`, `docs/specs/2026-10-17-stripe-billing.md`, `docs/specs/2026-10-19-billing-read-only.md`, `docs/specs/2026-10-12-entitlements-plans.md`, `docs/specs/2026-10-28-usage-facts.md`.
+Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026-10-25-ops-console-api.md`, `docs/specs/2026-10-26-ops-operator-oneoff.md`, `docs/specs/2026-10-26-ops-console-ui.md`, `docs/specs/2026-10-27-ops-console-proof.md`, `docs/specs/2026-10-17-stripe-billing.md`, `docs/specs/2026-10-19-billing-read-only.md`, `docs/specs/2026-10-12-entitlements-plans.md`, `docs/specs/2026-10-28-usage-facts.md`, `docs/specs/2026-11-29-staff-2fa-recovery.md`.
 
 ---
 
@@ -341,6 +342,35 @@ Both plans include `module.engagement` (Mass Times), as Laravel does.
 **Decided.** Views match [`architecture.md`](../architecture.md) §19.3 ops console subsection. **Where counts are read is Q17 (open)** — leaning: scheduled job under tenant scope writes allow-listed columns to `platform`; `platform` role still has no privileges on `app`.
 
 **Open for the spec.** Q17 resolution; suppression rules for small communities; refresh cadence; whether operators can export CSV.
+
+---
+
+### 10. Second-factor reset (implemented)
+
+**What operators can do.** A `platform_security` operator resets a person's tenant second factor when the product cannot: the person belongs to another organisation, is the only owner of their organisation, or no owner or admin of their organisation can act. The operator enters the person's address and a ticket reference, confirms, and proves their own identity with a passkey. The screen is **Second-factor reset** in `apps/ops`. It shows the link and the route only when `GET /v1/ops/me` grants `ops.second_factor.reset`.
+
+**What the operator sees.** Only the answer: "Done. They have been signed out of the admin." or a refusal ("No account uses that address.", "This person is a Community Hub operator. Their recovery goes to the project owner.", "That is your own account. Ask another platform_security operator.", a ticket reference or passkey message, or a general error). Never the person's name, organisations, roles or grants. The address is cleared from the form after every answer and is never kept in the URL, storage or logs.
+
+**What it does.** It removes the person's tenant TOTP, tenant passkeys and backup codes, ends their `tenant` and `second_factor` sessions, and removes every `community_admin` grant they hold. It never touches an operator passkey, grant or session, and it refuses a person who holds an operator grant. The person is emailed. No code, link or session is made for the operator or the person.
+
+**Routes.**
+
+- `POST /v1/ops/second-factor/reset/options` makes a passkey challenge for the signed-in operator.
+- `POST /v1/ops/second-factor/reset` takes `{ email, ticketReference, assertion }`. The address is in the body, never in the path or the query.
+
+**Permissions.**
+
+| Key                       | Role holders        |
+| ------------------------- | ------------------- |
+| `ops.second_factor.reset` | `platform_security` |
+
+`platform_admin` and `platform_support` do not hold it.
+
+**Audit.** An operator event `second_factor_reset` with the ticket reference and the target, in `identity.operator_events`. One audit row in every organisation the person belongs to, showing the operator's user id and never the ticket. One audit row for each `community_admin` grant removed.
+
+**Sensitive?** Yes — authentication, operator access and children's data.
+
+**Decided.** The runbook, the two reconciliation queries and the identity check done out of band are in [`docs/runbooks/ops-second-factor-reset.md`](runbooks/ops-second-factor-reset.md). The design, the order of the three steps and the owner decisions are in [ADR 0023](adr/0023-staff-2fa-recovery.md). Two-person approval of a support reset waits for the two-person `platform_security` work of [ADR 0015](adr/0015-interim-operator-recovery.md).
 
 ---
 

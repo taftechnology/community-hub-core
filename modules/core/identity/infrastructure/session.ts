@@ -325,6 +325,8 @@ export async function refreshSession(
         kind: SessionKind;
         absolute_expires_at: Date | null;
         factor: SessionFactor | null;
+        recovery_until: Date | null;
+        second_factor_attempts: number;
       }[]
     >`
       update identity.sessions
@@ -337,7 +339,8 @@ export async function refreshSession(
         -- tenant row with no factor.
         and kind = any(${sql.array([...kinds])})
         and (kind <> 'tenant' or factor is not null)
-      returning id, user_id, refresh_family, kind, absolute_expires_at, factor
+      returning id, user_id, refresh_family, kind, absolute_expires_at, factor,
+        recovery_until, second_factor_attempts
     `;
     const row = rows[0];
     if (row !== undefined) {
@@ -354,7 +357,8 @@ export async function refreshSession(
       await tx`
         insert into identity.sessions (
           id, user_id, refresh_family, access_hash, refresh_hash,
-          access_expires_at, refresh_expires_at, kind, absolute_expires_at, factor
+          access_expires_at, refresh_expires_at, kind, absolute_expires_at, factor,
+          recovery_until, second_factor_attempts
         )
         values (
           ${successorId},
@@ -366,7 +370,9 @@ export async function refreshSession(
           ${refreshExpiresAt.toISOString()}::timestamptz,
           ${row.kind},
           ${row.absolute_expires_at ? row.absolute_expires_at.toISOString() : null}::timestamptz,
-          ${row.factor}
+          ${row.factor},
+          ${row.recovery_until ? row.recovery_until.toISOString() : null}::timestamptz,
+          ${row.second_factor_attempts}
         )
       `;
       return { userId: row.user_id, accessExpiresAt };

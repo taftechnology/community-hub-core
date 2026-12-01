@@ -128,3 +128,22 @@ export {
   type VerifySecondStepPasskeyResult,
   type VerifySecondStepResult,
 } from "../infrastructure/second-factor.js";
+export {
+  checkEmailFormat,
+  readSessionFreshness,
+  runAdminResetB,
+  runSupportResetS1,
+  runSupportResetS3,
+  sendResetNotice,
+  type CheckEmailFormatResult,
+  type ReadSessionFreshnessInput,
+  type ReadSessionFreshnessResult,
+  type ResetNoticeKind,
+  type RunAdminResetBInput,
+  type RunAdminResetBResult,
+  type RunSupportResetS1Input,
+  type RunSupportResetS1Result,
+  type RunSupportResetS3Input,
+  type RunSupportResetS3Result,
+  type SendResetNoticeInput,
+} from "../infrastructure/second-factor-reset.js";

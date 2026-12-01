@@ -1610,7 +1610,8 @@ describe("Emergency contacts panel", () => {
           "people.households": true,
           "module.engagement": false,
         },
-        roles: { communityAdmin: true },
+        userId: null,
+        roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
       };
       const lost: PeopleAccess = {
         ...full,

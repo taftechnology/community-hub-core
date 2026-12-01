@@ -13,6 +13,8 @@ export type AuthContextValue = {
   ended: () => void;
   retry: () => void;
   sessionClient?: SessionClient | undefined;
+  // Whether `GET /v1/ops/me` grants the second-factor reset. Undefined until it has been read.
+  canResetSecondFactor?: boolean | undefined;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);

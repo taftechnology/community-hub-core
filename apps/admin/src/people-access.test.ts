@@ -63,4 +63,29 @@ describe("people-access", () => {
     ).toBe(false);
     expect(parseAccess(null).roles.communityAdmin).toBe(false);
   });
+
+  it("reads the caller's own user id and the organisation roles, and fails closed when they are missing", () => {
+    const id = "00000000-0000-4000-8000-000000000002";
+    expect(defaultAccess.userId).toBeNull();
+    expect(defaultAccess.roles.orgOwner).toBe(false);
+    expect(defaultAccess.roles.orgAdmin).toBe(false);
+
+    const parsed = parseAccess({
+      userId: id,
+      roles: { communityAdmin: false, orgOwner: true, orgAdmin: true },
+    });
+    expect(parsed.userId).toBe(id);
+    expect(parsed.roles).toEqual({ communityAdmin: false, orgOwner: true, orgAdmin: true });
+
+    for (const bad of [undefined, null, "", 42, {}]) {
+      expect(parseAccess({ userId: bad }).userId).toBeNull();
+    }
+    expect(parseAccess({ roles: { orgOwner: "true", orgAdmin: 1 } }).roles).toEqual({
+      communityAdmin: false,
+      orgOwner: false,
+      orgAdmin: false,
+    });
+    expect(parseAccess({ roles: {} }).roles.orgOwner).toBe(false);
+    expect(parseAccess(null).userId).toBeNull();
+  });
 });

@@ -22,6 +22,7 @@ import {
   listUsersBody,
   listUsersResponse,
   revokeGrantBody,
+  secondFactorResetRequest,
   unlinkUserBody,
 } from "./access.js";
 
@@ -116,19 +117,22 @@ describe("access bodies", () => {
         "people.households": false,
         "module.engagement": true,
       };
-      const roles = { communityAdmin: false };
-      expect(capabilitiesResponse.safeParse({ permissions, entitlements, roles }).success).toBe(
-        true,
-      );
+      const roles = { communityAdmin: false, orgOwner: false, orgAdmin: false };
+      const userId = "00000000-0000-4000-8000-000000000002";
+      expect(
+        capabilitiesResponse.safeParse({ userId, permissions, entitlements, roles }).success,
+      ).toBe(true);
       expect(CAPABILITIES_ALLOW_LIST.permissions).toContain("people.delete");
 
       const without: Record<string, boolean> = { ...permissions };
       delete without["people.delete"];
       expect(
-        capabilitiesResponse.safeParse({ permissions: without, entitlements, roles }).success,
+        capabilitiesResponse.safeParse({ userId, permissions: without, entitlements, roles })
+          .success,
       ).toBe(false);
       expect(
         capabilitiesResponse.safeParse({
+          userId,
           permissions: { ...permissions, "people.delete": "yes" },
           entitlements,
           roles,
@@ -138,6 +142,7 @@ describe("access bodies", () => {
 
     it("matches the allow-list exactly and rejects unknown keys in response", () => {
       const validResponse = {
+        userId: "00000000-0000-4000-8000-000000000002",
         permissions: {
           "people.view": true,
           "people.manage": false,
@@ -150,7 +155,7 @@ describe("access bodies", () => {
           "people.households": false,
           "module.engagement": true,
         },
-        roles: { communityAdmin: true },
+        roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
       };
 
       const parsed = capabilitiesResponse.safeParse(validResponse);
@@ -250,22 +255,58 @@ describe("access bodies", () => {
         }).success,
       ).toBe(false);
 
-      // The role flag is required, a boolean, and nothing else sits beside it (C3)
+      // The caller's own user id is required, and is a uuid
+      const withoutUserId: Record<string, unknown> = { ...validResponse };
+      delete withoutUserId.userId;
+      expect(capabilitiesResponse.safeParse(withoutUserId).success).toBe(false);
+      expect(capabilitiesResponse.safeParse({ ...validResponse, userId: "" }).success).toBe(false);
+      expect(
+        capabilitiesResponse.safeParse({ ...validResponse, userId: "not-a-uuid" }).success,
+      ).toBe(false);
+      expect(capabilitiesResponse.safeParse({ ...validResponse, userId: null }).success).toBe(
+        false,
+      );
+
+      // The role flags are required booleans, and nothing else sits beside them
       const withoutRoles: Record<string, unknown> = { ...validResponse };
       delete withoutRoles.roles;
       expect(capabilitiesResponse.safeParse(withoutRoles).success).toBe(false);
       expect(
-        capabilitiesResponse.safeParse({ ...validResponse, roles: { communityAdmin: "yes" } })
-          .success,
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          roles: { communityAdmin: "yes", orgOwner: false, orgAdmin: false },
+        }).success,
+      ).toBe(false);
+      expect(
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          roles: { communityAdmin: true, orgOwner: "yes", orgAdmin: false },
+        }).success,
+      ).toBe(false);
+      expect(
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          roles: { communityAdmin: true, orgOwner: false, orgAdmin: "yes" },
+        }).success,
       ).toBe(false);
       expect(capabilitiesResponse.safeParse({ ...validResponse, roles: {} }).success).toBe(false);
       expect(
         capabilitiesResponse.safeParse({
           ...validResponse,
-          roles: { communityAdmin: true, orgOwner: true },
+          roles: { communityAdmin: true },
         }).success,
       ).toBe(false);
-      expect(Object.keys(capabilitiesResponse.shape.roles.shape)).toEqual(["communityAdmin"]);
+      expect(
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          roles: { communityAdmin: true, orgOwner: true, orgAdmin: false, extraRole: true },
+        }).success,
+      ).toBe(false);
+      expect(Object.keys(capabilitiesResponse.shape.roles.shape).sort()).toEqual([
+        "communityAdmin",
+        "orgAdmin",
+        "orgOwner",
+      ]);
 
       // Outer .strict() rejects top-level unknown keys (finding 3)
       expect(
@@ -907,6 +948,33 @@ describe("access bodies", () => {
         expect(accessErrorBody.safeParse({ error: "unknown_error" }).success).toBe(false);
         expect(accessErrorBody.safeParse({}).success).toBe(false);
       });
+    });
+  });
+
+  describe("secondFactorResetRequest", () => {
+    it("parses valid communitySlug and userId", () => {
+      expect(
+        secondFactorResetRequest.safeParse({ communitySlug: "ada", userId: USER }).success,
+      ).toBe(true);
+    });
+
+    it("rejects missing, empty, or non-UUID fields and strictly rejects extra keys", () => {
+      expect(secondFactorResetRequest.safeParse({}).success).toBe(false);
+      expect(secondFactorResetRequest.safeParse({ communitySlug: "", userId: USER }).success).toBe(
+        false,
+      );
+      expect(
+        secondFactorResetRequest.safeParse({ communitySlug: "ada", userId: "not-a-uuid" }).success,
+      ).toBe(false);
+      expect(secondFactorResetRequest.safeParse({ communitySlug: "ada" }).success).toBe(false);
+      expect(secondFactorResetRequest.safeParse({ userId: USER }).success).toBe(false);
+      expect(
+        secondFactorResetRequest.safeParse({
+          communitySlug: "ada",
+          userId: USER,
+          organisationId: ORGANISATION,
+        }).success,
+      ).toBe(false);
     });
   });
 });

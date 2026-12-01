@@ -135,3 +135,152 @@ describe("the ops surface and people records (pin 82)", () => {
     });
   });
 });
+
+// The unscoped `app` transaction and the support reset's record function (spec "Support reset",
+// step S2). Both are the one door a support operator's reset opens into tenant data, so exactly one
+// place in production source may use each: the support reset route's handler. Any other use, a
+// second route, an alias, or a name built in a string, is a new door and this check refuses it.
+const UNSCOPED_HELPER = "withUnscopedAppTransaction";
+const RECORD_FUNCTION = "record_support_factor_reset";
+const SUPPORT_RESET_PATTERN = "/v1/ops/second-factor/reset";
+const PRODUCTION_ROOTS = ["apps", "modules", "packages"];
+
+type Use = { file: string; route: string | undefined };
+
+// The `pattern` of the route object a node sits in, if it sits in one.
+function enclosingRoute(node: ts.Node): string | undefined {
+  for (let parent = node.parent; parent !== undefined; parent = parent.parent) {
+    if (ts.isObjectLiteralExpression(parent)) {
+      for (const property of parent.properties) {
+        if (
+          ts.isPropertyAssignment(property) &&
+          ts.isIdentifier(property.name) &&
+          property.name.text === "pattern" &&
+          ts.isStringLiteralLike(property.initializer)
+        ) {
+          return property.initializer.text;
+        }
+      }
+    }
+  }
+  return undefined;
+}
+
+// Every place the helper is named other than a re-export or its own declaration, and every call.
+function helperUses(relPath: string, text: string): { names: Use[]; calls: Use[] } {
+  const kind = relPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const source = ts.createSourceFile(relPath, text, ts.ScriptTarget.Latest, true, kind);
+  const names: Use[] = [];
+  const calls: Use[] = [];
+  const visit = (node: ts.Node): void => {
+    if (ts.isIdentifier(node) && node.text === UNSCOPED_HELPER) {
+      const parent = node.parent;
+      const declaration = ts.isFunctionDeclaration(parent) && parent.name === node;
+      if (!declaration && !ts.isExportSpecifier(parent)) {
+        names.push({ file: relPath, route: enclosingRoute(node) });
+        if (ts.isCallExpression(parent) && parent.expression === node) {
+          calls.push({ file: relPath, route: enclosingRoute(node) });
+        }
+      }
+    } else if (ts.isStringLiteralLike(node) && node.text.includes(UNSCOPED_HELPER)) {
+      names.push({ file: relPath, route: enclosingRoute(node) });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return { names, calls };
+}
+
+// Every string or template that names the record function (SQL text is a template or a string).
+function recordFunctionUses(relPath: string, text: string): Use[] {
+  const kind = relPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
+  const source = ts.createSourceFile(relPath, text, ts.ScriptTarget.Latest, true, kind);
+  const found: Use[] = [];
+  const visit = (node: ts.Node): void => {
+    if (
+      (ts.isStringLiteralLike(node) ||
+        ts.isTemplateHead(node) ||
+        ts.isTemplateMiddle(node) ||
+        ts.isTemplateTail(node)) &&
+      node.text.includes(RECORD_FUNCTION)
+    ) {
+      found.push({ file: relPath, route: enclosingRoute(node) });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(source);
+  return found;
+}
+
+function productionSource(): { rel: string; text: string }[] {
+  return PRODUCTION_ROOTS.flatMap((root) => sourceFiles(path.join(REPO_ROOT, root)))
+    .map((file) => ({ rel: relative(file), text: readFileSync(file, "utf8") }))
+    .filter(({ text }) => text.includes(UNSCOPED_HELPER) || text.includes(RECORD_FUNCTION));
+}
+
+describe("the unscoped app transaction and the record function (pin 40)", () => {
+  it("pin 40: only the support reset route's handler uses withUnscopedAppTransaction and record_support_factor_reset", () => {
+    const files = productionSource();
+    // The scan did read the files that name them.
+    expect(files.map((file) => file.rel)).toContain("apps/api/src/ops-routes.ts");
+    expect(files.map((file) => file.rel)).toContain("packages/db/src/app-transaction.ts");
+
+    const helper = files.flatMap(({ rel, text }) => helperUses(rel, text).names);
+    const helperCalls = files.flatMap(({ rel, text }) => helperUses(rel, text).calls);
+    const record = files.flatMap(({ rel, text }) => recordFunctionUses(rel, text));
+
+    // The helper is named in two places of one file: its import and its one call.
+    expect([...new Set(helper.map((use) => use.file))]).toEqual(["apps/api/src/ops-routes.ts"]);
+    expect(helperCalls).toEqual([
+      { file: "apps/api/src/ops-routes.ts", route: SUPPORT_RESET_PATTERN },
+    ]);
+    expect(record).toEqual([{ file: "apps/api/src/ops-routes.ts", route: SUPPORT_RESET_PATTERN }]);
+  });
+
+  describe("the check itself (must-fail fixtures)", () => {
+    const route = (pattern: string, body: string): string => `
+      export const routes = [{ method: "POST", pattern: "${pattern}", handle: async () => { ${body} } }];
+    `;
+
+    it("finds a call in another route, another file, or through an alias or a string", () => {
+      const other = helperUses(
+        "apps/api/src/ops-routes.ts",
+        route("/v1/ops/directory", `await ${UNSCOPED_HELPER}(sql, async () => 1);`),
+      );
+      expect(other.calls).toEqual([
+        { file: "apps/api/src/ops-routes.ts", route: "/v1/ops/directory" },
+      ]);
+
+      const aliased = helperUses(
+        "apps/api/src/other.ts",
+        `import { ${UNSCOPED_HELPER} as run } from "@community-hub/db"; const f = ${UNSCOPED_HELPER}; f();`,
+      );
+      expect(aliased.names.length).toBeGreaterThanOrEqual(2);
+      expect(aliased.names.every((use) => use.file === "apps/api/src/other.ts")).toBe(true);
+
+      const named = helperUses("apps/api/src/other.ts", `db["${UNSCOPED_HELPER}"](sql, fn);`);
+      expect(named.names).toHaveLength(1);
+    });
+
+    it("finds the record function in a template, a tagged template or a string", () => {
+      for (const text of [
+        "await tx`select app.record_support_factor_reset(${a}, ${b}, ${c})`;",
+        "await tx.unsafe('select app.record_support_factor_reset($1, $2, $3)');",
+        'const sql = "select app.record_support_factor_reset(1, 2, 3)";',
+        "const sql = `select app.${'x'} record_support_factor_reset`; const t = `a ${1} record_support_factor_reset`;",
+      ]) {
+        expect(recordFunctionUses("apps/api/src/other.ts", text).length, text).toBeGreaterThan(0);
+      }
+    });
+
+    it("accepts a re-export, the declaration, and a name in a comment", () => {
+      const text = `
+        // ${UNSCOPED_HELPER} and ${RECORD_FUNCTION} are named here only in a comment
+        export { ${UNSCOPED_HELPER} } from "./app-transaction.js";
+        export async function ${UNSCOPED_HELPER}() { return 1; }
+      `;
+      expect(helperUses("packages/db/src/index.ts", text).names).toEqual([]);
+      expect(recordFunctionUses("packages/db/src/index.ts", text)).toEqual([]);
+    });
+  });
+});

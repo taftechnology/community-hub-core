@@ -240,3 +240,57 @@ describe("session", () => {
     expect(jar.refreshCalls).toBe(0);
   });
 });
+
+describe("session authedPost", () => {
+  function postFetch(answers: number[], refreshStatus = 200) {
+    const seen: Array<{ url: string; body: string | null }> = [];
+    const queue = [...answers];
+    const fetchFn = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === "string" ? input : input.toString();
+      seen.push({ url, body: typeof init?.body === "string" ? init.body : null });
+      if (url === "/v1/ops/session/refresh") {
+        return new Response(null, { status: refreshStatus });
+      }
+      return new Response(null, { status: queue.length > 1 ? queue.shift()! : queue[0]! });
+    }) as typeof fetch;
+    return { fetchFn, seen };
+  }
+
+  it("returns a non-401 answer after one post, with the body, and never refreshes", async () => {
+    const { fetchFn, seen } = postFetch([204]);
+    const client = createSessionClient({ api: createApi(fetchFn), locks: fakeLocks() });
+    const res = await client.authedPost("/v1/ops/second-factor/reset/options", {});
+    expect(res).toEqual({ kind: "response", status: 204, body: undefined });
+    expect(seen).toEqual([{ url: "/v1/ops/second-factor/reset/options", body: "{}" }]);
+  });
+
+  it("repeats under the lock, refreshes once on a second 401, then repeats and returns", async () => {
+    const { fetchFn, seen } = postFetch([401, 401, 204]);
+    const locks = fakeLocks();
+    const lockSpy = vi.spyOn(locks, "request");
+    const client = createSessionClient({ api: createApi(fetchFn), locks });
+    const res = await client.authedPost("/v1/ops/second-factor/reset/options", {});
+    expect(res).toEqual({ kind: "response", status: 204, body: undefined });
+    expect(seen.map((c) => c.url)).toEqual([
+      "/v1/ops/second-factor/reset/options",
+      "/v1/ops/second-factor/reset/options",
+      "/v1/ops/session/refresh",
+      "/v1/ops/second-factor/reset/options",
+    ]);
+    expect(lockSpy).toHaveBeenCalledWith("ops-session-refresh", expect.any(Function));
+  });
+
+  it("gives ended when the refresh answers 401 or the final repeat does", async () => {
+    const a = postFetch([401], 401);
+    const clientA = createSessionClient({ api: createApi(a.fetchFn), locks: fakeLocks() });
+    expect(await clientA.authedPost("/v1/ops/second-factor/reset", { x: 1 })).toEqual({
+      kind: "ended",
+    });
+
+    const b = postFetch([401], 200);
+    const clientB = createSessionClient({ api: createApi(b.fetchFn), locks: fakeLocks() });
+    expect(await clientB.authedPost("/v1/ops/second-factor/reset", { x: 1 })).toEqual({
+      kind: "ended",
+    });
+  });
+});

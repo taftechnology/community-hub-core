@@ -1,22 +1,31 @@
+import { createHash, generateKeyPairSync, sign as signDer } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import postgres, { type Sql } from "postgres";
 import { type KmsPort } from "@community-hub/crypto";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
-import { applyProductMigrations } from "@community-hub/db";
+import { applyProductMigrations, newId } from "@community-hub/db";
 import { createPlaintextDirectSql, createPlaintextIdentitySql } from "@community-hub/db/plaintext";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { encodeCbor, type Cbor } from "../domain/cbor.js";
 import type { OtpMail } from "../domain/otp-mail.js";
 import type { SecondFactorNotice, SecondFactorNoticeKind } from "../domain/second-factor-notice.js";
 import { base32Decode, stepAt, totpCode } from "../domain/totp.js";
 import {
+  beginFreshPasskey,
+  beginTenantPasskeyRegistration,
   confirmTotpSetup,
   consumeFreshFactor,
+  finishTenantPasskeyRegistration,
+  freshCheckTotp,
+  refreshSession,
+  removePasskey,
   startEmailOtp,
   startTotpSetup,
   verifyEmailOtp,
+  verifyFreshPasskey,
   verifySecondStep,
 } from "../public/index.js";
 import { insertIdentityUser } from "./identity-user.js";
@@ -26,9 +35,188 @@ import { createSession, sessionAccessHash } from "./session.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const ADMIN_RP_ID = "admin.example.test";
+const ADMIN_ORIGIN = "https://admin.example.test";
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
 const TEN_MINUTES_MS = 10 * 60 * 1000;
 const HOUR_MS = 60 * 60 * 1000;
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const length = parts.reduce((sum, part) => sum + part.byteLength, 0);
+  const out = new Uint8Array(length);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.byteLength;
+  }
+  return out;
+}
+
+async function sha256Bytes(bytes: Uint8Array): Promise<Uint8Array> {
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", new Uint8Array(bytes)));
+}
+
+function clientDataBytes(type: string, challenge: Uint8Array, origin: string): Uint8Array {
+  return new TextEncoder().encode(
+    JSON.stringify({
+      type,
+      challenge: Buffer.from(challenge).toString("base64url"),
+      origin,
+    }),
+  );
+}
+
+function coseKeyBytes(x: Uint8Array, y: Uint8Array): Uint8Array {
+  return encodeCbor(
+    new Map<Cbor, Cbor>([
+      [1, 2],
+      [3, -7],
+      [-1, 1],
+      [-2, x],
+      [-3, y],
+    ]),
+  );
+}
+
+function authenticatorDataBytes(input: {
+  rpId: string;
+  signCount: number;
+  credentialId?: Uint8Array;
+  cose?: Uint8Array;
+  flags?: number;
+}): Uint8Array {
+  const rpIdHash = new Uint8Array(createHash("sha256").update(Buffer.from(input.rpId)).digest());
+  const attested = input.credentialId !== undefined && input.cose !== undefined;
+  const flags = input.flags ?? (attested ? 0x45 : 0x05);
+  const count = new Uint8Array(4);
+  new DataView(count.buffer).setUint32(0, input.signCount);
+  const parts: Uint8Array[] = [rpIdHash, Uint8Array.of(flags), count];
+  if (attested && input.credentialId && input.cose) {
+    const length = new Uint8Array(2);
+    new DataView(length.buffer).setUint16(0, input.credentialId.byteLength);
+    parts.push(new Uint8Array(16), length, input.credentialId, input.cose);
+  }
+  return concatBytes(parts);
+}
+
+function attestationObjectBytes(authData: Uint8Array): Uint8Array {
+  return encodeCbor(
+    new Map<Cbor, Cbor>([
+      ["fmt", "none"],
+      ["attStmt", new Map<Cbor, Cbor>()],
+      ["authData", authData],
+    ]),
+  );
+}
+
+async function generatePasskeySigner(): Promise<{
+  x: Uint8Array;
+  y: Uint8Array;
+  sign: (data: Uint8Array) => Promise<Uint8Array>;
+}> {
+  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "prime256v1" });
+  const jwk = publicKey.export({ format: "jwk" });
+  return {
+    x: new Uint8Array(Buffer.from(jwk.x ?? "", "base64url")),
+    y: new Uint8Array(Buffer.from(jwk.y ?? "", "base64url")),
+    sign: async (data) =>
+      new Uint8Array(signDer("sha256", Buffer.from(data), { key: privateKey, dsaEncoding: "der" })),
+  };
+}
+
+async function enrolTotpForFcTest(
+  sql: Sql,
+  kms: KmsPort,
+  email: string,
+  now: Date,
+): Promise<{ userId: string; key: Uint8Array; backupCodes: string[] }> {
+  const mail = new MemoryMail();
+  await startEmailOtp(sql, kms, KEY_ARN, mail, { email, now });
+  const verifiedEmail = await verifyEmailOtp(sql, kms, KEY_ARN, {
+    email,
+    code: mail.last?.code ?? "",
+    now,
+  });
+  if (verifiedEmail === null) {
+    throw new Error("expected verifiedEmail");
+  }
+  const pre2fa = await createSession(sql, kms, KEY_ARN, {
+    userId: verifiedEmail.userId,
+    now,
+    kind: "second_factor",
+  });
+  const started = await startTotpSetup(sql, kms, KEY_ARN, {
+    accessToken: pre2fa.accessToken,
+    now,
+    adminRpId: ADMIN_RP_ID,
+  });
+  if (started.outcome !== "started") {
+    throw new Error("expected started");
+  }
+  const key = base32Decode(started.secret)!;
+  const confirmed = await confirmTotpSetup(
+    sql,
+    kms,
+    KEY_ARN,
+    {
+      accessToken: pre2fa.accessToken,
+      now,
+      code: totpCode(key, stepAt(now)),
+      adminRpId: ADMIN_RP_ID,
+    },
+    { notice: new MemoryNotice() },
+  );
+  if (confirmed.outcome !== "confirmed" || !confirmed.backupCodes) {
+    throw new Error("expected confirmed");
+  }
+  return { userId: verifiedEmail.userId, key, backupCodes: confirmed.backupCodes };
+}
+
+async function registerPasskeyForFcTest(
+  sql: Sql,
+  kms: KmsPort,
+  userId: string,
+  now: Date,
+): Promise<{
+  credentialId: Uint8Array;
+  key: Awaited<ReturnType<typeof generatePasskeySigner>>;
+  accessToken: string;
+}> {
+  const sf = await createSession(sql, kms, KEY_ARN, { userId, now, kind: "second_factor" });
+  const started = await beginTenantPasskeyRegistration(sql, kms, KEY_ARN, {
+    accessToken: sf.accessToken,
+    now,
+    adminRpId: ADMIN_RP_ID,
+  });
+  if (started.outcome !== "started") {
+    throw new Error("expected passkey start");
+  }
+  const key = await generatePasskeySigner();
+  const credentialId = crypto.getRandomValues(new Uint8Array(16));
+  const authData = authenticatorDataBytes({
+    rpId: ADMIN_RP_ID,
+    signCount: 0,
+    credentialId,
+    cose: coseKeyBytes(key.x, key.y),
+    flags: 0x45,
+  });
+  const enrolled = await finishTenantPasskeyRegistration(
+    sql,
+    kms,
+    KEY_ARN,
+    {
+      accessToken: sf.accessToken,
+      now,
+      adminRpId: ADMIN_RP_ID,
+      clientDataJSON: clientDataBytes("webauthn.create", started.options.challenge, ADMIN_ORIGIN),
+      attestationObject: attestationObjectBytes(authData),
+    },
+    { notice: new MemoryNotice() },
+  );
+  if (enrolled.outcome !== "enrolled" || !enrolled.tokens) {
+    throw new Error("expected passkey enrolled");
+  }
+  return { credentialId, key, accessToken: enrolled.tokens.accessToken };
+}
 
 type Runtime = {
   productOnlyUrl: string;
@@ -855,6 +1043,307 @@ describe("consumeFreshFactor", () => {
           now: t1,
         }),
       ).resolves.toEqual({ outcome: "not_fresh" });
+    });
+  });
+
+  // Spec test 1
+  it("a refreshed backup-code session after TOTP setup stays in recovery for freshCheckTotp and consumeFreshFactor", async () => {
+    const now = new Date("2026-11-29T00:00:00.000Z");
+    const t1 = new Date(now.getTime() + 30_000);
+    const t2 = new Date(t1.getTime() + 30_000);
+    const t3 = new Date(t2.getTime() + 30_000);
+    const t4 = new Date(t3.getTime() + 30_000);
+    await withSql(async (sql) => {
+      const enrolled = await enrolTotpForFcTest(sql, kms, "fc-spec1@example.test", now);
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId: enrolled.userId,
+        now: t1,
+        kind: "second_factor",
+      });
+      const recovery = await verifySecondStep(sql, kms, KEY_ARN, {
+        accessToken: sf.accessToken,
+        now: t1,
+        method: "backup_code",
+        code: enrolled.backupCodes[0]!,
+      });
+      if (recovery.outcome !== "verified") {
+        throw new Error("expected recovery");
+      }
+
+      const started = await startTotpSetup(sql, kms, KEY_ARN, {
+        accessToken: recovery.tokens.accessToken,
+        now: t2,
+        adminRpId: ADMIN_RP_ID,
+      });
+      if (started.outcome !== "started") {
+        throw new Error("expected started");
+      }
+      const newKey = base32Decode(started.secret)!;
+      const confirmed = await confirmTotpSetup(
+        sql,
+        kms,
+        KEY_ARN,
+        {
+          accessToken: recovery.tokens.accessToken,
+          now: t2,
+          code: totpCode(newKey, stepAt(t2)),
+          adminRpId: ADMIN_RP_ID,
+        },
+        { notice: new MemoryNotice() },
+      );
+      expect(confirmed).toEqual({ outcome: "confirmed" });
+
+      const preId = await sessionIdForToken(sql, kms, recovery.tokens.accessToken);
+      const [preRow] = await sql<{ recovery_until: Date | null; second_factor_attempts: number }[]>`
+        select recovery_until, second_factor_attempts
+        from identity.sessions
+        where id = ${preId}
+      `;
+
+      const refreshed = await refreshSession(sql, kms, KEY_ARN, {
+        refreshToken: recovery.tokens.refreshToken,
+        now: t3,
+      });
+      expect(refreshed).not.toBeNull();
+
+      const succId = await sessionIdForToken(sql, kms, refreshed!.accessToken);
+      const [succRow] = await sql<
+        {
+          recovery_until: Date | null;
+          second_factor_attempts: number;
+          fresh_factor_at: Date | null;
+        }[]
+      >`
+        select recovery_until, second_factor_attempts, fresh_factor_at
+        from identity.sessions
+        where id = ${succId}
+      `;
+      expect(succRow?.recovery_until).toEqual(preRow?.recovery_until);
+      expect(succRow?.second_factor_attempts).toBe(preRow?.second_factor_attempts);
+      expect(succRow?.fresh_factor_at).toBeNull();
+
+      await expect(
+        freshCheckTotp(sql, kms, KEY_ARN, {
+          accessToken: refreshed!.accessToken,
+          now: t4,
+          code: totpCode(newKey, stepAt(t4)),
+        }),
+      ).resolves.toEqual({ outcome: "recovery" });
+
+      await expect(
+        consumeFreshFactor({
+          sql,
+          kms,
+          keyArn: KEY_ARN,
+          accessToken: refreshed!.accessToken,
+          now: t4,
+        }),
+      ).resolves.toEqual({ outcome: "recovery" });
+    });
+  });
+
+  // Pin 3 (Staff 2FA recovery)
+  it("pin 3: freshCheckTotp gives recovery for a session with recovery_until set and factor otp_totp", async () => {
+    const now = new Date("2026-11-29T00:00:00.000Z");
+    const t1 = new Date(now.getTime() + 30_000);
+    const t2 = new Date(t1.getTime() + 30_000);
+    await withSql(async (sql) => {
+      const enrolled = await enrolTotpForFcTest(sql, kms, "fc-recovery-pin3@example.test", now);
+      const session = await createSession(sql, kms, KEY_ARN, {
+        userId: enrolled.userId,
+        now: t1,
+        kind: "tenant",
+        factor: "otp_totp",
+        freshFactorAt: null,
+        recoveryUntil: new Date(t1.getTime() + TEN_MINUTES_MS),
+      });
+
+      await expect(
+        freshCheckTotp(sql, kms, KEY_ARN, {
+          accessToken: session.accessToken,
+          now: t2,
+          code: totpCode(enrolled.key, stepAt(t2)),
+        }),
+      ).resolves.toEqual({ outcome: "recovery" });
+
+      const sessionId = await sessionIdForToken(sql, kms, session.accessToken);
+      const [row] = await sql<{ fresh_factor_at: Date | null }[]>`
+        select fresh_factor_at from identity.sessions where id = ${sessionId}
+      `;
+      expect(row?.fresh_factor_at).toBeNull();
+    });
+  });
+
+  // Pin 4 (Staff 2FA recovery)
+  it("pin 4: removePasskey refuses an otp_backup_code session with null recovery_until and recent fresh_factor_at", async () => {
+    const now = new Date("2026-11-29T00:00:00.000Z");
+    const t1 = new Date(now.getTime() + 30_000);
+    await withSql(async (sql) => {
+      const enrolled = await enrolTotpForFcTest(sql, kms, "fc-recovery-pin4@example.test", now);
+      const passkeyId = newId();
+      await sql`
+        insert into identity.passkey_credentials (
+          id, user_id, credential_id, cose_key, sign_count, rp_id, user_verified, created_at
+        ) values (
+          ${passkeyId}, ${enrolled.userId}, ${crypto.getRandomValues(new Uint8Array(32))},
+          ${crypto.getRandomValues(new Uint8Array(32))}, 0, ${ADMIN_RP_ID}, true, ${now}
+        )
+      `;
+      const session = await createSession(sql, kms, KEY_ARN, {
+        userId: enrolled.userId,
+        now: t1,
+        kind: "tenant",
+        factor: "otp_backup_code",
+        freshFactorAt: t1,
+        recoveryUntil: null,
+      });
+
+      await expect(
+        removePasskey(
+          sql,
+          kms,
+          KEY_ARN,
+          { accessToken: session.accessToken, now: t1, adminRpId: ADMIN_RP_ID, passkeyId },
+          { notice: new MemoryNotice() },
+        ),
+      ).resolves.toEqual({ outcome: "refused" });
+
+      const rows = await sql<{ id: string }[]>`
+        select id from identity.passkey_credentials where id = ${passkeyId}
+      `;
+      expect(rows).toHaveLength(1);
+    });
+  });
+
+  // Pin 5 (Staff 2FA recovery)
+  it("pin 5: consumeFreshFactor gives recovery and keeps fresh_factor_at for otp_backup_code with null recovery_until", async () => {
+    const now = new Date("2026-11-29T00:00:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "fc-recovery-pin5@example.test",
+      });
+      const session = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "tenant",
+        factor: "otp_backup_code",
+        freshFactorAt: now,
+        recoveryUntil: null,
+      });
+
+      await expect(
+        consumeFreshFactor({
+          sql,
+          kms,
+          keyArn: KEY_ARN,
+          accessToken: session.accessToken,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "recovery" });
+
+      const sessionId = await sessionIdForToken(sql, kms, session.accessToken);
+      const [row] = await sql<{ fresh_factor_at: Date | null }[]>`
+        select fresh_factor_at from identity.sessions where id = ${sessionId}
+      `;
+      expect(row?.fresh_factor_at).toEqual(now);
+    });
+  });
+
+  // Pin 6 (Staff 2FA recovery)
+  it("pin 6: verifyFreshPasskey gives recovery for otp_backup_code with null recovery_until and recent fresh_factor_at", async () => {
+    const now = new Date("2026-11-29T00:00:00.000Z");
+    const t1 = new Date(now.getTime() + 30_000);
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "fc-recovery-pin6@example.test",
+      });
+      const pk = await registerPasskeyForFcTest(sql, kms, userId, now);
+      const opts = await beginFreshPasskey(sql, kms, KEY_ARN, {
+        accessToken: pk.accessToken,
+        now: t1,
+        adminRpId: ADMIN_RP_ID,
+      });
+      if (opts.outcome !== "started") {
+        throw new Error("expected started");
+      }
+      const authData = authenticatorDataBytes({ rpId: ADMIN_RP_ID, signCount: 1, flags: 0x05 });
+      const client = clientDataBytes("webauthn.get", opts.options.challenge, ADMIN_ORIGIN);
+      const signature = await pk.key.sign(concatBytes([authData, await sha256Bytes(client)]));
+
+      const backupSession = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t1,
+        kind: "tenant",
+        factor: "otp_backup_code",
+        freshFactorAt: t1,
+        recoveryUntil: null,
+      });
+
+      await expect(
+        verifyFreshPasskey(sql, kms, KEY_ARN, {
+          accessToken: backupSession.accessToken,
+          now: t1,
+          adminRpId: ADMIN_RP_ID,
+          credentialId: pk.credentialId,
+          clientDataJSON: client,
+          authenticatorData: authData,
+          signature,
+        }),
+      ).resolves.toEqual({ outcome: "recovery" });
+    });
+  });
+
+  // Pin 49 (Staff 2FA recovery)
+  it("pin 49: freshCheckTotp with a valid code gives recovery for otp_backup_code with null recovery_until and recent fresh_factor_at", async () => {
+    const now = new Date("2026-11-29T00:00:00.000Z");
+    const t1 = new Date(now.getTime() + 30_000);
+    const t2 = new Date(t1.getTime() + 30_000);
+    await withSql(async (sql) => {
+      const enrolled = await enrolTotpForFcTest(sql, kms, "fc-recovery-pin49@example.test", now);
+      const backupSession = await createSession(sql, kms, KEY_ARN, {
+        userId: enrolled.userId,
+        now: t1,
+        kind: "tenant",
+        factor: "otp_backup_code",
+        freshFactorAt: t1,
+        recoveryUntil: null,
+      });
+
+      await expect(
+        freshCheckTotp(sql, kms, KEY_ARN, {
+          accessToken: backupSession.accessToken,
+          now: t2,
+          code: totpCode(enrolled.key, stepAt(t2)),
+        }),
+      ).resolves.toEqual({ outcome: "recovery" });
+    });
+  });
+
+  // Pin 50 (Staff 2FA recovery)
+  it("pin 50: beginFreshPasskey gives recovery for otp_backup_code with null recovery_until and recent fresh_factor_at", async () => {
+    const now = new Date("2026-11-29T00:00:00.000Z");
+    const t1 = new Date(now.getTime() + 30_000);
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "fc-recovery-pin50@example.test",
+      });
+      await registerPasskeyForFcTest(sql, kms, userId, now);
+      const backupSession = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t1,
+        kind: "tenant",
+        factor: "otp_backup_code",
+        freshFactorAt: t1,
+        recoveryUntil: null,
+      });
+
+      await expect(
+        beginFreshPasskey(sql, kms, KEY_ARN, {
+          accessToken: backupSession.accessToken,
+          now: t1,
+          adminRpId: ADMIN_RP_ID,
+        }),
+      ).resolves.toEqual({ outcome: "recovery" });
     });
   });
 });

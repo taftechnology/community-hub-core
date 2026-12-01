@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { StrictMode } from "react";
 import { afterEach, beforeEach } from "vitest";
@@ -2688,4 +2688,507 @@ it("pin 95: the Community Admin role says it can view children's details, and pe
 
   const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
   expect(resultIds(results, "violations")).toEqual([]);
+});
+
+describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
+  const CALLER = "00000000-0000-4000-8000-0000000000c1";
+  const OTHER_OWNER = "00000000-0000-4000-8000-0000000000c2";
+  const ADMIN = "00000000-0000-4000-8000-0000000000c3";
+  const STAFF = "00000000-0000-4000-8000-0000000000c4";
+  const OWNER_NOTE = "Only an owner or Community Hub support can reset an owner's two-factor.";
+  const DESCRIPTION =
+    "This removes their authenticator app, passkeys and backup codes, and signs them out of the admin. They set up two-factor again the next time they sign in with an email code. You will not see a code.";
+  const MESSAGES = {
+    done: "Two-factor was reset. They have been signed out of the admin.",
+    support: "Only Community Hub support can reset this person's two-factor. Contact support.",
+    recovery:
+      "You signed in with a backup code. Sign in again with your app or passkey to reset someone's two-factor.",
+    cannot: "You can't reset this person's two-factor.",
+    network: "Couldn't reset. Check your connection and try again.",
+    server: "Something went wrong. Try again in a minute.",
+    second: "Your check didn't go through. Try again.",
+  } as const;
+
+  function grant(grantId: string, userId: string, roleKey: string, scope = "community") {
+    return { grantId, scope, userId, roleKey, customRoleId: null, customRoleKey: null };
+  }
+
+  function person(userId: string, given: string, family: string) {
+    return {
+      userId,
+      personId: `00000000-0000-4000-8000-${userId.slice(-12)}`,
+      name: { given, family },
+      email: `${given.toLowerCase()}@users.example.test`,
+      phone: null,
+      minor: false,
+    };
+  }
+
+  const PEOPLE = [
+    person(CALLER, "Casey", "Caller"),
+    person(OTHER_OWNER, "Olive", "Owner"),
+    person(ADMIN, "Adam", "Admin"),
+    person(STAFF, "Sasha", "Staff"),
+  ];
+
+  const DEFAULT_GRANTS = [
+    grant("00000000-0000-4000-8000-000000000101", CALLER, "org_owner", "organisation"),
+    grant("00000000-0000-4000-8000-000000000102", OTHER_OWNER, "org_owner", "organisation"),
+    grant("00000000-0000-4000-8000-000000000103", ADMIN, "org_admin", "organisation"),
+    grant("00000000-0000-4000-8000-000000000104", STAFF, "member"),
+  ];
+
+  type Setup = {
+    userId?: string | null;
+    roles?: { communityAdmin?: boolean; orgOwner?: boolean; orgAdmin?: boolean };
+    grants?: ReturnType<typeof grant>[];
+    billing?: string;
+    // Answers to the reset, in order; the last one repeats.
+    resets?: (Response | "network")[];
+  };
+
+  type Seen = { url: string; init: RequestInit | undefined; body: unknown };
+
+  function json(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  async function open(setup: Setup = {}) {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    const resets: Seen[] = [];
+    const codes: Seen[] = [];
+    const consoleSpies = (["log", "info", "warn", "error", "debug"] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => undefined),
+    );
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = String(input);
+      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      if (path === "/v1/access/capabilities") {
+        return Promise.resolve(
+          json(200, {
+            userId: setup.userId === undefined ? CALLER : setup.userId,
+            permissions: {
+              "people.view": true,
+              "people.manage": true,
+              "people.restricted.read": true,
+              "people.delete": false,
+              "service_times.manage": false,
+            },
+            entitlements: {
+              "people.directory": true,
+              "people.households": true,
+              "module.engagement": false,
+            },
+            roles: {
+              communityAdmin: false,
+              orgOwner: true,
+              orgAdmin: false,
+              ...setup.roles,
+            },
+          }),
+        );
+      }
+      if (path === "/v1/billing/status") {
+        return Promise.resolve(billingStatusResponse(setup.billing ?? "ok"));
+      }
+      if (path === "/v1/access/grants/list") {
+        return Promise.resolve(
+          json(
+            200,
+            directory(0, setup.grants ?? DEFAULT_GRANTS, [
+              "access.users.view",
+              "access.roles.view",
+              "access.roles.manage",
+              "access.users.manage",
+            ]),
+          ),
+        );
+      }
+      if (path === "/v1/access/users/list") {
+        return Promise.resolve(json(200, usersListResponse(PEOPLE, false)));
+      }
+      if (path === "/v1/access/invitations/list") {
+        return Promise.resolve(json(200, { invitations: [] }));
+      }
+      if (path === "/v1/access/second-factor/reset") {
+        resets.push({ url, init, body });
+        const answers = setup.resets ?? [new Response(null, { status: 204 })];
+        const answer = answers[Math.min(resets.length - 1, answers.length - 1)];
+        if (answer === "network" || answer === undefined) {
+          return Promise.reject(new TypeError("network"));
+        }
+        return Promise.resolve(answer.clone());
+      }
+      if (path === "/v1/auth/second-factor") {
+        return Promise.resolve(
+          json(200, {
+            totp: { confirmedAt: "2026-03-04T05:06:07.000Z" },
+            passkeys: [],
+            backupCodesLeft: 8,
+            freshUntil: null,
+            recoveryUntil: null,
+          }),
+        );
+      }
+      if (path === "/v1/auth/second-factor/fresh") {
+        codes.push({ url, init, body });
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    await showUsers();
+    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
+      target: { value: "parish" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await screen.findAllByText("Sasha Staff");
+    return { resets, codes, consoleSpies };
+  }
+
+  // The rows of one person, found by the id that the list shows in small print.
+  function rows(userId: string): HTMLElement[] {
+    return Array.from(document.querySelectorAll("li")).filter((item) =>
+      item.textContent?.includes(userId),
+    );
+  }
+
+  function actionsIn(userId: string): HTMLElement[] {
+    return rows(userId).flatMap((row) =>
+      within(row).queryAllByRole("button", { name: /^Reset two-factor/ }),
+    );
+  }
+
+  function noteCount(): number {
+    return screen.queryAllByText(OWNER_NOTE).length;
+  }
+
+  async function action(userId: string): Promise<HTMLElement> {
+    await waitFor(() => {
+      expect(actionsIn(userId).length).toBe(1);
+    });
+    return actionsIn(userId)[0] as HTMLElement;
+  }
+
+  async function confirmReset(userId: string): Promise<HTMLElement> {
+    const button = await action(userId);
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Reset two-factor" }));
+    return button;
+  }
+
+  it('pin 46: a Community Admin sees no "Reset two-factor" action', async () => {
+    await open({ roles: { communityAdmin: true, orgOwner: false, orgAdmin: false } });
+    await screen.findAllByText("Olive Owner");
+    expect(screen.queryAllByRole("button", { name: /Reset two-factor/ })).toEqual([]);
+    expect(noteCount()).toBe(0);
+  });
+
+  it("a staff caller sees no action and no note", async () => {
+    await open({ roles: { orgOwner: false, orgAdmin: false } });
+    await screen.findAllByText("Olive Owner");
+    expect(screen.queryAllByRole("button", { name: /Reset two-factor/ })).toEqual([]);
+    expect(noteCount()).toBe(0);
+  });
+
+  it("a caller whose own id is not known sees no action and no note, whatever the roles say", async () => {
+    await open({ userId: null, roles: { orgOwner: true, orgAdmin: true } });
+    await screen.findAllByText("Olive Owner");
+    expect(screen.queryAllByRole("button", { name: /Reset two-factor/ })).toEqual([]);
+    expect(noteCount()).toBe(0);
+  });
+
+  it("an owner sees the action on every other person, an owner included, never on their own row", async () => {
+    await open();
+    await action(OTHER_OWNER);
+    await action(ADMIN);
+    await action(STAFF);
+    expect(actionsIn(CALLER)).toEqual([]);
+    expect(noteCount()).toBe(0);
+    expect(actionsIn(OTHER_OWNER)[0]?.getAttribute("aria-label")).toBe(
+      "Reset two-factor for Olive Owner",
+    );
+  });
+
+  it("pin 47: no action on the caller's own row; an org_admin sees the note, not the action, on an owner's rows", async () => {
+    await open({
+      roles: { orgOwner: false, orgAdmin: true },
+      userId: ADMIN,
+      grants: [
+        ...DEFAULT_GRANTS,
+        grant("00000000-0000-4000-8000-000000000105", OTHER_OWNER, "community_admin"),
+        grant("00000000-0000-4000-8000-000000000106", ADMIN, "member"),
+      ],
+    });
+    await action(STAFF);
+    expect(actionsIn(ADMIN)).toEqual([]);
+    expect(actionsIn(OTHER_OWNER)).toEqual([]);
+    expect(actionsIn(CALLER)).toEqual([]);
+    // The other owner holds two rows (owner and Community Admin), and both carry the note.
+    expect(rows(OTHER_OWNER).length).toBe(2);
+    for (const row of rows(OTHER_OWNER)) {
+      expect(within(row).getByText(OWNER_NOTE)).toBeTruthy();
+    }
+    // The first owner holds one row, and it carries the note too.
+    expect(rows(CALLER).length).toBe(1);
+    expect(within(rows(CALLER)[0] as HTMLElement).getByText(OWNER_NOTE)).toBeTruthy();
+    expect(noteCount()).toBe(3);
+    expect(within(rows(STAFF)[0] as HTMLElement).queryByText(OWNER_NOTE)).toBeNull();
+    expect(within(rows(ADMIN)[0] as HTMLElement).queryByText(OWNER_NOTE)).toBeNull();
+  });
+
+  it("shows the action once for a person who holds several grants", async () => {
+    await open({
+      grants: [
+        ...DEFAULT_GRANTS,
+        grant("00000000-0000-4000-8000-000000000105", STAFF, "community_admin"),
+        grant("00000000-0000-4000-8000-000000000106", STAFF, "finance"),
+      ],
+    });
+    await action(STAFF);
+    expect(rows(STAFF).length).toBe(3);
+    expect(actionsIn(STAFF).length).toBe(1);
+  });
+
+  it("keeps the action when billing is read-only, while the write controls stay hidden", async () => {
+    await open({ billing: "read_only" });
+    await action(STAFF);
+    await screen.findByText("Read-only until billing is settled");
+    expect(screen.queryAllByRole("button", { name: "Revoke" })).toEqual([]);
+    expect(actionsIn(STAFF).length).toBe(1);
+  });
+
+  it("asks first: the dialog says what a reset does, nothing is sent until it is confirmed, and axe passes", async () => {
+    const { resets } = await open();
+    const button = await action(STAFF);
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Reset two-factor?")).toBeTruthy();
+    expect(within(dialog).getByText(DESCRIPTION)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Reset two-factor" })).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toBeTruthy();
+    expect(resets).toEqual([]);
+
+    const results = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(resultIds(results, "violations")).toEqual([]);
+  });
+
+  it("hides the page behind the open reset dialog from assistive technology", async () => {
+    await open();
+    const button = await action(STAFF);
+    expect(screen.getByRole("button", { name: button.getAttribute("aria-label") ?? "" })).toBe(
+      button,
+    );
+    fireEvent.click(button);
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    expect(
+      screen.queryByRole("button", { name: button.getAttribute("aria-label") ?? "" }),
+    ).toBeNull();
+  });
+
+  it("wraps focus inside the open reset dialog on Tab and Shift+Tab", async () => {
+    await open();
+    fireEvent.click(await action(STAFF));
+    const dialog = await screen.findByRole("dialog");
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+
+    // jsdom does not move focus on a key press. Tab from the last control lands on the next
+    // stop in the tab order, which is the guard just after the dialog; Shift+Tab from the first
+    // control lands on the guard just before it. The trap must send focus back in.
+    const buttons = within(dialog).getAllByRole("button");
+    const after = dialog.nextElementSibling as HTMLElement | null;
+    const before = dialog.previousElementSibling as HTMLElement | null;
+    expect(after?.getAttribute("tabindex")).toBe("0");
+    expect(before?.getAttribute("tabindex")).toBe("0");
+
+    buttons[buttons.length - 1]?.focus();
+    after?.focus();
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    expect(document.activeElement).not.toBe(after);
+
+    buttons[0]?.focus();
+    before?.focus();
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    expect(document.activeElement).not.toBe(before);
+  });
+
+  it("Escape and Cancel send nothing and return focus to the row's action", async () => {
+    const { resets } = await open();
+    const button = await action(STAFF);
+    fireEvent.click(button);
+    let dialog = await screen.findByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+
+    fireEvent.click(button);
+    dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+    expect(resets).toEqual([]);
+    expect(screen.queryByText(MESSAGES.done)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("sends one POST with no cache, the id in the body only, and writes the id nowhere else", async () => {
+    const { resets, consoleSpies } = await open();
+    const titleBefore = document.title;
+    const storageBefore = JSON.stringify({ ...sessionStorage });
+    await confirmReset(STAFF);
+    await screen.findByText(MESSAGES.done);
+
+    expect(resets.length).toBe(1);
+    const call = resets[0] as Seen;
+    expect(call.url).toBe("https://au.api.example.test/v1/access/second-factor/reset");
+    expect(call.url).not.toContain(STAFF);
+    expect(call.url).not.toContain("parish");
+    expect(call.url).not.toContain("?");
+    expect(call.init?.method).toBe("POST");
+    expect(call.init?.cache).toBe("no-store");
+    expect(call.body).toEqual({ communitySlug: "parish", userId: STAFF });
+    expect(new Headers(call.init?.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
+
+    expect(document.title).toBe(titleBefore);
+    expect(document.title).not.toContain(STAFF);
+    expect(JSON.stringify({ ...sessionStorage })).toBe(storageBefore);
+    expect(JSON.stringify({ ...localStorage })).not.toContain(STAFF);
+    expect(window.location.href).not.toContain(STAFF);
+    for (const spy of consoleSpies) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+  });
+
+  it("204: the dialog closes, focus returns to the row's action and a status says it is done", async () => {
+    const { resets } = await open();
+    const button = await confirmReset(STAFF);
+    const status = await screen.findByText(MESSAGES.done);
+    expect(status.closest('[role="status"]')).not.toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+    expect(resets.length).toBe(1);
+  });
+
+  const ANSWERS: [string, () => Response | "network", string][] = [
+    ["409 support_required", () => json(409, { error: "support_required" }), MESSAGES.support],
+    ["403 recovery_session", () => json(403, { error: "recovery_session" }), MESSAGES.recovery],
+    ["403 with no body", () => new Response(null, { status: 403 }), MESSAGES.cannot],
+    ["404", () => new Response(null, { status: 404 }), MESSAGES.cannot],
+    ["422", () => json(422, { error: "self_reset" }), MESSAGES.cannot],
+    ["500", () => new Response(null, { status: 500 }), MESSAGES.server],
+    ["a network error", () => "network", MESSAGES.network],
+  ];
+
+  it.each(ANSWERS)(
+    "%s: the dialog closes, an alert says so, and focus returns to the row's action",
+    async (_name, answer, text) => {
+      const { resets } = await open({ resets: [answer()] });
+      const button = await confirmReset(STAFF);
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe(text);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(button);
+      });
+      expect(resets.length).toBe(1);
+      expect(screen.queryByText(MESSAGES.done)).toBeNull();
+      expect(alert.textContent).not.toContain(STAFF);
+    },
+  );
+
+  it("403 fresh_required: the check shows on the page, a passing code retries once, and 204 ends it", async () => {
+    const { resets, codes } = await open({
+      resets: [json(403, { error: "fresh_required" }), new Response(null, { status: 204 })],
+    });
+    const button = await confirmReset(STAFF);
+    const heading = await screen.findByRole("heading", { name: "Confirm it's you" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(resets.length).toBe(1);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+
+    fireEvent.change(await screen.findByLabelText("Authenticator code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    await screen.findByText(MESSAGES.done);
+    expect(codes.length).toBe(1);
+    expect(resets.length).toBe(2);
+    expect((resets[1] as Seen).body).toEqual({ communitySlug: "parish", userId: STAFF });
+    expect(screen.queryByRole("heading", { name: "Confirm it's you" })).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+  });
+
+  it("a second fresh_required after the one retry says so and does not ask a third time", async () => {
+    const { resets } = await open({ resets: [json(403, { error: "fresh_required" })] });
+    const button = await confirmReset(STAFF);
+    fireEvent.change(await screen.findByLabelText("Authenticator code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(MESSAGES.second);
+    expect(resets.length).toBe(2);
+    expect(screen.queryByRole("heading", { name: "Confirm it's you" })).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(resets.length).toBe(2);
+  });
+
+  it("cancelling the check sends no second reset and returns focus to the row's action", async () => {
+    const { resets, codes } = await open({ resets: [json(403, { error: "fresh_required" })] });
+    const button = await confirmReset(STAFF);
+    await screen.findByRole("heading", { name: "Confirm it's you" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Confirm it's you" })).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+    expect(resets.length).toBe(1);
+    expect(codes).toEqual([]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a signed-out answer returns to the sign-in prompt", async () => {
+    await open({ resets: [new Response(null, { status: 401 })] });
+    await confirmReset(STAFF);
+    expect(await screen.findByText("Sign in required")).toBeTruthy();
+  });
 });

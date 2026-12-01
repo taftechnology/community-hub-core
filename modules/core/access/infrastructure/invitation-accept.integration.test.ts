@@ -2631,4 +2631,199 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       });
     });
   });
+
+  it("pin 24: an invitation to community_admin is void on acceptance when the inviter is Community Admin only in another community, even with all 11 catalogue permissions here", async () => {
+    await withTwoOrgs(async ({ app, orgA, orgB }) => {
+      const here = { orgId: orgA.organisationId, communityId: orgA.community1Id };
+      const there = { orgId: orgA.organisationId, communityId: orgA.community2Id };
+      const otherOrg = { orgId: orgB.organisationId, communityId: orgB.communityId };
+
+      const ownerA = newId();
+      const ownerB = newId();
+      const inviter = newId();
+
+      expect(catalogue()).toHaveLength(11);
+
+      await runInCommunity(app, here, (tx) =>
+        bootstrapOwner(tx, { now: NOW, userId: ownerA, actorUserId: ownerA }),
+      );
+      await runInCommunity(app, otherOrg, (tx) =>
+        bootstrapOwner(tx, { now: NOW, userId: ownerB, actorUserId: ownerB }),
+      );
+
+      const everythingHere = await runInCommunity(app, here, (tx) =>
+        createCustomRole(tx, {
+          now: NOW,
+          key: "everything_pin24",
+          permissions: [...catalogue()],
+          actorUserId: ownerA,
+        }),
+      );
+
+      const hereAdminGrant = await runInCommunity(app, here, async (tx) => {
+        await addMember(tx, inviter);
+        await grantRole(tx, {
+          now: NOW,
+          userId: inviter,
+          roleKey: null,
+          customRoleId: everythingHere.customRoleId,
+          actorUserId: ownerA,
+        });
+        return grantRole(tx, {
+          now: NOW,
+          userId: inviter,
+          roleKey: "community_admin",
+          customRoleId: null,
+          actorUserId: ownerA,
+        });
+      });
+
+      await runInCommunity(app, there, (tx) =>
+        grantRole(tx, {
+          now: NOW,
+          userId: inviter,
+          roleKey: "community_admin",
+          customRoleId: null,
+          actorUserId: ownerA,
+        }),
+      );
+
+      const stub = new MemoryInvitationAddresses();
+      const hereAddress = "pin24-here-void@example.test";
+      const thereAddress = "pin24-there-ok@example.test";
+      const hereInv = await runInCommunity(app, here, (tx) =>
+        createInvitation(tx, stub, {
+          invitationId: newId(),
+          actorUserId: inviter,
+          address: hereAddress,
+          roleKey: "community_admin",
+          now: NOW,
+        }),
+      );
+      const thereInv = await runInCommunity(app, there, (tx) =>
+        createInvitation(tx, stub, {
+          invitationId: newId(),
+          actorUserId: inviter,
+          address: thereAddress,
+          roleKey: "community_admin",
+          now: NOW,
+        }),
+      );
+
+      // Revoke the inviter's community_admin grant in `here`; they remain community_admin in `there`
+      // and retain all 11 catalogue permissions in `here` through the custom role.
+      await runInCommunity(app, here, (tx) =>
+        revokeRole(tx, {
+          now: NOW,
+          grantId: hereAdminGrant.grantId,
+          scope: hereAdminGrant.scope,
+          actorUserId: ownerA,
+        }),
+      );
+
+      const refusedUser = newId();
+      stub.userAddresses.set(refusedUser, hereAddress);
+
+      const outcome = await runInCommunity(app, here, (tx) =>
+        acceptInvitation(tx, stub, {
+          token: hereInv.token,
+          userId: refusedUser,
+          now: NOW,
+        }).then(
+          () => "accepted" as const,
+          (e) => {
+            if (e instanceof AccessError && e.code === "invitation_void") {
+              return "void" as const;
+            }
+            throw e;
+          },
+        ),
+      );
+      expect(outcome).toBe("void");
+
+      await runInCommunity(app, here, async (tx) => {
+        const invRows = await tx<
+          {
+            status: string;
+            person_id: string | null;
+            custom_role_id: string | null;
+            closed_at: Date | null;
+          }[]
+        >`
+          select
+            status,
+            person_id::text as person_id,
+            custom_role_id::text as custom_role_id,
+            closed_at
+          from app.invitations
+          where id = ${hereInv.invitationId}::uuid
+        `;
+        expect(invRows).toHaveLength(1);
+        expect(invRows[0]!.status).toBe("void");
+        expect(invRows[0]!.person_id).toBeNull();
+        expect(invRows[0]!.custom_role_id).toBeNull();
+        expect(invRows[0]!.closed_at).not.toBeNull();
+
+        const members = await tx<{ count: number }[]>`
+          select count(*)::int as count
+          from app.organisation_members
+          where user_id = ${refusedUser}::uuid
+        `;
+        expect(members[0]!.count).toBe(0);
+
+        const grants = await tx<{ count: number }[]>`
+          select count(*)::int as count
+          from app.community_role_grants
+          where user_id = ${refusedUser}::uuid
+        `;
+        expect(grants[0]!.count).toBe(0);
+
+        const voidAudits = await tx<{ count: number }[]>`
+          select count(*)::int as count
+          from app.audit_events
+          where action = 'access.invitation.voided'
+            and target_ids[1] = ${hereInv.invitationId}::uuid
+        `;
+        expect(voidAudits[0]!.count).toBe(1);
+
+        const deniedAudits = await tx<{ count: number }[]>`
+          select count(*)::int as count
+          from app.audit_events
+          where action = 'access.permission.denied'
+        `;
+        expect(deniedAudits[0]!.count).toBe(0);
+
+        await assertNoSensitiveDataInAudit(tx, [hereAddress, hereInv.token]);
+      });
+
+      // In `there`, where the inviter still holds community_admin, acceptance succeeds.
+      const keptUser = newId();
+      stub.userAddresses.set(keptUser, thereAddress);
+      await runInCommunity(app, there, (tx) =>
+        acceptInvitation(tx, stub, {
+          token: thereInv.token,
+          userId: keptUser,
+          now: NOW,
+        }),
+      );
+      await runInCommunity(app, there, async (tx) => {
+        const grants = await tx<{ role_key: string | null }[]>`
+          select role_key
+          from app.community_role_grants
+          where user_id = ${keptUser}::uuid
+        `;
+        expect(grants).toEqual([{ role_key: "community_admin" }]);
+      });
+
+      // Second organisation in the fixture has neither membership nor grant for either invitee.
+      await runInCommunity(app, otherOrg, async (tx) => {
+        const rows = await tx<{ count: number }[]>`
+          select count(*)::int as count
+          from app.organisation_members
+          where user_id in (${refusedUser}::uuid, ${keptUser}::uuid)
+        `;
+        expect(rows[0]!.count).toBe(0);
+      });
+    });
+  });
 });

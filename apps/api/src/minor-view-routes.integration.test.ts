@@ -18,6 +18,16 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import {
+  confirmTotpSetup,
+  refreshSession,
+  rejectingSecondFactorNotice,
+  startEmailOtp,
+  startTotpSetup,
+  verifyEmailOtp,
+  verifySecondStep,
+  type OtpMail,
+} from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import { createHousehold, createLifeEvent, createPerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -26,7 +36,7 @@ import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { minorViewRoutes } from "./minor-view-routes.js";
 import { startServer } from "./server.js";
-import { signInWithTotpInProcess } from "./test-support/second-factor.js";
+import { generateTotpCode, signInWithTotpInProcess } from "./test-support/second-factor.js";
 
 const KEY_ARN = [
   "arn",
@@ -783,6 +793,127 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
     expect(await freshAt(admin.userId)).not.toBeNull();
     expect(
       (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === admin.userId),
+    ).toEqual([]);
+  });
+
+  it("a backup-code sign-in that sets up TOTP and refreshes still answers 403 recovery_session", async () => {
+    const t0 = new Date(now.getTime() - 120_000);
+    const t1 = new Date(now.getTime() - 90_000);
+    const t2 = new Date(now.getTime() - 60_000);
+    const t3 = new Date(now.getTime() - 30_000);
+    const email = `recovery-refresh-${newId().slice(-8)}@users.example.test`;
+    const mail: OtpMail & { lastCode: string } = {
+      lastCode: "",
+      send(input) {
+        this.lastCode = input.code;
+        return Promise.resolve();
+      },
+    };
+
+    await startEmailOtp(identity, kms, KEY_ARN, mail, { email, now: t0 });
+    const pre1 = await verifyEmailOtp(identity, kms, KEY_ARN, {
+      email,
+      code: mail.lastCode,
+      now: t0,
+    });
+    if (pre1 === null) {
+      throw new Error("expected pre1");
+    }
+    userIds.push(pre1.userId);
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeA1, async (tx) => {
+        await addMember(tx, pre1.userId);
+        await grantRole(tx, {
+          now,
+          userId: pre1.userId,
+          roleKey: "community_admin",
+          customRoleId: null,
+          actorUserId: ownerA1,
+        });
+      }),
+    );
+
+    const start1 = await startTotpSetup(identity, kms, KEY_ARN, {
+      accessToken: pre1.accessToken,
+      now: t0,
+      adminRpId: null,
+    });
+    if (start1.outcome !== "started") {
+      throw new Error("expected start1");
+    }
+    const conf1 = await confirmTotpSetup(
+      identity,
+      kms,
+      KEY_ARN,
+      {
+        accessToken: pre1.accessToken,
+        now: t0,
+        code: generateTotpCode(start1.secret, t0),
+        adminRpId: null,
+      },
+      { notice: rejectingSecondFactorNotice },
+    );
+    if (conf1.outcome !== "confirmed" || !conf1.backupCodes) {
+      throw new Error("expected conf1");
+    }
+
+    await startEmailOtp(identity, kms, KEY_ARN, mail, { email, now: t1 });
+    const pre2 = await verifyEmailOtp(identity, kms, KEY_ARN, {
+      email,
+      code: mail.lastCode,
+      now: t1,
+    });
+    if (pre2 === null) {
+      throw new Error("expected pre2");
+    }
+    const recovery = await verifySecondStep(identity, kms, KEY_ARN, {
+      accessToken: pre2.accessToken,
+      now: t1,
+      method: "backup_code",
+      code: conf1.backupCodes[0]!,
+    });
+    if (recovery.outcome !== "verified") {
+      throw new Error("expected recovery");
+    }
+
+    const start2 = await startTotpSetup(identity, kms, KEY_ARN, {
+      accessToken: recovery.tokens.accessToken,
+      now: t2,
+      adminRpId: null,
+    });
+    if (start2.outcome !== "started") {
+      throw new Error("expected start2");
+    }
+    const conf2 = await confirmTotpSetup(
+      identity,
+      kms,
+      KEY_ARN,
+      {
+        accessToken: recovery.tokens.accessToken,
+        now: t2,
+        code: generateTotpCode(start2.secret, t2),
+        adminRpId: null,
+      },
+      { notice: rejectingSecondFactorNotice },
+    );
+    expect(conf2).toEqual({ outcome: "confirmed" });
+
+    const refreshed = await refreshSession(identity, kms, KEY_ARN, {
+      refreshToken: recovery.tokens.refreshToken,
+      now: t3,
+    });
+    expect(refreshed).not.toBeNull();
+
+    const response = await viewPerson(refreshed!.accessToken, family.childOneId, "name");
+    expect(response.status).toBe(403);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    const text = await response.text();
+    expect(minorViewErrorBody.parse(JSON.parse(text))).toEqual({ code: "recovery_session" });
+    for (const value of SEEDED_VALUES) {
+      expect(text).not.toContain(value);
+    }
+    expect(
+      (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === pre1.userId),
     ).toEqual([]);
   });
 

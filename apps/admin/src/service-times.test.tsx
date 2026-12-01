@@ -59,7 +59,8 @@ const fullAccess: PeopleAccess = {
     "people.households": true,
     "module.engagement": true,
   },
-  roles: { communityAdmin: false },
+  userId: null,
+  roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
 };
 
 function mockResponse(status: number, body?: unknown) {
@@ -764,7 +765,8 @@ describe("ServiceTimesPage", () => {
         "people.households": true,
         "module.engagement": false,
       },
-      roles: { communityAdmin: false },
+      userId: null,
+      roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
     };
 
     renderServiceTimesPage({ access: noAccess });
@@ -787,7 +789,8 @@ describe("ServiceTimesPage", () => {
         "people.households": true,
         "module.engagement": true,
       },
-      roles: { communityAdmin: false },
+      userId: null,
+      roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
     };
 
     renderServiceTimesPage({ access: accessWithoutPermission });
@@ -810,7 +813,8 @@ describe("ServiceTimesPage", () => {
         "people.households": true,
         "module.engagement": false,
       },
-      roles: { communityAdmin: false },
+      userId: null,
+      roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
     };
 
     renderServiceTimesPage({ access: accessWithoutEntitlement });

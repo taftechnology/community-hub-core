@@ -13,6 +13,7 @@ import type { OpsDeps } from "./deps.js";
 import {
   CHECKING_SESSION_MESSAGE,
   GENERIC_ERROR_MESSAGE,
+  RESET_HEADING,
   SESSION_ENDED_MESSAGE,
   SIGN_OUT_BUTTON_LABEL,
   SIGN_OUT_NETWORK_ERROR_MESSAGE,
@@ -23,6 +24,7 @@ import { createSessionClient } from "./session.js";
 import { SignIn } from "./sign-in.js";
 import { Enrol } from "./enrol.js";
 import { Directory } from "./directory.js";
+import { SecondFactorReset } from "./second-factor-reset.js";
 
 function DirectoryRoute() {
   const { status } = useAuthState();
@@ -32,6 +34,40 @@ function DirectoryRoute() {
   }
 
   return <Directory />;
+}
+
+// The reset permission. The server's answer to `GET /v1/ops/me` lists the operator's platform
+// roles; the reset belongs to `platform_security` only (the API maps that role to this permission).
+// A list of permission keys is read as well. Anything else grants nothing.
+const RESET_PERMISSION = "ops.second_factor.reset";
+const RESET_ROLE = "platform_security";
+
+function grantsReset(body: unknown): boolean {
+  if (typeof body !== "object" || body === null) {
+    return false;
+  }
+  const { roles, roleKeys } = body as { roles?: unknown; roleKeys?: unknown };
+  return (
+    (Array.isArray(roles) && roles.includes(RESET_ROLE)) ||
+    (Array.isArray(roleKeys) && roleKeys.includes(RESET_PERMISSION))
+  );
+}
+
+function SecondFactorResetRoute({ deps }: { deps: OpsDeps }) {
+  const { status, canResetSecondFactor } = useAuthState();
+
+  if (status === "signed-out") {
+    return <Navigate to="/sign-in" replace />;
+  }
+  // An operator without the permission never sees the screen; they land on the directory.
+  if (canResetSecondFactor === false) {
+    return <Navigate to="/" replace />;
+  }
+  if (canResetSecondFactor === undefined) {
+    return null;
+  }
+
+  return <SecondFactorReset deps={deps} />;
 }
 
 function SignInRoute({ deps }: { deps: OpsDeps }) {
@@ -51,6 +87,7 @@ function EnrolRoute({ deps }: { deps: OpsDeps }) {
 function ShellLayout({ deps }: { deps: OpsDeps }) {
   const [status, setStatus] = useState<AuthStatus>("unknown");
   const [message, setMessage] = useState<string | undefined>(undefined);
+  const [canResetSecondFactor, setCanResetSecondFactor] = useState<boolean | undefined>(undefined);
   const [isSignOutPending, setIsSignOutPending] = useState(false);
   const location = useLocation();
 
@@ -64,6 +101,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     setMessage(undefined);
     const res = await sessionClient.authedGet("/v1/ops/me");
     if (res.kind === "response" && res.status === 200) {
+      setCanResetSecondFactor(grantsReset(res.body));
       setStatus("signed-in");
     } else if (res.kind === "ended" || (res.kind === "response" && res.status === 401)) {
       setStatus("signed-out");
@@ -86,7 +124,27 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   const signedOut = useCallback((msg?: string) => {
     setStatus("signed-out");
     setMessage(msg);
+    setCanResetSecondFactor(undefined);
   }, []);
+
+  // After a sign-in the roles are not known yet: read them once. If they cannot be read, the reset
+  // stays hidden.
+  useEffect(() => {
+    if (status !== "signed-in" || canResetSecondFactor !== undefined) {
+      return;
+    }
+    let current = true;
+    void sessionClient.authedGet("/v1/ops/me").then((res) => {
+      if (current) {
+        setCanResetSecondFactor(
+          res.kind === "response" && res.status === 200 && grantsReset(res.body),
+        );
+      }
+    });
+    return () => {
+      current = false;
+    };
+  }, [status, canResetSecondFactor, sessionClient]);
 
   const ended = useCallback(() => {
     signedOut(SESSION_ENDED_MESSAGE);
@@ -124,8 +182,9 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       ended,
       retry,
       sessionClient,
+      canResetSecondFactor,
     }),
-    [status, message, signedIn, signedOut, ended, retry, sessionClient],
+    [status, message, signedIn, signedOut, ended, retry, sessionClient, canResetSecondFactor],
   );
 
   return (
@@ -138,6 +197,14 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
               <a href="#/" className="text-sm font-medium text-foreground hover:underline">
                 Directory
               </a>
+              {canResetSecondFactor === true && (
+                <a
+                  href="#/second-factor-reset"
+                  className="text-sm font-medium text-foreground hover:underline"
+                >
+                  {RESET_HEADING}
+                </a>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -184,6 +251,10 @@ export function createOpsRouter(deps: OpsDeps) {
         {
           path: "/",
           element: <DirectoryRoute />,
+        },
+        {
+          path: "/second-factor-reset",
+          element: <SecondFactorResetRoute deps={deps} />,
         },
         {
           path: "/sign-in",

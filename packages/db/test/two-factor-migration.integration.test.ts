@@ -536,6 +536,9 @@ describe("two-factor migration 0024", () => {
       { column_name: "user_id", data_type: "uuid", is_nullable: "NO" },
       { column_name: "event", data_type: "text", is_nullable: "NO" },
       { column_name: "occurred_at", data_type: "timestamp with time zone", is_nullable: "NO" },
+      // Added by 0025 for staff 2FA recovery audit attribution.
+      { column_name: "actor_user_id", data_type: "uuid", is_nullable: "YES" },
+      { column_name: "operator_event_id", data_type: "uuid", is_nullable: "YES" },
     ]);
 
     expect(byTable.get("sessions")).toEqual(

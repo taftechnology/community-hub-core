@@ -1,12 +1,23 @@
-import { Alert, Button, Checkbox, Field, Input, Panel, Select } from "@community-hub/ui";
-import { type FormEvent, Fragment, useEffect, useRef, useState } from "react";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  Field,
+  Input,
+  Panel,
+  Select,
+} from "@community-hub/ui";
+import { type FormEvent, Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
-import { post } from "./api";
+import { post, resetSecondFactor } from "./api";
 import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { directoryOrigins, readAccessToken } from "./directory";
+import { FreshCheck, useFreshCheckCalls } from "./fresh-check";
 import { CommunityEpochContext, ContactPicker, InvitationsSection } from "./invitations";
+import { usePeopleAccess } from "./people-access";
 import { permissionDescription, roleDescription, roleLabel } from "./role-labels";
 import { ScreenTitle } from "./screen-title";
 
@@ -304,6 +315,69 @@ function grantLine(grant: GrantView): string {
   return `${grant.userId} ${role}`.trim();
 }
 
+// Reset two-factor (staff two-factor recovery): the words of the confirmation and of every answer.
+const RESET_TEXT = {
+  title: "Reset two-factor?",
+  description:
+    "This removes their authenticator app, passkeys and backup codes, and signs them out of the admin. They set up two-factor again the next time they sign in with an email code. You will not see a code.",
+  action: "Reset two-factor",
+  cancel: "Cancel",
+  ownerNote: "Only an owner or Community Hub support can reset an owner's two-factor.",
+  freshReason: "Do this before you reset someone's two-factor.",
+  done: "Two-factor was reset. They have been signed out of the admin.",
+  support: "Only Community Hub support can reset this person's two-factor. Contact support.",
+  recovery:
+    "You signed in with a backup code. Sign in again with your app or passkey to reset someone's two-factor.",
+  cannot: "You can't reset this person's two-factor.",
+  network: "Couldn't reset. Check your connection and try again.",
+  server: "Something went wrong. Try again in a minute.",
+  second: "Your check didn't go through. Try again.",
+} as const;
+
+// "confirm": the dialog is open. "sending": the first request is on its way, dialog still open.
+// "fresh": the "Confirm it's you" panel is on the page. "retrying": the one retry is on its way.
+type ResetPhase = "confirm" | "sending" | "fresh" | "retrying";
+type ResetState = { userId: string; phase: ResetPhase } | null;
+type ResetMessage = { kind: "done" | "error"; text: string };
+
+// The error code of a reset answer: `{ "error": "<code>" }`, or null when there is no body.
+async function readResetCode(response: Response): Promise<string | null> {
+  try {
+    const data: unknown = await response.json();
+    return isRecord(data) && typeof data.error === "string" ? data.error : null;
+  } catch {
+    return null;
+  }
+}
+
+function ResetFreshCheck({ onPassed, onCancel }: { onPassed: () => void; onCancel: () => void }) {
+  const calls = useFreshCheckCalls();
+  return (
+    <FreshCheck
+      level={2}
+      reason={RESET_TEXT.freshReason}
+      loading={calls.loading}
+      hasApp={calls.hasApp}
+      passkeyUsable={calls.passkeyUsable}
+      onCode={async (code) => {
+        const outcome = await calls.onCode(code);
+        if (outcome === "passed") {
+          onPassed();
+        }
+        return outcome;
+      }}
+      onPasskey={async () => {
+        const outcome = await calls.onPasskey();
+        if (outcome === "passed") {
+          onPassed();
+        }
+        return outcome;
+      }}
+      onCancel={onCancel}
+    />
+  );
+}
+
 type Outcome = "ok" | Notice | "signed-out" | "payment-required";
 
 function outcomeOf(response: Response | "unavailable"): Outcome {
@@ -354,6 +428,29 @@ export function UsersRolesPage() {
 
   const isReadOnly = status?.state === "none" || status?.state === "read_only" || readOnlyBlocked;
   const hideWrites = readiness === "loading" || isReadOnly;
+
+  // Reset two-factor. The action is open to an organisation owner or admin whose own id is known,
+  // also when billing is read-only (a colleague must still be recoverable).
+  const { access } = usePeopleAccess();
+  const callerId = access.userId;
+  const callerIsOwner = access.roles.orgOwner;
+  const mayReset = callerId !== null && (access.roles.orgOwner || access.roles.orgAdmin);
+  const [reset, setReset] = useState<ResetState>(null);
+  const [resetMessage, setResetMessage] = useState<ResetMessage | undefined>(undefined);
+  const resetButtons = useRef(new Map<string, HTMLButtonElement>());
+  const focusBack = useRef<string | null>(null);
+
+  // When the dialog or the check has closed, focus goes back to the row's action.
+  useLayoutEffect(() => {
+    if (reset !== null || focusBack.current === null) {
+      return;
+    }
+    const element = resetButtons.current.get(focusBack.current);
+    focusBack.current = null;
+    if (element?.isConnected) {
+      element.focus();
+    }
+  }, [reset, resetMessage]);
 
   function show(outcome: Notice | "signed-out"): void {
     if (outcome === "signed-out") {
@@ -464,6 +561,9 @@ export function UsersRolesPage() {
 
   useEffect(() => {
     const mine = ++generation.current;
+    setReset(null);
+    setResetMessage(undefined);
+    focusBack.current = null;
     setDirectory(undefined);
     setNotice(undefined);
     setUsers(undefined);
@@ -493,6 +593,103 @@ export function UsersRolesPage() {
       return;
     }
     await load(slug, isCurrent);
+  }
+
+  // Asks the service to reset one person's two-factor. A `403 fresh_required` opens the check once;
+  // when it passes the request is sent once more, and a second `fresh_required` is an error.
+  async function sendReset(userId: string, retried: boolean): Promise<void> {
+    const mine = generation.current;
+    const isCurrent = () => generation.current === mine;
+    const response = await resetSecondFactor({ communitySlug: slug, userId });
+    if (!isCurrent()) {
+      return;
+    }
+    const finish = (message: ResetMessage): void => {
+      focusBack.current = userId;
+      setResetMessage(message);
+      setReset(null);
+    };
+    if (response === "unavailable") {
+      finish({ kind: "error", text: RESET_TEXT.network });
+      return;
+    }
+    if (response.status === 204) {
+      finish({ kind: "done", text: RESET_TEXT.done });
+      return;
+    }
+    if (response.status === 401) {
+      setReset(null);
+      show("signed-out");
+      return;
+    }
+    if (response.status === 409) {
+      const code = await readResetCode(response);
+      if (!isCurrent()) {
+        return;
+      }
+      finish({
+        kind: "error",
+        text: code === "support_required" ? RESET_TEXT.support : RESET_TEXT.server,
+      });
+      return;
+    }
+    if (response.status === 403) {
+      const code = await readResetCode(response);
+      if (!isCurrent()) {
+        return;
+      }
+      if (code === "fresh_required") {
+        if (retried) {
+          finish({ kind: "error", text: RESET_TEXT.second });
+        } else {
+          // The dialog closes and the check shows on the page, as the child View hosts it.
+          setReset({ userId, phase: "fresh" });
+        }
+        return;
+      }
+      finish({
+        kind: "error",
+        text: code === "recovery_session" ? RESET_TEXT.recovery : RESET_TEXT.cannot,
+      });
+      return;
+    }
+    if (response.status === 404 || response.status === 422) {
+      finish({ kind: "error", text: RESET_TEXT.cannot });
+      return;
+    }
+    finish({ kind: "error", text: RESET_TEXT.server });
+  }
+
+  function askReset(userId: string): void {
+    if (reset !== null) {
+      return;
+    }
+    setResetMessage(undefined);
+    setReset({ userId, phase: "confirm" });
+  }
+
+  function cancelReset(): void {
+    if (reset === null) {
+      return;
+    }
+    focusBack.current = reset.userId;
+    setReset(null);
+  }
+
+  function confirmReset(): void {
+    if (reset === null || reset.phase !== "confirm") {
+      return;
+    }
+    setReset({ userId: reset.userId, phase: "sending" });
+    void sendReset(reset.userId, false);
+  }
+
+  function checkPassed(): void {
+    if (reset === null || reset.phase !== "fresh") {
+      return;
+    }
+    setReset({ userId: reset.userId, phase: "retrying" });
+    void sendReset(reset.userId, true);
   }
 
   function toggle(permission: string): void {
@@ -536,6 +733,18 @@ export function UsersRolesPage() {
     permissions.includes("access.users.view") && permissions.includes("access.roles.view");
 
   const usersById = new Map((users?.users ?? []).map((user) => [user.userId, user]));
+
+  // A person is an owner when they hold any organisation-owner grant in this list, so an admin
+  // sees the owner note on every one of that person's rows. The action sits on a person's first row.
+  const ownerIds = new Set(
+    (directory?.grants ?? []).filter((item) => item.roleKey === "org_owner").map((i) => i.userId),
+  );
+  const firstGrantOf = new Map<string, string>();
+  for (const item of directory?.grants ?? []) {
+    if (!firstGrantOf.has(item.userId)) {
+      firstGrantOf.set(item.userId, item.grantId);
+    }
+  }
   const phoneVisible = users?.phoneVisible ?? false;
 
   const userRows = users?.users;
@@ -562,6 +771,31 @@ export function UsersRolesPage() {
         {notice === "conflict" ? <p>That change was rejected</p> : null}
         {notice === "unavailable" ? <p>Directory unavailable</p> : null}
         {usersMessage ? <p role="status">{usersMessage}</p> : null}
+        {resetMessage === undefined ? null : resetMessage.kind === "done" ? (
+          <Alert live="polite">{resetMessage.text}</Alert>
+        ) : (
+          <Alert variant="destructive">{resetMessage.text}</Alert>
+        )}
+        {reset?.phase === "fresh" ? (
+          <ResetFreshCheck onPassed={checkPassed} onCancel={cancelReset} />
+        ) : null}
+        <ConfirmDialog
+          open={reset?.phase === "confirm" || reset?.phase === "sending"}
+          onOpenChange={(next) => {
+            // A request already on its way cannot be called back, so the dialog stays until it
+            // is answered.
+            if (!next && reset?.phase === "confirm") {
+              cancelReset();
+            }
+          }}
+          title={RESET_TEXT.title}
+          description={RESET_TEXT.description}
+          confirmLabel={RESET_TEXT.action}
+          cancelLabel={RESET_TEXT.cancel}
+          tone="danger"
+          pending={reset?.phase === "sending"}
+          onConfirm={confirmReset}
+        />
         <InvitationsSection
           permissions={directory?.permissions ?? []}
           hideWrites={hideWrites}
@@ -590,6 +824,33 @@ export function UsersRolesPage() {
                         ) : (
                           <span>{grantLine(grant)}</span>
                         )}
+                        {mayReset && grant.userId !== callerId ? (
+                          ownerIds.has(grant.userId) && !callerIsOwner ? (
+                            <span className="basis-full text-sm text-muted-foreground">
+                              {RESET_TEXT.ownerNote}
+                            </span>
+                          ) : firstGrantOf.get(grant.userId) === grant.grantId ? (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              aria-label={`${RESET_TEXT.action} for ${user ? userOptionLabel(user) : "this person"}`}
+                              disabled={reset !== null}
+                              focusableWhenDisabled
+                              ref={(element) => {
+                                if (element === null) {
+                                  resetButtons.current.delete(grant.userId);
+                                } else {
+                                  resetButtons.current.set(grant.userId, element);
+                                }
+                              }}
+                              onClick={() => {
+                                askReset(grant.userId);
+                              }}
+                            >
+                              {RESET_TEXT.action}
+                            </Button>
+                          ) : null
+                        ) : null}
                         {canManageRoles && !hideWrites ? (
                           <Button
                             type="button"

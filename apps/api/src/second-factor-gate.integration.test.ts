@@ -207,6 +207,8 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/passkey/authenticate/verify",
   "POST /v1/ops/session/refresh",
   "POST /v1/ops/session/end",
+  "POST /v1/ops/second-factor/reset/options",
+  "POST /v1/ops/second-factor/reset",
   "GET /v1/ops/me",
   "GET /v1/ops/directory",
 ]);
@@ -247,6 +249,10 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ["POST /v1/access/grants/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/access/users/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/access/capabilities", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/access/second-factor/reset",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
+  ],
   ["POST /v1/access/invitations/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/access/invitations/create",
@@ -485,6 +491,14 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
 ]);
 
 describe("second-factor route gate", () => {
+  it("pin 45: the admin reset route is a production route and is listed in SESSION_ROUTES", () => {
+    const key = "POST /v1/access/second-factor/reset";
+    const routes = productionRoutes(buildEnv(), pem);
+
+    expect(routes.some((route) => `${route.method} ${route.pattern}` === key)).toBe(true);
+    expect(SESSION_ROUTES.has(key)).toBe(true);
+  });
+
   it("every session route refuses a second_factor token (walks productionRoutes; a route on no list fails)", async () => {
     const now = new Date();
     const mail = new MemoryMail();

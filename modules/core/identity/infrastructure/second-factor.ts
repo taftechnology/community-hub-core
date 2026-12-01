@@ -42,14 +42,16 @@ const BACKUP_CODE_LABEL = "identity.backup_code";
 
 type TotpLabel = typeof TOTP_SECRET_LABEL | typeof TOTP_PENDING_SECRET_LABEL;
 
-type SecondFactorEvent =
+export type SecondFactorEvent =
   | "totp_enrolled"
   | "totp_removed"
   | "passkey_enrolled"
   | "passkey_removed"
   | "backup_codes_generated"
   | "backup_code_used"
-  | "verify_failed";
+  | "verify_failed"
+  | "reset_by_admin"
+  | "reset_by_support";
 
 type SessionRow = {
   id: string;
@@ -164,6 +166,7 @@ async function decryptTotpKey(
 function isFreshFactor(session: SessionRow, now: Date): boolean {
   return (
     session.recovery_until === null &&
+    session.factor !== "otp_backup_code" &&
     session.fresh_factor_at !== null &&
     session.fresh_factor_at.getTime() >= now.getTime() - FIVE_MINUTES_MS
   );
@@ -177,7 +180,8 @@ function canManageTenantFactors(session: SessionRow, now: Date): boolean {
   return isFreshFactor(session, now) || isInRecoveryWindow(session, now);
 }
 
-async function resolveSessionBeforeLock(
+// Internal helper; not exported from public/.
+export async function resolveSessionBeforeLock(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
@@ -232,15 +236,31 @@ async function readActiveSessionInTx(
   return session;
 }
 
-async function appendSecondFactorEvent(
+// Internal helper; not exported from public/.
+export async function appendSecondFactorEvent(
   tx: TransactionSql,
   userId: string,
   event: SecondFactorEvent,
   now: Date,
+  options?: {
+    actorUserId?: string | null | undefined;
+    operatorEventId?: string | null | undefined;
+  },
 ): Promise<void> {
+  const actorUserId = options?.actorUserId ?? null;
+  const operatorEventId = options?.operatorEventId ?? null;
   await tx`
-    insert into identity.second_factor_events (id, user_id, event, occurred_at)
-    values (${newId()}, ${userId}, ${event}, ${now.toISOString()}::timestamptz)
+    insert into identity.second_factor_events (
+      id, user_id, event, occurred_at, actor_user_id, operator_event_id
+    )
+    values (
+      ${newId()},
+      ${userId},
+      ${event},
+      ${now.toISOString()}::timestamptz,
+      ${actorUserId},
+      ${operatorEventId}
+    )
   `;
 }
 
@@ -793,7 +813,7 @@ export type FreshCheckTotpInput = {
 };
 
 export type FreshCheckTotpResult =
-  { outcome: "fresh" } | { outcome: "refused" } | { outcome: "limited" };
+  { outcome: "fresh" } | { outcome: "recovery" } | { outcome: "refused" } | { outcome: "limited" };
 
 export type ConsumeFreshFactorInput = {
   sql: Sql;
@@ -958,7 +978,8 @@ async function hasCountingPasskey(
   return rows[0] !== undefined;
 }
 
-async function sendFactorNotice(
+// Internal helper; not exported from public/.
+export async function sendFactorNotice(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
@@ -993,8 +1014,11 @@ export async function freshCheckTotp(
   return sql.begin(async (tx) => {
     await lockSecondFactor(tx, resolved.userId);
     const session = await readActiveSessionInTx(tx, resolved.sessionId, input.now);
-    if (session === null || session.kind !== "tenant" || session.recovery_until !== null) {
+    if (session === null || session.kind !== "tenant") {
       return { outcome: "refused" };
+    }
+    if (session.recovery_until !== null || session.factor === "otp_backup_code") {
+      return { outcome: "recovery" };
     }
 
     if (await hasReachedHourlyFailureLimit(tx, session.user_id, input.now)) {
@@ -1050,6 +1074,7 @@ export async function consumeFreshFactorInTx(
       and access_expires_at > ${input.now.toISOString()}::timestamptz
       and (kind <> 'tenant' or factor is not null)
       and recovery_until is null
+      and factor is distinct from 'otp_backup_code'
       and fresh_factor_at >= ${input.now.toISOString()}::timestamptz - interval '5 minutes'
     returning id
   `;
@@ -1057,7 +1082,7 @@ export async function consumeFreshFactorInTx(
     return { outcome: "consumed" };
   }
   const rows = await tx<{ recovery: boolean }[]>`
-    select (recovery_until is not null) as recovery
+    select (recovery_until is not null or factor = 'otp_backup_code') as recovery
     from identity.sessions
     where id = ${input.sessionId}
   `;
@@ -1288,7 +1313,9 @@ export type BeginFreshPasskeyInput = {
 };
 
 export type BeginFreshPasskeyResult =
-  { outcome: "started"; options: PasskeyAuthenticationOptions } | { outcome: "refused" };
+  | { outcome: "started"; options: PasskeyAuthenticationOptions }
+  | { outcome: "recovery" }
+  | { outcome: "refused" };
 
 export type VerifyFreshPasskeyInput = {
   accessToken: string;
@@ -1301,7 +1328,7 @@ export type VerifyFreshPasskeyInput = {
 };
 
 export type VerifyFreshPasskeyResult =
-  { outcome: "fresh" } | { outcome: "refused" } | { outcome: "limited" };
+  { outcome: "fresh" } | { outcome: "recovery" } | { outcome: "refused" } | { outcome: "limited" };
 
 export type SignInWithPasskeyInput = {
   adminRpId: string | null;
@@ -1607,13 +1634,11 @@ export async function beginFreshPasskey(
   return sql.begin(async (tx) => {
     await lockSecondFactor(tx, resolved.userId);
     const session = await readActiveSessionInTx(tx, resolved.sessionId, input.now);
-    if (
-      session === null ||
-      session.kind !== "tenant" ||
-      session.recovery_until !== null ||
-      !input.adminRpId
-    ) {
+    if (session === null || session.kind !== "tenant" || !input.adminRpId) {
       return { outcome: "refused" };
+    }
+    if (session.recovery_until !== null || session.factor === "otp_backup_code") {
+      return { outcome: "recovery" };
     }
 
     const options = await beginPasskeyAuthentication(tx, {
@@ -1640,13 +1665,11 @@ export async function verifyFreshPasskey(
   return sql.begin(async (tx) => {
     await lockSecondFactor(tx, resolved.userId);
     const session = await readActiveSessionInTx(tx, resolved.sessionId, input.now);
-    if (
-      session === null ||
-      session.kind !== "tenant" ||
-      session.recovery_until !== null ||
-      !input.adminRpId
-    ) {
+    if (session === null || session.kind !== "tenant" || !input.adminRpId) {
       return { outcome: "refused" };
+    }
+    if (session.recovery_until !== null || session.factor === "otp_backup_code") {
+      return { outcome: "recovery" };
     }
 
     if (await hasReachedHourlyFailureLimit(tx, session.user_id, input.now)) {
@@ -1712,4 +1735,9 @@ export async function signInWithPasskey(
     tenant: { adminRpId: input.adminRpId },
   });
   return tokens === null ? { outcome: "refused" } : { outcome: "signed_in", tokens };
+}
+
+// Internal helper; not exported from public/.
+export function isSessionFresh(session: SessionRow, now: Date): boolean {
+  return isFreshFactor(session, now);
 }

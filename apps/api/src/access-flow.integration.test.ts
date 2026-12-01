@@ -330,11 +330,13 @@ describe("access flow", () => {
       );
       expect(capRes.status).toBe(200);
       const capData = (await capRes.json()) as {
+        userId: string;
         permissions: Record<string, boolean>;
         entitlements: Record<string, boolean>;
         roles: Record<string, boolean>;
       };
       expect(capData).toEqual({
+        userId,
         permissions: {
           "people.view": true,
           "people.manage": true,
@@ -347,7 +349,7 @@ describe("access flow", () => {
           "people.households": true,
           "module.engagement": false,
         },
-        roles: { communityAdmin: true },
+        roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
       });
 
       // Second community in the same organisation has households toggled off
@@ -359,11 +361,13 @@ describe("access flow", () => {
       );
       expect(capRes2.status).toBe(200);
       const capData2 = (await capRes2.json()) as {
+        userId: string;
         permissions: Record<string, boolean>;
         entitlements: Record<string, boolean>;
         roles: Record<string, boolean>;
       };
       expect(capData2).toEqual({
+        userId,
         permissions: {
           "people.view": true,
           "people.manage": true,
@@ -379,7 +383,7 @@ describe("access flow", () => {
         // The same caller is the Community Admin of the first community, so this is the case of
         // a Community Admin elsewhere in the organisation, who reaches this one by an
         // organisation role and has the permissions without the role (pin 136)
-        roles: { communityAdmin: false },
+        roles: { communityAdmin: false, orgOwner: true, orgAdmin: false },
       });
 
       // Finding 2: caller with member role grant (no people permissions) gets 200 with all permissions false
@@ -391,11 +395,13 @@ describe("access flow", () => {
       );
       expect(memberCapRes.status).toBe(200);
       const memberCapData = (await memberCapRes.json()) as {
+        userId: string;
         permissions: Record<string, boolean>;
         entitlements: Record<string, boolean>;
         roles: Record<string, boolean>;
       };
       expect(memberCapData).toEqual({
+        userId: memberUserId,
         permissions: {
           "people.view": false,
           "people.manage": false,
@@ -408,7 +414,7 @@ describe("access flow", () => {
           "people.households": true,
           "module.engagement": false,
         },
-        roles: { communityAdmin: false },
+        roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
       });
 
       // Asking for the role writes no audit row, as the admin screens do on every load

@@ -134,6 +134,9 @@ export const CAPABILITIES_ALLOW_LIST = {
 
 export const capabilitiesResponse = z
   .object({
+    // The caller's own user id, so the admin can tell which row is theirs (staff two-factor
+    // recovery, amendment A5). It is the caller's own data and never another person's.
+    userId: uuid,
     permissions: z
       .object({
         "people.view": z.boolean(),
@@ -150,11 +153,26 @@ export const capabilitiesResponse = z
         "module.engagement": z.boolean(),
       })
       .strict(),
-    roles: z.object({ communityAdmin: z.boolean() }).strict(),
+    roles: z
+      .object({
+        communityAdmin: z.boolean(),
+        orgOwner: z.boolean(),
+        orgAdmin: z.boolean(),
+      })
+      .strict(),
   })
   .strict();
 
 export type CapabilitiesResponse = z.infer<typeof capabilitiesResponse>;
+
+export const secondFactorResetRequest = z
+  .object({
+    communitySlug: slug,
+    userId: uuid,
+  })
+  .strict();
+
+export type SecondFactorResetRequest = z.infer<typeof secondFactorResetRequest>;
 
 export const createInvitationBody = z
   .object({

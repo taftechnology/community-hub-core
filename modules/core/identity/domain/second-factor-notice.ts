@@ -1,7 +1,13 @@
 import { IdentityError } from "./error.js";
 
 export type SecondFactorNoticeKind =
-  "totp_set_up" | "totp_removed" | "passkey_added" | "passkey_removed" | "backup_codes_made";
+  | "totp_set_up"
+  | "totp_removed"
+  | "passkey_added"
+  | "passkey_removed"
+  | "backup_codes_made"
+  | "reset_by_admin"
+  | "reset_by_support";
 
 export type SecondFactorNotice = {
   send(input: { to: string; kind: SecondFactorNoticeKind }): Promise<void>;

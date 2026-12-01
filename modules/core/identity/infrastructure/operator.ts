@@ -46,13 +46,15 @@ export type OperatorAction =
   | "activated"
   | "signed_in"
   | "sign_in_refused"
-  | "signed_out";
+  | "signed_out"
+  | "second_factor_reset";
 
 /**
  * Internal to identity; exported only so identity's own tests can take the real lock and write events; never re-export from public/.
+ * The key is the canonical (lower-case) text of the uuid, so any spelling of an id takes the same lock.
  */
 export async function lockOperatorUser(tx: TransactionSql, userId: string): Promise<void> {
-  await tx`select pg_advisory_xact_lock(hashtextextended('operator:' || ${userId}::text, 0))`;
+  await tx`select pg_advisory_xact_lock(hashtextextended('operator:' || ${userId}::uuid::text, 0))`;
 }
 
 /**
@@ -65,23 +67,28 @@ export async function appendOperatorEvent(
     action: OperatorAction;
     roleKey?: PlatformRoleKey | null | undefined;
     requestId?: string | null | undefined;
+    targetUserId?: string | null | undefined;
+    ticketReference?: string | null | undefined;
     now: Date;
   },
-): Promise<void> {
+): Promise<string> {
   const eventId = newId();
   const requestId = sanitizeRequestId(input.requestId);
   const roleKey =
     input.action === "granted" || input.action === "revoked" || input.action === "activated"
       ? (input.roleKey ?? null)
       : null;
+  const targetUserId = input.targetUserId ?? null;
+  const ticketReference = input.ticketReference ?? null;
 
   await tx`
     insert into identity.operator_events (
-      id, user_id, action, role_key, request_id, occurred_at
+      id, user_id, action, role_key, request_id, target_user_id, ticket_reference, occurred_at
     ) values (
-      ${eventId}, ${input.userId}, ${input.action}, ${roleKey}, ${requestId}, ${input.now}
+      ${eventId}, ${input.userId}, ${input.action}, ${roleKey}, ${requestId}, ${targetUserId}, ${ticketReference}, ${input.now}
     )
   `;
+  return eventId;
 }
 
 function validateGrantInput(

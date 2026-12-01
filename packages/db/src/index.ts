@@ -1,4 +1,4 @@
-export { withAppTransaction } from "./app-transaction.js";
+export { withAppTransaction, withUnscopedAppTransaction } from "./app-transaction.js";
 export { appendAuditEvent } from "./audit-append.js";
 export { verifyAuditChain } from "./audit-verify.js";
 export { createOutbox } from "./outbox-adapter.js";

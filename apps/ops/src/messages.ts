@@ -56,6 +56,38 @@ export const DIRECTORY_LOADING_MESSAGE = "Loading organisations…";
 export const DIRECTORY_LOAD_ERROR_MESSAGE = "Could not load the directory.";
 export const TRY_AGAIN_BUTTON_LABEL = "Try again";
 
+// U16: the second-factor reset screen (spec "Support reset (ops console)")
+export const RESET_HEADING = "Second-factor reset";
+export const RESET_INTRO_MESSAGE =
+  "Check who is asking by calling the parish back on the number on record, as the runbook says. Never ask for a code.";
+export const RESET_EMAIL_LABEL = "Email address of the person";
+export const RESET_TICKET_LABEL = "Ticket reference";
+export const RESET_TICKET_HINT = "3 to 32 letters, digits or dashes";
+export const RESET_BUTTON_LABEL = "Reset two-factor";
+export const RESET_DIALOG_TITLE = "Reset two-factor for this person?";
+export const RESET_DIALOG_DESCRIPTION =
+  "Their authenticator app, admin passkeys and backup codes are removed. They are signed out of the admin and set up again at their next sign-in. Their community_admin roles are removed. You confirm with your own passkey next.";
+export const RESET_DIALOG_CONFIRM_LABEL = "Reset and check my passkey";
+export const RESET_DIALOG_CANCEL_LABEL = "Cancel";
+export const RESET_DONE_MESSAGE = "Done. They have been signed out of the admin.";
+export const RESET_NOT_FOUND_MESSAGE = "No account uses that address.";
+export const RESET_OPERATOR_TARGET_MESSAGE =
+  "This person is a Community Hub operator. Their recovery goes to the project owner.";
+export const RESET_SELF_MESSAGE =
+  "That is your own account. Ask another platform_security operator.";
+export const RESET_TICKET_INVALID_MESSAGE =
+  "Use a ticket reference of 3 to 32 letters, digits or dashes.";
+export const RESET_EMAIL_INVALID_MESSAGE = "Enter the person's email address.";
+export const RESET_PASSKEY_FAILED_MESSAGE =
+  "Your passkey check failed or took too long. Try again.";
+export const RESET_SERVER_ERROR_MESSAGE =
+  "Something went wrong. Nothing about this person changed, or their admin roles were removed but their two-factor was not reset. Check the runbook, then try again.";
+export const RESET_BAD_REQUEST_MESSAGE = "Check the address and try again.";
+// The reset was sent and no answer came back, so it may or may not have been applied.
+export const RESET_LOST_MESSAGE =
+  "We couldn't confirm the result. Check the runbook before trying again.";
+export const RESET_FORBIDDEN_MESSAGE = "Your role does not include the second-factor reset.";
+
 // U14
 export const SIGN_OUT_BUTTON_LABEL = "Sign out";
 export const SIGN_OUT_NETWORK_ERROR_MESSAGE =

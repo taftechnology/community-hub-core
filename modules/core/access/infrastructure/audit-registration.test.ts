@@ -73,4 +73,9 @@ describe("audit registration", () => {
       expect(error.code).toBe(code);
     }
   });
+
+  it("registers second-factor reset action and purpose", () => {
+    expect(isAuditAction("access.second_factor.reset")).toBe(true);
+    expect(isAuditPurpose("access.second_factor.reset")).toBe(true);
+  });
 });

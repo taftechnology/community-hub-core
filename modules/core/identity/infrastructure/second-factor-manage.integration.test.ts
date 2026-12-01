@@ -556,7 +556,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       );
       expect(confirmed).toEqual({ outcome: "confirmed" });
 
-      // Attempting a fresh check in that recovery session with the newly set-up factor is refused
+      // Attempting a fresh check in that recovery session with the newly set-up factor gives recovery
       const t3 = new Date(t2.getTime() + 30_000);
       await expect(
         freshCheckTotp(sql, kms, KEY_ARN, {
@@ -564,7 +564,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
           now: t3,
           code: totpCode(newKey, stepAt(t3)),
         }),
-      ).resolves.toEqual({ outcome: "refused" });
+      ).resolves.toEqual({ outcome: "recovery" });
 
       // Even after the 10-minute recovery window ends, the recovery session still cannot pass a fresh check
       const t4 = new Date(t1.getTime() + TEN_MINUTES_MS + 30_000);
@@ -574,7 +574,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
           now: t4,
           code: totpCode(newKey, stepAt(t4)),
         }),
-      ).resolves.toEqual({ outcome: "refused" });
+      ).resolves.toEqual({ outcome: "recovery" });
 
       const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, recovery.tokens.accessToken);
       const [row] = await sql<{ fresh_factor_at: Date | null }[]>`
@@ -643,7 +643,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
           now: t3,
           code: totpCode(newKey, stepAt(t3)),
         }),
-      ).resolves.toEqual({ outcome: "refused" });
+      ).resolves.toEqual({ outcome: "recovery" });
 
       // New sign-in with the new factor
       const t4 = new Date(t3.getTime() + 30_000);

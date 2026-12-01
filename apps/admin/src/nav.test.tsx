@@ -26,7 +26,8 @@ function renderNav(
       "module.engagement": false,
       ...access.entitlements,
     },
-    roles: { communityAdmin: false },
+    userId: null,
+    roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
   };
 
   return render(
