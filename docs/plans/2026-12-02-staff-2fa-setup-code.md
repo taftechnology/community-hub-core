@@ -5,6 +5,20 @@ Spec: docs/specs/2026-12-02-staff-2fa-setup-code.md
 Slug: staff-2fa-setup-code
 Status: approved (2026-12-02, Adnan Bin Hossen)
 
+Amendment A1 (2026-12-02, approved by Adnan Bin Hossen under his standing instruction to follow the reviewer's recommendation on amendments): Checkpoint 1 (Claude Haiku 5.5, APPROVE WITH NOTES, 0 High, 1 Medium, 6 Low; range `7d17611..7c2b55f`). Task 4 was implemented by Claude Sonnet 5.5 (Antigravity out of quota); its gate run was killed for low memory and the reviewer ran the checks separately before committing the staged work.
+
+- M1: pin 59 is the existing test "refuses to refresh a second_factor session" only (59a). "gives a second_factor session no refresh lifetime" tests creation lifetime and is removed from the row.
+- L1 and L2: two settings caught by existing tests are added as pins 60 and 61 (rows below), with the checkpoint's weakening runs as evidence.
+- L4: "a factor" in D11, check 9 and `readSetupCodeStatus` means a confirmed TOTP credential or a user-verified passkey on any `rp_id`, the definition `hasSecondFactor` already uses everywhere. A passkey that is not user-verified cannot sign in, pass a second step or a fresh check, so it does not block marking.
+- L5: fix commit C1 before Task 5: `lockSecondFactorPair` lower-cases both ids before comparing, with a test that an upper-case and a lower-case id of the same pair take the locks in the same order.
+- L6: Task 6's route refuses `422 self_issue` before calling `issueSetupCode`; Task 7's route validates the ticket reference format before calling `issueSetupCodeBySupport`. Checkpoint 2 checks both.
+- Not taken: L3 (an extra race test; the lock is pinned by 58) and a length CHECK on `code_hash` (would change migration `0026`).
+
+| #   | Setting                                           | Weakening                                                                | File | The failing test asserts                                                      |
+| --- | ------------------------------------------------- | ------------------------------------------------------------------------ | ---- | ----------------------------------------------------------------------------- |
+| 60  | Create-and-mark marks an existing factor-less row | skip `requireSetupCode` for an existing row in `findOrCreateUserByEmail` | EL   | "marks an existing factor-less row and applies the R1 clean-up"               |
+| 61  | `deleteSetupCode` removes only the matching issue | drop the `created_at` match                                              | SC   | "deleteSetupCode removes the row only when created_at matches the issue time" |
+
 ## Who does what
 
 - **Implementer:** Antigravity on **Gemini 4 Hydrogen** (`agy --model gemini-4-hydrogen-xhigh`), in `C:\Recovered\Taftech\wt-setup-code` on branch `feat/2026-12-02-staff-2fa-setup-code`. Fallback when it is out of quota or fails the same step twice: Claude Sonnet 5.5, without asking the chunk owner (his standing instruction of 2026-12-02). Each model used is named in the task report.
