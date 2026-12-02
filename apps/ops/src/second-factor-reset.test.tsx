@@ -15,7 +15,10 @@ import {
   RESET_EMAIL_LABEL,
   RESET_FORBIDDEN_MESSAGE,
   RESET_HEADING,
+  RESET_DIALOG_MARK_NOTE,
   RESET_LOST_MESSAGE,
+  RESET_MARK_HELP,
+  RESET_MARK_LABEL,
   RESET_NOT_FOUND_MESSAGE,
   RESET_OPERATOR_TARGET_MESSAGE,
   RESET_PASSKEY_FAILED_MESSAGE,
@@ -537,6 +540,83 @@ describe("Second-factor reset screen", () => {
     } finally {
       watcher.restore();
     }
+  });
+
+  it("offers a Mark for set-up code checkbox, off by default, with its help line", async () => {
+    await openScreen(stubDeps(routesFor({ status: 204 })));
+    const box = screen.getByLabelText(RESET_MARK_LABEL) as HTMLInputElement;
+    expect(box.type).toBe("checkbox");
+    expect(box.checked).toBe(false);
+    expect(RESET_MARK_HELP).toBe("Use after clearing an account the importer reported as in use");
+    expect(screen.getByText(RESET_MARK_HELP)).not.toBeNull();
+    expect(box.getAttribute("aria-describedby")).toBe(screen.getByText(RESET_MARK_HELP).id);
+  });
+
+  it("pin 46b: the request has no markForSetupCode when the box is off, and true when it is ticked", async () => {
+    const off = stubDeps(routesFor({ status: 204 }));
+    const first = await openScreen(off);
+    fill(ADDRESS, TICKET);
+    await confirm();
+    await screen.findByText(RESET_DONE_MESSAGE);
+    const offBody = callsTo(off, RESET_PATH)[0]!.body as Record<string, unknown>;
+    expect("markForSetupCode" in offBody).toBe(false);
+    expect(callsTo(off, RESET_PATH)[0]!.rawBody).not.toContain("markForSetupCode");
+    first.unmount();
+
+    const on = stubDeps(routesFor({ status: 204 }));
+    await openScreen(on);
+    fill(ADDRESS, TICKET);
+    fireEvent.click(screen.getByLabelText(RESET_MARK_LABEL));
+    await confirm();
+    await screen.findByText(RESET_DONE_MESSAGE);
+    const onBody = callsTo(on, RESET_PATH)[0]!.body as Record<string, unknown>;
+    expect(onBody.markForSetupCode).toBe(true);
+    expect(Object.keys(onBody).sort()).toEqual([
+      "assertion",
+      "email",
+      "markForSetupCode",
+      "ticketReference",
+    ]);
+  });
+
+  it("restates the mark in the dialog only when the box is ticked", async () => {
+    await openScreen(stubDeps(routesFor({ status: 204 })));
+    fill(ADDRESS, TICKET);
+    const plain = await openDialog();
+    expect(plain.textContent).not.toContain(RESET_DIALOG_MARK_NOTE);
+    fireEvent.click(within(plain).getByRole("button", { name: RESET_DIALOG_CANCEL_LABEL }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByLabelText(RESET_MARK_LABEL));
+    const marked = await openDialog();
+    expect(marked.textContent).toContain(RESET_DIALOG_MARK_NOTE);
+  });
+
+  it("unticks the box after every outcome, so the next person is not marked by mistake", async () => {
+    for (const reset of [{ status: 204 }, { status: 404 }, { status: 500 }]) {
+      const deps = stubDeps(routesFor(reset));
+      const { unmount } = await openScreen(deps);
+      fill(ADDRESS, TICKET);
+      fireEvent.click(screen.getByLabelText(RESET_MARK_LABEL));
+      await confirm();
+      await screen.findByRole(reset.status === 204 ? "status" : "alert");
+      expect((screen.getByLabelText(RESET_MARK_LABEL) as HTMLInputElement).checked).toBe(false);
+      unmount();
+    }
+  });
+
+  it("passes axe with the checkbox off and ticked", async () => {
+    const { container } = await openScreen(stubDeps(routesFor({ status: 204 })));
+    const options = { rules: { "color-contrast": { enabled: false } } };
+    let results = await axe.run(container, options);
+    expect(results.violations).toEqual([]);
+    fireEvent.click(screen.getByLabelText(RESET_MARK_LABEL));
+    results = await axe.run(container, options);
+    expect(results.violations).toEqual([]);
+    fill(ADDRESS, TICKET);
+    await openDialog();
+    results = await axe.run(document.body, options);
+    expect(results.violations).toEqual([]);
   });
 
   it("passes axe on the screen, on the open dialog and with each kind of message", async () => {

@@ -1,15 +1,17 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { Alert, Button, ConfirmDialog, Field, Input } from "@community-hub/ui";
+import { Alert, Button, Checkbox, ConfirmDialog, Field, Input } from "@community-hub/ui";
 
 import { useAuthState } from "./auth-state.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { errorCode, looksLikeAddress, TICKET_PATTERN } from "./operator-form.js";
 import {
   RESET_BUTTON_LABEL,
   RESET_DIALOG_CANCEL_LABEL,
   RESET_DIALOG_CONFIRM_LABEL,
   RESET_DIALOG_DESCRIPTION,
+  RESET_DIALOG_MARK_NOTE,
   RESET_DIALOG_TITLE,
   RESET_BAD_REQUEST_MESSAGE,
   RESET_DONE_MESSAGE,
@@ -19,6 +21,8 @@ import {
   RESET_HEADING,
   RESET_INTRO_MESSAGE,
   RESET_LOST_MESSAGE,
+  RESET_MARK_HELP,
+  RESET_MARK_LABEL,
   RESET_NOT_FOUND_MESSAGE,
   RESET_OPERATOR_TARGET_MESSAGE,
   RESET_PASSKEY_FAILED_MESSAGE,
@@ -34,18 +38,6 @@ import { assertionBody, isAuthenticateOptions, toRequestOptions } from "./webaut
 const OPTIONS_PATH = "/v1/ops/second-factor/reset/options";
 const RESET_PATH = "/v1/ops/second-factor/reset";
 
-// The server's own rule (packages/contracts, `ticketReference`).
-const TICKET_PATTERN = /^[A-Za-z0-9-]{3,32}$/;
-
-// A light check, so a typo does not cost a passkey prompt. The server decides what is valid.
-function looksLikeAddress(value: string): boolean {
-  if (value.length === 0 || value.length > 254 || /\s/.test(value)) {
-    return false;
-  }
-  const at = value.indexOf("@");
-  return at > 0 && at === value.lastIndexOf("@") && at < value.length - 1;
-}
-
 type Notice = {
   id: number;
   text: string;
@@ -58,14 +50,6 @@ export type SecondFactorResetProps = {
   deps: OpsDeps;
 };
 
-function errorCode(body: unknown): string | undefined {
-  if (typeof body === "object" && body !== null && "error" in body) {
-    const code = (body as { error: unknown }).error;
-    return typeof code === "string" ? code : undefined;
-  }
-  return undefined;
-}
-
 export function SecondFactorReset({ deps }: SecondFactorResetProps) {
   const { sessionClient, ended } = useAuthState();
   const navigate = useNavigate();
@@ -73,11 +57,13 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
 
   const [email, setEmail] = useState("");
   const [ticket, setTicket] = useState("");
+  const [markForSetupCode, setMarkForSetupCode] = useState(false);
   const [dialogOpen, setDialogOpen] = useState(false);
   const [isPending, setIsPending] = useState(false);
   const [notice, setNotice] = useState<Notice | undefined>(undefined);
 
   const noticeId = useId();
+  const markHelpId = useId();
   const noticeRef = useRef<HTMLDivElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const ticketRef = useRef<HTMLInputElement>(null);
@@ -140,6 +126,7 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
     setNotice(undefined);
     const address = email.trim();
     const ticketReference = ticket.trim();
+    const mark = markForSetupCode;
 
     try {
       // 1. A challenge made for this operator.
@@ -187,6 +174,8 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
         email: address,
         ticketReference,
         assertion: assertionBody(credential),
+        // Present only when the box is ticked: the server treats an absent field as no mark.
+        ...(mark ? { markForSetupCode: true } : {}),
       });
       setDialogOpen(false);
 
@@ -241,8 +230,10 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
       say(sent ? RESET_LOST_MESSAGE : RESET_SERVER_ERROR_MESSAGE, "error");
     } finally {
       // The address is cleared after every outcome: an answer, a failed options request, a
-      // cancelled or failed passkey prompt, a lost response. The ticket stays until a success.
+      // cancelled or failed passkey prompt, a lost response. The mark option is cleared with it, so it
+      // never carries over to the next person. The ticket stays until a success.
       setEmail("");
+      setMarkForSetupCode(false);
       running.current = false;
       setIsPending(false);
     }
@@ -299,6 +290,18 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
             onChange={(e) => setTicket(e.target.value)}
           />
         </Field>
+        <div className="flex flex-col gap-1">
+          <Checkbox
+            label={RESET_MARK_LABEL}
+            checked={markForSetupCode}
+            disabled={isPending}
+            aria-describedby={markHelpId}
+            onChange={(e) => setMarkForSetupCode(e.target.checked)}
+          />
+          <p id={markHelpId} className="m-0 text-[13px] leading-[18px] text-muted-foreground">
+            {RESET_MARK_HELP}
+          </p>
+        </div>
         <div>
           <Button type="submit" disabled={isPending}>
             {RESET_BUTTON_LABEL}
@@ -313,7 +316,11 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
           }
         }}
         title={RESET_DIALOG_TITLE}
-        description={RESET_DIALOG_DESCRIPTION}
+        description={
+          markForSetupCode
+            ? `${RESET_DIALOG_DESCRIPTION} ${RESET_DIALOG_MARK_NOTE}`
+            : RESET_DIALOG_DESCRIPTION
+        }
         confirmLabel={RESET_DIALOG_CONFIRM_LABEL}
         cancelLabel={RESET_DIALOG_CANCEL_LABEL}
         tone="danger"

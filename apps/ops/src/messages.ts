@@ -87,6 +87,36 @@ export const RESET_BAD_REQUEST_MESSAGE = "Check the address and try again.";
 export const RESET_LOST_MESSAGE =
   "We couldn't confirm the result. Check the runbook before trying again.";
 export const RESET_FORBIDDEN_MESSAGE = "Your role does not include the second-factor reset.";
+// The "Mark for set-up code" option of the reset (spec D17).
+export const RESET_MARK_LABEL = "Mark for set-up code";
+export const RESET_MARK_HELP = "Use after clearing an account the importer reported as in use";
+export const RESET_DIALOG_MARK_NOTE =
+  "They are also marked for a set-up code: they need one from you before they can set up a new two-factor.";
+
+// The issue set-up code screen (spec D16)
+export const SETUP_HEADING = "Issue set-up code";
+export const SETUP_INTRO_MESSAGE =
+  "Check who is asking by calling the person back on the number on record, as the runbook says. The code is read out by phone and never sent by email.";
+export const SETUP_EMAIL_LABEL = "Email address of the person";
+export const SETUP_TICKET_LABEL = "Ticket reference";
+export const SETUP_TICKET_HINT = "3 to 32 letters, digits or dashes";
+export const SETUP_BUTTON_LABEL = "Issue set-up code";
+export const SETUP_DIALOG_TITLE = "Issue a set-up code for this person?";
+export const SETUP_DIALOG_DESCRIPTION =
+  "A new set-up code is made for this person, and any earlier code stops working. The code is shown once and you read it to them by phone. You confirm with your own passkey next.";
+export const SETUP_DIALOG_CONFIRM_LABEL = "Issue and check my passkey";
+export const SETUP_DIALOG_CANCEL_LABEL = "Cancel";
+export const SETUP_CODE_LABEL = "Set-up code";
+export const SETUP_CODE_INSTRUCTION =
+  "Read this code to the person on the phone number on record. It works once and expires in 7 days. It will not be shown again.";
+export const SETUP_CODE_HIDE_LABEL = "Done, hide the code";
+export const SETUP_BAD_REQUEST_MESSAGE =
+  "Check the ticket reference and the address, and try again.";
+export const SETUP_FORBIDDEN_MESSAGE = "Your role does not include issuing set-up codes.";
+export const SETUP_NOT_REQUIRED_MESSAGE =
+  "This person does not need a set-up code. They are not waiting for one, or they already have a second factor.";
+export const SETUP_SELF_MESSAGE =
+  "That is your own account. Ask another platform_security operator to issue the code.";
 
 // U14
 export const SIGN_OUT_BUTTON_LABEL = "Sign out";
