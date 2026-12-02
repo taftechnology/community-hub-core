@@ -86,7 +86,7 @@ function parseSecret(raw: string): "shape" | "secret" | SecretInput {
   return { organisationSlug, communitySlug, email };
 }
 
-type Outcome = "created" | "already_bootstrapped" | "owner";
+type Outcome = "created" | "already_bootstrapped" | "owner" | "in_use";
 
 export async function runProvisionOwner(deps: ProvisionOwnerDeps): Promise<ProvisionOwnerResult> {
   const arn = deps.source.PROVISION_SECRET_ARN;
@@ -136,9 +136,15 @@ export async function runProvisionOwner(deps: ProvisionOwnerDeps): Promise<Provi
         // different email refuses rather than creating a stray identity.users row.
         const owner = await findOwner(tx);
         if (owner === null) {
-          const { userId } = await findOrCreateUserByEmail(deps.identity, deps.kms, deps.keyArn, {
-            email,
-          });
+          const { userId, setupCode } = await findOrCreateUserByEmail(
+            deps.identity,
+            deps.kms,
+            deps.keyArn,
+            { email, setupCodeRequired: true },
+          );
+          if (setupCode === "in_use") {
+            return "in_use";
+          }
           await bootstrapOwner(tx, { now: deps.now(), userId, actorUserId: userId });
           return "created";
         }
@@ -153,6 +159,9 @@ export async function runProvisionOwner(deps: ProvisionOwnerDeps): Promise<Provi
 
     if (outcome === "owner") {
       return failed("owner\n");
+    }
+    if (outcome === "in_use") {
+      return failed("in_use\n");
     }
     return ok(outcome === "created" ? "created\n" : "already_bootstrapped\n");
   } catch (error) {

@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from "vitest";
 
 import { findOwner } from "@community-hub/access";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
-import { applyProductMigrations, withAppTransaction } from "@community-hub/db";
+import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
   createPlaintextAppSql,
   createPlaintextDirectSql,
@@ -13,6 +13,7 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import {
+  findOrCreateUserByEmail,
   findUserByEmail,
   startEmailOtp,
   verifyEmailOtp,
@@ -81,6 +82,9 @@ async function closeConns(conns: Conns): Promise<void> {
 
 /** Identity rows carry no org scope, so each test that counts them starts from empty. */
 async function clearIdentity(conns: Conns): Promise<void> {
+  await conns.identity`delete from identity.setup_codes`;
+  await conns.identity`delete from identity.backup_codes`;
+  await conns.identity`delete from identity.totp_credentials`;
   await conns.identity`delete from identity.sessions`;
   await conns.identity`delete from identity.passkey_credentials`;
   await conns.identity`delete from identity.passkey_challenges`;
@@ -424,6 +428,116 @@ describe("runProvisionOwner against the test database", () => {
       });
       expect(seenFromB.ownerUserId).not.toBe(ownerA!.userId);
       expect(seenFromB.rowsOfA).toBe(0);
+    } finally {
+      await closeConns(conns);
+    }
+  });
+
+  it("pin 41: the new owner's row is marked", async () => {
+    const conns = connect(loadRuntime());
+    try {
+      await clearIdentity(conns);
+      const result = await provision(conns, {
+        organisationSlug: "prov-pin41-org",
+        communitySlug: "prov-pin41-com",
+        email: "owner-pin41@example.test",
+      });
+      expect(result).toEqual({ exitCode: 0, stdout: "created\n", stderr: "" });
+
+      const user = await findUserByEmail(conns.identity, conns.kms, KEY_ARN, {
+        email: "owner-pin41@example.test",
+      });
+      expect(user).not.toBeNull();
+      const rows = await conns.identity<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${user!.userId}
+      `;
+      expect(rows[0]?.setup_code_required_at).toBeInstanceOf(Date);
+    } finally {
+      await closeConns(conns);
+    }
+  });
+
+  it("pin 40: exit 1, in_use on stderr, no membership", async () => {
+    const conns = connect(loadRuntime());
+    try {
+      await clearIdentity(conns);
+      const existing = await findOrCreateUserByEmail(conns.identity, conns.kms, KEY_ARN, {
+        email: "owner-pin40@example.test",
+      });
+      await conns.identity`
+        insert into identity.totp_credentials (id, user_id, secret, confirmed_at, created_at)
+        values (
+          ${newId()},
+          ${existing.userId},
+          ${crypto.getRandomValues(new Uint8Array(32))},
+          ${NOW},
+          ${NOW}
+        )
+      `;
+
+      const result = await provision(conns, {
+        organisationSlug: "prov-pin40-org",
+        communitySlug: "prov-pin40-com",
+        email: "owner-pin40@example.test",
+      });
+      expect(result).toEqual({ exitCode: 1, stdout: "", stderr: "in_use\n" });
+
+      const scope = await scopeBySlug(conns, "prov-pin40-org", "prov-pin40-com");
+      expect(scope).not.toBeNull();
+      const owner = await withAppTransaction(conns.app, scope!, (tx) => findOwner(tx));
+      expect(owner).toBeNull();
+      expect(await grantCounts(conns, scope!)).toEqual({ organisation: 0, community: 0 });
+      const memberships = await withAppTransaction(conns.app, scope!, async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select count(*)::int as n from app.organisation_members
+        `;
+        return rows[0]?.n ?? 0;
+      });
+      expect(memberships).toBe(0);
+
+      const userRows = await conns.identity<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${existing.userId}
+      `;
+      expect(userRows[0]?.setup_code_required_at).toBeNull();
+      expect(await identityUserCount(conns)).toBe(1);
+    } finally {
+      await closeConns(conns);
+    }
+  });
+
+  it("marks an existing factor-less user and leaves owner and already_bootstrapped unchanged", async () => {
+    const conns = connect(loadRuntime());
+    try {
+      await clearIdentity(conns);
+      const preExisting = await findOrCreateUserByEmail(conns.identity, conns.kms, KEY_ARN, {
+        email: "pre-existing@example.test",
+      });
+
+      const first = await provision(conns, {
+        organisationSlug: "prov-pre-org",
+        communitySlug: "prov-pre-com",
+        email: "pre-existing@example.test",
+      });
+      expect(first).toEqual({ exitCode: 0, stdout: "created\n", stderr: "" });
+
+      const userRows = await conns.identity<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${preExisting.userId}
+      `;
+      expect(userRows[0]?.setup_code_required_at).toBeInstanceOf(Date);
+
+      const second = await provision(conns, {
+        organisationSlug: "prov-pre-org",
+        communitySlug: "prov-pre-com",
+        email: "pre-existing@example.test",
+      });
+      expect(second).toEqual({ exitCode: 0, stdout: "already_bootstrapped\n", stderr: "" });
+
+      const mismatch = await provision(conns, {
+        organisationSlug: "prov-pre-org",
+        communitySlug: "prov-pre-com",
+        email: "other-person@example.test",
+      });
+      expect(mismatch).toEqual({ exitCode: 1, stdout: "", stderr: "owner\n" });
     } finally {
       await closeConns(conns);
     }
