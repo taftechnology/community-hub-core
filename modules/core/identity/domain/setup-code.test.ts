@@ -1,6 +1,12 @@
-import { describe, expect, it } from "vitest";
+import { randomBytes } from "node:crypto";
+import { describe, expect, it, vi } from "vitest";
 
 import { formatSetupCode, generateSetupCode, normaliseSetupCode } from "./setup-code.js";
+
+vi.mock("node:crypto", async (importOriginal) => {
+  const original = await importOriginal<typeof import("node:crypto")>();
+  return { ...original, randomBytes: vi.fn(original.randomBytes) };
+});
 
 describe("setup codes", () => {
   it("generateSetupCode gives 16 characters of RFC 4648 base32", () => {
@@ -10,6 +16,22 @@ describe("setup codes", () => {
     expect(first).toMatch(/^[A-Z2-7]{16}$/);
     expect(second).toMatch(/^[A-Z2-7]{16}$/);
     expect(second).not.toBe(first);
+  });
+
+  it("pin 64: each code takes 16 bytes from randomBytes, and 1000 codes are distinct", () => {
+    const spy = vi.mocked(randomBytes);
+    spy.mockClear();
+
+    const codes = new Set<string>();
+    for (let i = 0; i < 1000; i += 1) {
+      codes.add(generateSetupCode());
+    }
+
+    expect(spy).toHaveBeenCalledTimes(1000);
+    for (const call of spy.mock.calls) {
+      expect(call).toEqual([16]);
+    }
+    expect(codes.size).toBe(1000);
   });
 
   it("pin 1: a 15- and a 17-character code are null", () => {

@@ -1078,6 +1078,58 @@ describe("the admin set-up code issue route (POST /v1/access/users/setup-code) a
       }
     });
 
+    it("pin 65: if the identity call throws after its commit, the answer is 500 with no code and the compensating delete removes the code row", async () => {
+      const target = await createMarkedUser("pin65-thrown");
+      await join(scopeA, target.userId, "staff");
+
+      // The seam is the route's own `checkout` dependency: the identity call that issues the code
+      // runs for real and commits, then throws before the route sees its outcome. Other identity
+      // calls (the session lookup, the compensating delete) pass through untouched.
+      let issueCommitted = 0;
+      let identityCalls = 0;
+      const throwingAfterCommit = async <T>(
+        role: Role,
+        run: (sql: never) => Promise<T>,
+      ): Promise<T> => {
+        if (role !== "identity") {
+          return checkout(role, run);
+        }
+        identityCalls += 1;
+        const result = await checkout(role, run);
+        if ((result as { outcome?: string } | null)?.outcome === "issued") {
+          issueCommitted += 1;
+          throw new Error(`identity connection lost after commit for ${target.email}`);
+        }
+        return result;
+      };
+      const throwingRoutes = accessRoutes(depsWith({ checkout: throwingAfterCommit }));
+
+      const answer = await callIssue(ownerA.accessToken, target.userId, {
+        routes: throwingRoutes,
+      });
+
+      expectErrorAnswer(answer, 500);
+      expect(issueCommitted).toBe(1);
+      expect(identityCalls).toBeGreaterThanOrEqual(2);
+      expect(await countSetupCodes(target.userId)).toBe(0);
+      expect(await auditFor(scopeA, target.userId)).toEqual([]);
+      expect(notice.calls).toHaveLength(0);
+
+      const parsedLogs = logged.map(
+        (line) => JSON.parse(line) as { message: string; fields: Record<string, unknown> },
+      );
+      expect(parsedLogs).toContainEqual({
+        message: "setup_code_audit_failed",
+        fields: {
+          requestId: REQUEST_ID,
+          actorUserId: ownerA.userId,
+          targetUserId: target.userId,
+          compensated: true,
+        },
+      });
+      expect(logged.join("\n")).not.toContain(target.email);
+    });
+
     it("pin 30: no captured log line or error body contains the code (plain or grouped) or an address on issue, notice failure, audit failure or refusals", async () => {
       const consoleLines: string[] = [];
       const originalLog = console.log;

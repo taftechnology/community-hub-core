@@ -705,7 +705,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
   // Every answer carries Cache-Control: no-store, and none logs or echoes the code or address.
   async function issueUserSetupCode(request: Request, context: RouteContext): Promise<Response> {
     let issuedAt: Date | undefined;
-    let committed = false;
+    let delivered = false;
     let actorUserId: string | undefined;
     let targetUserId: string | undefined;
     try {
@@ -752,6 +752,8 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
 
         const otherOrganisation = await targetInOtherOrganisation(tx, resolved.targetUserId);
         const issueTime = deps.now();
+        // Taken before the identity call: a throw after identity commits still reaches the compensation.
+        issuedAt = issueTime;
         const outcome = await deps.checkout("identity", (sql) =>
           issueSetupCode(sql, deps.kms, deps.keyArn, {
             accessToken: resolved.token,
@@ -774,12 +776,10 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           return errorBody(409, "setup_code_not_required");
         }
 
-        issuedAt = issueTime;
         await recordSetupCodeIssued(tx, input);
         issued = true;
         return noStore(Response.json({ code: formatSetupCode(outcome.code) }, { status: 200 }));
       });
-      committed = true;
       if (answer instanceof AccessError) {
         throw answer;
       }
@@ -795,11 +795,14 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           ),
         );
       }
+      delivered = issued;
       return answer;
     } catch (error) {
+      // Any exit after the identity call that gives the caller no code removes the code row; the
+      // delete matches only this call's issue time, so a later re-issue is never removed.
       if (
         issuedAt !== undefined &&
-        !committed &&
+        !delivered &&
         actorUserId !== undefined &&
         targetUserId !== undefined
       ) {

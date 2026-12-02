@@ -29,6 +29,14 @@ The service image from before `Two-factor for staff` refuses to start when `ADMI
 2. Apply the Terraform change that passes `ADMIN_ORIGIN` without the billing condition. Staging stays parked after `Two-factor for staff` merges, so it takes the change at the next apply that starts a task (Apply 1 of a proof run), and that apply sets `service_image` in the same plan. In an environment with no billing secret, never apply the change while `service_image` names an image from before `Two-factor for staff`.
 3. To roll back, revert the Terraform change and apply it first, then roll the image back.
 
+### Apply order for `Staff 2FA set-up code`
+
+A task from before `Staff 2FA set-up code` has no gate: it does not read the set-up code mark, so a marked account could set up a first factor with the inbox alone. So nothing may set a mark until every API task runs the build that contains `Staff 2FA set-up code`. That covers `provision-owner`, a support reset with "Mark for set-up code", and the importer.
+
+1. Deploy the new image, and confirm that the running tasks all report its digest (**SES sign-in proof → Running-task check**). During a rolling deploy, wait until no task from the old image is left.
+2. Only then run `provision-owner`, a marking support reset or an import. Apply the migration that adds the mark columns first, as for any expand-only migration.
+3. To roll back the image, stop marking first. A marked account on a reverted build is back in the window ADR 0022 point 7 accepted.
+
 ## Bootstrap
 
 This is a one-time step and it is already complete.

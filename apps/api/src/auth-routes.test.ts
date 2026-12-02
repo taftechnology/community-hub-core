@@ -192,7 +192,7 @@ describe("auth routes", () => {
     });
     const verified = await route("/v1/auth/email-otp/verify").handle(
       request("/v1/auth/email-otp/verify", AUTH_HOSTNAME, {
-        email: "ada@example.com",
+        email: "ada@example.test",
         code: "01234567",
       }),
     );
