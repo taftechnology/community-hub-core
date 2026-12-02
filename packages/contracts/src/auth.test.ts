@@ -142,6 +142,9 @@ describe("auth bodies", () => {
     expect(secondFactorSetupCodeBody.safeParse({}).success).toBe(false);
     expect(secondFactorSetupCodeBody.safeParse({ code: 1234 }).success).toBe(false);
     expect(secondFactorSetupCodeBody.safeParse({ code: setupPlain, extra: 1 }).success).toBe(false);
+    // L4: spaces and hyphens are allowed, but the field is bounded.
+    expect(secondFactorSetupCodeBody.safeParse({ code: "A".repeat(64) }).success).toBe(true);
+    expect(secondFactorSetupCodeBody.safeParse({ code: "A".repeat(65) }).success).toBe(false);
   });
 });
 

@@ -1014,7 +1014,8 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
               if (isMinor) {
                 if (!isAdmin) {
                   // A user linked to a child, or to a person who cannot be shown, is listed with
-                  // no linked contact: no person id, no flag and no email.
+                  // no linked contact: no person id, no flag and no email. The set-up flag is
+                  // also false here, as the branch carries no other flag (amendment A2, M1).
                   return {
                     userId,
                     personId: null,
@@ -1022,7 +1023,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                     email: null,
                     phone: null,
                     minor: false,
-                    awaitingSetupCode,
+                    awaitingSetupCode: false,
                   };
                 }
                 return {

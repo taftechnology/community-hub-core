@@ -785,6 +785,141 @@ describe("users list integration", () => {
     });
   });
 
+  it("pin 63: the non-admin row for a marked user linked to a child carries awaitingSetupCode false, while an unlinked marked member shows true and an organisation B member never appears", async () => {
+    const tenantA = await createTenant();
+    const ownerA = await setupOwner(tenantA);
+    const tenantB = await createTenant();
+    const ownerB = await setupOwner(tenantB);
+
+    let minorPersonId = "";
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(
+        app,
+        { orgId: tenantA.organisationId, communityId: tenantA.communityId },
+        async (tx) => {
+          const hh = await createHousehold(tx, kms, KEY_ARN, {
+            now,
+            label: "Household Pin 63",
+            actorUserId: ownerA.userId,
+          });
+          const minor = await createPerson(tx, kms, KEY_ARN, {
+            now,
+            declaredAdult: false,
+            householdId: hh.householdId,
+            dateOfBirth: "2015-05-05",
+            givenName: "ChildGiven",
+            familyName: "ChildFamily",
+            email: null,
+            phone: null,
+            actorUserId: ownerA.userId,
+          });
+          minorPersonId = minor.personId;
+        },
+      ),
+    );
+
+    // Marked users with no factor: created in identity with the set-up code mark.
+    const markedMinorUser = await identityApi.findOrCreateUserByEmail(identity, kms, KEY_ARN, {
+      email: exampleTestEmail("pin63minor"),
+      setupCodeRequired: true,
+      now,
+    });
+    expect(markedMinorUser.setupCode).toBe("marked");
+    const markedPlainUser = await identityApi.findOrCreateUserByEmail(identity, kms, KEY_ARN, {
+      email: exampleTestEmail("pin63plain"),
+      setupCodeRequired: true,
+      now,
+    });
+    expect(markedPlainUser.setupCode).toBe("marked");
+    const markedOtherOrgUser = await identityApi.findOrCreateUserByEmail(identity, kms, KEY_ARN, {
+      email: exampleTestEmail("pin63other"),
+      setupCodeRequired: true,
+      now,
+    });
+    expect(markedOtherOrgUser.setupCode).toBe("marked");
+
+    await makeMember(tenantA, markedMinorUser.userId);
+    await makeMember(tenantA, markedPlainUser.userId);
+    await makeMember(tenantB, markedOtherOrgUser.userId);
+
+    for (const [tenant, owner, userId] of [
+      [tenantA, ownerA, markedMinorUser.userId],
+      [tenantA, ownerA, markedPlainUser.userId],
+      [tenantB, ownerB, markedOtherOrgUser.userId],
+    ] as const) {
+      const grant = await post(
+        API_HOSTNAME,
+        "/v1/access/grants",
+        { communitySlug: tenant.slug, userId, roleKey: "member" },
+        owner.bearer,
+      );
+      expect(grant.status).toBe(200);
+    }
+
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    try {
+      await direct`
+        insert into app.user_links (id, org_id, community_id, user_id, person_id)
+        values (${newId()}, ${tenantA.organisationId}, ${tenantA.communityId}, ${markedMinorUser.userId}, ${minorPersonId})
+      `;
+    } finally {
+      await direct.end({ timeout: 1 });
+    }
+
+    const staffUser = await createSession(uniqueEmail("pin63staff"));
+    await makeMember(tenantA, staffUser.userId);
+    const grantStaff = await post(
+      API_HOSTNAME,
+      "/v1/access/grants",
+      { communitySlug: tenantA.slug, userId: staffUser.userId, roleKey: "staff" },
+      ownerA.bearer,
+    );
+    expect(grantStaff.status).toBe(200);
+
+    const staffRes = await post(
+      API_HOSTNAME,
+      "/v1/access/users/list",
+      { communitySlug: tenantA.slug },
+      staffUser.bearer,
+    );
+    expect(staffRes.status).toBe(200);
+    const staffRawText = await staffRes.text();
+    expect(staffRawText).not.toContain(markedOtherOrgUser.userId);
+    expect(staffRawText).not.toContain(minorPersonId);
+    const staffBody = JSON.parse(staffRawText) as ListUsersResponse;
+    expect(listUsersResponse.safeParse(staffBody).success).toBe(true);
+
+    // The non-admin branch carries no flag for a user linked to a child: not even that the
+    // user is still waiting for a set-up code.
+    expect(staffBody.users.find((u) => u.userId === markedMinorUser.userId)).toEqual({
+      userId: markedMinorUser.userId,
+      personId: null,
+      name: null,
+      email: null,
+      phone: null,
+      minor: false,
+      awaitingSetupCode: false,
+    });
+    // An unlinked marked member keeps the real flag, so the false above is the branch, not the data.
+    expect(
+      staffBody.users.find((u) => u.userId === markedPlainUser.userId)?.awaitingSetupCode,
+    ).toBe(true);
+    expect(staffBody.users.some((u) => u.userId === markedOtherOrgUser.userId)).toBe(false);
+
+    const ownerBRes = await post(
+      API_HOSTNAME,
+      "/v1/access/users/list",
+      { communitySlug: tenantB.slug },
+      ownerB.bearer,
+    );
+    expect(ownerBRes.status).toBe(200);
+    const ownerBBody = (await ownerBRes.json()) as ListUsersResponse;
+    expect(ownerBBody.users.some((u) => u.userId === markedMinorUser.userId)).toBe(false);
+    expect(
+      ownerBBody.users.find((u) => u.userId === markedOtherOrgUser.userId)?.awaitingSetupCode,
+    ).toBe(true);
+  });
+
   it("pin 127: the grants list leaves out a user's link to a hidden child for a caller who is not a Community Admin (checkpoint 2, L1)", async () => {
     const tenant = await createTenant();
     const owner = await setupOwner(tenant);

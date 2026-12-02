@@ -1137,18 +1137,27 @@ describe("the ops set-up code routes (POST /v1/ops/second-factor/setup-code/opti
         422,
         "operator_target",
       );
-      // Targeting the operator themselves also refuses with 422 operator_target.
-      expectError(
-        await issueWithFreshCheck(operator, { email: operator.email }),
-        422,
-        "operator_target",
-      );
 
-      for (const uid of [activated.userId, open.userId, operator.userId]) {
+      for (const uid of [activated.userId, open.userId]) {
         expect(await setupCodeCount(uid)).toBe(0);
         expect(await operatorIssueEvents(uid)).toEqual([]);
         expect(await secondFactorIssueEvents(uid)).toEqual([]);
       }
+      expect(notice.calls).toEqual([]);
+    });
+
+    it("pin 62: an operator naming their own address gets 422 { error: 'self_issue' } and no code row, operator event or notice", async () => {
+      const operator = await newOperator("osc-pin62", ["platform_security"]);
+
+      expectError(
+        await issueWithFreshCheck(operator, { email: operator.email }),
+        422,
+        "self_issue",
+      );
+
+      expect(await setupCodeCount(operator.userId)).toBe(0);
+      expect(await operatorIssueEvents(operator.userId)).toEqual([]);
+      expect(await secondFactorIssueEvents(operator.userId)).toEqual([]);
       expect(notice.calls).toEqual([]);
     });
 

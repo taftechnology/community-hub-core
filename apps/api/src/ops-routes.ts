@@ -745,7 +745,7 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
             return jsonResponse(422, { error: "operator_target" });
           }
           if (finished.outcome === "reset_mark_skipped") {
-            deps.log("setup_code_mark_skipped_factor_remains");
+            deps.log("setup_code_mark_skipped_factor_remains:reset_by_support");
           }
 
           // After the commit. A send failure never changes the answer and is logged by kind only.
@@ -816,6 +816,10 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
           );
           if (person === null) {
             return empty(404);
+          }
+          // As the support reset does: an operator never issues a code to themself.
+          if (person.userId === operator.userId) {
+            return jsonResponse(422, { error: "self_issue" });
           }
 
           // Fail closed before anything is written: without a sender the person gets no notice.

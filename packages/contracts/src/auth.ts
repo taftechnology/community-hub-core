@@ -98,7 +98,7 @@ export const passkeyAuthenticateVerifyBody = z.strictObject({
 export const secondFactorPasskeyVerifyBody = passkeyAuthenticateVerifyBody;
 
 export const secondFactorSetupCodeBody = z.strictObject({
-  code: z.string().min(1),
+  code: z.string().min(1).max(64),
 });
 
 export const refreshSessionBody = z.strictObject({

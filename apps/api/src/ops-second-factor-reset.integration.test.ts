@@ -1635,7 +1635,7 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       });
       expectEmpty(answer, 204);
       expect(await setupCodeRequiredAt(target.userId)).toBeNull();
-      expect(logged).toEqual(["setup_code_mark_skipped_factor_remains"]);
+      expect(logged).toEqual(["setup_code_mark_skipped_factor_remains:reset_by_support"]);
       expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_support" }]);
 
       const after = await snapshot(target.userId);
