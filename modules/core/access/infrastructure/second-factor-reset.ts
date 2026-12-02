@@ -5,12 +5,18 @@ import { isMember, lockOrganisation } from "./membership.js";
 
 const DENIED = "access.permission.denied";
 const RESET = "access.second_factor.reset";
+const SETUP_CODE_ISSUE = "access.setup_code.issue";
+const SETUP_CODE_ISSUED = "access.setup_code.issued";
 
 export type AuthoriseSecondFactorResetResult = "forbidden" | "self_reset" | "not_found" | "ok";
+
+/** The purpose a denial row carries: the reset's by default, or the set-up code issue's. */
+export type SecondFactorAccessPurpose = typeof RESET | typeof SETUP_CODE_ISSUE;
 
 export type SecondFactorResetAccessInput = {
   readonly actorUserId: string;
   readonly targetUserId: string;
+  readonly purpose?: SecondFactorAccessPurpose | undefined;
 };
 
 async function readOrganisationRoles(tx: AppTransaction, userId: string): Promise<Set<string>> {
@@ -27,18 +33,20 @@ async function writeDenial(
   tx: AppTransaction,
   actorUserId: string,
   targetUserId: string,
+  purpose: SecondFactorAccessPurpose,
 ): Promise<void> {
   await appendAuditEvent(tx, {
     actorKind: "user",
     actorId: actorUserId,
     action: DENIED,
-    purpose: RESET,
+    purpose,
     targetIds: [targetUserId],
   });
 }
 
 /**
- * Authorises a tenant admin second-factor reset inside the caller's `app` transaction. It takes
+ * Authorises a tenant admin second-factor reset, or a set-up code issue (`purpose`), inside the
+ * caller's `app` transaction. It takes
  * the organisation lock first, the same lock `grantRole`, `revokeRole` and `acceptInvitation` take,
  * so no organisation role of the resetter or the person changes until that transaction ends.
  * Refusals write committed denial rows and return a status rather than throwing.
@@ -51,29 +59,30 @@ export async function authoriseSecondFactorReset(
 
   const actorUserId = parseUuid(input.actorUserId);
   const targetUserId = parseUuid(input.targetUserId);
+  const purpose = input.purpose ?? RESET;
 
   const actorRoles = await readOrganisationRoles(tx, actorUserId);
   const actorIsOwner = actorRoles.has("org_owner");
   const actorIsAdmin = actorRoles.has("org_admin");
   if (!actorIsOwner && !actorIsAdmin) {
-    await writeDenial(tx, actorUserId, targetUserId);
+    await writeDenial(tx, actorUserId, targetUserId, purpose);
     return "forbidden";
   }
 
   if (actorUserId.toLowerCase() === targetUserId.toLowerCase()) {
-    await writeDenial(tx, actorUserId, targetUserId);
+    await writeDenial(tx, actorUserId, targetUserId, purpose);
     return "self_reset";
   }
 
   if (!(await isMember(tx, targetUserId))) {
-    await writeDenial(tx, actorUserId, targetUserId);
+    await writeDenial(tx, actorUserId, targetUserId, purpose);
     return "not_found";
   }
 
   if (!actorIsOwner) {
     const targetRoles = await readOrganisationRoles(tx, targetUserId);
     if (targetRoles.has("org_owner")) {
-      await writeDenial(tx, actorUserId, targetUserId);
+      await writeDenial(tx, actorUserId, targetUserId, purpose);
       return "forbidden";
     }
   }
@@ -115,7 +124,8 @@ export async function recordAdminReset(
 }
 
 /**
- * Writes the denial audit row when an admin reset returns `409 support_required`.
+ * Writes the denial audit row when an admin reset, or a set-up code issue, returns
+ * `409 support_required`. The purpose is the reset's unless the input names the issue's.
  */
 export async function recordSupportRequired(
   tx: AppTransaction,
@@ -123,5 +133,24 @@ export async function recordSupportRequired(
 ): Promise<void> {
   const actorUserId = parseUuid(input.actorUserId);
   const targetUserId = parseUuid(input.targetUserId);
-  await writeDenial(tx, actorUserId, targetUserId);
+  await writeDenial(tx, actorUserId, targetUserId, input.purpose ?? RESET);
+}
+
+/**
+ * Writes the success audit row after a set-up code issue commits in identity. Ids only: never the
+ * code.
+ */
+export async function recordSetupCodeIssued(
+  tx: AppTransaction,
+  input: SecondFactorResetAccessInput,
+): Promise<void> {
+  const actorUserId = parseUuid(input.actorUserId);
+  const targetUserId = parseUuid(input.targetUserId);
+  await appendAuditEvent(tx, {
+    actorKind: "user",
+    actorId: actorUserId,
+    action: SETUP_CODE_ISSUED,
+    purpose: SETUP_CODE_ISSUE,
+    targetIds: [targetUserId],
+  });
 }

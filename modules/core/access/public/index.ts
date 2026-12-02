@@ -50,6 +50,10 @@ defineAuditPurpose("people.minor_view.life_event_place");
 defineAuditPurpose("people.minor_view.life_event_notes");
 defineAuditAction("access.second_factor.reset");
 defineAuditPurpose("access.second_factor.reset");
+// Issuing a set-up code (ADR 0024). The action is written once per issue; denials use the purpose
+// with the existing denied action.
+defineAuditAction("access.setup_code.issued");
+defineAuditPurpose("access.setup_code.issue");
 
 export { AccessError } from "../domain/error.js";
 export type { InvitationAddresses } from "../domain/invitation-addresses.js";
@@ -100,8 +104,10 @@ export { deleteBlockers, type DeleteBlockersResult } from "../infrastructure/del
 export {
   authoriseSecondFactorReset,
   recordAdminReset,
+  recordSetupCodeIssued,
   recordSupportRequired,
   targetInOtherOrganisation,
   type AuthoriseSecondFactorResetResult,
+  type SecondFactorAccessPurpose,
   type SecondFactorResetAccessInput,
 } from "../infrastructure/second-factor-reset.js";

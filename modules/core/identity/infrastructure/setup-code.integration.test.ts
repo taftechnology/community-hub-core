@@ -12,23 +12,32 @@ import { base32Decode, stepAt, totpCode } from "../domain/totp.js";
 import {
   IdentityError,
   confirmTotpSetup,
+  deleteSetupCode,
   enterSetupCode,
   formatSetupCode,
+  grantOperator,
+  issueSetupCode,
+  issueSetupCodeBySupport,
+  normaliseSetupCode,
   readSessionWithKind,
   readSetupCodeStatus,
   requireSetupCode,
+  sendSetupCodeNotice,
   startTotpSetup,
+  type SecondFactorNoticeLogFields,
 } from "../public/index.js";
 import { deriveIdentityEmailKeys } from "./email-lookup.js";
 import { hmac } from "./hmac.js";
 import { insertIdentityUser } from "./identity-user.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
-import { createSession, sessionAccessHash } from "./session.js";
+import { createSession, sessionAccessHash, type SessionTokens } from "./session.js";
 import { writeSetupCodeTx } from "./setup-code.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const ADMIN_RP_ID = "admin.example.test";
 const NON_ADMIN_RP_ID = "ops.example.test";
+const OPS_RP_ID = "ops.example.test";
+const ENROLMENT_CODE = "A".repeat(26);
 
 type Runtime = {
   productOnlyUrl: string;
@@ -1401,6 +1410,831 @@ describe("writeSetupCodeTx and enterSetupCode", () => {
         select event from identity.second_factor_events where user_id = ${userId}
       `;
       expect(eventRow?.event).toBe("verify_failed");
+    });
+  });
+});
+
+async function findSecondFactorLockWaiterPid(
+  observer: Sql,
+  userId: string,
+  holderPid: number,
+  isSettled: () => boolean,
+): Promise<number | null> {
+  const pollStart = Date.now();
+  while (Date.now() - pollStart < 5_000) {
+    if (isSettled()) {
+      return null;
+    }
+    const waitingRows = await observer<{ pid: number }[]>`
+      with lock_key as (
+        select hashtextextended('2fa:' || ${userId}::uuid::text, 0) as key
+      )
+      select a.pid
+      from pg_stat_activity a
+      join pg_locks l on l.pid = a.pid
+      cross join lock_key
+      where a.wait_event_type = 'Lock'
+        and a.wait_event = 'advisory'
+        and l.locktype = 'advisory'
+        and l.objsubid = 1
+        and not l.granted
+        and l.classid::bigint = ((lock_key.key >> 32) & 4294967295::bigint)
+        and l.objid::bigint = (lock_key.key & 4294967295::bigint)
+        and a.pid <> ${holderPid}
+    `;
+    if (waitingRows[0] !== undefined) {
+      return waitingRows[0].pid;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  return null;
+}
+
+describe("issueSetupCode, deleteSetupCode, issueSetupCodeBySupport and sendSetupCodeNotice", () => {
+  const kms = createLocalKmsPort();
+
+  async function freshTenantSession(
+    sql: Sql,
+    userId: string,
+    now: Date,
+    overrides?: {
+      factor?: "otp_totp" | "otp_backup_code";
+      recoveryUntil?: Date | null;
+      freshFactorAt?: Date | null;
+    },
+  ): Promise<SessionTokens> {
+    return createSession(sql, kms, KEY_ARN, {
+      userId,
+      now,
+      kind: "tenant",
+      factor: overrides?.factor ?? "otp_totp",
+      freshFactorAt: overrides?.freshFactorAt === undefined ? now : overrides.freshFactorAt,
+      recoveryUntil: overrides?.recoveryUntil ?? null,
+    });
+  }
+
+  async function newMarkedTarget(sql: Sql, email: string, now: Date): Promise<string> {
+    const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, { email });
+    await requireSetupCode(sql, { userId, now });
+    return userId;
+  }
+
+  async function readCodeRow(sql: Sql, userId: string) {
+    return sql<
+      {
+        code_hash: Uint8Array;
+        issued_by: string;
+        expires_at: Date;
+        failed_attempts: number;
+        created_at: Date;
+      }[]
+    >`
+      select code_hash, issued_by, expires_at, failed_attempts, created_at
+      from identity.setup_codes
+      where user_id = ${userId}
+    `;
+  }
+
+  async function readFreshFactorAt(sql: Sql, userId: string): Promise<Date | null | undefined> {
+    const rows = await sql<{ fresh_factor_at: Date | null }[]>`
+      select fresh_factor_at from identity.sessions
+      where user_id = ${userId} and kind = 'tenant'
+      order by access_expires_at desc
+      limit 1
+    `;
+    return rows[0]?.fresh_factor_at;
+  }
+
+  async function issueOnce(
+    sql: Sql,
+    issuerId: string,
+    targetUserId: string,
+    now: Date,
+  ): Promise<string> {
+    const tokens = await freshTenantSession(sql, issuerId, now);
+    const result = await issueSetupCode(sql, kms, KEY_ARN, {
+      accessToken: tokens.accessToken,
+      targetUserId,
+      otherOrganisation: false,
+      now,
+    });
+    if (result.outcome !== "issued") {
+      throw new Error("expected issued");
+    }
+    return result.code;
+  }
+
+  it("issues a 16-character code once, records setup_code_issued with the issuer as actor, and the code is accepted at entry", async () => {
+    const now = new Date("2026-12-02T04:00:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "issue-ok-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "issue-ok-target@example.test", now);
+      const tokens = await freshTenantSession(sql, issuer.userId, now);
+
+      const result = await issueSetupCode(sql, kms, KEY_ARN, {
+        accessToken: tokens.accessToken,
+        targetUserId: targetId,
+        otherOrganisation: false,
+        now,
+      });
+      expect(result.outcome).toBe("issued");
+      if (result.outcome !== "issued") {
+        throw new Error("expected issued");
+      }
+      expect(result.code).toMatch(/^[A-Z2-7]{16}$/);
+      expect(normaliseSetupCode(result.code)).toBe(result.code);
+
+      const rows = await readCodeRow(sql, targetId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.issued_by).toBe(issuer.userId);
+      expect(rows[0]?.failed_attempts).toBe(0);
+      expect(rows[0]?.created_at.toISOString()).toBe(now.toISOString());
+      expect(rows[0]?.expires_at.toISOString()).toBe(
+        new Date(now.getTime() + SEVEN_DAYS_MS).toISOString(),
+      );
+
+      const events = await sql<
+        {
+          event: string;
+          actor_user_id: string | null;
+          operator_event_id: string | null;
+          user_id: string;
+        }[]
+      >`
+        select event, actor_user_id, operator_event_id, user_id
+        from identity.second_factor_events
+        order by occurred_at
+      `;
+      expect(events).toEqual([
+        {
+          event: "setup_code_issued",
+          actor_user_id: issuer.userId,
+          operator_event_id: null,
+          user_id: targetId,
+        },
+      ]);
+      // Spec check 7 at function level: the code is in no identity event or operator event row.
+      const eventText = JSON.stringify([
+        await sql`select * from identity.second_factor_events`,
+        await sql`select * from identity.operator_events`,
+      ]);
+      expect(eventText).not.toContain(result.code);
+      expect(eventText).not.toContain(formatSetupCode(result.code));
+
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId: targetId,
+        now,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, { accessToken: sf.accessToken, code: result.code, now }),
+      ).resolves.toEqual({ outcome: "accepted" });
+    });
+  });
+
+  it("pin 2: the stored code_hash is the HMAC of the normalised code and never the code's own bytes", async () => {
+    const now = new Date("2026-12-02T04:05:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin2-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "pin2-target@example.test", now);
+
+      const code = await issueOnce(sql, issuer.userId, targetId, now);
+      const keys = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+      const codeBytes = new TextEncoder().encode(code);
+      const expected = await hmac(keys.bidx, "identity.setup_code", codeBytes);
+      const rows = await readCodeRow(sql, targetId);
+      expect(rows).toHaveLength(1);
+      const stored = Buffer.from(rows[0]!.code_hash);
+      expect(stored).not.toEqual(Buffer.from(codeBytes));
+      expect(stored.toString("utf8")).not.toContain(code);
+      expect(stored).toEqual(Buffer.from(expected));
+    });
+  });
+
+  it("pin 17: a re-issue makes the earlier code invalid and the new code accepted, leaving one row", async () => {
+    const now = new Date("2026-12-02T04:10:00.000Z");
+    const later = new Date(now.getTime() + 60_000);
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin17-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "pin17-target@example.test", now);
+
+      const firstCode = await issueOnce(sql, issuer.userId, targetId, now);
+      const secondCode = await issueOnce(sql, issuer.userId, targetId, later);
+      expect(secondCode).not.toBe(firstCode);
+      expect(await readCodeRow(sql, targetId)).toHaveLength(1);
+
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId: targetId,
+        now: later,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          code: firstCode,
+          now: later,
+        }),
+      ).resolves.toEqual({ outcome: "invalid" });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          code: secondCode,
+          now: later,
+        }),
+      ).resolves.toEqual({ outcome: "accepted" });
+    });
+  });
+
+  it("a re-issue gives the new code five fresh tries and seven days from its own issue (spec check 20)", async () => {
+    const t0 = new Date("2026-12-02T04:15:00.000Z");
+    const t1 = new Date(t0.getTime() + 24 * 60 * 60 * 1000);
+    const afterOldExpiry = new Date(t0.getTime() + SEVEN_DAYS_MS + 1_000);
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "check20-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "check20-target@example.test", t0);
+
+      const firstCode = await issueOnce(sql, issuer.userId, targetId, t0);
+      const sf0 = await createSession(sql, kms, KEY_ARN, {
+        userId: targetId,
+        now: t0,
+        kind: "second_factor",
+      });
+      for (let i = 0; i < 3; i += 1) {
+        await enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf0.accessToken,
+          code: wrongCodeFor(firstCode),
+          now: t0,
+        });
+      }
+      expect((await readCodeRow(sql, targetId))[0]?.failed_attempts).toBe(3);
+
+      const secondCode = await issueOnce(sql, issuer.userId, targetId, t1);
+      const row = (await readCodeRow(sql, targetId))[0];
+      expect(row?.failed_attempts).toBe(0);
+      expect(row?.expires_at.toISOString()).toBe(
+        new Date(t1.getTime() + SEVEN_DAYS_MS).toISOString(),
+      );
+
+      // Four wrong entries and then the right one: five tries on the new code, past the old
+      // code's seven days.
+      const sf1 = await createSession(sql, kms, KEY_ARN, {
+        userId: targetId,
+        now: afterOldExpiry,
+        kind: "second_factor",
+      });
+      for (let i = 0; i < 4; i += 1) {
+        await expect(
+          enterSetupCode(sql, kms, KEY_ARN, {
+            accessToken: sf1.accessToken,
+            code: wrongCodeFor(secondCode),
+            now: afterOldExpiry,
+          }),
+        ).resolves.toEqual({ outcome: "invalid" });
+      }
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf1.accessToken,
+          code: secondCode,
+          now: afterOldExpiry,
+        }),
+      ).resolves.toEqual({ outcome: "accepted" });
+    });
+  });
+
+  it("pin 18: a re-issue clears the accepted flag so a session that accepted the old code is refused at TOTP start", async () => {
+    const now = new Date("2026-12-02T04:20:00.000Z");
+    const later = new Date(now.getTime() + 30_000);
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin18-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "pin18-target@example.test", now);
+
+      const firstCode = await issueOnce(sql, issuer.userId, targetId, now);
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId: targetId,
+        now,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, { accessToken: sf.accessToken, code: firstCode, now }),
+      ).resolves.toEqual({ outcome: "accepted" });
+      const hash = await sessionAccessHash(sql, kms, KEY_ARN, sf.accessToken);
+      const [accepted] = await sql<{ setup_code_accepted_at: Date | null }[]>`
+        select setup_code_accepted_at from identity.sessions where access_hash = ${hash}
+      `;
+      expect(accepted?.setup_code_accepted_at).not.toBeNull();
+
+      await issueOnce(sql, issuer.userId, targetId, later);
+
+      const [cleared] = await sql<{ setup_code_accepted_at: Date | null }[]>`
+        select setup_code_accepted_at from identity.sessions where access_hash = ${hash}
+      `;
+      expect(cleared?.setup_code_accepted_at).toBeNull();
+      await expect(
+        startTotpSetup(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          now: later,
+          adminRpId: ADMIN_RP_ID,
+        }),
+      ).resolves.toEqual({ outcome: "setup_code_required" });
+      expect(
+        await sql`select id from identity.totp_credentials where user_id = ${targetId}`,
+      ).toHaveLength(0);
+    });
+  });
+
+  it("pin 19: one fresh check gives one issue and a second issue with it is fresh_required", async () => {
+    const now = new Date("2026-12-02T04:25:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin19-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "pin19-target@example.test", now);
+      const tokens = await freshTenantSession(sql, issuer.userId, now);
+
+      const first = await issueSetupCode(sql, kms, KEY_ARN, {
+        accessToken: tokens.accessToken,
+        targetUserId: targetId,
+        otherOrganisation: false,
+        now,
+      });
+      expect(first.outcome).toBe("issued");
+      expect(await readFreshFactorAt(sql, issuer.userId)).toBeNull();
+      const hashAfterFirst = Buffer.from((await readCodeRow(sql, targetId))[0]!.code_hash);
+
+      await expect(
+        issueSetupCode(sql, kms, KEY_ARN, {
+          accessToken: tokens.accessToken,
+          targetUserId: targetId,
+          otherOrganisation: false,
+          now: new Date(now.getTime() + 1_000),
+        }),
+      ).resolves.toEqual({ outcome: "fresh_required" });
+      expect(Buffer.from((await readCodeRow(sql, targetId))[0]!.code_hash)).toEqual(hashAfterFirst);
+      expect(
+        await sql`select id from identity.second_factor_events where event = 'setup_code_issued'`,
+      ).toHaveLength(1);
+    });
+  });
+
+  it("answers fresh_required for an unknown token and a stale check, and throws invalid_input for self-issue", async () => {
+    const now = new Date("2026-12-02T04:27:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "edge19-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "edge19-target@example.test", now);
+
+      await expect(
+        issueSetupCode(sql, kms, KEY_ARN, {
+          accessToken: "not-a-token",
+          targetUserId: targetId,
+          otherOrganisation: false,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "fresh_required" });
+
+      const stale = await freshTenantSession(sql, issuer.userId, now, {
+        freshFactorAt: new Date(now.getTime() - 6 * 60 * 1000),
+      });
+      await expect(
+        issueSetupCode(sql, kms, KEY_ARN, {
+          accessToken: stale.accessToken,
+          targetUserId: targetId,
+          otherOrganisation: false,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "fresh_required" });
+
+      const fresh = await freshTenantSession(sql, issuer.userId, now);
+      await expect(
+        issueSetupCode(sql, kms, KEY_ARN, {
+          accessToken: fresh.accessToken,
+          targetUserId: issuer.userId,
+          otherOrganisation: false,
+          now,
+        }),
+      ).rejects.toMatchObject({ code: "invalid_input" });
+      expect(await readCodeRow(sql, targetId)).toHaveLength(0);
+    });
+  });
+
+  it("pin 20: a backup-code (recovery) session gets recovery_session and nothing is written", async () => {
+    const now = new Date("2026-12-02T04:30:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin20-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "pin20-target@example.test", now);
+
+      const viaBackupCode = await freshTenantSession(sql, issuer.userId, now, {
+        factor: "otp_backup_code",
+      });
+      await expect(
+        issueSetupCode(sql, kms, KEY_ARN, {
+          accessToken: viaBackupCode.accessToken,
+          targetUserId: targetId,
+          otherOrganisation: false,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "recovery_session" });
+
+      const inRecoveryWindow = await freshTenantSession(sql, issuer.userId, now, {
+        recoveryUntil: new Date(now.getTime() + 60 * 60 * 1000),
+      });
+      await expect(
+        issueSetupCode(sql, kms, KEY_ARN, {
+          accessToken: inRecoveryWindow.accessToken,
+          targetUserId: targetId,
+          otherOrganisation: false,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "recovery_session" });
+
+      expect(await readCodeRow(sql, targetId)).toHaveLength(0);
+      expect(
+        await sql`select id from identity.second_factor_events where event = 'setup_code_issued'`,
+      ).toHaveLength(0);
+    });
+  });
+
+  it("pin 21: a target with a live operator grant gets support_required, no code row, and the fresh check is spent", async () => {
+    const now = new Date("2026-12-02T04:35:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin21-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "pin21-target@example.test", now);
+      await grantOperator(sql, kms, KEY_ARN, {
+        userId: targetId,
+        roleKeys: ["platform_support"],
+        enrolmentCode: ENROLMENT_CODE,
+        opsRpId: OPS_RP_ID,
+        now,
+      });
+      const tokens = await freshTenantSession(sql, issuer.userId, now);
+
+      await expect(
+        issueSetupCode(sql, kms, KEY_ARN, {
+          accessToken: tokens.accessToken,
+          targetUserId: targetId,
+          otherOrganisation: false,
+          now: new Date(now.getTime() + 1_000),
+        }),
+      ).resolves.toEqual({ outcome: "support_required" });
+      expect(await readCodeRow(sql, targetId)).toHaveLength(0);
+      expect(await readFreshFactorAt(sql, issuer.userId)).toBeNull();
+      expect(
+        await sql`select id from identity.second_factor_events where event = 'setup_code_issued'`,
+      ).toHaveLength(0);
+    });
+  });
+
+  it("otherOrganisation: true gets support_required with no code row and the fresh check spent", async () => {
+    const now = new Date("2026-12-02T04:37:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "other-org-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "other-org-target@example.test", now);
+      const tokens = await freshTenantSession(sql, issuer.userId, now);
+
+      await expect(
+        issueSetupCode(sql, kms, KEY_ARN, {
+          accessToken: tokens.accessToken,
+          targetUserId: targetId,
+          otherOrganisation: true,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "support_required" });
+      expect(await readCodeRow(sql, targetId)).toHaveLength(0);
+      expect(await readFreshFactorAt(sql, issuer.userId)).toBeNull();
+    });
+  });
+
+  it("an unmarked target and a target with a factor get setup_code_not_required and no code row", async () => {
+    const now = new Date("2026-12-02T04:40:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "notreq-issuer@example.test",
+      });
+      const unmarked = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "notreq-unmarked@example.test",
+      });
+      const enrolled = await newMarkedTarget(sql, "notreq-enrolled@example.test", now);
+      await insertVerifiedPasskey(sql, enrolled, ADMIN_RP_ID, now, true);
+
+      for (const targetUserId of [unmarked.userId, enrolled]) {
+        const tokens = await freshTenantSession(sql, issuer.userId, now);
+        await expect(
+          issueSetupCode(sql, kms, KEY_ARN, {
+            accessToken: tokens.accessToken,
+            targetUserId,
+            otherOrganisation: false,
+            now,
+          }),
+        ).resolves.toEqual({ outcome: "setup_code_not_required" });
+        expect(await readCodeRow(sql, targetUserId)).toHaveLength(0);
+      }
+      expect(
+        await sql`select id from identity.second_factor_events where event = 'setup_code_issued'`,
+      ).toHaveLength(0);
+    });
+  });
+
+  it("pin 58: issue takes the lower user id's 2fa lock first, so while it waits it holds no lock on the higher key", async () => {
+    const now = new Date("2026-12-02T04:45:00.000Z");
+    const runtime = loadRuntime();
+    const holder = createPlaintextDirectSql(runtime.productOnlyUrl);
+    const observer = createPlaintextDirectSql(runtime.productOnlyUrl);
+
+    let releaseLock: () => void = () => undefined;
+    const holdLock = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    let notifyLocked: () => void = () => undefined;
+    const locked = new Promise<void>((resolve) => {
+      notifyLocked = resolve;
+    });
+    let holderPid = 0;
+
+    try {
+      await withSql(async (sql) => {
+        const a = await insertIdentityUser(sql, kms, KEY_ARN, { email: "pin58-a@example.test" });
+        const b = await insertIdentityUser(sql, kms, KEY_ARN, { email: "pin58-b@example.test" });
+        // The issuer holds the lower id and the target the higher one, so a target-first order
+        // would take the higher key before it waits on the lower.
+        const [lowId, highId] = [a.userId, b.userId].sort();
+        if (lowId === undefined || highId === undefined) {
+          throw new Error("expected two ids");
+        }
+        await requireSetupCode(sql, { userId: highId, now });
+        const tokens = await freshTenantSession(sql, lowId, now);
+
+        const holderPromise = holder.begin(async (tx) => {
+          const pidRows = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+          holderPid = pidRows[0]!.pid;
+          await lockSecondFactor(tx, lowId);
+          notifyLocked();
+          await holdLock;
+        });
+
+        let settled = false;
+        let issuePromise: ReturnType<typeof issueSetupCode> | undefined;
+        try {
+          await Promise.race([locked, holderPromise]);
+          issuePromise = issueSetupCode(sql, kms, KEY_ARN, {
+            accessToken: tokens.accessToken,
+            targetUserId: highId,
+            otherOrganisation: false,
+            now,
+          }).finally(() => {
+            settled = true;
+          });
+
+          const waiterPid = await findSecondFactorLockWaiterPid(
+            observer,
+            lowId,
+            holderPid,
+            () => settled,
+          );
+          expect(waiterPid).not.toBeNull();
+          expect(settled).toBe(false);
+
+          const heldOnHigh = await observer<{ pid: number }[]>`
+            with lock_key as (
+              select hashtextextended('2fa:' || ${highId}::uuid::text, 0) as key
+            )
+            select l.pid
+            from pg_locks l
+            cross join lock_key
+            where l.locktype = 'advisory'
+              and l.objsubid = 1
+              and l.granted
+              and l.classid::bigint = ((lock_key.key >> 32) & 4294967295::bigint)
+              and l.objid::bigint = (lock_key.key & 4294967295::bigint)
+              and l.pid = ${waiterPid ?? 0}
+          `;
+          expect(heldOnHigh).toHaveLength(0);
+
+          releaseLock();
+          await holderPromise;
+          await expect(issuePromise).resolves.toMatchObject({ outcome: "issued" });
+        } finally {
+          releaseLock();
+          await Promise.allSettled([issuePromise, holderPromise]);
+        }
+      });
+    } finally {
+      await holder.end({ timeout: 1 });
+      await observer.end({ timeout: 1 });
+    }
+  }, 20_000);
+
+  it("deleteSetupCode removes the row only when created_at matches the issue time", async () => {
+    const t0 = new Date("2026-12-02T04:50:00.000Z");
+    const t1 = new Date(t0.getTime() + 60_000);
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "delete-issuer@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "delete-target@example.test", t0);
+
+      await issueOnce(sql, issuer.userId, targetId, t0);
+      await deleteSetupCode(sql, { targetUserId: targetId, issuedAt: t1 });
+      expect(await readCodeRow(sql, targetId)).toHaveLength(1);
+
+      // A re-issue at t1 replaced the row; compensating for the first issue must not delete it.
+      await issueOnce(sql, issuer.userId, targetId, t1);
+      await deleteSetupCode(sql, { targetUserId: targetId, issuedAt: t0 });
+      expect(await readCodeRow(sql, targetId)).toHaveLength(1);
+
+      await deleteSetupCode(sql, { targetUserId: targetId, issuedAt: t1 });
+      expect(await readCodeRow(sql, targetId)).toHaveLength(0);
+
+      await expect(
+        deleteSetupCode(sql, { targetUserId: "not-a-uuid", issuedAt: t1 }),
+      ).rejects.toMatchObject({ code: "invalid_input" });
+    });
+  });
+
+  it("issueSetupCodeBySupport writes the operator event, the code row and setup_code_issued_by_support in one commit", async () => {
+    const now = new Date("2026-12-02T05:00:00.000Z");
+    await withSql(async (sql) => {
+      const operator = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "support-op@example.test",
+      });
+      const targetId = await newMarkedTarget(sql, "support-target@example.test", now);
+
+      const result = await issueSetupCodeBySupport(sql, kms, KEY_ARN, {
+        operatorUserId: operator.userId,
+        targetUserId: targetId,
+        ticketReference: "SUP-300",
+        now,
+      });
+      if (result.outcome !== "issued") {
+        throw new Error("expected issued");
+      }
+      expect(result.code).toMatch(/^[A-Z2-7]{16}$/);
+
+      const operatorEvents = await sql<
+        { id: string; user_id: string; action: string; target_user_id: string; ticket: string }[]
+      >`
+        select id, user_id, action, target_user_id, ticket_reference as ticket
+        from identity.operator_events
+        where action = 'setup_code_issue'
+      `;
+      expect(operatorEvents).toEqual([
+        {
+          id: result.eventId,
+          user_id: operator.userId,
+          action: "setup_code_issue",
+          target_user_id: targetId,
+          ticket: "SUP-300",
+        },
+      ]);
+      const rows = await readCodeRow(sql, targetId);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.issued_by).toBe(operator.userId);
+      expect(rows[0]?.expires_at.toISOString()).toBe(
+        new Date(now.getTime() + SEVEN_DAYS_MS).toISOString(),
+      );
+      const factorEvents = await sql<
+        { event: string; user_id: string; actor_user_id: string; operator_event_id: string }[]
+      >`
+        select event, user_id, actor_user_id, operator_event_id
+        from identity.second_factor_events
+      `;
+      expect(factorEvents).toEqual([
+        {
+          event: "setup_code_issued_by_support",
+          user_id: targetId,
+          actor_user_id: operator.userId,
+          operator_event_id: result.eventId,
+        },
+      ]);
+      const everything = JSON.stringify([
+        await sql`select * from identity.second_factor_events`,
+        await sql`select * from identity.operator_events`,
+      ]);
+      expect(everything).not.toContain(result.code);
+      expect(everything).not.toContain(formatSetupCode(result.code));
+
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId: targetId,
+        now,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, { accessToken: sf.accessToken, code: result.code, now }),
+      ).resolves.toEqual({ outcome: "accepted" });
+    });
+  });
+
+  it("issueSetupCodeBySupport refuses a live operator grant, an unmarked user and an enrolled user and writes nothing", async () => {
+    const now = new Date("2026-12-02T05:05:00.000Z");
+    await withSql(async (sql) => {
+      const operator = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "support-op2@example.test",
+      });
+      const granted = await newMarkedTarget(sql, "support-granted@example.test", now);
+      await grantOperator(sql, kms, KEY_ARN, {
+        userId: granted,
+        roleKeys: ["platform_support"],
+        enrolmentCode: ENROLMENT_CODE,
+        opsRpId: OPS_RP_ID,
+        now,
+      });
+      const unmarked = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "support-unmarked@example.test",
+      });
+      const enrolled = await newMarkedTarget(sql, "support-enrolled@example.test", now);
+      await insertVerifiedPasskey(sql, enrolled, ADMIN_RP_ID, now, true);
+
+      const cases: [string, "operator_target" | "setup_code_not_required"][] = [
+        [granted, "operator_target"],
+        [unmarked.userId, "setup_code_not_required"],
+        [enrolled, "setup_code_not_required"],
+      ];
+      for (const [targetUserId, outcome] of cases) {
+        await expect(
+          issueSetupCodeBySupport(sql, kms, KEY_ARN, {
+            operatorUserId: operator.userId,
+            targetUserId,
+            ticketReference: "SUP-301",
+            now,
+          }),
+        ).resolves.toEqual({ outcome });
+      }
+      expect(await sql`select user_id from identity.setup_codes`).toHaveLength(0);
+      expect(
+        await sql`select id from identity.operator_events where action = 'setup_code_issue'`,
+      ).toHaveLength(0);
+      expect(
+        await sql`select id from identity.second_factor_events where event like 'setup_code%'`,
+      ).toHaveLength(0);
+    });
+  });
+
+  it("sendSetupCodeNotice sends kind setup_code_issued with only to and kind, and logs only the kind on failure", async () => {
+    await withSql(async (sql) => {
+      const address = "setup-notice@example.test";
+      const user = await insertIdentityUser(sql, kms, KEY_ARN, { email: address });
+
+      const notice = new MemoryNotice();
+      const logs: SecondFactorNoticeLogFields[] = [];
+      await sendSetupCodeNotice(
+        sql,
+        kms,
+        KEY_ARN,
+        { notice, log: (fields) => logs.push(fields) },
+        { userId: user.userId },
+      );
+      expect(notice.calls).toEqual([{ to: address, kind: "setup_code_issued" }]);
+      expect(Object.keys(notice.calls[0] ?? {}).sort()).toEqual(["kind", "to"]);
+      expect(logs).toEqual([]);
+
+      const failLogs: SecondFactorNoticeLogFields[] = [];
+      await expect(
+        sendSetupCodeNotice(
+          sql,
+          kms,
+          KEY_ARN,
+          {
+            notice: {
+              send() {
+                return Promise.reject(new Error(`smtp failed for ${address}`));
+              },
+            },
+            log: (fields) => failLogs.push(fields),
+          },
+          { userId: user.userId },
+        ),
+      ).resolves.toBeUndefined();
+      await expect(
+        sendSetupCodeNotice(
+          sql,
+          kms,
+          KEY_ARN,
+          { notice, log: (fields) => failLogs.push(fields) },
+          { userId: newId() },
+        ),
+      ).resolves.toBeUndefined();
+      expect(failLogs).toEqual([
+        { event: "second_factor_notice_failed", kind: "setup_code_issued" },
+        { event: "second_factor_notice_failed", kind: "setup_code_issued" },
+      ]);
+      expect(JSON.stringify(failLogs)).not.toContain(address);
+      expect(JSON.stringify(failLogs)).not.toContain(user.userId);
     });
   });
 });

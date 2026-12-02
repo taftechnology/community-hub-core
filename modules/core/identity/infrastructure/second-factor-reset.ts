@@ -12,8 +12,9 @@ import {
   sendFactorNotice,
   type SecondFactorNoticeDeps,
 } from "./second-factor.js";
-import { lockSecondFactor } from "./second-factor-lock.js";
+import { lockSecondFactor, lockSecondFactorPair } from "./second-factor-lock.js";
 import { sessionAccessHash, type SessionFactor, type SessionKind } from "./session.js";
+import { markUserForSetupCodeInTx } from "./setup-code.js";
 
 export type ReadSessionFreshnessInput = {
   accessToken: string;
@@ -56,9 +57,12 @@ export type RunSupportResetS3Input = {
   eventId: string;
   adminRpId: string | null;
   now: Date;
+  /** Marks the person for a set-up code in the same transaction, when no factor remains. */
+  markForSetupCode?: boolean | undefined;
 };
 
-export type RunSupportResetS3Result = { outcome: "reset" } | { outcome: "operator_target" };
+export type RunSupportResetS3Result =
+  { outcome: "reset" } | { outcome: "reset_mark_skipped" } | { outcome: "operator_target" };
 
 export type ResetNoticeKind = "reset_by_admin" | "reset_by_support";
 
@@ -207,15 +211,7 @@ export async function runAdminResetB(
 
   try {
     return await sql.begin(async (tx): Promise<RunAdminResetBResult> => {
-      const firstLockId =
-        resolved.userId < input.targetUserId ? resolved.userId : input.targetUserId;
-      const secondLockId =
-        resolved.userId < input.targetUserId ? input.targetUserId : resolved.userId;
-
-      await lockSecondFactor(tx, firstLockId);
-      if (secondLockId !== firstLockId) {
-        await lockSecondFactor(tx, secondLockId);
-      }
+      await lockSecondFactorPair(tx, resolved.userId, input.targetUserId);
       await lockOperatorUser(tx, input.targetUserId);
 
       const liveOperatorGrant = await hasLiveOperatorGrant(tx, input.targetUserId, input.now);
@@ -278,7 +274,11 @@ export async function runSupportResetS1(
   });
 }
 
-/** Completes step S3 of a support reset by deleting tenant factors and tenant/second_factor sessions and recording reset_by_support. */
+/**
+ * Completes step S3 of a support reset by deleting tenant factors and tenant/second_factor sessions
+ * and recording reset_by_support. With `markForSetupCode` it also marks the person for a set-up code
+ * in the same transaction, unless a factor on another rp_id survives (`reset_mark_skipped`).
+ */
 export async function runSupportResetS3(
   sql: Sql,
   input: RunSupportResetS3Input,
@@ -300,6 +300,17 @@ export async function runSupportResetS3(
       actorUserId: input.operatorUserId,
       operatorEventId: input.eventId,
     });
+    if (input.markForSetupCode === true) {
+      // Same transaction, under the locks held above, so the factor removal and the mark commit
+      // together. A factor on another rp_id survives the delete; then nothing is marked.
+      const marked = await markUserForSetupCodeInTx(tx, {
+        userId: input.targetUserId,
+        now: input.now,
+      });
+      if (marked === "in_use") {
+        return { outcome: "reset_mark_skipped" };
+      }
+    }
     return { outcome: "reset" };
   });
 }

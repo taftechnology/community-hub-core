@@ -21,6 +21,7 @@ const NOTICE_TEXT_BY_KIND: Record<SecondFactorNoticeKind, string> = {
     "An administrator of your organisation reset the two-factor sign-in for your Community Hub account and signed you out",
   reset_by_support:
     "Community Hub support reset the two-factor sign-in for your Community Hub account and signed you out",
+  setup_code_issued: "A set-up code was issued for your Community Hub account",
 };
 
 const OWNER_CLOSING = "If this wasn't you, contact your organisation's owner.";
@@ -35,6 +36,8 @@ const NOTICE_CLOSING_BY_KIND: Record<SecondFactorNoticeKind, string> = {
     "Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, contact your organisation's owner.",
   reset_by_support:
     "Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, reply to your support ticket or contact Community Hub support.",
+  setup_code_issued:
+    "Your parish administrator will give it to you by phone or in person. If you did not expect this, contact your parish.",
 };
 
 function errorClassOf(error: unknown): string | undefined {

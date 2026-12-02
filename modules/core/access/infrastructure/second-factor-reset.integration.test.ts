@@ -16,6 +16,7 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
+import { isAuditAction, isAuditPurpose } from "@community-hub/kernel/module";
 
 import { CATALOGUE_PERMISSIONS } from "../domain/role.js";
 import {
@@ -24,6 +25,7 @@ import {
   createCustomRole,
   grantRole,
   recordAdminReset,
+  recordSetupCodeIssued,
   recordSupportRequired,
   revokeRole,
   targetInOtherOrganisation,
@@ -57,6 +59,8 @@ const REQUEST_ID = "55555555-5555-4555-8555-555555555555";
 const NOW = new Date("2026-11-29T00:00:00.000Z");
 const DENIED = "access.permission.denied";
 const RESET = "access.second_factor.reset";
+const ISSUE = "access.setup_code.issue";
+const ISSUED = "access.setup_code.issued";
 
 function loadRuntime(): Runtime {
   return JSON.parse(readFileSync(RUNTIME, "utf8")) as Runtime;
@@ -685,6 +689,144 @@ describe("second-factor reset access service", () => {
 
       const orgBAudits = await inScope(app, orgB, (tx) => readAuditRows(tx));
       expect(orgBAudits.filter((row) => row.purpose === RESET)).toEqual([]);
+    });
+  });
+});
+
+describe("set-up code issue access service", () => {
+  it("registers the issue action and purpose", () => {
+    expect(isAuditAction(ISSUED)).toBe(true);
+    expect(isAuditPurpose(ISSUE)).toBe(true);
+    expect(isAuditPurpose(ISSUED)).toBe(false);
+  });
+
+  it("pin 22: the issue denial rows carry purpose access.setup_code.issue and the reset's rows keep the reset purpose", async () => {
+    await withTwoParishes(async ({ app, orgA, orgB, ownerA, ownerB }) => {
+      const { staff, orgAdmin, secondOwner, member } = await inScope(app, orgA, async (tx) => {
+        const { userId: staff } = await seedRoleMember(tx, ownerA, "staff");
+        const { userId: orgAdmin } = await seedRoleMember(tx, ownerA, "org_admin");
+        const { userId: secondOwner } = await seedRoleMember(tx, ownerA, "org_owner");
+        const { userId: member } = await seedRoleMember(tx, ownerA, "staff");
+        return { staff, orgAdmin, secondOwner, member };
+      });
+      const { userId: orgBOnly } = await inScope(app, orgB, (tx) =>
+        seedRoleMember(tx, ownerB, "staff"),
+      );
+
+      const cases: [string, string, string, string][] = [
+        // [actor, target, expected outcome, label]
+        [staff, member, "forbidden", "role"],
+        [ownerA, ownerA, "self_reset", "self"],
+        [ownerA, orgBOnly, "not_found", "not a member"],
+        [orgAdmin, secondOwner, "forbidden", "owner protection"],
+      ];
+
+      for (const [actor, target, expected, label] of cases) {
+        const issue = await inScope(app, orgA, async (tx) => {
+          const before = await readAuditRows(tx, DENIED);
+          const outcome = await authoriseSecondFactorReset(tx, {
+            actorUserId: actor,
+            targetUserId: target,
+            purpose: ISSUE,
+          });
+          const after = await readAuditRows(tx, DENIED);
+          return { outcome, rows: after.slice(before.length) };
+        });
+        expect(issue.outcome, label).toBe(expected);
+        expect(issue.rows, label).toEqual([
+          {
+            actor_kind: "user",
+            actor_id: actor,
+            action: DENIED,
+            purpose: ISSUE,
+            target_ids: [target],
+          },
+        ]);
+
+        const reset = await inScope(app, orgA, async (tx) => {
+          const before = await readAuditRows(tx, DENIED);
+          const outcome = await authoriseSecondFactorReset(tx, {
+            actorUserId: actor,
+            targetUserId: target,
+          });
+          const after = await readAuditRows(tx, DENIED);
+          return { outcome, rows: after.slice(before.length) };
+        });
+        expect(reset.outcome, label).toBe(expected);
+        expect(reset.rows, label).toEqual([
+          {
+            actor_kind: "user",
+            actor_id: actor,
+            action: DENIED,
+            purpose: RESET,
+            target_ids: [target],
+          },
+        ]);
+      }
+    });
+  });
+
+  it("pin 22 (support required): recordSupportRequired takes the purpose and defaults to the reset's", async () => {
+    await withTwoParishes(async ({ app, orgA, ownerA }) => {
+      const { userId: target } = await inScope(app, orgA, (tx) =>
+        seedRoleMember(tx, ownerA, "staff"),
+      );
+
+      const rows = await inScope(app, orgA, async (tx) => {
+        const before = await readAuditRows(tx);
+        await recordSupportRequired(tx, {
+          actorUserId: ownerA,
+          targetUserId: target,
+          purpose: ISSUE,
+        });
+        await recordSupportRequired(tx, { actorUserId: ownerA, targetUserId: target });
+        const after = await readAuditRows(tx);
+        return after.slice(before.length);
+      });
+      expect(rows).toEqual([
+        {
+          actor_kind: "user",
+          actor_id: ownerA,
+          action: DENIED,
+          purpose: ISSUE,
+          target_ids: [target],
+        },
+        {
+          actor_kind: "user",
+          actor_id: ownerA,
+          action: DENIED,
+          purpose: RESET,
+          target_ids: [target],
+        },
+      ]);
+    });
+  });
+
+  it("recordSetupCodeIssued writes action access.setup_code.issued with purpose access.setup_code.issue and ids only", async () => {
+    await withTwoParishes(async ({ app, orgA, orgB, ownerA, ownerB }) => {
+      const { userId: target } = await inScope(app, orgA, (tx) =>
+        seedRoleMember(tx, ownerA, "staff"),
+      );
+      await inScope(app, orgB, (tx) => seedRoleMember(tx, ownerB, "staff"));
+
+      const rows = await inScope(app, orgA, async (tx) => {
+        const before = await readAuditRows(tx);
+        await recordSetupCodeIssued(tx, { actorUserId: ownerA, targetUserId: target });
+        const after = await readAuditRows(tx);
+        return after.slice(before.length);
+      });
+      expect(rows).toEqual([
+        {
+          actor_kind: "user",
+          actor_id: ownerA,
+          action: ISSUED,
+          purpose: ISSUE,
+          target_ids: [target],
+        },
+      ]);
+
+      const orgBRows = await inScope(app, orgB, (tx) => readAuditRows(tx, ISSUED));
+      expect(orgBRows).toEqual([]);
     });
   });
 });

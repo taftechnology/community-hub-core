@@ -7,7 +7,8 @@ export type SecondFactorNoticeKind =
   | "passkey_removed"
   | "backup_codes_made"
   | "reset_by_admin"
-  | "reset_by_support";
+  | "reset_by_support"
+  | "setup_code_issued";
 
 export type SecondFactorNotice = {
   send(input: { to: string; kind: SecondFactorNoticeKind }): Promise<void>;

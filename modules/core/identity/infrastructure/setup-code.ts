@@ -3,18 +3,22 @@ import type { Sql, TransactionSql } from "postgres";
 
 import { IdentityError } from "../domain/error.js";
 import { generateSetupCode, normaliseSetupCode } from "../domain/setup-code.js";
-import type { IdentityEmailKeys } from "./email-lookup.js";
+import { deriveIdentityEmailKeys, type IdentityEmailKeys } from "./email-lookup.js";
 import { hmac } from "./hmac.js";
+import { appendOperatorEvent, lockOperatorUser } from "./operator.js";
 import {
   appendSecondFactorEvent,
+  consumeFreshFactorInTx,
   consumeSessionAttempt,
   hasReachedHourlyFailureLimit,
   hasSecondFactor,
   readActiveSessionInTx,
   resolveSessionBeforeLock,
+  sendFactorNotice,
+  type SecondFactorNoticeDeps,
 } from "./second-factor.js";
-import { lockSecondFactor } from "./second-factor-lock.js";
-import { endTenantSessions } from "./second-factor-reset.js";
+import { lockSecondFactor, lockSecondFactorPair } from "./second-factor-lock.js";
+import { endTenantSessions, hasLiveOperatorGrant } from "./second-factor-reset.js";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SETUP_CODE_LABEL = "identity.setup_code";
@@ -50,6 +54,44 @@ export type EnterSetupCodeResult =
   | { outcome: "invalid" }
   | { outcome: "limited" }
   | { outcome: "refused" };
+
+export type IssueSetupCodeInput = {
+  accessToken: string;
+  targetUserId: string;
+  /** The route's `app.user_in_other_organisation` answer; identity never calls an `app.` function. */
+  otherOrganisation: boolean;
+  now: Date;
+};
+
+export type IssueSetupCodeResult =
+  | { outcome: "issued"; code: string }
+  | { outcome: "fresh_required" }
+  | { outcome: "recovery_session" }
+  | { outcome: "support_required" }
+  | { outcome: "setup_code_not_required" };
+
+export type DeleteSetupCodeInput = {
+  targetUserId: string;
+  /** The `now` the issue used: it is the row's `created_at`. */
+  issuedAt: Date;
+};
+
+export type IssueSetupCodeBySupportInput = {
+  operatorUserId: string;
+  targetUserId: string;
+  ticketReference: string;
+  requestId?: string | undefined;
+  now: Date;
+};
+
+export type IssueSetupCodeBySupportResult =
+  | { outcome: "issued"; code: string; eventId: string }
+  | { outcome: "operator_target" }
+  | { outcome: "setup_code_not_required" };
+
+export type SendSetupCodeNoticeInput = {
+  userId: string;
+};
 
 /**
  * Marks a user as requiring a set-up code when they hold no second factor, and removes any
@@ -297,4 +339,167 @@ export async function enterSetupCode(
     await appendSecondFactorEvent(tx, session.user_id, "verify_failed", input.now);
     return { outcome: "invalid" };
   });
+}
+
+/**
+ * True when the user is marked for a set-up code and holds no second factor. The caller holds
+ * `lockSecondFactor(tx, userId)`, so a factor cannot land between this read and the write.
+ */
+async function isAwaitingSetupCodeInTx(tx: TransactionSql, userId: string): Promise<boolean> {
+  const rows = await tx<{ setup_code_required_at: Date | null }[]>`
+    select setup_code_required_at
+    from identity.users
+    where id = ${userId}
+  `;
+  const user = rows[0];
+  if (user === undefined || user.setup_code_required_at === null) {
+    return false;
+  }
+  return !(await hasSecondFactor(tx, userId, null));
+}
+
+/**
+ * Issues a set-up code for a marked person with no factor, on behalf of a tenant issuer. One
+ * transaction, in the order of `runAdminResetB`: the issuer's session is resolved before locking;
+ * the `2fa:` locks of issuer and target are taken in sorted order, then the target's operator
+ * lock; the issuer's fresh check is consumed (a refusal after that commits with only the fresh
+ * check spent, so one fresh check gives at most one attempt); then `support_required` for another
+ * organisation or a live operator grant, `setup_code_not_required` for an unmarked person or one
+ * with a factor; else the code row and `setup_code_issued` with the issuer as actor. The plain
+ * code is returned once and is stored only as an HMAC.
+ */
+export async function issueSetupCode(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  input: IssueSetupCodeInput,
+): Promise<IssueSetupCodeResult> {
+  if (!UUID_REGEX.test(input.targetUserId)) {
+    throw new IdentityError("invalid_input");
+  }
+  const targetUserId = input.targetUserId.toLowerCase();
+  const resolved = await resolveSessionBeforeLock(sql, kms, keyArn, input.accessToken);
+  if (resolved === null) {
+    return { outcome: "fresh_required" };
+  }
+  if (resolved.userId.toLowerCase() === targetUserId) {
+    throw new IdentityError("invalid_input");
+  }
+
+  return sql.begin(async (tx): Promise<IssueSetupCodeResult> => {
+    await lockSecondFactorPair(tx, resolved.userId, targetUserId);
+    await lockOperatorUser(tx, targetUserId);
+
+    const liveOperatorGrant = await hasLiveOperatorGrant(tx, targetUserId, input.now);
+
+    const consumed = await consumeFreshFactorInTx(tx, {
+      sessionId: resolved.sessionId,
+      now: input.now,
+    });
+    if (consumed.outcome === "recovery") {
+      return { outcome: "recovery_session" };
+    }
+    if (consumed.outcome === "not_fresh") {
+      return { outcome: "fresh_required" };
+    }
+
+    if (input.otherOrganisation || liveOperatorGrant) {
+      return { outcome: "support_required" };
+    }
+    if (!(await isAwaitingSetupCodeInTx(tx, targetUserId))) {
+      return { outcome: "setup_code_not_required" };
+    }
+
+    const code = await writeSetupCodeTx(tx, resolved.keys, {
+      userId: targetUserId,
+      issuedBy: resolved.userId,
+      now: input.now,
+    });
+    await appendSecondFactorEvent(tx, targetUserId, "setup_code_issued", input.now, {
+      actorUserId: resolved.userId,
+    });
+    return { outcome: "issued", code };
+  });
+}
+
+/**
+ * The compensation step when the tenant audit row fails after `issueSetupCode` committed: deletes
+ * the target's code row only if its `created_at` is `issuedAt`, so a later re-issue is not removed.
+ */
+export async function deleteSetupCode(sql: Sql, input: DeleteSetupCodeInput): Promise<void> {
+  if (!UUID_REGEX.test(input.targetUserId)) {
+    throw new IdentityError("invalid_input");
+  }
+  await sql`
+    delete from identity.setup_codes
+    where user_id = ${input.targetUserId}
+      and created_at = ${input.issuedAt.toISOString()}::timestamptz
+  `;
+}
+
+/**
+ * Issues a set-up code on behalf of a `platform_security` operator, in one transaction under
+ * `lockSecondFactor(target)` and `lockOperatorUser(target)`: the operator event
+ * (`setup_code_issue`, target and ticket), the code row and `setup_code_issued_by_support`. A live
+ * operator grant gives `operator_target`; an unmarked person or one with a factor gives
+ * `setup_code_not_required`; both write nothing.
+ */
+export async function issueSetupCodeBySupport(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  input: IssueSetupCodeBySupportInput,
+): Promise<IssueSetupCodeBySupportResult> {
+  if (!UUID_REGEX.test(input.operatorUserId) || !UUID_REGEX.test(input.targetUserId)) {
+    throw new IdentityError("invalid_input");
+  }
+  const keys = await deriveIdentityEmailKeys(sql, kms, keyArn);
+
+  return sql.begin(async (tx): Promise<IssueSetupCodeBySupportResult> => {
+    await lockSecondFactor(tx, input.targetUserId);
+    await lockOperatorUser(tx, input.targetUserId);
+
+    if (await hasLiveOperatorGrant(tx, input.targetUserId, input.now)) {
+      return { outcome: "operator_target" };
+    }
+    if (!(await isAwaitingSetupCodeInTx(tx, input.targetUserId))) {
+      return { outcome: "setup_code_not_required" };
+    }
+
+    const eventId = await appendOperatorEvent(tx, {
+      userId: input.operatorUserId,
+      action: "setup_code_issue",
+      targetUserId: input.targetUserId,
+      ticketReference: input.ticketReference,
+      requestId: input.requestId,
+      now: input.now,
+    });
+    const code = await writeSetupCodeTx(tx, keys, {
+      userId: input.targetUserId,
+      issuedBy: input.operatorUserId,
+      now: input.now,
+    });
+    await appendSecondFactorEvent(
+      tx,
+      input.targetUserId,
+      "setup_code_issued_by_support",
+      input.now,
+      { actorUserId: input.operatorUserId, operatorEventId: eventId },
+    );
+    return { outcome: "issued", code, eventId };
+  });
+}
+
+/**
+ * Decrypts the person's address inside identity and sends the `setup_code_issued` notice. The
+ * notice never carries the code. A failure is logged with the kind only and never thrown.
+ */
+export async function sendSetupCodeNotice(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  deps: SecondFactorNoticeDeps,
+  input: SendSetupCodeNoticeInput,
+): Promise<void> {
+  await sendFactorNotice(sql, kms, keyArn, input.userId, "setup_code_issued", deps);
 }

@@ -24,13 +24,23 @@ export {
   type SetupCodeCreationOutcome,
 } from "../infrastructure/email-lookup.js";
 export {
+  deleteSetupCode,
   enterSetupCode,
+  issueSetupCode,
+  issueSetupCodeBySupport,
   readSetupCodeStatus,
   requireSetupCode,
+  sendSetupCodeNotice,
+  type DeleteSetupCodeInput,
   type EnterSetupCodeInput,
   type EnterSetupCodeResult,
+  type IssueSetupCodeBySupportInput,
+  type IssueSetupCodeBySupportResult,
+  type IssueSetupCodeInput,
+  type IssueSetupCodeResult,
   type RequireSetupCodeInput,
   type RequireSetupCodeResult,
+  type SendSetupCodeNoticeInput,
   type SetupCodeStatusRow,
 } from "../infrastructure/setup-code.js";
 export { readUserEmails } from "../infrastructure/user-emails.js";

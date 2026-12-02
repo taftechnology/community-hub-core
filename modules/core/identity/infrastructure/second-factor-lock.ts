@@ -4,3 +4,20 @@ import type { TransactionSql } from "postgres";
 export async function lockSecondFactor(tx: TransactionSql, userId: string): Promise<void> {
   await tx`select pg_advisory_xact_lock(hashtextextended('2fa:' || ${userId}::uuid::text, 0))`;
 }
+
+/**
+ * Takes the `2fa:` locks of two users in sorted id order, so two calls naming the same pair in
+ * opposite roles cannot deadlock. Internal to identity; never re-export from public/.
+ */
+export async function lockSecondFactorPair(
+  tx: TransactionSql,
+  firstUserId: string,
+  secondUserId: string,
+): Promise<void> {
+  const lowId = firstUserId < secondUserId ? firstUserId : secondUserId;
+  const highId = firstUserId < secondUserId ? secondUserId : firstUserId;
+  await lockSecondFactor(tx, lowId);
+  if (highId !== lowId) {
+    await lockSecondFactor(tx, highId);
+  }
+}
