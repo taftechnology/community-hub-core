@@ -13,10 +13,12 @@ import { encodeCbor, type Cbor } from "../domain/cbor.js";
 import { IdentityError } from "../domain/error.js";
 import type { SecondFactorNotice, SecondFactorNoticeKind } from "../domain/second-factor-notice.js";
 import { base32Decode, stepAt, totpCode } from "../domain/totp.js";
+import { deriveIdentityEmailKeys } from "./email-lookup.js";
 import { insertIdentityUser } from "./identity-user.js";
 import { finishPasskeyAuthentication } from "./passkey.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
 import { createSession, sessionAccessHash } from "./session.js";
+import { writeSetupCodeTx } from "./setup-code.js";
 import {
   beginFreshPasskey,
   beginPasskeyAuthentication,
@@ -24,6 +26,7 @@ import {
   beginSecondStepPasskey,
   beginTenantPasskeyRegistration,
   confirmTotpSetup,
+  enterSetupCode,
   finishPasskeyRegistration,
   finishTenantPasskeyRegistration,
   listSecondFactors,
@@ -31,6 +34,7 @@ import {
   readSessionWithKind,
   regenerateBackupCodes,
   removePasskey,
+  requireSetupCode,
   signInWithPasskey,
   startTotpSetup,
   verifyFreshPasskey,
@@ -200,6 +204,7 @@ describe("passkeys", () => {
         await ownedDirect.end({ timeout: 1 });
       }
     }
+    await sql`delete from identity.setup_codes`;
     await sql`delete from identity.backup_codes`;
     await sql`delete from identity.totp_credentials`;
     await sql`delete from identity.sessions`;
@@ -4390,6 +4395,186 @@ describe("passkeys", () => {
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: tokens.accessToken, now: t1 }),
       ).toEqual({ userId });
+    });
+  });
+
+  // Pin 10
+  it("pin 10: a marked session without an accepted code gets setup_code_required from beginTenantPasskeyRegistration and writes no challenge row", async () => {
+    const now = new Date("2026-12-02T04:30:00.000Z");
+    const kms = createLocalKmsPort();
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin10-pk-opts@example.test",
+      });
+      await requireSetupCode(sql, { userId, now });
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+
+      await expect(
+        beginTenantPasskeyRegistration(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          now,
+          adminRpId: ADMIN_RP_ID,
+        }),
+      ).resolves.toEqual({ outcome: "setup_code_required" });
+
+      const challenges = await sql<{ id: string }[]>`
+        select id from identity.passkey_challenges where user_id = ${userId}
+      `;
+      expect(challenges).toHaveLength(0);
+    });
+  });
+
+  // Pin 11
+  it("pin 11: finishTenantPasskeyRegistration refuses a marked session without an accepted code even with a pre-mark challenge and writes no passkey", async () => {
+    const now = new Date("2026-12-02T04:35:00.000Z");
+    const kms = createLocalKmsPort();
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin11-pk-verify@example.test",
+      });
+
+      // Seed the registration challenge before the mark by hand.
+      const challengeId = newId();
+      const challenge = crypto.getRandomValues(new Uint8Array(32));
+      const expiresAt = new Date(now.getTime() + FIVE_MINUTES_MS);
+      await sql`
+        insert into identity.passkey_challenges (
+          id, user_id, kind, challenge, expires_at, rp_id, user_verification
+        ) values (
+          ${challengeId}, ${userId}, 'register', ${challenge}, ${expiresAt}, ${ADMIN_RP_ID}, 'required'
+        )
+      `;
+
+      await requireSetupCode(sql, { userId, now });
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const key = await signer();
+      const credId = crypto.getRandomValues(new Uint8Array(16));
+      const notice = new MemoryNotice();
+
+      await expect(
+        finishTenantPasskeyRegistration(
+          sql,
+          kms,
+          KEY_ARN,
+          {
+            accessToken: sf.accessToken,
+            now,
+            adminRpId: ADMIN_RP_ID,
+            clientDataJSON: clientData("webauthn.create", challenge, ADMIN_ORIGIN),
+            attestationObject: attestationObject(
+              authenticatorData({
+                rpId: ADMIN_RP_ID,
+                signCount: 0,
+                credentialId: credId,
+                cose: coseKey(key.x, key.y),
+                flags: 0x45,
+              }),
+            ),
+          },
+          { notice },
+        ),
+      ).resolves.toEqual({ outcome: "setup_code_required" });
+
+      expect(
+        await sql`select id from identity.passkey_credentials where user_id = ${userId}`,
+      ).toHaveLength(0);
+      const [challengeRow] = await sql<{ consumed_at: Date | null }[]>`
+        select consumed_at from identity.passkey_challenges where id = ${challengeId}
+      `;
+      expect(challengeRow?.consumed_at).toBeNull();
+      expect(
+        await sql`select id from identity.backup_codes where user_id = ${userId}`,
+      ).toHaveLength(0);
+      expect(
+        await sql`select id from identity.sessions where user_id = ${userId} and kind = 'tenant'`,
+      ).toHaveLength(0);
+      expect(notice.calls).toHaveLength(0);
+    });
+  });
+
+  it("code-unlocked passkey registration succeeds for the unlocked session while another session stays gated", async () => {
+    const now = new Date("2026-12-02T04:40:00.000Z");
+    const kms = createLocalKmsPort();
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pk-unlock-issuer@example.test",
+      });
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pk-unlock-user@example.test",
+      });
+      await requireSetupCode(sql, { userId, now });
+      const keys = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+      const code = await sql.begin((tx) =>
+        writeSetupCodeTx(tx, keys, { userId, issuedBy: issuer.userId, now }),
+      );
+      const sfA = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const sfB = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, { accessToken: sfA.accessToken, code, now }),
+      ).resolves.toEqual({ outcome: "accepted" });
+
+      await expect(
+        beginTenantPasskeyRegistration(sql, kms, KEY_ARN, {
+          accessToken: sfB.accessToken,
+          now,
+          adminRpId: ADMIN_RP_ID,
+        }),
+      ).resolves.toEqual({ outcome: "setup_code_required" });
+
+      const started = await beginTenantPasskeyRegistration(sql, kms, KEY_ARN, {
+        accessToken: sfA.accessToken,
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      expect(started.outcome).toBe("started");
+      if (started.outcome !== "started") {
+        throw new Error("expected started");
+      }
+      const key = await signer();
+      const credId = crypto.getRandomValues(new Uint8Array(16));
+      const enrolled = await finishTenantPasskeyRegistration(
+        sql,
+        kms,
+        KEY_ARN,
+        {
+          accessToken: sfA.accessToken,
+          now,
+          adminRpId: ADMIN_RP_ID,
+          clientDataJSON: clientData("webauthn.create", started.options.challenge, ADMIN_ORIGIN),
+          attestationObject: attestationObject(
+            authenticatorData({
+              rpId: ADMIN_RP_ID,
+              signCount: 0,
+              credentialId: credId,
+              cose: coseKey(key.x, key.y),
+              flags: 0x45,
+            }),
+          ),
+        },
+        { notice: new MemoryNotice() },
+      );
+      expect(enrolled.outcome).toBe("enrolled");
+      const [userRow] = await sql<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${userId}
+      `;
+      expect(userRow?.setup_code_required_at).toBeNull();
     });
   });
 });

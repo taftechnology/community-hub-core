@@ -56,7 +56,8 @@ export type SecondFactorEvent =
   | "setup_code_accepted"
   | "setup_code_issued_by_support";
 
-type SessionRow = {
+// Internal helper; not exported from public/.
+export type SessionRow = {
   id: string;
   user_id: string;
   kind: SessionKind;
@@ -66,6 +67,7 @@ type SessionRow = {
   fresh_factor_at: Date | null;
   recovery_until: Date | null;
   second_factor_attempts: number;
+  setup_code_accepted_at: Date | null;
 };
 
 export type StartTotpSetupInput = {
@@ -75,7 +77,9 @@ export type StartTotpSetupInput = {
 };
 
 export type StartTotpSetupResult =
-  { outcome: "started"; secret: string; otpauthUri: string } | { outcome: "refused" };
+  | { outcome: "started"; secret: string; otpauthUri: string }
+  | { outcome: "refused" }
+  | { outcome: "setup_code_required" };
 
 export type ConfirmTotpSetupInput = {
   accessToken: string;
@@ -87,7 +91,8 @@ export type ConfirmTotpSetupInput = {
 export type ConfirmTotpSetupResult =
   | { outcome: "confirmed"; backupCodes: string[]; tokens: SessionTokens }
   | { outcome: "confirmed"; backupCodes?: undefined; tokens?: undefined }
-  | { outcome: "refused" };
+  | { outcome: "refused" }
+  | { outcome: "setup_code_required" };
 
 export type VerifySecondStepMethod = "totp" | "backup_code";
 
@@ -166,7 +171,10 @@ async function decryptTotpKey(
   });
 }
 
-function isFreshFactor(session: SessionRow, now: Date): boolean {
+function isFreshFactor(
+  session: Pick<SessionRow, "recovery_until" | "factor" | "fresh_factor_at">,
+  now: Date,
+): boolean {
   return (
     session.recovery_until === null &&
     session.factor !== "otp_backup_code" &&
@@ -208,7 +216,8 @@ export async function resolveSessionBeforeLock(
   return { sessionId: row.id, userId: row.user_id, keys };
 }
 
-async function readActiveSessionInTx(
+// Internal helper; not exported from public/.
+export async function readActiveSessionInTx(
   tx: TransactionSql,
   sessionId: string,
   now: Date,
@@ -223,7 +232,8 @@ async function readActiveSessionInTx(
       access_expires_at,
       fresh_factor_at,
       recovery_until,
-      second_factor_attempts
+      second_factor_attempts,
+      setup_code_accepted_at
     from identity.sessions
     where id = ${sessionId}
   `;
@@ -326,6 +336,44 @@ export async function hasSecondFactor(
   return passkeyRows[0] !== undefined;
 }
 
+async function assertSetupCodeUnlocked(
+  tx: TransactionSql,
+  session: SessionRow,
+): Promise<{ outcome: "setup_code_required" } | null> {
+  if (session.kind !== "second_factor") {
+    return null;
+  }
+  const rows = await tx<{ setup_code_required_at: Date | null }[]>`
+    select setup_code_required_at
+    from identity.users
+    where id = ${session.user_id}
+  `;
+  const user = rows[0];
+  if (user !== undefined && user.setup_code_required_at === null) {
+    return null;
+  }
+  if (
+    session.setup_code_accepted_at instanceof Date &&
+    !Number.isNaN(session.setup_code_accepted_at.getTime())
+  ) {
+    return null;
+  }
+  return { outcome: "setup_code_required" };
+}
+
+async function clearSetupCodeRequirementInTx(tx: TransactionSql, userId: string): Promise<void> {
+  await tx`
+    update identity.users
+    set setup_code_required_at = null
+    where id = ${userId}
+      and setup_code_required_at is not null
+  `;
+  await tx`
+    delete from identity.setup_codes
+    where user_id = ${userId}
+  `;
+}
+
 export async function startTotpSetup(
   sql: Sql,
   kms: KmsPort,
@@ -347,6 +395,10 @@ export async function startTotpSetup(
     if (session.kind === "second_factor") {
       if (await hasSecondFactor(tx, session.user_id, input.adminRpId)) {
         return { outcome: "refused" };
+      }
+      const gate = await assertSetupCodeUnlocked(tx, session);
+      if (gate !== null) {
+        return gate;
       }
     } else if (session.kind === "tenant") {
       if (!canManageTenantFactors(session, input.now)) {
@@ -451,6 +503,10 @@ async function confirmTotpSetupTx(
       if (await hasSecondFactor(tx, session.user_id, input.adminRpId)) {
         return { outcome: "refused" };
       }
+      const gate = await assertSetupCodeUnlocked(tx, session);
+      if (gate !== null) {
+        return gate;
+      }
     } else if (session.kind === "tenant") {
       if (!canManageTenantFactors(session, input.now)) {
         return { outcome: "refused" };
@@ -527,6 +583,7 @@ async function confirmTotpSetupTx(
     await appendSecondFactorEvent(tx, session.user_id, "totp_enrolled", input.now);
 
     if (session.kind === "second_factor") {
+      await clearSetupCodeRequirementInTx(tx, session.user_id);
       const backupCodes = await writeBackupCodes(
         tx,
         resolved.keys.bidx,
@@ -866,7 +923,8 @@ export type RemovePasskeyResult =
   | { outcome: "not_found" }
   | { outcome: "refused" };
 
-async function hasReachedHourlyFailureLimit(
+// Internal helper; not exported from public/.
+export async function hasReachedHourlyFailureLimit(
   tx: TransactionSql,
   userId: string,
   now: Date,
@@ -882,7 +940,8 @@ async function hasReachedHourlyFailureLimit(
   return (recentFailures[0]?.n ?? 0) >= MAX_HOURLY_FAILURES;
 }
 
-async function consumeSessionAttempt(
+// Internal helper; not exported from public/.
+export async function consumeSessionAttempt(
   tx: TransactionSql,
   sessionId: string,
 ): Promise<number | null> {
@@ -1272,7 +1331,9 @@ export type BeginTenantPasskeyRegistrationInput = {
 };
 
 export type BeginTenantPasskeyRegistrationResult =
-  { outcome: "started"; options: PasskeyRegistrationOptions } | { outcome: "refused" };
+  | { outcome: "started"; options: PasskeyRegistrationOptions }
+  | { outcome: "refused" }
+  | { outcome: "setup_code_required" };
 
 export type FinishTenantPasskeyRegistrationInput = {
   accessToken: string;
@@ -1285,7 +1346,8 @@ export type FinishTenantPasskeyRegistrationInput = {
 export type FinishTenantPasskeyRegistrationResult =
   | { outcome: "enrolled"; backupCodes: string[]; tokens: SessionTokens }
   | { outcome: "enrolled"; backupCodes?: undefined; tokens?: undefined }
-  | { outcome: "refused" };
+  | { outcome: "refused" }
+  | { outcome: "setup_code_required" };
 
 export type BeginSecondStepPasskeyInput = {
   accessToken: string;
@@ -1347,6 +1409,8 @@ export type SignInWithPasskeyResult =
 
 class TenantPasskeyRefusedError extends Error {}
 
+class TenantPasskeySetupCodeRequiredError extends Error {}
+
 async function isCountingPasskeyRow(
   tx: TransactionSql,
   credentialRowId: string,
@@ -1385,6 +1449,10 @@ export async function beginTenantPasskeyRegistration(
     if (session.kind === "second_factor") {
       if (await hasSecondFactor(tx, session.user_id, input.adminRpId)) {
         return { outcome: "refused" };
+      }
+      const gate = await assertSetupCodeUnlocked(tx, session);
+      if (gate !== null) {
+        return gate;
       }
     } else if (session.kind === "tenant") {
       if (!canManageTenantFactors(session, input.now)) {
@@ -1448,6 +1516,10 @@ export async function finishTenantPasskeyRegistration(
           if (await hasSecondFactor(tx, session.user_id, adminRpId)) {
             throw new TenantPasskeyRefusedError();
           }
+          const gate = await assertSetupCodeUnlocked(tx, session);
+          if (gate !== null) {
+            throw new TenantPasskeySetupCodeRequiredError();
+          }
         } else if (session.kind === "tenant") {
           if (!canManageTenantFactors(session, input.now)) {
             throw new TenantPasskeyRefusedError();
@@ -1463,6 +1535,7 @@ export async function finishTenantPasskeyRegistration(
         }
         await appendSecondFactorEvent(tx, capturedSession.user_id, "passkey_enrolled", input.now);
         if (capturedSession.kind === "second_factor") {
+          await clearSetupCodeRequirementInTx(tx, capturedSession.user_id);
           const backupCodes = await writeBackupCodes(
             tx,
             resolved.keys.bidx,
@@ -1498,6 +1571,9 @@ export async function finishTenantPasskeyRegistration(
       },
     });
   } catch (error) {
+    if (error instanceof TenantPasskeySetupCodeRequiredError) {
+      return { outcome: "setup_code_required" };
+    }
     if (
       error instanceof TenantPasskeyRefusedError ||
       (error instanceof IdentityError && error.code === "invalid_ceremony")
@@ -1741,6 +1817,9 @@ export async function signInWithPasskey(
 }
 
 // Internal helper; not exported from public/.
-export function isSessionFresh(session: SessionRow, now: Date): boolean {
+export function isSessionFresh(
+  session: Pick<SessionRow, "recovery_until" | "factor" | "fresh_factor_at">,
+  now: Date,
+): boolean {
   return isFreshFactor(session, now);
 }

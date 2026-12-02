@@ -12,14 +12,19 @@ import { base32Decode, stepAt, totpCode } from "../domain/totp.js";
 import {
   IdentityError,
   confirmTotpSetup,
+  enterSetupCode,
+  formatSetupCode,
   readSessionWithKind,
   readSetupCodeStatus,
   requireSetupCode,
   startTotpSetup,
 } from "../public/index.js";
+import { deriveIdentityEmailKeys } from "./email-lookup.js";
+import { hmac } from "./hmac.js";
 import { insertIdentityUser } from "./identity-user.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
-import { createSession } from "./session.js";
+import { createSession, sessionAccessHash } from "./session.js";
+import { writeSetupCodeTx } from "./setup-code.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const ADMIN_RP_ID = "admin.example.test";
@@ -589,6 +594,813 @@ describe("requireSetupCode and readSetupCodeStatus", () => {
       await expect(readSetupCodeStatus(sql, ["not-a-uuid"])).rejects.toMatchObject({
         code: "invalid_input",
       });
+    });
+  });
+});
+
+const SEVEN_DAYS_MS = 7 * 24 * 60 * 60 * 1000;
+const HOUR_MS = 60 * 60 * 1000;
+const DELETE_SEAM_LOCK_KEY = 89100309;
+
+function wrongCodeFor(validCode: string): string {
+  const candidate = "ABCD".repeat(4);
+  return validCode.toUpperCase() === candidate ? "EFGH".repeat(4) : candidate;
+}
+
+async function waitForPin9Waiters(
+  observer: Sql,
+  userId: string,
+  holderPid: number,
+  bothSettled: () => boolean,
+): Promise<boolean> {
+  const pollStart = Date.now();
+  while (Date.now() - pollStart < 5_000) {
+    if (bothSettled()) {
+      return false;
+    }
+    const waitingRows = await observer<{ pid: number }[]>`
+      with keys as (
+        select ${DELETE_SEAM_LOCK_KEY}::bigint as key
+        union all
+        select hashtextextended('2fa:' || ${userId}::uuid::text, 0) as key
+      )
+      select distinct a.pid
+      from pg_stat_activity a
+      join pg_locks l on l.pid = a.pid
+      join keys on l.classid::bigint = ((keys.key >> 32) & 4294967295::bigint)
+               and l.objid::bigint = (keys.key & 4294967295::bigint)
+      where a.wait_event_type = 'Lock'
+        and a.wait_event = 'advisory'
+        and l.locktype = 'advisory'
+        and l.objsubid = 1
+        and not l.granted
+        and a.pid <> ${holderPid}
+    `;
+    if (waitingRows.length >= 2) {
+      return true;
+    }
+    await new Promise((resolve) => setTimeout(resolve, 15));
+  }
+  return false;
+}
+
+describe("writeSetupCodeTx and enterSetupCode", () => {
+  const kms = createLocalKmsPort();
+
+  async function seedCode(sql: Sql, userId: string, issuedBy: string, now: Date): Promise<string> {
+    const keys = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+    return sql.begin((tx) => writeSetupCodeTx(tx, keys, { userId, issuedBy, now }));
+  }
+
+  it("writeSetupCodeTx stores an HMAC, replaces any earlier code, and clears setup_code_accepted_at on live sessions", async () => {
+    const now = new Date("2026-12-02T02:00:00.000Z");
+    const t2 = new Date(now.getTime() + 60_000);
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "issuer-write@example.test",
+      });
+      const target = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "target-write@example.test",
+      });
+      const other = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "other-write@example.test",
+      });
+
+      await requireSetupCode(sql, { userId: target.userId, now });
+      await requireSetupCode(sql, { userId: other.userId, now });
+
+      const firstCode = await seedCode(sql, target.userId, issuer.userId, now);
+      const keys = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+      const expectedFirstHash = await hmac(
+        keys.bidx,
+        "identity.setup_code",
+        new TextEncoder().encode(firstCode),
+      );
+      const [firstRow] = await sql<
+        {
+          code_hash: Uint8Array;
+          issued_by: string;
+          expires_at: Date;
+          failed_attempts: number;
+          created_at: Date;
+        }[]
+      >`
+        select code_hash, issued_by, expires_at, failed_attempts, created_at
+        from identity.setup_codes
+        where user_id = ${target.userId}
+      `;
+      expect(firstRow).toBeDefined();
+      expect(Buffer.from(firstRow!.code_hash)).toEqual(Buffer.from(expectedFirstHash));
+      expect(firstRow!.issued_by).toBe(issuer.userId);
+      expect(firstRow!.expires_at.toISOString()).toBe(
+        new Date(now.getTime() + SEVEN_DAYS_MS).toISOString(),
+      );
+      expect(firstRow!.failed_attempts).toBe(0);
+      expect(firstRow!.created_at.toISOString()).toBe(now.toISOString());
+
+      const targetLive = await createSession(sql, kms, KEY_ARN, {
+        userId: target.userId,
+        now,
+        kind: "second_factor",
+      });
+      const otherLive = await createSession(sql, kms, KEY_ARN, {
+        userId: other.userId,
+        now,
+        kind: "second_factor",
+      });
+      const otherCode = await seedCode(sql, other.userId, issuer.userId, now);
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: targetLive.accessToken,
+          code: firstCode,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "accepted" });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: otherLive.accessToken,
+          code: otherCode,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "accepted" });
+
+      // Re-issuing for target inserts a new row and clears setup_code_accepted_at on target's live sessions only.
+      const secondCode = await seedCode(sql, target.userId, issuer.userId, t2);
+      expect(secondCode).not.toBe(firstCode);
+
+      const targetHash = await sessionAccessHash(sql, kms, KEY_ARN, targetLive.accessToken);
+      const otherHash = await sessionAccessHash(sql, kms, KEY_ARN, otherLive.accessToken);
+      const [targetSession] = await sql<{ setup_code_accepted_at: Date | null }[]>`
+        select setup_code_accepted_at from identity.sessions where access_hash = ${targetHash}
+      `;
+      const [otherSession] = await sql<{ setup_code_accepted_at: Date | null }[]>`
+        select setup_code_accepted_at from identity.sessions where access_hash = ${otherHash}
+      `;
+      expect(targetSession?.setup_code_accepted_at).toBeNull();
+      expect(otherSession?.setup_code_accepted_at?.toISOString()).toBe(now.toISOString());
+
+      const [replacedRow] = await sql<{ expires_at: Date; failed_attempts: number }[]>`
+        select expires_at, failed_attempts from identity.setup_codes where user_id = ${target.userId}
+      `;
+      expect(replacedRow?.expires_at.toISOString()).toBe(
+        new Date(t2.getTime() + SEVEN_DAYS_MS).toISOString(),
+      );
+      expect(replacedRow?.failed_attempts).toBe(0);
+    });
+  });
+
+  it("pin 13: accepting a valid code leaves setup_code_required_at set until first-factor set-up completes", async () => {
+    const markNow = new Date("2026-12-02T02:10:00.000Z");
+    const enterNow = new Date(markNow.getTime() + 30_000);
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin13-issuer@example.test",
+      });
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin13-target@example.test",
+      });
+      await requireSetupCode(sql, { userId, now: markNow });
+      const code = await seedCode(sql, userId, issuer.userId, markNow);
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: markNow,
+        kind: "second_factor",
+      });
+
+      // Normalises lowercase, spaces and hyphens on entry.
+      const formattedInput = formatSetupCode(code).toLowerCase().replace("-", " ");
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          code: formattedInput,
+          now: enterNow,
+        }),
+      ).resolves.toEqual({ outcome: "accepted" });
+
+      const [userRow] = await sql<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${userId}
+      `;
+      expect(userRow?.setup_code_required_at?.toISOString()).toBe(markNow.toISOString());
+
+      const remainingCodes = await sql<{ user_id: string }[]>`
+        select user_id from identity.setup_codes where user_id = ${userId}
+      `;
+      expect(remainingCodes).toHaveLength(0);
+
+      const sfHash = await sessionAccessHash(sql, kms, KEY_ARN, sf.accessToken);
+      const [sessionRow] = await sql<
+        { setup_code_accepted_at: Date | null; second_factor_attempts: number }[]
+      >`
+        select setup_code_accepted_at, second_factor_attempts
+        from identity.sessions
+        where access_hash = ${sfHash}
+      `;
+      expect(sessionRow?.setup_code_accepted_at?.toISOString()).toBe(enterNow.toISOString());
+      expect(sessionRow?.second_factor_attempts).toBe(1);
+
+      const events = await sql<
+        { event: string; actor_user_id: string | null; operator_event_id: string | null }[]
+      >`
+        select event, actor_user_id, operator_event_id
+        from identity.second_factor_events
+        where user_id = ${userId}
+      `;
+      expect(events).toEqual([
+        { event: "setup_code_accepted", actor_user_id: null, operator_event_id: null },
+      ]);
+
+      // A second use on the same session and a second session using the same code both fail.
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          code,
+          now: enterNow,
+        }),
+      ).resolves.toEqual({ outcome: "invalid" });
+
+      const sf2 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: enterNow,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf2.accessToken,
+          code,
+          now: enterNow,
+        }),
+      ).resolves.toEqual({ outcome: "invalid" });
+    });
+  });
+
+  it("pin 9: two concurrent entries of the same valid code produce exactly one accepted", async () => {
+    const now = new Date("2026-12-02T02:20:00.000Z");
+    const runtime = loadRuntime();
+    const holder = createPlaintextDirectSql(runtime.productOnlyUrl);
+    const observer = createPlaintextDirectSql(runtime.productOnlyUrl);
+
+    let releaseLock: () => void = () => undefined;
+    const holdLock = new Promise<void>((resolve) => {
+      releaseLock = resolve;
+    });
+    let notifyLocked: () => void = () => undefined;
+    const locked = new Promise<void>((resolve) => {
+      notifyLocked = resolve;
+    });
+    let holderPid = 0;
+
+    try {
+      await withSql(async (sql, direct) => {
+        const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+          email: "pin9-issuer@example.test",
+        });
+        const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+          email: "pin9-target@example.test",
+        });
+        await requireSetupCode(sql, { userId, now });
+        const code = await seedCode(sql, userId, issuer.userId, now);
+        const sfA = await createSession(sql, kms, KEY_ARN, {
+          userId,
+          now,
+          kind: "second_factor",
+        });
+        const sfB = await createSession(sql, kms, KEY_ARN, {
+          userId,
+          now,
+          kind: "second_factor",
+        });
+
+        await direct`
+          create or replace function identity.test_pin9_pause_delete()
+          returns trigger
+          language plpgsql
+          as $$
+          begin
+            perform pg_advisory_xact_lock_shared(89100309);
+            return null;
+          end;
+          $$
+        `;
+        await direct`
+          create trigger test_pin9_setup_code_delete
+          before delete on identity.setup_codes
+          for each statement
+          execute function identity.test_pin9_pause_delete()
+        `;
+
+        const holderPromise = holder.begin(async (tx) => {
+          const pidRows = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+          holderPid = pidRows[0]!.pid;
+          await tx`select pg_advisory_xact_lock(${DELETE_SEAM_LOCK_KEY})`;
+          notifyLocked();
+          await holdLock;
+        });
+
+        let settledCount = 0;
+        let entriesPromise:
+          | Promise<
+              [
+                Awaited<ReturnType<typeof enterSetupCode>>,
+                Awaited<ReturnType<typeof enterSetupCode>>,
+              ]
+            >
+          | undefined;
+
+        try {
+          await Promise.race([locked, holderPromise]);
+
+          entriesPromise = Promise.all([
+            enterSetupCode(sql, kms, KEY_ARN, {
+              accessToken: sfA.accessToken,
+              code,
+              now,
+            }).finally(() => {
+              settledCount += 1;
+            }),
+            enterSetupCode(sql, kms, KEY_ARN, {
+              accessToken: sfB.accessToken,
+              code,
+              now,
+            }).finally(() => {
+              settledCount += 1;
+            }),
+          ]);
+
+          const bothWaiting = await waitForPin9Waiters(
+            observer,
+            userId,
+            holderPid,
+            () => settledCount === 2,
+          );
+          expect(bothWaiting).toBe(true);
+          expect(settledCount).toBe(0);
+
+          releaseLock();
+          await holderPromise;
+          const results = await entriesPromise;
+
+          expect(results.filter((r) => r.outcome === "accepted")).toHaveLength(1);
+          expect(results.filter((r) => r.outcome === "invalid")).toHaveLength(1);
+
+          const remaining = await sql<{ user_id: string }[]>`
+            select user_id from identity.setup_codes where user_id = ${userId}
+          `;
+          expect(remaining).toHaveLength(0);
+
+          const events = await sql<{ event: string }[]>`
+            select event from identity.second_factor_events where user_id = ${userId}
+          `;
+          expect(events.map((e) => e.event).sort()).toEqual([
+            "setup_code_accepted",
+            "verify_failed",
+          ]);
+        } finally {
+          releaseLock();
+          await Promise.allSettled([entriesPromise, holderPromise]);
+          await direct`drop trigger if exists test_pin9_setup_code_delete on identity.setup_codes`;
+          await direct`drop function if exists identity.test_pin9_pause_delete()`;
+        }
+      });
+    } finally {
+      await holder.end({ timeout: 1 });
+      await observer.end({ timeout: 1 });
+    }
+  }, 15_000);
+
+  it("pin 14: a set-up code at 7 days plus 1 second is invalid and deleted", async () => {
+    const issuedAt = new Date("2026-12-02T02:30:00.000Z");
+    const afterExpiry = new Date(issuedAt.getTime() + SEVEN_DAYS_MS + 1000);
+    const atExpiry = new Date(issuedAt.getTime() + SEVEN_DAYS_MS);
+    const beforeExpiry = new Date(issuedAt.getTime() + SEVEN_DAYS_MS - 1);
+
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin14-issuer@example.test",
+      });
+
+      // 7 days + 1 second -> invalid and deletes expired row.
+      const u1 = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin14-after@example.test",
+      });
+      await requireSetupCode(sql, { userId: u1.userId, now: issuedAt });
+      const code1 = await seedCode(sql, u1.userId, issuer.userId, issuedAt);
+      const sf1 = await createSession(sql, kms, KEY_ARN, {
+        userId: u1.userId,
+        now: afterExpiry,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf1.accessToken,
+          code: code1,
+          now: afterExpiry,
+        }),
+      ).resolves.toEqual({ outcome: "invalid" });
+      expect(
+        await sql`select user_id from identity.setup_codes where user_id = ${u1.userId}`,
+      ).toHaveLength(0);
+      const sf1Hash = await sessionAccessHash(sql, kms, KEY_ARN, sf1.accessToken);
+      const [sf1Row] = await sql<{ setup_code_accepted_at: Date | null }[]>`
+        select setup_code_accepted_at from identity.sessions where access_hash = ${sf1Hash}
+      `;
+      expect(sf1Row?.setup_code_accepted_at).toBeNull();
+
+      // Exactly 7 days -> invalid and deletes expired row.
+      const u2 = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin14-exact@example.test",
+      });
+      await requireSetupCode(sql, { userId: u2.userId, now: issuedAt });
+      const code2 = await seedCode(sql, u2.userId, issuer.userId, issuedAt);
+      const sf2 = await createSession(sql, kms, KEY_ARN, {
+        userId: u2.userId,
+        now: atExpiry,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf2.accessToken,
+          code: code2,
+          now: atExpiry,
+        }),
+      ).resolves.toEqual({ outcome: "invalid" });
+
+      // 7 days minus 1 ms -> accepted.
+      const u3 = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin14-before@example.test",
+      });
+      await requireSetupCode(sql, { userId: u3.userId, now: issuedAt });
+      const code3 = await seedCode(sql, u3.userId, issuer.userId, issuedAt);
+      const sf3 = await createSession(sql, kms, KEY_ARN, {
+        userId: u3.userId,
+        now: beforeExpiry,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf3.accessToken,
+          code: code3,
+          now: beforeExpiry,
+        }),
+      ).resolves.toEqual({ outcome: "accepted" });
+    });
+  });
+
+  it("pin 15: five wrong entries delete the set-up code so a subsequent right code is invalid", async () => {
+    const now = new Date("2026-12-02T02:40:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin15-issuer@example.test",
+      });
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin15-target@example.test",
+      });
+      await requireSetupCode(sql, { userId, now });
+      const code = await seedCode(sql, userId, issuer.userId, now);
+      const wrongCode = wrongCodeFor(code);
+
+      const sf1 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      for (let i = 0; i < 4; i += 1) {
+        await expect(
+          enterSetupCode(sql, kms, KEY_ARN, {
+            accessToken: sf1.accessToken,
+            code: wrongCode,
+            now,
+          }),
+        ).resolves.toEqual({ outcome: "invalid" });
+      }
+      const [beforeFifth] = await sql<{ failed_attempts: number }[]>`
+        select failed_attempts from identity.setup_codes where user_id = ${userId}
+      `;
+      expect(beforeFifth?.failed_attempts).toBe(4);
+
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf1.accessToken,
+          code: wrongCode,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "invalid" });
+      expect(
+        await sql`select user_id from identity.setup_codes where user_id = ${userId}`,
+      ).toHaveLength(0);
+
+      // Fresh session avoids session limit; right code is still invalid because the code row was deleted.
+      const sf2 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf2.accessToken,
+          code,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "invalid" });
+    });
+  });
+
+  it("pin 16: wrong entries write verify_failed and ten in an hour across sessions make the eleventh limited", async () => {
+    const now = new Date("2026-12-02T02:50:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin16-issuer@example.test",
+      });
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin16-target@example.test",
+      });
+      await requireSetupCode(sql, { userId, now });
+      const code = await seedCode(sql, userId, issuer.userId, now);
+      const wrongCode = wrongCodeFor(code);
+
+      const sf1 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const sf2 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+
+      for (let i = 0; i < 5; i += 1) {
+        const supplied = i === 0 ? "bad-format" : wrongCode;
+        await expect(
+          enterSetupCode(sql, kms, KEY_ARN, {
+            accessToken: sf1.accessToken,
+            code: supplied,
+            now,
+          }),
+        ).resolves.toEqual({ outcome: "invalid" });
+      }
+      for (let i = 0; i < 5; i += 1) {
+        await expect(
+          enterSetupCode(sql, kms, KEY_ARN, {
+            accessToken: sf2.accessToken,
+            code: wrongCode,
+            now,
+          }),
+        ).resolves.toEqual({ outcome: "invalid" });
+      }
+
+      const [failures] = await sql<{ n: number }[]>`
+        select count(*)::int as n
+        from identity.second_factor_events
+        where user_id = ${userId} and event = 'verify_failed'
+      `;
+      expect(failures?.n).toBe(10);
+
+      const sf3 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf3.accessToken,
+          code: wrongCode,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "limited" });
+
+      // After 1 hour, a fresh session can enter a newly issued code.
+      const afterHour = new Date(now.getTime() + HOUR_MS);
+      const freshCode = await seedCode(sql, userId, issuer.userId, afterHour);
+      const sf4 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: afterHour,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf4.accessToken,
+          code: freshCode,
+          now: afterHour,
+        }),
+      ).resolves.toEqual({ outcome: "accepted" });
+    });
+  });
+
+  it("pin 47: limits are checked before comparing the code so the right code is limited and leaves the code row untouched", async () => {
+    const now = new Date("2026-12-02T03:00:00.000Z");
+    await withSql(async (sql, direct) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin47-issuer@example.test",
+      });
+
+      // Case 1: session limit (second_factor_attempts = 5)
+      const u1 = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin47-session@example.test",
+      });
+      await requireSetupCode(sql, { userId: u1.userId, now });
+      const code1 = await seedCode(sql, u1.userId, issuer.userId, now);
+      const sf1 = await createSession(sql, kms, KEY_ARN, {
+        userId: u1.userId,
+        now,
+        kind: "second_factor",
+      });
+      const sf1Hash = await sessionAccessHash(sql, kms, KEY_ARN, sf1.accessToken);
+      await sql`
+        update identity.sessions
+        set second_factor_attempts = 5
+        where access_hash = ${sf1Hash}
+      `;
+
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf1.accessToken,
+          code: code1,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "limited" });
+
+      const [row1] = await sql<{ failed_attempts: number }[]>`
+        select failed_attempts from identity.setup_codes where user_id = ${u1.userId}
+      `;
+      expect(row1).toEqual({ failed_attempts: 0 });
+      const [sf1After] = await sql<{ setup_code_accepted_at: Date | null }[]>`
+        select setup_code_accepted_at from identity.sessions where access_hash = ${sf1Hash}
+      `;
+      expect(sf1After?.setup_code_accepted_at).toBeNull();
+      expect(
+        await sql`select id from identity.second_factor_events where user_id = ${u1.userId}`,
+      ).toHaveLength(0);
+
+      // Case 2: hourly limit (10 verify_failed rows inside the hour)
+      const u2 = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin47-hourly@example.test",
+      });
+      await requireSetupCode(sql, { userId: u2.userId, now });
+      const code2 = await seedCode(sql, u2.userId, issuer.userId, now);
+      for (let i = 0; i < 10; i += 1) {
+        await direct`
+          insert into identity.second_factor_events (
+            id, user_id, event, occurred_at, actor_user_id, operator_event_id
+          ) values (
+            ${newId()}, ${u2.userId}, 'verify_failed', ${new Date(now.getTime() - (i + 1) * 1000)}, null, null
+          )
+        `;
+      }
+      const sf2 = await createSession(sql, kms, KEY_ARN, {
+        userId: u2.userId,
+        now,
+        kind: "second_factor",
+      });
+      const sf2Hash = await sessionAccessHash(sql, kms, KEY_ARN, sf2.accessToken);
+
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf2.accessToken,
+          code: code2,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "limited" });
+
+      const [row2] = await sql<{ failed_attempts: number }[]>`
+        select failed_attempts from identity.setup_codes where user_id = ${u2.userId}
+      `;
+      expect(row2).toEqual({ failed_attempts: 0 });
+      const [sf2After] = await sql<
+        { setup_code_accepted_at: Date | null; second_factor_attempts: number }[]
+      >`
+        select setup_code_accepted_at, second_factor_attempts
+        from identity.sessions
+        where access_hash = ${sf2Hash}
+      `;
+      expect(sf2After).toEqual({ setup_code_accepted_at: null, second_factor_attempts: 0 });
+    });
+  });
+
+  it("pin 48: the sixth entry in one session is limited, not invalid", async () => {
+    const now = new Date("2026-12-02T03:10:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin48-issuer@example.test",
+      });
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin48-target@example.test",
+      });
+      await requireSetupCode(sql, { userId, now });
+      const code = await seedCode(sql, userId, issuer.userId, now);
+      const wrongCode = wrongCodeFor(code);
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const sfHash = await sessionAccessHash(sql, kms, KEY_ARN, sf.accessToken);
+
+      for (let i = 0; i < 5; i += 1) {
+        await expect(
+          enterSetupCode(sql, kms, KEY_ARN, {
+            accessToken: sf.accessToken,
+            code: wrongCode,
+            now,
+          }),
+        ).resolves.toEqual({ outcome: "invalid" });
+      }
+
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          code: wrongCode,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "limited" });
+
+      const [sfRow] = await sql<{ second_factor_attempts: number }[]>`
+        select second_factor_attempts from identity.sessions where access_hash = ${sfHash}
+      `;
+      expect(sfRow?.second_factor_attempts).toBe(5);
+      const [events] = await sql<{ n: number }[]>`
+        select count(*)::int as n from identity.second_factor_events where user_id = ${userId}
+      `;
+      expect(events?.n).toBe(5);
+    });
+  });
+
+  it("counts rejected normalisation as a wrong entry and refuses missing or wrong-kind sessions", async () => {
+    const now = new Date("2026-12-02T03:20:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "edge-issuer@example.test",
+      });
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "edge-target@example.test",
+      });
+      await requireSetupCode(sql, { userId, now });
+      const code = await seedCode(sql, userId, issuer.userId, now);
+
+      const tenant = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const operator = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "operator",
+        absoluteExpiresAt: new Date(now.getTime() + HOUR_MS),
+      });
+      const enrolment = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "enrolment",
+      });
+      const expiredSf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+
+      for (const token of [
+        "not-a-token",
+        tenant.accessToken,
+        operator.accessToken,
+        enrolment.accessToken,
+      ]) {
+        await expect(
+          enterSetupCode(sql, kms, KEY_ARN, { accessToken: token, code, now }),
+        ).resolves.toEqual({ outcome: "refused" });
+      }
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: expiredSf.accessToken,
+          code,
+          now: new Date(now.getTime() + 15 * 60 * 1000),
+        }),
+      ).resolves.toEqual({ outcome: "refused" });
+      expect(
+        await sql`select id from identity.second_factor_events where user_id = ${userId}`,
+      ).toHaveLength(0);
+
+      // Invalid-format input increments code failed_attempts, session attempts, and writes verify_failed.
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          code: "INVALID-1890",
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "invalid" });
+      const [codeRow] = await sql<{ failed_attempts: number }[]>`
+        select failed_attempts from identity.setup_codes where user_id = ${userId}
+      `;
+      expect(codeRow?.failed_attempts).toBe(1);
+      const [eventRow] = await sql<{ event: string }[]>`
+        select event from identity.second_factor_events where user_id = ${userId}
+      `;
+      expect(eventRow?.event).toBe("verify_failed");
     });
   });
 });

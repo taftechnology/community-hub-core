@@ -18,11 +18,13 @@ import {
   beginTenantPasskeyRegistration,
   confirmTotpSetup,
   endSession,
+  enterSetupCode,
   finishTenantPasskeyRegistration,
   freshCheckTotp,
   listSecondFactors,
   readSessionWithKind,
   refreshSession,
+  requireSetupCode,
   startEmailOtp,
   startTotpSetup,
   verifyEmailOtp,
@@ -34,6 +36,7 @@ import { insertIdentityUser } from "./identity-user.js";
 import { hasSecondFactor } from "./second-factor.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
 import { createSession, sessionAccessHash, type SessionTokens } from "./session.js";
+import { writeSetupCodeTx } from "./setup-code.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const ADMIN_RP_ID = "admin.example.test";
@@ -159,6 +162,7 @@ export async function enrolTotpForTest(
 
 async function clearIdentity(direct: Sql, sql: Sql): Promise<void> {
   await direct`delete from identity.second_factor_events`;
+  await sql`delete from identity.setup_codes`;
   await sql`delete from identity.backup_codes`;
   await sql`delete from identity.totp_credentials`;
   await sql`delete from identity.sessions`;
@@ -2786,6 +2790,337 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         select second_factor_attempts from identity.sessions where access_hash = ${pkHash}
       `;
       expect(afterPk?.second_factor_attempts).toBe(0);
+    });
+  });
+
+  // Pin 7
+  it("pin 7: a marked session without an accepted code gets setup_code_required from startTotpSetup and writes no totp_credentials row", async () => {
+    const now = new Date("2026-12-02T04:00:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin7-setup-gate@example.test",
+      });
+      await requireSetupCode(sql, { userId, now });
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+
+      await expect(
+        startTotpSetup(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          now,
+          adminRpId: ADMIN_RP_ID,
+        }),
+      ).resolves.toEqual({ outcome: "setup_code_required" });
+
+      const totpRows = await sql<{ id: string }[]>`
+        select id from identity.totp_credentials where user_id = ${userId}
+      `;
+      expect(totpRows).toHaveLength(0);
+    });
+  });
+
+  // Pin 8
+  it("pin 8: confirmTotpSetup returns setup_code_required before any write when a pending credential exists", async () => {
+    const now = new Date("2026-12-02T04:05:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin8-confirm-gate@example.test",
+      });
+      const pendingId = newId();
+      const pendingKey = newTotpKey();
+      const keys = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+      const secretBytes: Uint8Array = await encrypt(keys.enc, pendingKey, uuidToBytes(keys.keyId), {
+        tag: "chub/field-identity/v1",
+        label: "identity.totp_secret",
+        rowId: uuidToBytes(pendingId),
+        region: "au",
+      });
+      await sql`
+        insert into identity.totp_credentials (
+          id, user_id, secret, pending_secret, last_used_step, confirmed_at, created_at
+        ) values (
+          ${pendingId}, ${userId}, ${secretBytes}, null, null, null, ${now}
+        )
+      `;
+      await sql`
+        update identity.users
+        set setup_code_required_at = ${now}
+        where id = ${userId}
+      `;
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const notice = new MemoryNotice();
+
+      const result = await confirmTotpSetup(
+        sql,
+        kms,
+        KEY_ARN,
+        {
+          accessToken: sf.accessToken,
+          now,
+          code: totpCode(pendingKey, stepAt(now)),
+          adminRpId: ADMIN_RP_ID,
+        },
+        { notice },
+      );
+      expect(result).toEqual({ outcome: "setup_code_required" });
+
+      const [cred] = await sql<{ confirmed_at: Date | null }[]>`
+        select confirmed_at from identity.totp_credentials where id = ${pendingId}
+      `;
+      expect(cred?.confirmed_at).toBeNull();
+      expect(
+        await sql`select id from identity.second_factor_events where user_id = ${userId}`,
+      ).toHaveLength(0);
+      expect(
+        await sql`select id from identity.sessions where user_id = ${userId} and kind = 'tenant'`,
+      ).toHaveLength(0);
+      expect(
+        await sql`select id from identity.backup_codes where user_id = ${userId}`,
+      ).toHaveLength(0);
+      expect(notice.calls).toHaveLength(0);
+
+      // Without any pending credential at all, a marked user also gets setup_code_required.
+      const { userId: noCredUser } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin8-nocred@example.test",
+      });
+      await requireSetupCode(sql, { userId: noCredUser, now });
+      const sfNoCred = await createSession(sql, kms, KEY_ARN, {
+        userId: noCredUser,
+        now,
+        kind: "second_factor",
+      });
+      await expect(
+        confirmTotpSetup(
+          sql,
+          kms,
+          KEY_ARN,
+          {
+            accessToken: sfNoCred.accessToken,
+            now,
+            code: "000000",
+            adminRpId: ADMIN_RP_ID,
+          },
+          { notice },
+        ),
+      ).resolves.toEqual({ outcome: "setup_code_required" });
+    });
+  });
+
+  // Pin 12
+  it("pin 12: accepted set-up code unlocks only the session that entered it", async () => {
+    const now = new Date("2026-12-02T04:10:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin12-issuer@example.test",
+      });
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin12-user@example.test",
+      });
+      await requireSetupCode(sql, { userId, now });
+      const keys = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+      const code = await sql.begin((tx) =>
+        writeSetupCodeTx(tx, keys, { userId, issuedBy: issuer.userId, now }),
+      );
+
+      const sfA = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const sfB = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sfA.accessToken,
+          code,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "accepted" });
+
+      await expect(
+        startTotpSetup(sql, kms, KEY_ARN, {
+          accessToken: sfB.accessToken,
+          now,
+          adminRpId: ADMIN_RP_ID,
+        }),
+      ).resolves.toEqual({ outcome: "setup_code_required" });
+      await expect(
+        confirmTotpSetup(
+          sql,
+          kms,
+          KEY_ARN,
+          {
+            accessToken: sfB.accessToken,
+            now,
+            code: "000000",
+            adminRpId: ADMIN_RP_ID,
+          },
+          { notice: new MemoryNotice() },
+        ),
+      ).resolves.toEqual({ outcome: "setup_code_required" });
+      expect(
+        await sql`select id from identity.totp_credentials where user_id = ${userId}`,
+      ).toHaveLength(0);
+
+      // Session A itself is unlocked.
+      const startedA = await startTotpSetup(sql, kms, KEY_ARN, {
+        accessToken: sfA.accessToken,
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      expect(startedA.outcome).toBe("started");
+    });
+  });
+
+  // Pin 55
+  it("pin 55: code-unlocked first-factor set-up clears setup_code_required_at and deletes any code row for both TOTP and passkey", async () => {
+    const now = new Date("2026-12-02T04:15:00.000Z");
+    await withSql(async (sql) => {
+      const issuer = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin55-issuer@example.test",
+      });
+      const keys = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+
+      // 1. Code-unlocked TOTP first-factor set-up.
+      const totpUser = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin55-totp@example.test",
+      });
+      await requireSetupCode(sql, { userId: totpUser.userId, now });
+      const totpSetupCode = await sql.begin((tx) =>
+        writeSetupCodeTx(tx, keys, { userId: totpUser.userId, issuedBy: issuer.userId, now }),
+      );
+      const sfTotp = await createSession(sql, kms, KEY_ARN, {
+        userId: totpUser.userId,
+        now,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sfTotp.accessToken,
+          code: totpSetupCode,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "accepted" });
+
+      const [beforeTotpConfirm] = await sql<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${totpUser.userId}
+      `;
+      expect(beforeTotpConfirm?.setup_code_required_at).not.toBeNull();
+
+      const startedTotp = await startTotpSetup(sql, kms, KEY_ARN, {
+        accessToken: sfTotp.accessToken,
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      expect(startedTotp.outcome).toBe("started");
+      if (startedTotp.outcome !== "started") {
+        throw new Error("expected started");
+      }
+      const totpKey = base32Decode(startedTotp.secret)!;
+      const confirmedTotp = await confirmTotpSetup(
+        sql,
+        kms,
+        KEY_ARN,
+        {
+          accessToken: sfTotp.accessToken,
+          now,
+          code: totpCode(totpKey, stepAt(now)),
+          adminRpId: ADMIN_RP_ID,
+        },
+        { notice: new MemoryNotice() },
+      );
+      expect(confirmedTotp.outcome).toBe("confirmed");
+
+      const [afterTotpUser] = await sql<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${totpUser.userId}
+      `;
+      expect(afterTotpUser?.setup_code_required_at).toBeNull();
+      expect(
+        await sql`select user_id from identity.setup_codes where user_id = ${totpUser.userId}`,
+      ).toHaveLength(0);
+
+      // 2. Code-unlocked passkey first-factor set-up.
+      const pkUser = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin55-pk@example.test",
+      });
+      await requireSetupCode(sql, { userId: pkUser.userId, now });
+      const pkSetupCode = await sql.begin((tx) =>
+        writeSetupCodeTx(tx, keys, { userId: pkUser.userId, issuedBy: issuer.userId, now }),
+      );
+      const sfPk = await createSession(sql, kms, KEY_ARN, {
+        userId: pkUser.userId,
+        now,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, {
+          accessToken: sfPk.accessToken,
+          code: pkSetupCode,
+          now,
+        }),
+      ).resolves.toEqual({ outcome: "accepted" });
+
+      const [beforePkFinish] = await sql<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${pkUser.userId}
+      `;
+      expect(beforePkFinish?.setup_code_required_at).not.toBeNull();
+
+      const startedPk = await beginTenantPasskeyRegistration(sql, kms, KEY_ARN, {
+        accessToken: sfPk.accessToken,
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      expect(startedPk.outcome).toBe("started");
+      if (startedPk.outcome !== "started") {
+        throw new Error("expected started");
+      }
+      const pkKey = await generatePasskeySigner();
+      const pkCredId = crypto.getRandomValues(new Uint8Array(16));
+      const enrolledPk = await finishTenantPasskeyRegistration(
+        sql,
+        kms,
+        KEY_ARN,
+        {
+          accessToken: sfPk.accessToken,
+          now,
+          adminRpId: ADMIN_RP_ID,
+          clientDataJSON: clientDataBytes(
+            "webauthn.create",
+            startedPk.options.challenge,
+            ADMIN_ORIGIN,
+          ),
+          attestationObject: attestationObjectBytes(
+            authenticatorDataBytes({
+              rpId: ADMIN_RP_ID,
+              signCount: 0,
+              credentialId: pkCredId,
+              cose: coseKeyBytes(pkKey.x, pkKey.y),
+              flags: 0x45,
+            }),
+          ),
+        },
+        { notice: new MemoryNotice() },
+      );
+      expect(enrolledPk.outcome).toBe("enrolled");
+
+      const [afterPkUser] = await sql<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${pkUser.userId}
+      `;
+      expect(afterPkUser?.setup_code_required_at).toBeNull();
+      expect(
+        await sql`select user_id from identity.setup_codes where user_id = ${pkUser.userId}`,
+      ).toHaveLength(0);
     });
   });
 });

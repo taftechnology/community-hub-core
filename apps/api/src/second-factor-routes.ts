@@ -50,6 +50,7 @@ type IdentitySql = Parameters<typeof startEmailOtp>[0];
 const REFUSAL_STATUS = {
   refused: 401,
   recovery: 401,
+  setup_code_required: 403,
   limited: 429,
   last_factor: 409,
   not_found: 404,

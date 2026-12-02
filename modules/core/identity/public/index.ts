@@ -24,8 +24,11 @@ export {
   type SetupCodeCreationOutcome,
 } from "../infrastructure/email-lookup.js";
 export {
+  enterSetupCode,
   readSetupCodeStatus,
   requireSetupCode,
+  type EnterSetupCodeInput,
+  type EnterSetupCodeResult,
   type RequireSetupCodeInput,
   type RequireSetupCodeResult,
   type SetupCodeStatusRow,
