@@ -6,18 +6,19 @@ The Community Hub **ops console** is the SaaS admin surface. SaaS operators sign
 
 ## What exists today
 
-| Piece                     | Path                                     | What it does                                                                                                                                          |
-| ------------------------- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ops UI shell              | `apps/ops`                               | Sign-in with passkeys, enrolment, read-only directory (`docs/specs/2026-10-26-ops-console-ui.md`)                                                     |
-| Ops HTTP routes           | `apps/api/src/ops-routes.ts`             | Enrolment, passkeys, session, `GET /v1/ops/me`, `GET /v1/ops/directory`; role → permission map with `ops.directory.view` for all three platform roles |
-| Operator cookies          | `apps/api/src/ops-cookies.ts`            | `__Host-ops_at` / `__Host-ops_rt`, Origin check                                                                                                       |
-| Static bundle             | `apps/api/src/ops-static.ts`             | Serves `apps/ops` when `OPS_STATIC_DIR` is set                                                                                                        |
-| First tenant bootstrap    | `apps/api/src/provision-owner.ts`        | One-off: creates an organisation, community and owner user (`docs/runbooks/apply-staging-au.md`, **Provision the first owner**)                       |
-| Operator administration   | `apps/api/src/ops-operator.ts`           | One-off: grant, revoke, recover operators (`docs/runbooks/ops-operator.md`)                                                                           |
-| Stripe plan / price setup | `apps/api/src/billing-admin.ts`          | One-off: Stripe products, prices, tax rate, billing mode (`docs/runbooks/apply-staging-au.md`, **Stripe billing**)                                    |
-| Second-factor reset       | `apps/ops`, `apps/api/src/ops-routes.ts` | A screen and two routes for `platform_security`: reset a person's tenant second factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)          |
+| Piece                     | Path                                     | What it does                                                                                                                                                             |
+| ------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Ops UI shell              | `apps/ops`                               | Sign-in with passkeys, enrolment, read-only directory (`docs/specs/2026-10-26-ops-console-ui.md`)                                                                        |
+| Ops HTTP routes           | `apps/api/src/ops-routes.ts`             | Enrolment, passkeys, session, `GET /v1/ops/me`, `GET /v1/ops/directory`; role → permission map with `ops.directory.view` for all three platform roles                    |
+| Operator cookies          | `apps/api/src/ops-cookies.ts`            | `__Host-ops_at` / `__Host-ops_rt`, Origin check                                                                                                                          |
+| Static bundle             | `apps/api/src/ops-static.ts`             | Serves `apps/ops` when `OPS_STATIC_DIR` is set                                                                                                                           |
+| First tenant bootstrap    | `apps/api/src/provision-owner.ts`        | One-off: creates an organisation, community and owner user, and marks a new owner for a set-up code (`docs/runbooks/apply-staging-au.md`, **Provision the first owner**) |
+| Operator administration   | `apps/api/src/ops-operator.ts`           | One-off: grant, revoke, recover operators (`docs/runbooks/ops-operator.md`)                                                                                              |
+| Stripe plan / price setup | `apps/api/src/billing-admin.ts`          | One-off: Stripe products, prices, tax rate, billing mode (`docs/runbooks/apply-staging-au.md`, **Stripe billing**)                                                       |
+| Second-factor reset       | `apps/ops`, `apps/api/src/ops-routes.ts` | A screen and two routes for `platform_security`: reset a person's tenant second factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)                             |
+| Issue set-up code         | `apps/ops`, `apps/api/src/ops-routes.ts` | A screen and two routes for `platform_security`: issue a set-up code for a marked person with no factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)            |
 
-Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026-10-25-ops-console-api.md`, `docs/specs/2026-10-26-ops-operator-oneoff.md`, `docs/specs/2026-10-26-ops-console-ui.md`, `docs/specs/2026-10-27-ops-console-proof.md`, `docs/specs/2026-10-17-stripe-billing.md`, `docs/specs/2026-10-19-billing-read-only.md`, `docs/specs/2026-10-12-entitlements-plans.md`, `docs/specs/2026-10-28-usage-facts.md`, `docs/specs/2026-11-29-staff-2fa-recovery.md`.
+Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026-10-25-ops-console-api.md`, `docs/specs/2026-10-26-ops-operator-oneoff.md`, `docs/specs/2026-10-26-ops-console-ui.md`, `docs/specs/2026-10-27-ops-console-proof.md`, `docs/specs/2026-10-17-stripe-billing.md`, `docs/specs/2026-10-19-billing-read-only.md`, `docs/specs/2026-10-12-entitlements-plans.md`, `docs/specs/2026-10-28-usage-facts.md`, `docs/specs/2026-11-29-staff-2fa-recovery.md`, `docs/specs/2026-12-02-staff-2fa-setup-code.md`.
 
 ---
 
@@ -365,6 +366,19 @@ Both plans include `module.engagement` (Mass Times), as Laravel does.
 | `ops.second_factor.reset` | `platform_security` |
 
 `platform_admin` and `platform_support` do not hold it.
+
+**Mark for set-up code.** The reset screen has a checkbox, **Mark for set-up code**, and the request takes an optional `markForSetupCode`. It is for an account the importer reported as in use. When it is ticked, the person is marked in the same transaction as the factor removal, if no factor remains, so they cannot set up a new factor without a set-up code. A passkey on another site survives the reset and stops the mark, and the answer is `204` either way, so the operator issues a set-up code (below) straight away: a refusal of that issue means the mark was not applied. Unticked, the reset is unchanged. See the runbook, "Clear an account the importer reported as in use".
+
+**Issue set-up code.** A `platform_security` operator issues a set-up code for a person who is marked and has no factor, when the product cannot serve them (a new or imported organisation's first owner, a sole owner, a person in two organisations, or a person just cleared with the mark). The screen is **Issue set-up code** in `apps/ops`. It shows the link and the route only when `GET /v1/ops/me` grants `ops.second_factor.setup_code`. The operator enters the person's address and a ticket reference, confirms, and proves their own identity with a passkey. The code is shown once, with a button to hide it, and is cleared when the operator leaves the screen. The address is cleared after every answer. The operator reads the code to the person by phone after the call-back check in the runbook. It is never sent by email.
+
+- `POST /v1/ops/second-factor/setup-code/options` makes a passkey challenge for the signed-in operator.
+- `POST /v1/ops/second-factor/setup-code` takes `{ email, ticketReference, assertion }` and answers `{ code }` with `Cache-Control: no-store`.
+
+| Key                            | Role holders        |
+| ------------------------------ | ------------------- |
+| `ops.second_factor.setup_code` | `platform_security` |
+
+The checks run in the reset's order: Origin, operator session and role, body, passkey, the role read again, then the address lookup. It refuses a person with a live operator grant (`422`), the operator's own account (`422`), and a person who is not marked or already has a factor (`409`). It writes an operator event `setup_code_issue` with the ticket reference and target, and a linked `setup_code_issued_by_support` row, in one identity transaction. It writes no tenant audit row and does not remove `community_admin`. The person is emailed a notice that never contains the code.
 
 **Audit.** An operator event `second_factor_reset` with the ticket reference and the target, in `identity.operator_events`. One audit row in every organisation the person belongs to, showing the operator's user id and never the ticket. One audit row for each `community_admin` grant removed.
 
