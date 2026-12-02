@@ -14,8 +14,10 @@ export async function lockSecondFactorPair(
   firstUserId: string,
   secondUserId: string,
 ): Promise<void> {
-  const lowId = firstUserId < secondUserId ? firstUserId : secondUserId;
-  const highId = firstUserId < secondUserId ? secondUserId : firstUserId;
+  const first = firstUserId.toLowerCase();
+  const second = secondUserId.toLowerCase();
+  const lowId = first < second ? first : second;
+  const highId = first < second ? second : first;
   await lockSecondFactor(tx, lowId);
   if (highId !== lowId) {
     await lockSecondFactor(tx, highId);
