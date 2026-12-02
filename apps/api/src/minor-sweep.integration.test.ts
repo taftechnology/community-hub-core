@@ -18,6 +18,7 @@ import {
   deleteCustomRoleBody,
   grantBody,
   invitationActionBody,
+  issueSetupCodeRequest,
   linkUserBody,
   listGrantsBody,
   listInvitationsBody,
@@ -947,6 +948,11 @@ const ROUTES: Record<string, RouteSpec> = {
     file: ACCESS_FILE,
     schema: secondFactorResetRequest,
     nonAdmin: ({ memberUserId }) => [call("a member's second factor", { userId: memberUserId })],
+  },
+  "POST /v1/access/users/setup-code": {
+    file: ACCESS_FILE,
+    schema: issueSetupCodeRequest,
+    nonAdmin: ({ memberUserId }) => [call("a member's set-up code", { userId: memberUserId })],
   },
 
   // --- invitation-routes.ts (checkpoint 2, L5). Invitations are access routes by path. A child

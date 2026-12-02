@@ -387,6 +387,7 @@ describe("users list integration", () => {
           email,
           phone: "61491570006",
           minor: false,
+          awaitingSetupCode: false,
         },
       ],
     });
@@ -559,6 +560,7 @@ describe("users list integration", () => {
       email: orgUser.email,
       phone: null,
       minor: false,
+      awaitingSetupCode: false,
     });
 
     // In community 2: orgUser shows with personId, name, phone and email
@@ -579,6 +581,7 @@ describe("users list integration", () => {
       email: orgUser.email,
       phone: "61491570156",
       minor: false,
+      awaitingSetupCode: false,
     });
   });
 
@@ -735,6 +738,7 @@ describe("users list integration", () => {
       email: null,
       phone: null,
       minor: true,
+      awaitingSetupCode: false,
     });
 
     // 2. Check for staff
@@ -777,6 +781,7 @@ describe("users list integration", () => {
       email: null,
       phone: null,
       minor: false,
+      awaitingSetupCode: false,
     });
   });
 
@@ -984,6 +989,7 @@ describe("users list integration", () => {
       email: null,
       phone: null,
       minor: true,
+      awaitingSetupCode: false,
     });
   });
 
@@ -1310,6 +1316,7 @@ describe("users list integration", () => {
       email: null,
       phone: null,
       minor: false,
+      awaitingSetupCode: false,
     });
   });
 
@@ -1335,6 +1342,7 @@ describe("users list integration", () => {
       email: owner.email,
       phone: null,
       minor: false,
+      awaitingSetupCode: false,
     });
   });
 
