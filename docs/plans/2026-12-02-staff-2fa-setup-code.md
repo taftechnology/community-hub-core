@@ -5,6 +5,20 @@ Spec: docs/specs/2026-12-02-staff-2fa-setup-code.md
 Slug: staff-2fa-setup-code
 Status: approved (2026-12-02, Adnan Bin Hossen)
 
+Amendment A2 (2026-12-02, approved by Adnan Bin Hossen under his standing instruction): Checkpoint 2 (Claude Haiku 5.5, APPROVE WITH NOTES, 0 High, 1 Medium, 6 Low; range `7c2b55f..710cc7b`). Task 7 was implemented by Antigravity, stopped by the low-memory reaper, and finished by Claude Sonnet 5.5 (Antigravity out of quota). Fix commit C2 before Task 8:
+
+- M1: in the users list, a row on the non-admin branch for a user linked to a child carries `awaitingSetupCode: false`, as that branch carries no other flag (`apps/api/src/access-routes.ts`, the `isMinor && !isAdmin` row). Test in `users-list.integration.test.ts`, with two organisations.
+- L1: the ops issue route refuses an operator naming themself with `422 { error: "self_issue" }` before the address lookup, as the support reset does. Test in OR.
+- L4: the entry body's `code` has a maximum length of 64 in `packages/contracts/src/auth.ts`. Test in its contract test.
+- L6: the skipped-mark log line carries a `kind` field, ids only.
+- Not taken: L2 (the route-level fresh check is enforced again in identity and pinned there by pin 19); L3 (pin labels 37 to 39 are reused by older tests in another file; the manifests name each test exactly); L5 beyond the M1 test.
+- Pins 34 and 35: the ops routes have no `app` connection except the support reset's S2 (`apps/api/src/ops-isolation.test.ts`, which fails if another ops route gets one), so the ops issue route cannot write a tenant audit row or change a grant. Both settings are held by that test. The two pin runs recorded for Task 7 exercised `no-store` and an error path instead and are not counted as pins for those settings.
+
+| #   | Setting                                                     | Weakening                           | File                                          | The failing test asserts                                                                |
+| --- | ----------------------------------------------------------- | ----------------------------------- | --------------------------------------------- | --------------------------------------------------------------------------------------- |
+| 62  | Ops issue refuses self                                      | drop the self check                 | OR                                            | an operator naming their own address gets `422 { error: "self_issue" }` and no code row |
+| 63  | Minor-linked row on the non-admin branch has no set-up flag | return the real flag on that branch | `apps/api/src/users-list.integration.test.ts` | the non-admin row for a user linked to a child has `awaitingSetupCode: false`           |
+
 Amendment A1 (2026-12-02, approved by Adnan Bin Hossen under his standing instruction to follow the reviewer's recommendation on amendments): Checkpoint 1 (Claude Haiku 5.5, APPROVE WITH NOTES, 0 High, 1 Medium, 6 Low; range `7d17611..7c2b55f`). Task 4 was implemented by Claude Sonnet 5.5 (Antigravity out of quota); its gate run was killed for low memory and the reviewer ran the checks separately before committing the staged work.
 
 - M1: pin 59 is the existing test "refuses to refresh a second_factor session" only (59a). "gives a second_factor session no refresh lifetime" tests creation lifetime and is removed from the row.
