@@ -47,7 +47,8 @@ export type OperatorAction =
   | "signed_in"
   | "sign_in_refused"
   | "signed_out"
-  | "second_factor_reset";
+  | "second_factor_reset"
+  | "setup_code_issue";
 
 /**
  * Internal to identity; exported only so identity's own tests can take the real lock and write events; never re-export from public/.

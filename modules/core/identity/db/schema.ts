@@ -6,6 +6,7 @@ import {
   customType,
   index,
   integer,
+  smallint,
   text,
   timestamp,
   unique,
@@ -32,6 +33,7 @@ export function identityTables(identity: PgSchema) {
       region: text("region").notNull(),
       email: bytea("email").notNull(),
       emailBidx: bytea("email_bidx").notNull(),
+      setupCodeRequiredAt: tz("setup_code_required_at"),
     },
     (t) => [
       unique("users_email_bidx_unique").on(t.emailBidx),
@@ -134,6 +136,7 @@ export function identityTables(identity: PgSchema) {
       freshFactorAt: tz("fresh_factor_at"),
       recoveryUntil: tz("recovery_until"),
       secondFactorAttempts: integer("second_factor_attempts").notNull().default(0),
+      setupCodeAcceptedAt: tz("setup_code_accepted_at"),
     },
     (t) => [
       unique("sessions_access_hash_unique").on(t.accessHash),
@@ -154,6 +157,10 @@ export function identityTables(identity: PgSchema) {
       check(
         "sessions_second_factor_attempts",
         sql`${t.secondFactorAttempts} >= 0 and ${t.secondFactorAttempts} <= 5`,
+      ),
+      check(
+        "sessions_setup_code_accepted_at",
+        sql`${t.setupCodeAcceptedAt} is null or ${t.kind} = 'second_factor'`,
       ),
     ],
   );
@@ -199,7 +206,7 @@ export function identityTables(identity: PgSchema) {
     (t) => [
       check(
         "operator_events_action",
-        sql`${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_started', 'passkey_registered', 'activated', 'signed_in', 'sign_in_refused', 'signed_out', 'second_factor_reset')`,
+        sql`${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_started', 'passkey_registered', 'activated', 'signed_in', 'sign_in_refused', 'signed_out', 'second_factor_reset', 'setup_code_issue')`,
       ),
       check(
         "operator_events_role_key",
@@ -207,11 +214,11 @@ export function identityTables(identity: PgSchema) {
       ),
       check(
         "operator_events_target",
-        sql`(${t.targetUserId} is not null) = (${t.action} = 'second_factor_reset')`,
+        sql`(${t.targetUserId} is not null) = (${t.action} in ('second_factor_reset', 'setup_code_issue'))`,
       ),
       check(
         "operator_events_ticket",
-        sql`((${t.ticketReference} is not null) = (${t.action} = 'second_factor_reset')) and (${t.ticketReference} is null or ${t.ticketReference} ~ '^[A-Za-z0-9-]{3,32}$')`,
+        sql`((${t.ticketReference} is not null) = (${t.action} in ('second_factor_reset', 'setup_code_issue'))) and (${t.ticketReference} is null or ${t.ticketReference} ~ '^[A-Za-z0-9-]{3,32}$')`,
       ),
     ],
   );
@@ -289,15 +296,15 @@ export function identityTables(identity: PgSchema) {
     (t) => [
       check(
         "second_factor_events_event",
-        sql`${t.event} in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support')`,
+        sql`${t.event} in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_accepted', 'setup_code_issued_by_support')`,
       ),
       check(
         "second_factor_events_actor_user_id",
-        sql`(${t.actorUserId} is not null) = (${t.event} in ('reset_by_admin', 'reset_by_support'))`,
+        sql`(${t.actorUserId} is not null) = (${t.event} in ('reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_issued_by_support'))`,
       ),
       check(
         "second_factor_events_operator_event_id",
-        sql`(${t.operatorEventId} is not null) = (${t.event} = 'reset_by_support')`,
+        sql`(${t.operatorEventId} is not null) = (${t.event} in ('reset_by_support', 'setup_code_issued_by_support'))`,
       ),
       index("second_factor_events_user_id_occurred_at_idx").on(t.userId, t.occurredAt),
     ],
@@ -310,6 +317,26 @@ export function identityTables(identity: PgSchema) {
     auditRowCount: integer("audit_row_count").notNull().default(0),
     recordedAt: tz("recorded_at").notNull().defaultNow(),
   });
+
+  const setupCodes = identity.table(
+    "setup_codes",
+    {
+      userId: uuid("user_id")
+        .primaryKey()
+        .references(() => users.id),
+      codeHash: bytea("code_hash").notNull(),
+      issuedBy: uuid("issued_by").notNull(),
+      expiresAt: tz("expires_at").notNull(),
+      failedAttempts: smallint("failed_attempts").notNull().default(0),
+      createdAt: tz("created_at").notNull(),
+    },
+    (t) => [
+      check(
+        "setup_codes_failed_attempts",
+        sql`${t.failedAttempts} >= 0 and ${t.failedAttempts} <= 5`,
+      ),
+    ],
+  );
 
   return {
     users,
@@ -325,5 +352,6 @@ export function identityTables(identity: PgSchema) {
     backupCodes,
     secondFactorEvents,
     supportResetRecords,
+    setupCodes,
   };
 }

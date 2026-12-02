@@ -51,7 +51,10 @@ export type SecondFactorEvent =
   | "backup_code_used"
   | "verify_failed"
   | "reset_by_admin"
-  | "reset_by_support";
+  | "reset_by_support"
+  | "setup_code_issued"
+  | "setup_code_accepted"
+  | "setup_code_issued_by_support";
 
 type SessionRow = {
   id: string;

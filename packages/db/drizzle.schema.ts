@@ -58,6 +58,7 @@ export const totpCredentials = identityRows.totpCredentials;
 export const backupCodes = identityRows.backupCodes;
 export const secondFactorEvents = identityRows.secondFactorEvents;
 export const supportResetRecords = identityRows.supportResetRecords;
+export const setupCodes = identityRows.setupCodes;
 
 const peopleRows = peopleTables(appNamespace, { encryptedColumn, blindIndexColumn });
 
