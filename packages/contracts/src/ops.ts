@@ -130,10 +130,34 @@ export const opsDirectoryResponse = directoryResponse;
 // assertion of the operator. The address is only a string here: the route checks its format after
 // the operator's role and before the passkey, so a malformed one answers 400 and says nothing about
 // any account. The ticket reference is an ASCII id that carries no personal data.
+const ticketReference = z.string().regex(/^[A-Za-z0-9-]{3,32}$/);
+
 export const opsSecondFactorResetOptionsBody = passkeyAuthenticateOptionsBody;
 
 export const opsSecondFactorResetBody = z.strictObject({
   email: z.string().min(1).max(254),
-  ticketReference: z.string().regex(/^[A-Za-z0-9-]{3,32}$/),
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+  markForSetupCode: z.boolean().optional(),
+});
+
+export type OpsSecondFactorResetBody = z.infer<typeof opsSecondFactorResetBody>;
+
+// Support issuance of a single-use set-up code for a marked staff member (spec D16). Follows the
+// same options and request structure as the support reset (without `markForSetupCode`), returning
+// `{ code }` once on success.
+export const opsSecondFactorSetupCodeOptionsBody = passkeyAuthenticateOptionsBody;
+
+export const opsSecondFactorSetupCodeBody = z.strictObject({
+  email: z.string().min(1).max(254),
+  ticketReference,
   assertion: passkeyAuthenticateVerifyBody,
 });
+
+export type OpsSecondFactorSetupCodeBody = z.infer<typeof opsSecondFactorSetupCodeBody>;
+
+export const opsSecondFactorSetupCodeResponse = z.strictObject({
+  code: z.string().min(1),
+});
+
+export type OpsSecondFactorSetupCodeResponse = z.infer<typeof opsSecondFactorSetupCodeResponse>;

@@ -23,6 +23,9 @@ import {
   opsRolesResponse,
   opsSecondFactorResetBody,
   opsSecondFactorResetOptionsBody,
+  opsSecondFactorSetupCodeBody,
+  opsSecondFactorSetupCodeOptionsBody,
+  opsSecondFactorSetupCodeResponse,
   opsSessionEndBody,
   opsSessionRefreshBody,
   passkeyAuthenticateOptionsBody,
@@ -477,5 +480,88 @@ describe("ops support reset schemas", () => {
     ]) {
       expect(opsSecondFactorResetBody.safeParse({ ...valid, ticketReference }).success).toBe(false);
     }
+  });
+
+  it("the reset body accepts optional boolean markForSetupCode and stays strict", () => {
+    expect(opsSecondFactorResetBody.safeParse({ ...valid, markForSetupCode: true }).success).toBe(
+      true,
+    );
+    expect(opsSecondFactorResetBody.safeParse({ ...valid, markForSetupCode: false }).success).toBe(
+      true,
+    );
+    expect(
+      opsSecondFactorResetBody.safeParse({ ...valid, markForSetupCode: undefined }).success,
+    ).toBe(true);
+
+    for (const markForSetupCode of ["true", 1, null, {}]) {
+      expect(opsSecondFactorResetBody.safeParse({ ...valid, markForSetupCode }).success).toBe(
+        false,
+      );
+    }
+    expect(
+      opsSecondFactorResetBody.safeParse({ ...valid, markForSetupCode: true, extra: 1 }).success,
+    ).toBe(false);
+  });
+});
+
+describe("ops support set-up code schemas", () => {
+  const assertion = {
+    credentialId: "base64url-credId",
+    clientDataJSON: "base64url-clientData",
+    authenticatorData: "base64url-authData",
+    signature: "base64url-sig",
+  };
+  const valid = { email: "ada@example.test", ticketReference: "SUP-1234", assertion };
+
+  it("the options body is empty and strict", () => {
+    expect(opsSecondFactorSetupCodeOptionsBody.safeParse({}).success).toBe(true);
+    expect(opsSecondFactorSetupCodeOptionsBody.safeParse({ extra: 1 }).success).toBe(false);
+    expect(opsSecondFactorSetupCodeOptionsBody.safeParse(null).success).toBe(false);
+  });
+
+  it("the issue body accepts email, ticketReference and assertion and rejects extra, missing and malformed fields", () => {
+    expect(opsSecondFactorSetupCodeBody.safeParse(valid).success).toBe(true);
+    expect(opsSecondFactorSetupCodeBody.safeParse({ ...valid, extra: 1 }).success).toBe(false);
+    expect(
+      opsSecondFactorSetupCodeBody.safeParse({ ...valid, markForSetupCode: true }).success,
+    ).toBe(false);
+    expect(opsSecondFactorSetupCodeBody.safeParse({ ...valid, assertion: undefined }).success).toBe(
+      false,
+    );
+    expect(
+      opsSecondFactorSetupCodeBody.safeParse({ ...valid, assertion: { ...assertion, extra: 1 } })
+        .success,
+    ).toBe(false);
+    expect(opsSecondFactorSetupCodeBody.safeParse({ ...valid, email: "" }).success).toBe(false);
+    expect(
+      opsSecondFactorSetupCodeBody.safeParse({ ...valid, email: "x".repeat(255) }).success,
+    ).toBe(false);
+    for (const ticketReference of [
+      "ab",
+      "A".repeat(33),
+      "has space",
+      "under_score",
+      "line\n",
+      "",
+    ]) {
+      expect(opsSecondFactorSetupCodeBody.safeParse({ ...valid, ticketReference }).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("the issue response holds a non-empty code and is strict", () => {
+    expect(
+      opsSecondFactorSetupCodeResponse.safeParse({ code: "ABCD-EFGH-IJKL-MNOP" }).success,
+    ).toBe(true);
+    expect(opsSecondFactorSetupCodeResponse.safeParse({ code: "" }).success).toBe(false);
+    expect(opsSecondFactorSetupCodeResponse.safeParse({}).success).toBe(false);
+    expect(opsSecondFactorSetupCodeResponse.safeParse({ code: 123 }).success).toBe(false);
+    expect(
+      opsSecondFactorSetupCodeResponse.safeParse({
+        code: "ABCD-EFGH-IJKL-MNOP",
+        extra: 1,
+      }).success,
+    ).toBe(false);
   });
 });

@@ -2,6 +2,7 @@ import { createHash, generateKeyPairSync, sign as signDer } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { verifyEmailOtpAnswer } from "@community-hub/contracts";
 import { passkeyAuthenticateOptionsAnswer } from "@community-hub/contracts";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
@@ -13,6 +14,7 @@ import {
 } from "@community-hub/db/plaintext";
 import {
   findOrCreateUserByEmail,
+  type OtpMail,
   type SecondFactorNotice,
   type SecondFactorNoticeKind,
 } from "@community-hub/identity";
@@ -21,9 +23,11 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 
 import { encodeCbor, type Cbor } from "../../../modules/core/identity/domain/cbor.js";
 import { createSession } from "../../../modules/core/identity/infrastructure/session.js";
+import { authRoutes } from "./auth-routes.js";
 import type { Role } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
-import { opsRoutes, type OpsDeps } from "./ops-routes.js";
+import { DEFAULT_OPS_PERMISSIONS, opsRoutes, type OpsDeps } from "./ops-routes.js";
+import { secondFactorRoutes } from "./second-factor-routes.js";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
 
 const KEY_ARN = [
@@ -431,6 +435,7 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       ticketReference?: string;
       assertion: AssertionBody;
       origin?: string | null | undefined;
+      markForSetupCode?: boolean | undefined;
     },
   ): Promise<Answer> {
     return post(RESET_PATH, {
@@ -440,6 +445,9 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
         email: input.email,
         ticketReference: input.ticketReference ?? TICKET,
         assertion: input.assertion,
+        ...(input.markForSetupCode !== undefined
+          ? { markForSetupCode: input.markForSetupCode }
+          : {}),
       },
     });
   }
@@ -447,7 +455,12 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
   // A reset with a challenge made just before and answered by the operator's own passkey.
   async function resetWithFreshCheck(
     operator: Operator,
-    input: { email: string; ticketReference?: string; origin?: string | null },
+    input: {
+      email: string;
+      ticketReference?: string;
+      origin?: string | null;
+      markForSetupCode?: boolean | undefined;
+    },
   ): Promise<Answer> {
     const challenge = await begin(operator);
     return reset(operator, { ...input, assertion: assertionFor(operator.credential, challenge) });
@@ -544,6 +557,7 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       [userIds],
     );
     for (const table of [
+      "setup_codes",
       "operator_grants",
       "backup_codes",
       "totp_credentials",
@@ -593,6 +607,23 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       expectEmpty(await post(OPTIONS_PATH, { token: support.token }), 403);
       expect(await challengeRows()).toBe(before);
       await begin(security);
+    });
+
+    it("pin 36: the default permissions hold ops.second_factor.setup_code for platform_security only", () => {
+      expect(DEFAULT_OPS_PERMISSIONS.get("platform_security")).toContain(
+        "ops.second_factor.setup_code",
+      );
+      expect(DEFAULT_OPS_PERMISSIONS.get("platform_support") ?? []).not.toContain(
+        "ops.second_factor.setup_code",
+      );
+      expect(DEFAULT_OPS_PERMISSIONS.get("platform_admin") ?? []).not.toContain(
+        "ops.second_factor.setup_code",
+      );
+      for (const [role, perms] of DEFAULT_OPS_PERMISSIONS.entries()) {
+        if (role !== "platform_security") {
+          expect(perms, role).not.toContain("ops.second_factor.setup_code");
+        }
+      }
     });
 
     it("a platform_security operator whose permission map lacks the permission gets 403", async () => {
@@ -1485,6 +1516,167 @@ describe("the support reset routes (POST /v1/ops/second-factor/reset/options and
       for (const value of hidden) {
         expect(logged.join("\n")).not.toContain(value);
       }
+    });
+  });
+
+  describe("the support reset route with markForSetupCode", () => {
+    const AUTH_HOSTNAME = "auth.au.example.test";
+
+    class MemoryOtpMail implements OtpMail {
+      lastCode = "";
+      send(input: { to: string; code: string }): Promise<void> {
+        this.lastCode = input.code;
+        return Promise.resolve();
+      }
+    }
+
+    async function callAuth(
+      authList: GateRoute[],
+      pattern: string,
+      body: unknown,
+      token?: string,
+    ): Promise<{ status: number; text: string }> {
+      const route = authList.find((r) => r.method === "POST" && r.pattern === pattern);
+      if (route === undefined) {
+        throw new Error(`missing auth route ${pattern}`);
+      }
+      const headers = new Headers({
+        "content-type": "application/json",
+        "x-community-hub-hostname": AUTH_HOSTNAME,
+      });
+      if (token !== undefined) {
+        headers.set("authorization", `Bearer ${token}`);
+      }
+      const request = new Request(`http://127.0.0.1${pattern}`, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+      });
+      const response = await withRequest({ requestId: REQUEST_ID }, () =>
+        Promise.resolve(route.handle(request, { billing: route.billing, pattern: route.pattern })),
+      );
+      return { status: response.status, text: await response.text() };
+    }
+
+    async function setupCodeRequiredAt(userId: string): Promise<Date | null | undefined> {
+      const rows = await direct<{ setup_code_required_at: Date | null }[]>`
+        select setup_code_required_at from identity.users where id = ${userId}
+      `;
+      return rows[0]?.setup_code_required_at;
+    }
+
+    it("spec check 12: with markForSetupCode true, the reset marks the target and a sign-in right after requires a code before set-up", async () => {
+      const operator = await newOperator("rst-mark-op", ["platform_security"]);
+      const target = await newTarget("rst-mark-target");
+      const otpMail = new MemoryOtpMail();
+      const authD = {
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        mail: otpMail,
+        notice,
+        now: () => currentTime,
+        authHostname: AUTH_HOSTNAME,
+        adminOrigin: ADMIN_ORIGIN,
+        log: () => undefined,
+      };
+      const allAuthRoutes = [...authRoutes(authD), ...secondFactorRoutes(authD)];
+
+      const answer = await resetWithFreshCheck(operator, {
+        email: target.email,
+        markForSetupCode: true,
+      });
+      expectEmpty(answer, 204);
+      expect(await setupCodeRequiredAt(target.userId)).not.toBeNull();
+      expect(logged).toEqual([]);
+      expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_support" }]);
+
+      const after = await snapshot(target.userId);
+      expect(after.totp).toBe(0);
+      expect(after.backup).toBe(0);
+      expect(after.passkeys).toEqual([OPS_RP_ID]);
+      expect(after.resetEvents).toBe(1);
+
+      // Sign in right after via email OTP: verify reports setupCodeRequired: true, and totp/start
+      // answers 403 without creating a credential.
+      await callAuth(allAuthRoutes, "/v1/auth/email-otp/start", { email: target.email });
+      const verifyAns = await callAuth(allAuthRoutes, "/v1/auth/email-otp/verify", {
+        email: target.email,
+        code: otpMail.lastCode,
+      });
+      expect(verifyAns.status).toBe(200);
+      const verified = verifyEmailOtpAnswer.parse(JSON.parse(verifyAns.text));
+      expect(verified.setupCodeRequired).toBe(true);
+
+      const totpStart = await callAuth(
+        allAuthRoutes,
+        "/v1/auth/second-factor/totp/start",
+        {},
+        verified.accessToken,
+      );
+      expect(totpStart.status).toBe(403);
+      expect(totpStart.text).toBe("");
+      expect((await snapshot(target.userId)).totp).toBe(0);
+    });
+
+    it("with markForSetupCode true and a surviving user-verified non-admin passkey, the reset still answers 204, leaves no mark, and logs setup_code_mark_skipped_factor_remains", async () => {
+      const operator = await newOperator("rst-skip-op", ["platform_security"]);
+      const target = await newTarget("rst-skip-target");
+      // Make the surviving OPS_RP_ID passkey user-verified so a factor remains after S3 deletes.
+      await direct`
+        update identity.passkey_credentials
+        set user_verified = true
+        where user_id = ${target.userId} and rp_id = ${OPS_RP_ID}
+      `;
+
+      const answer = await resetWithFreshCheck(operator, {
+        email: target.email,
+        markForSetupCode: true,
+      });
+      expectEmpty(answer, 204);
+      expect(await setupCodeRequiredAt(target.userId)).toBeNull();
+      expect(logged).toEqual(["setup_code_mark_skipped_factor_remains"]);
+      expect(notice.calls).toEqual([{ to: target.email, kind: "reset_by_support" }]);
+
+      const after = await snapshot(target.userId);
+      expect(after.totp).toBe(0);
+      expect(after.backup).toBe(0);
+      expect(after.passkeys).toEqual([OPS_RP_ID]);
+      expect(after.resetEvents).toBe(1);
+    });
+
+    it("with markForSetupCode false, the reset leaves no mark and logs nothing extra", async () => {
+      const operator = await newOperator("rst-false-op", ["platform_security"]);
+      const target = await newTarget("rst-false-target");
+
+      const answer = await resetWithFreshCheck(operator, {
+        email: target.email,
+        markForSetupCode: false,
+      });
+      expectEmpty(answer, 204);
+      expect(await setupCodeRequiredAt(target.userId)).toBeNull();
+      expect(logged).toEqual([]);
+      expect((await snapshot(target.userId)).resetEvents).toBe(1);
+    });
+
+    it("rejects non-boolean markForSetupCode with 400 before the passkey check", async () => {
+      const operator = await newOperator("rst-badmark-op", ["platform_security"]);
+      const target = await newTarget("rst-badmark-target");
+      const challenge = await begin(operator);
+
+      expectEmpty(
+        await post(RESET_PATH, {
+          token: operator.token,
+          body: {
+            email: target.email,
+            ticketReference: TICKET,
+            assertion: assertionFor(operator.credential, challenge),
+            markForSetupCode: "true",
+          },
+        }),
+        400,
+      );
+      expect((await challengeState(challenge)).consumed).toBe(false);
     });
   });
 });

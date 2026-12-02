@@ -8,6 +8,8 @@ import {
   opsSessionEndBody,
   opsSecondFactorResetBody,
   opsSecondFactorResetOptionsBody,
+  opsSecondFactorSetupCodeBody,
+  opsSecondFactorSetupCodeOptionsBody,
   opsSessionRefreshBody,
 } from "@community-hub/contracts/ops";
 import type { KmsPort } from "@community-hub/crypto";
@@ -21,12 +23,15 @@ import {
   findUserByEmail,
   finishOperatorAuthentication,
   finishOperatorPasskeyRegistration,
+  formatSetupCode,
+  issueSetupCodeBySupport,
   readOperatorSession,
   readSessionWithKind,
   refreshOperatorSession,
   runSupportResetS1,
   runSupportResetS3,
   sendResetNotice,
+  sendSetupCodeNotice,
   startOperatorEnrolment,
   verifyOperatorEnrolment,
   verifyPasskeyAssertion,
@@ -61,10 +66,14 @@ type AppSql = Parameters<typeof withUnscopedAppTransaction>[0];
 export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map([
   ["platform_admin", ["ops.directory.view"]],
   ["platform_support", ["ops.directory.view"]],
-  ["platform_security", ["ops.directory.view", "ops.second_factor.reset"]],
+  [
+    "platform_security",
+    ["ops.directory.view", "ops.second_factor.reset", "ops.second_factor.setup_code"],
+  ],
 ]);
 
 const SECOND_FACTOR_RESET_PERMISSION = "ops.second_factor.reset";
+const SECOND_FACTOR_SETUP_CODE_PERMISSION = "ops.second_factor.setup_code";
 
 export const OPS_RP_NAME = "Community Hub operations";
 export const OPS_USER_LABEL = "Community Hub operator";
@@ -115,13 +124,149 @@ function jsonResponse(status: number, body: unknown, headersInit?: Headers): Res
 export function opsRoutes(deps: OpsDeps): GateRoute[] {
   const opsRpId = deps.opsHostname.toLowerCase();
 
-  // The support reset is for `platform_security` only, and needs the reset permission as well.
-  function mayResetSecondFactor(roles: readonly string[]): boolean {
+  // Support reset and set-up code issuance are for `platform_security` only, and need their
+  // respective permission as well.
+  function hasSecurityPermission(roles: readonly string[], permission: string): boolean {
     const permissions = deps.permissions ?? DEFAULT_OPS_PERMISSIONS;
     return (
       roles.includes("platform_security") &&
-      roles.some((role) => permissions.get(role)?.includes(SECOND_FACTOR_RESET_PERMISSION))
+      roles.some((role) => permissions.get(role)?.includes(permission))
     );
+  }
+
+  function mayResetSecondFactor(roles: readonly string[]): boolean {
+    return hasSecurityPermission(roles, SECOND_FACTOR_RESET_PERMISSION);
+  }
+
+  function mayIssueSetupCode(roles: readonly string[]): boolean {
+    return hasSecurityPermission(roles, SECOND_FACTOR_SETUP_CODE_PERMISSION);
+  }
+
+  type SecurityOperator = { token: string; userId: string };
+
+  async function requireSecurityOperator(
+    request: Request,
+    mayPerform: (roles: readonly string[]) => boolean,
+    checkOrigin = true,
+  ): Promise<SecurityOperator | Response> {
+    if (checkOrigin && !originAllowed(request, deps.opsHostname)) {
+      return empty(403);
+    }
+    const token = readOpsCookie(request, OPS_ACCESS_COOKIE);
+    if (token === undefined) {
+      return empty(401);
+    }
+    const session = await deps.checkout("identity", (sql) =>
+      readOperatorSession(sql, deps.kms, deps.keyArn, {
+        accessToken: token,
+        now: deps.now(),
+      }),
+    );
+    if (session === null) {
+      return empty(401);
+    }
+    if (!mayPerform(session.roles)) {
+      return empty(403);
+    }
+    return { token, userId: session.userId };
+  }
+
+  async function handleSecurityOptions(
+    request: Request,
+    mayPerform: (roles: readonly string[]) => boolean,
+    schema: { safeParse(data: unknown): { success: true; data: unknown } | { success: false } },
+  ): Promise<Response> {
+    const operator = await requireSecurityOperator(request, mayPerform);
+    if (operator instanceof Response) {
+      return operator;
+    }
+    const body = await readJson(request, schema);
+    if (body === undefined) {
+      return empty(400);
+    }
+    // The challenge belongs to this operator, so another operator's passkey cannot answer it.
+    const options = await deps.checkout("identity", (sql) =>
+      beginPasskeyAuthentication(sql, {
+        rpId: opsRpId,
+        now: deps.now(),
+        userVerification: "required",
+        challengeUserId: operator.userId,
+      }),
+    );
+    return jsonResponse(200, {
+      challenge: base64url(options.challenge),
+      rpId: options.rpId,
+      userVerification: "required",
+    });
+  }
+
+  async function verifyOperatorAssertionAndRecheck(
+    operator: SecurityOperator,
+    assertion: {
+      credentialId: string;
+      clientDataJSON: string;
+      authenticatorData: string;
+      signature: string;
+    },
+    mayPerform: (roles: readonly string[]) => boolean,
+    onStage: (stage: string) => void,
+  ): Promise<Response | null> {
+    const verified = await deps.checkout("identity", (sql) =>
+      verifyPasskeyAssertion(sql, {
+        rpId: opsRpId,
+        now: deps.now(),
+        credentialId: bytesFrom(assertion.credentialId),
+        clientDataJSON: bytesFrom(assertion.clientDataJSON),
+        authenticatorData: bytesFrom(assertion.authenticatorData),
+        signature: bytesFrom(assertion.signature),
+        acceptLegacy: false,
+        requireUvFlag: true,
+        requireUserVerified: true,
+        challengeUserId: operator.userId,
+        expectedUserId: operator.userId,
+      }),
+    );
+    if (verified === null) {
+      return jsonResponse(403, { error: "fresh_required" });
+    }
+
+    onStage("role");
+    const current = await deps.checkout("identity", (sql) =>
+      readOperatorSession(sql, deps.kms, deps.keyArn, {
+        accessToken: operator.token,
+        now: deps.now(),
+      }),
+    );
+    if (current === null) {
+      return empty(401);
+    }
+    if (!mayPerform(current.roles)) {
+      return empty(403);
+    }
+    return null;
+  }
+
+  async function sendNoticeAfterCommit(
+    kind: "reset_by_support" | "setup_code_issued",
+    send: (
+      sql: OpsSql,
+      notice: SecondFactorNotice,
+      log: (fields: { event: string; kind: string }) => void,
+    ) => Promise<void>,
+  ): Promise<void> {
+    const notice = deps.notice;
+    if (notice === undefined) {
+      return;
+    }
+    try {
+      await deps.checkout("identity", (sql) =>
+        send(sql, notice, (fields) => {
+          deps.log(`${fields.event}:${fields.kind}`);
+        }),
+      );
+    } catch {
+      deps.log(`second_factor_notice_failed:${kind}`);
+    }
   }
 
   return [
@@ -499,45 +644,8 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
       pattern: "/v1/ops/second-factor/reset/options",
       surface: "ops",
       billing: "exempt",
-      handle: async (request) => {
-        if (!originAllowed(request, deps.opsHostname)) {
-          return empty(403);
-        }
-        const token = readOpsCookie(request, OPS_ACCESS_COOKIE);
-        if (token === undefined) {
-          return empty(401);
-        }
-        const session = await deps.checkout("identity", (sql) =>
-          readOperatorSession(sql, deps.kms, deps.keyArn, {
-            accessToken: token,
-            now: deps.now(),
-          }),
-        );
-        if (session === null) {
-          return empty(401);
-        }
-        if (!mayResetSecondFactor(session.roles)) {
-          return empty(403);
-        }
-        const body = await readJson(request, opsSecondFactorResetOptionsBody);
-        if (body === undefined) {
-          return empty(400);
-        }
-        // The challenge belongs to this operator, so another operator's passkey cannot answer it.
-        const options = await deps.checkout("identity", (sql) =>
-          beginPasskeyAuthentication(sql, {
-            rpId: opsRpId,
-            now: deps.now(),
-            userVerification: "required",
-            challengeUserId: session.userId,
-          }),
-        );
-        return jsonResponse(200, {
-          challenge: base64url(options.challenge),
-          rpId: options.rpId,
-          userVerification: "required",
-        });
-      },
+      handle: (request) =>
+        handleSecurityOptions(request, mayResetSecondFactor, opsSecondFactorResetOptionsBody),
     },
     {
       method: "POST",
@@ -550,24 +658,9 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
       //   5 role read again  6 address lookup, self  7 S1  8 S2  9 S3  10 notice
       // No answer or log carries the address, the ticket reference, SQL text, a host or a stack.
       handle: async (request) => {
-        if (!originAllowed(request, deps.opsHostname)) {
-          return empty(403);
-        }
-        const token = readOpsCookie(request, OPS_ACCESS_COOKIE);
-        if (token === undefined) {
-          return empty(401);
-        }
-        const session = await deps.checkout("identity", (sql) =>
-          readOperatorSession(sql, deps.kms, deps.keyArn, {
-            accessToken: token,
-            now: deps.now(),
-          }),
-        );
-        if (session === null) {
-          return empty(401);
-        }
-        if (!mayResetSecondFactor(session.roles)) {
-          return empty(403);
+        const operator = await requireSecurityOperator(request, mayResetSecondFactor);
+        if (operator instanceof Response) {
+          return operator;
         }
         const body = await readJson(request, opsSecondFactorResetBody);
         if (body === undefined) {
@@ -580,37 +673,16 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
 
         let stage = "passkey";
         try {
-          const verified = await deps.checkout("identity", (sql) =>
-            verifyPasskeyAssertion(sql, {
-              rpId: opsRpId,
-              now: deps.now(),
-              credentialId: bytesFrom(body.assertion.credentialId),
-              clientDataJSON: bytesFrom(body.assertion.clientDataJSON),
-              authenticatorData: bytesFrom(body.assertion.authenticatorData),
-              signature: bytesFrom(body.assertion.signature),
-              acceptLegacy: false,
-              requireUvFlag: true,
-              requireUserVerified: true,
-              challengeUserId: session.userId,
-              expectedUserId: session.userId,
-            }),
+          const denied = await verifyOperatorAssertionAndRecheck(
+            operator,
+            body.assertion,
+            mayResetSecondFactor,
+            (next) => {
+              stage = next;
+            },
           );
-          if (verified === null) {
-            return jsonResponse(403, { error: "fresh_required" });
-          }
-
-          stage = "role";
-          const current = await deps.checkout("identity", (sql) =>
-            readOperatorSession(sql, deps.kms, deps.keyArn, {
-              accessToken: token,
-              now: deps.now(),
-            }),
-          );
-          if (current === null) {
-            return empty(401);
-          }
-          if (!mayResetSecondFactor(current.roles)) {
-            return empty(403);
+          if (denied !== null) {
+            return denied;
           }
 
           stage = "lookup";
@@ -620,7 +692,7 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
           if (person === null) {
             return empty(404);
           }
-          if (person.userId === session.userId) {
+          if (person.userId === operator.userId) {
             return jsonResponse(422, { error: "self_reset" });
           }
 
@@ -637,7 +709,7 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
           const requestId = getRequestContext().requestId;
           const recorded = await deps.checkout("identity", (sql) =>
             runSupportResetS1(sql, {
-              operatorUserId: session.userId,
+              operatorUserId: operator.userId,
               targetUserId: person.userId,
               ticketReference: body.ticketReference,
               now: deps.now(),
@@ -661,39 +733,128 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
           stage = "s3";
           const finished = await deps.checkout("identity", (sql) =>
             runSupportResetS3(sql, {
-              operatorUserId: session.userId,
+              operatorUserId: operator.userId,
               targetUserId: person.userId,
               eventId: recorded.eventId,
               adminRpId,
               now: deps.now(),
+              markForSetupCode: body.markForSetupCode,
             }),
           );
           if (finished.outcome === "operator_target") {
             return jsonResponse(422, { error: "operator_target" });
           }
+          if (finished.outcome === "reset_mark_skipped") {
+            deps.log("setup_code_mark_skipped_factor_remains");
+          }
 
           // After the commit. A send failure never changes the answer and is logged by kind only.
-          try {
-            await deps.checkout("identity", (sql) =>
-              sendResetNotice(
-                sql,
-                deps.kms,
-                deps.keyArn,
-                {
-                  notice,
-                  log: (fields) => {
-                    deps.log(`${fields.event}:${fields.kind}`);
-                  },
-                },
-                { userId: person.userId, kind: "reset_by_support" },
-              ),
-            );
-          } catch {
-            deps.log("second_factor_notice_failed:reset_by_support");
-          }
+          await sendNoticeAfterCommit("reset_by_support", (sql, sender, log) =>
+            sendResetNotice(
+              sql,
+              deps.kms,
+              deps.keyArn,
+              { notice: sender, log },
+              { userId: person.userId, kind: "reset_by_support" },
+            ),
+          );
           return empty(204);
         } catch {
           deps.log(`ops_second_factor_reset_failed:${stage}`);
+          return empty(500);
+        }
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/second-factor/setup-code/options",
+      surface: "ops",
+      billing: "exempt",
+      handle: (request) =>
+        handleSecurityOptions(request, mayIssueSetupCode, opsSecondFactorSetupCodeOptionsBody),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/second-factor/setup-code",
+      surface: "ops",
+      billing: "exempt",
+      // Same check order as the support reset (R3, D16):
+      //   1 Origin  2 session, role, permission  3 body, ticket format (L6), address format
+      //   4 passkey  5 role read again  6 address lookup  7 issueSetupCodeBySupport  8 notice
+      // No answer or log carries the code, address, ticket reference, SQL text, host or stack.
+      handle: async (request) => {
+        const operator = await requireSecurityOperator(request, mayIssueSetupCode);
+        if (operator instanceof Response) {
+          return operator;
+        }
+        const body = await readJson(request, opsSecondFactorSetupCodeBody);
+        if (body === undefined) {
+          return empty(400);
+        }
+        const address = checkEmailFormat(body.email);
+        if (!address.ok) {
+          return empty(400);
+        }
+
+        let stage = "passkey";
+        try {
+          const denied = await verifyOperatorAssertionAndRecheck(
+            operator,
+            body.assertion,
+            mayIssueSetupCode,
+            (next) => {
+              stage = next;
+            },
+          );
+          if (denied !== null) {
+            return denied;
+          }
+
+          stage = "lookup";
+          const person = await deps.checkout("identity", (sql) =>
+            findUserByEmail(sql, deps.kms, deps.keyArn, { email: address.email }),
+          );
+          if (person === null) {
+            return empty(404);
+          }
+
+          // Fail closed before anything is written: without a sender the person gets no notice.
+          if (deps.notice === undefined) {
+            deps.log("ops_setup_code_not_configured");
+            return empty(500);
+          }
+
+          stage = "issue";
+          const requestId = getRequestContext().requestId;
+          const issued = await deps.checkout("identity", (sql) =>
+            issueSetupCodeBySupport(sql, deps.kms, deps.keyArn, {
+              operatorUserId: operator.userId,
+              targetUserId: person.userId,
+              ticketReference: body.ticketReference,
+              requestId,
+              now: deps.now(),
+            }),
+          );
+          if (issued.outcome === "operator_target") {
+            return jsonResponse(422, { error: "operator_target" });
+          }
+          if (issued.outcome === "setup_code_not_required") {
+            return jsonResponse(409, { error: "setup_code_not_required" });
+          }
+
+          // After the commit. A send failure never changes the answer and is logged by kind only.
+          await sendNoticeAfterCommit("setup_code_issued", (sql, sender, log) =>
+            sendSetupCodeNotice(
+              sql,
+              deps.kms,
+              deps.keyArn,
+              { notice: sender, log },
+              { userId: person.userId },
+            ),
+          );
+          return jsonResponse(200, { code: formatSetupCode(issued.code) });
+        } catch {
+          deps.log(`ops_setup_code_failed:${stage}`);
           return empty(500);
         }
       },

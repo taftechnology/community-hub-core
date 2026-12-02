@@ -7,7 +7,7 @@ export default defineModule({
   publishes: [],
   subscribes: [],
   ports: [],
-  permissions: ["ops.directory.view", "ops.second_factor.reset"],
+  permissions: ["ops.directory.view", "ops.second_factor.reset", "ops.second_factor.setup_code"],
   dataClasses: {
     "organisations.id": "internal",
     "organisations.slug": "internal",
