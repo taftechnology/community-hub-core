@@ -21,6 +21,7 @@ import {
   secondFactorListAnswer,
   secondFactorPasskeyOptionsBody,
   secondFactorPasskeyVerifyBody,
+  secondFactorSetupCodeBody,
   secondFactorVerifyAnswer,
   secondFactorVerifyBody,
   startEmailOtpBody,
@@ -132,6 +133,15 @@ describe("auth bodies", () => {
     ).toBe(false);
     expect(regenerateBackupCodesBody.safeParse({}).success).toBe(true);
     expect(regenerateBackupCodesBody.safeParse({ extra: 1 }).success).toBe(false);
+
+    const setupPlain = "WXYZ".repeat(4);
+    const setupGrouped = ["WXYZ", "WXYZ", "WXYZ", "WXYZ"].join("-");
+    expect(secondFactorSetupCodeBody.safeParse({ code: setupPlain }).success).toBe(true);
+    expect(secondFactorSetupCodeBody.safeParse({ code: setupGrouped }).success).toBe(true);
+    expect(secondFactorSetupCodeBody.safeParse({ code: "" }).success).toBe(false);
+    expect(secondFactorSetupCodeBody.safeParse({}).success).toBe(false);
+    expect(secondFactorSetupCodeBody.safeParse({ code: 1234 }).success).toBe(false);
+    expect(secondFactorSetupCodeBody.safeParse({ code: setupPlain, extra: 1 }).success).toBe(false);
   });
 });
 
@@ -141,16 +151,38 @@ describe("auth answers", () => {
       secondFactor: "verify",
       methods: ["totp", "passkey", "backup_code"],
       passkeysAvailable: true,
+      setupCodeRequired: false,
       accessToken: "access-token",
       expiresIn: 900,
     };
     expect(verifyEmailOtpAnswer.safeParse(valid).success).toBe(true);
+    expect(verifyEmailOtpAnswer.safeParse({ ...valid, setupCodeRequired: true }).success).toBe(
+      true,
+    );
     expect(
       verifyEmailOtpAnswer.safeParse({
         ...valid,
         refreshToken: "refresh-token",
       }).success,
     ).toBe(false);
+  });
+
+  it("the email-code verify answer requires setupCodeRequired as a boolean", () => {
+    const base = {
+      secondFactor: "setup",
+      methods: ["totp", "passkey"],
+      passkeysAvailable: true,
+      accessToken: "access-token",
+      expiresIn: 900,
+    };
+    expect(verifyEmailOtpAnswer.safeParse(base).success).toBe(false);
+    expect(verifyEmailOtpAnswer.safeParse({ ...base, setupCodeRequired: "true" }).success).toBe(
+      false,
+    );
+    expect(verifyEmailOtpAnswer.safeParse({ ...base, setupCodeRequired: true }).success).toBe(true);
+    expect(verifyEmailOtpAnswer.safeParse({ ...base, setupCodeRequired: false }).success).toBe(
+      true,
+    );
   });
 
   it("the factor list answer rejects a payload with a secret", () => {

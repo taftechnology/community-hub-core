@@ -1166,6 +1166,7 @@ describe("identity second-factor reset (SR)", () => {
         ).resolves.toEqual({
           secondFactor: "setup",
           methods: ["totp", "passkey"],
+          setupCodeRequired: false,
         });
       });
     });

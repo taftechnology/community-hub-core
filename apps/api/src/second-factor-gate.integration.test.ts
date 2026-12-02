@@ -192,6 +192,7 @@ const PRE_2FA_ROUTES = new Set<string>([
   "POST /v1/auth/second-factor/verify",
   "POST /v1/auth/second-factor/passkey/options",
   "POST /v1/auth/second-factor/passkey/verify",
+  "POST /v1/auth/second-factor/setup-code",
   "POST /v1/auth/second-factor/totp/start",
   "POST /v1/auth/second-factor/totp/confirm",
   "POST /v1/auth/passkey/register/options",

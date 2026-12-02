@@ -7,6 +7,7 @@ import {
   removeTotpBody,
   secondFactorPasskeyOptionsBody,
   secondFactorPasskeyVerifyBody,
+  secondFactorSetupCodeBody,
   secondFactorVerifyBody,
   totpConfirmBody,
   totpStartBody,
@@ -15,6 +16,7 @@ import {
   beginFreshPasskey,
   beginSecondStepPasskey,
   confirmTotpSetup,
+  enterSetupCode,
   freshCheckTotp,
   listSecondFactors,
   regenerateBackupCodes,
@@ -51,6 +53,7 @@ const REFUSAL_STATUS = {
   refused: 401,
   recovery: 401,
   setup_code_required: 403,
+  invalid: 400,
   limited: 429,
   last_factor: 409,
   not_found: 404,
@@ -79,13 +82,17 @@ export function secondFactorRoutes(deps: AuthDeps): GateRoute[] {
     return deps.checkout("identity", run);
   }
 
-  function logRefusal(route: string, status: number): void {
-    deps.log("second_factor", { route, status });
+  function logRefusal(route: string, status: number, reason?: string): void {
+    deps.log("second_factor", reason === undefined ? { route, status } : { route, status, reason });
   }
 
   function mapOutcomeStatus(route: string, outcome: keyof typeof REFUSAL_STATUS): Response {
     const status = REFUSAL_STATUS[outcome];
-    logRefusal(route, status);
+    logRefusal(
+      route,
+      status,
+      outcome === "setup_code_required" ? "setup_code_required" : undefined,
+    );
     return empty(status);
   }
 
@@ -205,6 +212,39 @@ export function secondFactorRoutes(deps: AuthDeps): GateRoute[] {
           return mapOutcomeStatus("/v1/auth/second-factor/passkey/verify", result.outcome);
         }
         return adminTokensResponse(result.tokens);
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/auth/second-factor/setup-code",
+      surface: "tenant",
+      billing: "exempt",
+      handle: async (request) => {
+        const denied = onAuth(request);
+        if (denied !== undefined) {
+          return denied;
+        }
+        const body = await parse(request, secondFactorSetupCodeBody);
+        if (body === undefined) {
+          logRefusal("/v1/auth/second-factor/setup-code", 400);
+          return empty(400);
+        }
+        const token = bearer(request);
+        if (token === undefined) {
+          logRefusal("/v1/auth/second-factor/setup-code", 401);
+          return empty(401);
+        }
+        const result = await identity((sql) =>
+          enterSetupCode(sql, deps.kms, deps.keyArn, {
+            accessToken: token,
+            code: body.code,
+            now: deps.now(),
+          }),
+        );
+        if (result.outcome !== "accepted") {
+          return mapOutcomeStatus("/v1/auth/second-factor/setup-code", result.outcome);
+        }
+        return empty(204);
       },
     },
     {

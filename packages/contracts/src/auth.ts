@@ -17,6 +17,7 @@ export const verifyEmailOtpAnswer = z.strictObject({
   secondFactor: z.enum(["verify", "setup"]),
   methods: z.array(secondFactorMethod),
   passkeysAvailable: z.boolean(),
+  setupCodeRequired: z.boolean(),
   accessToken: bytes,
   expiresIn: z.number().int().positive(),
 });
@@ -95,6 +96,10 @@ export const passkeyAuthenticateVerifyBody = z.strictObject({
 });
 
 export const secondFactorPasskeyVerifyBody = passkeyAuthenticateVerifyBody;
+
+export const secondFactorSetupCodeBody = z.strictObject({
+  code: z.string().min(1),
+});
 
 export const refreshSessionBody = z.strictObject({
   refreshToken: bytes,

@@ -140,6 +140,7 @@ export type EmailOtpSecondFactorMethod = "totp" | "passkey" | "backup_code";
 export type EmailOtpSecondFactorState = {
   secondFactor: "verify" | "setup";
   methods: EmailOtpSecondFactorMethod[];
+  setupCodeRequired: boolean;
 };
 
 export async function readSecondFactorPrompt(
@@ -177,9 +178,16 @@ export async function readSecondFactorPrompt(
       )[0] !== undefined;
 
   if (!hasTotp && !hasPasskey) {
+    const userRows = await sql<{ setup_code_required_at: Date | null }[]>`
+      select setup_code_required_at
+      from identity.users
+      where id = ${input.userId}
+      limit 1
+    `;
     return {
       secondFactor: "setup",
       methods: input.adminRpId ? ["totp", "passkey"] : ["totp"],
+      setupCodeRequired: (userRows[0]?.setup_code_required_at ?? null) !== null,
     };
   }
 
@@ -203,5 +211,6 @@ export async function readSecondFactorPrompt(
   return {
     secondFactor: "verify",
     methods,
+    setupCodeRequired: false,
   };
 }
