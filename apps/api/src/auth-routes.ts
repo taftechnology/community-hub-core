@@ -163,6 +163,19 @@ function statusFor(error: unknown): Response | undefined {
   return undefined;
 }
 
+function mapPasskeyRegisterRefusal(
+  deps: AuthDeps,
+  route: string,
+  outcome: "refused" | "setup_code_required",
+): Response {
+  if (outcome === "setup_code_required") {
+    deps.log("second_factor", { route, status: 403, reason: "setup_code_required" });
+    return empty(403);
+  }
+  deps.log("second_factor", { route, status: 401 });
+  return empty(401);
+}
+
 export function authRoutes(deps: AuthDeps): GateRoute[] {
   async function onAuth(request: Request): Promise<Response | undefined> {
     if (presentedHostname(request) !== deps.authHostname.toLowerCase()) {
@@ -247,6 +260,7 @@ export function authRoutes(deps: AuthDeps): GateRoute[] {
             secondFactor: verified.prompt.secondFactor,
             methods: verified.prompt.methods,
             passkeysAvailable: rpId !== null,
+            setupCodeRequired: verified.prompt.setupCodeRequired,
           },
         });
       },
@@ -281,8 +295,11 @@ export function authRoutes(deps: AuthDeps): GateRoute[] {
           }),
         );
         if (result.outcome !== "started") {
-          deps.log("second_factor", { route: "/v1/auth/passkey/register/options", status: 401 });
-          return empty(401);
+          return mapPasskeyRegisterRefusal(
+            deps,
+            "/v1/auth/passkey/register/options",
+            result.outcome,
+          );
         }
         const { options } = result;
         return Response.json(
@@ -344,8 +361,11 @@ export function authRoutes(deps: AuthDeps): GateRoute[] {
           ),
         );
         if (result.outcome !== "enrolled") {
-          deps.log("second_factor", { route: "/v1/auth/passkey/register/verify", status: 401 });
-          return empty(401);
+          return mapPasskeyRegisterRefusal(
+            deps,
+            "/v1/auth/passkey/register/verify",
+            result.outcome,
+          );
         }
         if (result.backupCodes !== undefined && result.tokens !== undefined) {
           return tokens(result.tokens, { extra: { backupCodes: result.backupCodes } });

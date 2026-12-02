@@ -7,10 +7,11 @@ import {
   type KmsPort,
 } from "@community-hub/crypto";
 import { newId } from "@community-hub/db";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 
 import { normaliseEmail } from "../domain/email.js";
 import { ensureIdentityKey } from "./identity-key.js";
+import { requireSetupCode } from "./setup-code.js";
 
 const CONTEXT = { key_kind: "identity", region: "au", key_version: "1" } as const;
 
@@ -100,15 +101,29 @@ export function isUsersEmailConflict(error: unknown): boolean {
   return false;
 }
 
+export type SetupCodeCreationOutcome = "marked" | "in_use" | "not_requested";
+
+export type FindOrCreateUserByEmailInput = {
+  email: string;
+  setupCodeRequired?: boolean | undefined;
+  now?: Date | undefined;
+};
+
+export type FindOrCreateUserByEmailResult = {
+  userId: string;
+  setupCode: SetupCodeCreationOutcome;
+};
+
 /**
  * Inserts an `identity.users` row for an already-normalised email, using key
  * material the caller already derived. Shared by `insertIdentityUser` and the
  * find-or-create path so neither re-derives the region key.
  */
 export async function insertIdentityUserWithKeys(
-  sql: Sql,
+  sql: Sql | TransactionSql,
   keys: IdentityEmailKeys,
   email: string,
+  options?: { setupCodeRequiredAt?: Date | undefined },
 ): Promise<{ userId: string }> {
   const userId = newId();
   const ciphertext = await encrypt(
@@ -125,11 +140,55 @@ export async function insertIdentityUserWithKeys(
   const emailBidx = await emailBlindIndex(keys.bidx, email);
   // A tagged template cannot take the branded ciphertext. The insert stores the bytes.
   const emailBytes: Uint8Array = ciphertext;
+  const setupCodeRequiredAt = options?.setupCodeRequiredAt?.toISOString() ?? null;
   await sql`
-    insert into identity.users (id, region, email, email_bidx)
-    values (${userId}, 'au', ${emailBytes}, ${emailBidx})
+    insert into identity.users (id, region, email, email_bidx, setup_code_required_at)
+    values (
+      ${userId},
+      'au',
+      ${emailBytes},
+      ${emailBidx},
+      ${setupCodeRequiredAt}::timestamptz
+    )
   `;
   return { userId };
+}
+
+async function findOrInsertUserByKeys(
+  sql: Sql,
+  keys: IdentityEmailKeys,
+  email: string,
+  emailBidx: Uint8Array,
+  setupCodeRequiredAt?: Date | undefined,
+): Promise<{ userId: string; created: boolean }> {
+  const existing = await sql<{ id: string }[]>`
+    select id from identity.users where email_bidx = ${emailBidx}
+  `;
+  const found = existing[0];
+  if (found !== undefined) {
+    return { userId: found.id, created: false };
+  }
+  try {
+    const inserted =
+      setupCodeRequiredAt !== undefined
+        ? await sql.begin((tx) =>
+            insertIdentityUserWithKeys(tx, keys, email, { setupCodeRequiredAt }),
+          )
+        : await insertIdentityUserWithKeys(sql, keys, email);
+    return { userId: inserted.userId, created: true };
+  } catch (error) {
+    if (!isUsersEmailConflict(error)) {
+      throw error;
+    }
+    const again = await sql<{ id: string }[]>`
+      select id from identity.users where email_bidx = ${emailBidx}
+    `;
+    const winner = again[0];
+    if (winner === undefined) {
+      throw error;
+    }
+    return { userId: winner.id, created: false };
+  }
 }
 
 /**
@@ -145,28 +204,8 @@ export async function findOrCreateUserByKeys(
   email: string,
   emailBidx: Uint8Array,
 ): Promise<{ userId: string }> {
-  const existing = await sql<{ id: string }[]>`
-    select id from identity.users where email_bidx = ${emailBidx}
-  `;
-  const found = existing[0];
-  if (found !== undefined) {
-    return { userId: found.id };
-  }
-  try {
-    return await insertIdentityUserWithKeys(sql, keys, email);
-  } catch (error) {
-    if (!isUsersEmailConflict(error)) {
-      throw error;
-    }
-    const again = await sql<{ id: string }[]>`
-      select id from identity.users where email_bidx = ${emailBidx}
-    `;
-    const winner = again[0];
-    if (winner === undefined) {
-      throw error;
-    }
-    return { userId: winner.id };
-  }
+  const { userId } = await findOrInsertUserByKeys(sql, keys, email, emailBidx);
+  return { userId };
 }
 
 /**
@@ -194,15 +233,33 @@ export async function findUserByEmail(
 /**
  * Finds or creates the `identity.users` row for an email, through the same
  * normalisation, derivation, and race handling as the OTP sign-in path.
+ * When `setupCodeRequired` is true, creates new rows already marked and marks
+ * existing factor-less rows under `lockSecondFactor`.
  */
 export async function findOrCreateUserByEmail(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
-  input: { email: string },
-): Promise<{ userId: string }> {
+  input: FindOrCreateUserByEmailInput,
+): Promise<FindOrCreateUserByEmailResult> {
   const email = normaliseEmail(input.email);
   const keys = await deriveIdentityEmailKeys(sql, kms, keyArn);
   const emailBidx = await emailBlindIndex(keys.bidx, email);
-  return findOrCreateUserByKeys(sql, keys, email, emailBidx);
+  const setupCodeRequired = input.setupCodeRequired === true;
+  const now = input.now ?? new Date();
+  const resolved = await findOrInsertUserByKeys(
+    sql,
+    keys,
+    email,
+    emailBidx,
+    setupCodeRequired ? now : undefined,
+  );
+  if (!setupCodeRequired) {
+    return { userId: resolved.userId, setupCode: "not_requested" };
+  }
+  if (resolved.created) {
+    return { userId: resolved.userId, setupCode: "marked" };
+  }
+  const { outcome } = await requireSetupCode(sql, { userId: resolved.userId, now });
+  return { userId: resolved.userId, setupCode: outcome };
 }

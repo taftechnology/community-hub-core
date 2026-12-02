@@ -15,6 +15,8 @@ export type AuthContextValue = {
   sessionClient?: SessionClient | undefined;
   // Whether `GET /v1/ops/me` grants the second-factor reset. Undefined until it has been read.
   canResetSecondFactor?: boolean | undefined;
+  // Whether it grants issuing a set-up code. Undefined until it has been read.
+  canIssueSetupCode?: boolean | undefined;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);

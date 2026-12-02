@@ -65,7 +65,7 @@ const SECRET = JSON.stringify({
 
 // Each stream, on every path, is empty or one of the fixed lines in the spec's Behaviour tables.
 const ALLOWED =
-  /^$|^created\n$|^already_bootstrapped\n$|^(env|secret|organisation|owner|kms|fail)\n$|^connect( [0-9A-Z]{5})?\n$/;
+  /^$|^created\n$|^already_bootstrapped\n$|^(env|secret|organisation|owner|in_use|kms|fail)\n$|^connect( [0-9A-Z]{5})?\n$/;
 
 const mFindOrg = vi.mocked(findOrganisationBySlug);
 const mFindCommunity = vi.mocked(findCommunityBySlug);
@@ -168,7 +168,7 @@ beforeEach(() => {
   mFindCommunity.mockResolvedValue(null);
   mCreateImplicit.mockResolvedValue({ organisationId: ORG_ID, communityId: COMMUNITY_ID });
   mFindOwner.mockResolvedValue(null);
-  mFindOrCreate.mockResolvedValue({ userId: OWNER_ID });
+  mFindOrCreate.mockResolvedValue({ userId: OWNER_ID, setupCode: "marked" });
   mBootstrap.mockResolvedValue({
     organisationGrantId: "55555555-5555-4555-8555-555555555555",
     communityGrantId: "66666666-6666-4666-8666-666666666666",
@@ -367,12 +367,26 @@ describe("runProvisionOwner owner step", () => {
   it("creates the identity user and owner grants when no owner exists", async () => {
     const h = harness();
     expect(await h.run()).toEqual(created());
-    expect(mFindOrCreate).toHaveBeenCalledWith(fakeSql, fakeKms, KEY_ARN, { email: EMAIL });
+    expect(mFindOrCreate).toHaveBeenCalledWith(fakeSql, fakeKms, KEY_ARN, {
+      email: EMAIL,
+      setupCodeRequired: true,
+    });
     expect(mBootstrap).toHaveBeenCalledWith(expect.anything(), {
       now: expect.any(Date),
       userId: OWNER_ID,
       actorUserId: OWNER_ID,
     });
+  });
+
+  it("refuses with in_use when the email already holds a second factor, bootstrapping nothing", async () => {
+    mFindOrCreate.mockResolvedValue({ userId: OWNER_ID, setupCode: "in_use" });
+    const h = harness();
+    expect(await h.run()).toEqual(failure("in_use"));
+    expect(mFindOrCreate).toHaveBeenCalledWith(fakeSql, fakeKms, KEY_ARN, {
+      email: EMAIL,
+      setupCodeRequired: true,
+    });
+    expect(mBootstrap).not.toHaveBeenCalled();
   });
 
   it("reports already_bootstrapped when the owner is the named email, creating nothing", async () => {

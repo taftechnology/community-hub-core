@@ -6,6 +6,7 @@ export {
   type SecondFactorNotice,
   type SecondFactorNoticeKind,
 } from "../domain/second-factor-notice.js";
+export { formatSetupCode, generateSetupCode, normaliseSetupCode } from "../domain/setup-code.js";
 export {
   readSecondFactorPrompt,
   startEmailOtp,
@@ -15,7 +16,33 @@ export {
   type OtpPurpose,
 } from "../infrastructure/email-otp.js";
 export { ensureIdentityKey } from "../infrastructure/identity-key.js";
-export { findOrCreateUserByEmail, findUserByEmail } from "../infrastructure/email-lookup.js";
+export {
+  findOrCreateUserByEmail,
+  findUserByEmail,
+  type FindOrCreateUserByEmailInput,
+  type FindOrCreateUserByEmailResult,
+  type SetupCodeCreationOutcome,
+} from "../infrastructure/email-lookup.js";
+export {
+  deleteSetupCode,
+  enterSetupCode,
+  issueSetupCode,
+  issueSetupCodeBySupport,
+  readSetupCodeStatus,
+  requireSetupCode,
+  sendSetupCodeNotice,
+  type DeleteSetupCodeInput,
+  type EnterSetupCodeInput,
+  type EnterSetupCodeResult,
+  type IssueSetupCodeBySupportInput,
+  type IssueSetupCodeBySupportResult,
+  type IssueSetupCodeInput,
+  type IssueSetupCodeResult,
+  type RequireSetupCodeInput,
+  type RequireSetupCodeResult,
+  type SendSetupCodeNoticeInput,
+  type SetupCodeStatusRow,
+} from "../infrastructure/setup-code.js";
 export { readUserEmails } from "../infrastructure/user-emails.js";
 export {
   closeInvitationEmail,

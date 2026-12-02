@@ -15,6 +15,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { encodeCbor, type Cbor } from "../domain/cbor.js";
 import { IdentityError } from "../domain/error.js";
 import { type OtpMail, OtpMailUnavailable, rejectingOtpMail } from "../domain/otp-mail.js";
+import { requireSetupCode } from "../public/index.js";
 import { deriveIdentityEmailKeys, emailBlindIndex } from "./email-lookup.js";
 import { startEmailOtp, verifyEmailOtp } from "./email-otp.js";
 import { insertIdentityUser } from "./identity-user.js";
@@ -1256,6 +1257,58 @@ describe("startOperatorEnrolment and verifyOperatorEnrolment", () => {
         where action = 'enrolment_started'
       `;
       expect(Number(events?.count ?? 0)).toBe(0);
+    });
+
+    it("spec check 14: a marked user with no operator grant gets the existing refusal from startOperatorEnrolment and nothing is written", async () => {
+      const now = new Date("2026-12-02T05:00:00.000Z");
+      const email = "op-marked-nogrant@example.test";
+      const user = await insertIdentityUser(identitySql, kms, KEY_ARN, { email });
+      await expect(requireSetupCode(identitySql, { userId: user.userId, now })).resolves.toEqual({
+        outcome: "marked",
+      });
+
+      const [eventsBefore] = await identitySql<{ count: string }[]>`
+        select count(*)::text as count
+        from identity.operator_events
+        where action = 'enrolment_started'
+      `;
+
+      const mail = createCapturingMail();
+      await startOperatorEnrolment(identitySql, kms, KEY_ARN, mail, {
+        email,
+        now,
+      });
+
+      expect(mail.sent).toHaveLength(0);
+
+      const [eventsAfter] = await identitySql<{ count: string }[]>`
+        select count(*)::text as count
+        from identity.operator_events
+        where action = 'enrolment_started'
+      `;
+      expect(Number(eventsAfter?.count ?? 0)).toBe(Number(eventsBefore?.count ?? 0));
+
+      const grants = await identitySql<{ id: string }[]>`
+        select id from identity.operator_grants where user_id = ${user.userId}
+      `;
+      expect(grants).toHaveLength(0);
+
+      const sessions = await identitySql<{ id: string }[]>`
+        select id from identity.sessions where user_id = ${user.userId}
+      `;
+      expect(sessions).toHaveLength(0);
+
+      const verifyRes = await verifyOperatorEnrolment(identitySql, kms, KEY_ARN, {
+        email,
+        emailCode: "00000000",
+        enrolmentCode: "A".repeat(26),
+        opsRpId: "ops.example.test",
+        now,
+      });
+      expect(verifyRes).toBeNull();
+      expect(
+        await identitySql`select id from identity.sessions where user_id = ${user.userId}`,
+      ).toHaveLength(0);
     });
   });
 

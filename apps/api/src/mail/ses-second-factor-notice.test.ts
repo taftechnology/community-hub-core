@@ -4,6 +4,7 @@ import {
   IdentityError,
   SecondFactorNoticeUnavailable,
   rejectingSecondFactorNotice,
+  type SecondFactorNotice,
   type SecondFactorNoticeKind,
 } from "@community-hub/identity";
 import {
@@ -378,5 +379,50 @@ describe("createSesSecondFactorNotice", () => {
     );
     expect(body).not.toContain(to);
     expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
+  });
+
+  it("pin 43: builds the setup_code_issued body without any code and the port input has only to and kind", async () => {
+    const commands: SendEmailCommand[] = [];
+    const infoCalls: SesInfoFields[] = [];
+    const client: SesClientLike = {
+      send: vi.fn(async (command) => {
+        commands.push(command);
+        return { MessageId: "msg-setup-code-123" };
+      }),
+    };
+
+    const notice = createSesSecondFactorNotice({
+      client: () => client,
+      from,
+      configurationSet,
+      now: () => fixedNow,
+      info: (fields) => infoCalls.push(fields),
+    });
+
+    // Built at runtime so no 16-character base32 literal sits in the source.
+    const fixtureCode = "ABCD".repeat(4);
+    // A caller that tried to pass a code through the port: the notice must not carry it.
+    await notice.send({ to, kind: "setup_code_issued", code: fixtureCode } as {
+      to: string;
+      kind: SecondFactorNoticeKind;
+    });
+
+    expect(commands).toHaveLength(1);
+    const simple = commands[0]?.input.Content?.Simple;
+    expect(simple?.Subject?.Data).toBe("Your Community Hub sign-in methods changed");
+    expect(Object.keys(simple ?? {})).toEqual(["Subject", "Body"]);
+    expect(Object.keys(simple?.Body ?? {})).toEqual(["Text"]);
+    const body = simple?.Body?.Text?.Data ?? "";
+    expect(body).toBe(
+      "A set-up code was issued for your Community Hub account at 2026-11-26T01:23:45.000Z. Your parish administrator will give it to you by phone or in person. If you did not expect this, contact your parish.",
+    );
+    expect(body).not.toMatch(/[A-Z2-7]{16}/);
+    expect(body).not.toContain(fixtureCode);
+    expect(body).not.toContain(to);
+    expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
+
+    // The port type admits only `to` and `kind`.
+    const input: Parameters<SecondFactorNotice["send"]>[0] = { to, kind: "setup_code_issued" };
+    expect(Object.keys(input).sort()).toEqual(["kind", "to"]);
   });
 });

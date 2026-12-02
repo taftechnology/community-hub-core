@@ -10,6 +10,7 @@ import { withRequest } from "@community-hub/kernel";
 
 const identity = vi.hoisted(() => ({
   readSession: vi.fn(),
+  readSetupCodeStatus: vi.fn(),
   readUserEmails: vi.fn(),
 }));
 
@@ -63,6 +64,7 @@ vi.mock("@community-hub/identity", async () => {
   return {
     ...actual,
     readSession: identity.readSession,
+    readSetupCodeStatus: identity.readSetupCodeStatus,
     readUserEmails: identity.readUserEmails,
   };
 });
@@ -278,12 +280,14 @@ describe("access routes", () => {
     customMembers = undefined;
     invitationOnlyMember = undefined;
     people.readLinkedContacts.mockReset();
+    identity.readSetupCodeStatus.mockReset();
     identity.readUserEmails.mockReset();
     people.readLinkedContacts.mockResolvedValue(new Map());
+    identity.readSetupCodeStatus.mockResolvedValue([]);
     identity.readUserEmails.mockResolvedValue(new Map());
   });
 
-  it("registers ten tenant posts", () => {
+  it("registers eleven tenant posts", () => {
     const routes = accessRoutes(deps());
     expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
       "POST /v1/access/grants/list",
@@ -296,6 +300,7 @@ describe("access routes", () => {
       "POST /v1/access/user-links",
       "POST /v1/access/user-links/delete",
       "POST /v1/access/second-factor/reset",
+      "POST /v1/access/users/setup-code",
     ]);
     expect(routes.every((item) => item.surface === "tenant")).toBe(true);
   });
@@ -1378,6 +1383,7 @@ describe("access routes", () => {
           email: null,
           phone: null,
           minor: true,
+          awaitingSetupCode: false,
         },
       ]);
     });
@@ -1412,6 +1418,7 @@ describe("access routes", () => {
             email: null,
             phone: null,
             minor: false,
+            awaitingSetupCode: false,
           },
         ]);
       }
@@ -1465,6 +1472,7 @@ describe("access routes", () => {
           email: null,
           phone: null,
           minor: true,
+          awaitingSetupCode: false,
         },
       ]);
 
@@ -1494,6 +1502,7 @@ describe("access routes", () => {
           email: null,
           phone: null,
           minor: false,
+          awaitingSetupCode: false,
         },
       ]);
       expect(identity.readUserEmails).not.toHaveBeenCalled();
@@ -1704,6 +1713,7 @@ describe("access routes", () => {
           email: "charlie@example.com",
           phone: null,
           minor: false,
+          awaitingSetupCode: false,
         },
         {
           userId: "00000000-0000-4000-8000-000000000001",
@@ -1712,6 +1722,7 @@ describe("access routes", () => {
           email: "bob@example.com",
           phone: null,
           minor: false,
+          awaitingSetupCode: false,
         },
         {
           userId: "00000000-0000-4000-8000-000000000002",
@@ -1720,6 +1731,7 @@ describe("access routes", () => {
           email: "alice@example.com",
           phone: null,
           minor: false,
+          awaitingSetupCode: false,
         },
         {
           userId: "00000000-0000-4000-8000-000000000004",
@@ -1728,6 +1740,7 @@ describe("access routes", () => {
           email: null,
           phone: null,
           minor: false,
+          awaitingSetupCode: false,
         },
         {
           userId: "00000000-0000-4000-8000-000000000005",
@@ -1736,6 +1749,7 @@ describe("access routes", () => {
           email: "chloe2@example.com",
           phone: null,
           minor: false,
+          awaitingSetupCode: false,
         },
         {
           userId: "00000000-0000-4000-8000-000000000006",
@@ -1744,6 +1758,7 @@ describe("access routes", () => {
           email: "chloe1@example.com",
           phone: null,
           minor: false,
+          awaitingSetupCode: false,
         },
       ];
 
@@ -1793,6 +1808,25 @@ describe("access routes", () => {
       expect(returnedIds).toContain(USER);
       expect(returnedIds).toContain(acceptedInviteUser);
       expect(returnedIds).not.toContain(siblingMemberUser);
+    });
+
+    it("maps awaitingSetupCode from readSetupCodeStatus case-insensitively", async () => {
+      const otherUser = "00000000-0000-4000-8000-0000000000aa";
+      customOrgGrants = [
+        { grant_id: ORG_GRANT, user_id: USER, role_key: "org_owner" },
+        { grant_id: "00000000-0000-4000-8000-0000000000ab", user_id: otherUser, role_key: "staff" },
+      ];
+      identity.readSetupCodeStatus.mockResolvedValueOnce([
+        { userId: otherUser.toUpperCase(), awaitingSetupCode: true },
+        { userId: USER, awaitingSetupCode: false },
+      ]);
+
+      const res = await callUsersList({ communitySlug: "parish" });
+      expect(res.status).toBe(200);
+      const body = listUsersResponse.parse(await res.json());
+      const byId = new Map(body.users.map((u) => [u.userId, u.awaitingSetupCode]));
+      expect(byId.get(USER)).toBe(false);
+      expect(byId.get(otherUser)).toBe(true);
     });
   });
 });

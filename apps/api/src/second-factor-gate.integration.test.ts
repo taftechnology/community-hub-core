@@ -192,6 +192,7 @@ const PRE_2FA_ROUTES = new Set<string>([
   "POST /v1/auth/second-factor/verify",
   "POST /v1/auth/second-factor/passkey/options",
   "POST /v1/auth/second-factor/passkey/verify",
+  "POST /v1/auth/second-factor/setup-code",
   "POST /v1/auth/second-factor/totp/start",
   "POST /v1/auth/second-factor/totp/confirm",
   "POST /v1/auth/passkey/register/options",
@@ -209,6 +210,8 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/session/end",
   "POST /v1/ops/second-factor/reset/options",
   "POST /v1/ops/second-factor/reset",
+  "POST /v1/ops/second-factor/setup-code/options",
+  "POST /v1/ops/second-factor/setup-code",
   "GET /v1/ops/me",
   "GET /v1/ops/directory",
 ]);
@@ -251,6 +254,10 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ["POST /v1/access/capabilities", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/access/second-factor/reset",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/access/users/setup-code",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
   ],
   ["POST /v1/access/invitations/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],

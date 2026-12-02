@@ -1166,6 +1166,7 @@ describe("identity second-factor reset (SR)", () => {
         ).resolves.toEqual({
           secondFactor: "setup",
           methods: ["totp", "passkey"],
+          setupCodeRequired: false,
         });
       });
     });
@@ -1992,6 +1993,326 @@ describe("identity second-factor reset (SR)", () => {
           { event: "second_factor_notice_failed", kind: "reset_by_admin" },
         ]);
       });
+    });
+  });
+});
+
+describe("runSupportResetS3 with markForSetupCode", () => {
+  const kms = createLocalKmsPort();
+
+  async function recordedEvent(
+    sql: Sql,
+    operatorUserId: string,
+    targetUserId: string,
+    now: Date,
+  ): Promise<string> {
+    const s1 = await runSupportResetS1(sql, {
+      operatorUserId,
+      targetUserId,
+      ticketReference: "SUP-400",
+      now,
+    });
+    if (s1.outcome !== "recorded") {
+      throw new Error("expected recorded");
+    }
+    return s1.eventId;
+  }
+
+  async function readMark(sql: Sql, userId: string): Promise<Date | null | undefined> {
+    const rows = await sql<{ setup_code_required_at: Date | null }[]>`
+      select setup_code_required_at from identity.users where id = ${userId}
+    `;
+    return rows[0]?.setup_code_required_at;
+  }
+
+  async function signInToSecondFactor(sql: Sql, email: string, now: Date): Promise<SessionTokens> {
+    const mail = new MemoryMail();
+    await startEmailOtp(sql, kms, KEY_ARN, mail, { email, now });
+    const tokens = await verifyEmailOtp(sql, kms, KEY_ARN, {
+      email,
+      code: mail.last?.code ?? "",
+      now,
+    });
+    if (tokens === null) {
+      throw new Error("expected an email sign-in");
+    }
+    return tokens;
+  }
+
+  it("does not export the set-up code internals from public/", () => {
+    const exportedNames = Object.keys(identityPublic);
+    for (const forbidden of [
+      "writeSetupCodeTx",
+      "markUserForSetupCodeInTx",
+      "lockSecondFactorPair",
+      "lockSecondFactor",
+      "lockOperatorUser",
+    ]) {
+      expect(exportedNames).not.toContain(forbidden);
+    }
+  });
+
+  it("pin 37: the factor deletes and the mark commit in one transaction", async () => {
+    const now = new Date("2026-12-02T06:00:00.000Z");
+    await withSql(async (sql, direct) => {
+      const operator = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "op-pin37@example.test",
+      });
+      const target = await enrolTotpAndPasskey(sql, kms, "p-pin37@example.test", now);
+      const eventId = await recordedEvent(sql, operator.userId, target.userId, now);
+
+      await direct`drop table if exists identity.test_pin37_txids`;
+      await direct`create table identity.test_pin37_txids (tag text not null, txid bigint not null)`;
+      await direct`grant insert on identity.test_pin37_txids to identity`;
+      await direct`
+        create or replace function identity.test_pin37_record() returns trigger
+        language plpgsql as $$
+        begin
+          insert into identity.test_pin37_txids (tag, txid) values (TG_ARGV[0], txid_current());
+          return null;
+        end;
+        $$
+      `;
+      await direct`
+        create trigger test_pin37_totp after delete on identity.totp_credentials
+        for each row execute function identity.test_pin37_record('totp')
+      `;
+      await direct`
+        create trigger test_pin37_passkey after delete on identity.passkey_credentials
+        for each row execute function identity.test_pin37_record('passkey')
+      `;
+      await direct`
+        create trigger test_pin37_user after update of setup_code_required_at on identity.users
+        for each row execute function identity.test_pin37_record('user')
+      `;
+
+      try {
+        await expect(
+          runSupportResetS3(sql, {
+            operatorUserId: operator.userId,
+            targetUserId: target.userId,
+            eventId,
+            adminRpId: ADMIN_RP_ID,
+            now: new Date(now.getTime() + 60_000),
+            markForSetupCode: true,
+          }),
+        ).resolves.toEqual({ outcome: "reset" });
+
+        const rows = await direct<{ tag: string; txid: string }[]>`
+          select tag, txid::text as txid from identity.test_pin37_txids order by tag
+        `;
+        expect(new Set(rows.map((row) => row.tag))).toEqual(new Set(["totp", "passkey", "user"]));
+        expect(new Set(rows.map((row) => row.txid)).size).toBe(1);
+      } finally {
+        await direct`drop trigger if exists test_pin37_totp on identity.totp_credentials`;
+        await direct`drop trigger if exists test_pin37_passkey on identity.passkey_credentials`;
+        await direct`drop trigger if exists test_pin37_user on identity.users`;
+        await direct`drop function if exists identity.test_pin37_record()`;
+        await direct`drop table if exists identity.test_pin37_txids`;
+      }
+
+      expect(await readMark(sql, target.userId)).not.toBeNull();
+      const snapshot = await readUserFactorSnapshot(sql, target.userId);
+      expect(snapshot.totp).toEqual([]);
+      expect(snapshot.passkeys).toEqual([]);
+      expect(snapshot.backupCodes).toEqual([]);
+      expect(snapshot.sessions.every((s) => s.kind === "operator" || s.revoked_at !== null)).toBe(
+        true,
+      );
+      const events = await sql<{ event: string; operator_event_id: string | null }[]>`
+        select event, operator_event_id from identity.second_factor_events
+        where user_id = ${target.userId} and event = 'reset_by_support'
+      `;
+      expect(events).toEqual([{ event: "reset_by_support", operator_event_id: eventId }]);
+    });
+  });
+
+  it("pin 38: a surviving non-admin passkey gives reset_mark_skipped and no mark, and the reset still commits", async () => {
+    const now = new Date("2026-12-02T06:10:00.000Z");
+    await withSql(async (sql, direct) => {
+      const operator = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "op-pin38@example.test",
+      });
+      const target = await enrolTotpAndPasskey(sql, kms, "p-pin38@example.test", now);
+      await direct`
+        insert into identity.passkey_credentials (
+          id, user_id, credential_id, cose_key, sign_count, rp_id, user_verified, created_at
+        ) values (
+          ${newId()}, ${target.userId}, ${crypto.getRandomValues(new Uint8Array(32))},
+          ${crypto.getRandomValues(new Uint8Array(32))}, 0, ${OPS_RP_ID}, true, ${now}
+        )
+      `;
+      const eventId = await recordedEvent(sql, operator.userId, target.userId, now);
+
+      await expect(
+        runSupportResetS3(sql, {
+          operatorUserId: operator.userId,
+          targetUserId: target.userId,
+          eventId,
+          adminRpId: ADMIN_RP_ID,
+          now: new Date(now.getTime() + 60_000),
+          markForSetupCode: true,
+        }),
+      ).resolves.toEqual({ outcome: "reset_mark_skipped" });
+
+      expect(await readMark(sql, target.userId)).toBeNull();
+      const snapshot = await readUserFactorSnapshot(sql, target.userId);
+      expect(snapshot.totp).toEqual([]);
+      expect(snapshot.passkeys.map((p) => p.rp_id)).toEqual([OPS_RP_ID]);
+      expect(
+        await sql`
+          select id from identity.second_factor_events
+          where user_id = ${target.userId} and event = 'reset_by_support'
+        `,
+      ).toHaveLength(1);
+    });
+  });
+
+  it("pin 39: a reset without markForSetupCode leaves no mark, with the flag absent or false", async () => {
+    const now = new Date("2026-12-02T06:20:00.000Z");
+    await withSql(async (sql) => {
+      const operator = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "op-pin39@example.test",
+      });
+      const absent = await enrolTotpAndPasskey(sql, kms, "p-pin39-absent@example.test", now);
+      const falsy = await enrolTotpAndPasskey(sql, kms, "p-pin39-false@example.test", now);
+
+      const absentEvent = await recordedEvent(sql, operator.userId, absent.userId, now);
+      await expect(
+        runSupportResetS3(sql, {
+          operatorUserId: operator.userId,
+          targetUserId: absent.userId,
+          eventId: absentEvent,
+          adminRpId: ADMIN_RP_ID,
+          now: new Date(now.getTime() + 60_000),
+        }),
+      ).resolves.toEqual({ outcome: "reset" });
+      expect(await readMark(sql, absent.userId)).toBeNull();
+
+      const falsyEvent = await recordedEvent(sql, operator.userId, falsy.userId, now);
+      await expect(
+        runSupportResetS3(sql, {
+          operatorUserId: operator.userId,
+          targetUserId: falsy.userId,
+          eventId: falsyEvent,
+          adminRpId: ADMIN_RP_ID,
+          now: new Date(now.getTime() + 60_000),
+          markForSetupCode: false,
+        }),
+      ).resolves.toEqual({ outcome: "reset" });
+      expect(await readMark(sql, falsy.userId)).toBeNull();
+    });
+  });
+
+  it("spec check 12: after a reset with markForSetupCode a sign-in cannot start set-up without a code, and without the option it can", async () => {
+    const now = new Date("2026-12-02T06:30:00.000Z");
+    await withSql(async (sql) => {
+      const operator = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "op-check12@example.test",
+      });
+      const marked = await enrolTotpAndPasskey(sql, kms, "p-check12-marked@example.test", now);
+      const plain = await enrolTotpAndPasskey(sql, kms, "p-check12-plain@example.test", now);
+      const resetAt = new Date(now.getTime() + 60_000);
+
+      await runSupportResetS3(sql, {
+        operatorUserId: operator.userId,
+        targetUserId: marked.userId,
+        eventId: await recordedEvent(sql, operator.userId, marked.userId, now),
+        adminRpId: ADMIN_RP_ID,
+        now: resetAt,
+        markForSetupCode: true,
+      });
+      await runSupportResetS3(sql, {
+        operatorUserId: operator.userId,
+        targetUserId: plain.userId,
+        eventId: await recordedEvent(sql, operator.userId, plain.userId, now),
+        adminRpId: ADMIN_RP_ID,
+        now: resetAt,
+      });
+
+      const signInAt = new Date(resetAt.getTime() + 60_000);
+      const markedSession = await signInToSecondFactor(
+        sql,
+        "p-check12-marked@example.test",
+        signInAt,
+      );
+      await expect(
+        startTotpSetup(sql, kms, KEY_ARN, {
+          accessToken: markedSession.accessToken,
+          now: signInAt,
+          adminRpId: ADMIN_RP_ID,
+        }),
+      ).resolves.toEqual({ outcome: "setup_code_required" });
+      expect(
+        await sql`select id from identity.totp_credentials where user_id = ${marked.userId}`,
+      ).toHaveLength(0);
+
+      const plainSession = await signInToSecondFactor(
+        sql,
+        "p-check12-plain@example.test",
+        signInAt,
+      );
+      await expect(
+        startTotpSetup(sql, kms, KEY_ARN, {
+          accessToken: plainSession.accessToken,
+          now: signInAt,
+          adminRpId: ADMIN_RP_ID,
+        }),
+      ).resolves.toMatchObject({ outcome: "started" });
+    });
+  });
+
+  it("marks a target that had no factor to begin with when markForSetupCode is true", async () => {
+    const now = new Date("2026-12-02T06:40:00.000Z");
+    await withSql(async (sql) => {
+      const operator = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "op-nofactor@example.test",
+      });
+      const target = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "p-nofactor@example.test",
+      });
+      await expect(
+        runSupportResetS3(sql, {
+          operatorUserId: operator.userId,
+          targetUserId: target.userId,
+          eventId: await recordedEvent(sql, operator.userId, target.userId, now),
+          adminRpId: ADMIN_RP_ID,
+          now: new Date(now.getTime() + 60_000),
+          markForSetupCode: true,
+        }),
+      ).resolves.toEqual({ outcome: "reset" });
+      expect(await readMark(sql, target.userId)).not.toBeNull();
+    });
+  });
+
+  it("a live operator grant is still refused with operator_target and nothing is marked", async () => {
+    const now = new Date("2026-12-02T06:50:00.000Z");
+    await withSql(async (sql) => {
+      const operator = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "op-opt@example.test",
+      });
+      const target = await enrolTotpAndPasskey(sql, kms, "p-opt@example.test", now);
+      const eventId = await recordedEvent(sql, operator.userId, target.userId, now);
+      await grantOperator(sql, kms, KEY_ARN, {
+        userId: target.userId,
+        roleKeys: ["platform_support"],
+        enrolmentCode: ENROLMENT_CODE,
+        opsRpId: OPS_RP_ID,
+        now,
+      });
+      const before = await readUserFactorSnapshot(sql, target.userId);
+      await expect(
+        runSupportResetS3(sql, {
+          operatorUserId: operator.userId,
+          targetUserId: target.userId,
+          eventId,
+          adminRpId: ADMIN_RP_ID,
+          now: new Date(now.getTime() + 60_000),
+          markForSetupCode: true,
+        }),
+      ).resolves.toEqual({ outcome: "operator_target" });
+      expect(await readMark(sql, target.userId)).toBeNull();
+      expect(await readUserFactorSnapshot(sql, target.userId)).toEqual(before);
     });
   });
 });

@@ -11,7 +11,7 @@ import {
 import { type FormEvent, Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
-import { post, resetSecondFactor } from "./api";
+import { issueSetupCode, post, resetSecondFactor } from "./api";
 import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { directoryOrigins, readAccessToken } from "./directory";
@@ -33,6 +33,8 @@ type UserDetailView = {
   email: string | null;
   phone: string | null;
   minor: boolean;
+  // Marked for a set-up code and no factor yet. An answer without the field means not waiting.
+  awaitingSetupCode: boolean;
 };
 
 type UsersView = {
@@ -196,6 +198,7 @@ function readUserItem(value: unknown): UserDetailView | undefined {
     email: value.minor ? null : value.email,
     phone: value.minor ? null : value.phone,
     minor: value.minor,
+    awaitingSetupCode: value.minor ? false : value.awaitingSetupCode === true,
   };
 }
 
@@ -221,6 +224,7 @@ function renderUserDetails(
   userId: string,
   user: UserDetailView | undefined,
   phoneVisible: boolean,
+  showAwaiting = false,
 ) {
   if (user === undefined) {
     return null;
@@ -253,6 +257,9 @@ function renderUserDetails(
           <span className="sr-only">Phone: </span>
           {phoneText}
         </span>
+      ) : null}
+      {showAwaiting && user.awaitingSetupCode ? (
+        <span className="text-sm font-medium text-foreground">{ISSUE_TEXT.awaiting}</span>
       ) : null}
       <span className="text-xs text-muted-foreground">{userId}</span>
     </>
@@ -334,6 +341,43 @@ const RESET_TEXT = {
   second: "Your check didn't go through. Try again.",
 } as const;
 
+// Issue set-up code (staff 2FA set-up code): the words of the action, the dialog and every answer.
+const ISSUE_TEXT = {
+  awaiting: "Awaiting set-up code",
+  action: "Issue set-up code",
+  title: "Set-up code",
+  give: "Give this code to the person by phone or in person. It works once and expires in 7 days. It will not be shown again.",
+  done: "A set-up code was issued. It was shown once and will not be shown again.",
+  confirm: "Done",
+  close: "Close",
+  freshReason: "Do this before you issue a set-up code.",
+  support: "This person must be issued a code by Community Hub support. Contact support.",
+  notRequired: "This person no longer needs a set-up code.",
+  self: "You can't issue a set-up code to yourself.",
+  recovery:
+    "You signed in with a backup code. Sign in again with your app or passkey to issue a set-up code.",
+  cannot: "You can't issue a set-up code to this person.",
+  failed: "We couldn't issue a code. Try again.",
+  second: "Your check didn't go through. Try again.",
+} as const;
+
+// "sending": the request is on its way. "fresh": the "Confirm it's you" panel is on the page.
+// "retrying": the one retry is on its way. "shown": the dialog holds the code. The code lives in
+// this state only, and closing the dialog replaces the state with null, so nothing keeps it.
+type IssueState =
+  | { userId: string; phase: "sending" | "fresh" | "retrying" }
+  | { userId: string; phase: "shown"; code: string };
+
+// The code of a successful issue answer, or null when the body has none.
+async function readIssuedCode(response: Response): Promise<string | null> {
+  try {
+    const data: unknown = await response.json();
+    return isRecord(data) && typeof data.code === "string" && data.code !== "" ? data.code : null;
+  } catch {
+    return null;
+  }
+}
+
 // "confirm": the dialog is open. "sending": the first request is on its way, dialog still open.
 // "fresh": the "Confirm it's you" panel is on the page. "retrying": the one retry is on its way.
 type ResetPhase = "confirm" | "sending" | "fresh" | "retrying";
@@ -350,12 +394,20 @@ async function readResetCode(response: Response): Promise<string | null> {
   }
 }
 
-function ResetFreshCheck({ onPassed, onCancel }: { onPassed: () => void; onCancel: () => void }) {
+function ResetFreshCheck({
+  onPassed,
+  onCancel,
+  reason = RESET_TEXT.freshReason,
+}: {
+  onPassed: () => void;
+  onCancel: () => void;
+  reason?: string;
+}) {
   const calls = useFreshCheckCalls();
   return (
     <FreshCheck
       level={2}
-      reason={RESET_TEXT.freshReason}
+      reason={reason}
       loading={calls.loading}
       hasApp={calls.hasApp}
       passkeyUsable={calls.passkeyUsable}
@@ -438,19 +490,23 @@ export function UsersRolesPage() {
   const [reset, setReset] = useState<ResetState>(null);
   const [resetMessage, setResetMessage] = useState<ResetMessage | undefined>(undefined);
   const resetButtons = useRef(new Map<string, HTMLButtonElement>());
-  const focusBack = useRef<string | null>(null);
+  // Issue set-up code: the same people may issue as may reset, and the answers use the same banner.
+  const [issue, setIssue] = useState<IssueState | null>(null);
+  const issueButtons = useRef(new Map<string, HTMLButtonElement>());
+  const focusBack = useRef<{ kind: "reset" | "issue"; userId: string } | null>(null);
 
   // When the dialog or the check has closed, focus goes back to the row's action.
   useLayoutEffect(() => {
-    if (reset !== null || focusBack.current === null) {
+    if (reset !== null || issue !== null || focusBack.current === null) {
       return;
     }
-    const element = resetButtons.current.get(focusBack.current);
+    const buttons = focusBack.current.kind === "issue" ? issueButtons : resetButtons;
+    const element = buttons.current.get(focusBack.current.userId);
     focusBack.current = null;
     if (element?.isConnected) {
       element.focus();
     }
-  }, [reset, resetMessage]);
+  }, [reset, issue, resetMessage]);
 
   function show(outcome: Notice | "signed-out"): void {
     if (outcome === "signed-out") {
@@ -562,6 +618,7 @@ export function UsersRolesPage() {
   useEffect(() => {
     const mine = ++generation.current;
     setReset(null);
+    setIssue(null);
     setResetMessage(undefined);
     focusBack.current = null;
     setDirectory(undefined);
@@ -605,7 +662,7 @@ export function UsersRolesPage() {
       return;
     }
     const finish = (message: ResetMessage): void => {
-      focusBack.current = userId;
+      focusBack.current = { kind: "reset", userId };
       setResetMessage(message);
       setReset(null);
     };
@@ -661,7 +718,7 @@ export function UsersRolesPage() {
   }
 
   function askReset(userId: string): void {
-    if (reset !== null) {
+    if (reset !== null || issue !== null) {
       return;
     }
     setResetMessage(undefined);
@@ -672,7 +729,7 @@ export function UsersRolesPage() {
     if (reset === null) {
       return;
     }
-    focusBack.current = reset.userId;
+    focusBack.current = { kind: "reset", userId: reset.userId };
     setReset(null);
   }
 
@@ -690,6 +747,121 @@ export function UsersRolesPage() {
     }
     setReset({ userId: reset.userId, phase: "retrying" });
     void sendReset(reset.userId, true);
+  }
+
+  // Asks the service to issue a set-up code. A 403 fresh_required opens the check once; when it
+  // passes the request is sent once more, and a second fresh_required is an error. A 200 opens the
+  // dialog with the code, and the code is held nowhere else.
+  async function sendIssue(userId: string, retried: boolean): Promise<void> {
+    const mine = generation.current;
+    const isCurrent = () => generation.current === mine;
+    const response = await issueSetupCode({ communitySlug: slug, userId });
+    if (!isCurrent()) {
+      return;
+    }
+    const finish = (message: ResetMessage): void => {
+      focusBack.current = { kind: "issue", userId };
+      setResetMessage(message);
+      setIssue(null);
+    };
+    if (response === "unavailable") {
+      finish({ kind: "error", text: ISSUE_TEXT.failed });
+      return;
+    }
+    if (response.status === 200) {
+      const code = await readIssuedCode(response);
+      if (!isCurrent()) {
+        return;
+      }
+      if (code === null) {
+        finish({ kind: "error", text: ISSUE_TEXT.failed });
+        return;
+      }
+      setIssue({ userId, phase: "shown", code });
+      return;
+    }
+    if (response.status === 401) {
+      setIssue(null);
+      show("signed-out");
+      return;
+    }
+    if (response.status === 409 || response.status === 403 || response.status === 422) {
+      const code = await readResetCode(response);
+      if (!isCurrent()) {
+        return;
+      }
+      if (response.status === 409) {
+        let text: string = ISSUE_TEXT.failed;
+        if (code === "support_required") {
+          text = ISSUE_TEXT.support;
+        } else if (code === "setup_code_not_required") {
+          text = ISSUE_TEXT.notRequired;
+        }
+        finish({ kind: "error", text });
+        return;
+      }
+      if (response.status === 422) {
+        finish({
+          kind: "error",
+          text: code === "self_issue" ? ISSUE_TEXT.self : ISSUE_TEXT.cannot,
+        });
+        return;
+      }
+      if (code === "fresh_required") {
+        if (retried) {
+          finish({ kind: "error", text: ISSUE_TEXT.second });
+        } else {
+          setIssue({ userId, phase: "fresh" });
+        }
+        return;
+      }
+      finish({
+        kind: "error",
+        text: code === "recovery_session" ? ISSUE_TEXT.recovery : ISSUE_TEXT.cannot,
+      });
+      return;
+    }
+    if (response.status === 404) {
+      finish({ kind: "error", text: ISSUE_TEXT.cannot });
+      return;
+    }
+    finish({ kind: "error", text: ISSUE_TEXT.failed });
+  }
+
+  function askIssue(userId: string): void {
+    if (reset !== null || issue !== null) {
+      return;
+    }
+    setResetMessage(undefined);
+    setIssue({ userId, phase: "sending" });
+    void sendIssue(userId, false);
+  }
+
+  function cancelIssueCheck(): void {
+    if (issue === null || issue.phase !== "fresh") {
+      return;
+    }
+    focusBack.current = { kind: "issue", userId: issue.userId };
+    setIssue(null);
+  }
+
+  function issueCheckPassed(): void {
+    if (issue === null || issue.phase !== "fresh") {
+      return;
+    }
+    setIssue({ userId: issue.userId, phase: "retrying" });
+    void sendIssue(issue.userId, true);
+  }
+
+  // Closing the dialog drops the code: the state goes back to null, and the page says only that a
+  // code was issued.
+  function closeIssued(): void {
+    if (issue === null || issue.phase !== "shown") {
+      return;
+    }
+    focusBack.current = { kind: "issue", userId: issue.userId };
+    setResetMessage({ kind: "done", text: ISSUE_TEXT.done });
+    setIssue(null);
   }
 
   function toggle(permission: string): void {
@@ -779,6 +951,26 @@ export function UsersRolesPage() {
         {reset?.phase === "fresh" ? (
           <ResetFreshCheck onPassed={checkPassed} onCancel={cancelReset} />
         ) : null}
+        {issue?.phase === "fresh" ? (
+          <ResetFreshCheck
+            reason={ISSUE_TEXT.freshReason}
+            onPassed={issueCheckPassed}
+            onCancel={cancelIssueCheck}
+          />
+        ) : null}
+        <ConfirmDialog
+          open={issue?.phase === "shown"}
+          onOpenChange={(next) => {
+            if (!next) {
+              closeIssued();
+            }
+          }}
+          title={ISSUE_TEXT.title}
+          description={issue?.phase === "shown" ? `${issue.code}. ${ISSUE_TEXT.give}` : ""}
+          confirmLabel={ISSUE_TEXT.confirm}
+          cancelLabel={ISSUE_TEXT.close}
+          onConfirm={closeIssued}
+        />
         <ConfirmDialog
           open={reset?.phase === "confirm" || reset?.phase === "sending"}
           onOpenChange={(next) => {
@@ -818,7 +1010,7 @@ export function UsersRolesPage() {
                       <li key={grant.grantId} className="flex flex-wrap items-center gap-2">
                         {user ? (
                           <>
-                            {renderUserDetails(grant.userId, user, phoneVisible)}
+                            {renderUserDetails(grant.userId, user, phoneVisible, true)}
                             <span>{roleText}</span>
                           </>
                         ) : (
@@ -834,7 +1026,7 @@ export function UsersRolesPage() {
                               type="button"
                               variant="outline"
                               aria-label={`${RESET_TEXT.action} for ${user ? userOptionLabel(user) : "this person"}`}
-                              disabled={reset !== null}
+                              disabled={reset !== null || issue !== null}
                               focusableWhenDisabled
                               ref={(element) => {
                                 if (element === null) {
@@ -850,6 +1042,31 @@ export function UsersRolesPage() {
                               {RESET_TEXT.action}
                             </Button>
                           ) : null
+                        ) : null}
+                        {mayReset &&
+                        grant.userId !== callerId &&
+                        user?.awaitingSetupCode === true &&
+                        !(ownerIds.has(grant.userId) && !callerIsOwner) &&
+                        firstGrantOf.get(grant.userId) === grant.grantId ? (
+                          <Button
+                            type="button"
+                            variant="outline"
+                            aria-label={`${ISSUE_TEXT.action} for ${userOptionLabel(user)}`}
+                            disabled={reset !== null || issue !== null}
+                            focusableWhenDisabled
+                            ref={(element) => {
+                              if (element === null) {
+                                issueButtons.current.delete(grant.userId);
+                              } else {
+                                issueButtons.current.set(grant.userId, element);
+                              }
+                            }}
+                            onClick={() => {
+                              askIssue(grant.userId);
+                            }}
+                          >
+                            {ISSUE_TEXT.action}
+                          </Button>
                         ) : null}
                         {canManageRoles && !hideWrites ? (
                           <Button

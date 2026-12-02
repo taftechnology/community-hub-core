@@ -34,6 +34,7 @@ const userListItem = z
     email: z.string().nullable(),
     phone: z.string().nullable(),
     minor: z.boolean(),
+    awaitingSetupCode: z.boolean(),
   })
   .strict();
 
@@ -173,6 +174,23 @@ export const secondFactorResetRequest = z
   .strict();
 
 export type SecondFactorResetRequest = z.infer<typeof secondFactorResetRequest>;
+
+export const issueSetupCodeRequest = z
+  .object({
+    communitySlug: slug,
+    userId: uuid,
+  })
+  .strict();
+
+export type IssueSetupCodeRequest = z.infer<typeof issueSetupCodeRequest>;
+
+export const issueSetupCodeResponse = z
+  .object({
+    code: z.string().min(1),
+  })
+  .strict();
+
+export type IssueSetupCodeResponse = z.infer<typeof issueSetupCodeResponse>;
 
 export const createInvitationBody = z
   .object({

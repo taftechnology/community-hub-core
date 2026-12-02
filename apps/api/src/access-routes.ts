@@ -3,6 +3,7 @@ import {
   createCustomRoleBody,
   deleteCustomRoleBody,
   grantBody,
+  issueSetupCodeRequest,
   linkUserBody,
   listGrantsBody,
   listUsersBody,
@@ -23,6 +24,7 @@ import {
   isCommunityAdmin,
   linkUser,
   recordAdminReset,
+  recordSetupCodeIssued,
   recordSupportRequired,
   revokeRole,
   targetInOtherOrganisation,
@@ -32,11 +34,16 @@ import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@comm
 import { bundle, catalogue, decide } from "@community-hub/policy";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 import {
+  deleteSetupCode,
+  formatSetupCode,
+  issueSetupCode,
   readSession,
   readSessionFreshness,
+  readSetupCodeStatus,
   readUserEmails,
   runAdminResetB,
   sendResetNotice,
+  sendSetupCodeNotice,
   type SecondFactorNotice,
 } from "@community-hub/identity";
 import { personIsMinor, readLinkedContacts, type LinkedContact } from "@community-hub/people";
@@ -54,6 +61,7 @@ type AccessSql = Parameters<typeof readSession>[0];
 const DENIED = "access.permission.denied";
 const VIEW = "access.roles.view";
 const USERS_MANAGE = "access.users.manage";
+const SETUP_CODE_ISSUE_PURPOSE = "access.setup_code.issue";
 
 const BUILT_IN = [
   ["org_owner", "organisation"],
@@ -114,9 +122,9 @@ export type AccessDeps = {
   apiHostname: string;
   log: AccessLog;
   guardLog: (message: string, fields: BillingLogFields) => void;
-  // The admin second-factor reset needs both. They are optional so the tests that build
-  // accessRoutes by hand need not carry them; a reset with either missing answers 500 and
-  // changes nothing (fail closed).
+  // The admin second-factor reset needs both; issuing a set-up code needs `notice`. They are
+  // optional so the tests that build accessRoutes by hand need not carry them; either route
+  // answers 500 and changes nothing when a required dependency is missing (fail closed).
   notice?: SecondFactorNotice | undefined;
   adminOrigin?: string | undefined;
 };
@@ -147,6 +155,7 @@ export type UserListItem = {
   email: string | null;
   phone: string | null;
   minor: boolean;
+  awaitingSetupCode: boolean;
 };
 
 export function sortUsers(users: readonly UserListItem[]): UserListItem[] {
@@ -503,6 +512,93 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     return noStore(Response.json({ error }, { status }));
   }
 
+  type ScopedTargetContext = {
+    scope: Scope;
+    actorUserId: string;
+    token: string;
+    targetUserId: string;
+  };
+
+  async function resolveScopedTarget(
+    request: Request,
+    context: RouteContext,
+    schema: {
+      safeParse(
+        data: unknown,
+      ): { success: true; data: { communitySlug: string; userId: string } } | { success: false };
+    },
+  ): Promise<ScopedTargetContext | Response> {
+    const hidden = foreignHost(request);
+    if (hidden !== undefined) {
+      return noStore(hidden);
+    }
+    const body = await parse(request, schema);
+    if (body === undefined) {
+      return noStore(empty(400));
+    }
+    const actor = await sessionUser(request);
+    if (actor instanceof Response) {
+      return noStore(actor);
+    }
+    const token = bearer(request);
+    if (token === undefined) {
+      return noStore(empty(401));
+    }
+    const scope = await communityScope(body.communitySlug, context, actor.userId);
+    if (scope === null) {
+      return noStore(empty(403));
+    }
+    if (scope instanceof Response) {
+      return noStore(scope);
+    }
+    // One spelling of the id from here on: the identity locks, the sorted lock order and the
+    // notice all read it.
+    return {
+      scope,
+      actorUserId: actor.userId,
+      token,
+      targetUserId: body.userId.toLowerCase(),
+    };
+  }
+
+  async function readFreshnessRefusal(token: string): Promise<Response | null> {
+    const freshness = await deps.checkout("identity", (sql) =>
+      readSessionFreshness(sql, deps.kms, deps.keyArn, {
+        accessToken: token,
+        now: deps.now(),
+      }),
+    );
+    if (freshness.recovery) {
+      return errorBody(403, "recovery_session");
+    }
+    if (!freshness.fresh) {
+      return errorBody(403, "fresh_required");
+    }
+    return null;
+  }
+
+  async function sendPostCommitNotice(
+    kind: "reset_by_admin" | "setup_code_issued",
+    send: (
+      sql: AccessSql,
+      notice: SecondFactorNotice,
+      log: (fields: { event: string; kind: string }) => void,
+    ) => Promise<void>,
+  ): Promise<void> {
+    const notice = deps.notice;
+    if (notice === undefined) {
+      return;
+    }
+    const logNotice = (fields: { event: string; kind: string }): void => {
+      deps.log(fields.event, { kind: fields.kind });
+    };
+    try {
+      await deps.checkout("identity", (sql) => send(sql, notice, logNotice));
+    } catch {
+      logNotice({ event: "second_factor_notice_failed", kind });
+    }
+  }
+
   // Admin reset of another member's second factor (spec "Admin answers and the order of checks").
   // Every answer carries Cache-Control: no-store, and none echoes the user id or personal data.
   //
@@ -516,36 +612,14 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
   //   7. after both commits the person gets a notice; a send failure never changes the answer
   async function resetSecondFactor(request: Request, context: RouteContext): Promise<Response> {
     try {
-      const hidden = foreignHost(request);
-      if (hidden !== undefined) {
-        return noStore(hidden);
-      }
-      const body = await parse(request, secondFactorResetRequest);
-      if (body === undefined) {
-        return noStore(empty(400));
-      }
-      const actor = await sessionUser(request);
-      if (actor instanceof Response) {
-        return noStore(actor);
-      }
-      const token = bearer(request);
-      if (token === undefined) {
-        return noStore(empty(401));
-      }
-      const scope = await communityScope(body.communitySlug, context, actor.userId);
-      if (scope === null) {
-        return noStore(empty(403));
-      }
-      if (scope instanceof Response) {
-        return noStore(scope);
+      const resolved = await resolveScopedTarget(request, context, secondFactorResetRequest);
+      if (resolved instanceof Response) {
+        return resolved;
       }
 
-      // One spelling of the id from here on: the identity locks, the sorted lock order and the
-      // notice all read it.
-      const targetUserId = body.userId.toLowerCase();
-      const input = { actorUserId: actor.userId, targetUserId };
+      const input = { actorUserId: resolved.actorUserId, targetUserId: resolved.targetUserId };
       const outcomeState = { reset: false };
-      const answer = await transact(scope, async (tx): Promise<Response> => {
+      const answer = await transact(resolved.scope, async (tx): Promise<Response> => {
         const authorised = await authoriseSecondFactorReset(tx, input);
         if (authorised === "forbidden") {
           return noStore(empty(403));
@@ -557,17 +631,9 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           return noStore(empty(404));
         }
 
-        const freshness = await deps.checkout("identity", (sql) =>
-          readSessionFreshness(sql, deps.kms, deps.keyArn, {
-            accessToken: token,
-            now: deps.now(),
-          }),
-        );
-        if (freshness.recovery) {
-          return errorBody(403, "recovery_session");
-        }
-        if (!freshness.fresh) {
-          return errorBody(403, "fresh_required");
+        const freshnessRefusal = await readFreshnessRefusal(resolved.token);
+        if (freshnessRefusal !== null) {
+          return freshnessRefusal;
         }
 
         // Fail closed before identity changes anything: without the admin relying-party id the
@@ -583,11 +649,11 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           return noStore(empty(500));
         }
 
-        const otherOrganisation = await targetInOtherOrganisation(tx, targetUserId);
+        const otherOrganisation = await targetInOtherOrganisation(tx, resolved.targetUserId);
         const outcome = await deps.checkout("identity", (sql) =>
           runAdminResetB(sql, deps.kms, deps.keyArn, {
-            accessToken: token,
-            targetUserId,
+            accessToken: resolved.token,
+            targetUserId: resolved.targetUserId,
             otherOrganisation,
             adminRpId,
             now: deps.now(),
@@ -611,28 +677,158 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
         throw answer;
       }
 
-      const notice = deps.notice;
-      if (outcomeState.reset && notice !== undefined) {
-        const logNotice = (fields: { event: string; kind: string }): void => {
-          deps.log(fields.event, { kind: fields.kind });
-        };
-        try {
-          await deps.checkout("identity", (sql) =>
-            sendResetNotice(
-              sql,
-              deps.kms,
-              deps.keyArn,
-              { notice, log: logNotice },
-              { userId: targetUserId, kind: "reset_by_admin" },
-            ),
-          );
-        } catch {
-          logNotice({ event: "second_factor_notice_failed", kind: "reset_by_admin" });
-        }
+      if (outcomeState.reset) {
+        await sendPostCommitNotice("reset_by_admin", (sql, notice, log) =>
+          sendResetNotice(
+            sql,
+            deps.kms,
+            deps.keyArn,
+            { notice, log },
+            { userId: resolved.targetUserId, kind: "reset_by_admin" },
+          ),
+        );
       }
       return answer;
     } catch (error) {
       // The reset may already have committed in identity; the identity event names both people.
+      deps.log("request", {
+        path: new URL(request.url).pathname,
+        status: 500,
+        requestId: getRequestContext().requestId,
+        errorClass: errorClassFor(error),
+      });
+      return noStore(empty(500));
+    }
+  }
+
+  // Issue a single-use set-up code for another member with no second factor (spec D5 to D10).
+  // Every answer carries Cache-Control: no-store, and none logs or echoes the code or address.
+  async function issueUserSetupCode(request: Request, context: RouteContext): Promise<Response> {
+    let issuedAt: Date | undefined;
+    let delivered = false;
+    let actorUserId: string | undefined;
+    let targetUserId: string | undefined;
+    try {
+      const resolved = await resolveScopedTarget(request, context, issueSetupCodeRequest);
+      if (resolved instanceof Response) {
+        return resolved;
+      }
+      actorUserId = resolved.actorUserId;
+      targetUserId = resolved.targetUserId;
+      const input = {
+        actorUserId: resolved.actorUserId,
+        targetUserId: resolved.targetUserId,
+        purpose: SETUP_CODE_ISSUE_PURPOSE,
+      } as const;
+      let issued = false;
+
+      const answer = await transact(resolved.scope, async (tx): Promise<Response> => {
+        const authorised = await authoriseSecondFactorReset(tx, input);
+        if (authorised === "forbidden") {
+          return noStore(empty(403));
+        }
+        if (authorised === "self_reset") {
+          return errorBody(422, "self_issue");
+        }
+        if (authorised === "not_found") {
+          return noStore(empty(404));
+        }
+
+        const freshnessRefusal = await readFreshnessRefusal(resolved.token);
+        if (freshnessRefusal !== null) {
+          return freshnessRefusal;
+        }
+
+        // Fail closed before identity changes anything: without a sender the person gets no notice.
+        if (deps.notice === undefined) {
+          deps.log("request", {
+            path: new URL(request.url).pathname,
+            status: 500,
+            requestId: getRequestContext().requestId,
+            errorClass: "SetupCodeNotConfigured",
+          });
+          return noStore(empty(500));
+        }
+
+        const otherOrganisation = await targetInOtherOrganisation(tx, resolved.targetUserId);
+        const issueTime = deps.now();
+        // Taken before the identity call: a throw after identity commits still reaches the compensation.
+        issuedAt = issueTime;
+        const outcome = await deps.checkout("identity", (sql) =>
+          issueSetupCode(sql, deps.kms, deps.keyArn, {
+            accessToken: resolved.token,
+            targetUserId: resolved.targetUserId,
+            otherOrganisation,
+            now: issueTime,
+          }),
+        );
+        if (outcome.outcome === "recovery_session") {
+          return errorBody(403, "recovery_session");
+        }
+        if (outcome.outcome === "fresh_required") {
+          return errorBody(403, "fresh_required");
+        }
+        if (outcome.outcome === "support_required") {
+          await recordSupportRequired(tx, input);
+          return errorBody(409, "support_required");
+        }
+        if (outcome.outcome === "setup_code_not_required") {
+          return errorBody(409, "setup_code_not_required");
+        }
+
+        await recordSetupCodeIssued(tx, input);
+        issued = true;
+        return noStore(Response.json({ code: formatSetupCode(outcome.code) }, { status: 200 }));
+      });
+      if (answer instanceof AccessError) {
+        throw answer;
+      }
+
+      if (issued) {
+        await sendPostCommitNotice("setup_code_issued", (sql, notice, log) =>
+          sendSetupCodeNotice(
+            sql,
+            deps.kms,
+            deps.keyArn,
+            { notice, log },
+            { userId: resolved.targetUserId },
+          ),
+        );
+      }
+      delivered = issued;
+      return answer;
+    } catch (error) {
+      // Any exit after the identity call that gives the caller no code removes the code row; the
+      // delete matches only this call's issue time, so a later re-issue is never removed.
+      if (
+        issuedAt !== undefined &&
+        !delivered &&
+        actorUserId !== undefined &&
+        targetUserId !== undefined
+      ) {
+        const rowIssueTime = issuedAt;
+        const compTarget = targetUserId;
+        let compensated = false;
+        try {
+          await deps.checkout("identity", (sql) =>
+            deleteSetupCode(sql, { targetUserId: compTarget, issuedAt: rowIssueTime }),
+          );
+          compensated = true;
+        } catch (compensationError) {
+          deps.log("setup_code_compensate_failed", {
+            requestId: getRequestContext().requestId,
+            actorUserId,
+            targetUserId: compTarget,
+            errorClass: errorClassFor(compensationError),
+          });
+        }
+        deps.log("setup_code_audit_failed", {
+          requestId: getRequestContext().requestId,
+          actorUserId,
+          targetUserId: compTarget,
+          compensated,
+        });
+      }
       deps.log("request", {
         path: new URL(request.url).pathname,
         status: 500,
@@ -792,9 +988,22 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
             }
 
             let userEmails = new Map<string, string>();
-            if (emailUserIds.length > 0) {
-              userEmails = await deps.checkout("identity", (sql) =>
-                readUserEmails(sql, deps.kms, deps.keyArn, emailUserIds),
+            let setupCodeStatus = new Map<string, boolean>();
+            if (userIds.length > 0) {
+              const identityData = await deps.checkout("identity", async (sql) => {
+                const emails =
+                  emailUserIds.length > 0
+                    ? await readUserEmails(sql, deps.kms, deps.keyArn, emailUserIds)
+                    : new Map<string, string>();
+                const statuses = await readSetupCodeStatus(sql, userIds);
+                return { emails, statuses };
+              });
+              userEmails = identityData.emails;
+              setupCodeStatus = new Map(
+                identityData.statuses.map((row) => [
+                  row.userId.toLowerCase(),
+                  row.awaitingSetupCode,
+                ]),
               );
             }
 
@@ -803,11 +1012,13 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
               const contact = personId !== null ? linkedContacts.get(personId) : undefined;
               const isMinor =
                 contact?.minor === true || (personId !== null && contact === undefined);
+              const awaitingSetupCode = setupCodeStatus.get(userId.toLowerCase()) ?? false;
 
               if (isMinor) {
                 if (!isAdmin) {
                   // A user linked to a child, or to a person who cannot be shown, is listed with
-                  // no linked contact: no person id, no flag and no email.
+                  // no linked contact: no person id, no flag and no email. The set-up flag is
+                  // also false here, as the branch carries no other flag (amendment A2, M1).
                   return {
                     userId,
                     personId: null,
@@ -815,6 +1026,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                     email: null,
                     phone: null,
                     minor: false,
+                    awaitingSetupCode: false,
                   };
                 }
                 return {
@@ -824,6 +1036,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                   email: null,
                   phone: null,
                   minor: true,
+                  awaitingSetupCode,
                 };
               }
 
@@ -842,6 +1055,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                 email,
                 phone,
                 minor: false,
+                awaitingSetupCode,
               };
             });
 
@@ -1200,6 +1414,13 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
       surface: "tenant",
       billing: "read",
       handle: (request, context) => resetSecondFactor(request, context),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/access/users/setup-code",
+      surface: "tenant",
+      billing: "read",
+      handle: (request, context) => issueUserSetupCode(request, context),
     },
   ];
 }

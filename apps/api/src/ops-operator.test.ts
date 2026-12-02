@@ -95,7 +95,7 @@ function makeDeps(overrides: Partial<OpsOperatorDeps> = {}): {
 describe("ops-operator", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    mFindOrCreate.mockResolvedValue({ userId: USER_ID });
+    mFindOrCreate.mockResolvedValue({ userId: USER_ID, setupCode: "not_requested" });
     mFindUser.mockResolvedValue({ userId: USER_ID });
     mGrant.mockResolvedValue({ grantIds: ["grant-1"] });
     mRevoke.mockResolvedValue(undefined);

@@ -1,6 +1,6 @@
 # Ops second-factor reset
 
-This runbook describes how a `platform_security` operator resets a person's second factor from the ops console, how to check who is asking, and how the project owner reconciles a reset that stopped part-way. The design is in [ADR 0023](../adr/0023-staff-2fa-recovery.md).
+This runbook describes how a `platform_security` operator resets a person's second factor from the ops console, how to check who is asking, and how the project owner reconciles a reset that stopped part-way. It also covers clearing an account the importer reported as in use, and issuing a set-up code. The design is in [ADR 0023](../adr/0023-staff-2fa-recovery.md) and [ADR 0024](../adr/0024-staff-2fa-setup-code.md).
 
 ## Purpose and safety
 
@@ -20,6 +20,7 @@ Use the support reset when the person cannot be reset in the product:
 - The person is a member of more than one organisation. An owner or admin who tries gets "Only Community Hub support can reset this person's two-factor."
 - The person is the only owner of their organisation. No one else in the organisation can reset them.
 - The organisation has no owner or admin who can act (for example, they are away, or they are the person who is locked out).
+- The importer reported the account as in use. See "Clear an account the importer reported as in use" below.
 
 Do not use it when an owner or admin of the person's organisation can reset them in Settings → Users & Roles. Ask them to do it.
 
@@ -44,8 +45,8 @@ Do this after the identity check and before you open the reset screen.
 
 A `community_admin` invitation sent to the person before the reset is still valid after it. Whoever reads their inbox could accept it, set up a factor and View a child's details, with no new grant. The reset does not cancel invitations (ADR 0023).
 
-1. Ask the parish to revoke any pending invitation that would give the person `community_admin`, in every community of every organisation they belong to. Ask the person which organisations those are.
-2. Ask the parish not to send them a new `community_admin` invitation until the person has signed in and set up their new factor.
+1. Ask the parish to revoke any pending invitation that would give the person `community_admin`, in every community of every organisation they belong to. Ask the person which organisations those are, and whether any other organisation may have invited them. Ask each such organisation to revoke any pending `community_admin` invitation to the person. Contact each organisation on its number on record, never a number the person gives you. This step reduces the risk and does not remove it, because the person may not know about every invitation.
+2. Ask the parish, and each other organisation from step 1, not to send them a new `community_admin` invitation until the person has signed in and set up their new factor.
 3. Note on the ticket that you asked. Do not write the person's address, organisations or communities on it.
 
 ## Steps on the ops screen
@@ -53,7 +54,7 @@ A `community_admin` invitation sent to the person before the reset is still vali
 1. Sign in to the ops console with your passkey. The link **Second-factor reset** shows only when your role is `platform_security`.
 2. Open **Second-factor reset**.
 3. Enter the person's sign-in address and the ticket reference. The screen checks the shape of both before it asks for your passkey.
-4. Choose **Reset two-factor**. The dialog restates the effect. Confirm.
+4. Leave **Mark for set-up code** unticked, unless you are clearing an account the importer reported as in use (below). Choose **Reset two-factor**. The dialog restates the effect. Confirm.
 5. Approve the passkey prompt. It is for you, for this request, and it is good for 5 minutes. A second tap or an old prompt is refused.
 6. Read the answer.
 
@@ -78,6 +79,52 @@ After "Done", tell the person, on the ticket:
 4. If they did not ask for the reset, they reply to the ticket.
 
 If a reset stopped before it finished (query (b) below lists it), the person's `community_admin` role is gone and their two-factor is not reset. Explain that to the parish before you try again.
+
+## Clear an account the importer reported as in use
+
+The Laravel importer creates and marks every staff account it imports, so that nobody can set up a first factor on it without a set-up code. It never attaches an account that already has a factor. It reports each one by user id as "in use". This happens when someone signed in before the import, or when an invitee set up a factor before accepting an invitation elsewhere. The project owner passes you the ticket reference. The design is in [ADR 0024](../adr/0024-staff-2fa-setup-code.md).
+
+Do this in one session with the person on the phone.
+
+1. Check who is asking, as in "Check who is asking" above: the identity check and the call-back on the number on record.
+2. Ask the person whether they have a passkey for Community Hub on another site, and whether they use an authenticator app. A passkey on another site survives the reset and stops the mark. If they have one, have them remove it first, or ask the project owner to clear it, before you go on.
+3. Open **Second-factor reset**, enter the address and the ticket reference, and tick **Mark for set-up code**. Run the reset as above.
+4. While the person is still on the call, issue a set-up code (next section).
+5. If the issue answers that the person does not need a code, the mark was not applied because a factor survived. The reset answers "Done" in both cases, so only the issue tells you. Stop and escalate to the project owner. Do not run the reset again to try to force it.
+6. Tell the project owner, by ticket reference, that the account is cleared, so the import re-runs for it.
+
+The reset removes the person's `community_admin` roles, as for any support reset. They ask an owner, an admin or a Community Admin to grant the role again after they have set up their factor.
+
+## Issue a set-up code
+
+A marked account has no second factor and cannot set one up until a set-up code is accepted. In the product an owner or admin issues the code. Use this screen for people the product cannot serve:
+
+- a new or imported organisation's first owner, after `provision-owner` ran for them;
+- a sole owner;
+- a person who belongs to two organisations;
+- a person you have just cleared with the section above.
+
+Do not use it when an owner or admin of the person's organisation can issue the code in Settings → Users & Roles. Ask them to do it.
+
+1. Check who is asking. Call the person back on the number on record, not a number from the request or the ticket, as in "Check who is asking" above. If you cannot verify the person, stop.
+2. Write the ticket system's id on the ticket and use only that id as the ticket reference.
+3. Sign in to the ops console with your passkey. The link **Issue set-up code** shows only when your role is `platform_security`.
+4. Enter the person's sign-in address and the ticket reference. Choose **Issue set-up code**, confirm, and approve the passkey prompt.
+5. The screen shows the code once. Read it to the person by phone, while they are on the call. Never send it by email, chat or the ticket, and never write it on the ticket.
+6. Choose **Done, hide the code**. The code is gone from the screen and cannot be shown again.
+
+The code works once and lasts 7 days. Issuing again replaces the earlier code and gives five new tries. The person gets a notice email that says a code was issued. It never contains the code. The person signs in with an email code, enters the set-up code, then sets up an authenticator app or a passkey.
+
+| Answer on the screen                                                                                         | What it means and what to do                                                                         |
+| ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
+| This person does not need a set-up code. They are not waiting for one, or they already have a second factor. | The account is not marked, or it has a factor. Do not reset them to force it. Ask the project owner. |
+| No account uses that address.                                                                                | Check the address with the person. Do not guess other addresses.                                     |
+| This person is a Community Hub operator. Their recovery goes to the project owner.                           | See "The person is an operator" below.                                                               |
+| That is your own account. Ask another platform_security operator to issue the code.                          | Ask another `platform_security` operator.                                                            |
+
+The operator never signs in as the person. Issuing is recorded in the ops audit with the ticket reference. It writes no row in any organisation's audit log and does not remove `community_admin`.
+
+An issuer who can also read the person's inbox can claim the account, so the call-back check is part of the issue, not a courtesy (ADR 0024 O4).
 
 ## The person is an operator
 

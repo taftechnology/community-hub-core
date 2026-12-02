@@ -158,6 +158,7 @@ describe("auth routes", () => {
     identity.readSecondFactorPrompt.mockResolvedValueOnce({
       secondFactor: "verify",
       methods: ["totp", "passkey", "backup_code"],
+      setupCodeRequired: false,
     });
     const verified = await route("/v1/auth/email-otp/verify").handle(
       request("/v1/auth/email-otp/verify", AUTH_HOSTNAME, {
@@ -171,9 +172,84 @@ describe("auth routes", () => {
       secondFactor: "verify",
       methods: ["totp", "passkey", "backup_code"],
       passkeysAvailable: true,
+      setupCodeRequired: false,
       accessToken: "access-token",
       expiresIn: 900,
     });
+  });
+
+  it("maps setupCodeRequired from readSecondFactorPrompt and answers 403 on gated passkey register outcomes", async () => {
+    identity.verifyEmailOtp.mockResolvedValueOnce({
+      userId: "user-1",
+      accessToken: "access-token",
+      refreshToken: "refresh-token",
+      expiresIn: 900,
+    });
+    identity.readSecondFactorPrompt.mockResolvedValueOnce({
+      secondFactor: "setup",
+      methods: ["totp", "passkey"],
+      setupCodeRequired: true,
+    });
+    const verified = await route("/v1/auth/email-otp/verify").handle(
+      request("/v1/auth/email-otp/verify", AUTH_HOSTNAME, {
+        email: "ada@example.test",
+        code: "01234567",
+      }),
+    );
+    expect(verified.status).toBe(200);
+    expect(await verified.json()).toEqual({
+      secondFactor: "setup",
+      methods: ["totp", "passkey"],
+      passkeysAvailable: true,
+      setupCodeRequired: true,
+      accessToken: "access-token",
+      expiresIn: 900,
+    });
+
+    const entries: unknown[] = [];
+    const bound = deps((message, fields) => {
+      entries.push({ message, fields });
+    });
+    identity.beginTenantPasskeyRegistration.mockResolvedValueOnce({
+      outcome: "setup_code_required",
+    });
+    const optsRes = await route("/v1/auth/passkey/register/options", bound).handle(
+      request("/v1/auth/passkey/register/options", AUTH_HOSTNAME, {}, "Bearer tok-1"),
+    );
+    expect(optsRes.status).toBe(403);
+    expect(await optsRes.text()).toBe("");
+
+    identity.finishTenantPasskeyRegistration.mockResolvedValueOnce({
+      outcome: "setup_code_required",
+    });
+    const verifyRes = await route("/v1/auth/passkey/register/verify", bound).handle(
+      request(
+        "/v1/auth/passkey/register/verify",
+        AUTH_HOSTNAME,
+        { clientDataJSON: "YQ", attestationObject: "YQ" },
+        "Bearer tok-1",
+      ),
+    );
+    expect(verifyRes.status).toBe(403);
+    expect(await verifyRes.text()).toBe("");
+    expect(entries).toEqual([
+      {
+        message: "second_factor",
+        fields: {
+          route: "/v1/auth/passkey/register/options",
+          status: 403,
+          reason: "setup_code_required",
+        },
+      },
+      {
+        message: "second_factor",
+        fields: {
+          route: "/v1/auth/passkey/register/verify",
+          status: 403,
+          reason: "setup_code_required",
+        },
+      },
+    ]);
   });
 
   it("rejects a body whose content-type is not json", async () => {

@@ -15,6 +15,8 @@ import {
   deleteCustomRoleBody,
   grantBody,
   invitationActionBody,
+  issueSetupCodeRequest,
+  issueSetupCodeResponse,
   linkUserBody,
   listGrantsBody,
   listInvitationsBody,
@@ -353,6 +355,7 @@ describe("access bodies", () => {
       email: "morgan@example.com",
       phone: "+61491570006",
       minor: false,
+      awaitingSetupCode: false,
     };
 
     it("parses valid full response", () => {
@@ -361,6 +364,12 @@ describe("access bodies", () => {
         users: [fullUser],
       };
       expect(listUsersResponse.safeParse(res).success).toBe(true);
+      expect(
+        listUsersResponse.safeParse({
+          phoneVisible: true,
+          users: [{ ...fullUser, awaitingSetupCode: true }],
+        }).success,
+      ).toBe(true);
     });
 
     it("parses each null case in the spec's table", () => {
@@ -372,6 +381,7 @@ describe("access bodies", () => {
         email: "morgan@example.com",
         phone: null,
         minor: false,
+        awaitingSetupCode: true,
       };
       expect(
         listUsersResponse.safeParse({
@@ -388,6 +398,7 @@ describe("access bodies", () => {
         email: null,
         phone: "+61491570006",
         minor: false,
+        awaitingSetupCode: false,
       };
       expect(
         listUsersResponse.safeParse({
@@ -404,6 +415,7 @@ describe("access bodies", () => {
         email: null,
         phone: null,
         minor: true,
+        awaitingSetupCode: false,
       };
       expect(
         listUsersResponse.safeParse({
@@ -420,6 +432,7 @@ describe("access bodies", () => {
         email: "morgan@example.com",
         phone: null,
         minor: false,
+        awaitingSetupCode: false,
       };
       expect(
         listUsersResponse.safeParse({
@@ -445,6 +458,7 @@ describe("access bodies", () => {
         "email",
         "phone",
         "minor",
+        "awaitingSetupCode",
       ];
       for (const key of keys) {
         const { [key]: _, ...rest } = fullUser;
@@ -557,6 +571,20 @@ describe("access bodies", () => {
         listUsersResponse.safeParse({
           phoneVisible: true,
           users: [{ ...fullUser, minor: null }],
+        }).success,
+      ).toBe(false);
+
+      // invalid awaitingSetupCode
+      expect(
+        listUsersResponse.safeParse({
+          phoneVisible: true,
+          users: [{ ...fullUser, awaitingSetupCode: "true" }],
+        }).success,
+      ).toBe(false);
+      expect(
+        listUsersResponse.safeParse({
+          phoneVisible: true,
+          users: [{ ...fullUser, awaitingSetupCode: null }],
         }).success,
       ).toBe(false);
     });
@@ -975,6 +1003,41 @@ describe("access bodies", () => {
           organisationId: ORGANISATION,
         }).success,
       ).toBe(false);
+    });
+  });
+
+  describe("issueSetupCodeRequest and issueSetupCodeResponse", () => {
+    it("parses valid issueSetupCodeRequest and rejects invalid or extra fields", () => {
+      expect(issueSetupCodeRequest.safeParse({ communitySlug: "ada", userId: USER }).success).toBe(
+        true,
+      );
+      expect(issueSetupCodeRequest.safeParse({}).success).toBe(false);
+      expect(issueSetupCodeRequest.safeParse({ communitySlug: "", userId: USER }).success).toBe(
+        false,
+      );
+      expect(
+        issueSetupCodeRequest.safeParse({ communitySlug: "ada", userId: "not-a-uuid" }).success,
+      ).toBe(false);
+      expect(issueSetupCodeRequest.safeParse({ communitySlug: "ada" }).success).toBe(false);
+      expect(issueSetupCodeRequest.safeParse({ userId: USER }).success).toBe(false);
+      expect(
+        issueSetupCodeRequest.safeParse({
+          communitySlug: "ada",
+          userId: USER,
+          organisationId: ORGANISATION,
+        }).success,
+      ).toBe(false);
+    });
+
+    it("parses valid issueSetupCodeResponse and rejects invalid or extra fields", () => {
+      const grouped = ["ABCD", "EFGH", "IJKL", "MNOP"].join("-");
+      const plain = ["ABCD", "EFGH", "IJKL", "MNOP"].join("");
+      expect(issueSetupCodeResponse.safeParse({ code: grouped }).success).toBe(true);
+      expect(issueSetupCodeResponse.safeParse({ code: plain }).success).toBe(true);
+      expect(issueSetupCodeResponse.safeParse({}).success).toBe(false);
+      expect(issueSetupCodeResponse.safeParse({ code: "" }).success).toBe(false);
+      expect(issueSetupCodeResponse.safeParse({ code: 1234 }).success).toBe(false);
+      expect(issueSetupCodeResponse.safeParse({ code: grouped, extra: true }).success).toBe(false);
     });
   });
 });

@@ -16,6 +16,7 @@ describe("core.identity manifest", () => {
         "users.region": "internal",
         "users.email": "confidential-blind",
         "users.email_bidx": "confidential-blind",
+        "users.setup_code_required_at": "internal",
         "identity_keys.id": "internal",
         "identity_keys.region": "internal",
         "identity_keys.wrapped": "internal",
@@ -58,6 +59,7 @@ describe("core.identity manifest", () => {
         "sessions.fresh_factor_at": "internal",
         "sessions.recovery_until": "internal",
         "sessions.second_factor_attempts": "internal",
+        "sessions.setup_code_accepted_at": "internal",
         "operator_grants.id": "internal",
         "operator_grants.user_id": "internal",
         "operator_grants.role_key": "internal",
@@ -103,6 +105,12 @@ describe("core.identity manifest", () => {
         "support_reset_records.operator_event_id": "internal",
         "support_reset_records.audit_row_count": "internal",
         "support_reset_records.recorded_at": "internal",
+        "setup_codes.user_id": "internal",
+        "setup_codes.code_hash": "internal",
+        "setup_codes.issued_by": "internal",
+        "setup_codes.expires_at": "internal",
+        "setup_codes.failed_attempts": "internal",
+        "setup_codes.created_at": "internal",
       },
     });
   });
