@@ -120,6 +120,19 @@ export async function resetSecondFactor(input: {
   });
 }
 
+// An organisation owner's or admin's issue of a set-up code to a member who is waiting for one
+// (staff 2FA set-up code). The person's id goes in the body only, never in the address, and no
+// answer is cached: the answer carries the code once.
+export async function issueSetupCode(input: {
+  communitySlug: string;
+  userId: string;
+}): Promise<Response | "unavailable"> {
+  return postNoStore("/v1/access/users/setup-code", {
+    communitySlug: input.communitySlug,
+    userId: input.userId,
+  });
+}
+
 // A call to the auth service with the signed-in token, for Settings → Security. Unlike `post`, a 401
 // leaves the token where it is: there it can mean "confirm it's you first" and not "signed out", and
 // the page tells the two apart by asking the factor list.

@@ -3192,3 +3192,543 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     expect(await screen.findByText("Sign in required")).toBeTruthy();
   });
 });
+
+describe("Issue set-up code (staff 2FA set-up code, task 8)", () => {
+  const CALLER = "00000000-0000-4000-8000-0000000000d1";
+  const OTHER_OWNER = "00000000-0000-4000-8000-0000000000d2";
+  const ADMIN = "00000000-0000-4000-8000-0000000000d3";
+  const STAFF = "00000000-0000-4000-8000-0000000000d4";
+  const SETTLED = "00000000-0000-4000-8000-0000000000d5";
+  // Codes are built at run time, so no code-shaped literal is committed.
+  const CODE_ONE = ["WXYZ", "2345", "ABCD", "EFGH"].join("-");
+  const CODE_TWO = ["JKLM", "6723", "NPQR", "STUV"].join("-");
+  const PLAIN_ONE = CODE_ONE.replaceAll("-", "");
+  const PLAIN_TWO = CODE_TWO.replaceAll("-", "");
+  const GIVE =
+    "Give this code to the person by phone or in person. It works once and expires in 7 days. It will not be shown again.";
+  const TEXT = {
+    awaiting: "Awaiting set-up code",
+    action: "Issue set-up code",
+    done: "A set-up code was issued. It was shown once and will not be shown again.",
+    support: "This person must be issued a code by Community Hub support. Contact support.",
+    notRequired: "This person no longer needs a set-up code.",
+    self: "You can't issue a set-up code to yourself.",
+    recovery:
+      "You signed in with a backup code. Sign in again with your app or passkey to issue a set-up code.",
+    cannot: "You can't issue a set-up code to this person.",
+    failed: "We couldn't issue a code. Try again.",
+    second: "Your check didn't go through. Try again.",
+  } as const;
+
+  function grant(grantId: string, userId: string, roleKey: string, scope = "community") {
+    return { grantId, scope, userId, roleKey, customRoleId: null, customRoleKey: null };
+  }
+
+  function person(userId: string, given: string, family: string, awaitingSetupCode: boolean) {
+    return {
+      userId,
+      personId: `00000000-0000-4000-8000-${userId.slice(-12)}`,
+      name: { given, family },
+      email: `${given.toLowerCase()}@users.example.test`,
+      phone: null,
+      minor: false,
+      awaitingSetupCode,
+    };
+  }
+
+  // Everyone but the caller and the settled person is waiting for a set-up code.
+  const PEOPLE = [
+    person(CALLER, "Casey", "Caller", true),
+    person(OTHER_OWNER, "Olive", "Owner", true),
+    person(ADMIN, "Adam", "Admin", true),
+    person(STAFF, "Sasha", "Staff", true),
+    person(SETTLED, "Sam", "Settled", false),
+  ];
+
+  const DEFAULT_GRANTS = [
+    grant("00000000-0000-4000-8000-000000000201", CALLER, "org_owner", "organisation"),
+    grant("00000000-0000-4000-8000-000000000202", OTHER_OWNER, "org_owner", "organisation"),
+    grant("00000000-0000-4000-8000-000000000203", ADMIN, "org_admin", "organisation"),
+    grant("00000000-0000-4000-8000-000000000204", STAFF, "member"),
+    grant("00000000-0000-4000-8000-000000000205", SETTLED, "member"),
+  ];
+
+  type Setup = {
+    userId?: string | null;
+    roles?: { communityAdmin?: boolean; orgOwner?: boolean; orgAdmin?: boolean };
+    grants?: ReturnType<typeof grant>[];
+    people?: unknown[];
+    billing?: string;
+    // Answers to the issue, in order; the last one repeats.
+    issues?: (Response | "network" | (() => Promise<Response>))[];
+  };
+
+  type Seen = { url: string; init: RequestInit | undefined; body: unknown };
+
+  function json(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  async function open(setup: Setup = {}) {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    const issues: Seen[] = [];
+    const codes: Seen[] = [];
+    const consoleSpies = (["log", "info", "warn", "error", "debug"] as const).map((name) =>
+      vi.spyOn(console, name).mockImplementation(() => undefined),
+    );
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const url = String(input);
+      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : undefined;
+      const path = url.replace(/^https?:\/\/[^/]+/, "");
+      if (path === "/v1/access/capabilities") {
+        return Promise.resolve(
+          json(200, {
+            userId: setup.userId === undefined ? CALLER : setup.userId,
+            permissions: {
+              "people.view": true,
+              "people.manage": true,
+              "people.restricted.read": true,
+              "people.delete": false,
+              "service_times.manage": false,
+            },
+            entitlements: {
+              "people.directory": true,
+              "people.households": true,
+              "module.engagement": false,
+            },
+            roles: {
+              communityAdmin: false,
+              orgOwner: true,
+              orgAdmin: false,
+              ...setup.roles,
+            },
+          }),
+        );
+      }
+      if (path === "/v1/billing/status") {
+        return Promise.resolve(billingStatusResponse(setup.billing ?? "ok"));
+      }
+      if (path === "/v1/access/grants/list") {
+        return Promise.resolve(
+          json(
+            200,
+            directory(0, setup.grants ?? DEFAULT_GRANTS, [
+              "access.users.view",
+              "access.roles.view",
+              "access.roles.manage",
+              "access.users.manage",
+            ]),
+          ),
+        );
+      }
+      if (path === "/v1/access/users/list") {
+        return Promise.resolve(json(200, usersListResponse(setup.people ?? PEOPLE, false)));
+      }
+      if (path === "/v1/access/invitations/list") {
+        return Promise.resolve(json(200, { invitations: [] }));
+      }
+      if (path === "/v1/access/users/setup-code") {
+        issues.push({ url, init, body });
+        const answers = setup.issues ?? [json(200, { code: CODE_ONE })];
+        const answer = answers[Math.min(issues.length - 1, answers.length - 1)];
+        if (answer === "network" || answer === undefined) {
+          return Promise.reject(new TypeError("network"));
+        }
+        if (typeof answer === "function") {
+          return answer();
+        }
+        return Promise.resolve(answer.clone());
+      }
+      if (path === "/v1/auth/second-factor") {
+        return Promise.resolve(
+          json(200, {
+            totp: { confirmedAt: "2026-03-04T05:06:07.000Z" },
+            passkeys: [],
+            backupCodesLeft: 8,
+            freshUntil: null,
+            recoveryUntil: null,
+          }),
+        );
+      }
+      if (path === "/v1/auth/second-factor/fresh") {
+        codes.push({ url, init, body });
+        return Promise.resolve(new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    await showUsers();
+    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
+      target: { value: "parish" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await screen.findAllByText("Sasha Staff");
+    return { issues, codes, consoleSpies };
+  }
+
+  // The rows of one person, found by the id that the list shows in small print.
+  function rows(userId: string): HTMLElement[] {
+    return Array.from(document.querySelectorAll("li")).filter((item) =>
+      item.textContent?.includes(userId),
+    );
+  }
+
+  function actionsIn(userId: string): HTMLElement[] {
+    return rows(userId).flatMap((row) =>
+      within(row).queryAllByRole("button", { name: /^Issue set-up code/ }),
+    );
+  }
+
+  async function action(userId: string): Promise<HTMLElement> {
+    await waitFor(() => {
+      expect(actionsIn(userId).length).toBe(1);
+    });
+    return actionsIn(userId)[0] as HTMLElement;
+  }
+
+  // Click the action; the request goes out at once (the service asks for a fresh check if needed).
+  async function issueTo(userId: string): Promise<HTMLElement> {
+    const button = await action(userId);
+    fireEvent.click(button);
+    return button;
+  }
+
+  async function closeDialog(): Promise<void> {
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Done" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  }
+
+  function documentText(): string {
+    return document.body.textContent ?? "";
+  }
+
+  it("shows Awaiting set-up code on every row of a person whose flag is true, and on nobody else", async () => {
+    await open();
+    await screen.findAllByText("Sam Settled");
+    for (const userId of [CALLER, OTHER_OWNER, ADMIN, STAFF]) {
+      for (const row of rows(userId)) {
+        expect(within(row).getByText(TEXT.awaiting)).toBeTruthy();
+      }
+    }
+    for (const row of rows(SETTLED)) {
+      expect(within(row).queryByText(TEXT.awaiting)).toBeNull();
+    }
+    expect(actionsIn(SETTLED)).toEqual([]);
+  });
+
+  it("treats a list row with no awaitingSetupCode field as not waiting", async () => {
+    const people = PEOPLE.map((row) => ({ ...row, awaitingSetupCode: undefined }));
+    await open({ people });
+    await screen.findAllByText("Sasha Staff");
+    expect(screen.queryAllByText(TEXT.awaiting)).toEqual([]);
+    expect(screen.queryAllByRole("button", { name: /Issue set-up code/ })).toEqual([]);
+  });
+
+  it("an owner sees the action on every other waiting person, an owner included, never on their own row", async () => {
+    await open();
+    await action(OTHER_OWNER);
+    await action(ADMIN);
+    await action(STAFF);
+    expect(actionsIn(CALLER)).toEqual([]);
+    expect(actionsIn(SETTLED)).toEqual([]);
+    expect(actionsIn(OTHER_OWNER)[0]?.getAttribute("aria-label")).toBe(
+      "Issue set-up code for Olive Owner",
+    );
+  });
+
+  it("an org_admin sees the action on staff, not on an owner's rows or their own", async () => {
+    await open({ roles: { orgOwner: false, orgAdmin: true }, userId: ADMIN });
+    await action(STAFF);
+    expect(actionsIn(ADMIN)).toEqual([]);
+    expect(actionsIn(OTHER_OWNER)).toEqual([]);
+    expect(actionsIn(CALLER)).toEqual([]);
+  });
+
+  it("a Community Admin sees the label and no action", async () => {
+    await open({ roles: { communityAdmin: true, orgOwner: false, orgAdmin: false } });
+    await screen.findAllByText("Olive Owner");
+    expect(screen.queryAllByRole("button", { name: /Issue set-up code/ })).toEqual([]);
+    expect(screen.queryAllByText(TEXT.awaiting).length).toBeGreaterThan(0);
+  });
+
+  it("a staff caller sees no action", async () => {
+    await open({ roles: { orgOwner: false, orgAdmin: false } });
+    await screen.findAllByText("Olive Owner");
+    expect(screen.queryAllByRole("button", { name: /Issue set-up code/ })).toEqual([]);
+  });
+
+  it("a caller whose own id is not known sees no action, whatever the roles say", async () => {
+    await open({ userId: null, roles: { orgOwner: true, orgAdmin: true } });
+    await screen.findAllByText("Olive Owner");
+    expect(screen.queryAllByRole("button", { name: /Issue set-up code/ })).toEqual([]);
+  });
+
+  it("shows the action once for a person who holds several grants, and keeps it when billing is read-only", async () => {
+    await open({
+      billing: "read_only",
+      grants: [
+        ...DEFAULT_GRANTS,
+        grant("00000000-0000-4000-8000-000000000206", STAFF, "community_admin"),
+        grant("00000000-0000-4000-8000-000000000207", STAFF, "finance"),
+      ],
+    });
+    await action(STAFF);
+    await screen.findByText("Read-only until billing is settled");
+    expect(rows(STAFF).length).toBe(3);
+    expect(actionsIn(STAFF).length).toBe(1);
+    expect(screen.queryAllByRole("button", { name: "Revoke" })).toEqual([]);
+  });
+
+  it("sends one POST with no cache and the id in the body only, then shows the code once with the instructions and axe passes", async () => {
+    const { issues, consoleSpies } = await open();
+    await issueTo(STAFF);
+
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("Set-up code")).toBeTruthy();
+    expect(dialog.textContent).toContain(CODE_ONE);
+    expect(dialog.textContent).toContain(GIVE);
+    expect(issues.length).toBe(1);
+    const call = issues[0] as Seen;
+    expect(call.url).toBe("https://au.api.example.test/v1/access/users/setup-code");
+    expect(call.url).not.toContain(STAFF);
+    expect(call.url).not.toContain("?");
+    expect(call.init?.method).toBe("POST");
+    expect(call.init?.cache).toBe("no-store");
+    expect(call.body).toEqual({ communitySlug: "parish", userId: STAFF });
+    expect(new Headers(call.init?.headers).get("authorization")).toBe(`Bearer ${TOKEN}`);
+    // Once only: the code is in the dialog and nowhere else on the page.
+    expect(documentText().split(CODE_ONE).length - 1).toBe(1);
+    expect(documentText()).not.toContain(PLAIN_ONE);
+
+    const results = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(resultIds(results, "violations")).toEqual([]);
+    // The dialog's own transition may log React's act notice in tests; nothing else may log.
+    for (const spy of consoleSpies) {
+      const written = spy.mock.calls.filter((args) => !String(args[0]).startsWith("An update to"));
+      expect(written).toEqual([]);
+    }
+  });
+
+  it("pin 44: after the dialog closes no code is anywhere in the document, nor while the row's next issue is pending, and focus returns to the row's action", async () => {
+    let release: (answer: Response) => void = () => undefined;
+    const second = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    await open({
+      issues: [json(200, { code: CODE_ONE }), () => second],
+    });
+    const button = await issueTo(STAFF);
+    let dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain(CODE_ONE);
+
+    await closeDialog();
+    expect(documentText()).not.toContain(CODE_ONE);
+    expect(documentText()).not.toContain(PLAIN_ONE);
+    expect(screen.getByText(TEXT.done)).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+
+    // Open the row again: the earlier code does not come back while the new request is pending.
+    fireEvent.click(button);
+    await waitFor(() => {
+      expect((button as HTMLButtonElement).getAttribute("aria-disabled")).toBe("true");
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(documentText()).not.toContain(CODE_ONE);
+    expect(documentText()).not.toContain(PLAIN_ONE);
+
+    await act(async () => {
+      release(json(200, { code: CODE_TWO }));
+      await Promise.resolve();
+    });
+    dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain(CODE_TWO);
+    expect(documentText()).not.toContain(CODE_ONE);
+
+    await closeDialog();
+    for (const code of [CODE_ONE, CODE_TWO, PLAIN_ONE, PLAIN_TWO]) {
+      expect(documentText()).not.toContain(code);
+    }
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+  });
+
+  it("Escape and Close drop the code and return focus to the row's action", async () => {
+    await open();
+    const button = await issueTo(STAFF);
+    let dialog = await screen.findByRole("dialog");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(documentText()).not.toContain(CODE_ONE);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+
+    fireEvent.click(button);
+    dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(documentText()).not.toContain(CODE_ONE);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+  });
+
+  it("writes the code to no storage, address or title", async () => {
+    const titleBefore = document.title;
+    await open();
+    const storageBefore = JSON.stringify({ ...sessionStorage });
+    await issueTo(STAFF);
+    await screen.findByRole("dialog");
+    expect(document.title).toBe(titleBefore);
+    expect(JSON.stringify({ ...sessionStorage })).toBe(storageBefore);
+    expect(JSON.stringify({ ...localStorage })).not.toContain(PLAIN_ONE);
+    for (const form of [CODE_ONE, PLAIN_ONE]) {
+      expect(JSON.stringify({ ...sessionStorage })).not.toContain(form);
+      expect(JSON.stringify({ ...localStorage })).not.toContain(form);
+      expect(window.location.href).not.toContain(form);
+      expect(document.title).not.toContain(form);
+    }
+    await closeDialog();
+  });
+
+  const ANSWERS: [string, () => Response | "network", string][] = [
+    ["409 support_required", () => json(409, { error: "support_required" }), TEXT.support],
+    [
+      "409 setup_code_not_required",
+      () => json(409, { error: "setup_code_not_required" }),
+      TEXT.notRequired,
+    ],
+    ["422 self_issue", () => json(422, { error: "self_issue" }), TEXT.self],
+    ["403 recovery_session", () => json(403, { error: "recovery_session" }), TEXT.recovery],
+    ["403 with no body", () => new Response(null, { status: 403 }), TEXT.cannot],
+    ["404", () => new Response(null, { status: 404 }), TEXT.cannot],
+    ["500", () => new Response(null, { status: 500 }), TEXT.failed],
+    ["a 200 with no code", () => json(200, {}), TEXT.failed],
+    ["a network error", () => "network", TEXT.failed],
+  ];
+
+  it.each(ANSWERS)(
+    "%s: no dialog, an alert says so, no code anywhere, and focus returns to the row's action",
+    async (_name, answer, text) => {
+      const { issues } = await open({ issues: [answer()] });
+      const button = await issueTo(STAFF);
+      const alert = await screen.findByRole("alert");
+      expect(alert.textContent).toBe(text);
+      expect(screen.queryByRole("dialog")).toBeNull();
+      await waitFor(() => {
+        expect(document.activeElement).toBe(button);
+      });
+      expect(issues.length).toBe(1);
+      expect(alert.textContent).not.toContain(STAFF);
+      expect(documentText()).not.toContain(PLAIN_ONE);
+      expect(screen.queryByText(TEXT.done)).toBeNull();
+    },
+  );
+
+  it("403 fresh_required: the check shows on the page, a passing code retries once, and the dialog shows the code", async () => {
+    const { issues, codes } = await open({
+      issues: [json(403, { error: "fresh_required" }), json(200, { code: CODE_ONE })],
+    });
+    const button = await issueTo(STAFF);
+    const heading = await screen.findByRole("heading", { name: "Confirm it's you" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(issues.length).toBe(1);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+
+    fireEvent.change(await screen.findByLabelText("Authenticator code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain(CODE_ONE);
+    expect(codes.length).toBe(1);
+    expect(issues.length).toBe(2);
+    expect((issues[1] as Seen).body).toEqual({ communitySlug: "parish", userId: STAFF });
+    expect(screen.queryByRole("heading", { name: "Confirm it's you" })).toBeNull();
+    await closeDialog();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+  });
+
+  it("a second fresh_required after the one retry says so and does not ask a third time", async () => {
+    const { issues } = await open({ issues: [json(403, { error: "fresh_required" })] });
+    const button = await issueTo(STAFF);
+    fireEvent.change(await screen.findByLabelText("Authenticator code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toBe(TEXT.second);
+    expect(issues.length).toBe(2);
+    expect(screen.queryByRole("heading", { name: "Confirm it's you" })).toBeNull();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(issues.length).toBe(2);
+  });
+
+  it("cancelling the check sends no second request and returns focus to the row's action", async () => {
+    const { issues, codes } = await open({ issues: [json(403, { error: "fresh_required" })] });
+    const button = await issueTo(STAFF);
+    await screen.findByRole("heading", { name: "Confirm it's you" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Confirm it's you" })).toBeNull();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+    expect(issues.length).toBe(1);
+    expect(codes).toEqual([]);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("a signed-out answer returns to the sign-in prompt", async () => {
+    await open({ issues: [new Response(null, { status: 401 })] });
+    await issueTo(STAFF);
+    expect(await screen.findByText("Sign in required")).toBeTruthy();
+    expect(documentText()).not.toContain(PLAIN_ONE);
+  });
+
+  it("the reset action and the issue action do not run together", async () => {
+    let release: (answer: Response) => void = () => undefined;
+    const pending = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    await open({ issues: [() => pending] });
+    await issueTo(STAFF);
+    await waitFor(() => {
+      for (const button of screen.getAllByRole("button", { name: /^Reset two-factor/ })) {
+        expect(button.getAttribute("aria-disabled")).toBe("true");
+      }
+    });
+    await act(async () => {
+      release(json(200, { code: CODE_ONE }));
+      await Promise.resolve();
+    });
+    await screen.findByRole("dialog");
+    await closeDialog();
+  });
+});

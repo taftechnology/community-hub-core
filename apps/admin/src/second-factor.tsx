@@ -21,6 +21,10 @@ export const MESSAGES = {
   wrongSetupCode: "That code didn't work. Check the time on your phone and try again.",
   tooMany: "Too many tries. Sign in again.",
   generic: "Something went wrong. Try again.",
+  setupCodeInvalid: "That code is not valid. Ask your administrator for a new one.",
+  setupCodeLimited: "Too many tries. Sign in again later.",
+  setupCodeNeeded: "A set-up code is needed. Enter the code your parish administrator gave you.",
+  signInTimedOut: "Your sign-in timed out. Sign in again.",
   passkeyNotSaved: "The passkey wasn't saved. Try again or use an authenticator app.",
   passkeyUnavailable: "Passkey sign-in isn't available. Use an email code.",
 } as const;
@@ -36,6 +40,8 @@ const COPY_FAILED = "Couldn't copy. Select the codes and copy them by hand.";
 const MAX_WRONG_ANSWERS = 5;
 export const TOTP_DIGITS = 6;
 const BACKUP_CODE_LENGTH = 12;
+// The server takes at most 64 characters of a set-up code and ignores spaces and hyphens.
+const SETUP_CODE_MAX_LENGTH = 64;
 
 export type SecondFactorMethod = "totp" | "passkey" | "backup_code";
 
@@ -45,6 +51,8 @@ export type PreSession = {
   secondFactor: "verify" | "setup";
   methods: readonly SecondFactorMethod[];
   passkeysAvailable: boolean;
+  // True when the account is waiting for a set-up code before it may set up a first factor.
+  setupCodeRequired: boolean;
 };
 
 // ---- reading what the service answers --------------------------------------------------------
@@ -87,7 +95,13 @@ export function readPreSession(body: unknown): PreSession | undefined {
     }
     methods.push(method);
   }
-  return { token, secondFactor, methods, passkeysAvailable };
+  return {
+    token,
+    secondFactor,
+    methods,
+    passkeysAvailable,
+    setupCodeRequired: body.setupCodeRequired === true,
+  };
 }
 
 export function readAdminToken(body: unknown): string | undefined {
@@ -373,8 +387,12 @@ export function codesLeftSentence(left: number): string {
 
 type Notice = { id: number; text: string };
 
-export function useNotice(): [Notice | undefined, (text: string) => void, () => void] {
-  const [notice, setNotice] = useState<Notice | undefined>(undefined);
+export function useNotice(
+  initial?: string,
+): [Notice | undefined, (text: string) => void, () => void] {
+  const [notice, setNotice] = useState<Notice | undefined>(
+    initial === undefined ? undefined : { id: 0, text: initial },
+  );
   const counter = useRef(0);
   function show(text: string): void {
     counter.current += 1;
@@ -421,10 +439,10 @@ function StepHeading({ children }: { children: string }) {
 
 // One request at a time on a screen: the buttons are disabled while it waits, and a second submit
 // is ignored, so a code is never sent twice by one tap.
-export function useAttempt() {
+export function useAttempt(initialNotice?: string) {
   const [busy, setBusy] = useState(false);
   const inFlight = useRef(false);
-  const [notice, showNotice, clearNotice] = useNotice();
+  const [notice, showNotice, clearNotice] = useNotice(initialNotice);
   async function run(task: () => Promise<void>): Promise<void> {
     if (inFlight.current) {
       return;
@@ -451,6 +469,8 @@ type Context = {
   cancel: () => void;
   signedIn: (token: string) => void;
   leave: (message: string | undefined) => void;
+  // A set-up call answered 403: the session has no accepted set-up code, so go back to the code.
+  needSetupCode: () => void;
 };
 
 // ---- the second step -------------------------------------------------------------------------
@@ -707,6 +727,99 @@ function BackupCodeUsedScreen({ left, onContinue }: { left: number; onContinue: 
   );
 }
 
+// ---- the set-up code -------------------------------------------------------------------------
+
+// What a marked account sees before it may set up a first factor. The code is sent as typed:
+// spaces and hyphens are fine and the server normalises it. It lives in this component's state
+// only. It is never written to storage, the address, the console or a log, and the screen is gone
+// once the server accepts it.
+function SetupCodeScreen({
+  context,
+  initialNotice,
+  onAccepted,
+}: {
+  context: Context;
+  initialNotice: string | undefined;
+  onAccepted: () => void;
+}) {
+  const { busy, run, notice, showNotice } = useAttempt(initialNotice);
+  const [code, setCode] = useState("");
+  const typed = code.replace(/[\s-]/g, "");
+
+  function submit(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    if (typed === "") {
+      return;
+    }
+    void run(async () => {
+      const response = await context.post(
+        "/v1/auth/second-factor/setup-code",
+        { code },
+        context.token,
+      );
+      if (!context.alive.current) {
+        return;
+      }
+      if (response === undefined) {
+        showNotice(MESSAGES.generic);
+        return;
+      }
+      if (response.status === 204) {
+        setCode("");
+        onAccepted();
+        return;
+      }
+      if (response.status === 400) {
+        setCode("");
+        showNotice(MESSAGES.setupCodeInvalid);
+        return;
+      }
+      if (response.status === 429) {
+        // The limit leaves the session alive on the server, so end it as Cancel does.
+        void context.post("/v1/auth/session/end", {}, context.token);
+        context.leave(MESSAGES.setupCodeLimited);
+        return;
+      }
+      if (response.status === 401) {
+        context.leave(MESSAGES.signInTimedOut);
+        return;
+      }
+      showNotice(MESSAGES.generic);
+    });
+  }
+
+  return (
+    <div className="grid gap-4">
+      <StepHeading>Enter your set-up code</StepHeading>
+      <NoticeAlert notice={notice} />
+      <p className="text-sm text-foreground">
+        Enter the set-up code your parish administrator gave you
+      </p>
+      <form className="grid gap-4" onSubmit={submit}>
+        <Field label="Set-up code" help="Spaces and hyphens are fine. Each code works once.">
+          <Input
+            autoComplete="off"
+            autoCapitalize="characters"
+            spellCheck={false}
+            value={code}
+            onChange={(event) => {
+              setCode(event.target.value.slice(0, SETUP_CODE_MAX_LENGTH));
+            }}
+          />
+        </Field>
+        <div className="flex flex-wrap gap-2">
+          <Button type="submit" disabled={busy || typed === ""}>
+            Continue
+          </Button>
+          <Button type="button" variant="ghost" onClick={context.cancel}>
+            Cancel
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
 // ---- the first setup -------------------------------------------------------------------------
 
 function SetupChooseScreen({
@@ -725,6 +838,12 @@ function SetupChooseScreen({
   function chooseApp(): void {
     void run(async () => {
       const response = await context.post("/v1/auth/second-factor/totp/start", {}, context.token);
+      if (response?.status === 403) {
+        if (context.alive.current) {
+          context.needSetupCode();
+        }
+        return;
+      }
       const started =
         response?.status === 200 ? readTotpStart(await readJson(response)) : undefined;
       if (!context.alive.current) {
@@ -756,6 +875,12 @@ function SetupChooseScreen({
         {},
         context.token,
       );
+      if (optionsResponse?.status === 403) {
+        if (context.alive.current) {
+          context.needSetupCode();
+        }
+        return;
+      }
       const options =
         optionsResponse?.status === 200
           ? readRegistrationOptions(await readJson(optionsResponse))
@@ -785,6 +910,10 @@ function SetupChooseScreen({
       }
       if (response === undefined) {
         showNotice(MESSAGES.generic);
+        return;
+      }
+      if (response.status === 403) {
+        context.needSetupCode();
         return;
       }
       const body = response.status === 200 ? await readJson(response) : undefined;
@@ -886,6 +1015,10 @@ function SetupAppScreen({
       }
       if (response === undefined) {
         showNotice(MESSAGES.generic);
+        return;
+      }
+      if (response.status === 403) {
+        context.needSetupCode();
         return;
       }
       if (response.status === 401) {
@@ -1020,6 +1153,7 @@ export function BackupCodesScreen({
 
 type Screen =
   | { kind: "second_step" }
+  | { kind: "setup_code"; notice: string | undefined }
   | { kind: "backup_code_used"; token: string; left: number }
   | { kind: "setup_choose" }
   | { kind: "setup_app"; secret: string; svg: string }
@@ -1038,8 +1172,14 @@ export function SecondFactorFlow({
   // Back to the email step, with a message when there is one to give.
   onLeave: (message: string | undefined) => void;
 }) {
-  const [screen, setScreen] = useState<Screen>({
-    kind: pre.secondFactor === "verify" ? "second_step" : "setup_choose",
+  const [screen, setScreen] = useState<Screen>(() => {
+    if (pre.secondFactor === "verify") {
+      return { kind: "second_step" };
+    }
+    // A marked account enters its set-up code before it may choose a first factor.
+    return pre.setupCodeRequired
+      ? { kind: "setup_code", notice: undefined }
+      : { kind: "setup_choose" };
   });
   const alive = useRef(false);
   useEffect(() => {
@@ -1065,6 +1205,9 @@ export function SecondFactorFlow({
     cancel,
     signedIn: onSignedIn,
     leave: onLeave,
+    needSetupCode: () => {
+      setScreen({ kind: "setup_code", notice: MESSAGES.setupCodeNeeded });
+    },
   };
 
   switch (screen.kind) {
@@ -1076,6 +1219,16 @@ export function SecondFactorFlow({
           passkeyUsable={passkeyUsable}
           onBackupCodeUsed={(token, left) => {
             setScreen({ kind: "backup_code_used", token, left });
+          }}
+        />
+      );
+    case "setup_code":
+      return (
+        <SetupCodeScreen
+          context={context}
+          initialNotice={screen.notice}
+          onAccepted={() => {
+            setScreen({ kind: "setup_choose" });
           }}
         />
       );

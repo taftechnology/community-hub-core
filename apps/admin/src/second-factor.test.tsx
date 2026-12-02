@@ -26,6 +26,18 @@ const HANDLE_KEY = "community-hub.signout-handle";
 const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 const BACKUP_CODES = Array.from({ length: 10 }, (_, index) => BASE32.slice(index, index + 12));
 
+// A set-up code built at run time, so no code-shaped literal is committed.
+const SETUP_CODE = ["WXYZ", "2345", "ABCD", "EFGH"].join("");
+const SETUP_CODE_GROUPED = SETUP_CODE.match(/.{4}/g)?.join("-") ?? "";
+
+const SETUP_SENTENCE = {
+  enter: "Enter the set-up code your parish administrator gave you",
+  invalid: "That code is not valid. Ask your administrator for a new one.",
+  limited: "Too many tries. Sign in again later.",
+  needed: "A set-up code is needed. Enter the code your parish administrator gave you.",
+  timedOut: "Your sign-in timed out. Sign in again.",
+};
+
 const SENTENCE = {
   wrong: "That code didn't work.",
   tooMany: "Too many tries. Sign in again.",
@@ -165,6 +177,7 @@ function verifyAnswer(
     secondFactor: "verify" | "setup";
     methods: string[];
     passkeysAvailable: boolean;
+    setupCodeRequired: boolean;
     accessToken: string;
   }> = {},
 ): Response {
@@ -1358,5 +1371,276 @@ describe("setting up two-step sign-in", () => {
     }
     expect(document.body.textContent).not.toContain(REFRESH);
     expect(document.body.textContent).not.toContain(PRE_TOKEN);
+  });
+});
+
+describe("the set-up code screen", () => {
+  const ENTRY = "/v1/auth/second-factor/setup-code";
+
+  function codeHandlers(over: Record<string, Handler> = {}): Record<string, Handler> {
+    return setupHandlers({
+      "/v1/auth/email-otp/verify": () =>
+        verifyAnswer({ secondFactor: "setup", setupCodeRequired: true }),
+      [ENTRY]: () => new Response(null, { status: 204 }),
+      "/v1/auth/session/end": () => new Response(null, { status: 204 }),
+      ...over,
+    });
+  }
+
+  async function toCodeScreen(): Promise<void> {
+    await emailStep();
+    await screen.findByRole("heading", { name: "Enter your set-up code" });
+  }
+
+  async function enterCode(value: string = SETUP_CODE): Promise<void> {
+    await type("Set-up code", value);
+    await press("Continue");
+  }
+
+  function codeField(): HTMLInputElement {
+    return screen.getByRole<HTMLInputElement>("textbox", { name: "Set-up code" });
+  }
+
+  it("pin 45: a marked user sees the set-up code field and not the set-up choice", async () => {
+    stubWebAuthn();
+    installFetch(codeHandlers());
+    await toCodeScreen();
+
+    const heading = screen.getByRole("heading", { name: "Enter your set-up code" });
+    expect(document.activeElement).toBe(heading);
+    expect(screen.queryByText(SETUP_SENTENCE.enter)).not.toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Set-up code" })).not.toBeNull();
+    expect(screen.queryByRole("heading", { name: "Set up two-step sign-in" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use an authenticator app" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Use a passkey" })).toBeNull();
+    await expectNoAxeViolations();
+  });
+
+  it("an unmarked user still goes straight to the set-up choice", async () => {
+    installFetch(
+      codeHandlers({
+        "/v1/auth/email-otp/verify": () =>
+          verifyAnswer({ secondFactor: "setup", setupCodeRequired: false }),
+      }),
+    );
+    await emailStep();
+    await screen.findByRole("heading", { name: "Set up two-step sign-in" });
+    expect(screen.queryByRole("textbox", { name: "Set-up code" })).toBeNull();
+  });
+
+  it("Continue stays disabled until something other than spaces and hyphens is typed", async () => {
+    installFetch(codeHandlers());
+    await toCodeScreen();
+    const button = screen.getByRole("button", { name: "Continue" });
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    await type("Set-up code", " - ");
+    expect((button as HTMLButtonElement).disabled).toBe(true);
+    await type("Set-up code", "A");
+    expect((button as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("a correct code (204) moves to the set-up choice, sending the code with the pre-2FA token", async () => {
+    const calls = installFetch(codeHandlers());
+    await toCodeScreen();
+    await enterCode();
+
+    const heading = await screen.findByRole("heading", { name: "Set up two-step sign-in" });
+    expect(document.activeElement).toBe(heading);
+    expect(screen.queryByRole("textbox", { name: "Set-up code" })).toBeNull();
+    const entry = callsTo(calls, ENTRY);
+    expect(entry).toHaveLength(1);
+    expect(entry[0]?.body).toEqual({ code: SETUP_CODE });
+    expect(sentAuthorization(entry[0])).toBe(`Bearer ${PRE_TOKEN}`);
+    expect(document.body.textContent).not.toContain(SETUP_CODE);
+    await expectNoAxeViolations();
+  });
+
+  it("accepts spaces and hyphens and sends the code as typed for the server to normalise", async () => {
+    const calls = installFetch(codeHandlers());
+    await toCodeScreen();
+    const spaced = SETUP_CODE.match(/.{4}/g)?.join(" ") ?? "";
+    await type("Set-up code", spaced);
+    expect(codeField().value).toBe(spaced);
+    const hyphenated = SETUP_CODE_GROUPED.toLowerCase();
+    await type("Set-up code", hyphenated);
+    expect(codeField().value).toBe(hyphenated);
+    await press("Continue");
+    await screen.findByRole("heading", { name: "Set up two-step sign-in" });
+    expect(callsTo(calls, ENTRY)[0]?.body).toEqual({ code: hyphenated });
+  });
+
+  it("a 400 says the code is not valid, clears the field and keeps the screen", async () => {
+    const calls = installFetch(
+      codeHandlers({ [ENTRY]: () => new Response(null, { status: 400 }) }),
+    );
+    await toCodeScreen();
+    await enterCode();
+
+    await screen.findByText(SETUP_SENTENCE.invalid);
+    const alert = screen.getByRole("alert");
+    expect(alert.textContent).toBe(SETUP_SENTENCE.invalid);
+    expect(document.activeElement).toBe(alert);
+    expect(codeField().value).toBe("");
+    expect(screen.queryByRole("heading", { name: "Set up two-step sign-in" })).toBeNull();
+    expect(callsTo(calls, "/v1/auth/session/end")).toHaveLength(0);
+    await expectNoAxeViolations();
+  });
+
+  it("a 429 ends the session and goes back to the email step with a message to sign in again later", async () => {
+    const calls = installFetch(
+      codeHandlers({ [ENTRY]: () => new Response(null, { status: 429 }) }),
+    );
+    await toCodeScreen();
+    await enterCode();
+
+    await screen.findByText(SETUP_SENTENCE.limited);
+    expect(screen.queryByRole("textbox", { name: "Email" })).not.toBeNull();
+    expect(screen.queryByRole("textbox", { name: "Set-up code" })).toBeNull();
+    const ended = callsTo(calls, "/v1/auth/session/end");
+    expect(ended).toHaveLength(1);
+    expect(sentAuthorization(ended[0])).toBe(`Bearer ${PRE_TOKEN}`);
+  });
+
+  it("a 401 means the sign-in timed out and goes back to the email step", async () => {
+    installFetch(codeHandlers({ [ENTRY]: () => new Response(null, { status: 401 }) }));
+    await toCodeScreen();
+    await enterCode();
+
+    await screen.findByText(SETUP_SENTENCE.timedOut);
+    expect(screen.queryByRole("textbox", { name: "Email" })).not.toBeNull();
+  });
+
+  it("a network failure shows the retry message, keeps the screen and the typed code", async () => {
+    let answers = 0;
+    const calls = installFetch(
+      codeHandlers({
+        [ENTRY]: () => {
+          answers += 1;
+          if (answers === 1) {
+            throw new TypeError("network down");
+          }
+          return new Response(null, { status: 204 });
+        },
+      }),
+    );
+    await toCodeScreen();
+    await enterCode();
+
+    await screen.findByText(SENTENCE.generic);
+    expect(screen.getByRole("alert").textContent).toBe(SENTENCE.generic);
+    expect(codeField().value).toBe(SETUP_CODE);
+    expect(callsTo(calls, "/v1/auth/session/end")).toHaveLength(0);
+
+    await press("Continue");
+    await screen.findByRole("heading", { name: "Set up two-step sign-in" });
+    expect(callsTo(calls, ENTRY)).toHaveLength(2);
+  });
+
+  it("a server error shows the retry message and keeps the screen", async () => {
+    installFetch(codeHandlers({ [ENTRY]: () => new Response(null, { status: 500 }) }));
+    await toCodeScreen();
+    await enterCode();
+    await screen.findByText(SENTENCE.generic);
+    expect(screen.queryByRole("textbox", { name: "Set-up code" })).not.toBeNull();
+  });
+
+  it("Cancel ends the pre-2FA session and goes back to the email step", async () => {
+    const calls = installFetch(codeHandlers());
+    await toCodeScreen();
+    await press("Cancel");
+    expect(screen.queryByRole("textbox", { name: "Email" })).not.toBeNull();
+    expect(callsTo(calls, "/v1/auth/session/end")).toHaveLength(1);
+  });
+
+  const GATED: {
+    name: string;
+    open: () => Promise<void>;
+    over: Record<string, Handler>;
+  }[] = [
+    {
+      name: "the authenticator app start",
+      open: async () => {
+        await press("Use an authenticator app");
+      },
+      over: { "/v1/auth/second-factor/totp/start": () => new Response(null, { status: 403 }) },
+    },
+    {
+      name: "the authenticator app confirm",
+      open: async () => {
+        await press("Use an authenticator app");
+        await screen.findByRole("heading", { name: "Set up an authenticator app" });
+        await type("Authenticator code", TOTP_CODE);
+        await press("Confirm");
+      },
+      over: { "/v1/auth/second-factor/totp/confirm": () => new Response(null, { status: 403 }) },
+    },
+    {
+      name: "the passkey options",
+      open: async () => {
+        await press("Use a passkey");
+      },
+      over: { "/v1/auth/passkey/register/options": () => new Response(null, { status: 403 }) },
+    },
+    {
+      name: "the passkey verify",
+      open: async () => {
+        await press("Use a passkey");
+      },
+      over: {
+        "/v1/auth/passkey/register/options": () => registrationOptions(),
+        "/v1/auth/passkey/register/verify": () => new Response(null, { status: 403 }),
+      },
+    },
+  ];
+
+  for (const gated of GATED) {
+    it(`a 403 from ${gated.name} returns to the set-up code screen`, async () => {
+      const { create } = stubWebAuthn();
+      create.mockResolvedValue({
+        id: "ignored",
+        type: "public-key",
+        rawId: buffer(1),
+        response: { clientDataJSON: buffer(4), attestationObject: buffer(6) },
+      });
+      installFetch(
+        codeHandlers({
+          "/v1/auth/email-otp/verify": () =>
+            verifyAnswer({
+              secondFactor: "setup",
+              methods: ["totp", "passkey"],
+              passkeysAvailable: true,
+              setupCodeRequired: true,
+            }),
+          ...gated.over,
+        }),
+      );
+      await toCodeScreen();
+      await enterCode();
+      await screen.findByRole("heading", { name: "Set up two-step sign-in" });
+      await gated.open();
+
+      await screen.findByRole("heading", { name: "Enter your set-up code" });
+      expect(screen.getByRole("alert").textContent).toBe(SETUP_SENTENCE.needed);
+      expect(screen.queryByRole("textbox", { name: "Set-up code" })).not.toBeNull();
+      expect(screen.queryByRole("heading", { name: "Set up two-step sign-in" })).toBeNull();
+    });
+  }
+
+  it("writes no code to the console, the address, the title or storage", async () => {
+    const writes = captureConsole();
+    const sessionWrites = vi.spyOn(Object.getPrototypeOf(window.sessionStorage), "setItem");
+    installFetch(codeHandlers());
+    await toCodeScreen();
+    await enterCode(SETUP_CODE_GROUPED);
+    await screen.findByRole("heading", { name: "Set up two-step sign-in" });
+
+    const written = sessionWrites.mock.calls.map((args) => args.join(" ")).join("\n");
+    for (const form of [SETUP_CODE, SETUP_CODE_GROUPED]) {
+      expect(window.location.href).not.toContain(form);
+      expect(document.title).not.toContain(form);
+      expect(writes.join("\n")).not.toContain(form);
+      expect(written).not.toContain(form);
+    }
+    expect(local.length).toBe(0);
   });
 });
