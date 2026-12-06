@@ -1,0 +1,168 @@
+import { describe, expect, it } from "vitest";
+
+import { skippedResults, selectJourneys } from "../src/runner.js";
+import { JOURNEYS } from "./index.js";
+import {
+  assertStripeTestCheckoutUrl,
+  checkoutBodyIsTest,
+  handleCheckoutRoute,
+  isStripeTestCheckoutUrl,
+  payWithTestCard,
+  STRIPE_TEST_CARD_NUMBER,
+  testCardFor,
+  type CheckoutRoute,
+} from "./lib/stripe.js";
+
+describe("the opt-in billing journeys", () => {
+  it("are reported as skipped when they are not selected", () => {
+    const skipped = skippedResults(JOURNEYS, selectJourneys(JOURNEYS));
+    expect(skipped.map((result) => result.name)).toEqual(["billing-readonly", "billing-checkout"]);
+    expect(skipped.every((result) => result.status === "skipped")).toBe(true);
+    expect(skipped.every((result) => result.durationMs === 0)).toBe(true);
+  });
+
+  it("skips only the one that was not named", () => {
+    const skipped = skippedResults(JOURNEYS, selectJourneys(JOURNEYS, "billing-readonly"));
+    expect(skipped.map((result) => result.name)).toEqual(["billing-checkout"]);
+  });
+
+  it("are not skipped when there is nothing left to skip", () => {
+    const only = selectJourneys(JOURNEYS, "billing-checkout");
+    expect(skippedResults(JOURNEYS, only).map((result) => result.name)).toEqual([
+      "billing-readonly",
+    ]);
+  });
+});
+
+describe("Stripe test mode only", () => {
+  const TEST_URL =
+    "https://checkout.stripe.com/c/pay/cs_test_a1B2c3D4#fidkdWxOYHwnPyd1blpxYHZxWjA0";
+
+  it("accepts a test-mode Checkout page on Stripe's own host", () => {
+    expect(isStripeTestCheckoutUrl(TEST_URL)).toBe(true);
+    expect(() => assertStripeTestCheckoutUrl(TEST_URL)).not.toThrow();
+    expect(isStripeTestCheckoutUrl("https://checkout.stripe.com/pay/cs_test_a1B2")).toBe(true);
+  });
+
+  it("refuses a live session, another host, http, a look-alike host and a bare path", () => {
+    for (const bad of [
+      "https://checkout.stripe.com/c/pay/cs_live_a1B2c3D4",
+      "http://checkout.stripe.com/c/pay/cs_test_a1B2c3D4",
+      "https://checkout.stripe.com.evil.example.invalid/c/pay/cs_test_a1B2",
+      "https://evil.example.invalid/c/pay/cs_test_a1B2",
+      "https://user@checkout.stripe.com/c/pay/cs_test_a1B2",
+      "https://checkout.stripe.com:8443/c/pay/cs_test_a1B2",
+      "https://checkout.stripe.com/c/pay/",
+      "https://checkout.stripe.com/c/pay/xcs_test_a1B2",
+      "https://billing.stripe.com/p/session/test_abc",
+      "not a url",
+      "",
+    ]) {
+      expect(isStripeTestCheckoutUrl(bad)).toBe(false);
+      expect(() => assertStripeTestCheckoutUrl(bad)).toThrow();
+    }
+  });
+
+  it("never quotes the address in the refusal", () => {
+    try {
+      assertStripeTestCheckoutUrl("https://checkout.stripe.com/c/pay/cs_live_secretsecret");
+      throw new Error("did not refuse");
+    } catch (error) {
+      expect(String((error as Error).message)).not.toContain("cs_live");
+      expect(String((error as Error).message)).not.toContain("stripe.com");
+    }
+  });
+
+  it("reads the service's answer: only a test-mode Checkout url passes", () => {
+    expect(checkoutBodyIsTest({ url: TEST_URL })).toBe(true);
+    expect(checkoutBodyIsTest({ url: "https://checkout.stripe.com/c/pay/cs_live_abc" })).toBe(
+      false,
+    );
+    for (const odd of [null, undefined, "x", 1, [], {}, { url: 1 }, { url: "" }]) {
+      expect(checkoutBodyIsTest(odd)).toBe(false);
+    }
+  });
+
+  it("aborts the redirect when the session is not test mode, and lets a test one through", async () => {
+    function fakeRoute(body: unknown, status = 200) {
+      const calls: string[] = [];
+      const route: CheckoutRoute = {
+        async fetch() {
+          calls.push("fetch");
+          return {
+            status: () => status,
+            json: async () => {
+              if (body === "throw") {
+                throw new Error("not json");
+              }
+              return body;
+            },
+          };
+        },
+        async fulfill() {
+          calls.push("fulfill");
+        },
+        async abort() {
+          calls.push("abort");
+        },
+      };
+      return { route, calls };
+    }
+    const live = fakeRoute({ url: "https://checkout.stripe.com/c/pay/cs_live_abc" });
+    await handleCheckoutRoute(live.route);
+    expect(live.calls).toEqual(["fetch", "abort"]);
+
+    const odd = fakeRoute("throw");
+    await handleCheckoutRoute(odd.route);
+    expect(odd.calls).toEqual(["fetch", "abort"]);
+
+    const refused = fakeRoute({ url: TEST_URL }, 503);
+    await handleCheckoutRoute(refused.route);
+    expect(refused.calls).toEqual(["fetch", "fulfill"]);
+
+    const ok = fakeRoute({ url: TEST_URL });
+    await handleCheckoutRoute(ok.route);
+    expect(ok.calls).toEqual(["fetch", "fulfill"]);
+  });
+
+  function fakePage(url: string) {
+    const calls: string[] = [];
+    const locator = {
+      fill: async () => void calls.push("fill"),
+      click: async () => void calls.push("click"),
+      waitFor: async () => void calls.push("waitFor"),
+      isVisible: async () => false,
+      first: () => locator,
+    };
+    const page = {
+      url: () => url,
+      getByLabel: () => (calls.push("getByLabel"), locator),
+      getByRole: () => (calls.push("getByRole"), locator),
+      getByTestId: () => (calls.push("getByTestId"), locator),
+    };
+    return { page, calls };
+  }
+
+  it("types no card number on a page that is not a test-mode Checkout", async () => {
+    for (const url of [
+      "https://checkout.stripe.com/c/pay/cs_live_a1B2c3D4",
+      "https://evil.example.invalid/c/pay/cs_test_a1B2",
+      "https://admin.example.invalid/",
+    ]) {
+      const { page, calls } = fakePage(url);
+      await expect(payWithTestCard(page as never, "proof@example.invalid")).rejects.toThrow();
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it("types only Stripe's published test card on a test-mode Checkout", async () => {
+    const { page, calls } = fakePage(TEST_URL);
+    await payWithTestCard(page as never, "proof@example.invalid");
+    expect(calls).toContain("fill");
+    expect(STRIPE_TEST_CARD_NUMBER).toBe("4242424242424242");
+    const card = testCardFor(new Date(2026, 11, 6));
+    expect(card.number).toBe("4242424242424242");
+    expect(card.cvc).toBe("123");
+    expect(card.expiry).toBe("12 / 29");
+  });
+});

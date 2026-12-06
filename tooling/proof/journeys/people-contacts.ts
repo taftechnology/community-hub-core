@@ -1,0 +1,66 @@
+import type { Page } from "@playwright/test";
+
+import type { Journey } from "../src/journey.js";
+import { startAsInvitee } from "./lib/invitee.js";
+import { openNavScreen } from "./lib/nav.js";
+import { contactNames } from "./lib/synthetic.js";
+
+const STEP_MS = 30_000;
+
+async function search(page: Page, term: string): Promise<void> {
+  await page.getByLabel("Search contacts", { exact: true }).fill(term);
+  await page.getByRole("button", { name: "Search", exact: true }).click();
+}
+
+async function chooseStatus(page: Page, label: string): Promise<void> {
+  await page.getByLabel("Status", { exact: true }).selectOption({ label });
+}
+
+/** Journey 4: All Contacts. Add an adult, delete, see it under Deleted, restore. */
+export const peopleContacts: Journey = {
+  name: "people-contacts",
+  order: 4,
+  identity: "contacts",
+  role: "community_admin",
+  // Accept: one sign-in.
+  emailCodeBudget: 1,
+  allow: { console: [], requests: [] },
+  timeLimitMs: 14 * 60 * 1000,
+  async run(page, ctx) {
+    const { given, family } = contactNames(ctx.runId);
+    const full = `${given} ${family}`;
+    await startAsInvitee(page, ctx);
+    await openNavScreen(page, "Contacts & Members", "All Contacts");
+    await page.getByRole("heading", { name: "All Contacts" }).waitFor({ timeout: STEP_MS });
+
+    await page.getByRole("button", { name: "Add contact", exact: true }).click();
+    await page.getByLabel("Given name", { exact: true }).fill(given);
+    await page.getByLabel("Family name", { exact: true }).fill(family);
+    await page.getByRole("button", { name: "Save contact", exact: true }).click();
+    await search(page, family);
+    await page
+      .getByRole("button", { name: `View ${full}`, exact: true })
+      .waitFor({ timeout: STEP_MS });
+    await ctx.checkScreens(page);
+
+    await page.getByRole("button", { name: `Delete ${full}`, exact: true }).click();
+    await page.getByRole("button", { name: "Delete contact", exact: true }).click();
+    await page
+      .getByRole("button", { name: `View ${full}`, exact: true })
+      .waitFor({ state: "detached", timeout: STEP_MS });
+
+    await chooseStatus(page, "Deleted");
+    await search(page, family);
+    const restore = page.getByRole("button", { name: `Restore ${full}`, exact: true });
+    await restore.waitFor({ timeout: STEP_MS });
+    await ctx.checkScreens(page);
+    await restore.click();
+    await restore.waitFor({ state: "detached", timeout: STEP_MS });
+
+    await chooseStatus(page, "All statuses");
+    await search(page, family);
+    await page
+      .getByRole("button", { name: `View ${full}`, exact: true })
+      .waitFor({ timeout: STEP_MS });
+  },
+};

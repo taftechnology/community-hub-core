@@ -25,13 +25,30 @@ export interface RunnerDeps {
 export function selectJourneys(all: readonly Journey[], only?: string): Journey[] {
   const ordered = [...all].sort((a, b) => a.order - b.order);
   if (only === undefined) {
-    return ordered;
+    return ordered.filter((journey) => journey.optIn !== true);
   }
   const wanted = ordered.find((journey) => journey.name === only);
   if (wanted === undefined) {
     throw new Error("no journey has that name");
   }
   return ordered.filter((journey) => journey.name === OWNER_JOURNEY || journey === wanted);
+}
+
+/** One `skipped` result for each opt-in journey that was not selected. */
+export function skippedResults(
+  all: readonly Journey[],
+  selected: readonly Journey[],
+): JourneyResult[] {
+  return [...all]
+    .sort((a, b) => a.order - b.order)
+    .filter((journey) => journey.optIn === true && !selected.includes(journey))
+    .map((journey) => ({
+      name: journey.name,
+      status: "skipped" as const,
+      durationMs: 0,
+      checks: {},
+      note: "opt-in: name it with --only to run it",
+    }));
 }
 
 class TimeLimit extends Error {

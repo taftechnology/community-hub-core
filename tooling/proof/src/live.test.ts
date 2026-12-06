@@ -43,8 +43,21 @@ describe("parseRunArgs", () => {
 describe("planInvitees", () => {
   it("invites one fresh address for each selected later journey, and none for the owner", () => {
     const invitees = planInvitees(selectJourneys(JOURNEYS), "abcdefgh", `inbox.${ZONE}`);
-    expect(invitees.map((i) => i.journey)).toEqual(["auth-invite-passkey", "auth-backup"]);
-    expect(new Set(invitees.map((i) => i.email)).size).toBe(2);
+    expect(invitees.map((i) => i.journey)).toEqual([
+      "auth-invite-passkey",
+      "auth-backup",
+      "people-contacts",
+      "people-family",
+      "engagement-mass-times",
+    ]);
+    expect(invitees.map((i) => i.role)).toEqual([
+      "staff",
+      "staff",
+      "community_admin",
+      "community_admin",
+      "community_admin",
+    ]);
+    expect(new Set(invitees.map((i) => i.email)).size).toBe(5);
     expect(invitees.every((i) => i.email.endsWith(`@inbox.${ZONE}`))).toBe(true);
   });
 
@@ -55,5 +68,14 @@ describe("planInvitees", () => {
       `inbox.${ZONE}`,
     );
     expect(invitees.map((i) => i.journey)).toEqual(["auth-backup"]);
+  });
+
+  it("invites nobody for the owner-run billing journeys", () => {
+    const invitees = planInvitees(
+      selectJourneys(JOURNEYS, "billing-readonly"),
+      "abcdefgh",
+      `inbox.${ZONE}`,
+    );
+    expect(invitees).toEqual([]);
   });
 });

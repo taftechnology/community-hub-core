@@ -1,0 +1,29 @@
+import type { Page } from "@playwright/test";
+
+import type { JourneyContext } from "../../src/journey.js";
+import { openAdminRoot } from "../../src/screens.js";
+import { acceptInvitation, openInvitation } from "./invite.js";
+import {
+  secondFactorWithAuthenticator,
+  setUpAuthenticator,
+  signInWithEmailCode,
+} from "./sign-in.js";
+
+/** An invitee's first visit: open the invitation, sign in, accept, and set up two-step sign-in. */
+export async function startAsInvitee(page: Page, ctx: JourneyContext): Promise<void> {
+  await openInvitation(page, ctx);
+  await signInWithEmailCode(page, ctx);
+  await acceptInvitation(page);
+  await setUpAuthenticator(page, ctx);
+}
+
+/**
+ * The owner signing in again, after journey 1 set up the authenticator: email code, then an
+ * authenticator code. Uses one email-code start, which the journey declares.
+ */
+export async function signInAsOwner(page: Page, ctx: JourneyContext): Promise<void> {
+  await openAdminRoot(page, ctx.adminUrl);
+  await signInWithEmailCode(page, ctx);
+  await secondFactorWithAuthenticator(page, ctx);
+  await page.getByRole("button", { name: "Account", exact: true }).waitFor({ timeout: 30_000 });
+}

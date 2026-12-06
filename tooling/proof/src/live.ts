@@ -11,7 +11,7 @@ import type { ProofInputs } from "./preflight.js";
 import { createWatch, contextOptions, failureScreenshot } from "./screens.js";
 import { SecretStore } from "./secrets.js";
 import { createTotpSource } from "./totp.js";
-import { runJourneys, selectJourneys } from "./runner.js";
+import { runJourneys, selectJourneys, skippedResults } from "./runner.js";
 
 // The real run: wires the journeys to a real browser, the real inbox and a local evidence folder.
 // Nothing here is reached by `pnpm gate`.
@@ -126,7 +126,10 @@ export async function runLive(run: LiveRun): Promise<number> {
     makeContext: (journey) => createJourneyContext(base, journey, emailOf(journey)),
   });
 
-  evidence.writeReport({ run: runId, journeys: results });
+  evidence.writeReport({
+    run: runId,
+    journeys: [...results, ...skippedResults(run.journeys, selected)],
+  });
   for (const result of results) {
     run.out.log(`result ${result.name}: ${result.status}`);
   }

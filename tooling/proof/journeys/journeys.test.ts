@@ -10,8 +10,14 @@ describe("the registered journeys", () => {
       "auth-owner",
       "auth-invite-passkey",
       "auth-backup",
+      "people-contacts",
+      "people-family",
+      "engagement-mass-times",
+      "billing",
+      "billing-readonly",
+      "billing-checkout",
     ]);
-    expect(JOURNEYS.map((journey) => journey.order)).toEqual([1, 2, 3]);
+    expect(JOURNEYS.map((journey) => journey.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect(new Set(JOURNEYS.map((journey) => journey.name)).size).toBe(JOURNEYS.length);
   });
 
@@ -38,7 +44,44 @@ describe("the registered journeys", () => {
 
   it("use staff for the sign-in invitees and the owner for the first journey", () => {
     expect(JOURNEYS[0]?.role).toBe("owner");
-    expect(JOURNEYS.slice(1).every((journey) => journey.role === "staff")).toBe(true);
+    expect(JOURNEYS.slice(1, 3).every((journey) => journey.role === "staff")).toBe(true);
+  });
+
+  const byName = (name: string) => JOURNEYS.find((journey) => journey.name === name);
+
+  it("give the people and Mass Times journeys a Community Admin, who alone holds their permissions", () => {
+    // Family Records: only a guardian or the Community Admin may view a minor (ADR 0017). All
+    // Contacts add and delete, and Mass Times, need permissions that Staff does not hold.
+    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+      expect(byName(name)?.role).toBe("community_admin");
+    }
+  });
+
+  it("run the billing journeys as the owner, because invites and accepts are refused when read-only", () => {
+    for (const name of ["billing", "billing-readonly", "billing-checkout"]) {
+      expect(byName(name)?.role).toBe("owner");
+    }
+  });
+
+  it("make only the two billing journeys that change or need billing state opt-in", () => {
+    expect(JOURNEYS.filter((journey) => journey.optIn === true).map((j) => j.name)).toEqual([
+      "billing-readonly",
+      "billing-checkout",
+    ]);
+  });
+
+  it("keep the owner within four email-code starts across the whole run", () => {
+    const ownerStarts = JOURNEYS.filter((journey) => journey.role === "owner").reduce(
+      (total, journey) => total + journey.emailCodeBudget,
+      0,
+    );
+    expect(ownerStarts).toBeLessThanOrEqual(MAX_STARTS_PER_HOUR);
+  });
+
+  it("give each invitee journey one email-code start, because it signs in once", () => {
+    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+      expect(byName(name)?.emailCodeBudget).toBe(1);
+    }
   });
 
   it("declare only fixed path patterns, never a hostname", () => {

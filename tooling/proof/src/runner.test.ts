@@ -131,8 +131,17 @@ describe("runJourneys", () => {
 });
 
 describe("selectJourneys", () => {
-  it("returns every journey with no --only", () => {
-    expect(selectJourneys(JOURNEYS).map((j) => j.name)).toEqual(JOURNEYS.map((j) => j.name));
+  it("returns every journey that is not opt-in with no --only", () => {
+    expect(selectJourneys(JOURNEYS).map((j) => j.name)).toEqual(
+      JOURNEYS.filter((j) => j.optIn !== true).map((j) => j.name),
+    );
+  });
+
+  it("returns an opt-in journey, with the owner's, only when it is named", () => {
+    expect(selectJourneys(JOURNEYS, "billing-readonly").map((j) => j.name)).toEqual([
+      "auth-owner",
+      "billing-readonly",
+    ]);
   });
 
   it("returns the owner journey plus the named one", () => {

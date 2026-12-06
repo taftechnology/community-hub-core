@@ -23,6 +23,11 @@ export interface Journey {
   /** Fixed path patterns for expected console errors and failed requests. Never a host. */
   allow: Allow;
   timeLimitMs: number;
+  /**
+   * True for a journey that needs a state the owner sets up first (or changes it). It runs only
+   * when named with `--only`, and is reported as `skipped` otherwise.
+   */
+  optIn?: boolean;
   run(page: Page, ctx: JourneyContext): Promise<void>;
 }
 
