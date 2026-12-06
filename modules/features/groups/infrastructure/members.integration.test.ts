@@ -1888,10 +1888,12 @@ describe("group members and leader fact", () => {
             });
 
             expect(map.get(p1.personId)).toEqual([
-              { id: gBible.id, name: "Bible Study" },
-              { id: gYouth.id, name: "Youth Group" },
+              { id: gBible.id, name: "Bible Study", role: "member", colour: "blue" },
+              { id: gYouth.id, name: "Youth Group", role: "member", colour: "blue" },
             ]);
-            expect(map.get(p2.personId)).toEqual([{ id: gChoir.id, name: "Adult Choir" }]);
+            expect(map.get(p2.personId)).toEqual([
+              { id: gChoir.id, name: "Adult Choir", role: "member", colour: "blue" },
+            ]);
             expect(map.get(p3.personId)).toEqual([]);
           });
         });

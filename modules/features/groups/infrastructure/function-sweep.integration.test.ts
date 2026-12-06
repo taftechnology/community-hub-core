@@ -69,6 +69,14 @@ const GROUPS_EXPORTS: Record<string, Entry> = {
   restoreGroup: ["writer", "a group holds no person field; returns the group"],
   listGroups: ["checked", "groups only; no person field"],
   readGroup: ["checked", "a group only; no person field"],
+  readGroupDetail: [
+    "checked",
+    "adults by name; a minor is an id and a label, for a Community Admin",
+  ],
+  listGroupsPage: ["checked", "counts and adult leaders only; a minor is counted, never named"],
+  GROUPS_PAGE_SIZE: ["type-or-constant", "a constant number"],
+  GROUP_COLOURS: ["type-or-constant", "a constant list of tone keys"],
+  DEFAULT_GROUP_COLOUR: ["type-or-constant", "a constant tone key"],
   activeGroupsForPersons: ["checked", "group ids and names for people the view may show"],
   addMember: ["writer", "a minor member is a Community Admin's; the answer is ids and a role"],
   removeMember: ["writer", "a minor member is a Community Admin's; the answer is a boolean"],
@@ -459,6 +467,20 @@ function addForEachChild(
 // readers
 add("listGroups", false, "", (x) => groups.listGroups(x.tx, { includeArchived: true }));
 add("readGroup", false, "", (x) => groups.readGroup(x.tx, x.t.groupId));
+add("readGroupDetail", true, "", (x) =>
+  groups.readGroupDetail(x.tx, x.kms, KEY_ARN, {
+    groupId: x.t.groupId,
+    actorUserId: x.actor,
+    childView: x.view,
+  }),
+);
+add("listGroupsPage", true, "", (x) =>
+  groups.listGroupsPage(x.tx, x.kms, KEY_ARN, {
+    status: "all",
+    actorUserId: x.actor,
+    childView: x.view,
+  }),
+);
 add("activeGroupsForPersons", true, "", (x) =>
   groups.activeGroupsForPersons(x.tx, [x.t.adultId, x.t.outsiderId, ...x.t.childIds], {
     childView: x.view,

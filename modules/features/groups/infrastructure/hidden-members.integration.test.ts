@@ -422,7 +422,9 @@ describe("hidden contacts in group members", () => {
           { childView: "presence" },
         );
         expect([...groups.keys()]).toEqual([f.visibleId]);
-        expect(groups.get(f.visibleId)).toEqual([{ id: f.groupId, name: "Hidden Fixture Choir" }]);
+        expect(groups.get(f.visibleId)).toEqual([
+          { id: f.groupId, name: "Hidden Fixture Choir", role: "member", colour: "blue" },
+        ]);
       });
     });
   });

@@ -397,7 +397,8 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
             });
             items = result.items.map((item): AdultPersonListItem => ({
               ...item,
-              groups: groupsMap.get(item.personId) ?? [],
+              // The list shows id and name only; role and colour are for the contact's own panel.
+              groups: (groupsMap.get(item.personId) ?? []).map(({ id, name }) => ({ id, name })),
             }));
           }
 

@@ -4,6 +4,7 @@ export type GroupsErrorCode =
   | "person_not_found"
   | "group_not_found"
   | "group_archived"
+  | "stale"
   | "invalid_input";
 
 export class GroupsError extends Error {

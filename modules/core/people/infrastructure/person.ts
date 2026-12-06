@@ -129,7 +129,7 @@ async function requireHousehold(tx: AppTransaction, householdId: string): Promis
   await lockVisibleHousehold(tx, householdId);
 }
 
-async function seal(
+export async function seal(
   enc: webcrypto.CryptoKey,
   keyId: string,
   personId: string,

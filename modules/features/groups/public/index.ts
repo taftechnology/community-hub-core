@@ -23,6 +23,9 @@ export {
   restoreGroup,
   listGroups,
   readGroup,
+  readGroupDetail,
+  listGroupsPage,
+  GROUPS_PAGE_SIZE,
   type GroupKind,
   type GroupStatus,
   type GroupRecord,
@@ -31,7 +34,18 @@ export {
   type ArchiveGroupInput,
   type RestoreGroupInput,
   type ListGroupsOptions,
+  type GroupCrypto,
+  type GroupStatusFilter,
+  type ListGroupsPageInput,
+  type ListGroupsPageResult,
+  type GroupLeader,
+  type GroupListItem,
+  type GroupCounts,
+  type ReadGroupDetailInput,
+  type GroupDetail,
+  type GroupDetailMember,
 } from "../infrastructure/groups.js";
+export { DEFAULT_GROUP_COLOUR, GROUP_COLOURS, type GroupColour } from "../domain/fields.js";
 export {
   activeGroupsForPersons,
   addMember,
@@ -48,5 +62,6 @@ export {
   type ListMembersInput,
   type ListMembersResult,
   type MemberViewOptions,
+  type PersonGroup,
 } from "../infrastructure/members.js";
 export { exportRosterCsv, type ExportRosterCsvInput } from "../infrastructure/export.js";

@@ -487,7 +487,9 @@ describe("children in group members", () => {
       const asked = [f.adultId, f.childOneId, f.childTwoId, f.outsiderId];
       const presence = await activeGroupsForPersons(tx, asked, { childView: "presence" });
       expect([...presence.keys()].sort()).toEqual([f.adultId, f.outsiderId].sort());
-      expect(presence.get(f.adultId)).toEqual([{ id: f.groupId, name: "Altar Servers" }]);
+      expect(presence.get(f.adultId)).toEqual([
+        { id: f.groupId, name: "Altar Servers", role: "leader", colour: "blue" },
+      ]);
       expect(presence.get(f.outsiderId)).toEqual([]);
       for (const id of [f.childOneId, f.childTwoId]) {
         expect(JSON.stringify([...presence.entries()])).not.toContain(id);
@@ -499,10 +501,12 @@ describe("children in group members", () => {
         [f.adultId, f.childOneId, f.childTwoId, f.outsiderId].sort(),
       );
       expect(admin.get(f.childOneId)).toEqual([
-        { id: f.groupId, name: "Altar Servers" },
-        { id: f.otherGroupId, name: "Choir Juniors" },
+        { id: f.groupId, name: "Altar Servers", role: "member", colour: "blue" },
+        { id: f.otherGroupId, name: "Choir Juniors", role: "member", colour: "blue" },
       ]);
-      expect(admin.get(f.childTwoId)).toEqual([{ id: f.groupId, name: "Altar Servers" }]);
+      expect(admin.get(f.childTwoId)).toEqual([
+        { id: f.groupId, name: "Altar Servers", role: "member", colour: "blue" },
+      ]);
       expectNoChildValue([...admin.entries()]);
     });
   });

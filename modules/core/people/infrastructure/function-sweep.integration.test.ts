@@ -122,6 +122,8 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   detachTag: ["minor-refused", "a minor is not found"],
   listPersonTags: ["minor-refused", "a minor answers as a person that does not exist"],
   openPersonFieldKeys: ["minor-refused", "a minor's keys are never handed out"],
+  sealCommunityField: ["writer", "seals one value of a non-person row; takes no person id"],
+  openCommunityField: ["adult-only", "opens one value of a non-person row; takes no person id"],
   readRosterNames: ["checked", "adults by name; a minor is only counted, or an id and a label"],
   visiblePersonIds: ["checked", "ids only; a minor's id only for a Community Admin"],
   readLinkedContacts: ["checked", "a minor is absent, or { minor: true } for a Community Admin"],
@@ -154,6 +156,11 @@ const GROUPS_EXPORTS: Record<string, Entry> = {
   restoreGroup: ["covered-by-GS", "no person field; classified and called in the groups sweep"],
   listGroups: ["covered-by-GS", "no person field; classified and called in the groups sweep"],
   readGroup: ["covered-by-GS", "no person field; classified and called in the groups sweep"],
+  readGroupDetail: ["covered-by-GS", "takes childView; called under both views in GS"],
+  listGroupsPage: ["covered-by-GS", "takes childView; called under both views in GS"],
+  GROUPS_PAGE_SIZE: ["covered-by-GS", "a constant number; classified in the groups sweep"],
+  GROUP_COLOURS: ["covered-by-GS", "a constant list; classified in the groups sweep"],
+  DEFAULT_GROUP_COLOUR: ["covered-by-GS", "a constant tone key; classified in the groups sweep"],
   activeGroupsForPersons: ["covered-by-GS", "takes childView; called under both views in GS"],
   addMember: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
   removeMember: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
@@ -649,6 +656,25 @@ add("readRosterNames", true, "", (x) =>
 add("visiblePersonIds", true, "", (x) =>
   people.visiblePersonIds(x.tx, [x.t.adultId, ...x.t.childIds], { childView: x.view }),
 );
+add("sealCommunityField", false, "", (x) =>
+  people.sealCommunityField(x.tx, x.kms, KEY_ARN, {
+    label: "groups.group_location",
+    rowId: x.t.adultId,
+    value: "Sweep location",
+  }),
+);
+add("openCommunityField", false, "", async (x) => {
+  const bytes = await people.sealCommunityField(x.tx, x.kms, KEY_ARN, {
+    label: "groups.group_location",
+    rowId: x.t.adultId,
+    value: "Sweep location",
+  });
+  return people.openCommunityField(x.tx, x.kms, KEY_ARN, {
+    label: "groups.group_location",
+    rowId: x.t.adultId,
+    bytes,
+  });
+});
 add("readEmergencyContacts", false, "", (x) =>
   people.readEmergencyContacts(x.tx, x.kms, KEY_ARN, {
     householdId: x.t.householdId,

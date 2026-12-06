@@ -8,6 +8,7 @@ import {
 } from "@community-hub/people";
 
 import { GroupsError } from "../domain/error.js";
+import type { GroupColour } from "../domain/fields.js";
 import { isChildView } from "./child-view.js";
 
 export type GroupMemberRole = "leader" | "member";
@@ -468,11 +469,19 @@ export async function personIdsInGroup(
   return rows.map((r) => r.person_id).filter((id) => visible.has(id));
 }
 
+// An active group a person belongs to, with the person's role in it and the group's colour.
+export interface PersonGroup {
+  id: string;
+  name: string;
+  role: GroupMemberRole;
+  colour: GroupColour;
+}
+
 export async function activeGroupsForPersons(
   tx: AppTransaction,
   personIds: string[],
   options: MemberViewOptions,
-): Promise<Map<string, { id: string; name: string }[]>> {
+): Promise<Map<string, PersonGroup[]>> {
   if (!isChildView(options?.childView)) {
     throw new GroupsError("invalid_input");
   }
@@ -490,16 +499,20 @@ export async function activeGroupsForPersons(
   if (ids.length === 0) {
     return new Map();
   }
-  const result = new Map<string, { id: string; name: string }[]>();
+  const result = new Map<string, PersonGroup[]>();
   for (const id of ids) {
     result.set(id, []);
   }
 
-  const rows = await tx<{ person_id: string; id: string; name: string }[]>`
+  const rows = await tx<
+    { person_id: string; id: string; name: string; role: string; colour: string }[]
+  >`
     select
       gm.person_id::text as person_id,
       g.id::text as id,
-      g.name
+      g.name,
+      gm.role,
+      g.colour
     from app.group_members gm
     inner join app.groups g
       on g.id = gm.group_id
@@ -513,7 +526,12 @@ export async function activeGroupsForPersons(
   `;
 
   for (const row of rows) {
-    result.get(row.person_id)?.push({ id: row.id, name: row.name });
+    result.get(row.person_id)?.push({
+      id: row.id,
+      name: row.name,
+      role: row.role as GroupMemberRole,
+      colour: row.colour as GroupColour,
+    });
   }
 
   return result;

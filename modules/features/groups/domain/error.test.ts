@@ -10,6 +10,7 @@ describe("GroupsError", () => {
       "person_not_found",
       "group_not_found",
       "group_archived",
+      "stale",
       "invalid_input",
     ];
 
