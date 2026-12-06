@@ -5180,6 +5180,13 @@ Counts, statuses, HTTP codes, booleans, SHAs, digests, resource addresses, cost 
 - Windows: `terraform test -filter` needs `tests\cell.tftest.hcl` (the forward-slash form ran `0` tests); a bare `condition = true` weakening is rejected by Terraform as an invalid expression, so the weakening keeps a variable reference.
 - After the reload, `/sign-in` on the admin host answers the CloudFront `403` (the known deep-link follow-up); the runs reopened at `/`.
 
+**Apply 2 and close-out (2026-12-06):**
+
+- Apply 2 at `a14c0fa` (the pushed Task 4 SHA), run by the owner: `service_image` count `0`; plan `0 to add, 0 to change, 18 to destroy`, the same 18 addresses as Apply 1; `18` destroyed; completed `2026-12-06T03:03:36Z`.
+- Read-back: RDS instances `0`, ECS clusters `0`. Post-apply plan: `No changes` (exit `0`). The held slug file was deleted. Staging is parked.
+- Cost clock: `2026-12-05T04:41:18Z` to `2026-12-06T03:03:36Z` is `22.37` h (22 h 22 m 18 s), `USD 1.05` at `0.0468` per hour, inside the 24 h target.
+- Developer close-out: paper and saved U1 backup codes destroyed: yes; U1 and U2 authenticator (TOTP) entries deleted: yes; U1 passkey deleted from the phone: yes. Brave profile cleared or removed: not recorded (the run used the developer's usual profile, not a dedicated one).
+
 ## Restore drill
 
 Quarterly, and only against staging. Restore the staging database to a new instance from point-in-time recovery. Record the time taken against the 4-hour target. Then delete the restored instance, because it bills by the hour. This drill does not restore production. Reading `SHOW max_connections` belongs to `first-running-task`, not to this drill.
