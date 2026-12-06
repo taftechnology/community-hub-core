@@ -116,15 +116,35 @@ describe("head", () => {
 });
 
 describe("readPrefix", () => {
-  it("asks for the first bytes only", async () => {
+  it("asks for the first bytes only, pinned to the checked ETag", async () => {
     const { store, send } = setup();
     send.mockResolvedValue({
       Body: { transformToByteArray: () => Promise.resolve(new Uint8Array([1, 2])) },
     });
-    expect(await store.readPrefix(KEY, 1024)).toEqual(new Uint8Array([1, 2]));
+    expect(await store.readPrefix(KEY, 1024, '"abc"')).toEqual({
+      status: "ok",
+      bytes: new Uint8Array([1, 2]),
+    });
     const command = send.mock.calls[0]?.[0] as GetObjectCommand;
     expect(command).toBeInstanceOf(GetObjectCommand);
-    expect(command.input).toEqual({ Bucket: BUCKET, Key: KEY, Range: "bytes=0-1023" });
+    expect(command.input).toEqual({
+      Bucket: BUCKET,
+      Key: KEY,
+      Range: "bytes=0-1023",
+      IfMatch: '"abc"',
+    });
+  });
+
+  it("reports a changed object when S3 answers 412", async () => {
+    const { store, send } = setup();
+    send.mockRejectedValue(awsError("PreconditionFailed", 412));
+    expect(await store.readPrefix(KEY, 1024, '"abc"')).toEqual({ status: "changed" });
+  });
+
+  it("fails on any other error", async () => {
+    const { store, send } = setup();
+    send.mockRejectedValue(awsError("InternalError", 500));
+    await expect(store.readPrefix(KEY, 1024, '"abc"')).rejects.toBeInstanceOf(FilesFailed);
   });
 });
 
@@ -143,15 +163,6 @@ describe("copy", () => {
     });
     expect(command.input).not.toHaveProperty("ACL");
   });
-
-  it("omits CopySourceIfMatch when none is given", async () => {
-    const { store, send } = setup();
-    send.mockResolvedValue({});
-    await store.copy({ fromKey: "uploads/a", toKey: "uploads/b" });
-    expect((send.mock.calls[0]?.[0] as CopyObjectCommand).input).not.toHaveProperty(
-      "CopySourceIfMatch",
-    );
-  });
 });
 
 describe("putPublicCopy", () => {
@@ -163,6 +174,7 @@ describe("putPublicCopy", () => {
       toKey: "p/x.pdf",
       contentType: "application/pdf",
       cacheControl: "public, max-age=3600",
+      ifMatchEtag: '"abc"',
     });
     const command = send.mock.calls[0]?.[0] as CopyObjectCommand;
     expect(command).toBeInstanceOf(CopyObjectCommand);
@@ -171,6 +183,7 @@ describe("putPublicCopy", () => {
       Bucket: PUBLIC_BUCKET,
       Key: "p/x.pdf",
       CopySource: `${BUCKET}/files/a`,
+      CopySourceIfMatch: '"abc"',
       MetadataDirective: "REPLACE",
       ContentType: "application/pdf",
       CacheControl: "public, max-age=3600",

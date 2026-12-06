@@ -244,8 +244,16 @@ export function createFilesService(deps: FilesServiceDeps) {
     if (head.size < 1 || head.size > rule.maxBytes) {
       return reject(scope, row, "too_large", true);
     }
-    const prefix = await store.readPrefix(key, SIGNATURE_WINDOW_BYTES);
-    if (!checkSignature(prefix, row.content_type)) {
+    if (head.etag === "") {
+      // No copy is ever made without IfMatch, so an object with no ETag is refused.
+      throw new FilesError("store_failed");
+    }
+    // Pinned to the ETag recorded below: the bytes checked are the bytes that are recorded.
+    const prefix = await store.readPrefix(key, SIGNATURE_WINDOW_BYTES, head.etag);
+    if (prefix.status === "changed") {
+      return reject(scope, row, "changed", true);
+    }
+    if (!checkSignature(prefix.bytes, row.content_type)) {
       return reject(scope, row, "wrong_type", true);
     }
 
@@ -300,6 +308,10 @@ export function createFilesService(deps: FilesServiceDeps) {
       return { fileId: row.id };
     }
 
+    if (row.etag === null || row.etag === "") {
+      // A checked file always has an ETag. Without one there is nothing to pin the copy to.
+      throw new FilesError("store_failed");
+    }
     const target = fileKey(scope, row.id);
     const present = await store.head(target);
     if (present.status === "found") {
@@ -311,7 +323,7 @@ export function createFilesService(deps: FilesServiceDeps) {
       await store.copy({
         fromKey: source,
         toKey: target,
-        ...(row.etag === null ? {} : { ifMatchEtag: row.etag }),
+        ifMatchEtag: row.etag,
       });
     } catch (error) {
       // Tell a changed or vanished source apart from a transient failure.
@@ -451,8 +463,19 @@ export function createFilesService(deps: FilesServiceDeps) {
     const target = uploadKey(scope, newFileId);
     // A checked file that was never attached has no files/ copy yet.
     const attached = await store.head(fileKey(scope, row.id));
-    const source = attached.status === "found" ? fileKey(scope, row.id) : uploadKey(scope, row.id);
-    await store.copy({ fromKey: source, toKey: target });
+    let source: string;
+    let sourceEtag: string;
+    if (attached.status === "found") {
+      source = fileKey(scope, row.id);
+      sourceEtag = attached.etag;
+    } else {
+      if (row.etag === null || row.etag === "") {
+        throw new FilesError("store_failed");
+      }
+      source = uploadKey(scope, row.id);
+      sourceEtag = row.etag;
+    }
+    await store.copy({ fromKey: source, toKey: target, ifMatchEtag: sourceEtag });
     const copied = await store.head(target);
     if (copied.status === "missing") {
       throw new FilesError("store_failed");
@@ -508,16 +531,16 @@ export function createFilesService(deps: FilesServiceDeps) {
     if (row === null) {
       throw new FilesError("not_found");
     }
-    if (row.status === "checked") {
-      const attached = await store.head(fileKey(scope, row.id));
-      if (attached.status === "missing") {
-        throw new FilesError("not_ready");
-      }
-    } else if (row.status !== "ready") {
+    if (row.status !== "checked" && row.status !== "ready") {
+      throw new FilesError("not_ready");
+    }
+    const attached = await store.head(fileKey(scope, row.id));
+    if (attached.status === "missing") {
       throw new FilesError("not_ready");
     }
     const key = publicKey(randomId());
     await store.putPublicCopy({
+      ifMatchEtag: attached.etag,
       fromKey: fileKey(scope, row.id),
       toKey: key,
       contentType: PDF,

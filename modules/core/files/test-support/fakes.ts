@@ -6,6 +6,7 @@ import type {
   FilesLogger,
   HeadResult,
   ObjectStore,
+  PrefixResult,
   PresignGetInput,
   PresignPostInput,
   PresignedPost,
@@ -34,6 +35,8 @@ export class FakeObjectStore implements ObjectStore {
   readonly objects = new Map<string, StoredObject>();
   readonly publicObjects = new Map<string, StoredObject>();
   failOn = new Set<string>();
+  /** Runs once, just before the named operation, then is removed. Lets a test swap an object mid-flow. */
+  readonly before = new Map<string, () => void>();
   private counter = 0;
 
   /** Simulates the browser's upload: puts bytes at a key. */
@@ -48,6 +51,11 @@ export class FakeObjectStore implements ObjectStore {
 
   private record(op: string, args: unknown): void {
     this.calls.push({ op, args });
+    const hook = this.before.get(op);
+    if (hook !== undefined) {
+      this.before.delete(op);
+      hook();
+    }
     if (this.failOn.has(op)) {
       throw new Error(`fake_${op}_failed`);
     }
@@ -69,13 +77,16 @@ export class FakeObjectStore implements ObjectStore {
     });
   }
 
-  readPrefix(key: string, bytes: number): Promise<Uint8Array> {
-    return this.run("readPrefix", { key, bytes }, () => {
+  readPrefix(key: string, bytes: number, ifMatchEtag: string): Promise<PrefixResult> {
+    return this.run("readPrefix", { key, bytes, ifMatchEtag }, (): PrefixResult => {
       const found = this.objects.get(key);
       if (!found) {
         throw new Error("fake_no_such_key");
       }
-      return found.bytes.slice(0, bytes);
+      if (found.etag !== ifMatchEtag) {
+        return { status: "changed" };
+      }
+      return { status: "ok", bytes: found.bytes.slice(0, bytes) };
     });
   }
 
@@ -85,7 +96,7 @@ export class FakeObjectStore implements ObjectStore {
       if (!source) {
         throw new Error("fake_no_such_key");
       }
-      if (input.ifMatchEtag !== undefined && input.ifMatchEtag !== source.etag) {
+      if (input.ifMatchEtag !== source.etag) {
         throw new Error("fake_precondition_failed");
       }
       this.counter += 1;
@@ -108,6 +119,9 @@ export class FakeObjectStore implements ObjectStore {
       const source = this.objects.get(input.fromKey);
       if (!source) {
         throw new Error("fake_no_such_key");
+      }
+      if (input.ifMatchEtag !== source.etag) {
+        throw new Error("fake_precondition_failed");
       }
       this.publicObjects.set(input.toKey, { ...source, contentType: input.contentType });
     });

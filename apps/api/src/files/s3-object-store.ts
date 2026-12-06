@@ -11,6 +11,7 @@ import type {
   FilesLogEvent,
   HeadResult,
   ObjectStore,
+  PrefixResult,
   PresignGetInput,
   PresignPostInput,
   PresignedPost,
@@ -160,16 +161,30 @@ export function createS3ObjectStore(options: S3ObjectStoreOptions): ObjectStore 
       }
     },
 
-    readPrefix(key: string, bytes: number): Promise<Uint8Array> {
-      return run(async () => {
+    async readPrefix(key: string, bytes: number, ifMatchEtag: string): Promise<PrefixResult> {
+      try {
         const result = await send<{ Body?: { transformToByteArray(): Promise<Uint8Array> } }>(
-          new GetObjectCommand({ Bucket: bucket, Key: key, Range: `bytes=0-${bytes - 1}` }),
+          new GetObjectCommand({
+            Bucket: bucket,
+            Key: key,
+            Range: `bytes=0-${bytes - 1}`,
+            IfMatch: ifMatchEtag,
+          }),
         );
         if (result.Body === undefined) {
           throw new FilesFailed("Error");
         }
-        return result.Body.transformToByteArray();
-      });
+        return { status: "ok", bytes: await result.Body.transformToByteArray() };
+      } catch (error) {
+        if (error instanceof FilesFailed) {
+          throw error;
+        }
+        // 412: the object is no longer the one whose ETag was recorded.
+        if (errorClassOf(error) === "PreconditionFailed" || statusOf(error) === 412) {
+          return { status: "changed" };
+        }
+        throw new FilesFailed(errorClassOf(error));
+      }
     },
 
     copy(input: CopyInput): Promise<void> {
@@ -179,7 +194,7 @@ export function createS3ObjectStore(options: S3ObjectStoreOptions): ObjectStore 
             Bucket: bucket,
             Key: input.toKey,
             CopySource: `${bucket}/${input.fromKey}`,
-            ...(input.ifMatchEtag === undefined ? {} : { CopySourceIfMatch: input.ifMatchEtag }),
+            CopySourceIfMatch: input.ifMatchEtag,
           }),
         );
       });
@@ -213,6 +228,7 @@ export function createS3ObjectStore(options: S3ObjectStoreOptions): ObjectStore 
             Bucket: publicBucket,
             Key: input.toKey,
             CopySource: `${bucket}/${input.fromKey}`,
+            CopySourceIfMatch: input.ifMatchEtag,
             MetadataDirective: "REPLACE",
             ContentType: input.contentType,
             CacheControl: input.cacheControl,

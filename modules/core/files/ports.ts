@@ -20,8 +20,8 @@ export interface PresignedPost {
 export interface CopyInput {
   readonly fromKey: string;
   readonly toKey: string;
-  /** CopySourceIfMatch: the copy fails unless the source still has this ETag. */
-  readonly ifMatchEtag?: string;
+  /** CopySourceIfMatch: the copy fails unless the source still has this ETag. Always required. */
+  readonly ifMatchEtag: string;
 }
 
 export interface PublicCopyInput {
@@ -29,6 +29,8 @@ export interface PublicCopyInput {
   readonly toKey: string;
   readonly contentType: string;
   readonly cacheControl: string;
+  /** CopySourceIfMatch on the private source. Always required. */
+  readonly ifMatchEtag: string;
 }
 
 export interface PresignGetInput {
@@ -38,11 +40,16 @@ export interface PresignGetInput {
   readonly contentType: string;
 }
 
+/** The first bytes of an object, or "changed" when its ETag is no longer the one given. */
+export type PrefixResult =
+  { readonly status: "ok"; readonly bytes: Uint8Array } | { readonly status: "changed" };
+
 /** The private bucket and the public bucket, in Sydney. */
 export interface ObjectStore {
   presignPost(input: PresignPostInput): Promise<PresignedPost>;
   head(key: string): Promise<HeadResult>;
-  readPrefix(key: string, bytes: number): Promise<Uint8Array>;
+  /** A ranged GET pinned with IfMatch, so the bytes read belong to the ETag that was recorded. */
+  readPrefix(key: string, bytes: number, ifMatchEtag: string): Promise<PrefixResult>;
   copy(input: CopyInput): Promise<void>;
   delete(key: string): Promise<void>;
   presignGet(input: PresignGetInput): Promise<string>;

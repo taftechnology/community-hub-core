@@ -30,6 +30,7 @@ export type {
   FilesLogger,
   HeadResult,
   ObjectStore,
+  PrefixResult,
   PresignGetInput,
   PresignPostInput,
   PresignedPost,

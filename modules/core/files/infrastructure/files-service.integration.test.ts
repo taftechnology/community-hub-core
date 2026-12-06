@@ -269,6 +269,48 @@ describe("completeUpload and attach", () => {
     expect(await rowOf(id)).toBeUndefined();
   });
 
+  it("rejects an object swapped between the ETag read and the type check, and never copies it", async () => {
+    const id = await upload();
+    // A holder of the still-valid presigned POST replaces the object after head, before the read.
+    store.before.set("readPrefix", () => store.put(uploadKey(scope, id), pdfBytes(8192)));
+
+    await expect(service.completeUpload(scope, manager, id)).rejects.toMatchObject({
+      reason: "changed",
+    });
+    expect(store.callsOf("copy")).toEqual([]);
+    expect(await rowOf(id)).toBeUndefined();
+    expect(store.callsOf("readPrefix")[0]?.args).toMatchObject({ ifMatchEtag: expect.any(String) });
+  });
+
+  it("refuses to copy a checked file that has no recorded ETag", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await direct`update app.files set etag = null where id = ${id}::uuid`;
+
+    await expect(service.prepareAttach(scope, id, "bulletin_pdf")).rejects.toMatchObject({
+      code: "store_failed",
+    });
+    expect(store.callsOf("copy")).toEqual([]);
+  });
+
+  it("copyFile and publishCopy always pin the source ETag", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.claimForAttach(tx, scope, id, "bulletin_pdf")),
+    );
+    const before = store.callsOf("copy").length;
+    await service.copyFile(scope, id);
+    await service.publishCopy(scope, id);
+    const copies = store.callsOf("copy").slice(before);
+    expect(copies).toHaveLength(1);
+    expect(copies[0]?.args).toMatchObject({ ifMatchEtag: expect.any(String) });
+    expect(store.callsOf("putPublicCopy")[0]?.args).toMatchObject({
+      ifMatchEtag: expect.any(String),
+    });
+  });
+
   it("refuses a file of another purpose or not yet checked", async () => {
     const pending = await service.createUpload(scope, manager, {
       purpose: "bulletin_pdf",
@@ -421,6 +463,7 @@ describe("public copies", () => {
           toKey: key,
           contentType: "application/pdf",
           cacheControl: "public, max-age=3600",
+          ifMatchEtag: store.objects.get(fileKey(scope, id))?.etag,
         },
       },
     ]);
