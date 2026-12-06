@@ -47,8 +47,9 @@ override_resource {
   override_during = plan
   target          = aws_s3_bucket.files
   values = {
-    arn                         = "arn:aws:s3:::mock-files"
-    bucket_regional_domain_name = "mock-files.s3.ap-southeast-2.amazonaws.com"
+    bucket                      = "ch-staging-files-20260101000000000000000001"
+    arn                         = "arn:aws:s3:::ch-staging-files-20260101000000000000000001"
+    bucket_regional_domain_name = "ch-staging-files-20260101000000000000000001.s3.ap-southeast-2.amazonaws.com"
   }
 }
 
@@ -56,8 +57,9 @@ override_resource {
   override_during = plan
   target          = aws_s3_bucket.public
   values = {
-    arn                         = "arn:aws:s3:::mock-public-files"
-    bucket_regional_domain_name = "mock-public-files.s3.ap-southeast-2.amazonaws.com"
+    bucket                      = "ch-staging-public-files-20260101000000000000000002"
+    arn                         = "arn:aws:s3:::ch-staging-public-files-20260101000000000000000002"
+    bucket_regional_domain_name = "ch-staging-public-files-20260101000000000000000002.s3.ap-southeast-2.amazonaws.com"
   }
 }
 
@@ -77,8 +79,10 @@ run "happy" {
   # Setting 1: both buckets block public access, the public bucket is read only through this distribution.
   assert {
     condition = (
-      aws_s3_bucket.files.bucket == "ch-staging-files" &&
-      aws_s3_bucket.public.bucket == "ch-staging-public-files" &&
+      aws_s3_bucket.files.bucket_prefix == "ch-staging-files-" &&
+      aws_s3_bucket.public.bucket_prefix == "ch-staging-public-files-" &&
+      length(aws_s3_bucket.files.bucket_prefix) <= 37 &&
+      length(aws_s3_bucket.public.bucket_prefix) <= 37 &&
       aws_s3_bucket.files.force_destroy == false &&
       aws_s3_bucket.public.force_destroy == false &&
       aws_s3_bucket.files.region == "ap-southeast-2" &&
@@ -113,7 +117,7 @@ run "happy" {
       length([for s in jsondecode(aws_s3_bucket_policy.public.policy).Statement : s if s.Effect == "Allow"]) == 1 &&
       one([for s in jsondecode(aws_s3_bucket_policy.public.policy).Statement : s if s.Effect == "Allow"]).Principal == { Service = "cloudfront.amazonaws.com" } &&
       one([for s in jsondecode(aws_s3_bucket_policy.public.policy).Statement : s if s.Effect == "Allow"]).Action == "s3:GetObject" &&
-      one([for s in jsondecode(aws_s3_bucket_policy.public.policy).Statement : s if s.Effect == "Allow"]).Resource == "arn:aws:s3:::mock-public-files/p/*" &&
+      one([for s in jsondecode(aws_s3_bucket_policy.public.policy).Statement : s if s.Effect == "Allow"]).Resource == "arn:aws:s3:::ch-staging-public-files-20260101000000000000000002/p/*" &&
       one([for s in jsondecode(aws_s3_bucket_policy.public.policy).Statement : s if s.Effect == "Allow"]).Condition == { StringEquals = { "AWS:SourceArn" = "arn:aws:cloudfront::123456789012:distribution/MOCKDIST" } } &&
       length([for s in jsondecode(aws_s3_bucket_policy.files.policy).Statement : s if s.Effect == "Allow"]) == 0
     )
@@ -178,9 +182,9 @@ run "happy" {
         for s in jsondecode(output.task_policy).Statement :
         try(tolist(s.Resource), [s.Resource])
         ])) == toset([
-        "arn:aws:s3:::mock-files/files/*",
-        "arn:aws:s3:::mock-files/uploads/*",
-        "arn:aws:s3:::mock-public-files/p/*",
+        "arn:aws:s3:::ch-staging-files-20260101000000000000000001/files/*",
+        "arn:aws:s3:::ch-staging-files-20260101000000000000000001/uploads/*",
+        "arn:aws:s3:::ch-staging-public-files-20260101000000000000000002/p/*",
         "arn:aws:kms:ap-southeast-2:123456789012:key/mock-files-key",
         "arn:aws:cloudfront::123456789012:distribution/MOCKDIST",
       ]) &&
@@ -208,11 +212,11 @@ run "happy" {
       toset(one([
         for s in jsondecode(output.task_policy).Statement : s
         if try(toset(s.Action), toset([s.Action])) == toset(["s3:GetObject", "s3:PutObject", "s3:DeleteObject"])
-      ]).Resource) == toset(["arn:aws:s3:::mock-files/files/*", "arn:aws:s3:::mock-files/uploads/*"]) &&
+      ]).Resource) == toset(["arn:aws:s3:::ch-staging-files-20260101000000000000000001/files/*", "arn:aws:s3:::ch-staging-files-20260101000000000000000001/uploads/*"]) &&
       one([
         for s in jsondecode(output.task_policy).Statement : s
         if try(toset(s.Action), toset([s.Action])) == toset(["s3:PutObject", "s3:DeleteObject"])
-      ]).Resource == "arn:aws:s3:::mock-public-files/p/*"
+      ]).Resource == "arn:aws:s3:::ch-staging-public-files-20260101000000000000000002/p/*"
     )
     error_message = "each task policy statement carries its own actions and resources"
   }
@@ -230,7 +234,7 @@ run "happy" {
       one(aws_cloudfront_distribution.files.default_cache_behavior).allowed_methods == toset(["GET", "HEAD"]) &&
       one(aws_cloudfront_distribution.files.default_cache_behavior).default_ttl == 3600 &&
       one(aws_cloudfront_distribution.files.default_cache_behavior).max_ttl == 3600 &&
-      one(aws_cloudfront_distribution.files.origin).domain_name == "mock-public-files.s3.ap-southeast-2.amazonaws.com" &&
+      one(aws_cloudfront_distribution.files.origin).domain_name == "ch-staging-public-files-20260101000000000000000002.s3.ap-southeast-2.amazonaws.com" &&
       one(aws_cloudfront_distribution.files.origin).origin_access_control_id == "E123MOCKOAC" &&
       length(aws_cloudfront_distribution.files.ordered_cache_behavior) == 0
     )
@@ -251,10 +255,12 @@ run "happy" {
 
   assert {
     condition = (
-      output.upload_origin == "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com" &&
+      output.upload_origin == "https://ch-staging-files-20260101000000000000000001.s3.ap-southeast-2.amazonaws.com" &&
       output.public_base_url == "https://files.example.net" &&
-      output.bucket_name == "ch-staging-files" &&
-      output.public_bucket_name == "ch-staging-public-files"
+      output.bucket_name == aws_s3_bucket.files.bucket &&
+      output.public_bucket_name == aws_s3_bucket.public.bucket &&
+      output.bucket_name != "ch-staging-files" &&
+      output.public_bucket_name != "ch-staging-public-files"
     )
     error_message = "outputs name the private bucket's Sydney host and the public base URL"
   }

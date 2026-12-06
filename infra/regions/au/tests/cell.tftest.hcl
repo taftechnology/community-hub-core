@@ -546,6 +546,22 @@ run "staging_image_set" {
   }
 
   override_resource {
+    target = module.files.aws_s3_bucket.files
+    values = {
+      bucket = "ch-staging-files-20260101000000000000000001"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.files.aws_s3_bucket.public
+    values = {
+      bucket = "ch-staging-public-files-20260101000000000000000002"
+    }
+    override_during = plan
+  }
+
+  override_resource {
     target = module.db_secrets.aws_secretsmanager_secret.app
     values = {
       arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app"
@@ -758,8 +774,9 @@ run "staging_image_set" {
   assert {
     condition = (
       module.ingress.service_environment["FILES_BUCKET"] == module.files.bucket_name &&
-      module.ingress.service_environment["FILES_BUCKET"] == "ch-staging-files" &&
-      module.ingress.service_environment["PUBLIC_FILES_BUCKET"] == "ch-staging-public-files" &&
+      module.ingress.service_environment["FILES_BUCKET"] == "ch-staging-files-20260101000000000000000001" &&
+      module.ingress.service_environment["PUBLIC_FILES_BUCKET"] == module.files.public_bucket_name &&
+      module.files.public_bucket_name == "ch-staging-public-files-20260101000000000000000002" &&
       module.ingress.service_environment["PUBLIC_FILES_BASE_URL"] == "https://files.communityhub-staging.net" &&
       module.ingress.service_environment["PUBLIC_FILES_DISTRIBUTION_ID"] == "E123MOCKFILES"
     )
@@ -792,6 +809,22 @@ run "prod_image_set" {
     attach_public_dns     = false
     desired_count         = 0
     service_image         = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-prod/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+
+  override_resource {
+    target = module.files.aws_s3_bucket.files
+    values = {
+      bucket = "ch-prod-files-20260101000000000000000001"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.files.aws_s3_bucket.public
+    values = {
+      bucket = "ch-prod-public-files-20260101000000000000000002"
+    }
+    override_during = plan
   }
 
   override_resource {
@@ -905,8 +938,9 @@ run "prod_image_set" {
 
   assert {
     condition = (
-      module.ingress.service_environment["FILES_BUCKET"] == "ch-prod-files" &&
-      module.ingress.service_environment["PUBLIC_FILES_BUCKET"] == "ch-prod-public-files" &&
+      module.ingress.service_environment["FILES_BUCKET"] == "ch-prod-files-20260101000000000000000001" &&
+      module.ingress.service_environment["PUBLIC_FILES_BUCKET"] == module.files.public_bucket_name &&
+      module.files.public_bucket_name == "ch-prod-public-files-20260101000000000000000002" &&
       module.ingress.service_environment["PUBLIC_FILES_BASE_URL"] == "https://files.communityhub.one" &&
       module.ingress.service_environment["PUBLIC_FILES_DISTRIBUTION_ID"] == "E123MOCKFILES" &&
       aws_iam_role_policy.files.policy == module.files.task_policy

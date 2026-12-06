@@ -53,7 +53,9 @@ resource "aws_kms_alias" "files" {
 }
 
 resource "aws_s3_bucket" "files" {
-  bucket        = "${var.name}-files"
+  # S3 bucket names are global across all AWS accounts, so a fixed name can already be taken.
+  # Terraform appends a unique suffix; every other reference reads the name from the resource.
+  bucket_prefix = "${var.name}-files-"
   region        = var.aws_region
   force_destroy = false
   tags          = local.tags
@@ -179,7 +181,7 @@ resource "aws_s3_bucket_policy" "files" {
 }
 
 resource "aws_s3_bucket" "public" {
-  bucket        = "${var.name}-public-files"
+  bucket_prefix = "${var.name}-public-files-"
   region        = var.aws_region
   force_destroy = false
   tags          = local.tags
