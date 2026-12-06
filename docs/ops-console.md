@@ -146,7 +146,9 @@ Both plans include `module.engagement` (Mass Times), as Laravel does.
 
 **Decided.** Two plans at **AUD 200 and AUD 500 per month**, **AUD 1,500** one-off setup fee, **excluding GST** with tax on top; integer minor units; editable in the ops console (owner 2026-11-04, [`architecture.md`](../architecture.md) §10). Billing is **Stripe Billing from the regional service**; webhooks on the **Sydney hostname** ([`architecture.md`](../architecture.md) §14, [`AGENTS.md`](../AGENTS.md) §1). Current clients move across with **no loss of features** whatever plan they land on (owner decisions 2026-11-04).
 
-**Open for the spec.** How plan edits propagate to existing Stripe subscriptions; whether sync is automatic on save or explicit; display currency and rounding rules in the UI.
+**Price changes and special pricing (project owner, 2026-12-06).** A `platform_admin` can change a plan's list price and the setup fee at any time. New sign-ups pay the new price. Clients already subscribed keep their current price until an operator moves them, one by one or all at once, with notice to the client. A `platform_admin` can also give one client (its organisation's subscription; for a single parish this is the same as its community) special pricing: a percentage off, a fixed amount off, or a custom monthly price, each for one month, a set number of months, or forever; and a waived or reduced setup fee. Each special price needs a reason, shows on that client's billing page in the console, and is audited. Amounts are integer minor units, GST on top as for list prices. Discounts are applied through Stripe Billing (coupons, or a price for that client) from the regional service.
+
+**Open for the spec.** How an operator moves existing clients to a new price; whether sync is automatic on save or explicit; display currency and rounding rules in the UI.
 
 ---
 
