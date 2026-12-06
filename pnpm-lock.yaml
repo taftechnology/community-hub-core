@@ -50,6 +50,9 @@ importers:
       '@community-hub/faith-church':
         specifier: workspace:*
         version: link:../../modules/verticals/faith-church
+      '@community-hub/kernel':
+        specifier: workspace:*
+        version: link:../../packages/kernel
       '@community-hub/tokens':
         specifier: workspace:*
         version: link:../../packages/tokens

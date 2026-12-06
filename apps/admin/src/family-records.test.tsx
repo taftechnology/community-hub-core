@@ -1749,6 +1749,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
               "people.restricted.read": true,
               "people.delete": false,
               "service_times.manage": false,
+              "bulletins.manage": false,
             },
             userId: null,
             roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
@@ -1788,6 +1789,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
               "people.restricted.read": false,
               "people.delete": false,
               "service_times.manage": false,
+              "bulletins.manage": false,
             },
             userId: null,
             roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
@@ -1819,6 +1821,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
               "people.restricted.read": true,
               "people.delete": false,
               "service_times.manage": false,
+              "bulletins.manage": false,
             },
             userId: null,
             roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
@@ -2907,6 +2910,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
             "people.restricted.read": false,
             "people.delete": false,
             "service_times.manage": false,
+            "bulletins.manage": false,
           },
           entitlements: {
             "people.directory": true,
@@ -2935,6 +2939,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
             "people.restricted.read": false,
             "people.delete": false,
             "service_times.manage": false,
+            "bulletins.manage": false,
           },
           entitlements: {
             "people.directory": true,
@@ -2962,6 +2967,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
             "people.restricted.read": false,
             "people.delete": false,
             "service_times.manage": false,
+            "bulletins.manage": false,
           },
           entitlements: {
             "people.directory": true,
@@ -2989,6 +2995,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
             "people.restricted.read": true,
             "people.delete": false,
             "service_times.manage": false,
+            "bulletins.manage": false,
           },
           entitlements: {
             "people.directory": true,
@@ -3017,6 +3024,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
             "people.restricted.read": true,
             "people.delete": false,
             "service_times.manage": false,
+            "bulletins.manage": false,
           },
           entitlements: {
             "people.directory": true,
@@ -5627,6 +5635,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       "people.restricted.read": true,
       "people.delete": false,
       "service_times.manage": false,
+      "bulletins.manage": false,
     },
     entitlements: {
       "people.directory": true,
@@ -6490,6 +6499,7 @@ describe("Family Records - Create new adult", () => {
       "people.restricted.read": true,
       "people.delete": false,
       "service_times.manage": false,
+      "bulletins.manage": false,
     },
     entitlements: {
       "people.directory": true,
@@ -7325,6 +7335,7 @@ describe("Family Records status, delete and restore (Task 8)", () => {
           "people.restricted.read": true,
           "people.delete": true,
           "service_times.manage": false,
+          "bulletins.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -8281,6 +8292,7 @@ describe("Family Records status, delete and restore (Task 8)", () => {
         "people.restricted.read": true,
         "people.delete": true,
         "service_times.manage": false,
+        "bulletins.manage": false,
       },
       entitlements: {
         "people.directory": true,
@@ -9305,6 +9317,7 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
               "people.restricted.read": true,
               "people.delete": false,
               "service_times.manage": false,
+              "bulletins.manage": false,
             },
             entitlements: {
               "people.directory": true,
