@@ -117,12 +117,15 @@ export const CAPABILITIES_PERMISSIONS = [
   "people.restricted.read",
   "service_times.manage",
   "people.delete",
+  "groups.manage",
+  "groups.export",
 ] as const;
 
 export const CAPABILITIES_ENTITLEMENTS = [
   "people.directory",
   "people.households",
   "module.engagement",
+  "groups.basic",
 ] as const;
 
 export type CapabilityPermission = (typeof CAPABILITIES_PERMISSIONS)[number];
@@ -145,6 +148,8 @@ export const capabilitiesResponse = z
         "people.restricted.read": z.boolean(),
         "service_times.manage": z.boolean(),
         "people.delete": z.boolean(),
+        "groups.manage": z.boolean(),
+        "groups.export": z.boolean(),
       })
       .strict(),
     entitlements: z
@@ -152,6 +157,7 @@ export const capabilitiesResponse = z
         "people.directory": z.boolean(),
         "people.households": z.boolean(),
         "module.engagement": z.boolean(),
+        "groups.basic": z.boolean(),
       })
       .strict(),
     roles: z
