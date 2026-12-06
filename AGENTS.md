@@ -43,7 +43,7 @@ Before approving a spec or a plan, the chunk owner has the work checked by an in
 
 **Review rounds are capped.** There are two gates: approving the spec and plan, and merging. Each gate gets one independent check and at most one re-check after the fixes. Findings still open after the re-check are fixed in the same pull request, listed in its body, and confirmed by CI and by the chunk owner. They do not start a third round. The only exception is a finding that would block a merge on its own: a §1 breach, a security hole, or a failing test. Per-task reviews (§4 Phase 3) and the second review for sensitive chunks are not extra rounds.
 
-**Chunk owners work in parallel lanes.** The project owner and each developer own a lane in [`docs/work-split.md`](docs/work-split.md) and take rows only from their own lane. Each is the chunk owner of their own chunks and merges them (§9). The independent check above still applies to everyone, the project owner included: a fresh session on a model different from the one that wrote the work. For sensitive chunks, the second review in the Rules of separation below also applies. Nobody approves their own work, and no agent merges. Moving a row between lanes is a pull request to `docs/work-split.md`.
+**Chunk owners work in parallel lanes.** The project owner and each developer own a lane in [`docs/work-split.md`](docs/work-split.md) and take rows only from their own lane. Each is the chunk owner of their own chunks and merges them (§9). The independent check above still applies to everyone, the project owner included: a fresh session on a model different from the one that wrote the work. For sensitive chunks, the second review in the Rules of separation below also applies. Nobody approves their own work in review (a chunk owner still approves their own spec and plan, as above), and no agent merges. Moving a row between lanes is a pull request to `docs/work-split.md`.
 
 There are still three roles. The assistant is how the chunk owner and project owner check. It is not a fourth role, and it is not one of the repo's agents.
 
@@ -225,7 +225,7 @@ git switch -c <type>/<YYYY-MM-DD>-<slug> origin/main
 
 - Before the first apply on a branch, rebase on origin/main and keep history linear. After the first apply there is no rebase, no amend, and no force-push. When origin/main moves after that apply, bring it in with a merge commit.
 - Push task commits as usual. The pull request opens only when every plan task is done, including the catalogue commit. CI triggers only on pull_request and on push to main, so pushing a branch with no pull request costs no Actions minutes. The runbook requires the applied SHA to be on origin. After the pull request is open, run pnpm gate and push related fix commits together. One fix is not one push. Each fix is still its own commit.
-- After the human merges: `git switch main && git pull --ff-only && git branch -d <branch>`. Do not accumulate personal commits on local `main`.
+- After your merge: `git switch main && git pull --ff-only && git branch -d <branch>`. Do not accumulate personal commits on local `main`.
 - Parallel implementers are allowed (**`dispatching-parallel-agents`**) only when tasks touch disjoint files. Two agents in one module at once is a merge conflict factory.
 
 **Session scratch — never committed**
