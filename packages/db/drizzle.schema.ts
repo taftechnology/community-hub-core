@@ -4,6 +4,7 @@ import {
   entitlementTables,
   rememberPlatformTables,
 } from "../../modules/core/entitlements/db/schema.js";
+import { filesTables } from "../../modules/core/files/db/schema.js";
 import { identityTables } from "../../modules/core/identity/db/schema.js";
 import { peopleTables } from "../../modules/core/people/db/schema.js";
 import { platformTables } from "../../modules/core/tenancy/db/schema.js";
@@ -93,6 +94,12 @@ const groupRows = groupsTables(appNamespace, { persons });
 export const groups = groupRows.groups;
 export const groupMembers = groupRows.groupMembers;
 
-const engagementRows = engagementTables(appNamespace);
+const fileRows = filesTables(appNamespace);
+
+export const files = fileRows.files;
+export const publicFileRemovals = fileRows.publicFileRemovals;
+
+const engagementRows = engagementTables(appNamespace, { files });
 
 export const serviceTimes = engagementRows.serviceTimes;
+export const bulletins = engagementRows.bulletins;

@@ -233,7 +233,8 @@ describe("staff 2FA set-up code migration 0026", () => {
   }
 
   it("applies migration 0026 via applyProductMigrations and expands existing rows cleanly", async () => {
-    expect(migrationReport.applied).toHaveLength(1);
+    // Later migrations apply after 0026 in the same run, so check 0026 by name and position.
+    expect(migrationReport.applied.filter((name) => name.startsWith("0026_"))).toHaveLength(1);
     expect(migrationReport.applied[0]).toMatch(/^0026_/);
 
     const [userRow] = await identitySql<{ setup_code_required_at: Date | null }[]>`

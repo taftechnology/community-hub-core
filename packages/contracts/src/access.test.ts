@@ -113,6 +113,7 @@ describe("access bodies", () => {
         "people.restricted.read": true,
         "service_times.manage": true,
         "people.delete": true,
+        "bulletins.manage": true,
       };
       const entitlements = {
         "people.directory": true,
@@ -151,6 +152,7 @@ describe("access bodies", () => {
           "people.restricted.read": true,
           "service_times.manage": true,
           "people.delete": false,
+          "bulletins.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -171,6 +173,7 @@ describe("access bodies", () => {
           "people.restricted.read",
           "service_times.manage",
           "people.delete",
+          "bulletins.manage",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
@@ -182,6 +185,7 @@ describe("access bodies", () => {
         "people.restricted.read",
         "service_times.manage",
         "people.delete",
+        "bulletins.manage",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
@@ -226,6 +230,15 @@ describe("access bodies", () => {
         capabilitiesResponse.safeParse({
           ...validResponse,
           permissions: missingPerm,
+        }).success,
+      ).toBe(false);
+
+      const missingBulletinsPerm = { ...validResponse.permissions };
+      delete (missingBulletinsPerm as Record<string, boolean>)["bulletins.manage"];
+      expect(
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          permissions: missingBulletinsPerm,
         }).success,
       ).toBe(false);
 

@@ -1,0 +1,30 @@
+import { defineModule } from "@community-hub/kernel/module";
+
+export default defineModule({
+  key: "core.files",
+  version: 1,
+  requires: [],
+  publishes: [],
+  subscribes: [],
+  ports: ["ObjectStore", "PublicFileCdn"],
+  features: [],
+  permissions: [],
+  dataClasses: {
+    "files.org_id": "internal",
+    "files.community_id": "internal",
+    "files.id": "internal",
+    "files.purpose": "internal",
+    "files.content_type": "internal",
+    "files.size_bytes": "internal",
+    "files.status": "internal",
+    "files.etag": "internal",
+    "files.object_key": "internal",
+    "files.created_by": "internal",
+    "files.created_at": "internal",
+    "files.updated_at": "internal",
+    "public_file_removals.org_id": "internal",
+    "public_file_removals.community_id": "internal",
+    "public_file_removals.object_key": "internal",
+    "public_file_removals.created_at": "internal",
+  },
+});

@@ -35,6 +35,7 @@ export const CATALOGUE_PERMISSIONS = [
   "entitlements.manage",
   "service_times.manage",
   "people.delete",
+  "bulletins.manage",
 ] as const;
 
 const KEY = /^[a-z][a-z0-9_]{1,31}$/;

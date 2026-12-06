@@ -9,6 +9,7 @@ packages:
   - "modules/core/access"
   - "modules/core/entitlements"
   - "modules/core/billing"
+  - "modules/core/files"
   - "modules/features/groups"
   - "modules/features/engagement"
   - "modules/verticals/faith-church"

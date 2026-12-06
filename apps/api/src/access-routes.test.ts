@@ -390,6 +390,7 @@ describe("access routes", () => {
       "entitlements.manage",
       "service_times.manage",
       "people.delete",
+      "bulletins.manage",
     ]);
     expect(body.grants).toEqual([
       {
@@ -700,6 +701,7 @@ describe("access routes", () => {
           "people.restricted.read": true,
           "service_times.manage": true,
           "people.delete": true,
+          "bulletins.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -836,6 +838,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": false,
         "people.delete": false,
+        "bulletins.manage": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
@@ -925,6 +928,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": false,
         "people.delete": false,
+        "bulletins.manage": false,
       });
 
       // only people.manage
@@ -947,6 +951,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": false,
         "people.delete": false,
+        "bulletins.manage": false,
       });
 
       // only people.restricted.read
@@ -969,6 +974,7 @@ describe("access routes", () => {
         "people.restricted.read": true,
         "service_times.manage": false,
         "people.delete": false,
+        "bulletins.manage": false,
       });
 
       // only service_times.manage
@@ -991,6 +997,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": true,
         "people.delete": false,
+        "bulletins.manage": false,
       });
 
       // only people.delete
@@ -1013,6 +1020,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": false,
         "people.delete": true,
+        "bulletins.manage": false,
       });
 
       // Entitlements toggles
