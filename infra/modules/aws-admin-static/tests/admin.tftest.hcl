@@ -53,6 +53,8 @@ run "happy" {
     aws_region  = "ap-southeast-2"
     zone_name   = "example.net"
     zone_id     = "ZMOCKZONE"
+
+    upload_origin = "https://ch-staging-files.s3.ap-southeast-2.amazonaws.com"
   }
 
   assert {
@@ -121,7 +123,7 @@ run "happy" {
 
   assert {
     condition = (
-      aws_cloudfront_response_headers_policy.admin.security_headers_config[0].content_security_policy[0].content_security_policy == "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://au.api.example.net https://auth.au.example.net" &&
+      aws_cloudfront_response_headers_policy.admin.security_headers_config[0].content_security_policy[0].content_security_policy == "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self' https://au.api.example.net https://auth.au.example.net https://ch-staging-files.s3.ap-southeast-2.amazonaws.com" &&
       aws_cloudfront_response_headers_policy.admin.security_headers_config[0].content_security_policy[0].override &&
       aws_cloudfront_response_headers_policy.admin.security_headers_config[0].strict_transport_security[0].access_control_max_age_sec == 31536000 &&
       aws_cloudfront_response_headers_policy.admin.security_headers_config[0].strict_transport_security[0].include_subdomains &&
@@ -184,4 +186,21 @@ run "happy" {
     )
     error_message = "the publish policy lists, writes, and deletes this bucket and invalidates this distribution only"
   }
+}
+
+run "upload_origin_must_be_one_sydney_bucket" {
+  command = plan
+
+  variables {
+    name        = "ch-staging"
+    environment = "staging"
+    project     = "community-hub"
+    aws_region  = "ap-southeast-2"
+    zone_name   = "example.net"
+    zone_id     = "ZMOCKZONE"
+
+    upload_origin = "https://*.amazonaws.com"
+  }
+
+  expect_failures = [var.upload_origin]
 }

@@ -26,6 +26,8 @@ const mustFail = [
   "region-other-variable",
   "admin-bucket-us-east-1",
   "admin-cloudfront-us-east-1",
+  "files-bucket-us-east-1",
+  "files-cloudfront-us-east-1",
   "region-provider-us-east-1",
   "missing-replica-prevent-destroy",
   "tf-json-file",
@@ -33,7 +35,12 @@ const mustFail = [
   "lock-hash-different",
 ] as const;
 
-const mustPass = ["valid", "melbourne-replica", "viewer-certificate"] as const;
+const mustPass = [
+  "valid",
+  "melbourne-replica",
+  "viewer-certificate",
+  "files-viewer-certificate",
+] as const;
 
 const regionFixtures = [
   "region-database",
@@ -44,6 +51,8 @@ const regionFixtures = [
   "region-other-variable",
   "admin-bucket-us-east-1",
   "admin-cloudfront-us-east-1",
+  "files-bucket-us-east-1",
+  "files-cloudfront-us-east-1",
   "region-provider-us-east-1",
 ] as const;
 

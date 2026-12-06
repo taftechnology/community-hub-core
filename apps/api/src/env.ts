@@ -55,6 +55,15 @@ export type ServiceEnv = {
   BILLING_SECRET_ARN?: string;
   ADMIN_ORIGIN?: string;
   OPS_STATIC_DIR?: string;
+  FILES?: FilesEnv;
+};
+
+export type FilesEnv = {
+  bucket: string;
+  publicBucket: string;
+  /** `https://host`, no path. The public copy URL is this plus `/p/<id>.pdf`. */
+  publicBaseUrl: string;
+  distributionId: string;
 };
 
 export function text(source: NodeJS.ProcessEnv, key: string): string | undefined {
@@ -80,6 +89,14 @@ const CONFIG_SET_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 const BILLING_SECRET_ARN =
   /^arn:aws:secretsmanager:ap-southeast-2:[0-9]{12}:secret:[^\s:]+-billing-[A-Za-z0-9]{6}$/;
+
+const BUCKET_NAME = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
+const DISTRIBUTION_ID = /^E[A-Z0-9]{8,20}$/;
+
+/** `https://host` and nothing else: no port, path, query, fragment or credentials. */
+function isValidPublicBaseUrl(value: string): boolean {
+  return value.startsWith("https://") && isValidAdminOrigin(value) && !value.endsWith("/");
+}
 
 const HOSTNAME = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
 
@@ -182,6 +199,44 @@ export function readServiceEnv(
     return { ok: false };
   }
 
+  const filesBucket = text(source, "FILES_BUCKET");
+  const publicFilesBucket = text(source, "PUBLIC_FILES_BUCKET");
+  const publicFilesBaseUrl = text(source, "PUBLIC_FILES_BASE_URL");
+  const publicFilesDistributionId = text(source, "PUBLIC_FILES_DISTRIBUTION_ID");
+  const filesSet = [
+    filesBucket,
+    publicFilesBucket,
+    publicFilesBaseUrl,
+    publicFilesDistributionId,
+  ].filter((value) => value !== undefined).length;
+  // All four or none: a half-configured files service must stop the service, not fail later.
+  if (filesSet !== 0 && filesSet !== 4) {
+    return { ok: false };
+  }
+  let filesEnv: FilesEnv | undefined;
+  if (
+    filesBucket !== undefined &&
+    publicFilesBucket !== undefined &&
+    publicFilesBaseUrl !== undefined &&
+    publicFilesDistributionId !== undefined
+  ) {
+    if (
+      !BUCKET_NAME.test(filesBucket) ||
+      !BUCKET_NAME.test(publicFilesBucket) ||
+      filesBucket === publicFilesBucket ||
+      !isValidPublicBaseUrl(publicFilesBaseUrl) ||
+      !DISTRIBUTION_ID.test(publicFilesDistributionId)
+    ) {
+      return { ok: false };
+    }
+    filesEnv = {
+      bucket: filesBucket,
+      publicBucket: publicFilesBucket,
+      publicBaseUrl: publicFilesBaseUrl,
+      distributionId: publicFilesDistributionId,
+    };
+  }
+
   const hostnames = [
     values.API_HOSTNAME,
     values.AUTH_HOSTNAME,
@@ -240,6 +295,10 @@ export function readServiceEnv(
   const opsStaticDir = text(source, "OPS_STATIC_DIR");
   if (opsStaticDir !== undefined) {
     env.OPS_STATIC_DIR = opsStaticDir;
+  }
+
+  if (filesEnv !== undefined) {
+    env.FILES = filesEnv;
   }
 
   return {

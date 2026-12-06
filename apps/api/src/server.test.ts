@@ -688,6 +688,81 @@ describe("startServer", () => {
     expect(calls).toBe(0);
   });
 
+  it("a bulletin save with 100,000 three-byte characters of html is accepted past the gate", async () => {
+    const env = envFor(18495);
+    let received = 0;
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        {
+          method: "POST",
+          pattern: "/v1/engagement/bulletins/save",
+          surface: "tenant",
+          billing: "write",
+          largeBody: "bulletin",
+          handle: async (request) => {
+            received = (await request.text()).length;
+            return new Response(null, { status: 200 });
+          },
+        },
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const body = JSON.stringify({ html: "\u20ac".repeat(100_000) });
+    expect(new TextEncoder().encode(body).length).toBeGreaterThan(131_072);
+    const response = await fetch("http://127.0.0.1:18495/v1/engagement/bulletins/save", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-community-hub-hostname": env.API_HOSTNAME,
+      },
+      body,
+    });
+    expect(response.status).toBe(200);
+    expect(received).toBeGreaterThan(100_000);
+  });
+
+  it("a bulletin save body over 1 MiB gets 413, and 1 MiB exactly is accepted", async () => {
+    const env = envFor(18496);
+    let calls = 0;
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        {
+          method: "POST",
+          pattern: "/v1/engagement/bulletins/save",
+          surface: "tenant",
+          billing: "write",
+          largeBody: "bulletin",
+          handle: () => {
+            calls += 1;
+            return new Response(null, { status: 200 });
+          },
+        },
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+    const send = (size: number) =>
+      fetch("http://127.0.0.1:18496/v1/engagement/bulletins/save", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-community-hub-hostname": env.API_HOSTNAME,
+        },
+        body: "a".repeat(size),
+      });
+    expect((await send(1_048_576)).status).toBe(200);
+    const over = await send(1_048_577);
+    expect(over.status).toBe(413);
+    expect(over.headers.get("content-length")).toBe("0");
+    expect(calls).toBe(1);
+  });
+
   it("the save route on the webhooks hostname rejects a 4097-byte body with 400", async () => {
     const env = envFor(18469);
     let calls = 0;

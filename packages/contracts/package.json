@@ -42,6 +42,14 @@
     "./service-times": {
       "types": "./dist/service-times.d.ts",
       "import": "./dist/service-times.js"
+    },
+    "./files": {
+      "types": "./dist/files.d.ts",
+      "import": "./dist/files.js"
+    },
+    "./bulletins": {
+      "types": "./dist/bulletins.d.ts",
+      "import": "./dist/bulletins.js"
     }
   },
   "scripts": {

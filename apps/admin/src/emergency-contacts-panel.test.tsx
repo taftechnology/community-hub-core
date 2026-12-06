@@ -1604,6 +1604,7 @@ describe("Emergency contacts panel", () => {
           "people.restricted.read": true,
           "people.delete": true,
           "service_times.manage": false,
+          "bulletins.manage": false,
         },
         entitlements: {
           "people.directory": true,

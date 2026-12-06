@@ -29,6 +29,18 @@ import { householdRoutes, type HouseholdDeps } from "./household-routes.js";
 import { lifeEventRoutes, type LifeEventDeps } from "./life-event-routes.js";
 import { minorViewRoutes, type MinorViewDeps } from "./minor-view-routes.js";
 import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
+import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
+import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
+import { createCloudFrontCdn, createCloudFrontClient } from "./files/cloudfront-cdn.js";
+import { createS3Client, createS3ObjectStore } from "./files/s3-object-store.js";
+import { createBulletinsRepository } from "@community-hub/engagement";
+import {
+  createFilesService,
+  type FilesLogEvent,
+  type FilesService,
+  type ObjectStore,
+} from "@community-hub/files";
+import type { PublicFileCdn } from "@community-hub/files";
 import { entitlementRoutes, type EntitlementDeps } from "./entitlement-routes.js";
 import { billingWebhookRoutes } from "./billing-webhook.js";
 import { billingRoutes } from "./billing-routes.js";
@@ -163,6 +175,8 @@ export function bindServices(
   lifeEvents: LifeEventDeps;
   minorView: MinorViewDeps;
   engagement: EngagementDeps;
+  files: FilesRouteDeps;
+  bulletins: BulletinRouteDeps;
   entitlements: EntitlementDeps;
   billing: BillingDeps;
   ops: OpsDeps;
@@ -257,6 +271,70 @@ export function bindServices(
           },
         })
       : rejectingInvitationMail;
+
+  // The files clients are built on first use. Without the four files variables there are none.
+  let filesStore: ObjectStore | undefined;
+  let filesCdn: PublicFileCdn | undefined;
+  const filesLog = (event: FilesLogEvent): void => {
+    // The logger keeps only its own allow-listed fields: the event name, an outcome and a class.
+    const outcome = event.outcome;
+    logger.info(event.event, {
+      ...(outcome === "ok" ? { outcome: "ok" as const } : {}),
+      ...(outcome !== undefined && outcome.startsWith("rejected")
+        ? { outcome: "rejected" as const }
+        : {}),
+      ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
+    });
+  };
+  const filesEnv = env.FILES;
+  const buildFilesService =
+    filesEnv === undefined
+      ? undefined
+      : (sql: Parameters<typeof createFilesService>[0]["sql"]): FilesService => {
+          filesStore ??= createS3ObjectStore({
+            client: createS3Client(),
+            bucket: filesEnv.bucket,
+            publicBucket: filesEnv.publicBucket,
+            log: filesLog,
+          });
+          filesCdn ??= createCloudFrontCdn({
+            client: createCloudFrontClient(),
+            distributionId: filesEnv.distributionId,
+          });
+          return createFilesService({
+            sql,
+            store: filesStore,
+            cdn: filesCdn,
+            logger: { log: filesLog },
+          });
+        };
+  const files: FilesRouteDeps["files"] =
+    buildFilesService === undefined
+      ? undefined
+      : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]);
+  const bulletinPorts: BulletinRouteDeps["ports"] =
+    buildFilesService === undefined || filesEnv === undefined
+      ? undefined
+      : (sql) => {
+          const typed = sql as unknown as Parameters<typeof buildFilesService>[0];
+          const filesService = buildFilesService(typed);
+          return {
+            files: filesService,
+            bulletins: createBulletinsRepository({
+              sql: typed,
+              files: filesService,
+              publicBaseUrl: filesEnv.publicBaseUrl,
+              logger: {
+                log: (event) => {
+                  logger.info(event.event, {
+                    ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
+                    ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
+                  });
+                },
+              },
+            }),
+          };
+        };
 
   let billingSecretInstance: BillingSecret | undefined;
   let billingPort: StripeBilling | undefined;
@@ -391,6 +469,37 @@ export function bindServices(
         logger.info(message, fields);
       },
     },
+    files: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      files,
+    },
+    bulletins: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      housekeepingLog: ({ step, errorClass }) => {
+        logger.info(`bulletins_${step}_failed`, { outcome: "failed", errorClass });
+      },
+      ports: bulletinPorts,
+    },
     entitlements: {
       checkout: shared.checkout,
       get kms() {
@@ -455,6 +564,8 @@ export function productionRoutes(env: ServiceEnv, pem: string): readonly GateRou
     ...lifeEventRoutes(bound.lifeEvents),
     ...minorViewRoutes(bound.minorView),
     ...engagementRoutes(bound.engagement),
+    ...filesRoutes(bound.files),
+    ...bulletinRoutes(bound.bulletins),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),
     ...billingRoutes(bound.billing),

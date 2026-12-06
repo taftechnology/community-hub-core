@@ -185,9 +185,16 @@ function isMelbourneReplica(filePath: string, root: string, resource: HclResourc
 
 function isViewerCertificate(filePath: string, root: string, resource: HclResource): boolean {
   return (
-    isUnder(filePath, root, ADMIN_STATIC_MODULE) &&
-    ((resource.type === "aws_acm_certificate" && resource.name === "admin") ||
-      (resource.type === "aws_acm_certificate_validation" && resource.name === "admin"))
+    (isUnder(filePath, root, ADMIN_STATIC_MODULE) && isCertificateNamed(resource, "admin")) ||
+    (isUnder(filePath, root, FILES_MODULE) && isCertificateNamed(resource, "files"))
+  );
+}
+
+function isCertificateNamed(resource: HclResource, name: string): boolean {
+  return (
+    (resource.type === "aws_acm_certificate" ||
+      resource.type === "aws_acm_certificate_validation") &&
+    resource.name === name
   );
 }
 
@@ -407,6 +414,7 @@ function validateBootstrapFile(
 
 const ENVELOPE_MODULE = path.join(INFRA_DIR, "modules", "aws-kms-envelope");
 const ADMIN_STATIC_MODULE = path.join(INFRA_DIR, "modules", "aws-admin-static");
+const FILES_MODULE = path.join(INFRA_DIR, "modules", "aws-files");
 const NETWORK_MODULE = path.join(INFRA_DIR, "modules", "aws-network");
 
 const ALLOWED_NETWORK_RULES = new Set(["task_https", "task_rds", "rds_postgres"]);

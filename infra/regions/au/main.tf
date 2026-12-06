@@ -254,6 +254,30 @@ module "ingress" {
   billing_secret_arn     = module.db_secrets.billing_secret_arn
   mail_from_address      = local.ses_enabled ? local.mail_from : null
   ses_configuration_set  = local.ses_enabled ? aws_sesv2_configuration_set.mail[0].configuration_set_name : null
+  files = {
+    bucket          = module.files.bucket_name
+    public_bucket   = module.files.public_bucket_name
+    public_base_url = module.files.public_base_url
+    distribution_id = module.files.distribution_id
+  }
+}
+
+module "files" {
+  source = "../../modules/aws-files"
+
+  aws_region   = var.aws_region
+  name         = local.name
+  environment  = var.environment
+  project      = "community-hub"
+  zone_name    = local.zone_name
+  zone_id      = coalesce(module.ingress.public_zone_id, "ZUNUSED")
+  admin_origin = "https://admin.${local.zone_name}"
+}
+
+resource "aws_iam_role_policy" "files" {
+  name   = "files"
+  role   = module.envelope.task_role_name
+  policy = module.files.task_policy
 }
 
 resource "aws_iam_role" "db_ops_execution" {
@@ -463,6 +487,8 @@ module "admin_static" {
   project     = "community-hub"
   zone_name   = local.zone_name
   zone_id     = coalesce(var.staging_zone_id, "ZUNUSED")
+
+  upload_origin = module.files.upload_origin
 }
 
 resource "aws_iam_role" "admin_publish" {

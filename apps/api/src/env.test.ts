@@ -471,4 +471,80 @@ describe("readServiceEnv", () => {
       }
     });
   });
+  describe("files variables", () => {
+    const files = {
+      FILES_BUCKET: "synthetic-private-files",
+      PUBLIC_FILES_BUCKET: "synthetic-public-files",
+      PUBLIC_FILES_BASE_URL: "https://files.example.test",
+      PUBLIC_FILES_DISTRIBUTION_ID: "ESYNTHETIC0001",
+    };
+
+    it("leaves files unset when none of the four is present", () => {
+      const read = readServiceEnv(complete(), pem);
+      expect(read.ok).toBe(true);
+      if (read.ok) {
+        expect(read.env.FILES).toBeUndefined();
+      }
+    });
+
+    it("reads all four together", () => {
+      const read = readServiceEnv({ ...complete(), ...files }, pem);
+      expect(read.ok).toBe(true);
+      if (read.ok) {
+        expect(read.env.FILES).toEqual({
+          bucket: files.FILES_BUCKET,
+          publicBucket: files.PUBLIC_FILES_BUCKET,
+          publicBaseUrl: files.PUBLIC_FILES_BASE_URL,
+          distributionId: files.PUBLIC_FILES_DISTRIBUTION_ID,
+        });
+      }
+    });
+
+    it.each(Object.keys(files))(
+      "fails startup when only %s is missing (three of four set)",
+      (key) => {
+        const source: NodeJS.ProcessEnv = { ...complete(), ...files };
+        delete source[key];
+        expect(readServiceEnv(source, pem)).toEqual({ ok: false });
+      },
+    );
+
+    it.each(Object.keys(files))("fails startup when only %s is set", (key) => {
+      const source: NodeJS.ProcessEnv = { ...complete(), [key]: files[key as keyof typeof files] };
+      expect(readServiceEnv(source, pem)).toEqual({ ok: false });
+    });
+
+    it("treats an empty value as unset", () => {
+      const source = { ...complete(), ...files, PUBLIC_FILES_BUCKET: "" };
+      expect(readServiceEnv(source, pem)).toEqual({ ok: false });
+    });
+
+    it.each([
+      "http://files.example.test",
+      "https://files.example.test/p",
+      "https://files.example.test/",
+      "https://files.example.test:8443",
+      "https://files.example.test?x=1",
+      "files.example.test",
+    ])("fails startup for the base URL %s", (url) => {
+      expect(readServiceEnv({ ...complete(), ...files, PUBLIC_FILES_BASE_URL: url }, pem)).toEqual({
+        ok: false,
+      });
+    });
+
+    it("fails startup for a bucket name that is not a bucket name or a bad distribution id", () => {
+      expect(
+        readServiceEnv({ ...complete(), ...files, FILES_BUCKET: "Not A Bucket" }, pem),
+      ).toEqual({ ok: false });
+      expect(
+        readServiceEnv({ ...complete(), ...files, PUBLIC_FILES_DISTRIBUTION_ID: "not an id" }, pem),
+      ).toEqual({ ok: false });
+    });
+
+    it("fails startup when the two buckets are the same bucket", () => {
+      expect(
+        readServiceEnv({ ...complete(), ...files, PUBLIC_FILES_BUCKET: files.FILES_BUCKET }, pem),
+      ).toEqual({ ok: false });
+    });
+  });
 });
