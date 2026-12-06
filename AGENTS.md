@@ -401,6 +401,8 @@ Never stage `docs/plans/*-report.md`, `.superpowers/`, or other session scratch.
 
 A CI check is added only when it has a real input **and** a must-fail fixture — never stubbed always-green. Omitted until then: dependency-cruiser module boundaries, manifest and plan-catalogue checks, identity/platform schema ownership scans beyond the provisional schema-rls checker, OpenAPI diff, live Terraform `plan`. A job is present and fail-closed, or absent — never present and silently skipping.
 
+**Docs-only pull requests.** A pull request into `main` is docs-only when every file it changes is under `docs/` or is a Markdown file at the repository root. Both sides of a rename count, so moving a code file into `docs/` is not docs-only. The `changes` job decides this. On a docs-only pull request, `static` installs dependencies and runs Prettier, secret scanning and traceability. It skips ESLint, typecheck, boundary checks and the dependency audit. `test`, `terraform`, `build-preview` and `admin-build` still report, but skip their steps, and each says so in its log. Any other changed file, a pull request into another branch, a push to `main`, or a failed `changes` job runs everything. Nothing that tests or builds read lives in `docs/` or in a root Markdown file. A change that makes one of them an input moves that file out of this rule first.
+
 **Stage 2 — Tests (every push)**
 
 - `pnpm test` — unit tests for `packages/kernel` and `packages/observability`; checker self-tests including `@community-hub/check-event-names` (must-fail fixtures must still fail). `apps/api` and `packages/crypto` run on the Node runner, and no package test script runs the Workers pool.
