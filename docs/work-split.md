@@ -1,6 +1,6 @@
 # Work split
 
-Status: draft
+Status: approved when the project owner merges PR 101
 Companion to [`roadmap.md`](roadmap.md) (what is left) and [`AGENTS.md`](../AGENTS.md) §2 (how each chunk is checked)
 
 Three people build in parallel. Each owns a lane. You take rows only from your own lane, in the order you choose (the order below is the suggested one). You write, check and merge your own chunks without waiting for anyone else. Nobody needs to ask "who takes this row?": the answer is here.

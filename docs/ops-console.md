@@ -213,6 +213,8 @@ Both plans include `module.engagement` (Mass Times), as Laravel does.
 
 **Decided.** Exactly [`architecture.md`](../architecture.md) §11.4: ticket reference, in-product approval, default **4-hour** time-box, scoped to named modules, every read audited; break-glass needs **two** `platform_security` people and the tenant is told afterwards; grants and break-glass **never** include a minor's details ([ADR 0017](adr/0017-childrens-data-access.md)).
 
+**Project owner decision (2026-12-06): admin sessions.** This replaces the in-product approval, the time box and the module scope above, once the area's ADR is written. An operator opens a client's community as its admin, to do what the community asked. Each session needs a ticket reference only: no approval in the product and no notice to the community. It lasts until the operator ends it, and never longer than the operator's own eight-hour sign-in. The operator can do everything an admin can. They never see sensitive data in any community: restricted and confidential fields stay masked, nothing about a minor is shown, and pastoral notes, certificates, per-donor giving, exports and the per-field View are refused. Every action is audited under the operator's id and appears in the community's audit log. The spec must stop an operator from reaching sensitive data another way, for example by inviting their own address or giving an account they control a role. Break-glass is unchanged.
+
 **Open for the spec.** Module list for scope; UI for tenant approvers; how operators invoke read APIs without personal data in URLs; break-glass ceremony details.
 
 ---
