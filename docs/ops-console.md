@@ -45,6 +45,8 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 
 **What operators can do (target).** Create an organisation and its first community; invite or attach the first community owner; view organisation and community directory metadata (ids, slugs, kind, region); suspend or close a community when the spec defines those states.
 
+**Community type (project owner, 2026-12-06).** Every community has a type, set by a `platform_admin` when the community is created and changeable later. Types come from a list kept in the `platform` schema, and a `platform_admin` can add a type from the console. The list starts with one type, `church` (shown as "Parish / church"). The type is shown and filterable in the directory. It decides which apps may list the community (App Registry `community_types`). It picks the community's default vertical pack (`church` → `faith-church`, for example "Mass Times" wording) and its default website template when the community is created. What a later type change does to existing wording and templates is settled in the spec.
+
 **What it replaces.** `provision-owner` one-off (`apps/api/src/provision-owner.ts`).
 
 **Data.** `platform.organisations`, `platform.communities` ([`architecture.md`](../architecture.md) §6, tenancy manifest). Identity user and access grants for the first owner (`identity` schema). **Proposed:** needs a table for community lifecycle state (for example active, suspended, closed) if not carried on existing columns — classification in the spec.

@@ -846,6 +846,8 @@ app_listings    app_id, community_id, status ('draft' | 'live' | 'hidden'), feat
 communities     id, org_id, slug, name, type, region, logo_url, public_location, verified
 ```
 
+`communities.type` comes from a type list in the `platform` schema. At launch the list holds only `church`. A `platform_admin` sets and changes it from the ops console. It drives app listing, the default vertical pack and the default website template (project owner, 2026-12-06; [`docs/ops-console.md`](docs/ops-console.md) §1).
+
 | Kind                     | What it is                                                                                                         | Example                                                   |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------- |
 | **Directory app**        | Store listing with a community picker. Shows **only** communities with a live `app_listings` row for this `app_id` | Parish Hub (`parish-hub-au`, region `au`, types `church`) |
