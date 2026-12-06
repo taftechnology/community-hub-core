@@ -492,6 +492,52 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/engagement/service-times/save",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, html: "<p>9am</p>", version: 0 } },
   ],
+  ["POST /v1/engagement/bulletins/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/engagement/bulletins/get",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/engagement/bulletins/view",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/engagement/bulletins/open",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/engagement/bulletins/download",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/engagement/bulletins/save",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        title: "T",
+        kind: "text",
+        html: "<p>x</p>",
+        status: "draft",
+        timeZone: "Australia/Sydney",
+      },
+    },
+  ],
+  [
+    "POST /v1/engagement/bulletins/set-status",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, status: "draft", timeZone: "Australia/Sydney" },
+    },
+  ],
+  [
+    "POST /v1/engagement/bulletins/duplicate",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/engagement/bulletins/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, ids: [ZERO_UUID] } },
+  ],
   [
     "POST /v1/files/uploads",
     {

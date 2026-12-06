@@ -90,7 +90,8 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
           route.pattern === "/v1/stripe/webhook") ||
         (route.largeBody === "content" &&
           route.method === "POST" &&
-          route.pattern === "/v1/engagement/service-times/save")
+          (route.pattern === "/v1/engagement/service-times/save" ||
+            route.pattern === "/v1/engagement/bulletins/save"))
       )
     ) {
       throw new RoutesRejected();

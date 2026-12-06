@@ -4,6 +4,14 @@ defineAuditAction("engagement.service_times.saved");
 defineAuditPurpose("engagement.service_times.saved");
 defineAuditAction("engagement.permission.denied");
 defineAuditPurpose("engagement.permission.denied");
+defineAuditAction("engagement.bulletin.saved");
+defineAuditPurpose("engagement.bulletin.saved");
+defineAuditAction("engagement.bulletin.status_changed");
+defineAuditPurpose("engagement.bulletin.status_changed");
+defineAuditAction("engagement.bulletin.duplicated");
+defineAuditPurpose("engagement.bulletin.duplicated");
+defineAuditAction("engagement.bulletin.deleted");
+defineAuditPurpose("engagement.bulletin.deleted");
 
 export { sanitiseServiceTimesHtml } from "../domain/sanitise.js";
 export { ServiceTimesError, type ServiceTimesErrorCode } from "../domain/error.js";
@@ -50,3 +58,4 @@ export {
   type BulletinsRepositoryDeps,
   type SaveBulletinInput,
 } from "../infrastructure/bulletins.js";
+export { recordBulletinUsage } from "../infrastructure/bulletins-usage.js";

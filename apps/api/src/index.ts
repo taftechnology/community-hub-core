@@ -29,10 +29,17 @@ import { householdRoutes, type HouseholdDeps } from "./household-routes.js";
 import { lifeEventRoutes, type LifeEventDeps } from "./life-event-routes.js";
 import { minorViewRoutes, type MinorViewDeps } from "./minor-view-routes.js";
 import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
+import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
 import { createCloudFrontCdn, createCloudFrontClient } from "./files/cloudfront-cdn.js";
 import { createS3Client, createS3ObjectStore } from "./files/s3-object-store.js";
-import { createFilesService, type FilesLogEvent, type ObjectStore } from "@community-hub/files";
+import { createBulletinsRepository } from "@community-hub/engagement";
+import {
+  createFilesService,
+  type FilesLogEvent,
+  type FilesService,
+  type ObjectStore,
+} from "@community-hub/files";
 import type { PublicFileCdn } from "@community-hub/files";
 import { entitlementRoutes, type EntitlementDeps } from "./entitlement-routes.js";
 import { billingWebhookRoutes } from "./billing-webhook.js";
@@ -169,6 +176,7 @@ export function bindServices(
   minorView: MinorViewDeps;
   engagement: EngagementDeps;
   files: FilesRouteDeps;
+  bulletins: BulletinRouteDeps;
   entitlements: EntitlementDeps;
   billing: BillingDeps;
   ops: OpsDeps;
@@ -279,10 +287,10 @@ export function bindServices(
     });
   };
   const filesEnv = env.FILES;
-  const files: FilesRouteDeps["files"] =
+  const buildFilesService =
     filesEnv === undefined
       ? undefined
-      : (sql) => {
+      : (sql: Parameters<typeof createFilesService>[0]["sql"]): FilesService => {
           filesStore ??= createS3ObjectStore({
             client: createS3Client(),
             bucket: filesEnv.bucket,
@@ -294,11 +302,38 @@ export function bindServices(
             distributionId: filesEnv.distributionId,
           });
           return createFilesService({
-            sql: sql as unknown as Parameters<typeof createFilesService>[0]["sql"],
+            sql,
             store: filesStore,
             cdn: filesCdn,
             logger: { log: filesLog },
           });
+        };
+  const files: FilesRouteDeps["files"] =
+    buildFilesService === undefined
+      ? undefined
+      : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]);
+  const bulletinPorts: BulletinRouteDeps["ports"] =
+    buildFilesService === undefined || filesEnv === undefined
+      ? undefined
+      : (sql) => {
+          const typed = sql as unknown as Parameters<typeof buildFilesService>[0];
+          const filesService = buildFilesService(typed);
+          return {
+            files: filesService,
+            bulletins: createBulletinsRepository({
+              sql: typed,
+              files: filesService,
+              publicBaseUrl: filesEnv.publicBaseUrl,
+              logger: {
+                log: (event) => {
+                  logger.info(event.event, {
+                    ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
+                    ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
+                  });
+                },
+              },
+            }),
+          };
         };
 
   let billingSecretInstance: BillingSecret | undefined;
@@ -448,6 +483,23 @@ export function bindServices(
       },
       files,
     },
+    bulletins: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      housekeepingLog: ({ step, errorClass }) => {
+        logger.info(`bulletins_${step}_failed`, { outcome: "failed", errorClass });
+      },
+      ports: bulletinPorts,
+    },
     entitlements: {
       checkout: shared.checkout,
       get kms() {
@@ -513,6 +565,7 @@ export function productionRoutes(env: ServiceEnv, pem: string): readonly GateRou
     ...minorViewRoutes(bound.minorView),
     ...engagementRoutes(bound.engagement),
     ...filesRoutes(bound.files),
+    ...bulletinRoutes(bound.bulletins),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),
     ...billingRoutes(bound.billing),

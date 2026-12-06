@@ -782,8 +782,20 @@ describe("assertRoutes", () => {
     ).not.toThrow();
   });
 
-  it('accepts largeBody: "content" only on POST /v1/engagement/service-times/save', () => {
+  it('accepts largeBody: "content" only on the two content save routes', () => {
     const handle = () => new Response(null, { status: 204 });
+    expect(() =>
+      assertRoutes([
+        {
+          method: "POST",
+          pattern: "/v1/engagement/bulletins/save",
+          surface: "tenant",
+          billing: "write",
+          largeBody: "content",
+          handle,
+        },
+      ]),
+    ).not.toThrow();
     expect(() =>
       assertRoutes([
         {
