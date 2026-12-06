@@ -159,6 +159,13 @@ Found by the Task 1 implementer, who stopped before committing. `packages/db/tes
 - **Task 1 also updates that file:** the second step applies a copy of the folder capped at `idx <= 26` with `applyMigrations`, the pattern of `persons-status-source-migration.integration.test.ts:155-176`, so it still proves that exactly `0026` expands existing rows. Its assertions stay.
 - **The new `0027` migration test uses the same capped pattern** (`idx <= 26` first, then `idx <= 27`), so the next migration does not break it.
 
+## Amendment A3 (2026-12-06): tests that pin a shape a task changes on purpose
+
+Found by the Task 2 implementer, who stopped before committing: `apps/api/src/access-flow.integration.test.ts:338, :369, :403` compare the live capabilities answer with an exact object, which Task 2 grows by three keys. This is the third stop of this kind (A1, A2).
+
+- **Rule for every task:** when a task changes on purpose an exact list, count, column set, response shape or migration sequence that an existing test pins, that existing test may be updated to the new value, and nothing else in it may change. The implementer lists each such file in the report with the assertion it changed. Relaxing an assertion (for example `toEqual` to `toMatchObject`, or removing a key from the expectation) is still forbidden, and a test that fails for any other reason is still a stop.
+- **Task 2 also updates** `apps/api/src/access-flow.integration.test.ts` (the three keys in the three expected objects: `true` for the holder of the catalogue with `groups.basic` on, `false` otherwise).
+
 ## Security-relevant settings: pin and weakening
 
 Each weakening is run once in a scratch tree by the reviewer agent's pin runner, the named test must fail, and the source is restored. Never committed.
