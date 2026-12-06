@@ -7,6 +7,7 @@ import { setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
 import { JOURNEYS } from "../journeys/index.js";
 import { parseRunArgs, runLive } from "./live.js";
+import { reportFromKeptRun } from "./report.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
 
 export interface BrowserHandle {
@@ -98,7 +99,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       return (await selftest(out)) ? 0 : 1;
     }
     if (command === "report") {
-      out.log("report: no run to report yet");
+      reportFromKeptRun(process.env, out);
       return 0;
     }
     const inputs = await loadInputs();

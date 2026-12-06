@@ -3,7 +3,8 @@ import { join } from "node:path";
 import type { Browser, Page } from "@playwright/test";
 
 import { realInboxDeps } from "./aws.js";
-import { cleanupAtExit, createEvidence } from "./evidence.js";
+import { cleanupAtExit, createEvidence, reportMarkdown } from "./evidence.js";
+import { printReportTable } from "./report.js";
 import { addressFor, createJourneyContext, type Invitee, type Journey } from "./journey.js";
 import { createLimiter } from "./limits.js";
 import type { Out } from "./out.js";
@@ -126,10 +127,12 @@ export async function runLive(run: LiveRun): Promise<number> {
     makeContext: (journey) => createJourneyContext(base, journey, emailOf(journey)),
   });
 
-  evidence.writeReport({
+  const report = {
     run: runId,
     journeys: [...results, ...skippedResults(run.journeys, selected)],
-  });
+  };
+  evidence.writeReport(report);
+  printReportTable(reportMarkdown(report), run.out);
   for (const result of results) {
     run.out.log(`result ${result.name}: ${result.status}`);
   }

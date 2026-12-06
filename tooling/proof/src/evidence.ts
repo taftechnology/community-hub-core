@@ -24,7 +24,7 @@ export interface Evidence {
   cleanup(): void;
 }
 
-function markdown(report: Report): string {
+export function reportMarkdown(report: Report): string {
   const rows = report.journeys.map(
     (journey) =>
       `| ${journey.name} | ${journey.status} | ${Math.round(journey.durationMs / 1000)} s |` +
@@ -65,7 +65,7 @@ export function createEvidence(options: {
     writeReport(report) {
       // Both texts are checked before either file is written.
       const json = options.out.json(report);
-      const md = assertSafe(markdown(report));
+      const md = assertSafe(reportMarkdown(report));
       writeFileSync(join(dir, "proof-report.json"), json, { mode: 0o600 });
       writeFileSync(join(dir, "proof-report.md"), md, { mode: 0o600 });
     },

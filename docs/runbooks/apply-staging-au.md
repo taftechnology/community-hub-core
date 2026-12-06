@@ -5270,7 +5270,7 @@ The default run covers the journeys that are not opt-in. `billing-readonly` and 
 
 The owner's journeys use the whole email-code cap: the owner signs in by email code four times (`auth-owner`, `billing`, `billing-readonly`, `billing-checkout`), and the server allows 4 starts in an hour for one address. So re-run owner journeys only with a fresh owner (above), or wait an hour from that address's first start. Never loop a failing journey.
 
-The report and the masked screenshots are written to `${PROOF_OUT}/ch-proof-<run>` (the temp folder if `PROOF_OUT` is unset), mode 0700, outside the repository. `--keep` holds them; without it the folder is deleted at exit, and the report with it. To re-run one journey, run `pnpm proof run --only <name> --keep` after a fresh owner. Open the screenshots from that folder only, and delete the folder when the diagnosis is done. `pnpm proof report` does not read a finished run yet; read `proof-report.md` in that folder.
+The report and the masked screenshots are written to `${PROOF_OUT}/ch-proof-<run>` (the temp folder if `PROOF_OUT` is unset), mode 0700, outside the repository. `--keep` holds them; without it the folder is deleted at exit, and the report with it. To re-run one journey, run `pnpm proof run --only <name> --keep` after a fresh owner. Open the screenshots from that folder only, and delete the folder when the diagnosis is done. `pnpm proof run` prints the report table when it ends, so it can be pasted even without `--keep`. `pnpm proof report` prints the table of the newest kept run in that folder, or says none is kept.
 
 ### First run only: check the stored message
 
@@ -5278,7 +5278,7 @@ Open one received sign-in message from the inbox bucket and confirm it carries t
 
 ### Evidence and park
 
-Paste `proof-report.md` into the pull request body, and nothing else from the run. It holds journey names, results, durations and counts only.
+Paste the report table (printed at the end of `pnpm proof run`, or by `pnpm proof report` for a kept run) into the pull request body, and nothing else from the run. It holds journey names, results, durations and counts only.
 
 Never put these in the pull request, a log, a screenshot or this runbook: an email code, a TOTP secret or code, a backup code, the set-up code, a token, an invitation link, a hostname, a slug, an account id, an owner address. Synthetic names on staging screens may appear in screenshots in the local folder only. If a value of that kind appears, stop and tell the project owner.
 
