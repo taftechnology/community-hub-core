@@ -652,13 +652,17 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     return toRecord(row);
   }
 
-  async function pdfUrl(scope: BulletinScope, id: string): Promise<string> {
+  async function pdfUrl(
+    scope: BulletinScope,
+    id: string,
+    disposition: "inline" | "attachment",
+  ): Promise<string> {
     const row = await readOne(scope, id);
     if (row.kind !== "pdf" || row.file_id === null) {
       throw new BulletinsError("invalid_input");
     }
     try {
-      return await files.openUrl(scope, row.file_id);
+      return await files.openUrl(scope, row.file_id, disposition);
     } catch (error) {
       throw mapFileError(error);
     }
@@ -666,12 +670,12 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
 
   /** A 5-minute link. Counts nothing: View already counted the view. */
   function open(scope: BulletinScope, id: string): Promise<string> {
-    return pdfUrl(scope, id);
+    return pdfUrl(scope, id, "inline");
   }
 
   /** A 5-minute link, and one download. */
   async function download(scope: BulletinScope, id: string): Promise<string> {
-    const url = await pdfUrl(scope, id);
+    const url = await pdfUrl(scope, id, "attachment");
     await withAppTransaction(sql, scope, async (tx) => {
       await tx`
         update app.bulletins

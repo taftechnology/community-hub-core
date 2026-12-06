@@ -38,6 +38,8 @@ export interface PresignGetInput {
   readonly expiresSeconds: number;
   readonly filename: string;
   readonly contentType: string;
+  /** "inline" opens the PDF in the browser; "attachment" saves it. */
+  readonly disposition: "inline" | "attachment";
 }
 
 /** The first bytes of an object, or "changed" when its ETag is no longer the one given. */

@@ -206,23 +206,28 @@ describe("delete", () => {
 });
 
 describe("presignGet", () => {
-  it("signs a download link with the filename and type, in Sydney", async () => {
-    const { store } = setup();
-    const url = new URL(
-      await store.presignGet({
-        key: "files/a",
-        expiresSeconds: 300,
-        filename: "bulletin.pdf",
-        contentType: "application/pdf",
-      }),
-    );
-    expect(url.origin).toBe(`https://${BUCKET}.s3.ap-southeast-2.amazonaws.com`);
-    expect(url.searchParams.get("X-Amz-Expires")).toBe("300");
-    expect(url.searchParams.get("response-content-disposition")).toBe(
-      'attachment; filename="bulletin.pdf"',
-    );
-    expect(url.searchParams.get("response-content-type")).toBe("application/pdf");
-  });
+  it.each([
+    ["inline", 'inline; filename="bulletin.pdf"'],
+    ["attachment", 'attachment; filename="bulletin.pdf"'],
+  ] as const)(
+    "signs a %s link with the filename and type, in Sydney",
+    async (disposition, header) => {
+      const { store } = setup();
+      const url = new URL(
+        await store.presignGet({
+          key: "files/a",
+          expiresSeconds: 300,
+          filename: "bulletin.pdf",
+          contentType: "application/pdf",
+          disposition,
+        }),
+      );
+      expect(url.origin).toBe(`https://${BUCKET}.s3.ap-southeast-2.amazonaws.com`);
+      expect(url.searchParams.get("X-Amz-Expires")).toBe("300");
+      expect(url.searchParams.get("response-content-disposition")).toBe(header);
+      expect(url.searchParams.get("response-content-type")).toBe("application/pdf");
+    },
+  );
 });
 
 describe("failures", () => {

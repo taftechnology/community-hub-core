@@ -487,22 +487,22 @@ describe("public copies", () => {
     const id = await upload();
     await service.completeUpload(scope, manager, id);
     await expect(service.publishCopy(scope, id)).rejects.toMatchObject({ code: "not_ready" });
-    await expect(service.openUrl(scope, id)).rejects.toMatchObject({ code: "not_ready" });
+    await expect(service.openUrl(scope, id, "inline")).rejects.toMatchObject({ code: "not_ready" });
   });
 
   it("openUrl lasts 5 minutes and always names the file bulletin.pdf", async () => {
     const id = await ready();
-    await service.openUrl(scope, id);
+    await service.openUrl(scope, id, "inline");
+    await service.openUrl(scope, id, "attachment");
+    const base = {
+      key: fileKey(scope, id),
+      expiresSeconds: 300,
+      filename: "bulletin.pdf",
+      contentType: "application/pdf",
+    };
     expect(store.callsOf("presignGet")).toEqual([
-      {
-        op: "presignGet",
-        args: {
-          key: fileKey(scope, id),
-          expiresSeconds: 300,
-          filename: "bulletin.pdf",
-          contentType: "application/pdf",
-        },
-      },
+      { op: "presignGet", args: { ...base, disposition: "inline" } },
+      { op: "presignGet", args: { ...base, disposition: "attachment" } },
     ]);
   });
 

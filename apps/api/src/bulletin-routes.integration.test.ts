@@ -481,6 +481,11 @@ describe("bulletin routes integration tests (real DB, in-memory file store)", ()
 
     const gets = store.callsOf("presignGet").slice(before);
     expect(gets).toHaveLength(2);
+    // Open shows the PDF in the browser; Download saves it.
+    expect(gets.map((c) => (c.args as { disposition: string }).disposition)).toEqual([
+      "inline",
+      "attachment",
+    ]);
     for (const call of gets) {
       expect((call.args as { filename: string }).filename).toBe("bulletin.pdf");
     }

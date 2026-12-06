@@ -511,14 +511,19 @@ export function createFilesService(deps: FilesServiceDeps) {
     return row;
   }
 
-  /** A short-lived download link. The filename is always fixed. */
-  async function openUrl(scope: Scope, fileId: string): Promise<string> {
+  /** A short-lived link, shown in the browser or saved. The filename is always fixed. */
+  async function openUrl(
+    scope: Scope,
+    fileId: string,
+    disposition: "inline" | "attachment",
+  ): Promise<string> {
     const row = await readyRow(scope, fileId);
     return store.presignGet({
       key: fileKey(scope, row.id),
       expiresSeconds: OPEN_EXPIRES_SECONDS,
       filename: DOWNLOAD_FILENAME,
       contentType: PDF,
+      disposition,
     });
   }
 

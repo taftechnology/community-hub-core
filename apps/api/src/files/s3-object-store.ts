@@ -213,7 +213,7 @@ export function createS3ObjectStore(options: S3ObjectStoreOptions): ObjectStore 
           new GetObjectCommand({
             Bucket: bucket,
             Key: input.key,
-            ResponseContentDisposition: `attachment; filename="${input.filename}"`,
+            ResponseContentDisposition: `${input.disposition}; filename="${input.filename}"`,
             ResponseContentType: input.contentType,
           }),
           { expiresIn: input.expiresSeconds },

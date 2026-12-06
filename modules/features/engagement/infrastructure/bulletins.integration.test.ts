@@ -568,7 +568,12 @@ describe("counters and links", () => {
     expect(await repo.download(scope, saved.id)).toBe("https://download.invalid/signed");
     const after = await repo.get(scope, saved.id);
     expect(after).toMatchObject({ views: 1, downloads: 1 });
-    for (const call of store.callsOf("presignGet")) {
+    const gets = store.callsOf("presignGet");
+    expect(gets.map((c) => (c.args as { disposition: string }).disposition)).toEqual([
+      "inline",
+      "attachment",
+    ]);
+    for (const call of gets) {
       expect(call.args).toMatchObject({ filename: "bulletin.pdf", expiresSeconds: 300 });
     }
   });
