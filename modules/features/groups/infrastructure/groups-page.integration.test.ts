@@ -140,7 +140,7 @@ async function seedWorld(): Promise<World> {
       });
     await add(choir.id, leaderId, "leader", "admin");
     await add(choir.id, memberId, "member", "admin");
-    await add(choir.id, hiddenId, "member", "admin");
+    await add(choir.id, hiddenId, "leader", "admin");
     await add(choir.id, childId, "member", "admin");
     await add(choir.id, childTwoId, "member", "admin");
     await add(choir.id, childLeaderId, "leader", "admin");
@@ -355,11 +355,18 @@ describe("listGroupsPage: people", () => {
   });
 
   it("pin 13: a hidden contact is in no count, no leader list and no detail", async () => {
-    // The hidden adult was a Choir member before it was hidden.
-    const result = await h.inScope(world.scope, (tx) =>
-      listGroupsPage(tx, kms, KEY_ARN, page(world, "admin", { status: "all" })),
-    );
-    expect(JSON.stringify(result)).not.toContain("Hiddenwick");
+    for (const view of ["presence", "admin"] as const) {
+      const result = await h.inScope(world.scope, (tx) =>
+        listGroupsPage(tx, kms, KEY_ARN, page(world, view, { status: "all" })),
+      );
+      const choir = result.items.find((item) => item.name === "Choir");
+      // The hidden adult led the Choir before it was hidden. It is not a leader, not a member and
+      // not in the cards: 2 adults, plus 3 children for an admin view.
+      expect(choir?.leaders.map((leader) => leader.personId)).toEqual([world.leaderId]);
+      expect(choir?.memberCount).toBe(view === "admin" ? 5 : 2);
+      expect(result.counts.totalMembers).toBe(view === "admin" ? 7 : 3);
+      expect(JSON.stringify(result)).not.toContain("Hiddenwick");
+    }
     const detail = await h.inScope(world.scope, (tx) =>
       readGroupDetail(tx, kms, KEY_ARN, {
         groupId: world.choirId,
