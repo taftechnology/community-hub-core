@@ -316,6 +316,14 @@ None. Laravel has no SaaS billing: no Stripe, no plans, no setup fee and no disc
   - a Price's `metadata` can be updated after creation;
   - Checkout accepts `expires_at` 35 minutes ahead, and refuses less than 30;
   - `checkout.sessions.expire` refuses a completed session with an error the route can tell apart.
+
+  **Results (2026-12-06, the project owner's assistant, Stripe test mode, staging sandbox, probe objects tagged `ch_probe=a6a`):**
+  - **Yes.** A subscription Checkout with a 14-day trial, an AUD 150 one-time line and a 10% exclusive tax rate on each line shows AUD 165 due now: the one-time line is AUD 150 plus AUD 15 GST, and the recurring line is 0 during the trial.
+  - **Yes.** After `transfer_lookup_key`, the old Price has no lookup key and its metadata is unchanged.
+  - **Yes.** Updating a Price's `metadata` after creation succeeds.
+  - **Yes.** `expires_at` 36 minutes ahead is accepted. Under 30 minutes is refused: "must be at least 30 minutes from Checkout Session creation".
+  - **Partly.** Expiring a session that is not open fails with `invalid_request_error` and **no error code**. Only the message names the status. So the route does not parse the error: after any expire failure it reads the session again and branches on its `status` (`complete`: the old session is kept and the claim released with `409 {"error":"checkout_open"}` until its webhook arrives; `expired`: carry on). A completed session was not tried, because completing one needs a card entered on Stripe's page; the read-again rule covers it.
+
 - **Staging proof:** this chunk is covered by the next milestone staging proof after it merges (AGENTS.md §6), using the A1 harness's billing journey extended with a sign-up that carries the setup fee. The pull request body names that proof.
 - **ADR number:** 0027 assumes A2 takes 0025 and A5 takes 0026. Whichever of the three merges later renumbers, as for migrations.
 - **Before the first exclusive settings row:** confirm in the runbook that production has no live subscription.
