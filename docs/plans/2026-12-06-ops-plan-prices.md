@@ -3,7 +3,7 @@ Spec: docs/specs/2026-12-06-ops-plan-prices.md
 # Plan: Plan prices, the setup fee and GST in the ops console
 
 Slug: ops-plan-prices
-Status: draft
+Status: approved (2026-12-06, Abdus Salam)
 Branch: feat/2026-12-06-ops-plan-prices
 Sensitive: yes (money). The owner's assistant runs the second review in a fresh session when the PR opens.
 
