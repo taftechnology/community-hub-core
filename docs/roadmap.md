@@ -36,16 +36,16 @@ Update the snapshot and the row in the **same PR**, last commit on the chunk bra
 
 The first parish starts fresh on core (project owner, 2026-12-06). It needs these rows before it goes live. Everything else follows after launch. Lanes and build order: [`work-split.md`](work-split.md).
 
-| Area               | Day-one rows                                                                                                                                                                  |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Ops console        | Communities and first admin (with community type), Modules per community, Plan prices and setup fee, Operators and operator audit view, Mobile app listings, Receipt wording  |
-| People and account | Groups screen, Contact Details parity, Users & Roles parity, Community memberships endpoint, Tenant session audit, Profile Settings, Help & Support, Family Records: children |
-| Engagement         | Community Info, Notice Board, Bulletins (with media storage), Events (free RSVP), Forms + Enquiries, Announcement email and push, Broadcast Messages, Dashboard               |
-| Mobile             | Mobile home CMS + Parish Hub                                                                                                                                                  |
-| Website            | Website host contract freeze, Public Content API, Content, Jellycube host adapter, Host islands (`forms.embed`, `engagement.rsvp`, `giving.donate`)                           |
-| Money              | GivingJar capabilities, Giving                                                                                                                                                |
+| Area               | Day-one rows                                                                                                                                                                                                                                       |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ops console        | Support access (admin sessions; break-glass may follow after launch), Communities and first admin (with community type), Modules per community, Plan prices and setup fee, Operators and operator audit view, Mobile app listings, Receipt wording |
+| People and account | Groups screen, Contact Details parity, Users & Roles parity, Community memberships endpoint, Tenant session audit, Profile Settings, Help & Support, Family Records: children                                                                      |
+| Engagement         | Community Info, Notice Board, Bulletins (with media storage), Events (free RSVP), Forms + Enquiries, Announcement email and push, Broadcast Messages, Dashboard                                                                                    |
+| Mobile             | Mobile home CMS + Parish Hub                                                                                                                                                                                                                       |
+| Website            | Website host contract freeze, Public Content API, Content, Jellycube host adapter, Host islands (`forms.embed`, `engagement.rsvp`, `giving.donate`)                                                                                                |
+| Money              | GivingJar capabilities, Giving                                                                                                                                                                                                                     |
 
-After launch: Support access (admin sessions and break-glass; neither exists at launch, so until this row ships operators have no tenant access beyond the second-factor reset and set-up code), Restore one community, Usage views, Life events parity, Pastoral notes, Set-up code for resets and invitees, paid RSVP, the other host islands, Freshness notification, Embedded editor + parish template, Membership, Commerce, Records, Certifications, Volunteers, Safeguarding.
+After launch: break-glass (part of Support access), Restore one community, Usage views, Life events parity, Pastoral notes, Set-up code for resets and invitees, paid RSVP, the other host islands, Freshness notification, Embedded editor + parish template, Membership, Commerce, Records, Certifications, Volunteers, Safeguarding.
 
 ---
 
