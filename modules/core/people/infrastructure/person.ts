@@ -18,6 +18,7 @@ import {
   type PersonStatus,
   resolveAge,
 } from "../domain/person.js";
+import { recordPersonActivity } from "./activity.js";
 import { findDuplicateHolder } from "./duplicate-holder.js";
 import { lockVisibleHousehold } from "./household-lock.js";
 import { openHouseholdLabel } from "./household.js";
@@ -314,20 +315,12 @@ export async function createPerson(
           ${input.now}
         )
       `;
-      const activityId = newId();
-      await sp`
-        insert into app.person_activity (
-          id, org_id, community_id, person_id, actor_user_id, kind, occurred_at
-        ) values (
-          ${activityId}::uuid,
-          current_setting('app.org_id')::uuid,
-          current_setting('app.community_id')::uuid,
-          ${personId}::uuid,
-          ${input.actorUserId}::uuid,
-          'created',
-          ${input.now}
-        )
-      `;
+      await recordPersonActivity(sp, {
+        personId,
+        kind: "created",
+        actorUserId: input.actorUserId,
+        now: input.now,
+      });
     });
   } catch (error) {
     const duplicate = duplicateError(error);

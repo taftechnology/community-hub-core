@@ -1,30 +1,240 @@
-import type { AppTransaction } from "@community-hub/db";
+import { newId, type AppTransaction } from "@community-hub/db";
+import type { TransactionSql } from "postgres";
 
+import { PeopleError } from "../domain/error.js";
 import { personIsMinor } from "./access-facts.js";
 
-type ActivityView = {
-  id: string;
-  kind: string;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+// The most entries the reader returns.
+export const ACTIVITY_LIMIT = 100;
+
+// The kinds `app.person_activity.kind` accepts (migration 0027).
+export const PERSON_ACTIVITY_KINDS = [
+  "created",
+  "tagged",
+  "untagged",
+  "guardian_linked",
+  "guardian_unlinked",
+  "updated",
+  "group_added",
+  "group_removed",
+  "group_role_changed",
+  "household_joined",
+  "household_left",
+  "life_event_added",
+  "life_event_updated",
+  "status_changed",
+] as const;
+
+export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
+
+// Kinds that were written before `detail` existed. They carry no detail and keep writing exactly
+// as before, including on a child's row (the guardian kinds).
+const LEGACY_KINDS: readonly PersonActivityKind[] = [
+  "created",
+  "tagged",
+  "untagged",
+  "guardian_linked",
+  "guardian_unlinked",
+];
+
+// Field names an `updated` entry may name: the keys of an update's changes. Never a value.
+export const PERSON_ACTIVITY_FIELDS = [
+  "givenName",
+  "familyName",
+  "email",
+  "phone",
+  "dateOfBirth",
+  "gender",
+  "address",
+  "source",
+] as const;
+
+export type PersonActivityField = (typeof PERSON_ACTIVITY_FIELDS)[number];
+
+export type PersonActivityDetail =
+  | { fields: PersonActivityField[] }
+  | { groupId: string }
+  | { groupId: string; role: "leader" | "member" }
+  | { householdId: string }
+  | { lifeEventId: string }
+  | { status: "active" | "inactive" };
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
+function onlyKeys(value: Record<string, unknown>, keys: readonly string[]): boolean {
+  const own = Object.keys(value);
+  return own.length === keys.length && keys.every((key) => own.includes(key));
+}
+
+function isField(value: unknown): value is PersonActivityField {
+  return typeof value === "string" && (PERSON_ACTIVITY_FIELDS as readonly string[]).includes(value);
+}
+
+// The detail a kind may carry, or null when the input is not exactly that shape: only the keys
+// the spec allows for the kind, each from a fixed list or an id. A value, a name or free text is
+// never accepted.
+function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDetail | null | "bad" {
+  if (LEGACY_KINDS.includes(kind)) {
+    return input === undefined || input === null ? null : "bad";
+  }
+  if (!isRecord(input)) {
+    return "bad";
+  }
+  switch (kind) {
+    case "updated": {
+      const fields = input.fields;
+      if (
+        !onlyKeys(input, ["fields"]) ||
+        !Array.isArray(fields) ||
+        fields.length === 0 ||
+        !fields.every(isField) ||
+        new Set(fields).size !== fields.length
+      ) {
+        return "bad";
+      }
+      return { fields: [...fields] };
+    }
+    case "group_added":
+    case "group_removed":
+      return onlyKeys(input, ["groupId"]) && isUuid(input.groupId)
+        ? { groupId: input.groupId }
+        : "bad";
+    case "group_role_changed":
+      return onlyKeys(input, ["groupId", "role"]) &&
+        isUuid(input.groupId) &&
+        (input.role === "leader" || input.role === "member")
+        ? { groupId: input.groupId, role: input.role }
+        : "bad";
+    case "household_joined":
+    case "household_left":
+      return onlyKeys(input, ["householdId"]) && isUuid(input.householdId)
+        ? { householdId: input.householdId }
+        : "bad";
+    case "life_event_added":
+    case "life_event_updated":
+      return onlyKeys(input, ["lifeEventId"]) && isUuid(input.lifeEventId)
+        ? { lifeEventId: input.lifeEventId }
+        : "bad";
+    case "status_changed":
+      return onlyKeys(input, ["status"]) &&
+        (input.status === "active" || input.status === "inactive")
+        ? { status: input.status }
+        : "bad";
+    default:
+      return "bad";
+  }
+}
+
+export type RecordPersonActivityInput = {
+  personId: string;
+  kind: PersonActivityKind;
   actorUserId: string | null;
-  occurredAt: Date;
+  now: Date;
+  detail?: PersonActivityDetail | null;
 };
 
-function timeThenId(left: ActivityView, right: ActivityView): number {
-  const difference = left.occurredAt.getTime() - right.occurredAt.getTime();
-  if (difference !== 0) {
-    return difference;
+async function visiblePersonIsMinor(tx: TransactionSql, personId: string): Promise<boolean | null> {
+  const rows = await tx<{ is_minor: boolean }[]>`
+    select is_minor
+    from app.persons
+    where id = ${personId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
+  `;
+  const row = rows[0];
+  return row === undefined ? null : row.is_minor;
+}
+
+// The one writer of `app.person_activity`. It takes the open transaction (or a savepoint of it),
+// so the row commits or rolls back with the change it records. The detail is checked against the
+// keys the spec allows for the kind and anything else is refused with `invalid_input`. A kind that
+// existed before `detail` keeps writing as it always did (the guardian kinds on the child's row).
+// Every other kind writes for an adult only: a minor, or a person that is not visible, gets no row
+// and the answer is false.
+export async function recordPersonActivity(
+  tx: TransactionSql,
+  input: RecordPersonActivityInput,
+): Promise<boolean> {
+  if (
+    !(PERSON_ACTIVITY_KINDS as readonly string[]).includes(input.kind) ||
+    !isUuid(input.personId) ||
+    (input.actorUserId !== null && !isUuid(input.actorUserId)) ||
+    !(input.now instanceof Date)
+  ) {
+    throw new PeopleError("invalid_input");
   }
-  if (left.id < right.id) {
-    return -1;
+  const detail = detailFor(input.kind, input.detail);
+  if (detail === "bad") {
+    throw new PeopleError("invalid_input");
   }
-  if (left.id > right.id) {
-    return 1;
+  if (
+    !LEGACY_KINDS.includes(input.kind) &&
+    (await visiblePersonIsMinor(tx, input.personId)) !== false
+  ) {
+    return false;
   }
-  return 0;
+  const detailJson = detail === null ? null : JSON.stringify(detail);
+  await tx`
+    insert into app.person_activity (
+      id, org_id, community_id, person_id, actor_user_id, kind, occurred_at, detail
+    ) values (
+      ${newId()}::uuid,
+      current_setting('app.org_id')::uuid,
+      current_setting('app.community_id')::uuid,
+      ${input.personId}::uuid,
+      ${input.actorUserId}::uuid,
+      ${input.kind},
+      ${input.now},
+      ${detailJson}::text::jsonb
+    )
+  `;
+  return true;
+}
+
+export type ActivityView = {
+  id: string;
+  kind: PersonActivityKind;
+  actorUserId: string | null;
+  occurredAt: Date;
+  detail: PersonActivityDetail | null;
+};
+
+type StoredActivity = {
+  id: string;
+  kind: string;
+  actor_user_id: string | null;
+  occurred_at: Date;
+  detail: unknown;
+};
+
+function storedDetail(kind: PersonActivityKind, stored: unknown): PersonActivityDetail | null {
+  let value = stored;
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value) as unknown;
+    } catch {
+      return null;
+    }
+  }
+  if (value === null || value === undefined) {
+    return null;
+  }
+  // A row whose detail is not what the writer allows for its kind reads as having none.
+  const checked = detailFor(kind, value);
+  return checked === "bad" ? null : checked;
 }
 
 // A child's activity is not listed: the answer for a minor is the null given for a person that
-// does not exist.
+// does not exist. Newest first, at most ACTIVITY_LIMIT entries.
 export async function listPersonActivity(
   tx: AppTransaction,
   personId: string,
@@ -32,19 +242,26 @@ export async function listPersonActivity(
   if ((await personIsMinor(tx, personId)) !== false) {
     return null;
   }
-  const rows = await tx<
-    { id: string; kind: string; actor_user_id: string | null; occurred_at: Date }[]
-  >`
-    select id::text as id, kind, actor_user_id::text as actor_user_id, occurred_at
+  const rows = await tx<StoredActivity[]>`
+    select
+      id::text as id,
+      kind,
+      actor_user_id::text as actor_user_id,
+      occurred_at,
+      detail
     from app.person_activity
     where person_id = ${personId}::uuid
+    order by occurred_at desc, id desc
+    limit ${ACTIVITY_LIMIT}
   `;
-  return rows
-    .map((row) => ({
+  return rows.map((row) => {
+    const kind = row.kind as PersonActivityKind;
+    return {
       id: row.id,
-      kind: row.kind,
+      kind,
       actorUserId: row.actor_user_id,
       occurredAt: row.occurred_at,
-    }))
-    .sort(timeThenId);
+      detail: storedDetail(kind, row.detail),
+    };
+  });
 }

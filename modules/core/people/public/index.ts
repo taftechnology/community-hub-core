@@ -141,7 +141,17 @@ export {
   type GuardianInput,
   type UnlinkGuardianInput,
 } from "../infrastructure/guardian.js";
-export { listPersonActivity } from "../infrastructure/activity.js";
+export {
+  listPersonActivity,
+  PERSON_ACTIVITY_FIELDS,
+  PERSON_ACTIVITY_KINDS,
+  recordPersonActivity,
+  type ActivityView,
+  type PersonActivityDetail,
+  type PersonActivityField,
+  type PersonActivityKind,
+  type RecordPersonActivityInput,
+} from "../infrastructure/activity.js";
 export { attachTag, createTag, detachTag, listPersonTags } from "../infrastructure/tags.js";
 export { openPersonFieldKeys } from "../infrastructure/person-keys.js";
 // The one reader of a child's field. Only the Community Admin's View service imports it (pin 41).

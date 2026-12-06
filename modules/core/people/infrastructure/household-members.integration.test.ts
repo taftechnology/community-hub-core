@@ -1580,9 +1580,9 @@ describe("household members: add adult", () => {
         from app.person_activity
         where person_id = ${result.personId}::uuid
       `;
-      expect(activity).toHaveLength(1);
-      expect(activity[0]!.kind).toBe("created");
-      expect(activity[0]!.person_id).toBe(result.personId);
+      expect(activity).toHaveLength(2);
+      expect(activity.map((row) => row.kind).sort()).toEqual(["created", "household_joined"]);
+      expect(activity.every((row) => row.person_id === result.personId)).toBe(true);
 
       const usage = await tx<{ count: number }[]>`
         select coalesce(sum(success_count), 0)::int as count

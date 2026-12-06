@@ -319,6 +319,10 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     },
   ],
   [
+    "POST /v1/people/activity",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, personId: ZERO_UUID } },
+  ],
+  [
     "POST /v1/people/create",
     {
       hostname: API_HOSTNAME,

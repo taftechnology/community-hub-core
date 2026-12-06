@@ -12,6 +12,8 @@ import {
   peopleErrorBody,
   peopleSummaryBody,
   peopleSummaryResponse,
+  personActivityBody,
+  personActivityResponse,
   personDeleteBody,
   personDeleteResponse,
   personRestoreBody,
@@ -1023,5 +1025,82 @@ describe("the View contracts for a child's fields", () => {
       minorViewErrorBody.safeParse({ code: "fresh_required", personId: VALID_UUID }).success,
     ).toBe(false);
     expect(minorViewErrorBody.safeParse({}).success).toBe(false);
+  });
+});
+
+describe("the activity contracts", () => {
+  const entry = {
+    id: VALID_UUID,
+    kind: "updated",
+    detail: { fields: ["phone", "address"] },
+    actorName: "Aurelia Marchetti",
+    actorKind: "staff",
+    occurredAt: "2026-12-06T01:02:03.000Z",
+  };
+
+  it("the body takes a community slug and a person id and nothing else", () => {
+    expect(
+      personActivityBody.safeParse({ communitySlug: "parish-au", personId: VALID_UUID }).success,
+    ).toBe(true);
+    for (const body of [
+      { communitySlug: "parish-au" },
+      { communitySlug: "parish-au", personId: "nope" },
+      { communitySlug: "parish-au", personId: VALID_UUID, limit: 5 },
+      { communitySlug: "parish-au", personId: VALID_UUID, childView: "admin" },
+    ]) {
+      expect(personActivityBody.safeParse(body).success, JSON.stringify(body)).toBe(false);
+    }
+  });
+
+  it("the response carries ids, kinds, field names and a who, at most 100 entries", () => {
+    expect(personActivityResponse.safeParse({ items: [] }).success).toBe(true);
+    expect(personActivityResponse.safeParse({ items: [entry] }).success).toBe(true);
+    expect(
+      personActivityResponse.safeParse({
+        items: [
+          { ...entry, kind: "created", detail: null, actorName: null, actorKind: "system" },
+          {
+            ...entry,
+            kind: "group_role_changed",
+            detail: { groupId: VALID_UUID, groupName: "Choir", role: "leader" },
+          },
+          { ...entry, kind: "group_removed", detail: { groupId: VALID_UUID, groupName: null } },
+          { ...entry, kind: "household_joined", detail: { householdId: VALID_UUID } },
+          { ...entry, kind: "life_event_added", detail: { lifeEventId: VALID_UUID } },
+          { ...entry, kind: "status_changed", detail: { status: "inactive" } },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      personActivityResponse.safeParse({ items: Array.from({ length: 101 }, () => entry) }).success,
+    ).toBe(false);
+  });
+
+  it("the response refuses a value, a family label, a guardian kind or an extra key", () => {
+    for (const bad of [
+      { ...entry, detail: { fields: ["phone"], value: "+61400555101" } },
+      { ...entry, detail: { fields: ["notes"] } },
+      { ...entry, detail: { fields: [] } },
+      {
+        ...entry,
+        kind: "household_joined",
+        detail: { householdId: VALID_UUID, label: "Marchetti" },
+      },
+      {
+        ...entry,
+        kind: "household_joined",
+        detail: { householdId: VALID_UUID, householdLabel: "M" },
+      },
+      { ...entry, kind: "guardian_linked", detail: null },
+      { ...entry, kind: "guardian_unlinked", detail: null },
+      { ...entry, actorKind: "user" },
+      { ...entry, actorUserId: VALID_UUID },
+      { ...entry, label: "Marchetti" },
+    ]) {
+      expect(personActivityResponse.safeParse({ items: [bad] }).success, JSON.stringify(bad)).toBe(
+        false,
+      );
+    }
+    expect(personActivityResponse.safeParse({ items: [], extra: 1 }).success).toBe(false);
   });
 });

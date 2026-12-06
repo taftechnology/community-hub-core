@@ -14,6 +14,7 @@ import {
   type PersonGender,
   resolveAge,
 } from "../domain/person.js";
+import { PERSON_ACTIVITY_FIELDS, recordPersonActivity } from "./activity.js";
 import { findDuplicateHolder } from "./duplicate-holder.js";
 import { derivePersonFieldKeys } from "./person-keys.js";
 
@@ -391,6 +392,16 @@ export async function updatePerson(
     }
     throw error;
   }
+
+  // Field names only, never a value, in the fixed order of the list.
+  const changed = PERSON_ACTIVITY_FIELDS.filter((field) => changes[field] !== undefined);
+  await recordPersonActivity(tx, {
+    personId: input.personId,
+    kind: "updated",
+    actorUserId: input.actorUserId,
+    now,
+    detail: { fields: changed },
+  });
 
   const rec = actor(input.actorUserId);
   await appendAuditEvent(tx, {

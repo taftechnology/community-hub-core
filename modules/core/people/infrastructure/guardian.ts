@@ -1,6 +1,7 @@
 import { appendAuditEvent, newId, type AppTransaction } from "@community-hub/db";
 
 import { PeopleError } from "../domain/error.js";
+import { recordPersonActivity } from "./activity.js";
 import { lockVisibleHousehold } from "./household-lock.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -133,20 +134,13 @@ export async function linkGuardian(
           ${input.manage}
         )
       `;
-      const activityId = newId();
-      await sp`
-        insert into app.person_activity (
-          id, org_id, community_id, person_id, actor_user_id, kind, occurred_at
-        ) values (
-          ${activityId}::uuid,
-          current_setting('app.org_id')::uuid,
-          current_setting('app.community_id')::uuid,
-          ${input.childPersonId}::uuid,
-          ${input.actorUserId}::uuid,
-          'guardian_linked',
-          ${input.now}
-        )
-      `;
+      // On the child's row, as ever: the reader refuses a minor, so it is never shown.
+      await recordPersonActivity(sp, {
+        personId: input.childPersonId,
+        kind: "guardian_linked",
+        actorUserId: input.actorUserId,
+        now: input.now,
+      });
     });
   } catch (error) {
     if (duplicateLink(error)) {
@@ -259,20 +253,12 @@ export async function unlinkGuardian(
     throw new PeopleError("not_found");
   }
 
-  const activityId = newId();
-  await tx`
-    insert into app.person_activity (
-      id, org_id, community_id, person_id, actor_user_id, kind, occurred_at
-    ) values (
-      ${activityId}::uuid,
-      current_setting('app.org_id')::uuid,
-      current_setting('app.community_id')::uuid,
-      ${link.child_person_id}::uuid,
-      ${input.actorUserId}::uuid,
-      'guardian_unlinked',
-      ${input.now}
-    )
-  `;
+  await recordPersonActivity(tx, {
+    personId: link.child_person_id,
+    kind: "guardian_unlinked",
+    actorUserId: input.actorUserId,
+    now: input.now,
+  });
 
   const recorded = actor(input.actorUserId);
   await appendAuditEvent(tx, {

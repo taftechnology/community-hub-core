@@ -11,6 +11,9 @@ import {
   listPeopleBody,
   peopleSummaryBody,
   type PeopleSummaryResponse,
+  personActivityBody,
+  type PersonActivityEntry,
+  type PersonActivityResponse,
   personDeleteBody,
   type PersonDeleteResponse,
   personRestoreBody,
@@ -28,9 +31,11 @@ import {
   guardianHasMinorLink,
   hidePerson,
   listDeletedPersons,
+  listPersonActivity,
   listPersons,
   lockPersonForDelete,
   PeopleError,
+  readLinkedContacts,
   restorePerson,
   setPersonStatus,
   summarisePersons,
@@ -456,6 +461,101 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
     );
   }
 
+  // A contact's activity log, for people.manage. The person must be an adult in this community: a
+  // minor, a person in another community or organisation and one that does not exist all answer an
+  // empty 404. Entries carry kinds, ids, field names and who, never a value or a family label.
+  async function activity(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, personActivityBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    return deps.checkout("app", (sql) =>
+      withAppTransaction(sql, scope, async (tx) => {
+        const allowed = await holdsPermission(tx, actor.userId, MANAGE);
+        if (!allowed) {
+          await appendAuditEvent(tx, {
+            actorKind: "user",
+            actorId: actor.userId,
+            action: DENIED,
+            purpose: DENIED,
+            targetIds: [scope.orgId, scope.communityId],
+          });
+          return finish(request, noStore(empty(403)));
+        }
+
+        try {
+          const rows = await listPersonActivity(tx, body.personId);
+          if (rows === null) {
+            return finish(request, noStore(empty(404)));
+          }
+          // Guardian links are written on the child's row and never shown on an adult's.
+          const shown = rows.filter(
+            (row) => row.kind !== "guardian_linked" && row.kind !== "guardian_unlinked",
+          );
+
+          const actorIds = [
+            ...new Set(shown.flatMap((row) => (row.actorUserId === null ? [] : [row.actorUserId]))),
+          ];
+          const actorNames = new Map<string, string>();
+          if (actorIds.length > 0) {
+            const links = await tx<{ user_id: string; person_id: string }[]>`
+              select user_id::text as user_id, person_id::text as person_id
+              from app.user_links
+              where org_id = current_setting('app.org_id')::uuid
+                and community_id = current_setting('app.community_id')::uuid
+                and user_id = any(${actorIds}::uuid[])
+            `;
+            const contacts = await readLinkedContacts(tx, deps.kms, deps.keyArn, {
+              personIds: links.map((link) => link.person_id),
+              includePhone: false,
+              actorUserId: actor.userId,
+              childView: "presence",
+            });
+            for (const link of links) {
+              const contact = contacts.get(link.person_id);
+              if (contact !== undefined && !contact.minor) {
+                actorNames.set(link.user_id, `${contact.given} ${contact.family}`.trim());
+              }
+            }
+          }
+
+          const groups = shown.some((row) => row.kind.startsWith("group_"))
+            ? await listGroups(tx, { includeArchived: true })
+            : [];
+          const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+
+          const items: PersonActivityEntry[] = shown.map((row) => {
+            const detail =
+              row.detail !== null && "groupId" in row.detail
+                ? { ...row.detail, groupName: groupNames.get(row.detail.groupId) ?? null }
+                : row.detail;
+            return {
+              id: row.id,
+              kind: row.kind as PersonActivityEntry["kind"],
+              detail,
+              actorName:
+                row.actorUserId === null ? null : (actorNames.get(row.actorUserId) ?? null),
+              actorKind: row.actorUserId === null ? "system" : "staff",
+              occurredAt: row.occurredAt.toISOString(),
+            };
+          });
+          const answer: PersonActivityResponse = { items };
+          return finish(request, noStore(Response.json(answer)));
+        } catch (error) {
+          if (error instanceof PeopleError) {
+            const mapped = statusForPeople(error);
+            if (mapped !== undefined) {
+              return finish(request, noStore(mapped));
+            }
+          }
+          throw error;
+        }
+      }),
+    );
+  }
+
   async function summary(request: Request, context: RouteContext): Promise<Response> {
     const prep = await prepare(request, context, peopleSummaryBody);
     if (!prep.ok) {
@@ -847,6 +947,13 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
       surface: "tenant",
       billing: "read",
       handle: read,
+    },
+    {
+      method: "POST",
+      pattern: "/v1/people/activity",
+      surface: "tenant",
+      billing: "read",
+      handle: activity,
     },
     {
       method: "POST",

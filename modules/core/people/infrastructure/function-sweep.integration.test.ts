@@ -111,6 +111,12 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   linkGuardian: ["writer", "returns a link id only"],
   unlinkGuardian: ["writer", "returns nothing"],
   listPersonActivity: ["minor-refused", "a minor answers as a person that does not exist"],
+  recordPersonActivity: [
+    "minor-refused",
+    "writes no row of a new kind for a minor; answers a boolean",
+  ],
+  PERSON_ACTIVITY_FIELDS: ["type-or-constant", "the field names an updated entry may carry"],
+  PERSON_ACTIVITY_KINDS: ["type-or-constant", "the kinds of activity row"],
   attachTag: ["minor-refused", "a minor is not found"],
   createTag: ["writer", "returns a tag id only"],
   detachTag: ["minor-refused", "a minor is not found"],
@@ -603,6 +609,15 @@ addForEachChild("lifeEventPersonIsMinor", false, (x, child) =>
 );
 addForEachChild("listPersonActivity", false, (x, child) =>
   people.listPersonActivity(x.tx, child.id),
+);
+addForEachChild("recordPersonActivity", false, (x, child) =>
+  people.recordPersonActivity(x.tx, {
+    personId: child.id,
+    kind: "updated",
+    actorUserId: x.actor,
+    now: NOW,
+    detail: { fields: ["phone"] },
+  }),
 );
 addForEachChild("listPersonTags", false, (x, child) => people.listPersonTags(x.tx, child.id));
 addForEachChild("openPersonFieldKeys", false, (x, child) =>
