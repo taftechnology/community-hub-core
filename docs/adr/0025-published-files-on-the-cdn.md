@@ -22,12 +22,18 @@ Rule 1 keeps personal data in Australia. It lets data leave only to a tenant's o
 6. **Not the restricted file store.** This store is not yet the restricted file store that architecture §12 describes. It has no purpose for a minor's file, and the public bucket must never hold one. B6 (Life events photos) and B10 (Records documents) add a restricted purpose, with short-lived URLs and no CloudFront, before any child's file uses it.
 7. **Region check.** The files distribution needs a second CloudFront viewer certificate in `us-east-1`. The region check allows it as it allows the admin certificate. The public bucket and the private bucket stay in `ap-southeast-2` and hold no resource outside it.
 8. **Counts.** CDN downloads are not counted. Laravel counted public downloads. The admin's own Open and Download calls are counted.
-9. **Cost.** About US$1 to US$2 a month per environment: the KMS key, and S3 storage in cents. CloudFront and the certificate are inside the free tier. Staging stays parked, and the buckets exist while it is parked.
+9. **Rule 4 covers the system's data.** No minor's record, field or file feeds a bulletin or the public bucket. What a parish writes in its own bulletin is its own publication, as it was in Laravel.
+10. **CloudFront's control plane is global.** The distribution and invalidation API has no region. The data, the keys and the logs stay in `ap-southeast-2`. Only published copies are cached at the edge. An invalidation call carries paths and a distribution ID, and no personal data.
+11. **A public copy is recorded before it is made.** `publishCopy` first writes the intended key to `app.public_file_removals`, in its own committed transaction, with `not_before` set 15 minutes ahead. Then it copies. The transaction that records the key on a bulletin deletes that row. A drain skips a row until `not_before` has passed, so a copy whose save is still committing is not removed. If the save fails and the cleanup fails too, or the process dies, the row stays and a later drain deletes the copy.
+12. **Deleted private files stay for 30 days.** The private bucket is versioned, so a deleted file remains as a noncurrent version for 30 days. B6 and B10 set their own retention before any restricted file uses the store.
+13. **Withdrawn public copies are removed on the next API call.** The removal runs on the next call to the community's bulletins. A scheduled drain is added when the regional service has a job scheduler.
+14. **Cost.** About US$1 to US$2 a month per environment: the KMS key, and S3 storage in cents. CloudFront and the certificate are inside the free tier. Staging stays parked, and the buckets exist while it is parked.
 
 ## Consequences
 
 - **A published file leaves Australia in the CDN's cache.** It is the parish's own publication. Rule 1 now says so. A parish must not publish a file that holds personal data it does not want public.
 - **The customer terms and the privacy statement** should say that published bulletins and other public files are delivered through a global CDN. This is an owner follow-up and does not block the chunk.
+- **A failed save can leave a public copy for up to 15 minutes plus the wait for the next call.** The write-ahead record bounds it, and no copy is forgotten.
 - **A removed file can linger.** A browser or an edge that fetched a copy may keep it for up to one hour. The invalidation clears the edges, and the delete removes the origin copy.
 - **No new subprocessor and no new AWS service.** S3, KMS, CloudFront and ACM are AWS, already the platform's provider (ADR 0009).
 - **No download counts from the CDN.** A public PDF opened from the website adds no count.

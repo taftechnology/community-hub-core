@@ -253,7 +253,7 @@ One migration (expand only), in the `app` schema. All three tables get `org_id`,
   - the engagement manifest.
 - **Bundles:** `community_admin`, `org_owner` and `org_admin` (through the catalogue), and `content_editor`.
 - **Entitlement:** the existing `module.engagement`. No new key.
-- **Residency, rule 1:** changed by ADR 0025 (see Out-of-band). The private bucket, the files key, the API calls to S3 and CloudFront, and all logs stay in `ap-southeast-2`. The CloudFront cache holds copies of published public files only.
+- **Residency, rule 1:** changed by ADR 0025 (see Out-of-band). The private bucket, the files key, the API calls to S3, and all logs stay in `ap-southeast-2`. CloudFront's distribution and invalidation API is global and carries paths only. The CloudFront cache holds copies of published public files only.
 - **Children, rule 4:** bulletins are not linked to any person, so no minor's record can reach a bulletin. A PDF's contents are the parish's own publication, as in Laravel. The ADR says that the CDN rule covers only files a community publishes, never restricted files, and that a module storing a minor's file (B6, B10) must never use the public bucket.
 - **No personal data in URLs, logs or traces, rule 5:** object keys and CDN paths carry random IDs only. Logs record file ID, purpose, size, outcome and error class. They never record titles, HTML or file names.
 - **Security-relevant settings** (the plan pins each with a must-fail test):
