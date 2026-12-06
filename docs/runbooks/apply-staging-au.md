@@ -5194,6 +5194,98 @@ Counts, statuses, HTTP codes, booleans, SHAs, digests, resource addresses, cost 
 - Cost clock: `2026-12-05T04:41:18Z` to `2026-12-06T03:03:36Z` is `22.37` h (22 h 22 m 18 s), `USD 1.05` at `0.0468` per hour, inside the 24 h target.
 - Developer close-out: paper and saved U1 backup codes destroyed: yes; U1 and U2 authenticator (TOTP) entries deleted: yes; U1 passkey deleted from the phone: yes. Brave profile cleared or removed: not recorded (the run used the developer's usual profile, not a dedicated one).
 
+## Milestone proof (harness)
+
+This section runs `tooling/proof` against the staging hostname (AGENTS.md section 6, `docs/specs/2026-12-06-staging-proof-harness.md`). The project owner runs every apply and every one-off, or the owner's assistant does in the owner's terminal with each command approved. The assistant never applies on its own. The runbook records only the applies and their dates. Run evidence goes in the pull request body.
+
+Shell variables and placeholders only, as above. Hold the account id, zone, both URLs and the inbox bucket name in shell variables, never printed: print lengths instead. In zsh write `${VAR}:text`, not `$VAR:text`. Start with `setopt pipefail`. Do not put an inline `#` comment inside a command string.
+
+### Pre-checks (read-only)
+
+1. The latest `main` image and the admin build: run **Staging proof run → Pre-checks** for the SHA being proved. Stop if publish failed, the scan is not `COMPLETE`, or `CRITICAL` is above 0.
+2. No receipt rule set is active yet in the account and Region. Before the first apply the count must be `0`. A count of `2` means another set is active: stop and ask the project owner, because only one can be active.
+
+   aws ses describe-active-receipt-rule-set --profile ${AWS_PROFILE} --region ap-southeast-2 --query 'length(keys(@))' --output text
+
+3. After the first apply only. The active set is the proof inbox (expected `true`), the inbox DKIM is `SUCCESS`, and SES's set-up test object reached the bucket (expected a count of `1` or more):
+
+   aws ses describe-active-receipt-rule-set --profile ${AWS_PROFILE} --region ap-southeast-2 --query 'Metadata.Name == `ch-staging-proof`' --output text
+
+   aws sesv2 get-email-identity --profile ${AWS_PROFILE} --region ap-southeast-2 --email-identity "inbox.${ZONE_NAME}" --query 'DkimAttributes.Status' --output text
+
+   aws s3api list-objects-v2 --profile ${AWS_PROFILE} --region ap-southeast-2 --bucket ${PROOF_INBOX_BUCKET} --prefix mail/ --query 'length(Contents || `[]`)' --output text
+
+### Unpark apply
+
+The chunk's approved spec must say why staging is unparked, the extra cost and how long it stays up (AGENTS.md section 6). Commit `enable_database = true` and `desired_count = 1` in `infra/regions/au/env/staging.tfvars`. `service_image` stays only in the gitignored file, set to the digest from the pre-check. Run **Before each apply** against that commit. From `infra/regions/au`:
+
+    setopt pipefail
+
+    PLAN_FILE=$(mktemp -u)
+
+    terraform init -backend-config=backend/staging.hcl -lockfile=readonly
+
+    terraform plan -var-file=env/staging.tfvars -var-file=env/staging.local.tfvars -out=${PLAN_FILE} -input=false | grep --line-buffered '^Plan:'
+
+`${PLAN_FILE}` is a path outside this repository. Check the Plan line against what the chunk's spec expects, and stop if it differs. Then apply that file, delete it, and plan again. The second plan must show no changes. Record the SHA and the UTC completion time: the cost clock runs from here to the start of the park apply.
+
+    terraform apply -input=false ${PLAN_FILE}
+
+    rm -f ${PLAN_FILE}
+
+    terraform plan -var-file=env/staging.tfvars -var-file=env/staging.local.tfvars -detailed-exitcode -input=false >/dev/null
+
+Hold the inbox bucket name without printing it, and print its length instead:
+
+    export PROOF_INBOX_BUCKET=$(terraform output -raw proof_inbox_bucket)
+
+    print ${#PROOF_INBOX_BUCKET}
+
+### Pre-flight
+
+The harness takes each input from a shell variable, or asks at a hidden prompt: `PROOF_ACCOUNT_ID`, `PROOF_ZONE`, `PROOF_API_URL`, `PROOF_ADMIN_URL` and `PROOF_INBOX_BUCKET`. It reads no file. Export the four values you hold already, then run it from the repository root:
+
+    pnpm proof preflight
+
+It refuses the production zone, URLs outside the staging zone, the wrong AWS account, a cluster that is not running, a receipt rule that is not the proof inbox, and a bucket name without the proof prefix. If the inbox holds older messages it asks before deleting them. It exits non-zero with a named reason on the first failure. It starts no browser.
+
+### Owner one-offs
+
+Before every `run` and every `--only` re-run, make a fresh owner and a fresh set-up code. The owner address must be `proof-owner-<run>@inbox.${ZONE_NAME}`, where `<run>` is 4 to 20 lowercase letters that differ from every earlier run.
+
+1. Run **Provision the first owner** (Create, Run, Delete and verify) with that address. Type it at the hidden prompt.
+2. In the ops console, issue the owner's set-up code ([`ops-second-factor-reset.md`](ops-second-factor-reset.md) **Issue a set-up code**). Read it from the console only. Never paste it into chat, a file or this runbook.
+
+The harness asks for the owner address and then the set-up code at hidden prompts. It also reads `PROOF_OWNER_EMAIL` if you export it.
+
+### Self-test, run and report
+
+    pnpm proof selftest
+
+The self-test runs the harness helpers in a local browser against local fixtures. It needs no staging. Then:
+
+    pnpm proof run --keep
+
+The default run covers the journeys that are not opt-in. `billing-readonly` and `billing-checkout` are opt-in: run them only with `--only <name>`. `billing-checkout` uses Stripe test mode only and refuses any session that is not one. A journey that fails is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed.
+
+The owner's journeys use the whole email-code cap: the owner signs in by email code four times (`auth-owner`, `billing`, `billing-readonly`, `billing-checkout`), and the server allows 4 starts in an hour for one address. So re-run owner journeys only with a fresh owner (above), or wait an hour from that address's first start. Never loop a failing journey.
+
+The report and the masked screenshots are written to `${PROOF_OUT}/ch-proof-<run>` (the temp folder if `PROOF_OUT` is unset), mode 0700, outside the repository. `--keep` holds them; without it the folder is deleted at exit, and the report with it. To re-run one journey, run `pnpm proof run --only <name> --keep` after a fresh owner. Open the screenshots from that folder only, and delete the folder when the diagnosis is done. `pnpm proof report` does not read a finished run yet; read `proof-report.md` in that folder.
+
+### First run only: check the stored message
+
+Open one received sign-in message from the inbox bucket and confirm it carries the `Authentication-Results`, `X-SES-Spam-Verdict` and `X-SES-Virus-Verdict` headers the reader expects. Print only whether each header is present (yes or no), never the message. The harness fails closed if a header is missing.
+
+### Evidence and park
+
+Paste `proof-report.md` into the pull request body, and nothing else from the run. It holds journey names, results, durations and counts only.
+
+Never put these in the pull request, a log, a screenshot or this runbook: an email code, a TOTP secret or code, a backup code, the set-up code, a token, an invitation link, a hostname, a slug, an account id, an owner address. Synthetic names on staging screens may appear in screenshots in the local folder only. If a value of that kind appears, stop and tell the project owner.
+
+Then park: commit `enable_database = false` and `desired_count = 0`, with no `service_image` in any committed file, and apply as in **Unpark apply** from that commit. Check that the Plan line only destroys. Finish with a plan that shows no changes. Record the park SHA, its completion time and the hours the cost clock ran. Delete the evidence folder and unset the held variables:
+
+    unset PROOF_INBOX_BUCKET PROOF_ACCOUNT_ID PROOF_ZONE PROOF_API_URL PROOF_ADMIN_URL PROOF_OWNER_EMAIL
+
 ## Restore drill
 
 Quarterly, and only against staging. Restore the staging database to a new instance from point-in-time recovery. Record the time taken against the 4-hour target. Then delete the restored instance, because it bills by the hour. This drill does not restore production. Reading `SHOW max_connections` belongs to `first-running-task`, not to this drill.
