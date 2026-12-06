@@ -11,7 +11,6 @@ function setup(deadlineMs?: number) {
   const cdn = createCloudFrontCdn({
     client: { send },
     distributionId: DISTRIBUTION,
-    now: () => 1_700_000_000_000,
     ...(deadlineMs === undefined ? {} : { deadlineMs }),
   });
   return { send, cdn };
@@ -35,10 +34,23 @@ describe("invalidate", () => {
     expect(command.input).toEqual({
       DistributionId: DISTRIBUTION,
       InvalidationBatch: {
-        CallerReference: "1700000000000",
+        CallerReference: expect.stringMatching(
+          /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+        ),
         Paths: { Quantity: 3, Items: ["/p/a.pdf", "/p/b.pdf", "/p/c.pdf"] },
       },
     });
+  });
+
+  it("uses a different CallerReference for each call, even in the same millisecond", async () => {
+    const { send, cdn } = setup();
+    send.mockResolvedValue({});
+    await Promise.all([cdn.invalidate(["/p/a.pdf"]), cdn.invalidate(["/p/b.pdf"])]);
+    const refs = send.mock.calls.map(
+      (call) =>
+        (call[0] as CreateInvalidationCommand).input.InvalidationBatch?.CallerReference as string,
+    );
+    expect(new Set(refs).size).toBe(2);
   });
 
   it("sends nothing for an empty list", async () => {

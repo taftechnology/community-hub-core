@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import { CloudFrontClient, CreateInvalidationCommand } from "@aws-sdk/client-cloudfront";
 import type { PublicFileCdn } from "@community-hub/files";
 
@@ -26,12 +28,13 @@ export interface CloudFrontCdnOptions {
     ) => Promise<unknown>;
   };
   readonly distributionId: string;
-  readonly now?: () => number;
+  /** Source of the unique CallerReference. A timestamp collides within one millisecond. */
+  readonly newReference?: () => string;
   readonly deadlineMs?: number;
 }
 
 export function createCloudFrontCdn(options: CloudFrontCdnOptions): PublicFileCdn {
-  const now = options.now ?? Date.now;
+  const newReference = options.newReference ?? randomUUID;
   const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
   return {
     async invalidate(paths: readonly string[]): Promise<void> {
@@ -43,7 +46,7 @@ export function createCloudFrontCdn(options: CloudFrontCdnOptions): PublicFileCd
           new CreateInvalidationCommand({
             DistributionId: options.distributionId,
             InvalidationBatch: {
-              CallerReference: String(now()),
+              CallerReference: newReference(),
               Paths: { Quantity: paths.length, Items: [...paths] },
             },
           }),
