@@ -2,7 +2,7 @@
 
 Status: approved (2026-09-18, Abdus Salam) — living companion to [architecture.md](../architecture.md) §25
 Sequence only: no calendar dates, quarters, or deadlines
-First customer: one live Australian parish, full cutover (admin + Parish Hub + public site in one window)
+First customer: one live Australian parish, full cutover (admin + Parish Hub + public site in one window). How parishes move from Laravel is deferred (Phase 5).
 
 This file is the catalogue later specs are cut from. Architecture §25 stays the eight-row summary. A new spec does not start until a chunk below is pulled into `docs/specs/YYYY-MM-DD-<slug>.md` and approved.
 
