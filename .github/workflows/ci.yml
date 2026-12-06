@@ -23,20 +23,23 @@ jobs:
         with:
           fetch-depth: 0
 
-      # A pull request is docs-only when every changed file is under docs/ or is a
-      # Markdown file at the repository root. Anything else, a push, or a failure
-      # here runs every check in full (AGENTS.md section 10).
+      # A pull request into main is docs-only when every changed file is under docs/
+      # or is a Markdown file at the repository root. --no-renames lists both sides of
+      # a move, so moving code into docs/ is not docs-only. Anything else, a pull
+      # request into another branch, a push, or a failure here runs every check in
+      # full (AGENTS.md section 10).
       - name: Detect a docs-only pull request
         id: diff
         env:
           EVENT_NAME: ${{ github.event_name }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           set -euo pipefail
           docs_only=false
-          if [ "${EVENT_NAME}" = "pull_request" ]; then
-            files="$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")"
+          if [ "${EVENT_NAME}" = "pull_request" ] && [ "${BASE_REF}" = "main" ]; then
+            files="$(git diff --no-renames --name-only "${BASE_SHA}...${HEAD_SHA}")"
             if [ -n "${files}" ] && ! printf '%s\n' "${files}" | grep -Ev '^(docs/.+|[^/]+\.md)$' >/dev/null; then
               docs_only=true
             fi
