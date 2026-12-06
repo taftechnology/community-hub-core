@@ -41,31 +41,33 @@ Lane B and lane C need no AWS apply, no staging run and no merge from Abdus. Lan
 
 ## Lane B — People and engagement (Adnan)
 
-| #   | Chunk (roadmap rows grouped)                              | Sensitive                                     | Notes                                                                                                                                                  |
-| --- | --------------------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| B1  | **Groups screen + Contact Details parity**                | no                                            |                                                                                                                                                        |
-| B2  | **Community memberships endpoint + Tenant session audit** | yes (authentication)                          | Community switcher, parish name at the bottom of the sidebar, last sign-in on Users & Roles.                                                           |
-| B3  | **Profile Settings + Help & Support**                     | yes (authentication: sign out of all devices) |                                                                                                                                                        |
-| B4  | **Set-up code for resets and invitees**                   | yes (authentication)                          | Amends ADR 0023 D5, so it is an ADR decision for Abdus (§12). Send him the question with the spec draft, and carry on with another row while you wait. |
-| B5  | **Family Records: children + Pastoral notes**             | yes (children's data)                         |                                                                                                                                                        |
-| B6  | **Life events: Laravel parity**                           | yes once photos land (children\'s data)       | Everything except photos can go now. Photos need A2. If A2 is not merged yet, ship the rest and leave photos as a follow-up row.                       |
-| B7  | **Notice Board**                                          | no                                            | Pin, approve and reject.                                                                                                                               |
-| B8  | **Events**                                                | yes once paid                                 | Free RSVP first. Paid RSVP after A11 (Giving) merges.                                                                                                  |
-| B9  | **Forms + Enquiries**                                     | yes (tenancy: public submit)                  | Public submit route in core. The website embed is C5.                                                                                                  |
-| B10 | **Records, Certifications, Volunteers**                   | yes (children's data in Certifications)       | Documents need A2.                                                                                                                                     |
-| B11 | **Safeguarding**                                          | yes                                           | New in core; no check-in.                                                                                                                              |
+| #   | Chunk (roadmap rows grouped)                                             | Sensitive                                     | Notes                                                                                                                                                  |
+| --- | ------------------------------------------------------------------------ | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| B1  | **Groups screen + Contact Details parity**                               | no                                            |                                                                                                                                                        |
+| B2  | **Community memberships endpoint + Tenant session audit**                | yes (authentication)                          | Community switcher, parish name at the bottom of the sidebar, last sign-in on Users & Roles.                                                           |
+| B2b | **Users & Roles parity**: edit a role, deactivate or delete a staff user | yes (authentication)                          | Do it soon: staff management is incomplete without it.                                                                                                 |
+| B3  | **Profile Settings + Help & Support**                                    | yes (authentication: sign out of all devices) |                                                                                                                                                        |
+| B4  | **Set-up code for resets and invitees**                                  | yes (authentication)                          | Amends ADR 0023 D5, so it is an ADR decision for Abdus (§12). Send him the question with the spec draft, and carry on with another row while you wait. |
+| B5  | **Family Records: children + Pastoral notes**                            | yes (children's data)                         |                                                                                                                                                        |
+| B6  | **Life events: Laravel parity**                                          | yes once photos land (children\'s data)       | Everything except photos can go now. Photos need A2. If A2 is not merged yet, ship the rest and leave photos as a follow-up row.                       |
+| B7  | **Notice Board**                                                         | no                                            | Pin, approve and reject.                                                                                                                               |
+| B8  | **Events**                                                               | yes once paid                                 | Free RSVP first. Paid RSVP after A11 (Giving) merges.                                                                                                  |
+| B9  | **Forms + Enquiries**                                                    | yes (tenancy: public submit)                  | Public submit route in core. The website embed is C5.                                                                                                  |
+| B9b | **Dashboard**                                                            | no                                            | Cards for modules not built yet appear when their rows merge.                                                                                          |
+| B10 | **Records, Certifications, Volunteers**                                  | yes (children's data in Certifications)       | Documents need A2.                                                                                                                                     |
+| B11 | **Safeguarding**                                                         | yes                                           | New in core; no check-in.                                                                                                                              |
 
 ## Lane C — Website (Shihab)
 
-| #   | Chunk (roadmap rows grouped)                                        | Sensitive                                           | Notes                                                                         |
-| --- | ------------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------- |
-| C1  | **Website host contract freeze** (with Jellycube)                   | no                                                  | Agreement and contract docs.                                                  |
-| C2  | **Public Content API**                                              | yes (tenancy: host-to-community resolution)         | First collection: `engagement.service_times` (Mass Times, already on `main`). |
-| C3  | **Content**: Blog, Gallery, Team, Media collections                 | yes (children\'s data in photos, public collection) | Gallery and Media need A2. Blog and Team can go first.                        |
-| C4  | **Jellycube host adapter**                                          | yes (authentication: OIDC and role mapping)         | Bulletins, notices and events collections are added as A2, B7 and B8 merge.   |
-| C5  | **Host islands**: `forms.embed`, `engagement.rsvp`, `giving.donate` | yes (payments for donate)                           | Each island waits for its row: B9, B8 and A11. Build them in that order.      |
-| C6  | **Freshness notification**                                          | no                                                  | `website.source.changed.v1`, signed, IDs only.                                |
-| C7  | **Embedded editor + parish template**                               | no                                                  |                                                                               |
+| #   | Chunk (roadmap rows grouped)                                                                                                                  | Sensitive                                           | Notes                                                                         |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------- | ----------------------------------------------------------------------------- |
+| C1  | **Website host contract freeze** (with Jellycube)                                                                                             | no                                                  | Agreement and contract docs.                                                  |
+| C2  | **Public Content API**                                                                                                                        | yes (tenancy: host-to-community resolution)         | First collection: `engagement.service_times` (Mass Times, already on `main`). |
+| C3  | **Content**: Blog, Gallery, Team, Media collections                                                                                           | yes (children\'s data in photos, public collection) | Gallery and Media need A2. Blog and Team can go first.                        |
+| C4  | **Jellycube host adapter**                                                                                                                    | yes (authentication: OIDC and role mapping)         | Bulletins, notices and events collections are added as A2, B7 and B8 merge.   |
+| C5  | **Host islands**: `forms.embed`, `engagement.rsvp`, `giving.donate`, then checkout, membership purchase, volunteer application and Contact Us | yes (payments for donate)                           | Each island waits for its row: B9, B8 and A11. Build them in that order.      |
+| C6  | **Freshness notification**                                                                                                                    | no                                                  | `website.source.changed.v1`, signed, IDs only.                                |
+| C7  | **Embedded editor + parish template**                                                                                                         | no                                                  |                                                                               |
 
 ---
 
@@ -73,14 +75,15 @@ Lane B and lane C need no AWS apply, no staging run and no merge from Abdus. Lan
 
 Only these rows wait for another lane. Everything else can start now.
 
-| Waiting row                                      | Waits for                     | While waiting                                                                 |
-| ------------------------------------------------ | ----------------------------- | ----------------------------------------------------------------------------- |
-| B6 photos, B10 documents, C3 Gallery and Media   | A2 Media storage              | Ship the rest of the row, or take the next row in your lane                   |
-| B8 paid RSVP                                     | A11 Giving                    | Ship free RSVP first                                                          |
-| C5 islands                                       | B9, B8, A11                   | Build `forms.embed` first                                                     |
-| C4 collections for bulletins, notices and events | A2, B7, B8                    | Start with the Mass Times collection                                          |
-| Email and push switches on B7, B8 and C3         | A3                            | Nothing: ship the screen without them. A3 adds the switches to those screens. |
-| Any project-owner decision (§12)                 | Abdus, within one working day | Take the next row in your lane                                                |
+| Waiting row                                             | Waits for                     | While waiting                                                                 |
+| ------------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------- |
+| B6 photos, B10 documents, C3 Gallery and Media          | A2 Media storage              | Ship the rest of the row, or take the next row in your lane                   |
+| B8 paid RSVP                                            | A11 Giving                    | Ship free RSVP first                                                          |
+| C5 islands                                              | B9, B8, A11                   | Build `forms.embed` first                                                     |
+| C4 collections for bulletins, notices and events        | A2, B7, B8                    | Start with the Mass Times collection                                          |
+| Email and push switches on B7, B8 and C3                | A3                            | Nothing: ship the screen without them. A3 adds the switches to those screens. |
+| C5 checkout, membership purchase, volunteer application | A12, B10                      | Build the other islands first                                                 |
+| Any project-owner decision (§12)                        | Abdus, within one working day | Take the next row in your lane                                                |
 
 ---
 

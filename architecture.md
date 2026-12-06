@@ -913,7 +913,7 @@ App build contains APP_KEY (e.g. parish-hub-au)
 
 ### 13.6 Compatibility with existing app versions
 
-During migration the App Registry returns `site_url = https://{slug}.communityhub.one` to old Parish Hub builds. `apps/api` serves the legacy `/api/mobile-app/*` and `/api/v1/mobile-app/*` response shapes for that hostname through a compatibility router, fixed to use session identity instead of email parameters. The router is removed once `min_supported_version` excludes those builds. Old builds still only see communities listed on Parish Hub.
+During migration the App Registry returns `site_url = https://{slug}.communityhub.one` to old Parish Hub builds. `apps/api` serves the legacy `/api/mobile-app/*` and `/api/v1/mobile-app/*` response shapes, plus `/api/(v1/)mobile/auth/*`, `DELETE /api/(v1/)mobile/account`, `/api/(v1/)community/info` and `/api/(v1/)forms/{slug}/submit` (which old builds also call), for that hostname through a compatibility router, fixed to use session identity instead of email parameters. The router is removed once `min_supported_version` excludes those builds. Old builds still only see communities listed on Parish Hub.
 
 ---
 
