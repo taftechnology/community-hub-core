@@ -48,7 +48,9 @@ export {
 export {
   BULK_DELETE_MAX,
   createBulletinsRepository,
+  type BulletinDeleteHooks,
   type BulletinList,
+  type BulletinWriteHooks,
   type BulletinRecord,
   type BulletinScope,
   type BulletinStats,

@@ -782,7 +782,7 @@ describe("assertRoutes", () => {
     ).not.toThrow();
   });
 
-  it('accepts largeBody: "content" only on the two content save routes', () => {
+  it('accepts largeBody: "content" only on POST /v1/engagement/service-times/save, and "bulletin" only on the bulletins save', () => {
     const handle = () => new Response(null, { status: 204 });
     expect(() =>
       assertRoutes([
@@ -791,11 +791,22 @@ describe("assertRoutes", () => {
           pattern: "/v1/engagement/bulletins/save",
           surface: "tenant",
           billing: "write",
-          largeBody: "content",
+          largeBody: "bulletin",
           handle,
         },
       ]),
     ).not.toThrow();
+    for (const [pattern, largeBody] of [
+      ["/v1/engagement/bulletins/save", "content"],
+      ["/v1/engagement/service-times/save", "bulletin"],
+      ["/v1/engagement/bulletins/list", "bulletin"],
+    ] as const) {
+      expect(() =>
+        assertRoutes([
+          { method: "POST", pattern, surface: "tenant", billing: "write", largeBody, handle },
+        ]),
+      ).toThrow(RoutesRejected);
+    }
     expect(() =>
       assertRoutes([
         {

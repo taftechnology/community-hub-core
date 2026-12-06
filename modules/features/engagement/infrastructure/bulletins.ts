@@ -27,6 +27,18 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const PURPOSE = "bulletin_pdf";
 export const BULK_DELETE_MAX = 100;
 
+/**
+ * Runs inside the same transaction as the change, after the rows are written. If it throws, the
+ * change is rolled back and a public copy made for it is deleted. Used for the audit event.
+ */
+export interface BulletinWriteHooks {
+  readonly onCommitting?: (tx: AppTransaction, record: BulletinRecord) => Promise<void>;
+}
+
+export interface BulletinDeleteHooks {
+  readonly onCommitting?: (tx: AppTransaction, deletedIds: readonly string[]) => Promise<void>;
+}
+
 export interface BulletinScope {
   readonly orgId: string;
   readonly communityId: string;
@@ -265,6 +277,7 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     readonly fileId: string | null;
     readonly decision: PublishDecision;
     readonly authorUserId: string;
+    readonly hooks?: BulletinWriteHooks | undefined;
   }
 
   /**
@@ -382,6 +395,7 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
         if (row === null) {
           throw new BulletinsError("not_found");
         }
+        await plan.hooks?.onCommitting?.(tx, toRecord(row));
         return row;
       });
       if (queued) {
@@ -402,7 +416,11 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     }
   }
 
-  async function save(scope: BulletinScope, input: SaveBulletinInput): Promise<BulletinRecord> {
+  async function save(
+    scope: BulletinScope,
+    input: SaveBulletinInput,
+    hooks?: BulletinWriteHooks,
+  ): Promise<BulletinRecord> {
     assertScope(scope);
     assertId(input.actorUserId);
     if (input.id !== undefined) {
@@ -456,12 +474,14 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
       fileId,
       decision,
       authorUserId: existing?.author_user_id ?? input.actorUserId,
+      hooks,
     });
   }
 
   async function setStatus(
     scope: BulletinScope,
     input: { id: string; status: "published" | "draft"; timeZone: string },
+    hooks?: BulletinWriteHooks,
   ): Promise<BulletinRecord> {
     const existing = await readOne(scope, input.id);
     const decision = decideSwitch(now(), input.status, existingState(existing), input.timeZone);
@@ -474,12 +494,14 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
       fileId: existing.file_id,
       decision,
       authorUserId: existing.author_user_id,
+      hooks,
     });
   }
 
   async function duplicate(
     scope: BulletinScope,
     input: { id: string; actorUserId: string },
+    hooks?: BulletinWriteHooks,
   ): Promise<BulletinRecord> {
     assertId(input.actorUserId);
     const existing = await readOne(scope, input.id);
@@ -508,10 +530,15 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
         publishDate: existing.publish_date,
       },
       authorUserId: input.actorUserId,
+      hooks,
     });
   }
 
-  async function deleteMany(scope: BulletinScope, ids: readonly string[]): Promise<number> {
+  async function deleteMany(
+    scope: BulletinScope,
+    ids: readonly string[],
+    hooks?: BulletinDeleteHooks,
+  ): Promise<number> {
     assertScope(scope);
     if (!Array.isArray(ids) || ids.length === 0) {
       throw new BulletinsError("invalid_input");
@@ -552,6 +579,10 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
           await files.discard(tx, scope, row.file_id);
         }
       }
+      await hooks?.onCommitting?.(
+        tx,
+        rows.map((r) => r.id),
+      );
       return rows.length;
     });
     if (deleted > 0) {

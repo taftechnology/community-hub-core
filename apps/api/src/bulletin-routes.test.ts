@@ -111,6 +111,21 @@ function snapshot(overrides: Partial<EntitlementSnapshot> = {}): EntitlementSnap
   };
 }
 
+const TX = { marker: "the repository transaction" };
+
+/** A repository method that runs its onCommitting hook inside "its transaction", as the real one does. */
+function committing(make: () => unknown) {
+  return async (
+    _scope: unknown,
+    _input: unknown,
+    hooks?: { onCommitting?: (tx: unknown, row: unknown) => Promise<void> },
+  ) => {
+    const row = make();
+    await hooks?.onCommitting?.(TX, row);
+    return row;
+  };
+}
+
 function record(overrides: Record<string, unknown> = {}) {
   return {
     id: ID,
@@ -235,10 +250,19 @@ describe("bulletin routes", () => {
     bulletins.view.mockResolvedValue(record({ views: 2 }));
     bulletins.open.mockResolvedValue("https://files.example.test/signed-open");
     bulletins.download.mockResolvedValue("https://files.example.test/signed-download");
-    bulletins.save.mockResolvedValue(record());
-    bulletins.setStatus.mockResolvedValue(record({ status: "published" }));
-    bulletins.duplicate.mockResolvedValue(record());
-    bulletins.deleteMany.mockResolvedValue(1);
+    bulletins.save.mockImplementation(committing(() => record()));
+    bulletins.setStatus.mockImplementation(committing(() => record({ status: "published" })));
+    bulletins.duplicate.mockImplementation(committing(() => record()));
+    bulletins.deleteMany.mockImplementation(
+      async (
+        _scope: unknown,
+        _ids: unknown,
+        hooks?: { onCommitting?: (tx: unknown, ids: string[]) => Promise<void> },
+      ) => {
+        await hooks?.onCommitting?.(TX, [ID]);
+        return 1;
+      },
+    );
     bulletins.promoteDue.mockImplementation(async () => {
       order.push("promote");
       return 0;
@@ -264,7 +288,7 @@ describe("bulletin routes", () => {
       expect(route.billing).toBe(WRITES.includes(name) ? "write" : "read");
       expect(route.pattern).not.toMatch(/[:{}]/);
     }
-    expect(routes.find((r) => r.pattern === `${BASE}/save`)?.largeBody).toBe("content");
+    expect(routes.find((r) => r.pattern === `${BASE}/save`)?.largeBody).toBe("bulletin");
   });
 
   it("answers 503 files_unavailable when files are not configured, before any session work", async () => {
@@ -527,6 +551,20 @@ describe("bulletin routes", () => {
         expect(JSON.stringify(event)).not.toContain("Sunday");
       }
     });
+
+    it.each(WRITES)(
+      "%s writes its audit event on the repository's own transaction, so a failing audit fails the change",
+      async (name) => {
+        await call(name);
+        expect(db.appendAuditEvent.mock.calls.length).toBe(1);
+        expect((db.appendAuditEvent.mock.calls as unknown[][])[0]?.[0]).toBe(TX);
+
+        db.appendAuditEvent.mockRejectedValueOnce(new Error("audit down"));
+        const response = await call(name);
+        expect(response.status).toBe(500);
+        expect(await response.text()).toBe("");
+      },
+    );
 
     it("no audit event ever contains a bulletin title", async () => {
       for (const name of WRITES) {

@@ -270,6 +270,53 @@ describe("save", () => {
     expect(store.callsOf("copy")).toHaveLength(1);
   });
 
+  it("rolls the save back and deletes its public copy when the in-transaction hook fails", async () => {
+    const fileId = await checkedFile();
+    const hookTx: unknown[] = [];
+    await expect(
+      repo.save(
+        scope,
+        {
+          title: "Audited",
+          kind: "pdf",
+          fileId,
+          status: "publish",
+          publishAt: null,
+          publishDate: null,
+          timeZone: ZONE,
+          actorUserId: AUTHOR,
+        },
+        {
+          onCommitting: (tx, record) => {
+            hookTx.push(tx);
+            expect(record.title).toBe("Audited");
+            return Promise.reject(new Error("audit down"));
+          },
+        },
+      ),
+    ).rejects.toThrow("audit down");
+    expect(hookTx).toHaveLength(1);
+    expect((await repo.list(scope)).bulletins).toHaveLength(0);
+    expect(store.callsOf("putPublicCopy")).toHaveLength(1);
+    expect(store.publicObjects.size).toBe(0);
+    expect(await fileStatus(fileId)).toBe("checked");
+  });
+
+  it("rolls a status change and a delete back when the in-transaction hook fails", async () => {
+    const saved = await savePdf({ status: "publish" });
+    const failing = { onCommitting: () => Promise.reject(new Error("audit down")) };
+    await expect(
+      repo.setStatus(scope, { id: saved.id, status: "draft", timeZone: ZONE }, failing),
+    ).rejects.toThrow("audit down");
+    expect((await repo.get(scope, saved.id)).status).toBe("published");
+    expect(await removalCount()).toBe(0);
+    await expect(repo.deleteMany(scope, [saved.id], failing)).rejects.toThrow("audit down");
+    expect((await repo.get(scope, saved.id)).id).toBe(saved.id);
+    expect(await fileStatus(saved.fileId ?? "")).toBe("ready");
+    expect(await removalCount()).toBe(0);
+    expect(store.publicObjects.size).toBe(1);
+  });
+
   it("refuses the save when the public copy cannot be made, and saves nothing", async () => {
     store.failOn.add("putPublicCopy");
     await expect(savePdf({ status: "publish" })).rejects.toMatchObject({

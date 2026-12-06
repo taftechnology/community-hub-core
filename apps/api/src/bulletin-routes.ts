@@ -300,27 +300,27 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     return finish(request, empty(500));
   }
 
-  /** Writes one audit event and, when asked, one usage fact, in one transaction. */
+  /**
+   * Writes one audit event and, when asked, one usage fact. Runs inside the repository's own
+   * transaction (its onCommitting hook), so a failure here rolls the change back.
+   */
   async function record(
-    sql: BulletinSql,
-    scope: Scope,
+    tx: AppTransaction,
     userId: string,
     action: string,
     targetIds: readonly string[],
     usage: boolean,
   ): Promise<void> {
-    await withAppTransaction(sql, scope, async (tx) => {
-      await appendAuditEvent(tx, {
-        actorKind: "user",
-        actorId: userId,
-        action,
-        purpose: action,
-        targetIds,
-      });
-      if (usage) {
-        await recordBulletinUsage(tx, deps.now());
-      }
+    await appendAuditEvent(tx, {
+      actorKind: "user",
+      actorId: userId,
+      action,
+      purpose: action,
+      targetIds,
     });
+    if (usage) {
+      await recordBulletinUsage(tx, deps.now());
+    }
   }
 
   /**
@@ -454,19 +454,22 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
 
   const save = (request: Request, context: RouteContext): Promise<Response> =>
     handle(request, context, bulletinsSaveBody, async ({ body, userId, scope, sql, ports }) => {
-      const saved = await ports.bulletins.save(scope, {
-        ...(body.id === undefined ? {} : { id: body.id }),
-        title: body.title,
-        kind: body.kind,
-        ...(body.html === undefined ? {} : { html: body.html }),
-        ...(body.fileId === undefined ? {} : { fileId: body.fileId }),
-        status: body.status,
-        publishAt: body.publishAt === undefined ? null : new Date(body.publishAt),
-        publishDate: body.publishDate ?? null,
-        timeZone: body.timeZone,
-        actorUserId: userId,
-      });
-      await record(sql, scope, userId, SAVED, [saved.id], true);
+      const saved = await ports.bulletins.save(
+        scope,
+        {
+          ...(body.id === undefined ? {} : { id: body.id }),
+          title: body.title,
+          kind: body.kind,
+          ...(body.html === undefined ? {} : { html: body.html }),
+          ...(body.fileId === undefined ? {} : { fileId: body.fileId }),
+          status: body.status,
+          publishAt: body.publishAt === undefined ? null : new Date(body.publishAt),
+          publishDate: body.publishDate ?? null,
+          timeZone: body.timeZone,
+          actorUserId: userId,
+        },
+        { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id], true) },
+      );
       const author = await authorOf(sql, scope, userId, saved.authorUserId);
       return Response.json(toDetail(saved, author));
     });
@@ -477,12 +480,11 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       context,
       bulletinsSetStatusBody,
       async ({ body, userId, scope, sql, ports }) => {
-        const changed = await ports.bulletins.setStatus(scope, {
-          id: body.id,
-          status: body.status,
-          timeZone: body.timeZone,
-        });
-        await record(sql, scope, userId, STATUS_CHANGED, [changed.id], false);
+        const changed = await ports.bulletins.setStatus(
+          scope,
+          { id: body.id, status: body.status, timeZone: body.timeZone },
+          { onCommitting: (tx, row) => record(tx, userId, STATUS_CHANGED, [row.id], false) },
+        );
         const author = await authorOf(sql, scope, userId, changed.authorUserId);
         return Response.json(toDetail(changed, author));
       },
@@ -494,17 +496,21 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       context,
       bulletinsDuplicateBody,
       async ({ body, userId, scope, sql, ports }) => {
-        const copy = await ports.bulletins.duplicate(scope, { id: body.id, actorUserId: userId });
-        await record(sql, scope, userId, DUPLICATED, [copy.id], true);
+        const copy = await ports.bulletins.duplicate(
+          scope,
+          { id: body.id, actorUserId: userId },
+          { onCommitting: (tx, row) => record(tx, userId, DUPLICATED, [row.id], true) },
+        );
         const author = await authorOf(sql, scope, userId, copy.authorUserId);
         return Response.json(toDetail(copy, author));
       },
     );
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, bulletinsDeleteBody, async ({ body, userId, scope, sql, ports }) => {
-      const deleted = await ports.bulletins.deleteMany(scope, body.ids);
-      await record(sql, scope, userId, DELETED, body.ids, false);
+    handle(request, context, bulletinsDeleteBody, async ({ body, userId, scope, ports }) => {
+      const deleted = await ports.bulletins.deleteMany(scope, body.ids, {
+        onCommitting: (tx, ids) => record(tx, userId, DELETED, ids, false),
+      });
       const response: BulletinsDeleteResponse = { deleted };
       return Response.json(response);
     });
@@ -538,7 +544,7 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       pattern: `${BASE}/save`,
       surface: "tenant",
       billing: "write",
-      largeBody: "content",
+      largeBody: "bulletin",
       handle: save,
     },
     {

@@ -963,15 +963,15 @@ describe("api boot wiring of the billing adapter and logger", () => {
     expect(largeBodyRoutes).toEqual({
       "POST /v1/stripe/webhook": "webhooks",
       "POST /v1/engagement/service-times/save": "content",
-      "POST /v1/engagement/bulletins/save": "content",
+      "POST /v1/engagement/bulletins/save": "bulletin",
     });
 
     const invalidContentRoutes = routes.filter(
       (r) =>
-        r.largeBody === "content" &&
-        (r.method !== "POST" ||
-          (r.pattern !== "/v1/engagement/service-times/save" &&
-            r.pattern !== "/v1/engagement/bulletins/save")),
+        (r.largeBody === "content" &&
+          (r.method !== "POST" || r.pattern !== "/v1/engagement/service-times/save")) ||
+        (r.largeBody === "bulletin" &&
+          (r.method !== "POST" || r.pattern !== "/v1/engagement/bulletins/save")),
     );
     expect(invalidContentRoutes).toEqual([]);
   });
