@@ -1,0 +1,123 @@
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
+import { pathToFileURL } from "node:url";
+
+import { realPreflightDeps } from "./aws.js";
+import { setKnownValues } from "./filter.js";
+import { createOut, type Out } from "./out.js";
+import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
+
+export interface BrowserHandle {
+  close(): Promise<void>;
+}
+
+export interface CliDeps {
+  preflight: PreflightDeps;
+  launchBrowser(): Promise<BrowserHandle>;
+  runJourneys(browser: BrowserHandle, out: Out): Promise<void>;
+}
+
+/** Runs the safety checks, and only then starts a browser. `run` cannot skip them. */
+export async function runCommand(inputs: ProofInputs, deps: CliDeps, out: Out): Promise<void> {
+  await preflight(inputs, deps.preflight, out);
+  const browser = await deps.launchBrowser();
+  try {
+    await deps.runJourneys(browser, out);
+  } finally {
+    await browser.close();
+  }
+}
+
+const ENV_NAMES = {
+  accountId: "PROOF_ACCOUNT_ID",
+  zone: "PROOF_ZONE",
+  apiUrl: "PROOF_API_URL",
+  adminUrl: "PROOF_ADMIN_URL",
+} as const;
+
+/** A prompt whose typed characters are not echoed. */
+export function askHidden(question: string): Promise<string> {
+  const muted = new Writable({ write: (_chunk, _encoding, done) => done() });
+  const rl = createInterface({ input: process.stdin, output: muted, terminal: true });
+  process.stdout.write(question);
+  return new Promise((resolve) => {
+    rl.question("", (answer) => {
+      rl.close();
+      process.stdout.write("\n");
+      resolve(answer.trim());
+    });
+  });
+}
+
+/** Each input comes from the shell variable, else a hidden prompt. Nothing is read from a file. */
+export async function loadInputs(
+  env: NodeJS.ProcessEnv = process.env,
+  ask: (question: string) => Promise<string> = askHidden,
+): Promise<ProofInputs> {
+  const read = async (name: string, label: string): Promise<string> => {
+    const value = env[name];
+    return value !== undefined && value !== "" ? value : ask(`${label}: `);
+  };
+  const inputs: ProofInputs = {
+    accountId: await read(ENV_NAMES.accountId, "Staging account ID"),
+    zone: await read(ENV_NAMES.zone, "Staging zone"),
+    apiUrl: await read(ENV_NAMES.apiUrl, "API base URL"),
+    adminUrl: await read(ENV_NAMES.adminUrl, "Admin base URL"),
+  };
+  setKnownValues({ zone: inputs.zone, accountId: inputs.accountId });
+  return inputs;
+}
+
+async function launchChromium(): Promise<BrowserHandle> {
+  const { chromium } = await import("@playwright/test");
+  return chromium.launch();
+}
+
+export async function main(argv: readonly string[]): Promise<number> {
+  const out = createOut();
+  const [command] = argv;
+  if (command !== "preflight" && command !== "run" && command !== "report") {
+    out.log("usage: pnpm proof preflight | run [--only name] [--keep] | report");
+    return 2;
+  }
+  try {
+    if (command === "report") {
+      out.log("report: no run to report yet");
+      return 0;
+    }
+    const inputs = await loadInputs();
+    const confirmClear = async (count: number): Promise<boolean> =>
+      /^y(es)?$/i.test(
+        await askHidden(`Inbox holds ${count} older message(s). Delete them? [y/N] `),
+      );
+    const preflightDeps = realPreflightDeps(confirmClear);
+    if (command === "preflight") {
+      await preflight(inputs, preflightDeps, out);
+      return 0;
+    }
+    await runCommand(
+      inputs,
+      {
+        preflight: preflightDeps,
+        launchBrowser: launchChromium,
+        runJourneys: async (_browser, log) => {
+          log.log("run: no journeys registered yet");
+        },
+      },
+      out,
+    );
+    return 0;
+  } catch (error) {
+    if (error instanceof PreflightFailure) {
+      out.log(`preflight failed: ${error.reason}`);
+    } else {
+      out.error(error, command);
+    }
+    return 1;
+  }
+}
+
+const entry = process.argv[1];
+if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
+  process.exitCode = await main(process.argv.slice(2));
+}

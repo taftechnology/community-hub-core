@@ -15,7 +15,8 @@
     "format": "prettier --check .",
     "format:write": "prettier --write .",
     "check:boundaries": "tsx tooling/checks/run.ts",
-    "gate": "tsx tooling/checks/gate/cli.ts"
+    "gate": "tsx tooling/checks/gate/cli.ts",
+    "proof": "tsx tooling/proof/src/cli.ts"
   },
   "pnpm": {
     "overrides": {

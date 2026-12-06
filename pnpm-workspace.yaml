@@ -2,6 +2,7 @@ packages:
   - "packages/*"
   - "apps/*"
   - "tooling/checks/*"
+  - "tooling/proof"
   - "modules/core/tenancy"
   - "modules/core/identity"
   - "modules/core/people"
