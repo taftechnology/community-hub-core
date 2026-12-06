@@ -151,6 +151,9 @@ async function assertWaitsOnOrganisationLock<T>(
       await new Promise((resolve) => setTimeout(resolve, 15));
     }
 
+    if (!waited && settled) {
+      await writerPromise;
+    }
     expect(waited, "writer waited on the organisation advisory lock").toBe(true);
     expect(settled, "writer had not returned while the lock was held").toBe(false);
 
@@ -303,6 +306,11 @@ describe("organisation lock on role writers (pins 21 to 23)", () => {
 
   it("pin 23: acceptInvitation waits on the organisation lock", async () => {
     await withParish(async ({ runtime, app, direct, scope }) => {
+      // The in-memory address stub judges expiry against the wall clock, so the
+      // invitation must be created with the real current time. A fixed past NOW
+      // expires seven days later and makes acceptInvitation fail with wrong_address
+      // before it ever reaches the organisation lock.
+      const now = new Date();
       const owner = newId();
       const invitee = newId();
       const stub = new MemoryInvitationAddresses();
@@ -311,13 +319,13 @@ describe("organisation lock on role writers (pins 21 to 23)", () => {
 
       const created = await withRequest({ requestId: REQUEST_ID }, () =>
         withAppTransaction(app, scope, async (tx) => {
-          await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+          await bootstrapOwner(tx, { now, userId: owner, actorUserId: owner });
           return createInvitation(tx, stub, {
             invitationId: invId,
             actorUserId: owner,
             address,
             roleKey: "member",
-            now: NOW,
+            now,
           });
         }),
       );
@@ -327,7 +335,7 @@ describe("organisation lock on role writers (pins 21 to 23)", () => {
         acceptInvitation(tx, stub, {
           token: created.token,
           userId: invitee,
-          now: NOW,
+          now,
         }),
       );
       expect(accepted).toEqual({ invitationId: invId, communityId: scope.communityId });
