@@ -144,7 +144,7 @@ Both plans include `module.engagement` (Mass Times), as Laravel does.
 
 **Depends on.** Stripe Billing on `main` (`stripe-billing`, `billing-read-only`).
 
-**Decided.** Two plans at **AUD 200 and AUD 500 per month**, **AUD 1,500** one-off setup fee, **excluding GST** with tax on top; integer minor units; editable in the ops console (owner 2026-11-04, [`architecture.md`](../architecture.md) §10). Billing is **Stripe Billing from the regional service**; webhooks on the **Sydney hostname** ([`architecture.md`](../architecture.md) §14, [`AGENTS.md`](../AGENTS.md) §1). Current clients move across with **no loss of features** whatever plan they land on (owner decisions 2026-11-04).
+**Decided.** Two plans at **AUD 200 and AUD 500 per month**, **AUD 1,500** one-off setup fee, **excluding GST** with tax on top; integer minor units; editable in the ops console (owner 2026-11-04, [`architecture.md`](../architecture.md) §10). Billing is **Stripe Billing from the regional service**; webhooks on the **Sydney hostname** ([`architecture.md`](../architecture.md) §14, [`AGENTS.md`](../AGENTS.md) §1). When existing Laravel clients move (deferred, project owner 2026-12-06), they move with **no loss of features** whatever plan they land on (owner decisions 2026-11-04).
 
 **Price changes and special pricing (project owner, 2026-12-06).** A `platform_admin` can change a plan's list price and the setup fee at any time. New sign-ups pay the new price. Clients already subscribed keep their current price until an operator moves them, one by one or all at once, with notice to the client. A `platform_admin` can also give one client (its organisation's subscription; for a single parish this is the same as its community) special pricing: a percentage off, a fixed amount off, or a custom monthly price, each for one month, a set number of months, or forever; and a waived or reduced setup fee. Each special price needs a reason, shows on that client's billing page in the console, and is audited. Amounts are integer minor units, GST on top as for list prices. Discounts are applied through Stripe Billing (coupons, or a price for that client) from the regional service.
 
@@ -412,6 +412,6 @@ The checks run in the reset's order: Origin, operator session and role, body, pa
 
 From owner decisions:
 
-- **No tenant data browsing** outside an §11.4 grant or, once built, an admin session (area 5). Neither ever shows sensitive data ([`architecture.md`](../architecture.md) §11.4).
+- **No tenant data browsing** outside an §11.4 grant (minors' details excluded) or, once built, an admin session (area 5). An admin session never shows sensitive data ([`architecture.md`](../architecture.md) §11.4).
 - **No minors' details ever**, including under break-glass ([ADR 0017](adr/0017-childrens-data-access.md)).
 - **No backup download** for anyone ([`architecture.md`](../architecture.md) §22).
