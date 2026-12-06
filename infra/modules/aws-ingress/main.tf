@@ -496,6 +496,12 @@ resource "aws_ecs_task_definition" "this" {
         var.mail_from_address == null ? [] : [{ name = "MAIL_FROM_ADDRESS", value = var.mail_from_address }],
         var.ses_configuration_set == null ? [] : [{ name = "SES_CONFIGURATION_SET", value = var.ses_configuration_set }],
         [{ name = "ADMIN_ORIGIN", value = local.admin_origin }],
+        var.files == null ? [] : [
+          { name = "FILES_BUCKET", value = var.files.bucket },
+          { name = "PUBLIC_FILES_BUCKET", value = var.files.public_bucket },
+          { name = "PUBLIC_FILES_BASE_URL", value = var.files.public_base_url },
+          { name = "PUBLIC_FILES_DISTRIBUTION_ID", value = var.files.distribution_id },
+        ],
         var.billing_secret_arn == null ? [] : [{ name = "BILLING_SECRET_ARN", value = var.billing_secret_arn }],
       )
       secrets = concat(

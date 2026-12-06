@@ -29,3 +29,13 @@ variable "zone_id" {
   type        = string
   description = "Existing public hosted zone id. This module does not create a zone."
 }
+
+variable "upload_origin" {
+  type        = string
+  description = "The private files bucket's Sydney host. connect-src allows exactly this one origin, so the admin site can post uploads to it."
+
+  validation {
+    condition     = can(regex("^https://[a-z0-9][a-z0-9-]*[a-z0-9]\\.s3\\.ap-southeast-2\\.amazonaws\\.com$", var.upload_origin))
+    error_message = "upload_origin must be one bucket's https://<bucket>.s3.ap-southeast-2.amazonaws.com host."
+  }
+}

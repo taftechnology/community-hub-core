@@ -169,6 +169,7 @@ jobs:
           - infra/modules/aws-rds
           - infra/modules/aws-ingress
           - infra/modules/aws-admin-static
+          - infra/modules/aws-files
     needs: changes
     if: ${{ !cancelled() }}
     steps:
