@@ -6,9 +6,12 @@ import { appendAuditEvent, type AppTransaction } from "@community-hub/db";
 import { PeopleError } from "../domain/error.js";
 import {
   birthdayMd,
+  normaliseAddress,
   normaliseEmail,
+  normaliseGender,
   normaliseName,
   normalisePhone,
+  type PersonGender,
   resolveAge,
 } from "../domain/person.js";
 import { findDuplicateHolder } from "./duplicate-holder.js";
@@ -22,6 +25,8 @@ export type UpdatePersonChanges = {
   email?: string | null;
   phone?: string | null;
   dateOfBirth?: string | null;
+  gender?: PersonGender | null;
+  address?: string | null;
   source?: "manual" | "family_records";
 };
 
@@ -188,6 +193,18 @@ export async function updatePerson(
         ? null
         : normalisePhone(changes.phone)
       : undefined;
+  const gender =
+    changes.gender !== undefined
+      ? changes.gender === null
+        ? null
+        : normaliseGender(changes.gender)
+      : undefined;
+  const address =
+    changes.address !== undefined
+      ? changes.address === null
+        ? null
+        : normaliseAddress(changes.address)
+      : undefined;
 
   let dobDate: string | null | undefined = undefined;
   let monthDay: number | null | undefined = undefined;
@@ -222,6 +239,8 @@ export async function updatePerson(
     email === undefined &&
     phone === undefined &&
     dobDate === undefined &&
+    gender === undefined &&
+    address === undefined &&
     changes.source === undefined
   ) {
     throw new PeopleError("invalid_input");
@@ -232,8 +251,15 @@ export async function updatePerson(
   let phoneBytes: Uint8Array | null | undefined = undefined;
   let phoneBidx: Uint8Array | null | undefined = undefined;
   let dobBytes: Uint8Array | null | undefined = undefined;
+  let genderBytes: Uint8Array | null | undefined = undefined;
+  let addressBytes: Uint8Array | null | undefined = undefined;
 
-  const needsCrypto = email !== undefined || phone !== undefined || dobDate !== undefined;
+  const needsCrypto =
+    email !== undefined ||
+    phone !== undefined ||
+    dobDate !== undefined ||
+    gender !== undefined ||
+    address !== undefined;
 
   if (needsCrypto) {
     const communityId = await setting(tx, "app.community_id");
@@ -282,6 +308,26 @@ export async function updatePerson(
         dobDate,
       );
     }
+    if (gender !== undefined) {
+      genderBytes = await seal(
+        keys.enc,
+        fieldKeyId,
+        input.personId,
+        communityId,
+        "people.person_gender",
+        gender,
+      );
+    }
+    if (address !== undefined) {
+      addressBytes = await seal(
+        keys.enc,
+        fieldKeyId,
+        input.personId,
+        communityId,
+        "people.person_address",
+        address,
+      );
+    }
   }
 
   let newVersion = 0;
@@ -301,6 +347,10 @@ export async function updatePerson(
         dobDate !== undefined
           ? sp`, ${sp("date_of_birth")} = ${dobBytes ?? null}, birthday_md = ${monthDay ?? null}, age_basis = ${ageBasis ?? null}`
           : sp``;
+      const genderClause =
+        gender !== undefined ? sp`, ${sp("gender")} = ${genderBytes ?? null}` : sp``;
+      const addressClause =
+        address !== undefined ? sp`, ${sp("address")} = ${addressBytes ?? null}` : sp``;
       const sourceClause = changes.source !== undefined ? sp`, source = ${changes.source}` : sp``;
 
       const updated = await sp<{ version: number }[]>`
@@ -312,6 +362,8 @@ export async function updatePerson(
           ${emailClause}
           ${phoneClause}
           ${dobClause}
+          ${genderClause}
+          ${addressClause}
           ${sourceClause}
         where id = ${input.personId}::uuid
           and org_id = current_setting('app.org_id')::uuid

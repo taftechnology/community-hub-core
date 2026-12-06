@@ -543,6 +543,8 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
             familyName: body.familyName,
             email: body.email ?? null,
             phone: body.phone ?? null,
+            ...(body.gender !== undefined ? { gender: body.gender } : {}),
+            ...(body.address !== undefined ? { address: body.address } : {}),
             actorUserId: actor.userId,
             ...(body.source !== undefined ? { source: body.source } : {}),
           });
@@ -596,6 +598,12 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
         }
         if (body.dateOfBirth !== undefined) {
           changes.dateOfBirth = body.dateOfBirth;
+        }
+        if (body.gender !== undefined) {
+          changes.gender = body.gender;
+        }
+        if (body.address !== undefined) {
+          changes.address = body.address;
         }
         if (body.source !== undefined) {
           changes.source = body.source;

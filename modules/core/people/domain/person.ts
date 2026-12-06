@@ -155,6 +155,44 @@ export function normaliseTag(input: string): string {
   return label;
 }
 
+export const PERSON_GENDERS = ["male", "female", "other"] as const;
+
+export type PersonGender = (typeof PERSON_GENDERS)[number];
+
+function hasDisallowedAddressControlCharacter(value: string): boolean {
+  for (const character of value) {
+    const code = character.codePointAt(0);
+    if (
+      code !== undefined &&
+      ((code <= 0x1f && code !== 0x09 && code !== 0x0a && code !== 0x0d) || code === 0x7f)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+export function normaliseGender(input: string): PersonGender {
+  if (typeof input !== "string" || !PERSON_GENDERS.includes(input as PersonGender)) {
+    throw new PeopleError("invalid_input");
+  }
+  return input as PersonGender;
+}
+
+export function normaliseAddress(input: string): string | null {
+  if (typeof input !== "string") {
+    throw new PeopleError("invalid_input");
+  }
+  const trimmed = input.trim();
+  if (trimmed.length === 0) {
+    return null;
+  }
+  if (Array.from(trimmed).length > 500 || hasDisallowedAddressControlCharacter(trimmed)) {
+    throw new PeopleError("invalid_input");
+  }
+  return trimmed;
+}
+
 export const PERSON_SOURCES = [
   "manual",
   "family_records",

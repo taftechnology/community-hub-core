@@ -1838,6 +1838,125 @@ describe("people routes (list and read)", () => {
         }),
       );
     });
+
+    it("POST /v1/people/create: forwards gender and address and never logs them", async () => {
+      const SECRET_ADDRESS = "742 Evergreen Terrace\nSpringfield NSW 2000";
+      people.createPerson.mockResolvedValueOnce({ personId: PERSON_ID, isMinor: false });
+
+      const res = await call("/v1/people/create", {
+        communitySlug: "parish",
+        givenName: "Arthur",
+        familyName: "Dent",
+        gender: "other",
+        address: `  ${SECRET_ADDRESS}  `,
+      });
+      expect(res.status).toBe(201);
+      expect(people.createPerson).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        KEY_ARN,
+        expect.objectContaining({
+          gender: "other",
+          address: SECRET_ADDRESS,
+        }),
+      );
+      const logsText = JSON.stringify(logCalls);
+      expect(logsText).not.toContain(SECRET_ADDRESS);
+      expect(logsText).not.toContain("other");
+
+      const badGender = await call("/v1/people/create", {
+        communitySlug: "parish",
+        givenName: "Arthur",
+        familyName: "Dent",
+        gender: "unknown",
+      });
+      expect(badGender.status).toBe(400);
+
+      const longAddress = await call("/v1/people/create", {
+        communitySlug: "parish",
+        givenName: "Arthur",
+        familyName: "Dent",
+        address: "a".repeat(501),
+      });
+      expect(longAddress.status).toBe(400);
+    });
+
+    it("POST /v1/people/update: forwards gender and address (including null to clear) and omits when absent", async () => {
+      const SECRET_ADDRESS = "18 Grevillea Close\nHobart TAS 7000";
+      people.updatePerson.mockResolvedValueOnce({ version: 2 });
+
+      const resSet = await call("/v1/people/update", {
+        communitySlug: "parish",
+        personId: PERSON_ID,
+        version: 1,
+        gender: "female",
+        address: `  ${SECRET_ADDRESS}  `,
+      });
+      expect(resSet.status).toBe(200);
+      expect(people.updatePerson).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.anything(),
+        KEY_ARN,
+        expect.objectContaining({
+          changes: {
+            gender: "female",
+            address: SECRET_ADDRESS,
+          },
+        }),
+      );
+      const logsText = JSON.stringify(logCalls);
+      expect(logsText).not.toContain(SECRET_ADDRESS);
+      expect(logsText).not.toContain("female");
+
+      people.updatePerson.mockResolvedValueOnce({ version: 3 });
+      const resClear = await call("/v1/people/update", {
+        communitySlug: "parish",
+        personId: PERSON_ID,
+        version: 2,
+        gender: null,
+        address: null,
+      });
+      expect(resClear.status).toBe(200);
+      expect(people.updatePerson).toHaveBeenLastCalledWith(
+        expect.anything(),
+        expect.anything(),
+        KEY_ARN,
+        expect.objectContaining({
+          changes: {
+            gender: null,
+            address: null,
+          },
+        }),
+      );
+    });
+
+    it("POST /v1/people/read: returns gender and address from readPersonForActor", async () => {
+      const mockPerson = {
+        personId: PERSON_ID,
+        householdId: null,
+        isMinor: false,
+        ageBasis: "declared_adult",
+        birthdayMd: null,
+        givenName: "Arthur",
+        familyName: "Dent",
+        email: null,
+        phone: null,
+        dateOfBirth: null,
+        gender: "male",
+        address: "10 High St\nSydney NSW 2000",
+        version: 1,
+        status: "active",
+        source: "manual",
+      };
+      access.readPersonForActor.mockResolvedValueOnce(mockPerson);
+
+      const res = await call("/v1/people/read", {
+        communitySlug: "parish",
+        personId: PERSON_ID,
+      });
+      expect(res.status).toBe(200);
+      expect(await res.json()).toEqual(mockPerson);
+    });
   });
 
   describe("statusForPeople error mapping", () => {

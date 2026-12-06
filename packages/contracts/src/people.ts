@@ -43,8 +43,14 @@ export const PERSON_STATUSES = ["active", "inactive"] as const;
 
 export type PersonStatus = (typeof PERSON_STATUSES)[number];
 
+export const PERSON_GENDERS = ["male", "female", "other"] as const;
+
+export type PersonGender = (typeof PERSON_GENDERS)[number];
+
 const personSource = z.enum(PERSON_SOURCES);
 const personStatus = z.enum(PERSON_STATUSES);
+const personGender = z.enum(PERSON_GENDERS);
+const address = z.string().trim().max(500);
 // "deleted" is a filter value on the list, never a stored status.
 const listStatus = z.enum([...PERSON_STATUSES, "deleted"]);
 const createUpdateSource = z.enum(["manual", "family_records"]);
@@ -94,6 +100,8 @@ export const createPersonBody = z
     email: email.nullable().optional(),
     phone: phone.nullable().optional(),
     dateOfBirth: dateOfBirth.nullable().optional(),
+    gender: personGender.nullable().optional(),
+    address: address.nullable().optional(),
     source: createUpdateSource.optional(),
   })
   .strict();
@@ -108,6 +116,8 @@ export const updatePersonBody = z
     email: email.nullable().optional(),
     phone: phone.nullable().optional(),
     dateOfBirth: dateOfBirth.nullable().optional(),
+    gender: personGender.nullable().optional(),
+    address: address.nullable().optional(),
     source: createUpdateSource.optional(),
   })
   .strict();
@@ -346,6 +356,8 @@ export type AdultReadPersonResponse = {
   email: string | null;
   phone: string | null;
   dateOfBirth: string | null;
+  gender: PersonGender | null;
+  address: string | null;
   version: number;
   status: PersonStatus;
   source: PersonSource;

@@ -13,6 +13,8 @@ const CIPHERTEXT = [
   "date_of_birth",
   "email",
   "phone",
+  "gender",
+  "address",
   "wrapped",
   "emergency_contacts",
 ];
@@ -107,6 +109,8 @@ const BAD = [
   "select id from app.households where emergency_contacts = $1",
   "select id from app.households order by emergency_contacts",
   "select id from app.households group by emergency_contacts",
+  "select id from app.persons where gender = $1",
+  "select id from app.persons order by address",
 ];
 
 const GOOD = [
@@ -126,6 +130,7 @@ const GOOD = [
   "select id from app.household_keys where household_id = $1",
   "insert into app.organisation_keys (id, org_id, wrapped, key_version) values ($1, $2, $3, '1')",
   "select id, emergency_contacts from app.households where id = $1",
+  "select id, gender, address from app.persons where id = $1",
 ];
 
 describe("person source", () => {
