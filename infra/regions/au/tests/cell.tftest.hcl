@@ -150,6 +150,15 @@ run "staging_happy" {
     override_during = plan
   }
 
+  override_resource {
+    target = aws_s3_bucket.proof_inbox[0]
+    values = {
+      id  = "ch-staging-proof-inbox"
+      arn = "arn:aws:s3:::ch-staging-proof-inbox"
+    }
+    override_during = plan
+  }
+
   assert {
     condition     = length(regexall("(?m)^\\s*environment\\s*=\\s*\"staging\"", file("${path.module}/env/staging.tfvars"))) > 0
     error_message = "env/staging.tfvars must set environment = \"staging\""
@@ -324,6 +333,86 @@ run "staging_happy" {
     )
     error_message = "staging attaches exact task role policy for SES send"
   }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket.proof_inbox) == 1 &&
+      aws_s3_bucket.proof_inbox[0].force_destroy == true &&
+      length(aws_s3_bucket_public_access_block.proof_inbox) == 1 &&
+      aws_s3_bucket_public_access_block.proof_inbox[0].block_public_acls == true &&
+      aws_s3_bucket_public_access_block.proof_inbox[0].block_public_policy == true &&
+      aws_s3_bucket_public_access_block.proof_inbox[0].ignore_public_acls == true &&
+      aws_s3_bucket_public_access_block.proof_inbox[0].restrict_public_buckets == true &&
+      aws_s3_bucket_ownership_controls.proof_inbox[0].rule[0].object_ownership == "BucketOwnerEnforced" &&
+      one(aws_s3_bucket_server_side_encryption_configuration.proof_inbox[0].rule).apply_server_side_encryption_by_default[0].sse_algorithm == "AES256" &&
+      one(aws_s3_bucket_lifecycle_configuration.proof_inbox[0].rule).status == "Enabled" &&
+      one(aws_s3_bucket_lifecycle_configuration.proof_inbox[0].rule).expiration[0].days == 1
+    )
+    error_message = "staging proof inbox bucket is private, bucket-owner-enforced, SSE-S3 and expires objects after 1 day"
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket_policy.proof_inbox) == 1 &&
+      length(jsondecode(aws_s3_bucket_policy.proof_inbox[0].policy).Statement) == 2 &&
+      one([for s in jsondecode(aws_s3_bucket_policy.proof_inbox[0].policy).Statement : s if s.Effect == "Allow"]) == {
+        Sid       = "AllowSesPutMail"
+        Effect    = "Allow"
+        Principal = { Service = "ses.amazonaws.com" }
+        Action    = "s3:PutObject"
+        Resource  = "arn:aws:s3:::ch-staging-proof-inbox/mail/*"
+        Condition = {
+          StringEquals = {
+            "aws:SourceAccount" = "123456789012"
+            "aws:SourceArn"     = "arn:aws:ses:ap-southeast-2:123456789012:receipt-rule-set/ch-staging-proof:receipt-rule/inbox"
+          }
+        }
+      } &&
+      one([for s in jsondecode(aws_s3_bucket_policy.proof_inbox[0].policy).Statement : s if s.Effect == "Deny"]) == {
+        Sid       = "DenyInsecureTransport"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = "s3:*"
+        Resource  = ["arn:aws:s3:::ch-staging-proof-inbox", "arn:aws:s3:::ch-staging-proof-inbox/*"]
+        Condition = {
+          Bool = { "aws:SecureTransport" = "false" }
+        }
+      }
+    )
+    error_message = "staging proof inbox policy allows only SES PutObject under mail/ for this account and receipt rule, and denies non-TLS"
+  }
+
+  assert {
+    condition = (
+      length(aws_sesv2_email_identity.proof_inbox) == 1 &&
+      aws_sesv2_email_identity.proof_inbox[0].email_identity == "inbox.communityhub-staging.net" &&
+      length(aws_route53_record.proof_inbox_dkim) == 3 &&
+      aws_route53_record.proof_inbox_dkim[0].name == "tok1._domainkey.inbox.communityhub-staging.net" &&
+      aws_route53_record.proof_inbox_dkim[0].type == "CNAME" &&
+      aws_route53_record.proof_inbox_dkim[0].records == toset(["tok1.dkim.amazonses.com"]) &&
+      aws_route53_record.proof_inbox_dkim[2].name == "tok3._domainkey.inbox.communityhub-staging.net" &&
+      length(aws_route53_record.proof_inbox_mx) == 1 &&
+      aws_route53_record.proof_inbox_mx[0].name == "inbox.communityhub-staging.net" &&
+      aws_route53_record.proof_inbox_mx[0].type == "MX" &&
+      aws_route53_record.proof_inbox_mx[0].records == toset(["10 inbound-smtp.ap-southeast-2.amazonaws.com"]) &&
+      length(aws_ses_receipt_rule_set.proof_inbox) == 1 &&
+      aws_ses_receipt_rule_set.proof_inbox[0].rule_set_name == "ch-staging-proof" &&
+      length(aws_ses_active_receipt_rule_set.proof_inbox) == 1 &&
+      aws_ses_active_receipt_rule_set.proof_inbox[0].rule_set_name == "ch-staging-proof" &&
+      length(aws_ses_receipt_rule.proof_inbox) == 1 &&
+      aws_ses_receipt_rule.proof_inbox[0].name == "inbox" &&
+      aws_ses_receipt_rule.proof_inbox[0].rule_set_name == "ch-staging-proof" &&
+      aws_ses_receipt_rule.proof_inbox[0].recipients == toset(["inbox.communityhub-staging.net"]) &&
+      aws_ses_receipt_rule.proof_inbox[0].enabled == true &&
+      aws_ses_receipt_rule.proof_inbox[0].scan_enabled == true &&
+      aws_ses_receipt_rule.proof_inbox[0].tls_policy == "Require" &&
+      length(aws_ses_receipt_rule.proof_inbox[0].s3_action) == 1 &&
+      one(aws_ses_receipt_rule.proof_inbox[0].s3_action).bucket_name == "ch-staging-proof-inbox" &&
+      one(aws_ses_receipt_rule.proof_inbox[0].s3_action).object_key_prefix == "mail/" &&
+      one(aws_ses_receipt_rule.proof_inbox[0].s3_action).position == 1
+    )
+    error_message = "staging proof inbox receives only inbox.<staging zone> mail, scanned, TLS required, into the bucket under mail/, with DKIM and MX records"
+  }
 }
 
 run "budgets_on" {
@@ -461,6 +550,24 @@ run "prod_tfvars" {
       length(aws_iam_role_policy.ses_send) == 0
     )
     error_message = "prod plans no SES resource, DNS records or send policy"
+  }
+
+  assert {
+    condition = (
+      length(aws_s3_bucket.proof_inbox) == 0 &&
+      length(aws_s3_bucket_public_access_block.proof_inbox) == 0 &&
+      length(aws_s3_bucket_ownership_controls.proof_inbox) == 0 &&
+      length(aws_s3_bucket_server_side_encryption_configuration.proof_inbox) == 0 &&
+      length(aws_s3_bucket_lifecycle_configuration.proof_inbox) == 0 &&
+      length(aws_s3_bucket_policy.proof_inbox) == 0 &&
+      length(aws_sesv2_email_identity.proof_inbox) == 0 &&
+      length(aws_route53_record.proof_inbox_dkim) == 0 &&
+      length(aws_route53_record.proof_inbox_mx) == 0 &&
+      length(aws_ses_receipt_rule_set.proof_inbox) == 0 &&
+      length(aws_ses_active_receipt_rule_set.proof_inbox) == 0 &&
+      length(aws_ses_receipt_rule.proof_inbox) == 0
+    )
+    error_message = "prod plans no proof inbox bucket, identity, DNS records or receipt rules"
   }
 }
 
