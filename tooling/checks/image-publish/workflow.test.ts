@@ -38,6 +38,7 @@ const mustFail = [
   ["admin-publish-query-and", "admin-publish-query"],
   ["admin-build-missing", "admin-build"],
   ["admin-build-no-pr-if", "admin-build"],
+  ["admin-build-cancelled-only", "admin-build"],
   ["admin-build-bare-filter", "admin-build"],
   ["admin-build-id-token", "admin-build"],
   ["admin-build-secrets", "admin-build"],

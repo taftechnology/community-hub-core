@@ -128,12 +128,16 @@ function buildsAreAttested(text: string): boolean {
 
 const ADMIN_BUILD_COMMAND = "pnpm build:admin";
 const PULL_REQUEST_IF = "if: github.event_name == 'pull_request'";
+// The docs-only gate (AGENTS.md section 10) adds `!cancelled()` so the job still runs when the
+// `changes` job fails; it stays pull-request only.
+const PULL_REQUEST_IF_AFTER_CHANGES =
+  "if: ${{ !cancelled() && github.event_name == 'pull_request' }}";
 
 function adminBuildFails(job: string): boolean {
   const lines = job.split("\n").map((line) => line.trim());
   return (
     job === "" ||
-    !lines.includes(PULL_REQUEST_IF) ||
+    !(lines.includes(PULL_REQUEST_IF) || lines.includes(PULL_REQUEST_IF_AFTER_CHANGES)) ||
     !lines.includes(`run: ${ADMIN_BUILD_COMMAND}`) ||
     job.includes("id-token") ||
     /\bsecrets\b/.test(job) ||
