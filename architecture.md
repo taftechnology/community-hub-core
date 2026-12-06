@@ -145,6 +145,7 @@ flowchart LR
     PG[(Postgres)]
     KMS[(KMS)]
     FILES[(S3 files)]
+    PUBFILES[(S3 public files)]
   end
 
   JC[Jellycube<br/>separate product]
@@ -162,6 +163,7 @@ flowchart LR
   SVC --> PG
   SVC --> KMS
   SVC --> FILES
+  SVC --> PUBFILES
   SVC -->|PaymentProvider| GJ
   SVC --> STRIPE
   SVC --> PUSH
@@ -258,28 +260,29 @@ The previous global-versus-regional layout was superseded by [ADR 0009](docs/adr
 
 ### 7.2 What runs where
 
-| Need                                          | Where                                              | Rules                                                                           |
-| --------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------- |
-| API, sign-in, webhooks, jobs, ops             | One Fargate service                                | ARM. One process. `apps/api`, converted in place.                               |
-| Admin static files                            | S3 and CloudFront                                  | No personal data. Data calls go to the Sydney hostname.                         |
-| System of record                              | RDS PostgreSQL in `ap-southeast-2`                 | The task security group is the only source allowed to connect.                  |
-| Live screens                                  | The service, polled by the client                  | The HTTP API has no WebSocket. The integration timeout is 30 seconds.           |
-| Background work                               | SQS and EventBridge, when the first job needs them | A message carries IDs. The job loads what it needs.                             |
-| Files                                         | S3 in `ap-southeast-2`                             | Restricted files use short-lived URLs and do not go through CloudFront.         |
-| Directory, plans, entitlements, feature flags | `platform` schema                                  | Not a separate service.                                                         |
-| Transactional email                           | `OtpMail` / `EmailProvider` port                   | Sent by the regional service via Amazon SES in `ap-southeast-2` (ADR 0013; Q9). |
-| SMS                                           | Twilio, Australian sender IDs                      | Behind the `SmsProvider` port.                                                  |
-| Ops                                           | Routes on this service, own hostname               | Passkeys. The `platform` role has no privileges on `app`.                       |
+| Need                                          | Where                                              | Rules                                                                                            |
+| --------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| API, sign-in, webhooks, jobs, ops             | One Fargate service                                | ARM. One process. `apps/api`, converted in place.                                                |
+| Admin static files                            | S3 and CloudFront                                  | No personal data. Data calls go to the Sydney hostname.                                          |
+| System of record                              | RDS PostgreSQL in `ap-southeast-2`                 | The task security group is the only source allowed to connect.                                   |
+| Live screens                                  | The service, polled by the client                  | The HTTP API has no WebSocket. The integration timeout is 30 seconds.                            |
+| Background work                               | SQS and EventBridge, when the first job needs them | A message carries IDs. The job loads what it needs.                                              |
+| Files                                         | S3 in `ap-southeast-2`                             | Restricted files use short-lived URLs and do not go through CloudFront.                          |
+| Public files                                  | S3 in `ap-southeast-2`, served by CloudFront       | Copies of published public files only ([ADR 0025](docs/adr/0025-published-files-on-the-cdn.md)). |
+| Directory, plans, entitlements, feature flags | `platform` schema                                  | Not a separate service.                                                                          |
+| Transactional email                           | `OtpMail` / `EmailProvider` port                   | Sent by the regional service via Amazon SES in `ap-southeast-2` (ADR 0013; Q9).                  |
+| SMS                                           | Twilio, Australian sender IDs                      | Behind the `SmsProvider` port.                                                                   |
+| Ops                                           | Routes on this service, own hostname               | Passkeys. The `platform` role has no privileges on `app`.                                        |
 
 ### 7.3 Residency
 
 Personal data is stored and processed in Australia. The service, the database, the keys that wrap personal data, and the logs are in `ap-southeast-2`. Backups are in `ap-southeast-2` only. Any future copy of personal data stays in Australia. The Melbourne row is a replica of the envelope key, not a database backup.
 
-Personal data leaves Australia only when a tenant's own signed-in user opens it, wherever they are; when a support operator reads it under a grant or break-glass (never a minor's details — [ADR 0017](docs/adr/0017-childrens-data-access.md)); or when it is sent to a named subprocessor, and only the fields that function needs.
+Personal data leaves Australia only when a tenant's own signed-in user opens it, wherever they are; when a support operator reads it under a grant or break-glass (never a minor's details — [ADR 0017](docs/adr/0017-childrens-data-access.md)); or when it is sent to a named subprocessor, and only the fields that function needs. A file a community publishes to the open web is public content. It may be cached by the CDN outside Australia while it is published. Drafts, restricted files and any minor's file never are ([ADR 0025](docs/adr/0025-published-files-on-the-cdn.md)).
 
 Stripe is a named subprocessor for platform billing (ADR 0014). Calls to Stripe originate from the regional service in `ap-southeast-2`, and webhooks arrive on the Sydney webhooks hostname. The fields sent to Stripe are the opaque organisation id (as `client_reference_id`, session and subscription metadata, and inside idempotency keys), price, quantity, TaxRate, trial days, Stripe customer id, and return URLs. The payer enters billing contact name, email, address and card directly on Stripe's hosted Checkout and Customer Portal pages; that data is held by Stripe outside Australia and is never stored by us. No member, household or child data is ever sent.
 
-The region check allows five resources outside `ap-southeast-2`. None holds personal data: the CloudFront viewer certificate in `us-east-1`, the global services CloudFront, Route 53, and IAM, the DNSSEC signing key in `us-east-1` when that open item is done, the Melbourne replica of the envelope key in `ap-southeast-4`, and AWS Budgets ([ADR 0010](docs/adr/0010-aws-budgets-exception.md)).
+The region check allows five resources outside `ap-southeast-2`. None holds personal data: the CloudFront viewer certificates in `us-east-1` (admin and files), the global services CloudFront, Route 53, and IAM, the DNSSEC signing key in `us-east-1` when that open item is done, the Melbourne replica of the envelope key in `ap-southeast-4`, and AWS Budgets ([ADR 0010](docs/adr/0010-aws-budgets-exception.md)).
 
 The eight non-negotiables are in `AGENTS.md`. The seven residency rules that were specific to the previous edge platform were superseded by [ADR 0009](docs/adr/0009-personal-data-on-aws.md).
 
@@ -1081,7 +1084,7 @@ Owned by core. Modules declare what they offer in `module.manifest.ts` under `we
 | -------------------------- | ----------------------- | ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `engagement.events`        | `engagement`            | `/events/[slug]`    | RSVP and tickets are the `engagement.rsvp` island                                                                                                                                                                    |
 | `engagement.notices`       | `engagement`            | —                   |                                                                                                                                                                                                                      |
-| `engagement.bulletins`     | `engagement`            | `/bulletins/[slug]` | PDF file URL or in-app rich text body in the public projection                                                                                                                                                       |
+| `engagement.bulletins`     | `engagement`            | `/bulletins/[slug]` | Public item `{ id, title, date, publishedAt, kind, pdfUrl \| html }`: a PDF file URL or an in-app rich text body                                                                                                     |
 | `engagement.service_times` | `engagement` + vertical | —                   | Label from the vertical pack; single-block collection returning one item `{ html }` (`""` when empty, no filters or sorts, `maxLimit` 1, `html` is sanitised HTML); the HTTP route comes with the Public Content API |
 | `content.articles`         | `content`               | `/news/[slug]`      |                                                                                                                                                                                                                      |
 | `content.gallery`          | `content`               | `/gallery/[slug]`   | Public media only; never children's photos (§12.3)                                                                                                                                                                   |
