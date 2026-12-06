@@ -24,7 +24,7 @@ Test first:
 
 Does not break: no existing column changes type or nullability; the generated DDL adds only. No `DROP` except the CHECK constraints being replaced by wider ones in the same statement group.
 
-## Task 2 — permission catalogue
+## Task 2 — permission catalogue (narrowed by amendment A1: capabilities only)
 
 Files: `packages/contracts/src/access.ts:114-126` (the catalogue and the capabilities permission and entitlement allow-lists: `groups.manage`, `groups.export`, `groups.basic`), `apps/api/src/access-routes.ts:1130, :1161` (capabilities mapping), `packages/policy/src/decide.ts:1-31`, `modules/core/access/domain/role.ts:26-38`, their tests (`packages/contracts/src/access.test.ts`, `packages/policy/src/decide.test.ts`, `modules/core/access/domain/role.test.ts`), `apps/api/src/access-routes.test.ts`.
 
@@ -142,6 +142,15 @@ Test first: Gender and Address after Date of birth with "None" when empty; creat
 Files: `architecture.md` (§12.1 new classifications, the activity `detail` rule, the groups module note on fields and routes, and the §12.1 sentence that no group table holds a name or contact value, now false for `location`), `docs/roadmap.md` (`Groups screen` and `Contact Details parity` **done**, snapshot Last shipped, Phase 5 section: the importer duty to map Laravel gender values other than Male, Female and Other to `other` and Laravel colours to the nearest tone (O6); Open items: the child-name residual (O5), the deferred activity kinds, the group-name check left as guidance), `docs/work-split.md` (B1 Sensitive `yes (encryption)`).
 
 Test: Prettier and the traceability check pass; the roadmap snapshot names this chunk as Last shipped.
+
+## Amendment A1 (2026-12-06): catalogue with the CHECK, privileges pin with the grant
+
+Found by the Task 1 implementer, who stopped before editing. `modules/core/access/db/schema.test.ts:205-219` (pin 14 of an earlier chunk) requires the custom-role CHECK list to equal `catalogue()` from `@community-hub/policy`, so the CHECK cannot widen in Task 1 while the catalogue widens in Task 2. `modules/core/people/infrastructure/privileges.integration.test.ts:149-208` pins the exact set of `app.persons` columns `app` may update, so the new grant changes it.
+
+- **Task 1 also does the catalogue part of Task 2:** `packages/policy/src/decide.ts` (the 13-key `CATALOGUE`, bundles unchanged apart from the catalogue-derived ones), `modules/core/access/domain/role.ts:26-38`, `packages/contracts/src/access.ts:118` (the catalogue list only), and the tests that pin the catalogue: `packages/policy/src/decide.test.ts`, `modules/core/access/domain/role.test.ts`, `modules/core/access/db/schema.test.ts` (the pin-14 test keeps asserting equality with `catalogue()`; only its expected length becomes 13), `modules/core/access/infrastructure/invitation-accept.integration.test.ts:2635-2714` (the length and its description), `packages/contracts/src/access.test.ts`, `apps/api/src/access-routes.test.ts:381-393`. Task 2's catalogue tests (13 keys in pinned order, built-in role bundles, custom role with `groups.export`, unknown key refused at route and CHECK) move here, and pins 1, 2 and 37 run in Task 1.
+- **Task 1 also updates** `modules/core/people/infrastructure/privileges.integration.test.ts` (`allowedColumns` gains `gender` and `address`; the exact-equality assertion stays).
+- **Task 2 keeps only the capabilities part:** the capabilities permission and entitlement allow-lists in `packages/contracts/src/access.ts:114-126` (`groups.manage`, `groups.export`, `groups.basic`), the mapping at `apps/api/src/access-routes.ts:1130, :1161`, and their tests; pin 38.
+- No other change. Tests that build a role from `[...catalogue()]` (for example `apps/api/src/invitations.integration.test.ts:981`) follow the catalogue and need no edit; no source outside `packages/policy` and `apps/api/src/access-routes.ts:368, :389` reads the catalogue.
 
 ## Security-relevant settings: pin and weakening
 
