@@ -1,6 +1,8 @@
 import { DescribeClustersCommand, ECSClient } from "@aws-sdk/client-ecs";
 import {
+  DeleteObjectCommand,
   DeleteObjectsCommand,
+  GetObjectCommand,
   ListObjectsV2Command,
   S3Client,
   type _Object,
@@ -8,6 +10,7 @@ import {
 import { DescribeActiveReceiptRuleSetCommand, SESClient } from "@aws-sdk/client-ses";
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
 
+import type { InboxDeps } from "./inbox.js";
 import { INBOX_BUCKET, INBOX_PREFIX, type PreflightDeps } from "./preflight.js";
 import { readZones } from "./zones.js";
 
@@ -81,5 +84,42 @@ export function realPreflightDeps(
       );
     },
     confirmClear,
+  };
+}
+
+/** The inbox reader's S3 access: list, read and delete under `mail/` in the staging inbox bucket. */
+export function realInboxDeps(zone: string): InboxDeps {
+  const s3 = new S3Client({ region: REGION });
+  return {
+    zone,
+    now: () => Date.now(),
+    sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    async list() {
+      const objects: _Object[] = [];
+      let token: string | undefined;
+      do {
+        const page = await s3.send(
+          new ListObjectsV2Command({
+            Bucket: INBOX_BUCKET,
+            Prefix: INBOX_PREFIX,
+            ...(token === undefined ? {} : { ContinuationToken: token }),
+          }),
+        );
+        objects.push(...(page.Contents ?? []));
+        token = page.NextContinuationToken;
+      } while (token !== undefined);
+      return objects.flatMap((object) =>
+        object.Key === undefined || object.LastModified === undefined
+          ? []
+          : [{ key: object.Key, lastModified: object.LastModified }],
+      );
+    },
+    async read(key) {
+      const response = await s3.send(new GetObjectCommand({ Bucket: INBOX_BUCKET, Key: key }));
+      return (await response.Body?.transformToString("utf8")) ?? "";
+    },
+    async remove(key) {
+      await s3.send(new DeleteObjectCommand({ Bucket: INBOX_BUCKET, Key: key }));
+    },
   };
 }

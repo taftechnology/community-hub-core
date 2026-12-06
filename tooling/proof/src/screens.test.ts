@@ -1,0 +1,223 @@
+// @vitest-environment jsdom
+import axe from "axe-core";
+import type { Browser, Page } from "@playwright/test";
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  AXE_TAGS,
+  axeRunOptions,
+  contextOptions,
+  createWatch,
+  failureScreenshot,
+  goToScreen,
+  hasNoSidewaysScroll,
+  maskSelectors,
+  newScreenContext,
+  openAdminRoot,
+  summariseAxe,
+} from "./screens.js";
+
+afterEach(() => {
+  document.body.innerHTML = "";
+});
+
+describe("axe wrapper", () => {
+  it("runs the WCAG 2.2 AA tag set with colour contrast switched on", () => {
+    expect(AXE_TAGS).toEqual(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa"]);
+    const options = axeRunOptions({ contrast: true });
+    expect(options.runOnly).toEqual({ type: "tag", values: [...AXE_TAGS] });
+    expect(options.rules?.["color-contrast"]).toEqual({ enabled: true });
+    expect(axeRunOptions({ contrast: false }).rules?.["color-contrast"]).toEqual({
+      enabled: false,
+    });
+  });
+
+  it("finds a missing form label and reports rule ids only", async () => {
+    document.body.innerHTML = `<main><h1>Page</h1><input type="text" /></main>`;
+    const results = await axe.run(document.body, axeRunOptions({ contrast: false }));
+    const summary = summariseAxe(results, []);
+    expect(summary.ruleIds).toContain("label");
+    expect(summary.count).toBeGreaterThan(0);
+    expect(JSON.stringify(summary)).not.toContain("<input");
+  });
+
+  it("passes a clean page", async () => {
+    document.body.innerHTML = `<main><h1>Page</h1><label>Name <input type="text" /></label></main>`;
+    const results = await axe.run(document.body, axeRunOptions({ contrast: false }));
+    expect(summariseAxe(results, [])).toEqual({ ruleIds: [], count: 0 });
+  });
+
+  it("drops a rule on the allow-list and keeps the rest", async () => {
+    document.body.innerHTML = `<main><h1>Page</h1><input type="text" /></main>`;
+    const results = await axe.run(document.body, axeRunOptions({ contrast: false }));
+    expect(summariseAxe(results, ["label"]).ruleIds).not.toContain("label");
+  });
+});
+
+describe("sideways scroll", () => {
+  it("accepts equal widths and refuses an overflow", () => {
+    expect(hasNoSidewaysScroll({ scrollWidth: 375, clientWidth: 375 })).toBe(true);
+    expect(hasNoSidewaysScroll({ scrollWidth: 376, clientWidth: 375 })).toBe(false);
+  });
+});
+
+describe("console and request watch", () => {
+  function pageWithHandlers() {
+    const handlers = new Map<string, (arg: unknown) => void>();
+    const page = {
+      on: (event: string, handler: (arg: unknown) => void) => {
+        handlers.set(event, handler);
+      },
+    } as unknown as Page;
+    return { page, fire: (event: string, arg: unknown) => handlers.get(event)?.(arg) };
+  }
+  const consoleError = (path: string) => ({
+    type: () => "error",
+    text: () => "message text that must not be kept",
+    location: () => ({ url: `https://host.example.invalid${path}` }),
+  });
+  const failedRequest = (path: string) => ({
+    url: () => `https://host.example.invalid${path}`,
+    failure: () => ({ errorText: "net::ERR_X" }),
+  });
+  const response = (path: string, status: number) => ({
+    status: () => status,
+    url: () => `https://host.example.invalid${path}`,
+  });
+
+  it("counts console errors and failed requests outside the allow-list", () => {
+    const { page, fire } = pageWithHandlers();
+    const watch = createWatch({ console: ["/known"], requests: ["/v1/auth/*"] });
+    watch.attach(page);
+    fire("console", consoleError("/known"));
+    fire("console", consoleError("/other"));
+    fire("console", { type: () => "log", text: () => "x", location: () => ({ url: "" }) });
+    fire("requestfailed", failedRequest("/v1/auth/session"));
+    fire("requestfailed", failedRequest("/v1/people"));
+    fire("response", response("/v1/people", 500));
+    fire("response", response("/v1/people", 200));
+    expect(watch.counts()).toEqual({ console: 1, requests: 2 });
+  });
+
+  it("keeps no message text or URL", () => {
+    const { page, fire } = pageWithHandlers();
+    const watch = createWatch({ console: [], requests: [] });
+    watch.attach(page);
+    fire("console", consoleError("/x"));
+    expect(JSON.stringify(watch)).not.toContain("message text");
+    expect(JSON.stringify(watch.counts())).not.toContain("example");
+  });
+
+  it.each(["https://host.example.invalid/x", "host.example.invalid", "x"])(
+    "refuses an allow-list entry that is not a fixed path: %s",
+    (entry) => {
+      expect(() => createWatch({ console: [entry], requests: [] })).toThrow();
+    },
+  );
+});
+
+describe("navigation", () => {
+  function fakeNavPage() {
+    const log: string[] = [];
+    const page = {
+      goto: (url: string) => {
+        log.push(`goto ${url}`);
+        return Promise.resolve(null);
+      },
+      reload: () => {
+        log.push("reload");
+        return Promise.resolve(null);
+      },
+      locator: (selector: string) => ({
+        getByText: (text: string, options: unknown) => ({
+          click: () => {
+            log.push(`click ${selector} ${text} ${JSON.stringify(options)}`);
+            return Promise.resolve();
+          },
+        }),
+      }),
+    } as unknown as Page;
+    return { page, log };
+  }
+
+  it("moves through the nav by label", async () => {
+    const { page, log } = fakeNavPage();
+    await goToScreen(page, "All Contacts");
+    expect(log).toEqual(['click nav All Contacts {"exact":true}']);
+  });
+
+  it.each(["/people", "https://x.example.invalid/a", "people/all", "../x"])(
+    "refuses a path as the screen: %s",
+    async (value) => {
+      const { page, log } = fakeNavPage();
+      await expect(goToScreen(page, value)).rejects.toThrow();
+      expect(log).toEqual([]);
+    },
+  );
+
+  it("opens the admin at its root only", async () => {
+    const { page, log } = fakeNavPage();
+    await openAdminRoot(page, "https://admin.example.invalid");
+    await openAdminRoot(page, "https://admin.example.invalid/");
+    expect(log).toEqual([
+      "goto https://admin.example.invalid/",
+      "goto https://admin.example.invalid/",
+    ]);
+  });
+
+  it.each([
+    "https://admin.example.invalid/settings",
+    "https://admin.example.invalid/#invite=x",
+    "https://admin.example.invalid/?a=1",
+  ])("refuses to open %s", async (url) => {
+    const { page, log } = fakeNavPage();
+    await expect(openAdminRoot(page, url)).rejects.toThrow();
+    expect(log).toEqual([]);
+  });
+});
+
+describe("browser contexts", () => {
+  it("sets the colour scheme and size before the first load", () => {
+    expect(contextOptions("light")).toEqual({
+      colorScheme: "light",
+      viewport: { width: 1280, height: 800 },
+    });
+    expect(contextOptions("dark")).toEqual({
+      colorScheme: "dark",
+      viewport: { width: 375, height: 812 },
+    });
+  });
+
+  it("creates the context with those options", async () => {
+    let seen: unknown;
+    const browser = {
+      newContext: (options: unknown) => {
+        seen = options;
+        return Promise.resolve({});
+      },
+    } as unknown as Browser;
+    await newScreenContext(browser, "dark");
+    expect(seen).toEqual(contextOptions("dark"));
+  });
+});
+
+describe("failure screenshots", () => {
+  it("masks the set-up key, the backup-code list and every input", async () => {
+    let options: { mask?: unknown[]; path?: string } = {};
+    const page = {
+      locator: (selector: string) => ({ selector }),
+      screenshot: (given: typeof options) => {
+        options = given;
+        return Promise.resolve(Buffer.alloc(0));
+      },
+    } as unknown as Page;
+    await failureScreenshot(page, "/tmp/x/fail.png");
+    expect(options.path).toBe("/tmp/x/fail.png");
+    const masked = (options.mask as { selector: string }[]).map((m) => m.selector);
+    expect(masked).toEqual([...maskSelectors()]);
+    const joined = masked.join(" ");
+    for (const part of ["input", "textarea", ".font-mono", "ul[role=list]", "[role=img]"]) {
+      expect(joined).toContain(part);
+    }
+  });
+});

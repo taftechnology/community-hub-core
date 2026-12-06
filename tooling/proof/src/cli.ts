@@ -76,11 +76,20 @@ async function launchChromium(): Promise<BrowserHandle> {
 export async function main(argv: readonly string[]): Promise<number> {
   const out = createOut();
   const [command] = argv;
-  if (command !== "preflight" && command !== "run" && command !== "report") {
-    out.log("usage: pnpm proof preflight | run [--only name] [--keep] | report");
+  if (
+    command !== "preflight" &&
+    command !== "run" &&
+    command !== "report" &&
+    command !== "selftest"
+  ) {
+    out.log("usage: pnpm proof preflight | selftest | run [--only name] [--keep] | report");
     return 2;
   }
   try {
+    if (command === "selftest") {
+      const { selftest } = await import("./selftest.js");
+      return (await selftest(out)) ? 0 : 1;
+    }
     if (command === "report") {
       out.log("report: no run to report yet");
       return 0;
