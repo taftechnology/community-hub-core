@@ -302,6 +302,70 @@ describe("save", () => {
     expect(await fileStatus(fileId)).toBe("checked");
   });
 
+  it("leaves a removal record when the commit fails and the cleanup fails too, and a later drain deletes the copy", async () => {
+    const fileId = await checkedFile();
+    store.failOn.add("deletePublic");
+    await expect(
+      repo.save(
+        scope,
+        {
+          title: "Orphan risk",
+          kind: "pdf",
+          fileId,
+          status: "publish",
+          publishAt: null,
+          publishDate: null,
+          timeZone: ZONE,
+          actorUserId: AUTHOR,
+        },
+        { onCommitting: () => Promise.reject(new Error("audit down")) },
+      ),
+    ).rejects.toThrow("audit down");
+    expect(store.publicObjects.size).toBe(1);
+    expect(await removalCount()).toBe(1);
+
+    store.failOn.clear();
+    // Inside the 15 minute window the copy might belong to a commit still in flight.
+    expect(await files.drainRemovals(scope)).toBe(0);
+    expect(store.publicObjects.size).toBe(1);
+    clock = new Date(T0.getTime() + 16 * 60 * 1000);
+    expect(await files.drainRemovals(scope)).toBe(1);
+    expect(store.publicObjects.size).toBe(0);
+    expect(await removalCount()).toBe(0);
+  });
+
+  it("a successful publish leaves no removal record", async () => {
+    await savePdf({ status: "publish" });
+    expect(store.publicObjects.size).toBe(1);
+    expect(await removalCount()).toBe(0);
+  });
+
+  it("a drain while the commit is still to come does not delete the new copy", async () => {
+    const mid = build({
+      ...files,
+      publishCopy: async (s, f) => {
+        const key = await files.publishCopy(s, f);
+        await files.drainRemovals(s);
+        expect(store.publicObjects.has(key)).toBe(true);
+        return key;
+      },
+    });
+    const fileId = await checkedFile();
+    const saved = await mid.save(scope, {
+      title: "In flight",
+      kind: "pdf",
+      fileId,
+      status: "publish",
+      publishAt: null,
+      publishDate: null,
+      timeZone: ZONE,
+      actorUserId: AUTHOR,
+    });
+    expect(saved.hasPublicCopy).toBe(true);
+    expect(store.publicObjects.size).toBe(1);
+    expect(await removalCount()).toBe(0);
+  });
+
   it("rolls a status change and a delete back when the in-transaction hook fails", async () => {
     const saved = await savePdf({ status: "publish" });
     const failing = { onCommitting: () => Promise.reject(new Error("audit down")) };

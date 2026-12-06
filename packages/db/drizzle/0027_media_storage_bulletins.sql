@@ -53,6 +53,7 @@ CREATE TABLE "app"."public_file_removals" (
 	"community_id" uuid NOT NULL,
 	"object_key" text NOT NULL,
 	"created_at" timestamp with time zone NOT NULL,
+	"not_before" timestamp with time zone,
 	CONSTRAINT "public_file_removals_community_id_object_key_pk" PRIMARY KEY("community_id","object_key")
 );
 --> statement-breakpoint

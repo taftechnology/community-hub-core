@@ -565,6 +565,54 @@ describe("public copies", () => {
     expect(await service.drainRemovals(scope)).toBe(3);
   });
 
+  it("publishCopy records the intended key before it copies, so a failed copy leaves a record", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.claimForAttach(tx, scope, id, "bulletin_pdf")),
+    );
+    store.failOn.add("putPublicCopy");
+    await expect(service.publishCopy(scope, id)).rejects.toThrow();
+    const rows = await direct<{ object_key: string; not_before: Date | null }[]>`
+      select object_key, not_before from app.public_file_removals where org_id = ${scope.orgId}::uuid
+    `;
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.object_key).toMatch(/^p\/[0-9a-f-]{36}\.pdf$/);
+    expect(rows[0]?.not_before?.getTime()).toBe(T0.getTime() + 15 * 60 * 1000);
+  });
+
+  it("drainRemovals leaves a row until its not_before passes, then deletes the object", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.claimForAttach(tx, scope, id, "bulletin_pdf")),
+    );
+    const key = await service.publishCopy(scope, id);
+    expect(await service.drainRemovals(scope)).toBe(0);
+    expect(store.publicObjects.has(key)).toBe(true);
+    clock = new Date(T0.getTime() + 16 * 60 * 1000);
+    expect(await service.drainRemovals(scope)).toBe(1);
+    expect(store.publicObjects.has(key)).toBe(false);
+  });
+
+  it("confirmPublicCopy deletes the intent row in the caller's transaction", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.claimForAttach(tx, scope, id, "bulletin_pdf")),
+    );
+    const key = await service.publishCopy(scope, id);
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.confirmPublicCopy(tx, scope, key)),
+    );
+    const left =
+      await direct`select 1 from app.public_file_removals where org_id = ${scope.orgId}::uuid`;
+    expect(left).toHaveLength(0);
+  });
+
   it("queueRemoval refuses a key that is not a public key", async () => {
     await expect(
       inRequest(() =>

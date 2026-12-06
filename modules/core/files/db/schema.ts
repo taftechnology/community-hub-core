@@ -60,6 +60,9 @@ export function filesTables(app: PgSchema) {
         communityId: uuid("community_id").notNull(),
         objectKey: text("object_key").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        // Set on a write-ahead record of a public copy that may still be committing. A drain
+        // leaves the row alone until this time has passed. Null means drain at once.
+        notBefore: timestamp("not_before", { withTimezone: true, mode: "date" }),
       },
       (t) => [
         primaryKey({ columns: [t.communityId, t.objectKey] }),

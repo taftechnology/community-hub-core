@@ -82,6 +82,7 @@ describe("core.files schema", () => {
       "community_id",
       "object_key",
       "created_at",
+      "not_before",
     ]);
   });
 

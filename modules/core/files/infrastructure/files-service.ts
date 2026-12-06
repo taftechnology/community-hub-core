@@ -19,6 +19,8 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 const POST_EXPIRES_SECONDS = 600;
 const OPEN_EXPIRES_SECONDS = 300;
 const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+/** How long a drain leaves a public copy alone while the save that made it may still commit. */
+const INTENT_GRACE_MS = 15 * 60 * 1000;
 export const DOWNLOAD_FILENAME = "bulletin.pdf";
 export const PUBLIC_CACHE_CONTROL = "public, max-age=3600";
 const PDF = "application/pdf";
@@ -539,6 +541,19 @@ export function createFilesService(deps: FilesServiceDeps) {
       throw new FilesError("not_ready");
     }
     const key = publicKey(randomId());
+    // Write ahead: record the key before the object exists, in its own committed transaction. If
+    // the save then fails, or the process dies, a drain removes the copy once the grace passes.
+    const intendedAt = now();
+    await withAppTransaction(sql, scope, async (tx) => {
+      await tx`
+        insert into app.public_file_removals (org_id, community_id, object_key, created_at, not_before)
+        values (
+          ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${key}, ${intendedAt},
+          ${new Date(intendedAt.getTime() + INTENT_GRACE_MS)}
+        )
+        on conflict (community_id, object_key) do nothing
+      `;
+    });
     await store.putPublicCopy({
       ifMatchEtag: attached.etag,
       fromKey: fileKey(scope, row.id),
@@ -556,6 +571,23 @@ export function createFilesService(deps: FilesServiceDeps) {
       throw new FilesError("invalid_input");
     }
     await store.deletePublic(key);
+  }
+
+  /**
+   * Called in the transaction that records a public copy's key on a bulletin. Deletes the
+   * write-ahead record, so the copy is no longer a candidate for removal.
+   */
+  async function confirmPublicCopy(tx: AppTransaction, scope: Scope, key: string): Promise<void> {
+    assertScope(scope);
+    if (!isPublicKey(key)) {
+      throw new FilesError("invalid_input");
+    }
+    await tx`
+      delete from app.public_file_removals
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and object_key = ${key}
+    `;
   }
 
   /** Queues a public copy for removal, in the caller's transaction. */
@@ -583,6 +615,7 @@ export function createFilesService(deps: FilesServiceDeps) {
         from app.public_file_removals
         where org_id = ${scope.orgId}::uuid
           and community_id = ${scope.communityId}::uuid
+          and (not_before is null or not_before <= ${now()})
         order by created_at, object_key
         for update skip locked
       `;
@@ -637,6 +670,7 @@ export function createFilesService(deps: FilesServiceDeps) {
     openUrl,
     publishCopy,
     deletePublicCopy,
+    confirmPublicCopy,
     queueRemoval,
     drainRemovals,
   };

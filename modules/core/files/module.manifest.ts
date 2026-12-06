@@ -26,5 +26,6 @@ export default defineModule({
     "public_file_removals.community_id": "internal",
     "public_file_removals.object_key": "internal",
     "public_file_removals.created_at": "internal",
+    "public_file_removals.not_before": "internal",
   },
 });

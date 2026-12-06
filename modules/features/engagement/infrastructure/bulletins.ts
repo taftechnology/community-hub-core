@@ -354,6 +354,9 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
         if (wantsPublic && finalKey === null) {
           throw new BulletinsError("public_copy_failed");
         }
+        if (newKey !== null && finalKey === newKey) {
+          await files.confirmPublicCopy(tx, scope, newKey);
+        }
         const oldKey = locked?.public_object_key ?? null;
         if (oldKey !== null && oldKey !== finalKey) {
           await files.queueRemoval(tx, scope, oldKey);
@@ -724,11 +727,8 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
         continue;
       }
       try {
-        const updated = await withAppTransaction(
-          sql,
-          scope,
-          (tx) =>
-            tx<{ id: string }[]>`
+        const updated = await withAppTransaction(sql, scope, async (tx) => {
+          const rows = await tx<{ id: string }[]>`
             update app.bulletins
             set status = 'published',
                 published_at = ${at},
@@ -741,8 +741,12 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
               and status = 'scheduled'
               and publish_at <= ${at}
             returning id
-          `,
-        );
+          `;
+          if (rows.length > 0 && key !== null) {
+            await files.confirmPublicCopy(tx, scope, key);
+          }
+          return rows;
+        });
         if (updated.length === 0) {
           // Another reader promoted it first.
           await deleteOwnCopy(key);

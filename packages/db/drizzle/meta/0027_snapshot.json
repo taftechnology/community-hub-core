@@ -1,5 +1,5 @@
 {
-  "id": "238888bd-1fcc-474b-b3aa-cf946318ba76",
+  "id": "966ac676-ea3d-4630-b37f-7f8323a8266b",
   "prevId": "714b5d38-6ac6-405d-9212-aa2ec4db15d3",
   "version": "7",
   "dialect": "postgresql",
@@ -4743,6 +4743,12 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "not_before": {
+          "name": "not_before",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
