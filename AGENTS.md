@@ -41,6 +41,10 @@ Three roles: the humans (the chunk owner and the project owner), the reviewer ag
 
 Before approving a spec or a plan, the chunk owner has the work checked by an independent assistant. Before merging, the project owner has the work checked by an independent assistant. The independent check runs in a fresh session with no implementation context. Its model differs from both the implementer's and the reviewer agent's. A different model of the same family counts, for example Claude Opus checking a reviewer agent that ran on Claude Sonnet. This applies to every chunk, sensitive ones included. The chunk owner or project owner decides, for their gate. The assistant reviews by diff, verifies by running, and never writes repo files, never applies, and never merges.
 
+**Review rounds are capped.** Each gate gets one independent check and at most one re-check after the fixes. Findings left after the re-check are fixed in the same pull request and listed in its body. They do not start a third round. The only exception is a finding that would block a merge on its own: a §1 breach, a security hole, or a failing test.
+
+**The project owner may also write chunks**, with their own assistant, alongside the chunk owner. For that chunk the project owner is its chunk owner. The separation still holds: the work is checked in a fresh session on a different model from the one that wrote it, or by the other developer's reviewer agent. No agent merges. The two developers agree who takes which roadmap row before either starts, so that no row is built twice.
+
 There are still three roles. The assistant is how the chunk owner and project owner check. It is not a fourth role, and it is not one of the repo's agents.
 
 **If the tool has no subagent capability**
@@ -91,6 +95,9 @@ A **chunk** is one shippable slice of behaviour. **One spec = one plan = one bra
 - 3–10 tasks, each 1 commit.
 - Reviewable in one sitting: aim for **under ~800 changed lines** excluding generated files, lockfiles and migrations.
 - The line count is a guide for review, not a reason to split. Work that ships together goes in one PR, whatever its size. The chunk owner decides; do not ask the project owner.
+- Group related small roadmap rows into one chunk, for example several screens in one module, or a feature together with its Laravel parity. Do not open one chunk per row when the rows ship together.
+
+**Short form for low-risk chunks.** A chunk that touches no money, children's data, sign-in or second factor, encryption, residency or tenancy may put the whole plan inside the spec, under a `## Tasks` heading with the same content Phase 2 asks for. The plan file is then a short pointer: its `Spec:` line, its plain `Status:` line, and `Tasks: see the spec`. The traceability check still finds both files. A sensitive chunk keeps the full spec and the full plan.
 
 **Split the chunk if** it spans more than two modules, mixes a refactor with a feature, or needs more than one database migration wave.
 
@@ -159,12 +166,16 @@ API routes, events published/consumed, port changes, website collection / island
 
 What could break tenancy, residency, children's data or money. Mitigations.
 
+## Laravel parity
+
+Each Laravel Community Hub screen or feature this chunk replaces: its fields, filters, actions, permissions, empty and error states, and exports. Each one is marked kept, changed (and why), or dropped (dropping needs the project owner, §12). "None" if the chunk replaces nothing in Laravel.
+
 ## Out-of-band
 
 Legal sign-off needed? Architecture change needed? New subprocessor?
 ```
 
-**Approval criteria:** unambiguous behaviour, every new column classified, no non-negotiable breached, risks named. Product questions inside the chunk are the chunk owner's. Where the Laravel Community Hub already does it, keep Laravel's behaviour. Ask the project owner only for the items in §12.
+**Approval criteria:** unambiguous behaviour, every new column classified, no non-negotiable breached, risks named, and the Laravel parity list complete, so that parity ships the first time rather than in a later "parity" chunk. Product questions inside the chunk are the chunk owner's. Where the Laravel Community Hub already does it, keep Laravel's behaviour. Ask the project owner only for the items in §12.
 
 ### Phase 2 — Plan (reviewer agent)
 
@@ -256,7 +267,8 @@ Architecture-specific rules that reviewers check on every diff. Most map to a CI
 
 - A chunk that adds a resource billed by the hour or the month names it and its monthly cost in its spec. No NAT gateway, load balancer, or extra interface endpoint appears without that.
 - Staging is parked by default. Parked means enable_database = false and desired_count = 0 in the committed infra/regions/au/env/staging.tfvars, and no service_image in any committed var file under infra/regions/au/env/. Parking removes the database and runs zero tasks. Stopping a database is not parking, because RDS starts a stopped instance again after seven days.
-- Staging is unparked only inside a chunk whose approved spec says so. That spec names why, the expected extra monthly cost, and how long it stays up. The same chunk re-parks before its pull request is merged, and docs/runbooks/apply-staging-au.md records both applies. The project owner runs every park and unpark apply. An agent never does. The steps are in that runbook and are not copied here.
+- Staging is unparked only inside a chunk whose approved spec says so. That spec names why, the expected extra monthly cost, and how long it stays up. The same chunk re-parks before its pull request is merged, and docs/runbooks/apply-staging-au.md records both applies. The project owner runs every park and unpark apply. An agent never does on its own. When the project owner asks, their own assistant may run a staging apply or a staging one-off in the project owner's terminal, under the project owner's sign-in, with the project owner watching. Production applies and production one-offs are always run by the project owner. The steps are in that runbook and are not copied here.
+- **Staging proofs are per milestone.** A full staging proof (unpark, check the spec's behaviour on the staging hostname, re-park) runs about once every 8 to 10 chunks, not in every chunk. It covers every chunk merged since the last proof. It is automated with Playwright against the staging hostname where it can be, and its evidence goes in the proof pull request's body, not in a long runbook section. A chunk between proofs meets §8's "verified on the staging hostname" item by naming the proof that will cover it.
 
 **Modules**
 
@@ -287,6 +299,15 @@ Architecture-specific rules that reviewers check on every diff. Most map to a CI
 - Unit for domain rules; integration for routes and repositories; **tenant-isolation and residency suites are not optional** for anything touching data.
 - Every bug fix starts with a failing regression test.
 - Synthetic data only. Fixtures never contain real people, real children, or production exports.
+
+**Staging holds synthetic data only**
+
+Staging, local development and tests hold made-up people only (rule 7). So the handling steps that protect real people do not apply to them. On staging an agent may read page text, see synthetic names, and handle a synthetic account's set-up code or one-time code in the session. Nobody masks synthetic values or reads them out by phone. This does not relax:
+
+- the product's own rules in code: §1 rule 4 for minors, encryption, RLS, audit, and the second factor. Staging tests them exactly as production runs them.
+- real secrets: AWS, Stripe and other provider keys, tokens and passwords still never enter a prompt, a log, the repo or a chat (rule 8). A set-up code or one-time code is never committed, even a synthetic one.
+- a real person's own details, such as a developer's real email address used to receive staging mail. Those stay out of the repo and out of chat.
+- anything in production. Production keeps every rule in this file.
 
 ---
 
