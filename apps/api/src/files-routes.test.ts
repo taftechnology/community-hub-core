@@ -238,6 +238,30 @@ describe("files routes", () => {
       expect(response.status).toBe(403);
       expect(await response.text()).toBe("");
     });
+
+    it("audits a permission denial once, with IDs only", async () => {
+      access.holdsPermission.mockResolvedValue(false);
+      service.createUpload.mockRejectedValue(new FilesError("forbidden"));
+      service.completeUpload.mockRejectedValue(new FilesError("forbidden"));
+      expect((await call(pathName, body)).status).toBe(403);
+      expect(db.appendAuditEvent).toHaveBeenCalledTimes(1);
+      const [, event] = db.appendAuditEvent.mock.calls[0] as unknown as [unknown, unknown];
+      expect(event).toEqual({
+        actorKind: "user",
+        actorId: USER,
+        action: "engagement.permission.denied",
+        purpose: "engagement.permission.denied",
+        targetIds: [ORG, COMMUNITY],
+      });
+      const text = JSON.stringify(event);
+      expect(text).not.toContain("title");
+      expect(text).not.toContain("uploads/");
+    });
+
+    it("writes no audit event for a call that is allowed", async () => {
+      expect((await call(pathName, body)).status).toBe(200);
+      expect(db.appendAuditEvent).not.toHaveBeenCalled();
+    });
   });
 
   describe("create", () => {

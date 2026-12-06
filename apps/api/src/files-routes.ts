@@ -8,7 +8,7 @@ import {
   type FilesRejectedResponse,
   type FilesUploadResponse,
 } from "@community-hub/contracts/files";
-import { withAppTransaction } from "@community-hub/db";
+import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
 import {
   FileRejected,
   FilesError,
@@ -34,6 +34,7 @@ type FilesSql = Parameters<typeof readSession>[0];
 const ENGAGEMENT_ENTITLEMENT = "module.engagement";
 const UPLOADS = "/v1/files/uploads";
 const COMPLETE = "/v1/files/uploads/complete";
+const DENIED = "engagement.permission.denied";
 
 type Scope = { orgId: string; communityId: string };
 
@@ -197,6 +198,31 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     return { userId, permissions: held };
   }
 
+  /** Runs the call, and audits a permission denial with IDs only, as the bulletin routes do. */
+  async function auditingDenial<R>(
+    sql: FilesSql,
+    scope: Scope,
+    userId: string,
+    run: () => Promise<R>,
+  ): Promise<R> {
+    try {
+      return await run();
+    } catch (error) {
+      if (error instanceof FilesError && error.code === "forbidden") {
+        await withAppTransaction(sql, scope, (tx) =>
+          appendAuditEvent(tx, {
+            actorKind: "user",
+            actorId: userId,
+            action: DENIED,
+            purpose: DENIED,
+            targetIds: [scope.orgId, scope.communityId],
+          }),
+        );
+      }
+      throw error;
+    }
+  }
+
   function mapError(request: Request, error: unknown): Response {
     if (error instanceof FileRejected) {
       const body: FilesRejectedResponse = {
@@ -234,11 +260,13 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     try {
       const result = await deps.checkout("app", async (sql) => {
         const actor = await actorFor(sql, scope, userId);
-        return build(sql).createUpload(scope, actor, {
-          purpose: body.purpose,
-          contentType: body.contentType,
-          size: body.size,
-        });
+        return auditingDenial(sql, scope, userId, () =>
+          build(sql).createUpload(scope, actor, {
+            purpose: body.purpose,
+            contentType: body.contentType,
+            size: body.size,
+          }),
+        );
       });
       const response: FilesUploadResponse = {
         uploadId: result.uploadId,
@@ -263,7 +291,9 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     try {
       const fileId = await deps.checkout("app", async (sql) => {
         const actor = await actorFor(sql, scope, userId);
-        return build(sql).completeUpload(scope, actor, body.uploadId);
+        return auditingDenial(sql, scope, userId, () =>
+          build(sql).completeUpload(scope, actor, body.uploadId),
+        );
       });
       const response: FilesCompleteResponse = { fileId };
       return finish(request, Response.json(response));
