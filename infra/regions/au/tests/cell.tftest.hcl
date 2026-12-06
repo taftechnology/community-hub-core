@@ -153,8 +153,8 @@ run "staging_happy" {
   override_resource {
     target = aws_s3_bucket.proof_inbox[0]
     values = {
-      id  = "ch-staging-proof-inbox"
-      arn = "arn:aws:s3:::ch-staging-proof-inbox"
+      id  = "ch-staging-proof-inbox-2026"
+      arn = "arn:aws:s3:::ch-staging-proof-inbox-2026"
     }
     override_during = plan
   }
@@ -338,6 +338,7 @@ run "staging_happy" {
     condition = (
       length(aws_s3_bucket.proof_inbox) == 1 &&
       aws_s3_bucket.proof_inbox[0].force_destroy == true &&
+      aws_s3_bucket.proof_inbox[0].bucket_prefix == "ch-staging-proof-inbox-" &&
       length(aws_s3_bucket_public_access_block.proof_inbox) == 1 &&
       aws_s3_bucket_public_access_block.proof_inbox[0].block_public_acls == true &&
       aws_s3_bucket_public_access_block.proof_inbox[0].block_public_policy == true &&
@@ -360,7 +361,7 @@ run "staging_happy" {
         Effect    = "Allow"
         Principal = { Service = "ses.amazonaws.com" }
         Action    = "s3:PutObject"
-        Resource  = "arn:aws:s3:::ch-staging-proof-inbox/mail/*"
+        Resource  = "arn:aws:s3:::ch-staging-proof-inbox-2026/mail/*"
         Condition = {
           StringEquals = {
             "aws:SourceAccount" = "123456789012"
@@ -373,7 +374,7 @@ run "staging_happy" {
         Effect    = "Deny"
         Principal = "*"
         Action    = "s3:*"
-        Resource  = ["arn:aws:s3:::ch-staging-proof-inbox", "arn:aws:s3:::ch-staging-proof-inbox/*"]
+        Resource  = ["arn:aws:s3:::ch-staging-proof-inbox-2026", "arn:aws:s3:::ch-staging-proof-inbox-2026/*"]
         Condition = {
           Bool = { "aws:SecureTransport" = "false" }
         }
@@ -407,7 +408,7 @@ run "staging_happy" {
       aws_ses_receipt_rule.proof_inbox[0].scan_enabled == true &&
       aws_ses_receipt_rule.proof_inbox[0].tls_policy == "Require" &&
       length(aws_ses_receipt_rule.proof_inbox[0].s3_action) == 1 &&
-      one(aws_ses_receipt_rule.proof_inbox[0].s3_action).bucket_name == "ch-staging-proof-inbox" &&
+      one(aws_ses_receipt_rule.proof_inbox[0].s3_action).bucket_name == aws_s3_bucket.proof_inbox[0].id &&
       one(aws_ses_receipt_rule.proof_inbox[0].s3_action).object_key_prefix == "mail/" &&
       one(aws_ses_receipt_rule.proof_inbox[0].s3_action).position == 1
     )

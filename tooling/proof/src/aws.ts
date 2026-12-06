@@ -11,7 +11,7 @@ import { DescribeActiveReceiptRuleSetCommand, SESClient } from "@aws-sdk/client-
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
 
 import type { InboxDeps } from "./inbox.js";
-import { INBOX_BUCKET, INBOX_PREFIX, type PreflightDeps } from "./preflight.js";
+import { INBOX_PREFIX, type PreflightDeps } from "./preflight.js";
 import { readZones } from "./zones.js";
 
 const REGION = "ap-southeast-2";
@@ -21,6 +21,7 @@ const REGION = "ap-southeast-2";
  * The only write is deleting messages in the inbox bucket, and only after the owner confirms.
  */
 export function realPreflightDeps(
+  inboxBucket: string,
   confirmClear: (count: number) => Promise<boolean>,
 ): PreflightDeps {
   const sts = new STSClient({ region: REGION });
@@ -58,7 +59,7 @@ export function realPreflightDeps(
       do {
         const page = await s3.send(
           new ListObjectsV2Command({
-            Bucket: INBOX_BUCKET,
+            Bucket: inboxBucket,
             Prefix: INBOX_PREFIX,
             ...(token === undefined ? {} : { ContinuationToken: token }),
           }),
@@ -78,7 +79,7 @@ export function realPreflightDeps(
       }
       await s3.send(
         new DeleteObjectsCommand({
-          Bucket: INBOX_BUCKET,
+          Bucket: inboxBucket,
           Delete: { Objects: keys.map((Key) => ({ Key })) },
         }),
       );
@@ -88,7 +89,7 @@ export function realPreflightDeps(
 }
 
 /** The inbox reader's S3 access: list, read and delete under `mail/` in the staging inbox bucket. */
-export function realInboxDeps(zone: string): InboxDeps {
+export function realInboxDeps(zone: string, inboxBucket: string): InboxDeps {
   const s3 = new S3Client({ region: REGION });
   return {
     zone,
@@ -100,7 +101,7 @@ export function realInboxDeps(zone: string): InboxDeps {
       do {
         const page = await s3.send(
           new ListObjectsV2Command({
-            Bucket: INBOX_BUCKET,
+            Bucket: inboxBucket,
             Prefix: INBOX_PREFIX,
             ...(token === undefined ? {} : { ContinuationToken: token }),
           }),
@@ -115,11 +116,11 @@ export function realInboxDeps(zone: string): InboxDeps {
       );
     },
     async read(key) {
-      const response = await s3.send(new GetObjectCommand({ Bucket: INBOX_BUCKET, Key: key }));
+      const response = await s3.send(new GetObjectCommand({ Bucket: inboxBucket, Key: key }));
       return (await response.Body?.transformToString("utf8")) ?? "";
     },
     async remove(key) {
-      await s3.send(new DeleteObjectCommand({ Bucket: INBOX_BUCKET, Key: key }));
+      await s3.send(new DeleteObjectCommand({ Bucket: inboxBucket, Key: key }));
     },
   };
 }

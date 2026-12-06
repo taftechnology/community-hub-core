@@ -3,7 +3,8 @@ import type { Zones } from "./zones.js";
 
 export const CLUSTER = "ch-staging";
 export const RULE_SET = "ch-staging-proof";
-export const INBOX_BUCKET = "ch-staging-proof-inbox";
+/** Terraform generates the rest of the name (S3 names are global), so the harness is given it. */
+export const INBOX_BUCKET_PREFIX = "ch-staging-proof-inbox-";
 export const INBOX_PREFIX = "mail/";
 export const SES_SETUP_OBJECT = `${INBOX_PREFIX}AMAZON_SES_SETUP_NOTIFICATION`;
 
@@ -12,6 +13,8 @@ export interface ProofInputs {
   zone: string;
   apiUrl: string;
   adminUrl: string;
+  /** The generated inbox bucket name, from `terraform output -raw proof_inbox_bucket`. */
+  inboxBucket: string;
 }
 
 export interface InboxObject {
@@ -36,6 +39,7 @@ export type PreflightReason =
   | "zone-not-staging"
   | "url-not-https"
   | "url-outside-zone"
+  | "inbox-bucket-invalid"
   | "account-mismatch"
   | "cluster-not-active"
   | "cluster-no-running-task"
@@ -92,6 +96,15 @@ export async function preflight(
   checkUrl(inputs.apiUrl, zone);
   checkUrl(inputs.adminUrl, zone);
   out.log("urls: ok");
+
+  // 2b. The inbox bucket is the proof inbox's own generated name, not any other bucket.
+  if (
+    !inputs.inboxBucket.startsWith(INBOX_BUCKET_PREFIX) ||
+    !/^[a-z0-9][a-z0-9.-]{2,62}$/.test(inputs.inboxBucket)
+  ) {
+    throw new PreflightFailure("inbox-bucket-invalid");
+  }
+  out.log("inbox bucket: ok");
 
   // 3. The AWS profile is in the staging account.
   const account = await deps.callerAccount();

@@ -3,16 +3,17 @@
 # bucket. Nothing here exists in prod.
 
 locals {
-  proof_inbox_domain   = "inbox.${local.zone_name}"
-  proof_inbox_bucket   = "${local.name}-proof-inbox"
-  proof_inbox_rule_set = "${local.name}-proof"
-  proof_inbox_rule     = "inbox"
-  proof_inbox_rule_arn = "arn:aws:ses:${var.aws_region}:${var.aws_account_id}:receipt-rule-set/${local.proof_inbox_rule_set}:receipt-rule/${local.proof_inbox_rule}"
+  proof_inbox_domain = "inbox.${local.zone_name}"
+  # S3 names are global, so AWS appends a unique suffix. Read the real name from the resource.
+  proof_inbox_bucket_prefix = "${local.name}-proof-inbox-"
+  proof_inbox_rule_set      = "${local.name}-proof"
+  proof_inbox_rule          = "inbox"
+  proof_inbox_rule_arn      = "arn:aws:ses:${var.aws_region}:${var.aws_account_id}:receipt-rule-set/${local.proof_inbox_rule_set}:receipt-rule/${local.proof_inbox_rule}"
 }
 
 resource "aws_s3_bucket" "proof_inbox" {
   count         = local.ses_enabled ? 1 : 0
-  bucket        = local.proof_inbox_bucket
+  bucket_prefix = local.proof_inbox_bucket_prefix
   region        = var.aws_region
   force_destroy = true
 }

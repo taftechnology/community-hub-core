@@ -33,6 +33,7 @@ const ENV_NAMES = {
   zone: "PROOF_ZONE",
   apiUrl: "PROOF_API_URL",
   adminUrl: "PROOF_ADMIN_URL",
+  inboxBucket: "PROOF_INBOX_BUCKET",
 } as const;
 
 /** A prompt whose typed characters are not echoed. */
@@ -63,6 +64,10 @@ export async function loadInputs(
     zone: await read(ENV_NAMES.zone, "Staging zone"),
     apiUrl: await read(ENV_NAMES.apiUrl, "API base URL"),
     adminUrl: await read(ENV_NAMES.adminUrl, "Admin base URL"),
+    inboxBucket: await read(
+      ENV_NAMES.inboxBucket,
+      "Inbox bucket (terraform output proof_inbox_bucket)",
+    ),
   };
   setKnownValues({ zone: inputs.zone, accountId: inputs.accountId });
   return inputs;
@@ -99,7 +104,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       /^y(es)?$/i.test(
         await askHidden(`Inbox holds ${count} older message(s). Delete them? [y/N] `),
       );
-    const preflightDeps = realPreflightDeps(confirmClear);
+    const preflightDeps = realPreflightDeps(inputs.inboxBucket, confirmClear);
     if (command === "preflight") {
       await preflight(inputs, preflightDeps, out);
       return 0;

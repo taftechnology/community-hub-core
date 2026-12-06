@@ -21,6 +21,7 @@ const GOOD_INPUTS: ProofInputs = {
   zone: STAGING,
   apiUrl: `https://api.${STAGING}`,
   adminUrl: `https://admin.${STAGING}`,
+  inboxBucket: "ch-staging-proof-inbox-20261206abc",
 };
 
 function makeDeps(overrides: Partial<PreflightDeps> = {}) {
@@ -123,6 +124,19 @@ describe("preflight", () => {
     const reason = await reasonOf({ ...GOOD_INPUTS, apiUrl: `http://api.${STAGING}` }, deps);
     expect(reason).toBe("url-not-https");
     expect(calls).toEqual([]);
+  });
+
+  it("refuses an inbox bucket that is not the proof inbox's generated name, with no AWS call", async () => {
+    for (const inboxBucket of [
+      "ch-staging-proof-inbox",
+      "ch-prod-media",
+      "",
+      "ch-staging-proof-inbox-X",
+    ]) {
+      const { deps, calls } = makeDeps();
+      expect(await reasonOf({ ...GOOD_INPUTS, inboxBucket }, deps)).toBe("inbox-bucket-invalid");
+      expect(calls).toEqual([]);
+    }
   });
 
   it("refuses a URL outside the zone, with no AWS call", async () => {
