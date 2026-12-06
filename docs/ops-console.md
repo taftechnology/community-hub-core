@@ -45,6 +45,8 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 
 **What operators can do (target).** Create an organisation and its first community; invite or attach the first community owner; view organisation and community directory metadata (ids, slugs, kind, region); suspend or close a community when the spec defines those states.
 
+**Community type (project owner, 2026-12-06).** Every community has a type, set by a `platform_admin` when the community is created and changeable later. Types come from a list kept in the `platform` schema, and a `platform_admin` can add a type from the console. The list starts with one type, `church` (shown as "Parish / church"). The type is shown and filterable in the directory. It decides which apps may list the community (App Registry `community_types`). It picks the community's default vertical pack (`church` → `faith-church`, for example "Mass Times" wording) and its default website template when the community is created. What a later type change does to existing wording and templates is settled in the spec.
+
 **What it replaces.** `provision-owner` one-off (`apps/api/src/provision-owner.ts`).
 
 **Data.** `platform.organisations`, `platform.communities` ([`architecture.md`](../architecture.md) §6, tenancy manifest). Identity user and access grants for the first owner (`identity` schema). **Proposed:** needs a table for community lifecycle state (for example active, suspended, closed) if not carried on existing columns — classification in the spec.
@@ -142,9 +144,11 @@ Both plans include `module.engagement` (Mass Times), as Laravel does.
 
 **Depends on.** Stripe Billing on `main` (`stripe-billing`, `billing-read-only`).
 
-**Decided.** Two plans at **AUD 200 and AUD 500 per month**, **AUD 1,500** one-off setup fee, **excluding GST** with tax on top; integer minor units; editable in the ops console (owner 2026-11-04, [`architecture.md`](../architecture.md) §10). Billing is **Stripe Billing from the regional service**; webhooks on the **Sydney hostname** ([`architecture.md`](../architecture.md) §14, [`AGENTS.md`](../AGENTS.md) §1). Current clients move across with **no loss of features** whatever plan they land on (owner decisions 2026-11-04).
+**Decided.** Two plans at **AUD 200 and AUD 500 per month**, **AUD 1,500** one-off setup fee, **excluding GST** with tax on top; integer minor units; editable in the ops console (owner 2026-11-04, [`architecture.md`](../architecture.md) §10). Billing is **Stripe Billing from the regional service**; webhooks on the **Sydney hostname** ([`architecture.md`](../architecture.md) §14, [`AGENTS.md`](../AGENTS.md) §1). When existing Laravel clients move (deferred, project owner 2026-12-06), they move with **no loss of features** whatever plan they land on (owner decisions 2026-11-04).
 
-**Open for the spec.** How plan edits propagate to existing Stripe subscriptions; whether sync is automatic on save or explicit; display currency and rounding rules in the UI.
+**Price changes and special pricing (project owner, 2026-12-06).** A `platform_admin` can change a plan's list price and the setup fee at any time. New sign-ups pay the new price. Clients already subscribed keep their current price until an operator moves them, one by one or all at once, with notice to the client. A `platform_admin` can also give one client (its organisation's subscription; for a single parish this is the same as its community) special pricing: a percentage off, a fixed amount off, or a custom monthly price, each for one month, a set number of months, or forever; and a waived or reduced setup fee. Each special price needs a reason, shows on that client's billing page in the console, and is audited. Amounts are integer minor units, GST on top as for list prices. Discounts are applied through Stripe Billing (coupons, or a price for that client) from the regional service.
+
+**Open for the spec.** How an operator moves existing clients to a new price; whether sync is automatic on save or explicit; display currency and rounding rules in the UI.
 
 ---
 
@@ -212,6 +216,8 @@ Both plans include `module.engagement` (Mass Times), as Laravel does.
 **Depends on.** Tenant approval flow in admin; Area 2 for operator roles.
 
 **Decided.** Exactly [`architecture.md`](../architecture.md) §11.4: ticket reference, in-product approval, default **4-hour** time-box, scoped to named modules, every read audited; break-glass needs **two** `platform_security` people and the tenant is told afterwards; grants and break-glass **never** include a minor's details ([ADR 0017](adr/0017-childrens-data-access.md)).
+
+**Project owner decision (2026-12-06): admin sessions.** This replaces the in-product approval, the time box and the module scope above, once the area's ADR is written. An operator opens a client's community as its admin, to do what the community asked. Each session needs a ticket reference only: no approval in the product and no notice to the community. It lasts until the operator ends it, and never longer than the operator's own eight-hour sign-in. A `platform_admin` can do everything a community admin can, including adding users, creating roles and giving roles. `platform_support` and `platform_security` can do the rest of an admin's work but cannot add or invite users, create roles or give roles, so they can never give themselves or anyone full access. No operator ever sees sensitive data in any community: restricted and confidential fields stay masked, nothing about a minor is shown, and pastoral notes, certificates, per-donor giving, exports and the per-field View are refused. Every action is audited under the operator's id and appears in the community's audit log. The spec must stop an operator from reaching sensitive data another way, for example a `platform_admin` adding an address they control and then signing in as that user. Users and roles added in an admin session are audited under the operator's id. **Also decided (project owner, 2026-12-06):** a user or role added during an admin session works for everything except sensitive data until a community admin confirms it in the product; an operator may overwrite a masked field (for example a member's email or phone) without seeing its old or new value; the ADR also updates AGENTS.md §1 rule 1 so that an admin session counts as a grant, and the client terms need a clause that our staff may access a community to handle its requests. Break-glass is unchanged.
 
 **Open for the spec.** Module list for scope; UI for tenant approvers; how operators invoke read APIs without personal data in URLs; break-glass ceremony details.
 
@@ -406,6 +412,6 @@ The checks run in the reset's order: Origin, operator session and role, body, pa
 
 From owner decisions:
 
-- **No tenant data browsing** outside an §11.4 grant ([`architecture.md`](../architecture.md) §11.4).
+- **No tenant data browsing** outside an §11.4 grant (minors' details excluded) or, once built, an admin session (area 5). An admin session never shows sensitive data ([`architecture.md`](../architecture.md) §11.4).
 - **No minors' details ever**, including under break-glass ([ADR 0017](adr/0017-childrens-data-access.md)).
 - **No backup download** for anyone ([`architecture.md`](../architecture.md) §22).

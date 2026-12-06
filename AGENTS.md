@@ -2,12 +2,12 @@
 
 Applies to **every contributor: AI agents and humans**. If you are an agent, read this file before your first action in a session.
 
-|                        |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Companion document** | [`architecture.md`](architecture.md) — what we are building and why. This file is _how_ we build it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
-| **Precedence**         | `architecture.md` decisions (D1…) > this file > personal preference. If you must break a rule here, say so in the PR and why.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
-| **Repository state**   | Phase 0: 26 rows, 25 done, 1 superseded (`api-au-hostname`), 0 not started. `stripe-billing`, `billing-read-only`, `stripe-billing-proof`, `ops-identity-primitives`, `ops-operator-identity`, `ops-console-api`, `ops-operator-oneoff`, `ops-console-ui`, `ops-console-proof`, `usage-facts`, `Groups`, `All Contacts admin`, `Family Records`, `Life events`, `Mass Times`, `admin-screens-restyle`, `admin-screens-proof`, `Users & Roles people details`, `User invitations`, `User invitations fixes`, `Add Adult create`, `Membership foreign keys`, `All Contacts parity`, `Contact delete`, `Family Records parity`, `Two-factor for staff`, `Children's data access`, `Staff 2FA recovery`, `Staff 2FA set-up code` and `people-and-2fa-proof` are done. Phase 1 is complete with `usage-facts`. The next chunk is to be chosen by the chunk owner. `packages/kernel`, `packages/observability`, `packages/db`, `tooling/checks`, CI Stages 1–3, and `apps/api` are on `main`. Workers were superseded by ADR 0009, and that layout is not the design. |
-| **Tooling**            | [Superpowers](https://github.com/obra/superpowers) is required for agent sessions: `/plugin install superpowers@claude-plugins-official`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+|                        |                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Companion document** | [`architecture.md`](architecture.md) — what we are building and why. This file is _how_ we build it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| **Precedence**         | `architecture.md` decisions (D1…) > this file > personal preference. If you must break a rule here, say so in the PR and why.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| **Repository state**   | Phase 0: 26 rows, 25 done, 1 superseded (`api-au-hostname`), 0 not started. `stripe-billing`, `billing-read-only`, `stripe-billing-proof`, `ops-identity-primitives`, `ops-operator-identity`, `ops-console-api`, `ops-operator-oneoff`, `ops-console-ui`, `ops-console-proof`, `usage-facts`, `Groups`, `All Contacts admin`, `Family Records`, `Life events`, `Mass Times`, `admin-screens-restyle`, `admin-screens-proof`, `Users & Roles people details`, `User invitations`, `User invitations fixes`, `Add Adult create`, `Membership foreign keys`, `All Contacts parity`, `Contact delete`, `Family Records parity`, `Two-factor for staff`, `Children's data access`, `Staff 2FA recovery`, `Staff 2FA set-up code` and `people-and-2fa-proof` are done. Phase 1 is complete with `usage-facts`. The remaining rows are split into three lanes in [`docs/work-split.md`](docs/work-split.md). `packages/kernel`, `packages/observability`, `packages/db`, `tooling/checks`, CI Stages 1–3, and `apps/api` are on `main`. Workers were superseded by ADR 0009, and that layout is not the design. |
+| **Tooling**            | [Superpowers](https://github.com/obra/superpowers) is required for agent sessions: `/plugin install superpowers@claude-plugins-official`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 
 ---
 
@@ -32,14 +32,18 @@ CI enforces what it can. The rest is on the reviewer.
 
 Three roles: the humans (the chunk owner and the project owner), the reviewer agent and the implementer agent. **No agent both writes and signs off on the same work.**
 
-| Role                  | Who                                             | Does                                                                                                                                                                            | Must not                                                          |
-| --------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------- |
-| **Chunk owner**       | The developer who writes the chunk              | Approves their own spec and plan, with their own name on the `Status:` line. Decides scope, trade-offs, libraries, PR shape and product questions inside the chunk, within §12. | Merge, or put another person's name on a `Status:` line           |
-| **Project owner**     | The person who merges                           | Merges PRs. Runs the steps only they can run (AWS applies, secrets, one-off tasks). Decides the items §12 sends to them.                                                        | —                                                                 |
-| **Reviewer agent**    | The session you talk to (where subagents exist) | Writes the spec, drafts the plan, spawns implementers, reviews every task and the final PR, keeps `architecture.md` honest                                                      | Write implementation code or tests for the chunk it is reviewing  |
-| **Implementer agent** | Spawned subagent(s), fresh context              | Implements one task at a time, with tests, and reports back                                                                                                                     | Approve its own work, merge, or change the spec/plan unilaterally |
+| Role                  | Who                                                 | Does                                                                                                                                                                                                                                        | Must not                                                                                                          |
+| --------------------- | --------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| **Chunk owner**       | The developer who writes the chunk                  | Approves their own spec and plan, with their own name on the `Status:` line. Decides scope, trade-offs, libraries, PR shape and product questions inside the chunk, within §12. Merges their own chunk once §8 is met.                      | Merge before §8 is met, merge another developer's chunk unasked, or put another person's name on a `Status:` line |
+| **Project owner**     | The person who owns the product and the AWS account | Runs the steps only they can run (AWS applies, secrets, production one-offs); their assistant may run staging steps under §6. Decides the items §12 sends to them. Also owns a lane of chunks ([`docs/work-split.md`](docs/work-split.md)). | —                                                                                                                 |
+| **Reviewer agent**    | The session you talk to (where subagents exist)     | Writes the spec, drafts the plan, spawns implementers, reviews every task and the final PR, keeps `architecture.md` honest                                                                                                                  | Write implementation code or tests for the chunk it is reviewing                                                  |
+| **Implementer agent** | Spawned subagent(s), fresh context                  | Implements one task at a time, with tests, and reports back                                                                                                                                                                                 | Approve its own work, merge, or change the spec/plan unilaterally                                                 |
 
-Before approving a spec or a plan, the chunk owner has the work checked by an independent assistant. Before merging, the project owner has the work checked by an independent assistant. The independent check runs in a fresh session with no implementation context. Its model differs from both the implementer's and the reviewer agent's. A different model of the same family counts, for example Claude Opus checking a reviewer agent that ran on Claude Sonnet. This applies to every chunk, sensitive ones included. The chunk owner or project owner decides, for their gate. The assistant reviews by diff, verifies by running, and never writes repo files, never applies, and never merges.
+Before approving a spec or a plan, the chunk owner has the work checked by an independent assistant. Before merging, the chunk owner has the work checked by an independent assistant. The independent check runs in a fresh session with no implementation context. Its model differs from both the implementer's and the reviewer agent's. A different model of the same family counts, for example Claude Opus checking a reviewer agent that ran on Claude Sonnet. This applies to every chunk, sensitive ones included. The chunk owner or project owner decides, for their gate. While checking, the assistant reviews by diff, verifies by running, and never writes repo files, never applies, and never merges. A check never includes an apply; the project owner's staging steps under §6 are separate work.
+
+**Review rounds are capped.** There are two gates: approving the spec and plan, and merging. Each gate gets one independent check and at most one re-check after the fixes. Findings still open after the re-check are fixed in the same pull request, listed in its body, and confirmed by CI and by the chunk owner. They do not start a third round. The only exception is a finding that would block a merge on its own: a §1 breach, a security hole, or a failing test. Per-task reviews (§4 Phase 3) and the second review for sensitive chunks are not extra rounds.
+
+**Chunk owners work in parallel lanes.** The project owner and each developer own a lane in [`docs/work-split.md`](docs/work-split.md) and take rows only from their own lane. Each is the chunk owner of their own chunks and merges them (§9). The independent check above still applies to everyone, the project owner included: a fresh session on a model different from the one that wrote the work. For sensitive chunks, the second review in the Rules of separation below also applies. Nobody approves their own work in review (a chunk owner still approves their own spec and plan, as above), and no agent merges. Moving a row between lanes is a pull request to `docs/work-split.md`.
 
 There are still three roles. The assistant is how the chunk owner and project owner check. It is not a fourth role, and it is not one of the repo's agents.
 
@@ -54,7 +58,7 @@ Single-agent tools (or a session where spawning is unavailable) collapse to **tw
 | Implementation            | Implementer agent(s)                                                       | The agent                             |
 | Task review               | Reviewer agent, diff only                                                  | **Chunk owner**, diff only            |
 | Sensitive chunks (§2)     | Owner's assistant, in a fresh session. The reviewer agent may add its own. | Owner's assistant, in a fresh session |
-| Merge                     | Project owner                                                              | Project owner                         |
+| Merge                     | Chunk owner, once §8 is met                                                | Chunk owner, once §8 is met           |
 
 In that mode, keep tasks small enough that the chunk owner can review each commit in a few minutes — that is the whole reason for one commit per task.
 
@@ -91,6 +95,9 @@ A **chunk** is one shippable slice of behaviour. **One spec = one plan = one bra
 - 3–10 tasks, each 1 commit.
 - Reviewable in one sitting: aim for **under ~800 changed lines** excluding generated files, lockfiles and migrations.
 - The line count is a guide for review, not a reason to split. Work that ships together goes in one PR, whatever its size. The chunk owner decides; do not ask the project owner.
+- Group related small roadmap rows into one chunk, for example several screens in one module, or a feature together with its Laravel parity. Do not open one chunk per row when the rows ship together. If any grouped row is sensitive, the whole chunk is. Each grouped row is marked done in the roadmap.
+
+**Short form for low-risk chunks.** A chunk may use the short form only if it touches none of these: payments or money, children's data, authentication (sign-in, sessions, second factor), encryption, residency, tenancy, a new personal-data column, a migration, a public website collection, an outbound call to a provider, or a resource billed by the hour or the month. The spec says why the chunk qualifies, and the independent check confirms it. In the short form the whole plan goes inside the spec, under a `## Tasks` heading with the same content Phase 2 asks for. The plan file is then a short pointer: its `Spec:` line, its plain `Status:` line, and `Tasks: see the spec`. The traceability check still finds both files. A sensitive chunk keeps the full spec and the full plan.
 
 **Split the chunk if** it spans more than two modules, mixes a refactor with a feature, or needs more than one database migration wave.
 
@@ -159,12 +166,16 @@ API routes, events published/consumed, port changes, website collection / island
 
 What could break tenancy, residency, children's data or money. Mitigations.
 
+## Laravel parity
+
+Each Laravel Community Hub screen or feature this chunk replaces: its fields, filters, actions, permissions, empty and error states, and exports. Each one is marked kept, changed (and why), or dropped. Changing or dropping needs the project owner (§12). "None" if the chunk replaces nothing in Laravel.
+
 ## Out-of-band
 
 Legal sign-off needed? Architecture change needed? New subprocessor?
 ```
 
-**Approval criteria:** unambiguous behaviour, every new column classified, no non-negotiable breached, risks named. Product questions inside the chunk are the chunk owner's. Where the Laravel Community Hub already does it, keep Laravel's behaviour. Ask the project owner only for the items in §12.
+**Approval criteria:** unambiguous behaviour, every new column classified, no non-negotiable breached, risks named, and the Laravel parity list complete, so that parity ships the first time rather than in a later "parity" chunk. Product questions inside the chunk are the chunk owner's. Where the Laravel Community Hub already does it, keep Laravel's behaviour. Ask the project owner only for the items in §12.
 
 ### Phase 2 — Plan (reviewer agent)
 
@@ -192,9 +203,9 @@ Per task:
 
 A task is not done because the implementer says so. It is done when the reviewer accepts it and CI is green.
 
-### Phase 4 — PR (human merges)
+### Phase 4 — PR (the chunk owner merges)
 
-The last commit on the chunk branch has already updated `docs/roadmap.md`. Run the session-scratch cleanup in §5, then use superpowers **`finishing-a-development-branch`**. Open the PR with the template in §9, then **stop**. Agents do not merge.
+The last commit on the chunk branch has already updated `docs/roadmap.md`. Run the session-scratch cleanup in §5, then use superpowers **`finishing-a-development-branch`**. Open the PR with the template in §9, then **stop**. Agents do not merge. The chunk owner merges once §8 is met.
 
 Push task commits as usual. The pull request opens only when every plan task is done, including the catalogue commit. CI triggers only on pull_request and on push to main, so pushing a branch with no pull request costs no Actions minutes. The runbook requires the applied SHA to be on origin. After the pull request is open, run pnpm gate and push related fix commits together. One fix is not one push. Each fix is still its own commit.
 
@@ -214,7 +225,7 @@ git switch -c <type>/<YYYY-MM-DD>-<slug> origin/main
 
 - Before the first apply on a branch, rebase on origin/main and keep history linear. After the first apply there is no rebase, no amend, and no force-push. When origin/main moves after that apply, bring it in with a merge commit.
 - Push task commits as usual. The pull request opens only when every plan task is done, including the catalogue commit. CI triggers only on pull_request and on push to main, so pushing a branch with no pull request costs no Actions minutes. The runbook requires the applied SHA to be on origin. After the pull request is open, run pnpm gate and push related fix commits together. One fix is not one push. Each fix is still its own commit.
-- After the human merges: `git switch main && git pull --ff-only && git branch -d <branch>`. Do not accumulate personal commits on local `main`.
+- After your merge: `git switch main && git pull --ff-only && git branch -d <branch>`. Do not accumulate personal commits on local `main`.
 - Parallel implementers are allowed (**`dispatching-parallel-agents`**) only when tasks touch disjoint files. Two agents in one module at once is a merge conflict factory.
 
 **Session scratch — never committed**
@@ -256,7 +267,8 @@ Architecture-specific rules that reviewers check on every diff. Most map to a CI
 
 - A chunk that adds a resource billed by the hour or the month names it and its monthly cost in its spec. No NAT gateway, load balancer, or extra interface endpoint appears without that.
 - Staging is parked by default. Parked means enable_database = false and desired_count = 0 in the committed infra/regions/au/env/staging.tfvars, and no service_image in any committed var file under infra/regions/au/env/. Parking removes the database and runs zero tasks. Stopping a database is not parking, because RDS starts a stopped instance again after seven days.
-- Staging is unparked only inside a chunk whose approved spec says so. That spec names why, the expected extra monthly cost, and how long it stays up. The same chunk re-parks before its pull request is merged, and docs/runbooks/apply-staging-au.md records both applies. The project owner runs every park and unpark apply. An agent never does. The steps are in that runbook and are not copied here.
+- Staging is unparked only inside a chunk whose approved spec says so. That spec names why, the expected extra monthly cost, and how long it stays up. The same chunk re-parks before its pull request is merged, and docs/runbooks/apply-staging-au.md records both applies. Every park and unpark apply is run by the project owner, or by the project owner's own assistant in the project owner's terminal when the project owner asks. In that case the project owner signs in, approves each apply and each one-off command before it runs, and no staging one-off copies or imports production data (rule 7). Production applies and production one-offs are run only by the project owner. Other developers' agents never apply. The steps are in that runbook and are not copied here.
+- **Staging proofs are per milestone.** A full staging proof (unpark, check the spec's behaviour on the staging hostname, re-park) runs about once every 8 to 10 chunks, not in every chunk. It covers every chunk merged since the last proof, in every lane, and it is run by the project owner's lane. It is automated with Playwright against the staging hostname where it can be, and its evidence goes in the proof pull request's body, not in a long runbook section. A chunk between proofs meets §8's "verified on the staging hostname" item by naming the proof that will cover it.
 
 **Modules**
 
@@ -287,6 +299,15 @@ Architecture-specific rules that reviewers check on every diff. Most map to a CI
 - Unit for domain rules; integration for routes and repositories; **tenant-isolation and residency suites are not optional** for anything touching data.
 - Every bug fix starts with a failing regression test.
 - Synthetic data only. Fixtures never contain real people, real children, or production exports.
+
+**Staging holds synthetic data only**
+
+Staging, local development and tests hold made-up people only (rule 7). So the handling steps that protect real people do not apply to them. Staging is created empty, and data reaches it only from seeds, fixtures, tests and synthetic accounts made on staging. On staging an agent may read page text and see synthetic names. When the project owner asks in the session, an agent may handle a synthetic staging account's set-up code or one-time code. Nobody masks synthetic values or reads them out by phone. This does not relax:
+
+- the product's own rules in code: §1 rule 4 for minors, encryption, RLS, audit, and the second factor. Staging tests them exactly as production runs them.
+- real secrets: AWS, Stripe and other provider keys, tokens and passwords still never enter a prompt, a log, the repo or a chat (rule 8). A set-up code or one-time code is never committed, even a synthetic one.
+- a real person's own details, such as a developer's real email address used to receive staging mail. Those stay out of the repo and out of chat.
+- anything in production. Production keeps every rule in this file.
 
 ---
 
@@ -319,7 +340,7 @@ pnpm gate
 - [ ] All plan tasks done or consciously dropped with a note
 - [ ] Full CI green (§10)
 - [ ] Tenant-isolation and residency suites green
-- [ ] Spec's behaviour verified on the staging hostname, not just tests
+- [ ] Spec's behaviour verified on the staging hostname, not just tests: in this chunk, or in the milestone proof that will cover it (§6), named in the PR body
 - [ ] `architecture.md` updated in the same PR if the chunk changed a documented decision, plus an ADR in `docs/adr/` for anything at decision level
 - [ ] `docs/roadmap.md` updated in the **same PR**, last commit on this branch: this chunk **done**, snapshot (last shipped / next chunk / counts) current. Not a follow-up chore after merge.
 - [ ] Reviewer agent sign-off recorded in the PR; second independent review for sensitive chunks (§2)
@@ -358,7 +379,8 @@ Never stage `docs/plans/*-report.md`, `.superpowers/`, or other session scratch.
 **Merge policy**
 
 - Required checks must pass. No exceptions, no admin override without a written reason in the PR.
-- **Agents never merge.** The project owner merges.
+- **Agents never merge.** The chunk owner merges their own pull request once §8 is met: CI green, the independent check recorded, and the second review written for a sensitive chunk. Nobody merges another developer's pull request unless that developer asks.
+- Before merging, merge `origin/main` into the branch and run `pnpm gate` again. Parallel lanes resolve migration-number and shared-file conflicts as [`docs/work-split.md`](docs/work-split.md) says.
 - The pull request merges with a merge commit.
 - After the first apply on a branch there is no rebase, no amend, and no force-push. When origin/main moves after that apply, it comes in by a merge commit.
 - Delete the branch after merge.
@@ -440,7 +462,7 @@ Stop, do not improvise.
 **The chunk owner asks the project owner**, and only for these:
 
 - Anything touching production data, secrets, live billing, or a live customer's tenant
-- A step only the project owner can run (AWS apply, secret, one-off task, merge)
+- A step only the project owner can run (AWS apply, secret, one-off task), including a staging step their assistant runs under §6
 - A new paid service, vendor or subprocessor, a new AWS service, or a resource billed by the hour or the month (§6 Cost)
 - Anything legal or pricing
 - A privacy decision or an ADR-level architecture decision
@@ -505,12 +527,18 @@ New work            → spec (brainstorming) → CHUNK OWNER APPROVES
                     → last task: docs/roadmap.md on this branch (done + snapshot)
                     → each task reviewed by the reviewer agent
                       (single-agent tool: the CHUNK OWNER reviews each task diff)
-                    → PR (finishing-a-development-branch) → PROJECT OWNER MERGES
+                    → PR (finishing-a-development-branch) → independent check
+                    → CHUNK OWNER MERGES once §8 is met
+Which row           → your own lane in docs/work-split.md
+Reviews             → one check + at most one re-check per gate
+Low-risk chunk      → short form: tasks in the spec, plan file is a pointer
+Staging             → milestone proof every ~8–10 chunks (project owner's lane)
 Root docs           → architecture.md / AGENTS.md still go through a branch + PR
                     → no spec: if they do not change a decision; spec + ADR if they do
 
 Never               → commit or merge to main except by merging a PR
-                    → merge your own work · personal data outside AU · prod data anywhere else
+                    → merge without the independent check · merge another lane's PR unasked
+                    → personal data outside AU · prod data anywhere else
                     → encrypted column in a WHERE/ORDER BY/aggregate · secrets in the repo
                     → analytics SDK on any surface
                     → a non-public field or a minor in a website collection
