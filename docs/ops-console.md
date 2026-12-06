@@ -408,6 +408,6 @@ The checks run in the reset's order: Origin, operator session and role, body, pa
 
 From owner decisions:
 
-- **No tenant data browsing** outside an §11.4 grant ([`architecture.md`](../architecture.md) §11.4).
+- **No tenant data browsing** outside an §11.4 grant or, once built, an admin session (area 5). Neither ever shows sensitive data ([`architecture.md`](../architecture.md) §11.4).
 - **No minors' details ever**, including under break-glass ([ADR 0017](adr/0017-childrens-data-access.md)).
 - **No backup download** for anyone ([`architecture.md`](../architecture.md) §22).
