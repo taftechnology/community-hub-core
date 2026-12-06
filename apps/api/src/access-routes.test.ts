@@ -390,6 +390,8 @@ describe("access routes", () => {
       "entitlements.manage",
       "service_times.manage",
       "people.delete",
+      "groups.manage",
+      "groups.export",
     ]);
     expect(body.grants).toEqual([
       {
@@ -500,6 +502,52 @@ describe("access routes", () => {
     expect(unlinked.status).toBe(403);
     expect(await unlinked.text()).toBe("");
     expect(access.unlinkUser).not.toHaveBeenCalled();
+  });
+
+  it("creates a custom role with groups.export and returns 400 for an unknown permission key", async () => {
+    const customRoleId = "00000000-0000-4000-8000-000000000088";
+    access.createCustomRole.mockReset();
+    access.createCustomRole.mockResolvedValueOnce({ customRoleId });
+
+    const created = await route("/v1/access/custom-roles").handle(
+      request(
+        "/v1/access/custom-roles",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          key: "groups_exporter",
+          permissions: ["groups.export"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ customRoleId });
+    expect(access.createCustomRole).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        key: "groups_exporter",
+        permissions: ["groups.export"],
+        actorUserId: USER,
+      }),
+    );
+
+    access.createCustomRole.mockReset();
+    access.createCustomRole.mockRejectedValueOnce(new access.AccessError("invalid_permission"));
+    const unknown = await route("/v1/access/custom-roles").handle(
+      request(
+        "/v1/access/custom-roles",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          key: "unknown_perm",
+          permissions: ["groups.unknown"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(unknown.status).toBe(400);
+    expect(await unknown.text()).toBe("");
   });
 
   it("maps a forbidden grant to an empty 403 and takes the actor from the session", async () => {

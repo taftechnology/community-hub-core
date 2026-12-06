@@ -23,7 +23,7 @@ function actor(
 }
 
 describe("catalogue", () => {
-  it("lists the eleven permissions in order", () => {
+  it("lists the thirteen permissions in order", () => {
     expect(catalogue()).toEqual([
       "access.users.view",
       "access.users.manage",
@@ -36,6 +36,8 @@ describe("catalogue", () => {
       "entitlements.manage",
       "service_times.manage",
       "people.delete",
+      "groups.manage",
+      "groups.export",
     ]);
   });
 
@@ -106,6 +108,46 @@ describe("bundle", () => {
     ]) {
       const perms = bundle(role) ?? [];
       expect(perms, role).not.toContain("people.delete");
+    }
+  });
+
+  it("pin 2: org_owner, org_admin and community_admin hold groups.manage; staff and other non-catalogue roles hold neither", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      const perms = bundle(role) ?? [];
+      expect(perms, role).toContain("groups.manage");
+    }
+    for (const role of [
+      "staff",
+      "finance",
+      "member",
+      "org_billing",
+      "org_auditor",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+      "content_editor",
+    ]) {
+      const perms = bundle(role) ?? [];
+      expect(perms, role).not.toContain("groups.manage");
+    }
+  });
+
+  it("pin 37: org_owner, org_admin and community_admin hold groups.export; content_editor and other non-catalogue roles do not", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      const perms = bundle(role) ?? [];
+      expect(perms, role).toContain("groups.export");
+    }
+    for (const role of [
+      "staff",
+      "finance",
+      "member",
+      "org_billing",
+      "org_auditor",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+      "content_editor",
+    ]) {
+      const perms = bundle(role) ?? [];
+      expect(perms, role).not.toContain("groups.export");
     }
   });
 

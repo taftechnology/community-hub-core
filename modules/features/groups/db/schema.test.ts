@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { encryptedColumn, labelOf } from "@community-hub/db";
 import { getTableColumns } from "drizzle-orm";
 import { pgSchema, uuid } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
@@ -22,6 +23,33 @@ function groupsMigrationSql(): string {
   });
   expect(matches).toHaveLength(1);
   return readFileSync(path.join(DRIZZLE, matches[0] ?? ""), "utf8");
+}
+
+function migration0027Sql(): string {
+  const files = readdirSync(DRIZZLE).filter(
+    (name) => name.startsWith("0027_") && name.endsWith(".sql"),
+  );
+  expect(files).toHaveLength(1);
+  return readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
+}
+
+function checkConstraintBody(sql: string, constraintName: string): string {
+  const marker = `CONSTRAINT "${constraintName}" CHECK `;
+  const start = sql.indexOf(marker);
+  expect(start, constraintName).toBeGreaterThanOrEqual(0);
+  const open = sql.indexOf("(", start);
+  let depth = 0;
+  for (let i = open; i < sql.length; i += 1) {
+    if (sql[i] === "(") {
+      depth += 1;
+    } else if (sql[i] === ")") {
+      depth -= 1;
+      if (depth === 0) {
+        return sql.slice(open + 1, i);
+      }
+    }
+  }
+  throw new Error(`unclosed check constraint ${constraintName}`);
 }
 
 function createBody(sql: string, table: string): string {
@@ -82,8 +110,9 @@ describe("groups schema", () => {
   };
 
   it("has exact column list for groups and group_members with no contact or minor names (pin 7)", () => {
-    const tables = groupsTables(pgSchema("app"), { persons: dummyPersons });
-    const groupsCols = Object.values(getTableColumns(tables.groups)).map((c) => c.name);
+    const tables = groupsTables(pgSchema("app"), { persons: dummyPersons, encryptedColumn });
+    const cols = getTableColumns(tables.groups);
+    const groupsCols = Object.values(cols).map((c) => c.name);
     expect(groupsCols).toEqual([
       "org_id",
       "community_id",
@@ -95,7 +124,14 @@ describe("groups schema", () => {
       "status",
       "created_at",
       "updated_at",
+      "category",
+      "colour",
+      "location",
+      "meeting_day",
+      "meeting_time",
     ]);
+    expect(cols.location.getSQLType()).toBe("bytea");
+    expect(labelOf(cols.location)).toBe("groups.group_location");
 
     const memberCols = Object.values(getTableColumns(tables.groupMembers)).map((c) => c.name);
     expect(memberCols).toEqual([
@@ -115,13 +151,17 @@ describe("groups schema", () => {
 
     const sql = groupsMigrationSql();
     const groupsBody = createBody(sql, "groups");
-    const sqlGroupsCols = groupsBody
+    const sqlGroupsInitialCols = groupsBody
       .split("\n")
       .map((line) => line.trim())
       .filter((line) => line.startsWith('"') && !line.startsWith("CONSTRAINT"))
       .map((line) => line.match(/^"([^"]+)"/)?.[1])
       .filter((name): name is string => name !== undefined);
-    expect(sqlGroupsCols).toEqual(groupsCols);
+    const sql0027 = migration0027Sql();
+    const sqlGroupsAddedCols = [
+      ...sql0027.matchAll(/ALTER TABLE "app"\."groups" ADD COLUMN "([^"]+)"/g),
+    ].map((m) => m[1] ?? "");
+    expect([...sqlGroupsInitialCols, ...sqlGroupsAddedCols]).toEqual(groupsCols);
 
     const membersBody = createBody(sql, "group_members");
     const sqlMemberCols = membersBody
@@ -131,6 +171,50 @@ describe("groups schema", () => {
       .map((line) => line.match(/^"([^"]+)"/)?.[1])
       .filter((name): name is string => name !== undefined);
     expect(sqlMemberCols).toEqual(memberCols);
+  });
+
+  it("defines the 0027 groups columns and CHECK constraints (pin 36)", () => {
+    const sql0027 = migration0027Sql();
+    expect(sql0027).toContain('ALTER TABLE "app"."groups" ADD COLUMN "category" text;');
+    expect(sql0027).toContain(
+      'ALTER TABLE "app"."groups" ADD COLUMN "colour" text DEFAULT \'blue\' NOT NULL;',
+    );
+    expect(sql0027).toContain('ALTER TABLE "app"."groups" ADD COLUMN "location" "bytea";');
+    expect(sql0027).toContain('ALTER TABLE "app"."groups" ADD COLUMN "meeting_day" smallint;');
+    expect(sql0027).toContain('ALTER TABLE "app"."groups" ADD COLUMN "meeting_time" time;');
+    expect(sql0027).not.toMatch(
+      /CREATE\s+(?:UNIQUE\s+)?INDEX[^;]*\bon\s+"app"\."groups"[^;]*location/i,
+    );
+
+    const categoryCheck = normalise(checkConstraintBody(sql0027, "groups_category_len"));
+    expect(categoryCheck).toBe(
+      '"app"."groups"."category" is null or char_length("app"."groups"."category") between 1 and 60',
+    );
+
+    const colourCheck = normalise(checkConstraintBody(sql0027, "groups_colour"));
+    const colourValues = [...colourCheck.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(colourValues).toEqual([
+      "blue",
+      "green",
+      "orange",
+      "violet",
+      "pink",
+      "fuchsia",
+      "teal",
+      "amber",
+      "rose",
+      "cyan",
+    ]);
+
+    const dayCheck = normalise(checkConstraintBody(sql0027, "groups_meeting_day"));
+    expect(dayCheck).toBe(
+      '"app"."groups"."meeting_day" is null or "app"."groups"."meeting_day" between 1 and 7',
+    );
+
+    const timeCheck = normalise(checkConstraintBody(sql0027, "groups_meeting_time_day"));
+    expect(timeCheck).toBe(
+      '"app"."groups"."meeting_time" is null or "app"."groups"."meeting_day" is not null',
+    );
   });
 
   it("pins the keys and key column order starting with org_id (pin 7)", () => {

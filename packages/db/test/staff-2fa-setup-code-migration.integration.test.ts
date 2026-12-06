@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { newId } from "../src/ids.js";
-import { applyMigrations, applyProductMigrations, type MigrationReport } from "../src/migrate.js";
+import { applyMigrations, type MigrationReport } from "../src/migrate.js";
 import {
   createPlaintextAppSql,
   createPlaintextDirectSql,
@@ -199,8 +199,23 @@ describe("staff 2FA set-up code migration 0026", () => {
       `;
     }
 
-    // Apply 0026 from the working tree through the real migrator path.
-    migrationReport = await applyProductMigrations(sql);
+    // Apply 0026 from a copy of the folder capped at idx <= 26 through the real migrator path.
+    cpSync(DRIZZLE, folder, { recursive: true });
+    const fullJournal = JSON.parse(
+      readFileSync(path.join(DRIZZLE, "meta/_journal.json"), "utf8"),
+    ) as Journal;
+    expect(
+      fullJournal.entries.find((entry) => entry.idx === 26),
+      "migration 0026 entry exists in journal",
+    ).toBeDefined();
+    fullJournal.entries = fullJournal.entries.filter((entry) => entry.idx <= 26);
+    writeFileSync(journalPath, JSON.stringify(fullJournal, null, 2));
+
+    migrationReport = await applyMigrations({
+      sql,
+      folder,
+      table: "__drizzle_migrations",
+    });
   }, 180_000);
 
   afterAll(async () => {

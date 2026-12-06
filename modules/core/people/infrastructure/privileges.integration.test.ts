@@ -166,6 +166,8 @@ describe("people table privileges", () => {
         "source",
         "deleted_at",
         "deleted_by",
+        "gender",
+        "address",
       ] as const;
       const forbiddenColumns = [
         "id",

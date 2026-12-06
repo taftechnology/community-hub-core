@@ -212,13 +212,26 @@ describe("access grant tables", () => {
     );
     expect(match).not.toBeNull();
     const permissionsInCheck = [...(match?.[1] ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1]);
-    expect(permissionsInCheck).toHaveLength(11);
+    expect(permissionsInCheck).toHaveLength(13);
     expect(permissionsInCheck).toContain("service_times.manage");
     expect(permissionsInCheck).toContain("people.delete");
+    expect(permissionsInCheck).toContain("groups.manage");
+    expect(permissionsInCheck).toContain("groups.export");
     expect(new Set(permissionsInCheck)).toEqual(new Set(catalogue()));
   });
 
-  it("custom_role_permissions CHECK allows service_times.manage and rejects a bogus permission on the live database", async () => {
+  it("widens the custom_role_permissions CHECK for groups permissions in 0027", () => {
+    const files = readdirSync(DRIZZLE).filter(
+      (name) => name.startsWith("0027_") && name.endsWith(".sql"),
+    );
+    expect(files).toHaveLength(1);
+    const sql = readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
+    expect(sql).toContain("custom_role_permissions_permission");
+    expect(sql).toContain("groups.manage");
+    expect(sql).toContain("groups.export");
+  });
+
+  it("custom_role_permissions CHECK allows service_times.manage, groups.manage, groups.export and rejects a bogus permission on the live database", async () => {
     const runtime = JSON.parse(
       readFileSync(
         path.resolve(
@@ -236,6 +249,8 @@ describe("access grant tables", () => {
       await sql`insert into app.custom_roles (id, org_id, community_id, key) values (${customRoleId}, ${orgId}, ${communityId}, 'service_role') on conflict do nothing`;
 
       await sql`insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission) values (${orgId}, ${communityId}, ${customRoleId}, 'service_times.manage')`;
+      await sql`insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission) values (${orgId}, ${communityId}, ${customRoleId}, 'groups.manage')`;
+      await sql`insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission) values (${orgId}, ${communityId}, ${customRoleId}, 'groups.export')`;
 
       await expect(
         sql`insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission) values (${orgId}, ${communityId}, ${customRoleId}, 'bogus.permission')`,
