@@ -152,6 +152,13 @@ Found by the Task 1 implementer, who stopped before editing. `modules/core/acces
 - **Task 2 keeps only the capabilities part:** the capabilities permission and entitlement allow-lists in `packages/contracts/src/access.ts:114-126` (`groups.manage`, `groups.export`, `groups.basic`), the mapping at `apps/api/src/access-routes.ts:1130, :1161`, and their tests; pin 38.
 - No other change. Tests that build a role from `[...catalogue()]` (for example `apps/api/src/invitations.integration.test.ts:981`) follow the catalogue and need no edit; no source outside `packages/policy` and `apps/api/src/access-routes.ts:368, :389` reads the catalogue.
 
+## Amendment A2 (2026-12-06): the 0026 migration test stops at 0026
+
+Found by the Task 1 implementer, who stopped before committing. `packages/db/test/staff-2fa-setup-code-migration.integration.test.ts:203, :236-237` applies `0000`–`0025` from a capped copy, then applies the rest of the working tree with `applyProductMigrations` and asserts exactly one migration, `0026_`. With `0027` present it applies two and fails, on CI too.
+
+- **Task 1 also updates that file:** the second step applies a copy of the folder capped at `idx <= 26` with `applyMigrations`, the pattern of `persons-status-source-migration.integration.test.ts:155-176`, so it still proves that exactly `0026` expands existing rows. Its assertions stay.
+- **The new `0027` migration test uses the same capped pattern** (`idx <= 26` first, then `idx <= 27`), so the next migration does not break it.
+
 ## Security-relevant settings: pin and weakening
 
 Each weakening is run once in a scratch tree by the reviewer agent's pin runner, the named test must fail, and the source is restored. Never committed.
