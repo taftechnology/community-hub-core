@@ -1,0 +1,120 @@
+import type { Page } from "@playwright/test";
+
+import type { InboxDeps } from "./inbox.js";
+import type { Limiter } from "./limits.js";
+import type { Out } from "./out.js";
+import { checkAxe, checkNoSidewaysScroll, type Allow } from "./screens.js";
+import type { SecretStore } from "./secrets.js";
+import type { TotpSource } from "./totp.js";
+
+export type JourneyRole = "owner" | "staff" | "community_admin";
+export type InviteeRole = Exclude<JourneyRole, "owner">;
+
+/** A journey is data plus a function. The data is checked in tests without a browser. */
+export interface Journey {
+  name: string;
+  /** The spec's order. The owner journey is 1 and invites everyone else. */
+  order: number;
+  /** A short key for the address and the secret store. Unique per journey. */
+  identity: string;
+  role: JourneyRole;
+  /** Email-code starts this journey makes. Enforced at run time and by the hourly limiter. */
+  emailCodeBudget: number;
+  /** Fixed path patterns for expected console errors and failed requests. Never a host. */
+  allow: Allow;
+  timeLimitMs: number;
+  run(page: Page, ctx: JourneyContext): Promise<void>;
+}
+
+export interface Invitee {
+  journey: string;
+  identity: string;
+  email: string;
+  role: InviteeRole;
+}
+
+/** What every journey in one run shares. Nothing here is saved. */
+export interface RunBase {
+  runId: string;
+  zone: string;
+  adminUrl: string;
+  ownerEmail: string;
+  /** The staff users the owner journey invites: one per selected later journey. */
+  invitees: readonly Invitee[];
+  store: SecretStore;
+  inbox: InboxDeps;
+  totp: TotpSource;
+  limiter: Limiter;
+  out: Out;
+}
+
+export interface JourneyContext extends RunBase {
+  journey: Journey;
+  /** This journey's own address and the key its secrets are stored under. */
+  email: string;
+  /** Violation counts by name, plus `screens`, the number of screen checks made. */
+  checks: Record<string, number>;
+  /** Call before every "Send code" click. Throws past the journey's budget or the hourly limit. */
+  startEmailCode(): void;
+  /** Axe and sideways scroll at 1280 px light, then at 375 px dark, on the page as it is now. */
+  checkScreens(page: Page): Promise<void>;
+}
+
+/** The address's local part, which is also the secret-store key. A retry gets a new one. */
+export function identityFor(journey: Journey, runId: string, attempt = 1): string {
+  const suffix = attempt <= 1 ? "" : `-r${attempt}`;
+  return `proof-${journey.identity}-${runId}${suffix}`;
+}
+
+/** `zone` is the staging zone. Synthetic addresses live on its `inbox.` subdomain only. */
+export function addressFor(
+  journey: Journey,
+  runId: string,
+  inboxDomain: string,
+  attempt = 1,
+): string {
+  return `${identityFor(journey, runId, attempt)}@${inboxDomain}`;
+}
+
+const DESKTOP = { width: 1280, height: 800 } as const;
+const PHONE = { width: 375, height: 812 } as const;
+
+export function createJourneyContext(
+  base: RunBase,
+  journey: Journey,
+  email: string,
+): JourneyContext {
+  const checks: Record<string, number> = { screens: 0 };
+  let starts = 0;
+  const add = (name: string, amount: number): void => {
+    checks[name] = (checks[name] ?? 0) + amount;
+  };
+  async function checkOne(page: Page): Promise<void> {
+    add("screens", 1);
+    add("axe", (await checkAxe(page)).count);
+    if (!(await checkNoSidewaysScroll(page))) {
+      add("sideways", 1);
+    }
+  }
+  return {
+    ...base,
+    journey,
+    email,
+    checks,
+    startEmailCode() {
+      if (starts >= journey.emailCodeBudget) {
+        throw new Error("email-code budget for this journey is used up");
+      }
+      base.limiter.recordStart(email);
+      starts += 1;
+    },
+    async checkScreens(page) {
+      await checkOne(page);
+      await page.setViewportSize(PHONE);
+      await page.emulateMedia({ colorScheme: "dark" });
+      await checkOne(page);
+      await page.setViewportSize(DESKTOP);
+      await page.emulateMedia({ colorScheme: "light" });
+    },
+  };
+}

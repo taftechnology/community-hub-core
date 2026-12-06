@@ -1,0 +1,24 @@
+import type { Journey } from "../src/journey.js";
+import { enterSetupCode, setUpAuthenticator, signInWithEmailCode } from "./lib/sign-in.js";
+import { inviteUsers } from "./lib/invite.js";
+import { openAdminRoot } from "../src/screens.js";
+
+/** Journey 1: the owner signs in with the set-up code, sets up TOTP, and invites every later user. */
+export const authOwner: Journey = {
+  name: "auth-owner",
+  order: 1,
+  identity: "owner",
+  role: "owner",
+  emailCodeBudget: 1,
+  allow: { console: [], requests: [] },
+  timeLimitMs: 14 * 60 * 1000,
+  async run(page, ctx) {
+    await openAdminRoot(page, ctx.adminUrl);
+    await signInWithEmailCode(page, ctx);
+    await enterSetupCode(page, ctx);
+    await setUpAuthenticator(page, ctx);
+    await ctx.checkScreens(page);
+    await inviteUsers(page, ctx);
+    await ctx.checkScreens(page);
+  },
+};

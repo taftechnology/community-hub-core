@@ -5,6 +5,8 @@ import { pathToFileURL } from "node:url";
 import { realPreflightDeps } from "./aws.js";
 import { setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
+import { JOURNEYS } from "../journeys/index.js";
+import { parseRunArgs, runLive } from "./live.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
 
 export interface BrowserHandle {
@@ -80,7 +82,7 @@ async function launchChromium(): Promise<BrowserHandle> {
 
 export async function main(argv: readonly string[]): Promise<number> {
   const out = createOut();
-  const [command] = argv;
+  const [command, ...rest] = argv;
   if (
     command !== "preflight" &&
     command !== "run" &&
@@ -109,18 +111,36 @@ export async function main(argv: readonly string[]): Promise<number> {
       await preflight(inputs, preflightDeps, out);
       return 0;
     }
+    const { only, keep } = parseRunArgs(rest);
+    let exitCode = 0;
     await runCommand(
       inputs,
       {
         preflight: preflightDeps,
         launchBrowser: launchChromium,
-        runJourneys: async (_browser, log) => {
-          log.log("run: no journeys registered yet");
+        runJourneys: async (browser, log) => {
+          // Both values are typed at hidden prompts after the safety checks have passed.
+          const owner = process.env.PROOF_OWNER_EMAIL;
+          const ownerEmail =
+            owner !== undefined && owner !== ""
+              ? owner
+              : await askHidden("Owner address (from provision-owner): ");
+          const setupCode = await askHidden("Set-up code: ");
+          exitCode = await runLive({
+            inputs,
+            browser,
+            journeys: JOURNEYS,
+            ownerEmail,
+            setupCode,
+            only,
+            keep,
+            out: log,
+          });
         },
       },
       out,
     );
-    return 0;
+    return exitCode;
   } catch (error) {
     if (error instanceof PreflightFailure) {
       out.log(`preflight failed: ${error.reason}`);

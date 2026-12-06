@@ -1,0 +1,124 @@
+import type { Page } from "@playwright/test";
+
+import type { JourneyResult } from "./evidence.js";
+import type { Journey, JourneyContext } from "./journey.js";
+import { describeError, type Out } from "./out.js";
+
+export const OWNER_JOURNEY = "auth-owner";
+
+/** Everything the runner needs from outside. Tests give it fakes. */
+export interface RunnerDeps {
+  out: Out;
+  now(): number;
+  /** A fresh browser context and page for one journey, with its console/request watch attached. */
+  openPage(journey: Journey): Promise<{
+    page: Page;
+    counts(): { console: number; requests: number };
+    close(): Promise<void>;
+  }>;
+  /** A masked screenshot into the run's evidence folder. */
+  screenshot(page: Page, journey: Journey): Promise<void>;
+  makeContext(journey: Journey, page: Page): JourneyContext;
+}
+
+/** With `only`, the owner journey (it sets up the owner and the invites) plus the named one. */
+export function selectJourneys(all: readonly Journey[], only?: string): Journey[] {
+  const ordered = [...all].sort((a, b) => a.order - b.order);
+  if (only === undefined) {
+    return ordered;
+  }
+  const wanted = ordered.find((journey) => journey.name === only);
+  if (wanted === undefined) {
+    throw new Error("no journey has that name");
+  }
+  return ordered.filter((journey) => journey.name === OWNER_JOURNEY || journey === wanted);
+}
+
+class TimeLimit extends Error {
+  constructor() {
+    super("the journey reached its time limit");
+    this.name = "TimeLimit";
+  }
+}
+
+function withLimit(work: Promise<void>, limitMs: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new TimeLimit());
+    }, limitMs);
+  });
+  return Promise.race([work, limit]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
+async function runOne(journey: Journey, deps: RunnerDeps): Promise<JourneyResult> {
+  const started = deps.now();
+  let opened: Awaited<ReturnType<RunnerDeps["openPage"]>>;
+  try {
+    opened = await deps.openPage(journey);
+  } catch (error) {
+    deps.out.error(error, journey.name);
+    deps.out.log(`journey ${journey.name}: failed`);
+    return {
+      name: journey.name,
+      status: "failed",
+      durationMs: deps.now() - started,
+      checks: {},
+      note: describeError(error, journey.name),
+    };
+  }
+  const ctx = deps.makeContext(journey, opened.page);
+  let status: JourneyResult["status"] = "passed";
+  let note: string | undefined;
+  try {
+    const work = journey.run(opened.page, ctx);
+    work.catch(() => undefined);
+    await withLimit(work, journey.timeLimitMs);
+    const watched = opened.counts();
+    ctx.checks.console = watched.console;
+    ctx.checks.requests = watched.requests;
+    const problems = Object.entries(ctx.checks).filter(
+      ([name, value]) => name !== "screens" && value > 0,
+    );
+    if (problems.length > 0) {
+      status = "failed";
+      note = `problems: ${problems.map(([name]) => name).join(", ")}`;
+    }
+  } catch (error) {
+    status = "failed";
+    note = describeError(error, journey.name);
+    deps.out.error(error, journey.name);
+    try {
+      await deps.screenshot(opened.page, journey);
+    } catch (shotError) {
+      deps.out.error(shotError, `${journey.name}-screenshot`);
+    }
+  } finally {
+    await opened.close().catch(() => undefined);
+  }
+  const result: JourneyResult = {
+    name: journey.name,
+    status,
+    durationMs: deps.now() - started,
+    checks: { ...ctx.checks },
+  };
+  if (note !== undefined) {
+    result.note = note;
+  }
+  deps.out.log(`journey ${journey.name}: ${status}`);
+  return result;
+}
+
+/** Runs the journeys one after another. A failure never stops the next one. */
+export async function runJourneys(
+  journeys: readonly Journey[],
+  deps: RunnerDeps,
+): Promise<{ results: JourneyResult[]; exitCode: 0 | 1 }> {
+  const results: JourneyResult[] = [];
+  for (const journey of journeys) {
+    results.push(await runOne(journey, deps));
+  }
+  return { results, exitCode: results.some((result) => result.status === "failed") ? 1 : 0 };
+}
