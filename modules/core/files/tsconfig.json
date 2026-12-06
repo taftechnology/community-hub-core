@@ -7,10 +7,12 @@
   },
   "include": [
     "module.manifest.ts",
+    "ports.ts",
     "domain/**/*.ts",
     "public/**/*.ts",
     "db/**/*.ts",
-    "infrastructure/**/*.ts"
+    "infrastructure/**/*.ts",
+    "test-support/**/*.ts"
   ],
   "exclude": ["**/*.test.ts"]
 }

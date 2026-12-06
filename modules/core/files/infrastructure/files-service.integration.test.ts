@@ -1,0 +1,555 @@
+import { randomUUID } from "node:crypto";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
+import {
+  createPlaintextAppSql,
+  createPlaintextDirectSql,
+  createPlaintextPlatformSql,
+} from "@community-hub/db/plaintext";
+import { withRequest } from "@community-hub/kernel";
+
+import {
+  FileRejected,
+  FilesError,
+  createFilesService,
+  fileKey,
+  uploadKey,
+  type FileActor,
+} from "../public/index.js";
+import { CapturingLogger, FakeObjectStore, FakePublicFileCdn } from "../test-support/fakes.js";
+import { cleanScope, createScope, loadRuntime, roleUrl } from "../test/fixtures/real-scope.js";
+
+const T0 = new Date("2026-06-01T10:00:00.000Z");
+const HOUR = 60 * 60 * 1000;
+
+function pdfBytes(size = 4096): Uint8Array {
+  const out = new Uint8Array(size).fill(0x20);
+  out.set(new TextEncoder().encode("%PDF-1.7"), 0);
+  return out;
+}
+
+const PNG = new Uint8Array([
+  0x89,
+  0x50,
+  0x4e,
+  0x47,
+  0x0d,
+  0x0a,
+  0x1a,
+  0x0a,
+  ...new Array(2048).fill(0),
+]);
+
+const manager: FileActor = { userId: randomUUID(), permissions: ["bulletins.manage"] };
+const nobody: FileActor = { userId: randomUUID(), permissions: ["people.read"] };
+
+type Platform = ReturnType<typeof createPlaintextPlatformSql>;
+type App = ReturnType<typeof createPlaintextAppSql>;
+type Direct = ReturnType<typeof createPlaintextDirectSql>;
+
+let platform: Platform;
+let app: App;
+let direct: Direct;
+let scope: { orgId: string; communityId: string };
+let otherCommunity: { orgId: string; communityId: string };
+let clock: Date;
+let store: FakeObjectStore;
+let cdn: FakePublicFileCdn;
+let logger: CapturingLogger;
+let service: ReturnType<typeof createFilesService>;
+
+beforeAll(async () => {
+  const runtime = loadRuntime();
+  const migration = createPlaintextDirectSql(runtime.productOnlyUrl);
+  try {
+    await applyProductMigrations(migration);
+  } finally {
+    await migration.end({ timeout: 1 });
+  }
+});
+
+beforeEach(async () => {
+  const runtime = loadRuntime();
+  platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+  app = createPlaintextAppSql(roleUrl(runtime, "app"));
+  direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+  scope = await createScope(platform);
+  const communityId = newId();
+  await platform`
+    insert into platform.communities (id, organisation_id, slug, region)
+    values (${communityId}, ${scope.orgId}, ${`scope-${communityId}`}, 'au')
+  `;
+  otherCommunity = { orgId: scope.orgId, communityId };
+  clock = new Date(T0);
+  store = new FakeObjectStore();
+  cdn = new FakePublicFileCdn();
+  logger = new CapturingLogger();
+  service = createFilesService({ sql: app, store, cdn, logger, now: () => clock });
+});
+
+afterEach(async () => {
+  try {
+    await cleanScope(direct, scope);
+  } finally {
+    await platform.end({ timeout: 1 });
+    await app.end({ timeout: 1 });
+    await direct.end({ timeout: 1 });
+  }
+});
+
+function inRequest<T>(fn: () => Promise<T>): Promise<T> {
+  return withRequest({ requestId: newId() }, fn);
+}
+
+async function upload(bytes: Uint8Array = pdfBytes(), size = bytes.length): Promise<string> {
+  const created = await service.createUpload(scope, manager, {
+    purpose: "bulletin_pdf",
+    contentType: "application/pdf",
+    size,
+  });
+  store.put(uploadKey(scope, created.uploadId), bytes);
+  return created.uploadId;
+}
+
+async function rowOf(id: string): Promise<{ status: string; etag: string | null } | undefined> {
+  const rows = await direct<{ status: string; etag: string | null }[]>`
+    select status, etag from app.files where id = ${id}::uuid
+  `;
+  return rows[0];
+}
+
+async function count(): Promise<number> {
+  const rows = await direct<{ n: string }[]>`
+    select count(*)::text as n from app.files where org_id = ${scope.orgId}::uuid
+  `;
+  return Number(rows[0]?.n);
+}
+
+describe("createUpload", () => {
+  it("inserts a pending row and presigns exactly the key, type, size range and 10 minutes", async () => {
+    const created = await service.createUpload(scope, manager, {
+      purpose: "bulletin_pdf",
+      contentType: "application/pdf",
+      size: 1234,
+    });
+    expect(await rowOf(created.uploadId)).toMatchObject({ status: "pending" });
+    expect(store.callsOf("presignPost")).toEqual([
+      {
+        op: "presignPost",
+        args: {
+          key: uploadKey(scope, created.uploadId),
+          contentType: "application/pdf",
+          minBytes: 1,
+          maxBytes: 52_428_800,
+          expiresSeconds: 600,
+        },
+      },
+    ]);
+  });
+
+  it("refuses a caller without bulletins.manage before any row or S3 call", async () => {
+    await expect(
+      service.createUpload(scope, nobody, {
+        purpose: "bulletin_pdf",
+        contentType: "application/pdf",
+        size: 10,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    expect(await count()).toBe(0);
+    expect(store.calls).toEqual([]);
+  });
+
+  it("refuses an unknown purpose, a wrong content type and a bad size", async () => {
+    const base = { purpose: "bulletin_pdf", contentType: "application/pdf", size: 10 };
+    for (const bad of [
+      { ...base, purpose: "avatar" },
+      { ...base, contentType: "image/png" },
+      { ...base, size: 0 },
+      { ...base, size: 52_428_801 },
+      { ...base, size: 1.5 },
+    ]) {
+      await expect(service.createUpload(scope, manager, bad)).rejects.toBeInstanceOf(FilesError);
+    }
+    expect(await count()).toBe(0);
+    expect(store.calls).toEqual([]);
+  });
+
+  it("sweeps stale rows at the start", async () => {
+    const stale = await upload();
+    await service.completeUpload(scope, manager, stale);
+    clock = new Date(T0.getTime() + 25 * HOUR);
+    await service.createUpload(scope, manager, {
+      purpose: "bulletin_pdf",
+      contentType: "application/pdf",
+      size: 10,
+    });
+    expect(await rowOf(stale)).toBeUndefined();
+  });
+});
+
+describe("completeUpload and attach", () => {
+  it("ends checked with the object still under uploads/, then ready at files/", async () => {
+    const id = await upload();
+    expect(await service.completeUpload(scope, manager, id)).toBe(id);
+    expect(await rowOf(id)).toMatchObject({ status: "checked" });
+    expect((await rowOf(id))?.etag).toBeTruthy();
+    expect(store.objects.has(uploadKey(scope, id))).toBe(true);
+    expect(store.objects.has(fileKey(scope, id))).toBe(false);
+
+    // A second complete returns the same ID without new S3 work.
+    const before = store.calls.length;
+    expect(await service.completeUpload(scope, manager, id)).toBe(id);
+    expect(store.calls.length).toBe(before);
+
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.claimForAttach(tx, scope, id, "bulletin_pdf")),
+    );
+    expect(await rowOf(id)).toMatchObject({ status: "ready" });
+    expect(store.objects.has(fileKey(scope, id))).toBe(true);
+    // The upload is never deleted by the attach; the lifecycle rule does that.
+    expect(store.objects.has(uploadKey(scope, id))).toBe(true);
+    expect(store.callsOf("delete")).toEqual([]);
+  });
+
+  it("copies with CopySourceIfMatch set to the stored ETag", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    const etag = (await rowOf(id))?.etag;
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    expect(store.callsOf("copy")).toEqual([
+      {
+        op: "copy",
+        args: { fromKey: uploadKey(scope, id), toKey: fileKey(scope, id), ifMatchEtag: etag },
+      },
+    ]);
+  });
+
+  it("survives a retried save: a rolled-back save leaves the file checked and copies once", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    await expect(
+      inRequest(() =>
+        withAppTransaction(app, scope, async (tx) => {
+          await service.claimForAttach(tx, scope, id, "bulletin_pdf");
+          throw new Error("injected rollback");
+        }),
+      ),
+    ).rejects.toThrow("injected rollback");
+    expect(await rowOf(id)).toMatchObject({ status: "checked" });
+
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    expect(store.callsOf("copy")).toHaveLength(1);
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.claimForAttach(tx, scope, id, "bulletin_pdf")),
+    );
+    expect(await rowOf(id)).toMatchObject({ status: "ready" });
+  });
+
+  it("rejects a PDF-looking upload whose bytes changed after the check, and the claim then fails", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    // The browser replays a presigned POST and swaps the object: its ETag changes.
+    store.put(uploadKey(scope, id), pdfBytes(8192));
+
+    await expect(service.prepareAttach(scope, id, "bulletin_pdf")).rejects.toMatchObject({
+      reason: "changed",
+    });
+    expect(store.objects.has(fileKey(scope, id))).toBe(false);
+    await expect(
+      inRequest(() =>
+        withAppTransaction(app, scope, (tx) =>
+          service.claimForAttach(tx, scope, id, "bulletin_pdf"),
+        ),
+      ),
+    ).rejects.toBeInstanceOf(FilesError);
+    expect(await rowOf(id)).toBeUndefined();
+  });
+
+  it("refuses a file of another purpose or not yet checked", async () => {
+    const pending = await service.createUpload(scope, manager, {
+      purpose: "bulletin_pdf",
+      contentType: "application/pdf",
+      size: 10,
+    });
+    await expect(
+      service.prepareAttach(scope, pending.uploadId, "bulletin_pdf"),
+    ).rejects.toMatchObject({ code: "not_ready" });
+    await expect(
+      service.prepareAttach(scope, pending.uploadId, "avatar" as never),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(service.prepareAttach(scope, randomUUID(), "bulletin_pdf")).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
+
+  it.each([
+    ["a PNG", PNG, "wrong_type"],
+    ["an empty file", new Uint8Array(0), "too_large"],
+    [
+      "a PDF signature past 1,024 bytes",
+      (() => {
+        const b = new Uint8Array(4096).fill(0x20);
+        b.set(new TextEncoder().encode("%PDF-"), 1030);
+        return b;
+      })(),
+      "wrong_type",
+    ],
+  ])("rejects %s and leaves no row and no object", async (_name, bytes, reason) => {
+    const id = await upload(bytes, Math.max(bytes.length, 1));
+    await expect(service.completeUpload(scope, manager, id)).rejects.toMatchObject({ reason });
+    expect(await rowOf(id)).toBeUndefined();
+    expect(store.objects.size).toBe(0);
+  });
+
+  it("rejects an oversize object and leaves no row and no object", async () => {
+    const id = await upload(pdfBytes(10), 10);
+    store.objects.get(uploadKey(scope, id))!.bytes = new Uint8Array(52_428_801).fill(0x20);
+    await expect(service.completeUpload(scope, manager, id)).rejects.toBeInstanceOf(FileRejected);
+    expect(await rowOf(id)).toBeUndefined();
+    expect(store.objects.size).toBe(0);
+  });
+
+  it("treats a missing object (S3 answers 403 or 404) as a rejected upload", async () => {
+    const created = await service.createUpload(scope, manager, {
+      purpose: "bulletin_pdf",
+      contentType: "application/pdf",
+      size: 10,
+    });
+    await expect(service.completeUpload(scope, manager, created.uploadId)).rejects.toMatchObject({
+      reason: "missing",
+    });
+    expect(await rowOf(created.uploadId)).toBeUndefined();
+  });
+
+  it("returns not-found for another community's uploadId, with no S3 call", async () => {
+    const id = await upload();
+    store.calls.length = 0;
+    await expect(service.completeUpload(otherCommunity, manager, id)).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(store.calls).toEqual([]);
+    expect(await rowOf(id)).toMatchObject({ status: "pending" });
+  });
+
+  it("refuses completion by a caller without bulletins.manage, with no S3 call", async () => {
+    const id = await upload();
+    store.calls.length = 0;
+    await expect(service.completeUpload(scope, nobody, id)).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    expect(store.calls).toEqual([]);
+    expect(await rowOf(id)).toMatchObject({ status: "pending" });
+  });
+});
+
+describe("sweepStale", () => {
+  async function checked(): Promise<string> {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    return id;
+  }
+
+  it("removes a 25-hour-old checked row and its files/ object, keeps a 23-hour-old one", async () => {
+    const old = await checked();
+    clock = new Date(T0.getTime() + 2 * HOUR);
+    const young = await checked();
+    clock = new Date(T0.getTime() + 25 * HOUR);
+    await service.sweepStale(scope);
+    expect(await rowOf(old)).toBeUndefined();
+    expect(store.objects.has(fileKey(scope, old))).toBe(false);
+    // young is 23 hours old here
+    expect(await rowOf(young)).toMatchObject({ status: "checked" });
+    expect(store.objects.has(fileKey(scope, young))).toBe(true);
+  });
+
+  it("removes a discarded row and its object at any age, and a stale pending row", async () => {
+    const id = await checked();
+    await inRequest(() => withAppTransaction(app, scope, (tx) => service.discard(tx, scope, id)));
+    const pending = await service.createUpload(scope, manager, {
+      purpose: "bulletin_pdf",
+      contentType: "application/pdf",
+      size: 10,
+    });
+    await service.sweepStale(scope);
+    expect(await rowOf(id)).toBeUndefined();
+    expect(store.objects.has(fileKey(scope, id))).toBe(false);
+    expect(await rowOf(pending.uploadId)).toMatchObject({ status: "pending" });
+
+    clock = new Date(T0.getTime() + 25 * HOUR);
+    await service.sweepStale(scope);
+    expect(await rowOf(pending.uploadId)).toBeUndefined();
+  });
+
+  it("keeps a discarded row when its object delete fails", async () => {
+    const id = await checked();
+    await inRequest(() => withAppTransaction(app, scope, (tx) => service.discard(tx, scope, id)));
+    store.failOn.add("delete");
+    await service.sweepStale(scope);
+    expect(await rowOf(id)).toMatchObject({ status: "discarded" });
+    store.failOn.clear();
+    await service.sweepStale(scope);
+    expect(await rowOf(id)).toBeUndefined();
+  });
+});
+
+describe("public copies", () => {
+  async function ready(): Promise<string> {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.claimForAttach(tx, scope, id, "bulletin_pdf")),
+    );
+    return id;
+  }
+
+  it("publishCopy copies a ready file to a random p/ key with REPLACE-style metadata", async () => {
+    const id = await ready();
+    const key = await service.publishCopy(scope, id);
+    expect(key).toMatch(/^p\/[0-9a-f-]{36}\.pdf$/);
+    expect(key).not.toContain(id);
+    expect(store.callsOf("putPublicCopy")).toEqual([
+      {
+        op: "putPublicCopy",
+        args: {
+          fromKey: fileKey(scope, id),
+          toKey: key,
+          contentType: "application/pdf",
+          cacheControl: "public, max-age=3600",
+        },
+      },
+    ]);
+    await service.deletePublicCopy(key);
+    expect(store.publicObjects.has(key)).toBe(false);
+    await expect(service.deletePublicCopy("../x")).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+  });
+
+  it("refuses to publish or open a file that is not ready", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await expect(service.publishCopy(scope, id)).rejects.toMatchObject({ code: "not_ready" });
+    await expect(service.openUrl(scope, id)).rejects.toMatchObject({ code: "not_ready" });
+  });
+
+  it("openUrl lasts 5 minutes and always names the file bulletin.pdf", async () => {
+    const id = await ready();
+    await service.openUrl(scope, id);
+    expect(store.callsOf("presignGet")).toEqual([
+      {
+        op: "presignGet",
+        args: {
+          key: fileKey(scope, id),
+          expiresSeconds: 300,
+          filename: "bulletin.pdf",
+          contentType: "application/pdf",
+        },
+      },
+    ]);
+  });
+
+  it("copyFile makes a new checked file that can be attached on its own", async () => {
+    const id = await ready();
+    const copy = await service.copyFile(scope, id);
+    expect(copy).not.toBe(id);
+    expect(await rowOf(copy)).toMatchObject({ status: "checked" });
+    await service.prepareAttach(scope, copy, "bulletin_pdf");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) =>
+        service.claimForAttach(tx, scope, copy, "bulletin_pdf"),
+      ),
+    );
+    expect(await rowOf(copy)).toMatchObject({ status: "ready" });
+    expect(store.objects.has(fileKey(scope, copy))).toBe(true);
+    expect(store.objects.has(fileKey(scope, id))).toBe(true);
+  });
+
+  it("drainRemovals sends one invalidation with all three paths, and deletes the rows", async () => {
+    const keys = [randomUUID(), randomUUID(), randomUUID()].map((k) => `p/${k}.pdf`);
+    for (const key of keys) {
+      store.publicObjects.set(key, {
+        bytes: pdfBytes(),
+        contentType: "application/pdf",
+        etag: "x",
+      });
+    }
+    await inRequest(() =>
+      withAppTransaction(app, scope, async (tx) => {
+        for (const key of keys) {
+          await service.queueRemoval(tx, scope, key);
+        }
+      }),
+    );
+    expect(await service.drainRemovals(scope)).toBe(3);
+    expect(cdn.invalidations).toHaveLength(1);
+    expect([...(cdn.invalidations[0] ?? [])].sort()).toEqual(keys.map((k) => `/${k}`).sort());
+    expect(store.publicObjects.size).toBe(0);
+    const left =
+      await direct`select 1 from app.public_file_removals where org_id = ${scope.orgId}::uuid`;
+    expect(left).toHaveLength(0);
+  });
+
+  it("drainRemovals keeps all rows when the CDN fails, and drains them next time", async () => {
+    const keys = [randomUUID(), randomUUID(), randomUUID()].map((k) => `p/${k}.pdf`);
+    await inRequest(() =>
+      withAppTransaction(app, scope, async (tx) => {
+        for (const key of keys) {
+          await service.queueRemoval(tx, scope, key);
+        }
+      }),
+    );
+    cdn.fail = true;
+    expect(await service.drainRemovals(scope)).toBe(0);
+    const left =
+      await direct`select 1 from app.public_file_removals where org_id = ${scope.orgId}::uuid`;
+    expect(left).toHaveLength(3);
+    cdn.fail = false;
+    expect(await service.drainRemovals(scope)).toBe(3);
+  });
+
+  it("queueRemoval refuses a key that is not a public key", async () => {
+    await expect(
+      inRequest(() =>
+        withAppTransaction(app, scope, (tx) => service.queueRemoval(tx, scope, "files/x")),
+      ),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+  });
+});
+
+describe("logs", () => {
+  it("carry file IDs, purpose, size, outcome and error class, and no key or name", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    await service.copyFile(scope, id);
+    const bad = await upload(PNG);
+    await service.completeUpload(scope, manager, bad).catch(() => undefined);
+    await service.publishCopy(scope, id).catch(() => undefined);
+
+    expect(logger.events.length).toBeGreaterThan(0);
+    const allowed = new Set([
+      "event",
+      "fileId",
+      "purpose",
+      "size",
+      "outcome",
+      "errorClass",
+      "count",
+    ]);
+    for (const event of logger.events) {
+      for (const field of Object.keys(event)) {
+        expect(allowed.has(field), field).toBe(true);
+      }
+    }
+    const text = JSON.stringify(logger.events);
+    for (const forbidden of ["uploads/", "files/", "p/", scope.orgId, scope.communityId, ".pdf"]) {
+      expect(text, forbidden).not.toContain(forbidden);
+    }
+  });
+});

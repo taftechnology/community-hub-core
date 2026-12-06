@@ -10,6 +10,10 @@
     ".": {
       "types": "./dist/public/index.d.ts",
       "import": "./dist/public/index.js"
+    },
+    "./test-support": {
+      "types": "./dist/test-support/fakes.d.ts",
+      "import": "./dist/test-support/fakes.js"
     }
   },
   "scripts": {

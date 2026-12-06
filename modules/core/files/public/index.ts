@@ -1,1 +1,38 @@
 export { filesTables } from "../db/schema.js";
+export {
+  FileRejected,
+  FilesError,
+  type FileRejectedReason,
+  type FilesErrorCode,
+} from "../domain/error.js";
+export {
+  PURPOSES,
+  isPurpose,
+  purposeRule,
+  type FilePurpose,
+  type PurposeRule,
+} from "../domain/purposes.js";
+export { checkSignature } from "../domain/signature.js";
+export { fileKey, isPublicKey, publicKey, uploadKey, type KeyScope } from "../domain/keys.js";
+export {
+  DOWNLOAD_FILENAME,
+  PUBLIC_CACHE_CONTROL,
+  createFilesService,
+  type CreateUploadInput,
+  type CreatedUpload,
+  type FileActor,
+  type FilesService,
+  type FilesServiceDeps,
+} from "../infrastructure/files-service.js";
+export type {
+  CopyInput,
+  FilesLogEvent,
+  FilesLogger,
+  HeadResult,
+  ObjectStore,
+  PresignGetInput,
+  PresignPostInput,
+  PresignedPost,
+  PublicCopyInput,
+  PublicFileCdn,
+} from "../ports.js";
