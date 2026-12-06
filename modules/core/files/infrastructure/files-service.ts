@@ -497,9 +497,25 @@ export function createFilesService(deps: FilesServiceDeps) {
     });
   }
 
-  /** Copies a ready file to the public bucket under a random key. Returns the key. */
+  /**
+   * Copies a file to the public bucket under a random key. Returns the key. A save publishes
+   * before its transaction commits, so a `checked` file qualifies once prepareAttach has put its
+   * copy under files/.
+   */
   async function publishCopy(scope: Scope, fileId: string): Promise<string> {
-    const row = await readyRow(scope, fileId);
+    assertScope(scope);
+    const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, fileId, false));
+    if (row === null) {
+      throw new FilesError("not_found");
+    }
+    if (row.status === "checked") {
+      const attached = await store.head(fileKey(scope, row.id));
+      if (attached.status === "missing") {
+        throw new FilesError("not_ready");
+      }
+    } else if (row.status !== "ready") {
+      throw new FilesError("not_ready");
+    }
     const key = publicKey(randomId());
     await store.putPublicCopy({
       fromKey: fileKey(scope, row.id),

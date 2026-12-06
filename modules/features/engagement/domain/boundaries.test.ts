@@ -61,6 +61,7 @@ describe("engagement boundaries", () => {
       "@community-hub/usage",
       "@community-hub/kernel",
       "@community-hub/db",
+      "@community-hub/files",
       "sanitize-html",
       "drizzle-orm",
       "postgres",

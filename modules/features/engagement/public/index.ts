@@ -19,3 +19,34 @@ export {
   type ServiceTimesRecord,
   type SaveServiceTimesInput,
 } from "../infrastructure/service-times.js";
+export { BulletinsError, type BulletinsErrorCode } from "../domain/bulletins-error.js";
+export {
+  BULLETIN_DOWNLOAD_FILENAME,
+  BULLETIN_HTML_MAX,
+  BULLETIN_STATUSES,
+  BULLETIN_TITLE_MAX,
+  decidePublish,
+  decideSwitch,
+  duplicateTitle,
+  type BulletinStatus,
+  type PublishDecision,
+  type RequestedStatus,
+} from "../domain/bulletins.js";
+export {
+  PUBLIC_BULLETIN_COLUMNS,
+  toPublicBulletins,
+  type PublicBulletin,
+} from "../domain/bulletins-projection.js";
+export {
+  BULK_DELETE_MAX,
+  createBulletinsRepository,
+  type BulletinList,
+  type BulletinRecord,
+  type BulletinScope,
+  type BulletinStats,
+  type BulletinsLogEvent,
+  type BulletinsLogger,
+  type BulletinsRepository,
+  type BulletinsRepositoryDeps,
+  type SaveBulletinInput,
+} from "../infrastructure/bulletins.js";

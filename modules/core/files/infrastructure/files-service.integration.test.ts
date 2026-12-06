@@ -431,6 +431,15 @@ describe("public copies", () => {
     });
   });
 
+  it("publishCopy accepts a checked file only once its files/ copy exists", async () => {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await expect(service.publishCopy(scope, id)).rejects.toMatchObject({ code: "not_ready" });
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    const key = await service.publishCopy(scope, id);
+    expect(store.publicObjects.has(key)).toBe(true);
+  });
+
   it("refuses to publish or open a file that is not ready", async () => {
     const id = await upload();
     await service.completeUpload(scope, manager, id);

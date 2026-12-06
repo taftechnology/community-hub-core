@@ -49,6 +49,11 @@ export async function cleanScope(
   directSql: ReturnType<typeof createPlaintextDirectSql>,
   scope: { orgId: string; communityId: string },
 ): Promise<void> {
+  await directSql`delete from app.bulletins where org_id = ${scope.orgId}::uuid`.catch(() => {});
+  await directSql`delete from app.public_file_removals where org_id = ${scope.orgId}::uuid`.catch(
+    () => {},
+  );
+  await directSql`delete from app.files where org_id = ${scope.orgId}::uuid`.catch(() => {});
   await directSql`delete from app.service_times where org_id = ${scope.orgId}::uuid`.catch(
     () => {},
   );
