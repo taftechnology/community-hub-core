@@ -1,0 +1,311 @@
+import { BillingReadOnly } from "@community-hub/billing";
+import type { EntitlementSnapshot } from "@community-hub/entitlements-eval";
+import { FileRejected, FilesError } from "@community-hub/files";
+import { withRequest } from "@community-hub/kernel";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+const identity = vi.hoisted(() => ({ readSession: vi.fn() }));
+const tenancy = vi.hoisted(() => ({ findCommunityBySlug: vi.fn() }));
+const access = vi.hoisted(() => ({ holdsPermission: vi.fn(), holdsAnyGrant: vi.fn() }));
+const billing = vi.hoisted(() => ({ assertWritable: vi.fn() }));
+const entitlements = vi.hoisted(() => ({ readSnapshot: vi.fn() }));
+const db = vi.hoisted(() => ({
+  withAppTransaction: vi.fn(),
+  appendAuditEvent: vi.fn(async () => ({ id: "audit-1", seq: "1" })),
+}));
+
+vi.mock("@community-hub/identity", async () => {
+  const actual =
+    await vi.importActual<typeof import("@community-hub/identity")>("@community-hub/identity");
+  return { ...actual, readSession: identity.readSession };
+});
+vi.mock("@community-hub/tenancy", () => tenancy);
+vi.mock("@community-hub/access", async () => {
+  const actual =
+    await vi.importActual<typeof import("@community-hub/access")>("@community-hub/access");
+  return {
+    ...actual,
+    holdsPermission: access.holdsPermission,
+    holdsAnyGrant: access.holdsAnyGrant,
+  };
+});
+vi.mock("@community-hub/billing", async () => {
+  const actual =
+    await vi.importActual<typeof import("@community-hub/billing")>("@community-hub/billing");
+  return { ...actual, assertWritable: billing.assertWritable };
+});
+vi.mock("@community-hub/entitlements", () => ({ readSnapshot: entitlements.readSnapshot }));
+vi.mock("@community-hub/db", async () => {
+  const actual = await vi.importActual<typeof import("@community-hub/db")>("@community-hub/db");
+  return {
+    ...actual,
+    withAppTransaction: db.withAppTransaction,
+    appendAuditEvent: db.appendAuditEvent,
+  };
+});
+
+import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
+import type { RouteContext } from "./gate.js";
+import { FilesFailed } from "./files/s3-object-store.js";
+
+const API_HOSTNAME = "au.api.example.test";
+const REQUEST_ID = "77777777-7777-4777-8777-777777777777";
+const USER = "00000000-0000-4000-8000-000000000002";
+const ORG = "00000000-0000-4000-8000-000000000010";
+const COMMUNITY = "00000000-0000-4000-8000-000000000020";
+const UPLOAD = "00000000-0000-4000-8000-000000000030";
+const SLUG = "parish-of-st-mary";
+const FIXED_NOW = new Date("2026-12-06T12:00:00Z");
+const TOKEN = "valid-token-example";
+const UPLOADS = "/v1/files/uploads";
+const COMPLETE = "/v1/files/uploads/complete";
+
+const uploadBody = {
+  communitySlug: SLUG,
+  purpose: "bulletin_pdf",
+  contentType: "application/pdf",
+  size: 2048,
+};
+const completeBody = { communitySlug: SLUG, uploadId: UPLOAD };
+
+function snapshot(overrides: Partial<EntitlementSnapshot> = {}): EntitlementSnapshot {
+  return {
+    organisationId: ORG,
+    communityId: COMMUNITY,
+    region: "au",
+    planKey: "standard",
+    loadedAt: FIXED_NOW,
+    planEntitlements: [{ key: "module.engagement", limit: null }],
+    addOnEntitlements: [],
+    allocations: ["module.engagement"],
+    toggles: [],
+    overrides: [],
+    flags: [],
+    ...overrides,
+  };
+}
+
+describe("files routes", () => {
+  const service = {
+    createUpload: vi.fn(),
+    completeUpload: vi.fn(),
+  };
+
+  function makeDeps(overrides: Partial<FilesRouteDeps> = {}): FilesRouteDeps {
+    return {
+      checkout: (_role, run) => run({} as never),
+      kms: {} as FilesRouteDeps["kms"],
+      keyArn: "synthetic",
+      now: () => FIXED_NOW,
+      apiHostname: API_HOSTNAME,
+      log: () => undefined,
+      guardLog: () => undefined,
+      files: () => service,
+      ...overrides,
+    };
+  }
+
+  async function call(
+    pathName: string,
+    body: unknown,
+    options: {
+      authorization?: string;
+      hostname?: string;
+      contentType?: string;
+      deps?: FilesRouteDeps;
+    } = {},
+  ): Promise<Response> {
+    const deps = options.deps ?? makeDeps();
+    const route = filesRoutes(deps).find((item) => item.pattern === pathName);
+    if (route === undefined) {
+      throw new Error(`Route not found: ${pathName}`);
+    }
+    const context: RouteContext = { pattern: route.pattern, billing: route.billing };
+    const headers = new Headers({
+      "x-community-hub-hostname": options.hostname ?? API_HOSTNAME,
+    });
+    const contentType = options.contentType ?? "application/json";
+    if (contentType !== "") {
+      headers.set("content-type", contentType);
+    }
+    const authorization = options.authorization ?? `Bearer ${TOKEN}`;
+    if (authorization !== "") {
+      headers.set("authorization", authorization);
+    }
+    return withRequest({ requestId: REQUEST_ID }, async () =>
+      route.handle(
+        new Request(`http://127.0.0.1${pathName}`, {
+          method: "POST",
+          headers,
+          body: typeof body === "string" ? body : JSON.stringify(body),
+        }),
+        context,
+      ),
+    );
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    identity.readSession.mockResolvedValue({ userId: USER });
+    tenancy.findCommunityBySlug.mockResolvedValue({ id: COMMUNITY, organisationId: ORG });
+    entitlements.readSnapshot.mockResolvedValue(snapshot());
+    access.holdsPermission.mockResolvedValue(true);
+    access.holdsAnyGrant.mockResolvedValue(true);
+    billing.assertWritable.mockResolvedValue(undefined);
+    db.withAppTransaction.mockImplementation((_sql, _scope, callback) => callback({} as never));
+    service.createUpload.mockResolvedValue({
+      uploadId: UPLOAD,
+      post: { url: "https://bucket.invalid", fields: { key: "k" } },
+    });
+    service.completeUpload.mockResolvedValue("00000000-0000-4000-8000-000000000040");
+  });
+
+  it("registers the two routes as tenant writes, with the slug in the body and none in the path", () => {
+    const routes = filesRoutes(makeDeps());
+    expect(routes.map((r) => `${r.method} ${r.pattern}`)).toEqual([
+      `POST ${UPLOADS}`,
+      `POST ${COMPLETE}`,
+    ]);
+    for (const route of routes) {
+      expect(route.surface).toBe("tenant");
+      expect(route.billing).toBe("write");
+      expect(route.largeBody).toBeUndefined();
+    }
+  });
+
+  it("answers 503 files_unavailable when the files env is unset, before any session work", async () => {
+    const response = await call(UPLOADS, uploadBody, { deps: makeDeps({ files: undefined }) });
+    expect(response.status).toBe(503);
+    expect(await response.json()).toEqual({ error: "files_unavailable" });
+    expect(identity.readSession).not.toHaveBeenCalled();
+  });
+
+  describe.each([UPLOADS, COMPLETE])("%s guards", (pathName) => {
+    const body = pathName === UPLOADS ? uploadBody : completeBody;
+
+    it("returns 404 for a foreign hostname", async () => {
+      const response = await call(pathName, body, { hostname: "foreign.example.test" });
+      expect(response.status).toBe(404);
+      expect(identity.readSession).not.toHaveBeenCalled();
+    });
+
+    it("returns 415 for a body that is not JSON", async () => {
+      const response = await call(pathName, JSON.stringify(body), { contentType: "text/plain" });
+      expect(response.status).toBe(415);
+      expect(service.createUpload).not.toHaveBeenCalled();
+      expect(service.completeUpload).not.toHaveBeenCalled();
+    });
+
+    it("returns 400 for a body with an extra key or no slug", async () => {
+      expect((await call(pathName, { ...body, extra: 1 })).status).toBe(400);
+      const noSlug: Record<string, unknown> = { ...body };
+      delete noSlug.communitySlug;
+      expect((await call(pathName, noSlug)).status).toBe(400);
+    });
+
+    it("returns 401 without a bearer token and with an unknown session", async () => {
+      expect((await call(pathName, body, { authorization: "" })).status).toBe(401);
+      identity.readSession.mockResolvedValue(null);
+      expect((await call(pathName, body)).status).toBe(401);
+    });
+
+    it("returns 403 when the community is unknown or module.engagement is off", async () => {
+      tenancy.findCommunityBySlug.mockResolvedValue(null);
+      expect((await call(pathName, body)).status).toBe(403);
+      tenancy.findCommunityBySlug.mockResolvedValue({ id: COMMUNITY, organisationId: ORG });
+      entitlements.readSnapshot.mockResolvedValue(
+        snapshot({ planEntitlements: [], allocations: [] }),
+      );
+      expect((await call(pathName, body)).status).toBe(403);
+      expect(service.createUpload).not.toHaveBeenCalled();
+    });
+
+    it("returns 402 when billing is read-only, as engagement writes do", async () => {
+      billing.assertWritable.mockRejectedValue(new BillingReadOnly("read_only"));
+      const response = await call(pathName, body);
+      expect(response.status).toBe(402);
+      expect(service.createUpload).not.toHaveBeenCalled();
+      expect(service.completeUpload).not.toHaveBeenCalled();
+    });
+
+    it("returns 403 when the caller lacks bulletins.manage", async () => {
+      access.holdsPermission.mockImplementation((_tx, _user, permission) =>
+        Promise.resolve(permission !== "bulletins.manage"),
+      );
+      service.createUpload.mockRejectedValue(new FilesError("forbidden"));
+      service.completeUpload.mockRejectedValue(new FilesError("forbidden"));
+      const response = await call(pathName, body);
+      expect(response.status).toBe(403);
+      expect(await response.text()).toBe("");
+    });
+  });
+
+  describe("create", () => {
+    it("passes the caller's permissions and the input, and returns the presigned post", async () => {
+      const response = await call(UPLOADS, uploadBody);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        uploadId: UPLOAD,
+        url: "https://bucket.invalid",
+        fields: { key: "k" },
+        expiresAt: "2026-12-06T12:10:00.000Z",
+      });
+      expect(access.holdsPermission).toHaveBeenCalledWith(
+        expect.anything(),
+        USER,
+        "bulletins.manage",
+      );
+      expect(service.createUpload).toHaveBeenCalledWith(
+        { orgId: ORG, communityId: COMMUNITY },
+        { userId: USER, permissions: ["bulletins.manage"] },
+        { purpose: "bulletin_pdf", contentType: "application/pdf", size: 2048 },
+      );
+    });
+
+    it("returns 400 for input the service refuses", async () => {
+      service.createUpload.mockRejectedValue(new FilesError("invalid_input"));
+      expect((await call(UPLOADS, { ...uploadBody, size: 60_000_000 })).status).toBe(400);
+    });
+
+    it("returns 502 files_failed when the store fails, without a key or bucket in the body", async () => {
+      service.createUpload.mockRejectedValue(new FilesFailed("timeout"));
+      const response = await call(UPLOADS, uploadBody);
+      expect(response.status).toBe(502);
+      expect(await response.json()).toEqual({ error: "files_failed" });
+    });
+  });
+
+  describe("complete", () => {
+    it("returns the file id", async () => {
+      const response = await call(COMPLETE, completeBody);
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ fileId: "00000000-0000-4000-8000-000000000040" });
+      expect(service.completeUpload).toHaveBeenCalledWith(
+        { orgId: ORG, communityId: COMMUNITY },
+        { userId: USER, permissions: ["bulletins.manage"] },
+        UPLOAD,
+      );
+    });
+
+    it.each([
+      ["wrong_type", "type"],
+      ["too_large", "size"],
+      ["missing", "missing"],
+      ["changed", "changed"],
+    ] as const)("returns 422 file_rejected with the reason (%s)", async (reason, wire) => {
+      service.completeUpload.mockRejectedValue(new FileRejected(reason));
+      const response = await call(COMPLETE, completeBody);
+      expect(response.status).toBe(422);
+      expect(await response.json()).toEqual({ error: "file_rejected", reason: wire });
+    });
+
+    it("returns 404 for an unknown upload and 502 when the store fails", async () => {
+      service.completeUpload.mockRejectedValueOnce(new FilesError("not_found"));
+      expect((await call(COMPLETE, completeBody)).status).toBe(404);
+      service.completeUpload.mockRejectedValueOnce(new FilesError("store_failed"));
+      const failed = await call(COMPLETE, completeBody);
+      expect(failed.status).toBe(502);
+      expect(await failed.json()).toEqual({ error: "files_failed" });
+    });
+  });
+});

@@ -1,0 +1,291 @@
+import { holdsPermission } from "@community-hub/access";
+import {
+  FILE_UPLOAD_EXPIRES_SECONDS,
+  filesCompleteBody,
+  filesUploadBody,
+  type FileRejectedReason as WireReason,
+  type FilesCompleteResponse,
+  type FilesRejectedResponse,
+  type FilesUploadResponse,
+} from "@community-hub/contracts/files";
+import { withAppTransaction } from "@community-hub/db";
+import {
+  FileRejected,
+  FilesError,
+  PURPOSES,
+  type FileActor,
+  type FileRejectedReason,
+  type FilesService,
+} from "@community-hub/files";
+import { readSession } from "@community-hub/identity";
+import { getRequestContext } from "@community-hub/kernel";
+import { findCommunityBySlug } from "@community-hub/tenancy";
+
+import { guardWrite } from "./billing-guard.js";
+import type { Checkout } from "./checkout.js";
+import { guardEntitlement } from "./entitlement-guard.js";
+import { FilesFailed } from "./files/s3-object-store.js";
+import type { GateRoute, RouteContext } from "./gate.js";
+import type { BillingLogFields } from "./index.js";
+import { empty } from "./people-routes.js";
+
+type FilesSql = Parameters<typeof readSession>[0];
+
+const ENGAGEMENT_ENTITLEMENT = "module.engagement";
+const UPLOADS = "/v1/files/uploads";
+const COMPLETE = "/v1/files/uploads/complete";
+
+type Scope = { orgId: string; communityId: string };
+
+/** The two service calls these routes make. The service itself is built per request. */
+export type FilesServiceLike = Pick<FilesService, "createUpload" | "completeUpload">;
+
+export type FilesRouteDeps = {
+  checkout: Checkout<FilesSql>;
+  kms: Parameters<typeof readSession>[1];
+  keyArn: string;
+  now: () => Date;
+  apiHostname: string;
+  log: (message: string, fields?: Record<string, unknown>) => void;
+  guardLog: (message: string, fields: BillingLogFields) => void;
+  /** Builds the files service on a checked-out `app` connection. Unset when files env is unset. */
+  files?: ((sql: FilesSql) => FilesServiceLike) | undefined;
+};
+
+const WIRE_REASON: Record<FileRejectedReason, WireReason> = {
+  wrong_type: "type",
+  too_large: "size",
+  missing: "missing",
+  changed: "changed",
+};
+
+function presentedHostname(request: Request): string | undefined {
+  const raw = request.headers.get("x-community-hub-hostname");
+  if (raw === null || raw === "") {
+    return undefined;
+  }
+  return raw.toLowerCase();
+}
+
+function jsonMediaType(request: Request): boolean {
+  const raw = request.headers.get("content-type");
+  if (raw === null) {
+    return false;
+  }
+  return raw.split(";")[0]?.trim().toLowerCase() === "application/json";
+}
+
+function bearer(request: Request): string | undefined {
+  const raw = request.headers.get("authorization");
+  if (raw === null) {
+    return undefined;
+  }
+  return /^Bearer (\S+)$/i.exec(raw)?.[1];
+}
+
+function failure(status: number, error: string): Response {
+  return Response.json({ error }, { status });
+}
+
+export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
+  function finish(request: Request, response: Response): Response {
+    deps.log("request", {
+      path: new URL(request.url).pathname,
+      status: response.status,
+      requestId: getRequestContext().requestId,
+    });
+    return response;
+  }
+
+  async function sessionUser(request: Request): Promise<{ userId: string } | Response> {
+    const token = bearer(request);
+    if (token === undefined) {
+      return empty(401);
+    }
+    const session = await deps.checkout("identity", (sql) =>
+      readSession(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
+    );
+    if (session === null) {
+      return empty(401);
+    }
+    return { userId: session.userId };
+  }
+
+  async function communityScope(
+    slug: string,
+    context: RouteContext,
+    userId: string,
+  ): Promise<Scope | Response | null> {
+    const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
+    if (found === null) {
+      return null;
+    }
+    const scope = { orgId: found.organisationId, communityId: found.id };
+    const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
+    const blockedEntitlement = await guardEntitlement(guardDeps, scope, ENGAGEMENT_ENTITLEMENT);
+    if (blockedEntitlement !== null) {
+      return blockedEntitlement;
+    }
+    const blockedBilling = await guardWrite(guardDeps, scope, userId, context);
+    if (blockedBilling !== null) {
+      return blockedBilling;
+    }
+    return scope;
+  }
+
+  type Prepared<T> =
+    | {
+        ok: true;
+        body: T;
+        userId: string;
+        scope: Scope;
+        build: (sql: FilesSql) => FilesServiceLike;
+      }
+    | { ok: false; response: Response };
+
+  async function prepare<T extends { communitySlug: string }>(
+    request: Request,
+    context: RouteContext,
+    schema: { safeParse(data: unknown): { success: true; data: T } | { success: false } },
+  ): Promise<Prepared<T>> {
+    if (presentedHostname(request) !== deps.apiHostname.toLowerCase()) {
+      return { ok: false, response: finish(request, empty(404)) };
+    }
+    const build = deps.files;
+    if (build === undefined) {
+      return { ok: false, response: finish(request, failure(503, "files_unavailable")) };
+    }
+    if (!jsonMediaType(request)) {
+      return { ok: false, response: finish(request, empty(415)) };
+    }
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return { ok: false, response: finish(request, empty(400)) };
+    }
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) {
+      return { ok: false, response: finish(request, empty(400)) };
+    }
+    const actor = await sessionUser(request);
+    if (actor instanceof Response) {
+      return { ok: false, response: finish(request, actor) };
+    }
+    const scope = await communityScope(parsed.data.communitySlug, context, actor.userId);
+    if (scope === null) {
+      return { ok: false, response: finish(request, empty(403)) };
+    }
+    if (scope instanceof Response) {
+      return { ok: false, response: finish(request, scope) };
+    }
+    return { ok: true, body: parsed.data, userId: actor.userId, scope, build };
+  }
+
+  /** The permissions the files service checks, read inside the caller's own tenant scope. */
+  async function actorFor(sql: FilesSql, scope: Scope, userId: string): Promise<FileActor> {
+    const needed = [...new Set(Object.values(PURPOSES).map((rule) => rule.permission))];
+    const held = await withAppTransaction(sql, scope, async (tx) => {
+      const out: string[] = [];
+      for (const permission of needed) {
+        if (await holdsPermission(tx, userId, permission)) {
+          out.push(permission);
+        }
+      }
+      return out;
+    });
+    return { userId, permissions: held };
+  }
+
+  function mapError(request: Request, error: unknown): Response {
+    if (error instanceof FileRejected) {
+      const body: FilesRejectedResponse = {
+        error: "file_rejected",
+        reason: WIRE_REASON[error.reason],
+      };
+      return finish(request, Response.json(body, { status: 422 }));
+    }
+    if (error instanceof FilesError) {
+      switch (error.code) {
+        case "forbidden":
+          return finish(request, empty(403));
+        case "not_found":
+          return finish(request, empty(404));
+        case "invalid_input":
+          return finish(request, empty(400));
+        case "not_ready":
+          return finish(request, empty(409));
+        case "store_failed":
+          return finish(request, failure(502, "files_failed"));
+      }
+    }
+    if (error instanceof FilesFailed) {
+      return finish(request, failure(502, "files_failed"));
+    }
+    return finish(request, empty(500));
+  }
+
+  async function createUpload(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, filesUploadBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, userId, scope, build } = prep;
+    try {
+      const result = await deps.checkout("app", async (sql) => {
+        const actor = await actorFor(sql, scope, userId);
+        return build(sql).createUpload(scope, actor, {
+          purpose: body.purpose,
+          contentType: body.contentType,
+          size: body.size,
+        });
+      });
+      const response: FilesUploadResponse = {
+        uploadId: result.uploadId,
+        url: result.post.url,
+        fields: { ...result.post.fields },
+        expiresAt: new Date(
+          deps.now().getTime() + FILE_UPLOAD_EXPIRES_SECONDS * 1000,
+        ).toISOString(),
+      };
+      return finish(request, Response.json(response));
+    } catch (error) {
+      return mapError(request, error);
+    }
+  }
+
+  async function completeUpload(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, filesCompleteBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, userId, scope, build } = prep;
+    try {
+      const fileId = await deps.checkout("app", async (sql) => {
+        const actor = await actorFor(sql, scope, userId);
+        return build(sql).completeUpload(scope, actor, body.uploadId);
+      });
+      const response: FilesCompleteResponse = { fileId };
+      return finish(request, Response.json(response));
+    } catch (error) {
+      return mapError(request, error);
+    }
+  }
+
+  return [
+    {
+      method: "POST",
+      pattern: UPLOADS,
+      surface: "tenant",
+      billing: "write",
+      handle: (request, context) => createUpload(request, context),
+    },
+    {
+      method: "POST",
+      pattern: COMPLETE,
+      surface: "tenant",
+      billing: "write",
+      handle: (request, context) => completeUpload(request, context),
+    },
+  ];
+}

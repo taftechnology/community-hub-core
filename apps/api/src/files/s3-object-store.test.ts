@@ -1,0 +1,245 @@
+import {
+  CopyObjectCommand,
+  DeleteObjectCommand,
+  GetObjectCommand,
+  HeadObjectCommand,
+} from "@aws-sdk/client-s3";
+import { describe, expect, it, vi } from "vitest";
+
+import type { FilesLogEvent } from "@community-hub/files";
+
+import { createS3Client, createS3ObjectStore, FilesFailed } from "./s3-object-store.js";
+
+const BUCKET = "synthetic-private";
+const PUBLIC_BUCKET = "synthetic-public";
+const KEY = "uploads/org/community/file";
+
+function setup(options: { deadlineMs?: number } = {}) {
+  const client = createS3Client({ accessKeyId: "AKIASYNTHETIC", secretAccessKey: "synthetic" });
+  const send = vi.fn();
+  (client as unknown as { send: unknown }).send = send;
+  const logs: FilesLogEvent[] = [];
+  const store = createS3ObjectStore({
+    client,
+    bucket: BUCKET,
+    publicBucket: PUBLIC_BUCKET,
+    log: (event) => logs.push(event),
+    ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+  });
+  return { client, send, logs, store };
+}
+
+function awsError(name: string, status: number): Error {
+  const error = new Error(`${name} for ${BUCKET}/${KEY}`);
+  error.name = name;
+  (error as unknown as { $metadata: { httpStatusCode: number } }).$metadata = {
+    httpStatusCode: status,
+  };
+  return error;
+}
+
+describe("createS3Client", () => {
+  it("uses the Sydney region and virtual-hosted addressing", async () => {
+    const client = createS3Client({ accessKeyId: "AKIASYNTHETIC", secretAccessKey: "synthetic" });
+    expect(await client.config.region()).toBe("ap-southeast-2");
+    expect(client.config.forcePathStyle).toBe(false);
+  });
+});
+
+describe("presignPost", () => {
+  it("pins key, type, size and ten minutes, and posts to the virtual-hosted Sydney host", async () => {
+    const { store } = setup();
+    const before = Date.now();
+    const post = await store.presignPost({
+      key: KEY,
+      contentType: "application/pdf",
+      minBytes: 1,
+      maxBytes: 52_428_800,
+      expiresSeconds: 600,
+    });
+    // Spec setting 11: this origin is the one Terraform passes to the admin CSP as upload_origin.
+    expect(new URL(post.url).origin).toBe(`https://${BUCKET}.s3.ap-southeast-2.amazonaws.com`);
+
+    const policy = JSON.parse(Buffer.from(post.fields.Policy ?? "", "base64").toString("utf8")) as {
+      expiration: string;
+      conditions: unknown[];
+    };
+    expect(policy.conditions).toContainEqual(["content-length-range", 1, 52_428_800]);
+    expect(policy.conditions).toContainEqual({ "Content-Type": "application/pdf" });
+    expect(policy.conditions).toContainEqual({ key: KEY });
+    expect(policy.conditions).toContainEqual({ bucket: BUCKET });
+    const lifetime = Date.parse(policy.expiration) - before;
+    expect(lifetime).toBeGreaterThan(590_000);
+    expect(lifetime).toBeLessThan(610_000);
+    expect(post.fields.key).toBe(KEY);
+    expect(post.fields["Content-Type"]).toBe("application/pdf");
+  });
+});
+
+describe("head", () => {
+  it("returns size and ETag for a found object", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({ ContentLength: 1234, ETag: '"abc"' });
+    expect(await store.head(KEY)).toEqual({ status: "found", size: 1234, etag: '"abc"' });
+    const command = send.mock.calls[0]?.[0] as HeadObjectCommand;
+    expect(command).toBeInstanceOf(HeadObjectCommand);
+    expect(command.input).toEqual({ Bucket: BUCKET, Key: KEY });
+  });
+
+  it("maps NotFound (404) to missing and logs its own code", async () => {
+    const { store, send, logs } = setup();
+    send.mockRejectedValue(awsError("NotFound", 404));
+    expect(await store.head(KEY)).toEqual({ status: "missing" });
+    expect(logs).toEqual([
+      { event: "files.store.head_missing", outcome: "missing", errorClass: "head_not_found" },
+    ]);
+  });
+
+  it("maps Forbidden (403) to missing, because the role has no ListBucket, with a different code", async () => {
+    const { store, send, logs } = setup();
+    send.mockRejectedValue(awsError("Forbidden", 403));
+    expect(await store.head(KEY)).toEqual({ status: "missing" });
+    expect(logs).toEqual([
+      { event: "files.store.head_missing", outcome: "missing", errorClass: "head_forbidden" },
+    ]);
+    expect(JSON.stringify(logs)).not.toContain(BUCKET);
+    expect(JSON.stringify(logs)).not.toContain(KEY);
+  });
+
+  it("keeps any other error as an error", async () => {
+    const { store, send } = setup();
+    send.mockRejectedValue(awsError("InternalError", 500));
+    const error = await store.head(KEY).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(FilesFailed);
+    expect((error as FilesFailed).errorClass).toBe("InternalError");
+  });
+});
+
+describe("readPrefix", () => {
+  it("asks for the first bytes only", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({
+      Body: { transformToByteArray: () => Promise.resolve(new Uint8Array([1, 2])) },
+    });
+    expect(await store.readPrefix(KEY, 1024)).toEqual(new Uint8Array([1, 2]));
+    const command = send.mock.calls[0]?.[0] as GetObjectCommand;
+    expect(command).toBeInstanceOf(GetObjectCommand);
+    expect(command.input).toEqual({ Bucket: BUCKET, Key: KEY, Range: "bytes=0-1023" });
+  });
+});
+
+describe("copy", () => {
+  it("sends CopySourceIfMatch, no ACL, and nothing else that widens access", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({});
+    await store.copy({ fromKey: "uploads/a", toKey: "files/a", ifMatchEtag: '"abc"' });
+    const command = send.mock.calls[0]?.[0] as CopyObjectCommand;
+    expect(command).toBeInstanceOf(CopyObjectCommand);
+    expect(command.input).toEqual({
+      Bucket: BUCKET,
+      Key: "files/a",
+      CopySource: `${BUCKET}/uploads/a`,
+      CopySourceIfMatch: '"abc"',
+    });
+    expect(command.input).not.toHaveProperty("ACL");
+  });
+
+  it("omits CopySourceIfMatch when none is given", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({});
+    await store.copy({ fromKey: "uploads/a", toKey: "uploads/b" });
+    expect((send.mock.calls[0]?.[0] as CopyObjectCommand).input).not.toHaveProperty(
+      "CopySourceIfMatch",
+    );
+  });
+});
+
+describe("putPublicCopy", () => {
+  it("replaces metadata with the PDF type and the one-hour cache header, with no ACL", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({});
+    await store.putPublicCopy({
+      fromKey: "files/a",
+      toKey: "p/x.pdf",
+      contentType: "application/pdf",
+      cacheControl: "public, max-age=3600",
+    });
+    const command = send.mock.calls[0]?.[0] as CopyObjectCommand;
+    expect(command).toBeInstanceOf(CopyObjectCommand);
+    // Spec setting 12.
+    expect(command.input).toEqual({
+      Bucket: PUBLIC_BUCKET,
+      Key: "p/x.pdf",
+      CopySource: `${BUCKET}/files/a`,
+      MetadataDirective: "REPLACE",
+      ContentType: "application/pdf",
+      CacheControl: "public, max-age=3600",
+    });
+    expect(command.input).not.toHaveProperty("ACL");
+  });
+});
+
+describe("delete", () => {
+  it("deletes from the private bucket and the public bucket", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({});
+    await store.delete("uploads/a");
+    await store.deletePublic("p/x.pdf");
+    const first = send.mock.calls[0]?.[0] as DeleteObjectCommand;
+    const second = send.mock.calls[1]?.[0] as DeleteObjectCommand;
+    expect(first.input).toEqual({ Bucket: BUCKET, Key: "uploads/a" });
+    expect(second.input).toEqual({ Bucket: PUBLIC_BUCKET, Key: "p/x.pdf" });
+  });
+});
+
+describe("presignGet", () => {
+  it("signs a download link with the filename and type, in Sydney", async () => {
+    const { store } = setup();
+    const url = new URL(
+      await store.presignGet({
+        key: "files/a",
+        expiresSeconds: 300,
+        filename: "bulletin.pdf",
+        contentType: "application/pdf",
+      }),
+    );
+    expect(url.origin).toBe(`https://${BUCKET}.s3.ap-southeast-2.amazonaws.com`);
+    expect(url.searchParams.get("X-Amz-Expires")).toBe("300");
+    expect(url.searchParams.get("response-content-disposition")).toBe(
+      'attachment; filename="bulletin.pdf"',
+    );
+    expect(url.searchParams.get("response-content-type")).toBe("application/pdf");
+  });
+});
+
+describe("failures", () => {
+  it("turns an AWS error into files_failed with a class and no key or bucket in the message", async () => {
+    const { store, send, logs } = setup();
+    send.mockRejectedValue(awsError("AccessDenied", 403));
+    const error = (await store.delete(KEY).catch((e: unknown) => e)) as FilesFailed;
+    expect(error).toBeInstanceOf(FilesFailed);
+    expect(error.message).toBe("files_failed");
+    expect(error.errorClass).toBe("AccessDenied");
+    expect(error.cause).toBeUndefined();
+    expect(JSON.stringify([error.message, error.errorClass, logs])).not.toContain(BUCKET);
+    expect(JSON.stringify([error.message, error.errorClass, logs])).not.toContain(KEY);
+  });
+
+  it("turns a timeout into files_failed with class timeout", async () => {
+    const { store, send } = setup({ deadlineMs: 5 });
+    send.mockImplementation(
+      (_command: unknown, options?: { abortSignal?: AbortSignal }) =>
+        new Promise((_resolve, reject) => {
+          options?.abortSignal?.addEventListener("abort", () => {
+            const aborted = new Error("aborted");
+            aborted.name = "AbortError";
+            reject(aborted);
+          });
+        }),
+    );
+    const error = (await store.delete(KEY).catch((e: unknown) => e)) as FilesFailed;
+    expect(error).toBeInstanceOf(FilesFailed);
+    expect(error.errorClass).toBe("timeout");
+    expect(error.message).toBe("files_failed");
+  });
+});

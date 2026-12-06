@@ -846,7 +846,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(88);
+    expect(routes).toHaveLength(90);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -922,6 +922,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/households/restore", "write"],
         ["POST /v1/households/emergency-contacts/save", "write"],
         ["POST /v1/engagement/service-times/save", "write"],
+        ["POST /v1/files/uploads", "write"],
+        ["POST /v1/files/uploads/complete", "write"],
         ["POST /v1/entitlements/toggle", "write"],
         ["POST /v1/ops/enrolment/start", "exempt"],
         ["POST /v1/ops/enrolment/verify", "exempt"],

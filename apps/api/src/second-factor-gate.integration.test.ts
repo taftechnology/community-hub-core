@@ -134,6 +134,11 @@ function buildEnv(): ServiceEnv {
       APP_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app",
       IDENTITY_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity",
       PLATFORM_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform",
+      // Synthetic names so the files routes exist and answer 401 before any S3 call.
+      FILES_BUCKET: "synthetic-private-files",
+      PUBLIC_FILES_BUCKET: "synthetic-public-files",
+      PUBLIC_FILES_BASE_URL: "https://files.example.test",
+      PUBLIC_FILES_DISTRIBUTION_ID: "ESYNTHETIC0001",
       ADMIN_ORIGIN,
       BILLING_SECRET_ARN:
         "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:staging-billing-123456",
@@ -486,6 +491,22 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   [
     "POST /v1/engagement/service-times/save",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, html: "<p>9am</p>", version: 0 } },
+  ],
+  [
+    "POST /v1/files/uploads",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        purpose: "bulletin_pdf",
+        contentType: "application/pdf",
+        size: 1,
+      },
+    },
+  ],
+  [
+    "POST /v1/files/uploads/complete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, uploadId: ZERO_UUID } },
   ],
   ["POST /v1/entitlements/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
