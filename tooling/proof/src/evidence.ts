@@ -1,6 +1,7 @@
 import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve, isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { describeDiagnostics, hasDiagnostics, type Diagnostics } from "./diagnostics.js";
 import { assertSafe } from "./filter.js";
@@ -51,6 +52,14 @@ export function reportMarkdown(report: Report): string {
   ].join("\n");
 }
 
+const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+
+/** True when the path is the repository or anywhere under it. Evidence must never land in git. */
+function isInsideRepository(path: string): boolean {
+  const from = relative(REPO_ROOT, resolve(path));
+  return from === "" || (!from.startsWith("..") && !isAbsolute(from));
+}
+
 /**
  * The folder for one run: mode 0700, inside PROOF_OUT or the temp folder, named for the run. Only
  * that folder is ever deleted. Reports are written through the output filter and the run's `Out`.
@@ -66,6 +75,9 @@ export function createEvidence(options: {
   }
   const configured = options.env.PROOF_OUT;
   const base = configured !== undefined && configured !== "" ? configured : tmpdir();
+  if (isInsideRepository(base)) {
+    throw new Error("PROOF_OUT must be outside the repository");
+  }
   const dir = join(base, `ch-proof-${options.runId}`);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   chmodSync(dir, 0o700);
@@ -86,9 +98,27 @@ export function createEvidence(options: {
   };
 }
 
-/** Deletes the run's folder when the process exits, unless the run was started with --keep. */
-export function cleanupAtExit(evidence: Evidence): void {
-  process.once("exit", () => {
+/** The part of `process` the cleanup uses, so a test can give it a fake. */
+export interface ExitSource {
+  once(event: "exit" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  exit(code: number): unknown;
+}
+
+/**
+ * Deletes the run's folder when the process exits or is stopped with Ctrl-C or a terminate
+ * signal, unless the run was started with --keep. A signal exits 130 or 143, the shell's codes.
+ */
+export function cleanupAtExit(evidence: Evidence, proc: ExitSource = process): void {
+  proc.once("exit", () => {
     evidence.cleanup();
   });
+  for (const [signal, code] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const) {
+    proc.once(signal, () => {
+      evidence.cleanup();
+      proc.exit(code);
+    });
+  }
 }

@@ -1,11 +1,12 @@
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { createEvidence, type Report } from "./evidence.js";
+import { cleanupAtExit, createEvidence, type Report } from "./evidence.js";
 import { clearKnownValues, FilterRefusal, setKnownValues } from "./filter.js";
 import { createOut } from "./out.js";
 
@@ -164,5 +165,81 @@ describe("evidence folder", () => {
         journeys: [{ name: "x-123456", status: "passed", durationMs: 1, checks: {} }],
       });
     }).toThrow(FilterRefusal);
+  });
+});
+
+describe("PROOF_OUT", () => {
+  const REPO = fileURLToPath(new URL("../../../", import.meta.url));
+
+  it("is refused inside the repository, absolute or relative", () => {
+    for (const inside of [join(REPO, "tooling"), resolve("."), REPO, join(REPO, "docs", "x")]) {
+      expect(() =>
+        createEvidence({
+          runId: "run-in",
+          keep: false,
+          env: { PROOF_OUT: inside },
+          out: quietOut(),
+        }),
+      ).toThrow(/repository/);
+    }
+  });
+
+  it("is allowed outside the repository", () => {
+    const evidence = createEvidence({
+      runId: "run-out",
+      keep: false,
+      env: { PROOF_OUT: base },
+      out: quietOut(),
+    });
+    evidence.cleanup();
+  });
+});
+
+describe("cleanup on exit and on a signal", () => {
+  function fakeProcess() {
+    const listeners = new Map<string, () => void>();
+    const exits: number[] = [];
+    return {
+      listeners,
+      exits,
+      proc: {
+        once: (event: string, listener: () => void) => void listeners.set(event, listener),
+        exit: (code: number) => void exits.push(code),
+      },
+    };
+  }
+
+  function made(keep: boolean) {
+    return createEvidence({ runId: "run-sig", keep, env: { PROOF_OUT: base }, out: quietOut() });
+  }
+
+  it("deletes the folder on exit", () => {
+    const evidence = made(false);
+    const { listeners, proc } = fakeProcess();
+    cleanupAtExit(evidence, proc);
+    listeners.get("exit")?.();
+    expect(existsSync(evidence.dir)).toBe(false);
+  });
+
+  it.each([
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ])("deletes the folder on %s and exits %i", (signal, code) => {
+    const evidence = made(false);
+    const { listeners, exits, proc } = fakeProcess();
+    cleanupAtExit(evidence, proc);
+    listeners.get(signal)?.();
+    expect(existsSync(evidence.dir)).toBe(false);
+    expect(exits).toEqual([code]);
+  });
+
+  it("keeps the folder on a signal with --keep, and still exits", () => {
+    const evidence = made(true);
+    const { listeners, exits, proc } = fakeProcess();
+    cleanupAtExit(evidence, proc);
+    listeners.get("SIGINT")?.();
+    expect(existsSync(evidence.dir)).toBe(true);
+    expect(exits).toEqual([130]);
+    evidence.cleanup();
   });
 });
