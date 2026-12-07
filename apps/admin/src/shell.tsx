@@ -14,6 +14,7 @@ import { SecurityPage } from "./security";
 import { ShellLayout } from "./shell-layout";
 import { AllContactsPage } from "./all-contacts";
 import { FamilyRecordsPage } from "./family-records";
+import { GroupPage, GroupsPage } from "./groups";
 import { SignInPage } from "./sign-in";
 import { GeneralSettingsPage } from "./general-settings";
 import { ModuleTogglesPage } from "./module-toggles";
@@ -90,6 +91,8 @@ export const router = createBrowserRouter([
       { path: "settings/security", element: <SecurityPage /> },
       { path: "settings/modules", element: <ModuleTogglesPage /> },
       { path: "contacts", element: <AllContactsPage /> },
+      { path: "groups", element: <GroupsPage /> },
+      { path: "groups/:id", element: <GroupPage /> },
       { path: "family-records", element: <FamilyRecordsPage /> },
       { path: "engagement/service-times", element: <ServiceTimesPage /> },
     ],

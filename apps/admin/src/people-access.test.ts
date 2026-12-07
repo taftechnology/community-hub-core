@@ -89,3 +89,28 @@ describe("people-access", () => {
     expect(parseAccess(null).userId).toBeNull();
   });
 });
+
+describe("people-access groups keys", () => {
+  it("defaultAccess holds no groups key, and parseAccess reads each only when it is true", () => {
+    expect(defaultAccess.permissions["groups.manage"]).toBe(false);
+    expect(defaultAccess.permissions["groups.export"]).toBe(false);
+    expect(defaultAccess.entitlements["groups.basic"]).toBe(false);
+
+    const parsed = parseAccess({
+      permissions: { "groups.manage": true, "groups.export": true },
+      entitlements: { "groups.basic": true },
+    });
+    expect(parsed.permissions["groups.manage"]).toBe(true);
+    expect(parsed.permissions["groups.export"]).toBe(true);
+    expect(parsed.entitlements["groups.basic"]).toBe(true);
+
+    const refused = parseAccess({
+      permissions: { "groups.manage": "true", "groups.export": 1 },
+      entitlements: { "groups.basic": "yes" },
+    });
+    expect(refused.permissions["groups.manage"]).toBe(false);
+    expect(refused.permissions["groups.export"]).toBe(false);
+    expect(refused.entitlements["groups.basic"]).toBe(false);
+    expect(parseAccess({}).entitlements["groups.basic"]).toBe(false);
+  });
+});

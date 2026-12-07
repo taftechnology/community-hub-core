@@ -18,11 +18,15 @@ export type PeopleAccess = {
     "people.restricted.read": boolean;
     "people.delete": boolean;
     "service_times.manage": boolean;
+    // The Groups keys: absent means not granted, so a caller built before the Groups screen fits.
+    "groups.manage"?: boolean;
+    "groups.export"?: boolean;
   };
   entitlements: {
     "people.directory": boolean;
     "people.households": boolean;
     "module.engagement": boolean;
+    "groups.basic"?: boolean;
   };
   // The caller's own user id, as the service answers it, so a list can tell which row is theirs.
   // Null when it is missing: whatever needs it then stays hidden. It is never written to the
@@ -45,11 +49,14 @@ export const defaultAccess: PeopleAccess = {
     "people.restricted.read": false,
     "people.delete": false,
     "service_times.manage": false,
+    "groups.manage": false,
+    "groups.export": false,
   },
   entitlements: {
     "people.directory": false,
     "people.households": false,
     "module.engagement": false,
+    "groups.basic": false,
   },
   userId: null,
   roles: {
@@ -90,11 +97,14 @@ export function parseAccess(value: unknown): PeopleAccess {
       "people.restricted.read": perms["people.restricted.read"] === true,
       "people.delete": perms["people.delete"] === true,
       "service_times.manage": perms["service_times.manage"] === true,
+      "groups.manage": perms["groups.manage"] === true,
+      "groups.export": perms["groups.export"] === true,
     },
     entitlements: {
       "people.directory": ents["people.directory"] === true,
       "people.households": ents["people.households"] === true,
       "module.engagement": ents["module.engagement"] === true,
+      "groups.basic": ents["groups.basic"] === true,
     },
     roles: {
       communityAdmin: roles.communityAdmin === true,
