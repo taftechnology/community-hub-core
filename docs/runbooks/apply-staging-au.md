@@ -5241,6 +5241,14 @@ Hold the inbox bucket name without printing it, and print its length instead:
 
     print ${#PROOF_INBOX_BUCKET}
 
+### One-offs on a freshly unparked database
+
+A database that was just unparked is empty. Run these before **Pre-flight**, in this order. Each already has its own procedure, so this list only names them:
+
+1. `db-bootstrap`, then `db-migrate`, as in **Ops console proof → One-offs**. Check the exit codes there.
+2. The ops operator, so the owner can issue set-up codes in the ops console: run **Grant, Recover and Revoke → Grant** from **Ops console proof** for the owner's own verified address, with `ROLE_KEYS=platform_security` in place of `platform_admin`. Then enrol that operator with two passkeys. Issuing a set-up code needs both.
+3. Only if `billing-readonly` or `billing-checkout` will run: the billing-admin one-offs from **Stripe billing → billing-admin commands**. A community with no billing account is on invoice (`Billing is handled by invoice.` on General Settings, and no Start subscription button), so `billing` passes either way, but `billing-checkout` and `billing-readonly` need a self-serve community with no live subscription.
+
 ### Pre-flight
 
 The harness takes each input from a shell variable, or asks at a hidden prompt: `PROOF_ACCOUNT_ID`, `PROOF_ZONE`, `PROOF_API_URL`, `PROOF_ADMIN_URL` and `PROOF_INBOX_BUCKET`. It reads no file. Export the four values you hold already, then run it from the repository root:
@@ -5256,7 +5264,15 @@ Before every `run` and every `--only` re-run, make a fresh owner and a fresh set
 1. Run **Provision the first owner** (Create, Run, Delete and verify) with that address. Type it at the hidden prompt.
 2. In the ops console, issue the owner's set-up code ([`ops-second-factor-reset.md`](ops-second-factor-reset.md) **Issue a set-up code**). Read it from the console only. Never paste it into chat, a file or this runbook.
 
-The harness asks for the owner address and then the set-up code at hidden prompts. It also reads `PROOF_OWNER_EMAIL` if you export it.
+3. Keep the community slug that **Provision the first owner** took at its hidden prompt. It must be a `proof-` slug followed by 8 lowercase hex digits (for example `proof-` plus `openssl rand -hex 4`). The harness types it into the admin's Community picker after sign-in, because the admin cannot find a community by itself. Export it for the run and print its length, never the value:
+
+       read -rs "PROOF_COMMUNITY_SLUG?Community slug: "
+
+       export PROOF_COMMUNITY_SLUG
+
+       print ${#PROOF_COMMUNITY_SLUG}
+
+The harness asks for the community slug, the owner address and then the set-up code at hidden prompts. It also reads `PROOF_COMMUNITY_SLUG` and `PROOF_OWNER_EMAIL` if you export them. It refuses a slug that is not `proof-` plus 8 hex digits. A fresh owner needs a fresh slug too, so the one-off in step 1 runs with a new slug each time.
 
 ### Self-test, run and report
 
@@ -5284,7 +5300,7 @@ Never put these in the pull request, a log, a screenshot or this runbook: an ema
 
 Then park: commit `enable_database = false` and `desired_count = 0`, with no `service_image` in any committed file, and apply as in **Unpark apply** from that commit. Check that the Plan line only destroys. Finish with a plan that shows no changes. Record the park SHA, its completion time and the hours the cost clock ran. Delete the evidence folder and unset the held variables:
 
-    unset PROOF_INBOX_BUCKET PROOF_ACCOUNT_ID PROOF_ZONE PROOF_API_URL PROOF_ADMIN_URL PROOF_OWNER_EMAIL
+    unset PROOF_INBOX_BUCKET PROOF_ACCOUNT_ID PROOF_ZONE PROOF_API_URL PROOF_ADMIN_URL PROOF_OWNER_EMAIL PROOF_COMMUNITY_SLUG
 
 ## Restore drill
 
