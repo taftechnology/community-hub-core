@@ -478,6 +478,54 @@ describe("POST /v1/people/activity", () => {
     }
   });
 
+  it("pin 48: a guardian_linked or guardian_unlinked row on an adult is never returned by the activity route", async () => {
+    const w = await world();
+    const person = await adult(w.scopeA, w.owner.userId);
+    // Guardian rows are normally written on the child's row. Written on an adult's row anyway
+    // (the guardian kinds are legacy kinds, so the writer accepts them), the route still drops them.
+    await inScope(w.scopeA, async (tx) => {
+      await recordPersonActivity(tx, {
+        personId: person,
+        kind: "guardian_linked",
+        actorUserId: w.owner.userId,
+        now: new Date(NOW.getTime() + 1000),
+        detail: null,
+      });
+      await recordPersonActivity(tx, {
+        personId: person,
+        kind: "updated",
+        actorUserId: w.owner.userId,
+        now: new Date(NOW.getTime() + 2000),
+        detail: { fields: ["email"] },
+      });
+      await recordPersonActivity(tx, {
+        personId: person,
+        kind: "guardian_unlinked",
+        actorUserId: w.owner.userId,
+        now: new Date(NOW.getTime() + 3000),
+        detail: null,
+      });
+    });
+
+    const stored = await inScope(w.scopeA, async (tx) => {
+      const rows = await tx<{ kind: string }[]>`
+        select kind from app.person_activity where person_id = ${person}::uuid
+      `;
+      return rows.map((row) => row.kind).sort();
+    });
+    expect(stored).toEqual(["created", "guardian_linked", "guardian_unlinked", "updated"]);
+
+    for (const session of [w.owner, w.restricted]) {
+      const answer = await feed(w, session.accessToken, person);
+      expect(answer.response.status).toBe(200);
+      const kinds = (answer.items ?? []).map((item) => item.kind);
+      expect(kinds).not.toContain("guardian_linked");
+      expect(kinds).not.toContain("guardian_unlinked");
+      expect(answer.text).not.toContain("guardian");
+      expect(kinds).toEqual(["updated", "created"]);
+    }
+  });
+
   it("pin 39: shows kinds, field names, group names and who, never a family label or a value", async () => {
     const w = await world();
     const linked = await adult(w.scopeA, w.owner.userId, null, "Linnea");
