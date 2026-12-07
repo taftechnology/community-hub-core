@@ -1,0 +1,205 @@
+import type { Page } from "@playwright/test";
+
+import {
+  describeDiagnostics,
+  EMPTY_DIAGNOSTICS,
+  hasDiagnostics,
+  mergeDiagnostics,
+  type Diagnostics,
+} from "./diagnostics.js";
+import type { JourneyResult } from "./evidence.js";
+import type { Journey, JourneyContext } from "./journey.js";
+import { refusedKinds } from "./filter.js";
+import { describeError, type Out } from "./out.js";
+
+export const OWNER_JOURNEY = "auth-owner";
+
+/** Shown once, before the first journey that needs the organisation to be self-serve. */
+export const SELF_SERVE_STEP =
+  "The next journeys need this run's organisation in self_serve billing mode. Set it now " +
+  "(billing-admin: mode <organisation slug> self_serve), then continue.";
+
+/** Everything the runner needs from outside. Tests give it fakes. */
+export interface RunnerDeps {
+  out: Out;
+  now(): number;
+  /** A fresh browser context and page for one journey, with its console/request watch attached. */
+  openPage(journey: Journey): Promise<{
+    page: Page;
+    counts(): { console: number; requests: number };
+    /** What the console and request problems were. Absent in a test that has none. */
+    details?(): Diagnostics;
+    close(): Promise<void>;
+  }>;
+  /** A masked screenshot into the run's evidence folder. */
+  screenshot(page: Page, journey: Journey): Promise<void>;
+  makeContext(journey: Journey, page: Page): JourneyContext;
+  /** Prints the message and waits for the owner to confirm the step is done. */
+  pause(message: string): Promise<void>;
+}
+
+/**
+ * With `only`, the owner journey (it sets up the owner and the invites) plus the named one, plus
+ * the journey the named one needs (for a People or Mass Times journey, `billing-checkout`, which
+ * is what assigns the plan those screens need).
+ */
+export function selectJourneys(all: readonly Journey[], only?: string): Journey[] {
+  const ordered = [...all].sort((a, b) => a.order - b.order);
+  if (only === undefined) {
+    return ordered;
+  }
+  const wanted = ordered.find((journey) => journey.name === only);
+  if (wanted === undefined) {
+    throw new Error("no journey has that name");
+  }
+  return ordered.filter(
+    (journey) =>
+      journey.name === OWNER_JOURNEY || journey === wanted || journey.name === wanted.needs,
+  );
+}
+
+class TimeLimit extends Error {
+  constructor() {
+    super("the journey reached its time limit");
+    this.name = "TimeLimit";
+  }
+}
+
+function withLimit(work: Promise<void>, limitMs: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  const limit = new Promise<never>((_resolve, reject) => {
+    timer = setTimeout(() => {
+      reject(new TimeLimit());
+    }, limitMs);
+  });
+  return Promise.race([work, limit]).finally(() => {
+    clearTimeout(timer);
+  });
+}
+
+function collect(ctx: JourneyContext, opened: { details?(): Diagnostics }): Diagnostics {
+  return mergeDiagnostics(ctx.diagnostics.snapshot(), opened.details?.() ?? EMPTY_DIAGNOSTICS);
+}
+
+/** `problems: axe, requests` plus what they were. Falls back to the names if the detail is refused. */
+function problemNote(names: readonly string[], diagnostics: Diagnostics): string {
+  const head = `problems: ${names.join(", ")}`;
+  const detail = describeDiagnostics(diagnostics);
+  if (detail === "" || refusedKinds(detail).length > 0) {
+    return head;
+  }
+  return `${head} (${detail})`;
+}
+
+/** `finished` is true when the flow ran to its end, whatever the problems it recorded. */
+async function runOne(
+  journey: Journey,
+  deps: RunnerDeps,
+): Promise<{ result: JourneyResult; finished: boolean }> {
+  const started = deps.now();
+  let opened: Awaited<ReturnType<RunnerDeps["openPage"]>>;
+  try {
+    opened = await deps.openPage(journey);
+  } catch (error) {
+    deps.out.error(error, journey.name);
+    deps.out.log(`journey ${journey.name}: failed`);
+    return {
+      finished: false,
+      result: {
+        name: journey.name,
+        status: "failed",
+        durationMs: deps.now() - started,
+        checks: {},
+        note: describeError(error, journey.name),
+      },
+    };
+  }
+  const ctx = deps.makeContext(journey, opened.page);
+  let status: JourneyResult["status"] = "passed";
+  let note: string | undefined;
+  let diagnostics: Diagnostics = EMPTY_DIAGNOSTICS;
+  let finished = false;
+  try {
+    const work = journey.run(opened.page, ctx);
+    work.catch(() => undefined);
+    await withLimit(work, journey.timeLimitMs);
+    finished = true;
+    const watched = opened.counts();
+    ctx.checks.console = watched.console;
+    ctx.checks.requests = watched.requests;
+    const problems = Object.entries(ctx.checks).filter(
+      ([name, value]) => name !== "screens" && value > 0,
+    );
+    if (problems.length > 0) {
+      status = "failed";
+      note = problemNote(
+        problems.map(([name]) => name),
+        collect(ctx, opened),
+      );
+    }
+  } catch (error) {
+    status = "failed";
+    note = describeError(error, journey.name);
+    deps.out.error(error, journey.name);
+    try {
+      await deps.screenshot(opened.page, journey);
+    } catch (shotError) {
+      deps.out.error(shotError, `${journey.name}-screenshot`);
+    }
+  } finally {
+    diagnostics = collect(ctx, opened);
+    await opened.close().catch(() => undefined);
+  }
+  const result: JourneyResult = {
+    name: journey.name,
+    status,
+    durationMs: deps.now() - started,
+    checks: { ...ctx.checks },
+  };
+  if (note !== undefined) {
+    result.note = note;
+  }
+  if (status === "failed" && hasDiagnostics(diagnostics)) {
+    result.diagnostics = diagnostics;
+  }
+  deps.out.log(
+    note === undefined
+      ? `journey ${journey.name}: ${status}`
+      : `journey ${journey.name}: ${status} (${note})`,
+  );
+  return { result, finished };
+}
+
+/** Runs the journeys one after another. A failure never stops the next one. */
+export async function runJourneys(
+  journeys: readonly Journey[],
+  deps: RunnerDeps,
+): Promise<{ results: JourneyResult[]; exitCode: 0 | 1 }> {
+  const results: JourneyResult[] = [];
+  // Journeys whose flow ran to its end. One that finished but recorded problems is in here too.
+  const finished = new Set<string>();
+  let confirmedSelfServe = false;
+  for (const journey of journeys) {
+    if (journey.needs !== undefined && !finished.has(journey.needs)) {
+      deps.out.log(`journey ${journey.name}: skipped (needs ${journey.needs})`);
+      results.push({
+        name: journey.name,
+        status: "skipped",
+        durationMs: 0,
+        checks: {},
+        note: `needs ${journey.needs}`,
+      });
+      continue;
+    }
+    if (journey.needsSelfServe === true && !confirmedSelfServe) {
+      await deps.pause(SELF_SERVE_STEP);
+      confirmedSelfServe = true;
+    }
+    const ran = await runOne(journey, deps);
+    if (ran.finished) {
+      finished.add(journey.name);
+    }
+    results.push(ran.result);
+  }
+  return { results, exitCode: results.some((result) => result.status === "failed") ? 1 : 0 };
+}

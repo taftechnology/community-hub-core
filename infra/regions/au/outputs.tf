@@ -39,3 +39,9 @@ output "admin_distribution_id" {
   value       = one(module.admin_static[*].distribution_id)
   sensitive   = true
 }
+
+output "proof_inbox_bucket" {
+  description = "Staging proof inbox bucket name (generated). Sensitive so apply does not print it; read it with terraform output -raw."
+  value       = one(aws_s3_bucket.proof_inbox[*].id)
+  sensitive   = true
+}

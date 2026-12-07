@@ -1,0 +1,214 @@
+import { createInterface } from "node:readline";
+import { Writable } from "node:stream";
+import { pathToFileURL } from "node:url";
+
+import { realPreflightDeps } from "./aws.js";
+import { registerSecretValue, setKnownValues } from "./filter.js";
+import { createOut, type Out } from "./out.js";
+import { JOURNEYS } from "../journeys/index.js";
+import { parseCommunitySlug, parseRunArgs, runLive } from "./live.js";
+import { reportFromKeptRun } from "./report.js";
+import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
+
+export interface BrowserHandle {
+  close(): Promise<void>;
+}
+
+export interface CliDeps {
+  preflight: PreflightDeps;
+  launchBrowser(): Promise<BrowserHandle>;
+  runJourneys(browser: BrowserHandle, out: Out): Promise<void>;
+}
+
+/** Runs the safety checks, and only then starts a browser. `run` cannot skip them. */
+export async function runCommand(inputs: ProofInputs, deps: CliDeps, out: Out): Promise<void> {
+  await preflight(inputs, deps.preflight, out);
+  const browser = await deps.launchBrowser();
+  try {
+    await deps.runJourneys(browser, out);
+  } finally {
+    await browser.close();
+  }
+}
+
+const ENV_NAMES = {
+  accountId: "PROOF_ACCOUNT_ID",
+  zone: "PROOF_ZONE",
+  apiUrl: "PROOF_API_URL",
+  adminUrl: "PROOF_ADMIN_URL",
+  inboxBucket: "PROOF_INBOX_BUCKET",
+} as const;
+
+export interface PromptIo {
+  input: NodeJS.ReadableStream;
+  /** Called on Ctrl-C at the prompt. The default raises a process SIGINT. */
+  raiseSigint(): void;
+  write(text: string): void;
+}
+
+const REAL_IO: PromptIo = {
+  input: process.stdin,
+  raiseSigint: () => {
+    process.kill(process.pid, "SIGINT");
+  },
+  write: (text) => process.stdout.write(text),
+};
+
+/**
+ * A prompt whose typed characters are not echoed. Ctrl-C is turned back into a process SIGINT:
+ * readline would otherwise swallow it, and the evidence cleanup runs on that signal.
+ */
+export function askHidden(question: string, io: PromptIo = REAL_IO): Promise<string> {
+  const muted = new Writable({ write: (_chunk, _encoding, done) => done() });
+  const rl = createInterface({ input: io.input, output: muted, terminal: true });
+  io.write(question);
+  return new Promise((resolve) => {
+    rl.on("SIGINT", () => {
+      rl.close();
+      io.raiseSigint();
+    });
+    rl.question("", (answer) => {
+      rl.close();
+      io.write("\n");
+      resolve(answer.trim());
+    });
+  });
+}
+
+/** Each input comes from the shell variable, else a hidden prompt. Nothing is read from a file. */
+export async function loadInputs(
+  env: NodeJS.ProcessEnv = process.env,
+  ask: (question: string) => Promise<string> = askHidden,
+): Promise<ProofInputs> {
+  const read = async (name: string, label: string): Promise<string> => {
+    const value = env[name];
+    return value !== undefined && value !== "" ? value : ask(`${label}: `);
+  };
+  const inputs: ProofInputs = {
+    accountId: await read(ENV_NAMES.accountId, "Staging account ID"),
+    zone: await read(ENV_NAMES.zone, "Staging zone"),
+    apiUrl: await read(ENV_NAMES.apiUrl, "API base URL"),
+    adminUrl: await read(ENV_NAMES.adminUrl, "Admin base URL"),
+    inboxBucket: await read(
+      ENV_NAMES.inboxBucket,
+      "Inbox bucket (terraform output proof_inbox_bucket)",
+    ),
+  };
+  setKnownValues({ zone: inputs.zone, accountId: inputs.accountId });
+  return inputs;
+}
+
+/**
+ * The community provision-owner made for this run: from `PROOF_COMMUNITY_SLUG`, else a hidden
+ * prompt. It must be a `proof-<8 hex digits>` slug, and it is made known to the output filter
+ * before anything else can print it.
+ */
+export async function readCommunitySlug(
+  env: NodeJS.ProcessEnv = process.env,
+  ask: (question: string) => Promise<string> = askHidden,
+): Promise<string> {
+  const given = env.PROOF_COMMUNITY_SLUG;
+  const typed =
+    given !== undefined && given !== ""
+      ? given
+      : await ask("Community slug (from provision-owner): ");
+  const slug = parseCommunitySlug(typed);
+  setKnownValues({ communitySlug: slug });
+  return slug;
+}
+
+/** The set-up code, typed at a hidden prompt and made known to the output filter at once. */
+export async function readSetupCode(
+  ask: (question: string) => Promise<string> = askHidden,
+): Promise<string> {
+  const code = await ask("Set-up code: ");
+  registerSecretValue(code);
+  return code;
+}
+
+async function launchChromium(): Promise<BrowserHandle> {
+  const { chromium } = await import("@playwright/test");
+  return chromium.launch();
+}
+
+export async function main(argv: readonly string[]): Promise<number> {
+  const out = createOut();
+  const [command, ...rest] = argv;
+  if (
+    command !== "preflight" &&
+    command !== "run" &&
+    command !== "report" &&
+    command !== "selftest"
+  ) {
+    out.log("usage: pnpm proof preflight | selftest | run [--only name] [--keep] | report");
+    return 2;
+  }
+  try {
+    if (command === "selftest") {
+      const { selftest } = await import("./selftest.js");
+      return (await selftest(out)) ? 0 : 1;
+    }
+    if (command === "report") {
+      reportFromKeptRun(process.env, out);
+      return 0;
+    }
+    const inputs = await loadInputs();
+    const confirmClear = async (count: number): Promise<boolean> =>
+      /^y(es)?$/i.test(
+        await askHidden(`Inbox holds ${count} older message(s). Delete them? [y/N] `),
+      );
+    const preflightDeps = realPreflightDeps(inputs.inboxBucket, inputs.accountId, confirmClear);
+    if (command === "preflight") {
+      await preflight(inputs, preflightDeps, out);
+      return 0;
+    }
+    const { only, keep } = parseRunArgs(rest);
+    let exitCode = 0;
+    await runCommand(
+      inputs,
+      {
+        preflight: preflightDeps,
+        launchBrowser: launchChromium,
+        runJourneys: async (browser, log) => {
+          // These values are typed at hidden prompts after the safety checks have passed.
+          const owner = process.env.PROOF_OWNER_EMAIL;
+          const ownerEmail =
+            owner !== undefined && owner !== ""
+              ? owner
+              : await askHidden("Owner address (from provision-owner): ");
+          const communitySlug = await readCommunitySlug();
+          const setupCode = await readSetupCode();
+          exitCode = await runLive({
+            inputs,
+            browser,
+            journeys: JOURNEYS,
+            ownerEmail,
+            communitySlug,
+            setupCode,
+            only,
+            keep,
+            out: log,
+            pause: async (message) => {
+              log.log(message);
+              await askHidden("Press Enter when it is done: ");
+            },
+          });
+        },
+      },
+      out,
+    );
+    return exitCode;
+  } catch (error) {
+    if (error instanceof PreflightFailure) {
+      out.log(`preflight failed: ${error.reason}`);
+    } else {
+      out.error(error, command);
+    }
+    return 1;
+  }
+}
+
+const entry = process.argv[1];
+if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
+  process.exitCode = await main(process.argv.slice(2));
+}
