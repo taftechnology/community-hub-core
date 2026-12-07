@@ -140,9 +140,19 @@ describe("the registered journeys", () => {
       { path: "/v1/people/minors/view", status: 403, method: "POST" },
     ]);
     expect(family?.console).toEqual([{ path: "/v1/people/minors/view", status: 403 }]);
+    // Stripe's own Checkout page may fail to load its logo. Nothing else is allowed there.
+    const checkout = JOURNEYS.find((journey) => journey.name === "billing-checkout")?.allow;
+    expect(checkout?.requests).toEqual([
+      { path: "/logo.png", status: 0, method: "GET", screen: "/g/pay/:id" },
+    ]);
+    expect(checkout?.console).toEqual([]);
     // No other journey allows anything.
     for (const journey of JOURNEYS) {
-      if (!["auth-invite-passkey", "auth-backup", "people-family"].includes(journey.name)) {
+      if (
+        !["auth-invite-passkey", "auth-backup", "people-family", "billing-checkout"].includes(
+          journey.name,
+        )
+      ) {
         expect(journey.allow).toEqual({ console: [], requests: [] });
       }
     }

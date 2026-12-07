@@ -151,6 +151,30 @@ describe("console and request watch", () => {
     expect(details.requests.map((e) => e.screen)).toEqual(["/people/:id/edit"]);
   });
 
+  it("allows a failed request only on the screen, method, path and status an entry names", () => {
+    const logo = { path: "/logo.png", status: 0, method: "GET", screen: "/g/pay/:id" };
+    function run(screenUrl: string, fireIt: (fire: (e: string, a: unknown) => void) => void) {
+      const handlers = new Map<string, (arg: unknown) => void>();
+      const page = {
+        url: () => screenUrl,
+        on: (event: string, handler: (arg: unknown) => void) => {
+          handlers.set(event, handler);
+        },
+      } as unknown as Page;
+      const watch = createWatch({ console: [], requests: [logo] });
+      watch.attach(page);
+      fireIt((event, arg) => handlers.get(event)?.(arg));
+      return watch.counts().requests;
+    }
+    const STRIPE = "https://checkout.stripe.com/g/pay/cs_test_a1B2c3D4";
+    const ADMIN = `${HOST}/people`;
+    expect(run(STRIPE, (f) => f("requestfailed", failedRequest("/logo.png")))).toBe(0);
+    expect(run(STRIPE, (f) => f("response", response("/logo.png", 404)))).toBe(1);
+    expect(run(STRIPE, (f) => f("requestfailed", failedRequest("/other.png")))).toBe(1);
+    expect(run(ADMIN, (f) => f("requestfailed", failedRequest("/logo.png")))).toBe(1);
+    expect(run(STRIPE, (f) => f("requestfailed", failedRequest("/logo.png", "POST")))).toBe(1);
+  });
+
   it("allows only the status, method and resource type an entry names", () => {
     const { page, fire } = pageWithHandlers();
     const watch = createWatch({

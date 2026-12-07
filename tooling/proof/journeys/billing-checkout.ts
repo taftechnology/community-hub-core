@@ -27,7 +27,11 @@ export const billingCheckout: Journey = {
   role: "owner",
   needsSelfServe: true,
   emailCodeBudget: 1,
-  allow: { console: [], requests: [] },
+  // Stripe's own Checkout page sometimes fails to load its logo. Only that, only there.
+  allow: {
+    console: [],
+    requests: [{ path: "/logo.png", status: 0, method: "GET", screen: "/g/pay/:id" }],
+  },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
     await signInAsOwner(page, ctx);

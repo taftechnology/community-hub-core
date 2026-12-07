@@ -2,7 +2,13 @@ import AxeBuilder from "@axe-core/playwright";
 import type { AxeResults, RunOptions } from "axe-core";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 
-import { createCollector, safeRuleId, safeTargets, type Diagnostics } from "./diagnostics.js";
+import {
+  createCollector,
+  safePath,
+  safeRuleId,
+  safeTargets,
+  type Diagnostics,
+} from "./diagnostics.js";
 
 // What the harness checks on a screen. It reports counts, rule ids, the page path and a few
 // cleaned element selectors: never page text, node HTML, a host, a query or a console message.
@@ -87,6 +93,8 @@ export interface AllowRule {
   status?: number;
   method?: string;
   resourceType?: string;
+  /** The page path the problem happened on, ids as `:id`. A failed request has status 0. */
+  screen?: string;
 }
 
 export type AllowEntry = string | AllowRule;
@@ -123,6 +131,7 @@ export interface Observed {
   status?: number | undefined;
   method?: string | undefined;
   resourceType?: string | undefined;
+  screen?: string | undefined;
 }
 
 /** True when the observation matches an entry on its path and on every field the entry names. */
@@ -136,7 +145,8 @@ export function allowed(observed: Observed, entries: readonly AllowEntry[]): boo
       pathOk &&
       (rule.status === undefined || rule.status === observed.status) &&
       (rule.method === undefined || rule.method === observed.method) &&
-      (rule.resourceType === undefined || rule.resourceType === observed.resourceType)
+      (rule.resourceType === undefined || rule.resourceType === observed.resourceType) &&
+      (rule.screen === undefined || rule.screen === observed.screen)
     );
   });
 }
@@ -190,8 +200,10 @@ export function createWatch(allow: Allow): Watch {
       page.on("requestfailed", (request) => {
         const observed = {
           path: pathOf(request.url()),
+          status: 0,
           method: request.method(),
           resourceType: request.resourceType(),
+          screen: safePath(screen()),
         };
         if (!allowed(observed, allow.requests)) {
           failedRequests += 1;
@@ -208,6 +220,7 @@ export function createWatch(allow: Allow): Watch {
           status: response.status(),
           method: request.method(),
           resourceType: request.resourceType(),
+          screen: safePath(screen()),
         };
         if (!allowed(observed, allow.requests)) {
           failedRequests += 1;
