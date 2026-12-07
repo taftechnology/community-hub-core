@@ -1,0 +1,53 @@
+import type { Journey } from "../src/journey.js";
+import { signInAsOwner } from "./lib/invitee.js";
+import { setCommunity } from "./lib/community.js";
+import { waitForActiveSubscription } from "./lib/plan.js";
+import { openSettingsScreen } from "./lib/sign-in.js";
+import {
+  assertStripeTestCheckoutUrl,
+  guardCheckoutRoute,
+  isStripeTestCheckoutUrl,
+  payWithTestCard,
+} from "./lib/stripe.js";
+
+const STEP_MS = 30_000;
+const CHECKOUT_MS = 120_000;
+
+/**
+ * Stripe test mode only. Starts a subscription on Stripe's own test Checkout page with Stripe's
+ * published test card. It refuses to continue, and the redirect is aborted, unless the session is
+ * a test-mode one. It runs by default, after billing-readonly and before the People and Mass Times
+ * journeys, because the plan those screens need is assigned only by Stripe's webhook after a
+ * subscription starts. It then waits for the subscription to show as Active.
+ */
+export const billingCheckout: Journey = {
+  name: "billing-checkout",
+  order: 6,
+  identity: "owner-checkout",
+  role: "owner",
+  needsSelfServe: true,
+  emailCodeBudget: 1,
+  // Stripe's own Checkout page sometimes fails to load its logo. Only that, only there.
+  allow: {
+    console: [],
+    requests: [{ path: "/logo.png", status: 0, method: "GET", screen: "/g/pay/:id" }],
+  },
+  timeLimitMs: 14 * 60 * 1000,
+  async run(page, ctx) {
+    await signInAsOwner(page, ctx);
+    await openSettingsScreen(page, "General Settings");
+    await page.getByRole("heading", { name: "Billing" }).waitFor({ timeout: STEP_MS });
+    await guardCheckoutRoute(page);
+    await page.getByRole("button", { name: "Start subscription", exact: true }).first().click();
+    await page.waitForURL((url) => isStripeTestCheckoutUrl(url.toString()), {
+      timeout: CHECKOUT_MS,
+    });
+    assertStripeTestCheckoutUrl(page.url());
+    await payWithTestCard(page, ctx.email);
+    // Back on the admin: the webhook, a moment later, makes the state Active and assigns the plan.
+    const origin = new URL(ctx.adminUrl).origin;
+    await page.waitForURL((url) => url.origin === origin, { timeout: CHECKOUT_MS });
+    await setCommunity(page, ctx);
+    await waitForActiveSubscription(page, ctx);
+  },
+};

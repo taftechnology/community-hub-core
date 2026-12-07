@@ -1,0 +1,116 @@
+import type { Page } from "@playwright/test";
+
+// A recording stand-in for a Playwright page, for browser-free tests of the journey steps. It does
+// not model the admin. It records which control each step reaches for, in order, so a test can say
+// "this step clicks the Sign in link before it fills Email". Targets are described as text such as
+// `role(link,"Sign in to your account",exact)`, with a chain written `a > b`.
+
+export interface FakeOptions {
+  /** What `inputValue()` answers, by target description. Default: an empty field. */
+  values?: Record<string, string>;
+  /** What `isVisible()` answers, by target description. Default: visible. */
+  visible?: Record<string, boolean>;
+  /** What `count()` answers, by target description. Default: 1. */
+  counts?: Record<string, number>;
+  /** Makes `waitFor` reject for the targets this answers true for, as a timeout would. */
+  rejectWaitFor?: (target: string) => boolean;
+  /** Runs when a target is clicked, for a step that moves the page. */
+  onClick?: Record<string, () => void>;
+}
+
+interface LocatorOptions {
+  name?: string | RegExp;
+  exact?: boolean;
+  hasText?: string | RegExp;
+  has?: unknown;
+}
+
+function text(value: string | RegExp | undefined): string {
+  return value instanceof RegExp ? String(value) : JSON.stringify(value);
+}
+
+function describeRole(role: string, options?: LocatorOptions): string {
+  const name = options?.name === undefined ? "" : `,${text(options.name)}`;
+  return `role(${role}${name}${options?.exact === true ? ",exact" : ""})`;
+}
+
+function describeText(kind: string, value: string | RegExp, options?: LocatorOptions): string {
+  return `${kind}(${text(value)}${options?.exact === true ? ",exact" : ""})`;
+}
+
+export interface FakePage {
+  page: Page;
+  /** Every action in order: `click <target>`, `fill <target>`, `goto`, and so on. */
+  log: string[];
+  setUrl(url: string): void;
+}
+
+export function fakePage(options: FakeOptions = {}): FakePage {
+  const log: string[] = [];
+  let currentUrl = "about:blank";
+
+  function locator(target: string): Record<string, unknown> {
+    const child = (suffix: string) => locator(target === "" ? suffix : `${target} > ${suffix}`);
+    const self: Record<string, unknown> = {
+      target,
+      and: (other: { target?: string }) => child(`and(${other.target ?? "?"})`),
+      click: async () => {
+        log.push(`click ${target}`);
+        options.onClick?.[target]?.();
+      },
+      fill: async () => void log.push(`fill ${target}`),
+      check: async () => void log.push(`check ${target}`),
+      selectOption: async () => void log.push(`select ${target}`),
+      waitFor: async () => {
+        log.push(`waitFor ${target}`);
+        if (options.rejectWaitFor?.(target) === true) {
+          throw new Error("timed out");
+        }
+      },
+      isVisible: async () => options.visible?.[target] ?? true,
+      count: async () => options.counts?.[target] ?? 1,
+      inputValue: async () => options.values?.[target] ?? "",
+      first: () => child("first"),
+      filter: (filter: LocatorOptions) =>
+        child(filter.has === undefined ? `filter(${text(filter.hasText)})` : "filter(has)"),
+      or: () => child("or"),
+      locator: (selector: string) => child(`css(${selector})`),
+      getByRole: (role: string, roleOptions?: LocatorOptions) =>
+        child(describeRole(role, roleOptions)),
+      getByLabel: (label: string | RegExp, labelOptions?: LocatorOptions) =>
+        child(describeText("label", label, labelOptions)),
+      getByText: (value: string | RegExp, textOptions?: LocatorOptions) =>
+        child(describeText("text", value, textOptions)),
+    };
+    return self;
+  }
+
+  const root = locator("");
+  const page: Record<string, unknown> = {
+    goto: async (url: string) => {
+      currentUrl = url;
+      log.push("goto");
+    },
+    url: () => currentUrl,
+    reload: async () => void log.push("reload"),
+    evaluate: async () => void log.push("evaluate"),
+    waitForLoadState: async () => void log.push("waitForLoadState"),
+    waitForURL: async (matches: (url: URL) => boolean) => {
+      log.push("waitForURL");
+      if (!matches(new URL(currentUrl))) {
+        throw new Error("the page never reached the awaited address");
+      }
+    },
+    locator: root.locator,
+    getByRole: root.getByRole,
+    getByLabel: root.getByLabel,
+    getByText: root.getByText,
+  };
+  return {
+    page: page as unknown as Page,
+    log,
+    setUrl(url) {
+      currentUrl = url;
+    },
+  };
+}
