@@ -1,9 +1,10 @@
 /**
  * Typed failures the rehearsal CLI maps to a short code: `openssl` and
- * `docker` for a missing tool, `port-busy` for a host port in use, and
- * `proxy-config` for a proxy asked to do something it must never do.
+ * `docker` for a missing tool, `port-busy` for a host port in use,
+ * `proxy-config` for a proxy asked to do something it must never do, and
+ * `hostname` for a stack asked to serve a name that is not `.localhost`.
  */
-export type LocalStackErrorCode = "openssl" | "docker" | "port-busy" | "proxy-config";
+export type LocalStackErrorCode = "openssl" | "docker" | "port-busy" | "proxy-config" | "hostname";
 
 export class LocalStackError extends Error {
   readonly code: LocalStackErrorCode;

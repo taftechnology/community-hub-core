@@ -1,0 +1,332 @@
+import { randomBytes } from "node:crypto";
+import { once } from "node:events";
+import type { Server } from "node:http";
+import type { AddressInfo } from "node:net";
+
+import {
+  applyProductMigrations,
+  createAppSql,
+  createDirectSql,
+  createIdentitySql,
+  createPlatformSql,
+  runBootstrap,
+  setLoginPasswords,
+} from "@community-hub/db";
+import {
+  bindServices,
+  buildRoutes,
+  startServer,
+  type ServiceEnv,
+} from "@community-hub/api/local-seams";
+
+import type { RehearsalCerts } from "./certs.js";
+import { assertPortFree, type LocalPostgres } from "./compose.js";
+import { LocalStackError } from "./errors.js";
+import { createInMemoryKms } from "./kms.js";
+import { createMailSink, type MailSink } from "./mail-sink.js";
+import { PROXY_PORT, startProxy, type ProxyRoute, type RunningProxy } from "./proxy.js";
+import { createFakeStripe, type FakeStripe } from "./stripe-fake.js";
+
+export type LocalHostnames = {
+  api: string;
+  auth: string;
+  webhooks: string;
+  ops: string;
+  admin: string;
+  checkout: string;
+};
+
+export const LOCAL_HOSTNAMES: LocalHostnames = {
+  api: "api.localhost",
+  auth: "auth.localhost",
+  webhooks: "webhooks.localhost",
+  ops: "ops.localhost",
+  admin: "admin.localhost",
+  checkout: "checkout.localhost",
+};
+
+/** The one place the local stack serves its API. Never anything but loopback. */
+export const API_BIND_HOST = "127.0.0.1";
+
+/** The proof inbox domain the staging-only proof path wants. Local mail never leaves the sink. */
+export const LOCAL_PROOF_INBOX_DOMAIN = "inbox.localhost";
+
+/** One or more DNS labels, then `.localhost`. Nothing else. */
+const LOCALHOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+localhost$/;
+
+// None of these is read: the secret reader, the KMS and Stripe are all replaced. They only have the
+// shape the API's settings expect, with an account number that cannot belong to anyone.
+const ACCOUNT = "000000000000";
+const KEY_ARN = `arn:aws:kms:ap-southeast-2:${ACCOUNT}:key/mrk-${"0".repeat(32)}`;
+const secretArn = (name: string, suffix: string) =>
+  `arn:aws:secretsmanager:ap-southeast-2:${ACCOUNT}:secret:local-rehearsal-${name}-${suffix}`;
+const APP_SECRET_ARN = secretArn("app", "AbCdEf");
+const IDENTITY_SECRET_ARN = secretArn("identity", "AbCdEf");
+const PLATFORM_SECRET_ARN = secretArn("platform", "AbCdEf");
+const BILLING_SECRET_ARN = secretArn("billing", "AbCdEf");
+
+const secret = () => randomBytes(18).toString("base64url");
+
+export type RolePasswords = { app: string; identity: string; platform: string };
+export type Role = keyof RolePasswords;
+
+type RoleSql = {
+  app: ReturnType<typeof createAppSql>;
+  identity: ReturnType<typeof createIdentitySql>;
+  platform: ReturnType<typeof createPlatformSql>;
+};
+
+export type LocalEnvOptions = {
+  hostnames?: Partial<LocalHostnames>;
+  postgresPort: number;
+  database: string;
+  passwords: RolePasswords;
+};
+
+/**
+ * Refuses any name that is not `.localhost`. The local stack holds an in-memory KMS and mails
+ * nothing, so it must never answer for a real hostname.
+ */
+export function assertLocalHostnames(names: LocalHostnames): void {
+  for (const [role, name] of Object.entries(names)) {
+    if (!LOCALHOST_NAME.test(name)) {
+      throw new LocalStackError(
+        "hostname",
+        `the local stack serves .localhost names only, not ${JSON.stringify(name)} for ${role}`,
+      );
+    }
+  }
+}
+
+/**
+ * The API's settings for a local rehearsal, built directly (the production reader insists on the
+ * RDS certificate bundle). Staging, so the proof path is allowed; the database is the rehearsal
+ * Postgres at `localhost`, whose certificate names `localhost` and which the connection verifies
+ * against the rehearsal CA.
+ */
+export function buildLocalEnv(options: LocalEnvOptions): {
+  env: ServiceEnv;
+  hostnames: LocalHostnames;
+} {
+  const hostnames = { ...LOCAL_HOSTNAMES, ...options.hostnames };
+  assertLocalHostnames(hostnames);
+  const env: ServiceEnv = {
+    PORT: 0,
+    PGPORT: options.postgresPort,
+    AWS_REGION: "ap-southeast-2",
+    NODE_ENV: "test",
+    COMMUNITY_HUB_ENVIRONMENT: "staging",
+    API_HOSTNAME: hostnames.api,
+    AUTH_HOSTNAME: hostnames.auth,
+    WEBHOOKS_HOSTNAME: hostnames.webhooks,
+    OPS_HOSTNAME: hostnames.ops,
+    PGHOST: "localhost",
+    PGDATABASE: options.database,
+    PGUSER_APP: "app",
+    PGUSER_IDENTITY: "identity",
+    PGUSER_PLATFORM: "platform",
+    PGPASSWORD_APP: options.passwords.app,
+    PGPASSWORD_IDENTITY: options.passwords.identity,
+    PGPASSWORD_PLATFORM: options.passwords.platform,
+    ENVELOPE_KEY_ARN: KEY_ARN,
+    APP_SECRET_ARN,
+    IDENTITY_SECRET_ARN,
+    PLATFORM_SECRET_ARN,
+    // Billing and invitations only get their admin origin when a billing secret ARN is set.
+    BILLING_SECRET_ARN,
+    ADMIN_ORIGIN: `https://${hostnames.admin}`,
+    PROOF_INBOX_DOMAIN: LOCAL_PROOF_INBOX_DOMAIN,
+  };
+  return { env, hostnames };
+}
+
+export type LocalStackOptions = {
+  certs: RehearsalCerts;
+  postgres: Pick<LocalPostgres, "port" | "user" | "password" | "database">;
+  hostnames?: Partial<LocalHostnames>;
+  /** Defaults to 8443. 0 picks a free port (tests). */
+  proxyPort?: number;
+  /** `http://127.0.0.1:<port>` of a server for the admin build. Left out, the admin name is not served. */
+  adminUpstream?: string;
+};
+
+export type LocalStack = {
+  env: ServiceEnv;
+  hostnames: LocalHostnames;
+  /** Every mail the API sent, so the harness reads a code or a link here. */
+  sink: MailSink;
+  stripe: FakeStripe;
+  /** The platform role's pool, for `seedBilling` and for tests. Closed by `stop`. */
+  platform: RoleSql["platform"];
+  /** Opens another pool as one of the three login roles, over the same verified TLS. Closed by `stop`. */
+  openSql<R extends Role>(role: R): RoleSql[R];
+  api: { host: string; port: number };
+  proxy: RunningProxy;
+  /** Stops the proxy, the API, the fake Stripe and the pools. Safe to call twice. */
+  stop(): Promise<void>;
+};
+
+async function prepareDatabase(
+  options: LocalStackOptions,
+  env: ServiceEnv,
+  passwords: RolePasswords,
+): Promise<void> {
+  const master = createDirectSql({
+    host: env.PGHOST,
+    port: env.PGPORT,
+    database: env.PGDATABASE,
+    user: options.postgres.user,
+    password: options.postgres.password,
+    ca: options.certs.caCertPem,
+  });
+  try {
+    await runBootstrap(master);
+    await setLoginPasswords(master, passwords);
+    // The same runner `db-migrate` runs on the real database.
+    await applyProductMigrations(master);
+  } finally {
+    await master.end({ timeout: 1 }).catch(() => undefined);
+  }
+}
+
+/**
+ * Starts the real API routes against the rehearsal Postgres, with the in-memory KMS, the mail
+ * sink and the fake Stripe in place of the AWS and Stripe adapters, behind the loopback proxy. The
+ * API listens on 127.0.0.1 only. Anything started is stopped again if a later step fails.
+ */
+export async function startLocalStack(options: LocalStackOptions): Promise<LocalStack> {
+  const passwords: RolePasswords = { app: secret(), identity: secret(), platform: secret() };
+  const { env, hostnames } = buildLocalEnv({
+    ...(options.hostnames === undefined ? {} : { hostnames: options.hostnames }),
+    postgresPort: options.postgres.port,
+    database: options.postgres.database,
+    passwords,
+  });
+  const proxyPort = options.proxyPort ?? PROXY_PORT;
+  if (proxyPort !== 0) {
+    await assertPortFree(proxyPort);
+  }
+
+  const webhookSecret = `whsec_${randomBytes(24).toString("hex")}`;
+  const secrets = new Map<string, string>([
+    [APP_SECRET_ARN, passwords.app],
+    [IDENTITY_SECRET_ARN, passwords.identity],
+    [PLATFORM_SECRET_ARN, passwords.platform],
+    [
+      BILLING_SECRET_ARN,
+      JSON.stringify({
+        secret_key: `sk_test_local_${randomBytes(12).toString("hex")}`,
+        webhook_secret: webhookSecret,
+      }),
+    ],
+  ]);
+  const sink = createMailSink();
+  const stripe = createFakeStripe({
+    webhookSecret,
+    checkoutHost: hostnames.checkout,
+    webhooksHost: hostnames.webhooks,
+  });
+
+  const closers: (() => Promise<void>)[] = [];
+  const stop = async () => {
+    for (const close of closers.splice(0).reverse()) {
+      await close().catch(() => undefined);
+    }
+  };
+
+  try {
+    await prepareDatabase(options, env, passwords);
+
+    const bound = bindServices(env, options.certs.caCertPem, undefined, {
+      kms: createInMemoryKms(),
+      otpMail: sink.otp,
+      secondFactorNotice: sink.notices,
+      invitationMail: sink.invitations,
+      stripeBilling: stripe.port,
+      readSecret: (arn) => {
+        const value = secrets.get(arn);
+        return value === undefined
+          ? Promise.reject(new Error("secret_unavailable"))
+          : Promise.resolve(value);
+      },
+    });
+    const routes = buildRoutes(bound, []);
+
+    const openSql = <R extends Role>(role: R): RoleSql[R] => {
+      const target = {
+        host: env.PGHOST,
+        port: env.PGPORT,
+        database: env.PGDATABASE,
+        user: role,
+        password: passwords[role],
+        ca: options.certs.caCertPem,
+      };
+      const opened = (
+        role === "app"
+          ? createAppSql(target)
+          : role === "identity"
+            ? createIdentitySql(target)
+            : createPlatformSql(target)
+      ) as RoleSql[R];
+      closers.push(() => opened.end({ timeout: 1 }));
+      return opened;
+    };
+    const platform = openSql("platform");
+
+    const server: Server = startServer({
+      env,
+      routes,
+      host: API_BIND_HOST,
+      // The rehearsal owns the process's signals; the API must not install its own.
+      signals: { on: () => undefined },
+      exit: () => undefined,
+    });
+    closers.push(
+      () =>
+        new Promise<void>((resolve) => {
+          server.close(() => resolve());
+          server.closeAllConnections();
+        }),
+    );
+    await once(server, "listening");
+    const address = server.address() as AddressInfo;
+
+    const stripePage = await stripe.listen();
+    closers.push(() => stripe.close());
+
+    const to = (port: number) => `http://127.0.0.1:${port}`;
+    const proxyRoutes: ProxyRoute[] = [
+      { name: hostnames.api, upstream: to(address.port), apiHostname: true },
+      { name: hostnames.auth, upstream: to(address.port), apiHostname: true },
+      { name: hostnames.webhooks, upstream: to(address.port), apiHostname: true },
+      { name: hostnames.ops, upstream: to(address.port), apiHostname: true },
+      { name: hostnames.checkout, upstream: to(stripePage.port), apiHostname: false },
+      ...(options.adminUpstream === undefined
+        ? []
+        : [{ name: hostnames.admin, upstream: options.adminUpstream, apiHostname: false }]),
+    ];
+    const proxy = await startProxy({
+      port: proxyPort,
+      certs: options.certs.servers,
+      routes: proxyRoutes,
+      adminOrigin: env.ADMIN_ORIGIN as string,
+    });
+    closers.push(() => proxy.close());
+    stripe.connect({ port: proxy.port, ca: options.certs.caCertPem });
+
+    return {
+      env,
+      hostnames,
+      sink,
+      stripe,
+      platform,
+      openSql,
+      api: { host: address.address, port: address.port },
+      proxy,
+      stop,
+    };
+  } catch (error) {
+    await stop();
+    throw error;
+  }
+}

@@ -10,8 +10,13 @@
   },
   "dependencies": {
     "@community-hub/access": "workspace:*",
+    "@community-hub/api": "workspace:*",
+    "@community-hub/billing": "workspace:*",
     "@community-hub/crypto": "workspace:*",
-    "@community-hub/identity": "workspace:*"
+    "@community-hub/db": "workspace:*",
+    "@community-hub/entitlements": "workspace:*",
+    "@community-hub/identity": "workspace:*",
+    "@community-hub/kernel": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "^22.13.10",
