@@ -12,6 +12,9 @@ import {
   minorNames,
 } from "./lib/synthetic.js";
 
+// The route the admin posts when a guardian or Community Admin presses View on a minor.
+export const MINOR_VIEW_PATH = "/v1/people/minors/view";
+
 const STEP_MS = 30_000;
 
 async function createHousehold(page: Page, label: string): Promise<void> {
@@ -110,7 +113,9 @@ export const peopleFamily: Journey = {
   identity: "family",
   role: "community_admin",
   emailCodeBudget: 1,
-  allow: { console: [], requests: [] },
+  // View first asks the API for the minor's field with no fresh second factor, and the API
+  // answers 403 fresh_required. That is the product asking for the confirmation, not a failure.
+  allow: { console: [MINOR_VIEW_PATH], requests: [MINOR_VIEW_PATH] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
     const labels = householdLabels(ctx.runId);

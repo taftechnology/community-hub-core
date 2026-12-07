@@ -29,7 +29,13 @@ export const billing: Journey = {
   async run(page, ctx) {
     await signInAsOwner(page, ctx);
     await openBilling(page);
-    await page.getByText("State", { exact: true }).waitFor({ timeout: STEP_MS });
+    // A community with no billing account is on invoice, and the screen then shows only
+    // "Billing is handled by invoice." with no State row. Any other state shows the row.
+    await page
+      .getByText("State", { exact: true })
+      .or(page.getByText("Billing is handled by invoice.", { exact: true }))
+      .first()
+      .waitFor({ timeout: STEP_MS });
     await ctx.checkScreens(page);
   },
 };

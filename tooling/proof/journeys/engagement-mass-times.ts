@@ -20,7 +20,9 @@ export const engagementMassTimes: Journey = {
     await openNavScreen(page, "Engagement", "Mass Times");
     await page.getByRole("heading", { name: "Mass Times" }).waitFor({ timeout: STEP_MS });
 
-    const editor = page.getByRole("textbox").first();
+    // The schedule editor is a contenteditable with this label. The sidebar's Community picker is
+    // a plain textbox that comes earlier on the page, so an unnamed textbox would pick that.
+    const editor = page.getByRole("textbox", { name: "Schedule Content", exact: true });
     await editor.waitFor({ timeout: STEP_MS });
     await editor.fill(text);
     await page.getByRole("button", { name: "Save", exact: true }).click();
