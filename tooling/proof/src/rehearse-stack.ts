@@ -16,6 +16,7 @@ import { PROXY_PORT } from "@community-hub/local-stack/proxy";
 import type { Cleanup, RehearsalStack } from "./rehearse.js";
 import type { RunIdentity } from "./go.js";
 import type { Out } from "./out.js";
+import { LOCAL_ZONE } from "./local-names.js";
 import { serveStatic } from "./static-server.js";
 import { createLocalTarget } from "./target.js";
 
@@ -96,7 +97,7 @@ export async function startRealStack(cleanup: Cleanup, out: Out): Promise<Rehear
     target: createLocalTarget({ sink: stack.sink }),
     inputs: {
       accountId: "",
-      zone: "localhost",
+      zone: LOCAL_ZONE,
       apiUrl: `https://${stack.hostnames.api}`,
       adminUrl: `https://${stack.hostnames.admin}`,
       inboxBucket: "",

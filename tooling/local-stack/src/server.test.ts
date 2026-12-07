@@ -7,6 +7,7 @@ import { withAppTransaction, newId } from "@community-hub/db";
 import { assignPlan } from "@community-hub/entitlements";
 import { withRequest } from "@community-hub/kernel";
 import {
+  isProofInboxDomain,
   SEED_CATALOGUE_ITEMS,
   TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS,
 } from "@community-hub/api/local-seams";
@@ -57,12 +58,23 @@ describe("the stack refuses names that are not .localhost", () => {
     });
     expect(env).toMatchObject({
       COMMUNITY_HUB_ENVIRONMENT: "staging",
-      PROOF_INBOX_DOMAIN: "inbox.localhost",
+      PROOF_INBOX_DOMAIN: "inbox.proof.localhost",
       API_HOSTNAME: "api.localhost",
       ADMIN_ORIGIN: "https://admin.localhost",
       PGHOST: "localhost",
     });
     expect(env.BILLING_SECRET_ARN).toMatch(/:000000000000:secret:.+-billing-[A-Za-z0-9]{6}$/);
+  });
+
+  it("gives a proof inbox domain that the API's own validator accepts", () => {
+    const { env } = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
+    const domain = env.PROOF_INBOX_DOMAIN;
+    expect(domain).toBeDefined();
+    expect(isProofInboxDomain(domain ?? "")).toBe(true);
+    // A bare `inbox.localhost` has too few labels for the staging contract.
+    expect(isProofInboxDomain("inbox.localhost")).toBe(false);
+    // The proxy and the resolver rules still serve only `.localhost` names.
+    expect(domain?.endsWith(".localhost")).toBe(true);
   });
 });
 

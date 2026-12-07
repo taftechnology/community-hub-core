@@ -10,7 +10,7 @@ export {
 export { startServer, type SignalSource } from "./server.js";
 export type { GateRoute } from "./gate.js";
 export type { ServiceEnv } from "./env.js";
-export { readServiceEnv } from "./env.js";
+export { isProofInboxDomain, readServiceEnv } from "./env.js";
 export { SEED_CATALOGUE_ITEMS, TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS } from "./billing-admin.js";
 export {
   runProvisionOwner,

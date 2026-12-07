@@ -89,6 +89,11 @@ export function portNumber(value: string | undefined): number | undefined {
 
 const PROOF_INBOX_DOMAIN = /^inbox\.[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
+/** True for a value the service accepts as `PROOF_INBOX_DOMAIN` (staging only, enforced elsewhere). */
+export function isProofInboxDomain(value: string): boolean {
+  return PROOF_INBOX_DOMAIN.test(value);
+}
+
 const CONFIG_SET_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 const BILLING_SECRET_ARN =

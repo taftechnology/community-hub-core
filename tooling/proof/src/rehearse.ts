@@ -136,7 +136,7 @@ export async function rehearseCommand(
     }
     out.log("stack: ready");
 
-    const identity = generateRunIdentity("localhost");
+    const identity = generateRunIdentity(stack.inputs.zone);
     registerSecretValue(identity.setupCode);
     registerSecretValue(identity.ownerEmail);
     registerSecretValue(identity.organisationSlug);

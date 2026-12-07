@@ -49,8 +49,14 @@ export const LOCAL_HOSTNAMES: LocalHostnames = {
 /** The one place the local stack serves its API. Never anything but loopback. */
 export const API_BIND_HOST = "127.0.0.1";
 
+/**
+ * The zone the local rehearsal runs in. Two labels before `.localhost`, so that the inbox domain
+ * below has the shape the API requires of `PROOF_INBOX_DOMAIN` (`inbox.` and at least two labels).
+ */
+export const LOCAL_PROOF_ZONE = "proof.localhost";
+
 /** The proof inbox domain the staging-only proof path wants. Local mail never leaves the sink. */
-export const LOCAL_PROOF_INBOX_DOMAIN = "inbox.localhost";
+export const LOCAL_PROOF_INBOX_DOMAIN = `inbox.${LOCAL_PROOF_ZONE}`;
 
 /** One or more DNS labels, then `.localhost`. Nothing else. */
 const LOCALHOST_NAME = /^(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+localhost$/;

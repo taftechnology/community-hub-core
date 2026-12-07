@@ -12,6 +12,7 @@ import { JOURNEYS } from "../journeys/index.js";
 import { parseCommunitySlug, parseGoArgs, parseRunArgs, runLive } from "./live.js";
 import { reportFromKeptRun } from "./report.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
+import { LOCAL_ZONE } from "./local-names.js";
 import { launchBrowser, stagingTarget, type ProofTarget } from "./target.js";
 import { loadState, planResume } from "./state.js";
 import { readZones } from "./zones.js";
@@ -223,7 +224,7 @@ function realRehearseDeps(): RehearseDeps {
     loadResume: (dir, from) => {
       let state;
       try {
-        state = loadState(dir, { zone: "localhost", target: "local" });
+        state = loadState(dir, { zone: LOCAL_ZONE, target: "local" });
       } catch {
         return undefined;
       }

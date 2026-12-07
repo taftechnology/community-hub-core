@@ -1,9 +1,11 @@
 import { afterEach, describe, expect, it } from "vitest";
 import { LocalStackError } from "@community-hub/local-stack/errors";
+import { LOCAL_PROOF_INBOX_DOMAIN, LOCAL_PROOF_ZONE } from "@community-hub/local-stack/server";
 
 import type { BrowserHandle } from "./cli.js";
 import { reportMarkdown } from "./evidence.js";
 import { clearKnownValues, refusedKinds } from "./filter.js";
+import { LOCAL_ZONE } from "./local-names.js";
 import type { Out } from "./out.js";
 import {
   createCleanup,
@@ -59,7 +61,7 @@ function world(
     target,
     inputs: {
       accountId: "",
-      zone: "localhost",
+      zone: LOCAL_ZONE,
       apiUrl: "https://api.localhost",
       adminUrl: "https://admin.localhost",
       inboxBucket: "",
@@ -182,7 +184,21 @@ describe("rehearse: a full run", () => {
       expect(lines.join("\n")).not.toContain(secret);
     }
     expect(refusedKinds(run.setupCode ?? "")).toContain("secret-value");
-    expect(run.ownerEmail).toMatch(/^proof-owner-[a-z]{8}@inbox\.localhost$/);
+    expect(run.ownerEmail).toMatch(/^proof-owner-[a-z]{8}@inbox\.proof\.localhost$/);
+  });
+
+  it("uses the zone the local stack's proof inbox domain is made from", () => {
+    expect(LOCAL_ZONE).toBe(LOCAL_PROOF_ZONE);
+    expect(LOCAL_PROOF_INBOX_DOMAIN).toBe(`inbox.${LOCAL_ZONE}`);
+  });
+
+  it("makes an owner address that provision-owner's anchored check accepts on the stack's domain", async () => {
+    const { out } = recordingOut();
+    const w = world();
+    await rehearseCommand({ keep: false }, w.deps, out);
+    const run = w.runs[0] as RehearseRun;
+    const escaped = LOCAL_PROOF_INBOX_DOMAIN.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
+    expect(new RegExp(`^proof-owner-[a-z]{4,20}@${escaped}$`).test(run.ownerEmail)).toBe(true);
   });
 
   it("stops without opening a browser when provisioning does not say created", async () => {
