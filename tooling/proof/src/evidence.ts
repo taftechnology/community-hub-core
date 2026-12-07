@@ -168,13 +168,15 @@ export interface ExitSource {
  * On Ctrl-C, a terminate signal or a hang-up (a closed terminal), runs the cleanup and then exits 130,
  * 143 or 129, the shell's codes.
  * A cleanup that returns a promise is awaited first, for at most `capMs`, and a cleanup that
- * fails does not stop the exit. A synchronous cleanup exits at once. Returns a function that takes
+ * fails does not stop the exit. When the cap wins, `onCapped` is called once before the exit, so
+ * the caller can say the cleanup was not confirmed. A synchronous cleanup exits at once. Returns a function that takes
  * the listeners off again.
  */
 export function runAtSignal(
   proc: ExitSource,
   cleanup: () => void | Promise<void>,
   capMs: number = CLEANUP_CAP_MS,
+  onCapped?: () => void,
 ): () => void {
   const added: { signal: "SIGINT" | "SIGTERM" | "SIGHUP"; listener: () => void }[] = [];
   for (const [signal, code] of [
@@ -194,13 +196,25 @@ export function runAtSignal(
         return;
       }
       let timer: NodeJS.Timeout | undefined;
-      const cap = new Promise<void>((resolve) => {
-        timer = setTimeout(resolve, capMs);
+      const cap = new Promise<"capped">((resolve) => {
+        timer = setTimeout(() => {
+          resolve("capped");
+        }, capMs);
       });
-      void Promise.race([pending.catch(() => undefined), cap]).finally(() => {
-        clearTimeout(timer);
-        proc.exit(code);
-      });
+      void Promise.race([pending.then(() => "done" as const).catch(() => "done" as const), cap])
+        .then((winner) => {
+          if (winner === "capped") {
+            try {
+              onCapped?.();
+            } catch {
+              // A failed notice does not stop the exit.
+            }
+          }
+        })
+        .finally(() => {
+          clearTimeout(timer);
+          proc.exit(code);
+        });
     };
     proc.once(signal, listener);
     added.push({ signal, listener });

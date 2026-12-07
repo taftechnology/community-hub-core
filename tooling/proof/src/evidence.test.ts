@@ -390,6 +390,38 @@ describe("runAtSignal", () => {
     expect(CLEANUP_CAP_MS).toBe(15_000);
   });
 
+  it("calls onCapped when the cap wins, and not when the cleanup finishes in time", async () => {
+    vi.useFakeTimers();
+    const slow = fake();
+    let capped = 0;
+    runAtSignal(
+      slow.proc,
+      () => new Promise<void>(() => undefined),
+      CLEANUP_CAP_MS,
+      () => {
+        capped += 1;
+      },
+    );
+    slow.listeners.get("SIGINT")?.();
+    await vi.advanceTimersByTimeAsync(CLEANUP_CAP_MS);
+    expect(slow.exits).toEqual([130]);
+    expect(capped).toBe(1);
+
+    const quick = fake();
+    runAtSignal(
+      quick.proc,
+      async () => undefined,
+      CLEANUP_CAP_MS,
+      () => {
+        capped += 1;
+      },
+    );
+    quick.listeners.get("SIGINT")?.();
+    await vi.advanceTimersByTimeAsync(CLEANUP_CAP_MS);
+    expect(quick.exits).toEqual([130]);
+    expect(capped).toBe(1);
+  });
+
   it("exits even when the cleanup rejects", async () => {
     const { listeners, exits, proc } = fake();
     runAtSignal(proc, async () => {

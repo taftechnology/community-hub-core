@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { CLEANUP_CAP_MS } from "./evidence.js";
 import { clearKnownValues, refusedKinds } from "./filter.js";
 import {
   GoFailure,
@@ -440,6 +441,24 @@ describe("pnpm proof go", () => {
     expect(lines).toContain("secret-not-deleted");
     expect(lines).not.toContain("secret deleted=true");
     expect(world.calls).not.toContain("journeys");
+  });
+
+  it("prints secret-not-deleted when a signal's delete is not confirmed within the cap", async () => {
+    vi.useFakeTimers();
+    try {
+      const world = makeWorld({ deleteSecret: () => new Promise<void>(() => undefined) });
+      const { out, lines } = recordingOut();
+      void goCommand({ keep: false }, world.deps, out).catch(() => undefined);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(world.calls).toContain("wait:provision");
+      world.listeners.get("SIGINT")?.();
+      await vi.advanceTimersByTimeAsync(CLEANUP_CAP_MS);
+      expect(world.exits).toEqual([130]);
+      expect(lines).toContain("secret-not-deleted");
+      expect(lines).not.toContain("secret deleted=true");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("prints secret-name-busy when the name stays taken, and creates and deletes nothing", async () => {

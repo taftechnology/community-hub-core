@@ -1,7 +1,7 @@
 import { randomBytes, randomInt } from "node:crypto";
 
 import type { BrowserHandle } from "./cli.js";
-import { runAtSignal, type ExitSource } from "./evidence.js";
+import { CLEANUP_CAP_MS, runAtSignal, type ExitSource } from "./evidence.js";
 import { refusedKinds, registerSecretValue, setKnownValues } from "./filter.js";
 import type { Out } from "./out.js";
 import { preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
@@ -183,13 +183,21 @@ async function provisionOwner(deps: GoDeps, identity: RunIdentity, out: Out): Pr
     })();
     return deletion;
   };
-  const stopListening = runAtSignal(deps.proc, async () => {
-    // A create that is still in flight is waited for first, so the delete cannot run before it.
-    await creation?.catch(() => undefined);
-    if (owned) {
-      await ensureDeleted();
-    }
-  });
+  const stopListening = runAtSignal(
+    deps.proc,
+    async () => {
+      // A create that is still in flight is waited for first, so the delete cannot run before it.
+      await creation?.catch(() => undefined);
+      if (owned) {
+        await ensureDeleted();
+      }
+    },
+    CLEANUP_CAP_MS,
+    () => {
+      // The cap won: the delete was not confirmed in time, and the process is about to exit.
+      out.log("secret-not-deleted");
+    },
+  );
   try {
     // Only a name this run found free is ever created, and so only ours is ever deleted.
     await pollUntil(
