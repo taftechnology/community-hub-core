@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, statSync, symlinkSync } from "node:fs";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -31,12 +31,24 @@ const REPORT: Report = {
 };
 
 let base: string;
+const extraFolders: string[] = [];
+
+/** A temp folder the test removes afterwards, even when it fails. */
+function tempFolder(prefix: string): string {
+  const folder = mkdtempSync(join(tmpdir(), prefix));
+  extraFolders.push(folder);
+  return folder;
+}
+
 beforeEach(() => {
-  base = mkdtempSync(join(tmpdir(), "proof-evidence-test-"));
+  base = tempFolder("proof-evidence-test-");
   setKnownValues({ zone: ZONE });
 });
 afterEach(() => {
   clearKnownValues();
+  for (const folder of extraFolders.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 describe("evidence folder", () => {
@@ -191,7 +203,7 @@ describe("PROOF_OUT", () => {
   });
 
   it("is refused through a symlink that points into the repository", () => {
-    const link = join(mkdtempSync(join(tmpdir(), "proof-link-")), "out");
+    const link = join(tempFolder("proof-link-"), "out");
     symlinkSync(join(REPO, "docs"), link);
     expect(() =>
       createEvidence({
