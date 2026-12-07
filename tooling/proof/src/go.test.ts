@@ -688,6 +688,20 @@ describe("pnpm proof go --resume", () => {
     expect(lines).toEqual(["state-zone"]);
   });
 
+  it("registers the saved owner address and organisation slug with the output filter", async () => {
+    const world = makeWorld();
+    const { out } = recordingOut();
+    const dir = saved(STAGING, ["auth-owner", "billing-checkout"]);
+    clearKnownValues();
+    expect(refusedKinds(`${OWNER} proof-11112222`)).not.toContain("secret-value");
+    expect(
+      await goCommand({ keep: false, resume: "people-family", out: dir }, world.deps, out),
+    ).toBe(0);
+    expect(refusedKinds(`mail to ${OWNER}`)).toContain("secret-value");
+    expect(refusedKinds("slug proof-11112222")).toContain("secret-value");
+    expect(refusedKinds("community proof-33334444")).toContain("community-slug");
+  });
+
   it("resumes without a new owner: preflight runs, no secret is made, the saved identities are handed on", async () => {
     const world = makeWorld();
     const { out, lines } = recordingOut();

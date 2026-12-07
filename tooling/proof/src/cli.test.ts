@@ -7,6 +7,7 @@ import {
   main,
   readCommunitySlug,
   readSetupCode,
+  realRehearseDeps,
   REHEARSE_BUILD_ARGS,
   runRehearse,
   type RehearseEntry,
@@ -193,5 +194,31 @@ describe("the rehearsal's modules", () => {
       "build",
       "--filter=@community-hub/proof...",
     ]);
+  });
+});
+
+describe("the API's request log during a rehearsal", () => {
+  it("is silenced while the stack runs, and restored when it comes down", async () => {
+    const original = console.log;
+    const reached: unknown[][] = [];
+    console.log = (...args: unknown[]) => void reached.push(args);
+    const steps: (() => void | Promise<void>)[] = [];
+    try {
+      const deps = realRehearseDeps(async () => ({}) as never);
+      const { out } = recordingOut();
+      await deps.startStack(
+        { add: (step) => void steps.push(step), run: async () => undefined },
+        out,
+      );
+      console.log('{"msg":"request","requestId":"synthetic"}');
+      expect(reached).toEqual([]);
+      for (const step of steps.reverse()) {
+        await step();
+      }
+      console.log("after");
+      expect(reached).toEqual([["after"]]);
+    } finally {
+      console.log = original;
+    }
   });
 });

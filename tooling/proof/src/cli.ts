@@ -189,7 +189,7 @@ function realGoDeps(): GoDeps {
 }
 
 /** The real answers for `rehearse`: the local stack, a real browser, the real journeys. */
-function realRehearseDeps(
+export function realRehearseDeps(
   startRealStack: (cleanup: Cleanup, out: Out) => Promise<RehearsalStack>,
 ): RehearseDeps {
   return {
