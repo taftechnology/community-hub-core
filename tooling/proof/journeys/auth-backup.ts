@@ -1,4 +1,5 @@
 import type { Journey } from "../src/journey.js";
+import { SIGN_OUT_403 } from "./lib/sign-out-403.js";
 import { startAsInvitee } from "./lib/invitee.js";
 import {
   openSettingsScreen,
@@ -15,8 +16,7 @@ export const authBackup: Journey = {
   role: "staff",
   // Accept, then one sign-in with the backup code.
   emailCodeBudget: 2,
-  // Signing out loads /sign-in afresh, which the hosted admin may refuse with 403.
-  allow: { console: ["/sign-in"], requests: ["/sign-in"] },
+  allow: { console: [SIGN_OUT_403.console], requests: [SIGN_OUT_403.request] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
     await startAsInvitee(page, ctx);

@@ -2,6 +2,8 @@ import AxeBuilder from "@axe-core/playwright";
 import type { AxeResults, RunOptions } from "axe-core";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 
+import { createCollector, safeRuleId, type Diagnostics } from "./diagnostics.js";
+
 // What the harness checks on a screen. It reports counts and rule ids only: never page text, a
 // URL, a selector's content or a console message.
 
@@ -19,6 +21,8 @@ export function axeRunOptions(options: { contrast: boolean }): RunOptions {
 export interface AxeSummary {
   ruleIds: string[];
   count: number;
+  /** One entry per kept rule: its id, its impact and how many nodes it hit. No node HTML. */
+  findings: { rule: string; impact: string | null | undefined; count: number }[];
 }
 
 export function summariseAxe(
@@ -29,6 +33,11 @@ export function summariseAxe(
   return {
     ruleIds: kept.map((violation) => violation.id),
     count: kept.reduce((total, violation) => total + violation.nodes.length, 0),
+    findings: kept.map((violation) => ({
+      rule: safeRuleId(violation.id),
+      impact: violation.impact,
+      count: violation.nodes.length,
+    })),
   };
 }
 
@@ -59,15 +68,31 @@ export async function checkNoSidewaysScroll(page: Page): Promise<boolean> {
 
 // ---- console errors and failed requests -------------------------------------------------------
 
-export interface Allow {
-  /** Fixed path patterns: an exact path, or a prefix ending in `*`. Never a host. */
-  console: readonly string[];
-  requests: readonly string[];
+/** A fixed path, plus optional narrowing. A narrower entry allows only what it names. */
+export interface AllowRule {
+  path: string;
+  /** For a console error, the status in "responded with a status of N". */
+  status?: number;
+  method?: string;
+  resourceType?: string;
 }
 
-function assertPaths(entries: readonly string[]): void {
+export type AllowEntry = string | AllowRule;
+
+export interface Allow {
+  /** Fixed path patterns: an exact path, or a prefix ending in `*`. Never a host. */
+  console: readonly AllowEntry[];
+  requests: readonly AllowEntry[];
+}
+
+export function allowRule(entry: AllowEntry): AllowRule {
+  return typeof entry === "string" ? { path: entry } : entry;
+}
+
+function assertPaths(entries: readonly AllowEntry[]): void {
   for (const entry of entries) {
-    if (!entry.startsWith("/") || entry.startsWith("//") || entry.includes("://")) {
+    const path = allowRule(entry).path;
+    if (!path.startsWith("/") || path.startsWith("//") || path.includes("://")) {
       throw new Error("allow-list entries must be fixed paths");
     }
   }
@@ -81,42 +106,95 @@ function pathOf(url: string): string {
   }
 }
 
-function allowed(path: string, entries: readonly string[]): boolean {
-  return entries.some((entry) =>
-    entry.endsWith("*") ? path.startsWith(entry.slice(0, -1)) : path === entry,
-  );
+export interface Observed {
+  path: string;
+  status?: number | undefined;
+  method?: string | undefined;
+  resourceType?: string | undefined;
+}
+
+/** True when the observation matches an entry on its path and on every field the entry names. */
+export function allowed(observed: Observed, entries: readonly AllowEntry[]): boolean {
+  return entries.some((entry) => {
+    const rule = allowRule(entry);
+    const pathOk = rule.path.endsWith("*")
+      ? observed.path.startsWith(rule.path.slice(0, -1))
+      : observed.path === rule.path;
+    return (
+      pathOk &&
+      (rule.status === undefined || rule.status === observed.status) &&
+      (rule.method === undefined || rule.method === observed.method) &&
+      (rule.resourceType === undefined || rule.resourceType === observed.resourceType)
+    );
+  });
+}
+
+/** The status a failed-resource console message names, if it names one. */
+export function statusInMessage(text: string): number | undefined {
+  const match = /status of (\d{3})\b/.exec(text);
+  return match?.[1] === undefined ? undefined : Number(match[1]);
 }
 
 export interface Watch {
   attach(page: Page): void;
   counts(): { console: number; requests: number };
+  /** What the problems were: methods, id-free paths, statuses and short categories only. */
+  details(): Diagnostics;
 }
 
-/** Counts only. It keeps no message text and no URL. */
+/** Counts the problems, and keeps only what `diagnostics.ts` allows: never a host or a body. */
 export function createWatch(allow: Allow): Watch {
   assertPaths(allow.console);
   assertPaths(allow.requests);
   let consoleErrors = 0;
   let failedRequests = 0;
+  const found = createCollector();
   return {
     attach(page) {
       page.on("console", (message) => {
-        if (message.type() === "error" && !allowed(pathOf(message.location().url), allow.console)) {
+        if (message.type() !== "error") {
+          return;
+        }
+        const text = message.text();
+        const observed = {
+          path: pathOf(message.location().url),
+          status: statusInMessage(text),
+        };
+        if (!allowed(observed, allow.console)) {
           consoleErrors += 1;
+          found.addConsole(message.type(), text);
         }
       });
       page.on("requestfailed", (request) => {
-        if (!allowed(pathOf(request.url()), allow.requests)) {
+        const observed = {
+          path: pathOf(request.url()),
+          method: request.method(),
+          resourceType: request.resourceType(),
+        };
+        if (!allowed(observed, allow.requests)) {
           failedRequests += 1;
+          found.addRequest(request.method(), request.url(), 0);
         }
       });
       page.on("response", (response) => {
-        if (response.status() >= 400 && !allowed(pathOf(response.url()), allow.requests)) {
+        if (response.status() < 400) {
+          return;
+        }
+        const request = response.request();
+        const observed = {
+          path: pathOf(response.url()),
+          status: response.status(),
+          method: request.method(),
+          resourceType: request.resourceType(),
+        };
+        if (!allowed(observed, allow.requests)) {
           failedRequests += 1;
+          found.addRequest(request.method(), response.url(), response.status());
         }
       });
     },
     counts: () => ({ console: consoleErrors, requests: failedRequests }),
+    details: () => found.snapshot(),
     toJSON: () => ({ console: consoleErrors, requests: failedRequests }),
   } as Watch;
 }

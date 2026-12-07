@@ -2,6 +2,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import type { Diagnostics } from "./diagnostics.js";
 import { assertSafe } from "./filter.js";
 import type { Out } from "./out.js";
 
@@ -11,6 +12,8 @@ export interface JourneyResult {
   durationMs: number;
   checks: Record<string, number>;
   note?: string;
+  /** Why a check failed: rule ids, methods, id-free paths, statuses. Kept in the JSON only. */
+  diagnostics?: Diagnostics;
 }
 
 export interface Report {

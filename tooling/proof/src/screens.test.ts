@@ -10,8 +10,10 @@ import {
   createWatch,
   failureScreenshot,
   goToScreen,
+  allowed,
   hasNoSidewaysScroll,
   maskSelectors,
+  statusInMessage,
   newScreenContext,
   openAdminRoot,
   summariseAxe,
@@ -38,13 +40,14 @@ describe("axe wrapper", () => {
     const summary = summariseAxe(results, []);
     expect(summary.ruleIds).toContain("label");
     expect(summary.count).toBeGreaterThan(0);
+    expect(summary.findings.find((finding) => finding.rule === "label")?.impact).toBe("critical");
     expect(JSON.stringify(summary)).not.toContain("<input");
   });
 
   it("passes a clean page", async () => {
     document.body.innerHTML = `<main><h1>Page</h1><label>Name <input type="text" /></label></main>`;
     const results = await axe.run(document.body, axeRunOptions({ contrast: false }));
-    expect(summariseAxe(results, [])).toEqual({ ruleIds: [], count: 0 });
+    expect(summariseAxe(results, [])).toEqual({ ruleIds: [], count: 0, findings: [] });
   });
 
   it("drops a rule on the allow-list and keeps the rest", async () => {
@@ -71,18 +74,22 @@ describe("console and request watch", () => {
     } as unknown as Page;
     return { page, fire: (event: string, arg: unknown) => handlers.get(event)?.(arg) };
   }
-  const consoleError = (path: string) => ({
+  const HOST = "https://host.example.invalid";
+  const consoleError = (path: string, text = "message text that must not be kept") => ({
     type: () => "error",
-    text: () => "message text that must not be kept",
-    location: () => ({ url: `https://host.example.invalid${path}` }),
+    text: () => text,
+    location: () => ({ url: `${HOST}${path}` }),
   });
-  const failedRequest = (path: string) => ({
-    url: () => `https://host.example.invalid${path}`,
+  const failedRequest = (path: string, method = "GET", resourceType = "fetch") => ({
+    url: () => `${HOST}${path}`,
+    method: () => method,
+    resourceType: () => resourceType,
     failure: () => ({ errorText: "net::ERR_X" }),
   });
-  const response = (path: string, status: number) => ({
+  const response = (path: string, status: number, method = "GET", resourceType = "fetch") => ({
     status: () => status,
-    url: () => `https://host.example.invalid${path}`,
+    url: () => `${HOST}${path}`,
+    request: () => ({ method: () => method, resourceType: () => resourceType }),
   });
 
   it("counts console errors and failed requests outside the allow-list", () => {
@@ -91,7 +98,11 @@ describe("console and request watch", () => {
     watch.attach(page);
     fire("console", consoleError("/known"));
     fire("console", consoleError("/other"));
-    fire("console", { type: () => "log", text: () => "x", location: () => ({ url: "" }) });
+    fire("console", {
+      type: () => "log",
+      text: () => "x",
+      location: () => ({ url: "" }),
+    });
     fire("requestfailed", failedRequest("/v1/auth/session"));
     fire("requestfailed", failedRequest("/v1/people"));
     fire("response", response("/v1/people", 500));
@@ -99,12 +110,71 @@ describe("console and request watch", () => {
     expect(watch.counts()).toEqual({ console: 1, requests: 2 });
   });
 
-  it("keeps no message text or URL", () => {
+  it("allows only the status, method and resource type an entry names", () => {
+    const { page, fire } = pageWithHandlers();
+    const watch = createWatch({
+      console: [{ path: "/sign-in", status: 403 }],
+      requests: [{ path: "/sign-in", status: 403, method: "GET", resourceType: "document" }],
+    });
+    watch.attach(page);
+    // Exactly the sign-out document's 403 and its console error: allowed.
+    fire("response", response("/sign-in", 403, "GET", "document"));
+    fire(
+      "console",
+      consoleError(
+        "/sign-in",
+        "Failed to load resource: the server responded with a status of 403 ()",
+      ),
+    );
+    expect(watch.counts()).toEqual({ console: 0, requests: 0 });
+    // Anything broader still counts: another status, another method, another resource type, another
+    // path, a failure with no response, and a console error that names another status.
+    fire("response", response("/sign-in", 500, "GET", "document"));
+    fire("response", response("/sign-in", 403, "POST", "document"));
+    fire("response", response("/sign-in", 403, "GET", "fetch"));
+    fire("response", response("/sign-in/other", 403, "GET", "document"));
+    fire("requestfailed", failedRequest("/sign-in", "GET", "document"));
+    fire(
+      "console",
+      consoleError(
+        "/sign-in",
+        "Failed to load resource: the server responded with a status of 500 ()",
+      ),
+    );
+    fire("console", consoleError("/sign-in", "an error with no status"));
+    expect(watch.counts()).toEqual({ console: 2, requests: 5 });
+  });
+
+  it("matches statuses in console messages and prefix entries", () => {
+    expect(
+      statusInMessage("Failed to load resource: the server responded with a status of 403 ()"),
+    ).toBe(403);
+    expect(statusInMessage("no status here")).toBeUndefined();
+    expect(allowed({ path: "/v1/auth/x" }, ["/v1/auth/*"])).toBe(true);
+    expect(allowed({ path: "/v1/other" }, ["/v1/auth/*"])).toBe(false);
+    expect(allowed({ path: "/a", status: 403 }, [{ path: "/a" }])).toBe(true);
+    expect(allowed({ path: "/a" }, [{ path: "/a", status: 403 }])).toBe(false);
+  });
+
+  it("keeps only methods, id-free paths, statuses and short categories: no host, query or id", () => {
     const { page, fire } = pageWithHandlers();
     const watch = createWatch({ console: [], requests: [] });
     watch.attach(page);
-    fire("console", consoleError("/x"));
-    expect(JSON.stringify(watch)).not.toContain("message text");
+    fire(
+      "response",
+      response("/v1/people/0a1b2c3d-1111-2222-3333-444455556666/view?x=secret", 500, "POST"),
+    );
+    fire(
+      "console",
+      consoleError("/x", "Failed to load resource: the server responded with a status of 500 ()"),
+    );
+    const kept = JSON.stringify(watch.details());
+    expect(kept).toContain("/v1/people/:id/view");
+    expect(kept).toContain("status of 500");
+    for (const never of ["example", "host", "secret", "0a1b2c3d", "?", "https"]) {
+      expect(kept).not.toContain(never);
+    }
+    expect(JSON.stringify(watch)).not.toContain("status of");
     expect(JSON.stringify(watch.counts())).not.toContain("example");
   });
 
@@ -112,6 +182,7 @@ describe("console and request watch", () => {
     "refuses an allow-list entry that is not a fixed path: %s",
     (entry) => {
       expect(() => createWatch({ console: [entry], requests: [] })).toThrow();
+      expect(() => createWatch({ console: [], requests: [{ path: entry }] })).toThrow();
     },
   );
 });

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { addressFor, identityFor } from "../src/journey.js";
 import { MAX_STARTS_PER_HOUR } from "../src/limits.js";
+import { allowRule } from "../src/screens.js";
 import { JOURNEYS } from "./index.js";
 
 describe("the registered journeys", () => {
@@ -87,9 +88,31 @@ describe("the registered journeys", () => {
   it("declare only fixed path patterns, never a hostname", () => {
     for (const journey of JOURNEYS) {
       for (const entry of [...journey.allow.console, ...journey.allow.requests]) {
-        expect(entry.startsWith("/")).toBe(true);
-        expect(entry.startsWith("//")).toBe(false);
-        expect(entry).not.toContain("://");
+        const path = allowRule(entry).path;
+        expect(path.startsWith("/")).toBe(true);
+        expect(path.startsWith("//")).toBe(false);
+        expect(path).not.toContain("://");
+      }
+    }
+  });
+
+  it("allow only the sign-out document's 403 and its console error, and the one View 403, by status and method", () => {
+    for (const name of ["auth-invite-passkey", "auth-backup"]) {
+      const allow = JOURNEYS.find((journey) => journey.name === name)?.allow;
+      expect(allow?.requests).toEqual([
+        { path: "/sign-in", status: 403, method: "GET", resourceType: "document" },
+      ]);
+      expect(allow?.console).toEqual([{ path: "/sign-in", status: 403 }]);
+    }
+    const family = JOURNEYS.find((journey) => journey.name === "people-family")?.allow;
+    expect(family?.requests).toEqual([
+      { path: "/v1/people/minors/view", status: 403, method: "POST" },
+    ]);
+    expect(family?.console).toEqual([{ path: "/v1/people/minors/view", status: 403 }]);
+    // No other journey allows anything.
+    for (const journey of JOURNEYS) {
+      if (!["auth-invite-passkey", "auth-backup", "people-family"].includes(journey.name)) {
+        expect(journey.allow).toEqual({ console: [], requests: [] });
       }
     }
   });

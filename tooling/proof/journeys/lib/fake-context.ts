@@ -1,3 +1,4 @@
+import { createCollector } from "../../src/diagnostics.js";
 import type { JourneyContext } from "../../src/journey.js";
 import { SecretStore } from "../../src/secrets.js";
 
@@ -24,6 +25,7 @@ export function fakeContext(overrides: Partial<JourneyContext> = {}): JourneyCon
     journey: {} as JourneyContext["journey"],
     email: "proof-journey-abcdefgh@inbox.staging.example.test",
     checks: { screens: 0 },
+    diagnostics: createCollector(),
     startEmailCode: () => undefined,
     checkScreens: async () => undefined,
     ...overrides,

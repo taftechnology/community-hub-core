@@ -1,5 +1,6 @@
 import type { Page } from "@playwright/test";
 
+import { createCollector, type DiagnosticsCollector } from "./diagnostics.js";
 import type { InboxDeps } from "./inbox.js";
 import type { Limiter } from "./limits.js";
 import type { Out } from "./out.js";
@@ -64,6 +65,8 @@ export interface JourneyContext extends RunBase {
   email: string;
   /** Violation counts by name, plus `screens`, the number of screen checks made. */
   checks: Record<string, number>;
+  /** What the problems were, for the kept report: rule ids, methods, id-free paths, statuses. */
+  diagnostics: DiagnosticsCollector;
   /** Call before every "Send code" click. Throws past the journey's budget or the hourly limit. */
   startEmailCode(): void;
   /** Axe and sideways scroll at 1280 px light, then at 375 px dark, on the page as it is now. */
@@ -95,13 +98,18 @@ export function createJourneyContext(
   email: string,
 ): JourneyContext {
   const checks: Record<string, number> = { screens: 0 };
+  const diagnostics = createCollector();
   let starts = 0;
   const add = (name: string, amount: number): void => {
     checks[name] = (checks[name] ?? 0) + amount;
   };
   async function checkOne(page: Page): Promise<void> {
     add("screens", 1);
-    add("axe", (await checkAxe(page)).count);
+    const axe = await checkAxe(page);
+    add("axe", axe.count);
+    for (const finding of axe.findings) {
+      diagnostics.addAxe(finding.rule, finding.impact, finding.count);
+    }
     if (!(await checkNoSidewaysScroll(page))) {
       add("sideways", 1);
     }
@@ -111,6 +119,7 @@ export function createJourneyContext(
     journey,
     email,
     checks,
+    diagnostics,
     startEmailCode() {
       if (starts >= journey.emailCodeBudget) {
         throw new Error("email-code budget for this journey is used up");

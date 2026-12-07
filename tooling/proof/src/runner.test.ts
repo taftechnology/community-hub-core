@@ -1,6 +1,7 @@
 import type { Page } from "@playwright/test";
 import { describe, expect, it } from "vitest";
 
+import { createCollector } from "./diagnostics.js";
 import { createLimiter } from "./limits.js";
 import { createOut } from "./out.js";
 import { SecretStore } from "./secrets.js";
@@ -51,7 +52,11 @@ function makeDeps() {
       calls.push(`shot:${j.name}`);
     },
     makeContext(j) {
-      return { journey: j, checks: {} } as unknown as JourneyContext;
+      return {
+        journey: j,
+        checks: {},
+        diagnostics: createCollector(),
+      } as unknown as JourneyContext;
     },
   };
   return { deps, calls, lines };
@@ -109,7 +114,11 @@ describe("runJourneys", () => {
   it("fails a journey whose screen checks found problems", async () => {
     const { deps } = makeDeps();
     deps.makeContext = (j) =>
-      ({ journey: j, checks: { screens: 2, axe: 1 } }) as unknown as JourneyContext;
+      ({
+        journey: j,
+        checks: { screens: 2, axe: 1 },
+        diagnostics: createCollector(),
+      }) as unknown as JourneyContext;
     const { results } = await runJourneys([journey("one", 1, async () => undefined)], deps);
     expect(results[0]?.status).toBe("failed");
     expect(results[0]?.checks).toMatchObject({ screens: 2, axe: 1 });
@@ -193,5 +202,54 @@ describe("createJourneyContext", () => {
     }
     const again = createJourneyContext(shared, j, "x@y.invalid");
     expect(() => again.startEmailCode()).toThrow();
+  });
+});
+
+describe("what the report says about a failed journey", () => {
+  it("names the axe rule and impact, the request's method, id-free path and status, and the console category", async () => {
+    const { deps, lines } = makeDeps();
+    const watch = createCollector();
+    watch.addRequest("POST", "https://admin.example.test/v1/people/12345/view?x=1", 500);
+    watch.addConsole(
+      "error",
+      "Failed to load resource: the server responded with a status of 500 ()",
+    );
+    deps.openPage = async (j) => ({
+      page: {} as Page,
+      counts: () => ({ console: 1, requests: 1 }),
+      details: () => watch.snapshot(),
+      close: async () => void j,
+    });
+    deps.makeContext = (j) => {
+      const diagnostics = createCollector();
+      diagnostics.addAxe("label", "critical", 2);
+      return {
+        journey: j,
+        checks: { screens: 2, axe: 2 },
+        diagnostics,
+      } as unknown as JourneyContext;
+    };
+    const { results } = await runJourneys([journey("one", 1, async () => undefined)], deps);
+    const result = results[0];
+    expect(result?.status).toBe("failed");
+    expect(result?.note).toContain("axe: label critical x2");
+    expect(result?.note).toContain("POST /v1/people/:id/view 500 x1");
+    expect(result?.note).toContain("status of 500");
+    expect(result?.diagnostics?.axe).toEqual([{ rule: "label", impact: "critical", count: 2 }]);
+    expect(result?.diagnostics?.requests).toEqual([
+      { method: "POST", path: "/v1/people/:id/view", status: 500, count: 1 },
+    ]);
+    const shown = lines.join("");
+    expect(shown).toContain("journey one: failed (problems:");
+    for (const never of ["example", "12345", "?x=1", "https"]) {
+      expect(shown).not.toContain(never);
+      expect(JSON.stringify(result)).not.toContain(never);
+    }
+  });
+
+  it("keeps the diagnostics out of a passing journey's result", async () => {
+    const { deps } = makeDeps();
+    const { results } = await runJourneys([journey("one", 1, async () => undefined)], deps);
+    expect(results[0]?.diagnostics).toBeUndefined();
   });
 });

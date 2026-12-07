@@ -1,7 +1,15 @@
 import type { Page } from "@playwright/test";
 
+import {
+  describeDiagnostics,
+  EMPTY_DIAGNOSTICS,
+  hasDiagnostics,
+  mergeDiagnostics,
+  type Diagnostics,
+} from "./diagnostics.js";
 import type { JourneyResult } from "./evidence.js";
 import type { Journey, JourneyContext } from "./journey.js";
+import { refusedKinds } from "./filter.js";
 import { describeError, type Out } from "./out.js";
 
 export const OWNER_JOURNEY = "auth-owner";
@@ -14,6 +22,8 @@ export interface RunnerDeps {
   openPage(journey: Journey): Promise<{
     page: Page;
     counts(): { console: number; requests: number };
+    /** What the console and request problems were. Absent in a test that has none. */
+    details?(): Diagnostics;
     close(): Promise<void>;
   }>;
   /** A masked screenshot into the run's evidence folder. */
@@ -70,6 +80,20 @@ function withLimit(work: Promise<void>, limitMs: number): Promise<void> {
   });
 }
 
+function collect(ctx: JourneyContext, opened: { details?(): Diagnostics }): Diagnostics {
+  return mergeDiagnostics(ctx.diagnostics.snapshot(), opened.details?.() ?? EMPTY_DIAGNOSTICS);
+}
+
+/** `problems: axe, requests` plus what they were. Falls back to the names if the detail is refused. */
+function problemNote(names: readonly string[], diagnostics: Diagnostics): string {
+  const head = `problems: ${names.join(", ")}`;
+  const detail = describeDiagnostics(diagnostics);
+  if (detail === "" || refusedKinds(detail).length > 0) {
+    return head;
+  }
+  return `${head} (${detail})`;
+}
+
 async function runOne(journey: Journey, deps: RunnerDeps): Promise<JourneyResult> {
   const started = deps.now();
   let opened: Awaited<ReturnType<RunnerDeps["openPage"]>>;
@@ -89,6 +113,7 @@ async function runOne(journey: Journey, deps: RunnerDeps): Promise<JourneyResult
   const ctx = deps.makeContext(journey, opened.page);
   let status: JourneyResult["status"] = "passed";
   let note: string | undefined;
+  let diagnostics: Diagnostics = EMPTY_DIAGNOSTICS;
   try {
     const work = journey.run(opened.page, ctx);
     work.catch(() => undefined);
@@ -101,7 +126,10 @@ async function runOne(journey: Journey, deps: RunnerDeps): Promise<JourneyResult
     );
     if (problems.length > 0) {
       status = "failed";
-      note = `problems: ${problems.map(([name]) => name).join(", ")}`;
+      note = problemNote(
+        problems.map(([name]) => name),
+        collect(ctx, opened),
+      );
     }
   } catch (error) {
     status = "failed";
@@ -113,6 +141,7 @@ async function runOne(journey: Journey, deps: RunnerDeps): Promise<JourneyResult
       deps.out.error(shotError, `${journey.name}-screenshot`);
     }
   } finally {
+    diagnostics = collect(ctx, opened);
     await opened.close().catch(() => undefined);
   }
   const result: JourneyResult = {
@@ -124,7 +153,14 @@ async function runOne(journey: Journey, deps: RunnerDeps): Promise<JourneyResult
   if (note !== undefined) {
     result.note = note;
   }
-  deps.out.log(`journey ${journey.name}: ${status}`);
+  if (status === "failed" && hasDiagnostics(diagnostics)) {
+    result.diagnostics = diagnostics;
+  }
+  deps.out.log(
+    note === undefined
+      ? `journey ${journey.name}: ${status}`
+      : `journey ${journey.name}: ${status} (${note})`,
+  );
   return result;
 }
 

@@ -1,5 +1,6 @@
 import { addVirtualPasskey } from "../src/passkey.js";
 import type { Journey } from "../src/journey.js";
+import { SIGN_OUT_403 } from "./lib/sign-out-403.js";
 import { openSettingsScreen } from "./lib/sign-in.js";
 import { startAsInvitee } from "./lib/invitee.js";
 import {
@@ -17,8 +18,7 @@ export const authInvitePasskey: Journey = {
   role: "staff",
   // Accept, sign in, sign in with the passkey.
   emailCodeBudget: 3,
-  // Signing out loads /sign-in afresh, which the hosted admin may refuse with 403.
-  allow: { console: ["/sign-in"], requests: ["/sign-in"] },
+  allow: { console: [SIGN_OUT_403.console], requests: [SIGN_OUT_403.request] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
     const passkey = await addVirtualPasskey(page);

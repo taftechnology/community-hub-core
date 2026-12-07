@@ -52,8 +52,10 @@ describe("billing", () => {
 
 describe("people-family", () => {
   it("allows the one expected 403 from the first View, which asks for a fresh second factor", () => {
-    expect(peopleFamily.allow.console).toEqual([MINOR_VIEW_PATH]);
-    expect(peopleFamily.allow.requests).toEqual([MINOR_VIEW_PATH]);
+    expect(peopleFamily.allow.console).toEqual([{ path: MINOR_VIEW_PATH, status: 403 }]);
+    expect(peopleFamily.allow.requests).toEqual([
+      { path: MINOR_VIEW_PATH, status: 403, method: "POST" },
+    ]);
     expect(MINOR_VIEW_PATH).toBe("/v1/people/minors/view");
   });
 });
