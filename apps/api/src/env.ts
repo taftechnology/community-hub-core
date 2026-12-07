@@ -55,6 +55,8 @@ export type ServiceEnv = {
   BILLING_SECRET_ARN?: string;
   ADMIN_ORIGIN?: string;
   OPS_STATIC_DIR?: string;
+  /** Staging only: the domain whose mail the proof harness reads. */
+  PROOF_INBOX_DOMAIN?: string;
   FILES?: FilesEnv;
 };
 
@@ -84,6 +86,8 @@ export function portNumber(value: string | undefined): number | undefined {
   }
   return parsed;
 }
+
+const PROOF_INBOX_DOMAIN = /^inbox\.[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 const CONFIG_SET_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -199,6 +203,13 @@ export function readServiceEnv(
     return { ok: false };
   }
 
+  const proofInboxDomain = text(source, "PROOF_INBOX_DOMAIN");
+  if (proofInboxDomain !== undefined) {
+    if (hubEnv === "prod" || !PROOF_INBOX_DOMAIN.test(proofInboxDomain)) {
+      return { ok: false };
+    }
+  }
+
   const filesBucket = text(source, "FILES_BUCKET");
   const publicFilesBucket = text(source, "PUBLIC_FILES_BUCKET");
   const publicFilesBaseUrl = text(source, "PUBLIC_FILES_BASE_URL");
@@ -295,6 +306,10 @@ export function readServiceEnv(
   const opsStaticDir = text(source, "OPS_STATIC_DIR");
   if (opsStaticDir !== undefined) {
     env.OPS_STATIC_DIR = opsStaticDir;
+  }
+
+  if (proofInboxDomain !== undefined) {
+    env.PROOF_INBOX_DOMAIN = proofInboxDomain;
   }
 
   if (filesEnv !== undefined) {

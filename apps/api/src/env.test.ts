@@ -547,4 +547,47 @@ describe("readServiceEnv", () => {
       ).toEqual({ ok: false });
     });
   });
+
+  describe("PROOF_INBOX_DOMAIN", () => {
+    const domain = "inbox.staging.example.test";
+
+    it("is read on staging", () => {
+      const read = readServiceEnv({ ...complete(), PROOF_INBOX_DOMAIN: domain }, pem);
+      expect(read.ok).toBe(true);
+      if (read.ok) {
+        expect(read.env.PROOF_INBOX_DOMAIN).toBe(domain);
+      }
+    });
+
+    it("is undefined when unset on staging", () => {
+      const read = readServiceEnv(complete(), pem);
+      expect(read.ok).toBe(true);
+      if (read.ok) {
+        expect(read.env.PROOF_INBOX_DOMAIN).toBeUndefined();
+      }
+    });
+
+    it("is refused in prod", () => {
+      expect(
+        readServiceEnv(
+          { ...complete(), COMMUNITY_HUB_ENVIRONMENT: "prod", PROOF_INBOX_DOMAIN: domain },
+          pem,
+        ),
+      ).toEqual({ ok: false });
+    });
+
+    it.each([
+      "Inbox.staging.example.test",
+      "inbox.Staging.example.test",
+      "mail.staging.example.test",
+      "inbox.staging.example.test.",
+      "https://inbox.staging.example.test",
+      "inbox.example",
+      "inbox.",
+    ])("fails startup for the value %s", (value) => {
+      expect(readServiceEnv({ ...complete(), PROOF_INBOX_DOMAIN: value }, pem)).toEqual({
+        ok: false,
+      });
+    });
+  });
 });
