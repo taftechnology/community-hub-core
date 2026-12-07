@@ -107,5 +107,11 @@ export default defineModule({
     "setup_codes.expires_at": "internal",
     "setup_codes.failed_attempts": "internal",
     "setup_codes.created_at": "internal",
+    "session_events.id": "internal",
+    "session_events.user_id": "internal",
+    "session_events.action": "internal",
+    "session_events.method": "internal",
+    "session_events.refresh_family": "internal",
+    "session_events.occurred_at": "internal",
   },
 });
