@@ -139,9 +139,13 @@ export function safeTarget(raw: string): string | undefined {
   }
   // Every attribute value (quoted or bare) becomes an ellipsis: it can name a contact.
   const valueless = masked.replace(
-    /\[\s*([\w-]+)\s*([~|^$*]?=)\s*(?:"[^"]*"|'[^']*'|[^\]\s]*)(?:\s+[iIsS])?\s*\]/g,
+    /\[\s*([\w-]+)\s*([~|^$*]?=)\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\]\s]*)(?:\s+[iIsS])?\s*\]/g,
     '[$1$2"…"]',
   );
+  // Fail closed: a quote left outside an ellipsis could carry a name, so the target is dropped.
+  if (/["']/.test(valueless.replace(/"…"/g, ""))) {
+    return undefined;
+  }
   const kept = valueless
     .replace(/[^A-Za-z0-9_#.:>()[\]="\-, *+~…]/g, "")
     .trim()

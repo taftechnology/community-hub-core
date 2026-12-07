@@ -259,6 +259,19 @@ describe("which screen and which element", () => {
     expect(safeTarget('li[data-x="a"] > b[data-y="b"]')).toBe('li[data-x="…"] > b[data-y="…"]');
   });
 
+  it("replaces a value that holds an escaped quote whole", () => {
+    expect(safeTarget('button[aria-label="Delete O\\"Brien Proofabc"]')).toBe(
+      'button[aria-label="…"]',
+    );
+    expect(safeTarget("a[title='It\\'s Proofabc']")).toBe('a[title="…"]');
+  });
+
+  it("drops a target with an unterminated quote, so no name is kept", () => {
+    expect(safeTarget('button[aria-label="Delete Proofadult Proofabc"')).toBeUndefined();
+    expect(safeTarget("a[title='Proofadult")).toBeUndefined();
+    expect(safeTarget('li:has-text("Proofadult Proofabc")')).toBeUndefined();
+  });
+
   it("drops a target holding an address, a host, a url or the run's values", () => {
     for (const bad of [
       'a[href="mailto:who@example.test"]',
