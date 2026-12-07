@@ -10,7 +10,6 @@ CREATE TABLE "identity"."session_events" (
 	CONSTRAINT "session_events_method_action" CHECK (("identity"."session_events"."method" is not null) = ("identity"."session_events"."action" = 'signed_in'))
 );
 --> statement-breakpoint
-ALTER TABLE "identity"."session_events" ADD CONSTRAINT "session_events_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "identity"."users"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
 CREATE INDEX "session_events_user_id_occurred_at_idx" ON "identity"."session_events" USING btree ("user_id","occurred_at");
 --> statement-breakpoint
 REVOKE UPDATE, DELETE, TRUNCATE ON identity.session_events FROM identity, PUBLIC;

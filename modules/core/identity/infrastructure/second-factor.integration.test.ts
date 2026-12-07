@@ -3123,6 +3123,262 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
       ).toHaveLength(0);
     });
   });
+
+  // Pin 15b
+  it("b2 pin 15b: confirmTotpSetup writes one signed_in row with method factor_setup and the session refresh_family", async () => {
+    const now = new Date("2026-12-07T04:00:00.000Z");
+    await withSql(async (sql) => {
+      const enrolled = await enrolTotpForTest(sql, kms, KEY_ARN, {
+        email: "b2-pin15b@example.test",
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+
+      const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, enrolled.tokens.accessToken);
+      const [sessionRow] = await sql<{ refresh_family: string }[]>`
+        select refresh_family::text
+        from identity.sessions
+        where access_hash = ${accessHash}
+      `;
+      expect(sessionRow).toBeDefined();
+
+      const events = await sql<
+        {
+          user_id: string;
+          action: string;
+          method: string | null;
+          refresh_family: string;
+          occurred_at: Date;
+        }[]
+      >`
+        select user_id::text, action, method, refresh_family::text, occurred_at
+        from identity.session_events
+        where user_id = ${enrolled.tokens.userId}
+      `;
+      expect(events).toEqual([
+        {
+          user_id: enrolled.tokens.userId,
+          action: "signed_in",
+          method: "factor_setup",
+          refresh_family: sessionRow!.refresh_family,
+          occurred_at: now,
+        },
+      ]);
+    });
+  });
+
+  // Pin 15c
+  it("b2 pin 15c: verifySecondStep with totp writes one signed_in row with method totp and the session refresh_family", async () => {
+    const now = new Date("2026-12-07T05:00:00.000Z");
+    const t1 = new Date("2026-12-07T05:05:00.000Z");
+    await withSql(async (sql) => {
+      const enrolled = await enrolTotpForTest(sql, kms, KEY_ARN, {
+        email: "b2-pin15c@example.test",
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId: enrolled.tokens.userId,
+        now: t1,
+        kind: "second_factor",
+      });
+      const verified = await verifySecondStep(sql, kms, KEY_ARN, {
+        accessToken: sf.accessToken,
+        now: t1,
+        method: "totp",
+        code: totpCode(enrolled.key, stepAt(t1)),
+      });
+      expect(verified.outcome).toBe("verified");
+      if (verified.outcome !== "verified") {
+        throw new Error("expected verified");
+      }
+
+      const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, verified.tokens.accessToken);
+      const [sessionRow] = await sql<{ refresh_family: string }[]>`
+        select refresh_family::text
+        from identity.sessions
+        where access_hash = ${accessHash}
+      `;
+      expect(sessionRow).toBeDefined();
+
+      const events = await sql<
+        {
+          user_id: string;
+          action: string;
+          method: string | null;
+          refresh_family: string;
+          occurred_at: Date;
+        }[]
+      >`
+        select user_id::text, action, method, refresh_family::text, occurred_at
+        from identity.session_events
+        where user_id = ${enrolled.tokens.userId} and occurred_at = ${t1.toISOString()}::timestamptz
+      `;
+      expect(events).toEqual([
+        {
+          user_id: enrolled.tokens.userId,
+          action: "signed_in",
+          method: "totp",
+          refresh_family: sessionRow!.refresh_family,
+          occurred_at: t1,
+        },
+      ]);
+    });
+  });
+
+  // Pin 15d
+  it("b2 pin 15d: verifySecondStep with backup_code writes one signed_in row with method backup_code and the session refresh_family", async () => {
+    const now = new Date("2026-12-07T06:00:00.000Z");
+    const t1 = new Date("2026-12-07T06:05:00.000Z");
+    await withSql(async (sql) => {
+      const enrolled = await enrolTotpForTest(sql, kms, KEY_ARN, {
+        email: "b2-pin15d@example.test",
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId: enrolled.tokens.userId,
+        now: t1,
+        kind: "second_factor",
+      });
+      const verified = await verifySecondStep(sql, kms, KEY_ARN, {
+        accessToken: sf.accessToken,
+        now: t1,
+        method: "backup_code",
+        code: enrolled.backupCodes[0]!,
+      });
+      expect(verified.outcome).toBe("verified");
+      if (verified.outcome !== "verified") {
+        throw new Error("expected verified");
+      }
+
+      const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, verified.tokens.accessToken);
+      const [sessionRow] = await sql<{ refresh_family: string }[]>`
+        select refresh_family::text
+        from identity.sessions
+        where access_hash = ${accessHash}
+      `;
+      expect(sessionRow).toBeDefined();
+
+      const events = await sql<
+        {
+          user_id: string;
+          action: string;
+          method: string | null;
+          refresh_family: string;
+          occurred_at: Date;
+        }[]
+      >`
+        select user_id::text, action, method, refresh_family::text, occurred_at
+        from identity.session_events
+        where user_id = ${enrolled.tokens.userId} and occurred_at = ${t1.toISOString()}::timestamptz
+      `;
+      expect(events).toEqual([
+        {
+          user_id: enrolled.tokens.userId,
+          action: "signed_in",
+          method: "backup_code",
+          refresh_family: sessionRow!.refresh_family,
+          occurred_at: t1,
+        },
+      ]);
+    });
+  });
+
+  // Pin 16
+  it("b2 pin 16: backup-code sign-in records method backup_code rather than totp", async () => {
+    const now = new Date("2026-12-07T07:00:00.000Z");
+    const t1 = new Date("2026-12-07T07:05:00.000Z");
+    await withSql(async (sql) => {
+      const enrolled = await enrolTotpForTest(sql, kms, KEY_ARN, {
+        email: "b2-pin16@example.test",
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId: enrolled.tokens.userId,
+        now: t1,
+        kind: "second_factor",
+      });
+      const verified = await verifySecondStep(sql, kms, KEY_ARN, {
+        accessToken: sf.accessToken,
+        now: t1,
+        method: "backup_code",
+        code: enrolled.backupCodes[1]!,
+      });
+      expect(verified.outcome).toBe("verified");
+
+      const events = await sql<{ method: string | null }[]>`
+        select method
+        from identity.session_events
+        where user_id = ${enrolled.tokens.userId} and occurred_at = ${t1.toISOString()}::timestamptz
+      `;
+      expect(events).toEqual([{ method: "backup_code" }]);
+    });
+  });
+
+  // Pin 17
+  it("b2 pin 17: refused second step writes no signed_in row", async () => {
+    const now = new Date("2026-12-07T08:00:00.000Z");
+    const t1 = new Date("2026-12-07T08:05:00.000Z");
+    const t2 = new Date("2026-12-07T08:10:00.000Z");
+    await withSql(async (sql) => {
+      const enrolled = await enrolTotpForTest(sql, kms, KEY_ARN, {
+        email: "b2-pin17@example.test",
+        now,
+        adminRpId: ADMIN_RP_ID,
+      });
+
+      // Consume backupCodes[0] legitimately at t1
+      const sfConsume = await createSession(sql, kms, KEY_ARN, {
+        userId: enrolled.tokens.userId,
+        now: t1,
+        kind: "second_factor",
+      });
+      await expect(
+        verifySecondStep(sql, kms, KEY_ARN, {
+          accessToken: sfConsume.accessToken,
+          now: t1,
+          method: "backup_code",
+          code: enrolled.backupCodes[0]!,
+        }),
+      ).resolves.toMatchObject({ outcome: "verified" });
+
+      // Wrong TOTP code at t2 -> refused, writes nothing
+      const sfBad = await createSession(sql, kms, KEY_ARN, {
+        userId: enrolled.tokens.userId,
+        now: t2,
+        kind: "second_factor",
+      });
+      const rightCode = totpCode(enrolled.key, stepAt(t2));
+      const wrongCode = rightCode === "000000" ? "111111" : "000000";
+      await expect(
+        verifySecondStep(sql, kms, KEY_ARN, {
+          accessToken: sfBad.accessToken,
+          now: t2,
+          method: "totp",
+          code: wrongCode,
+        }),
+      ).resolves.toEqual({ outcome: "refused" });
+
+      // Used backup code at t2 -> refused, writes nothing
+      await expect(
+        verifySecondStep(sql, kms, KEY_ARN, {
+          accessToken: sfBad.accessToken,
+          now: t2,
+          method: "backup_code",
+          code: enrolled.backupCodes[0]!,
+        }),
+      ).resolves.toEqual({ outcome: "refused" });
+
+      const eventsAtT2 = await sql<{ id: string }[]>`
+        select id::text
+        from identity.session_events
+        where user_id = ${enrolled.tokens.userId} and occurred_at = ${t2.toISOString()}::timestamptz
+      `;
+      expect(eventsAtT2).toHaveLength(0);
+    });
+  });
 });
 
 function concatBytes(parts: Uint8Array[]): Uint8Array {

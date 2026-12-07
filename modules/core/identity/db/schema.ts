@@ -342,9 +342,7 @@ export function identityTables(identity: PgSchema) {
     "session_events",
     {
       id: uuid("id").primaryKey(),
-      userId: uuid("user_id")
-        .notNull()
-        .references(() => users.id),
+      userId: uuid("user_id").notNull(),
       action: text("action").notNull(),
       method: text("method"),
       refreshFamily: uuid("refresh_family").notNull(),

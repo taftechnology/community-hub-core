@@ -270,10 +270,9 @@ describe("identity tables", () => {
         `CONSTRAINT "session_events_method_action" CHECK (("identity"."session_events"."method" is not null) = ("identity"."session_events"."action" = 'signed_in'))`,
       );
 
-      // Foreign key to identity.users with no ON DELETE action
-      expect(sql).toContain(
-        'ALTER TABLE "identity"."session_events" ADD CONSTRAINT "session_events_user_id_users_id_fk" FOREIGN KEY ("user_id") REFERENCES "identity"."users"("id") ON DELETE no action ON UPDATE no action;',
-      );
+      // Amendment A1: no foreign key to identity.users (record outlives erased users)
+      expect(sql).not.toContain("session_events_user_id_users_id_fk");
+      expect(sql).not.toMatch(/ALTER TABLE "identity"\."session_events".*FOREIGN KEY/i);
 
       // Index on (user_id, occurred_at)
       expect(sql).toContain(

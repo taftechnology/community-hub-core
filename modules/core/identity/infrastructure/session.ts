@@ -7,6 +7,11 @@ import { IdentityError } from "../domain/error.js";
 import { hmac } from "./hmac.js";
 import { ensureIdentityKey } from "./identity-key.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
+import {
+  recordSessionEvent,
+  type SessionEventMethod,
+  type SessionEventWriter,
+} from "./session-events.js";
 
 const CONTEXT = { key_kind: "identity", region: "au", key_version: "1" } as const;
 const ACCESS_MS = 15 * 60 * 1000;
@@ -147,11 +152,18 @@ export async function createSession(
   };
 }
 
+export type CreateSessionInTransactionInput =
+  | (CreateSessionTenantInput & {
+      record?: { method: SessionEventMethod } | undefined;
+      writeSessionEvent?: SessionEventWriter | undefined;
+    })
+  | CreateSessionNonTenantInput;
+
 // Internal helper; not exported from public/.
 export async function createSessionInTransaction(
   tx: TransactionSql,
   bidx: webcrypto.CryptoKey,
-  input: CreateSessionTenantInput | CreateSessionNonTenantInput,
+  input: CreateSessionInTransactionInput,
 ): Promise<SessionTokens> {
   const { kind, accessExpiresAt, refreshExpiresAt, absoluteExpiresAt } =
     computeSessionExpiries(input);
@@ -174,6 +186,16 @@ export async function createSessionInTransaction(
     freshFactorAt: input.freshFactorAt ?? null,
     recoveryUntil: input.recoveryUntil ?? null,
   });
+  if (kind === "tenant" && "record" in input && input.record !== undefined) {
+    const write = input.writeSessionEvent ?? recordSessionEvent;
+    await write(tx, {
+      userId: input.userId,
+      action: "signed_in",
+      method: input.record.method,
+      refreshFamily,
+      occurredAt: input.now,
+    });
+  }
   return {
     userId: input.userId,
     accessToken: minted.accessToken,

@@ -323,6 +323,43 @@ describe("community memberships and tenant session audit migration 0029", () => 
     expect(findPostgresError(truncateErr)?.code).toBe("42501");
   });
 
+  // Pin 1b (Amendment A1)
+  it("b2 pin 1b: identity.session_events has no foreign key to identity.users and deleting a user leaves session events", async () => {
+    const fkRows = await sql<{ conname: string }[]>`
+      select c.conname
+      from pg_constraint c
+      join pg_class rel on rel.oid = c.conrelid
+      join pg_namespace ns on ns.oid = rel.relnamespace
+      where ns.nspname = 'identity'
+        and rel.relname = 'session_events'
+        and c.contype = 'f'
+    `;
+    expect(fkRows).toEqual([]);
+
+    const tempUserId = newId();
+    const eventId = newId();
+    const familyId = newId();
+    const occurredAt = "2026-12-07T00:05:00.000Z";
+
+    await identitySql`
+      insert into identity.users (id, region, email, email_bidx)
+      values (${tempUserId}, 'au', ${bytes32()}, ${bytes32()})
+    `;
+    await identitySql`
+      insert into identity.session_events (id, user_id, action, method, refresh_family, occurred_at)
+      values (${eventId}, ${tempUserId}, 'signed_in', 'totp', ${familyId}, ${occurredAt}::timestamptz)
+    `;
+
+    await identitySql`delete from identity.users where id = ${tempUserId}`;
+
+    const remaining = await identitySql<{ id: string; user_id: string }[]>`
+      select id::text, user_id::text
+      from identity.session_events
+      where id = ${eventId}
+    `;
+    expect(remaining).toEqual([{ id: eventId, user_id: tempUserId }]);
+  });
+
   // Pin 14
   it("b2 pin 14: PUBLIC, app and platform have no table privileges on identity.session_events", async () => {
     const privs = ["SELECT", "INSERT", "UPDATE", "DELETE", "TRUNCATE"] as const;

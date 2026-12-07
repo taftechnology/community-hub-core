@@ -8,6 +8,7 @@ import { IdentityError } from "../domain/error.js";
 import { deriveIdentityEmailKeys } from "./email-lookup.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
 import { createSessionInTransaction, type SessionTokens } from "./session.js";
+import type { SessionEventWriter } from "./session-events.js";
 
 const FIVE_MINUTES_MS = 5 * 60 * 1000;
 const MAX_CREDENTIAL_ID_BYTES = 1023;
@@ -435,6 +436,7 @@ export async function finishPasskeyAuthentication(
     signature: Uint8Array;
     tenant: { adminRpId: string };
   },
+  deps?: { writeSessionEvent?: SessionEventWriter | undefined },
 ): Promise<SessionTokens | null> {
   // The type requires `tenant`. A caller that gets round the type is refused, never given a session.
   if (!input.tenant || input.rpId !== input.tenant.adminRpId) {
@@ -493,6 +495,8 @@ export async function finishPasskeyAuthentication(
         kind: "tenant",
         factor: "passkey_uv",
         freshFactorAt: input.now,
+        record: { method: "passkey" },
+        writeSessionEvent: deps?.writeSessionEvent,
       });
     });
   } catch (error) {

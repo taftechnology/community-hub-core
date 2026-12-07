@@ -5085,22 +5085,7 @@
           "with": {}
         }
       },
-      "foreignKeys": {
-        "session_events_user_id_users_id_fk": {
-          "name": "session_events_user_id_users_id_fk",
-          "tableFrom": "session_events",
-          "tableTo": "users",
-          "schemaTo": "identity",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
+      "foreignKeys": {},
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "policies": {},
