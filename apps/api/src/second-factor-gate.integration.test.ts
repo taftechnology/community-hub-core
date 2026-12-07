@@ -484,6 +484,90 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     },
   ],
   [
+    "POST /v1/people/groups",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, personId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/groups/list",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug },
+    },
+  ],
+  [
+    "POST /v1/groups/read",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, groupId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/groups/members/list",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, groupId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/groups/export",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, groupId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/groups/create",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, name: "Parish Choir", kind: "group" },
+    },
+  ],
+  [
+    "POST /v1/groups/update",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, groupId: ZERO_UUID, updatedAt: "2026-12-07T00:00:00.000Z" },
+    },
+  ],
+  [
+    "POST /v1/groups/archive",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, groupId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/groups/restore",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, groupId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/groups/members/add",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, groupId: ZERO_UUID, personIds: [ZERO_UUID] },
+    },
+  ],
+  [
+    "POST /v1/groups/members/remove",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, groupId: ZERO_UUID, personId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/groups/members/role",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, groupId: ZERO_UUID, personId: ZERO_UUID, role: "leader" },
+    },
+  ],
+  [
     "POST /v1/engagement/service-times/get",
     { hostname: API_HOSTNAME, body: { communitySlug: slug } },
   ],

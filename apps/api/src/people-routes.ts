@@ -603,12 +603,13 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
         if (minor === null) {
           return finish(request, noStore(empty(404)));
         }
-        if (minor && !(await isCommunityAdmin(tx, actor.userId))) {
+        const isAdmin = await isCommunityAdmin(tx, actor.userId);
+        if (minor && !isAdmin) {
           return finish(request, noStore(empty(404)));
         }
 
         const found = await activeGroupsForPersons(tx, [body.personId], {
-          childView: minor ? "admin" : "presence",
+          childView: isAdmin ? "admin" : "presence",
         });
         const groups = (found.get(body.personId) ?? []).map((group): PersonGroup => {
           const base = { id: group.id, name: group.name, colour: group.colour };

@@ -43,6 +43,7 @@ import {
   saveEmergencyContactsBody,
   unlinkGuardianBody,
 } from "@community-hub/contracts/households";
+import { personGroupsBody } from "@community-hub/contracts/groups";
 import {
   createLifeEventBody,
   listLifeEventsBody,
@@ -612,6 +613,19 @@ const ROUTES: Record<string, RouteSpec> = {
   "POST /v1/people/activity": {
     file: PEOPLE_FILE,
     schema: personActivityBody,
+    nonAdmin: ({ target }) => [
+      call("a child", { personId: target.childIds[0] }),
+      call("the other child", { personId: target.childIds[1] }),
+      call("an adult", { personId: target.adultId }),
+    ],
+    admin: ({ target }) => [
+      call("a child", { personId: target.childIds[0] }),
+      call("an adult", { personId: target.adultId }),
+    ],
+  },
+  "POST /v1/people/groups": {
+    file: PEOPLE_FILE,
+    schema: personGroupsBody,
     nonAdmin: ({ target }) => [
       call("a child", { personId: target.childIds[0] }),
       call("the other child", { personId: target.childIds[1] }),

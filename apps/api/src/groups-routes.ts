@@ -41,7 +41,6 @@ import {
 } from "@community-hub/groups";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
-import type { ChildView } from "@community-hub/people";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { guardWrite } from "./billing-guard.js";
@@ -187,12 +186,10 @@ export function groupsRoutes(deps: GroupsDeps): GateRoute[] {
     return { userId: session.userId };
   }
 
-  // The view of children for this caller: "admin" only for a Community Admin, read from the
-  // caller's role in this community and never from the body or from people.restricted.read (ADR
-  // 0017). Everyone else is "presence": a child is not listed, counted or found.
-  async function childViewFor(tx: AppTransaction, userId: string): Promise<ChildView> {
-    return (await isCommunityAdmin(tx, userId)) ? "admin" : "presence";
-  }
+  // The view of children for a caller is "admin" only for a Community Admin, read from the caller's
+  // role in this community (isCommunityAdmin) and never from the body or from
+  // people.restricted.read (ADR 0017). Everyone else is "presence": a child is not listed,
+  // counted or found. Each handler below asks isCommunityAdmin itself (pin 42).
 
   type Handled<T> = {
     tx: AppTransaction;
@@ -281,13 +278,14 @@ export function groupsRoutes(deps: GroupsDeps): GateRoute[] {
 
   function list(request: Request, context: RouteContext): Promise<Response> {
     return guarded(request, context, listGroupsBody, [VIEW], async ({ tx, body, userId }) => {
+      const isAdmin = await isCommunityAdmin(tx, userId);
       const result = await listGroupsPage(tx, deps.kms, deps.keyArn, {
         ...(body.search !== undefined ? { search: body.search } : {}),
         ...(body.category !== undefined ? { category: body.category } : {}),
         ...(body.status !== undefined ? { status: body.status } : {}),
         ...(body.page !== undefined ? { page: body.page } : {}),
         actorUserId: userId,
-        childView: await childViewFor(tx, userId),
+        childView: isAdmin ? "admin" : "presence",
       });
       const answer: ListGroupsResponse = {
         items: result.items.map((item) => ({
@@ -307,10 +305,11 @@ export function groupsRoutes(deps: GroupsDeps): GateRoute[] {
 
   function read(request: Request, context: RouteContext): Promise<Response> {
     return guarded(request, context, readGroupBody, [VIEW], async ({ tx, body, userId }) => {
+      const isAdmin = await isCommunityAdmin(tx, userId);
       const detail = await readGroupDetail(tx, deps.kms, deps.keyArn, {
         groupId: body.groupId,
         actorUserId: userId,
-        childView: await childViewFor(tx, userId),
+        childView: isAdmin ? "admin" : "presence",
       });
       const leaders = detail.members.flatMap((member) =>
         member.kind === "adult" && member.role === "leader"
@@ -336,10 +335,11 @@ export function groupsRoutes(deps: GroupsDeps): GateRoute[] {
 
   function membersList(request: Request, context: RouteContext): Promise<Response> {
     return guarded(request, context, listGroupMembersBody, [VIEW], async ({ tx, body, userId }) => {
+      const isAdmin = await isCommunityAdmin(tx, userId);
       const detail = await readGroupDetail(tx, deps.kms, deps.keyArn, {
         groupId: body.groupId,
         actorUserId: userId,
-        childView: await childViewFor(tx, userId),
+        childView: isAdmin ? "admin" : "presence",
       });
       const members = detail.members.map((member): GroupMember => {
         if (member.kind === "child") {
@@ -495,12 +495,13 @@ export function groupsRoutes(deps: GroupsDeps): GateRoute[] {
       removeGroupMemberBody,
       [GROUPS_MANAGE, VIEW],
       async ({ tx, body, userId }) => {
+        const isAdmin = await isCommunityAdmin(tx, userId);
         const removed = await removeMember(tx, {
           groupId: body.groupId,
           personId: body.personId,
           now: deps.now(),
           actorUserId: userId,
-          childView: await childViewFor(tx, userId),
+          childView: isAdmin ? "admin" : "presence",
         });
         if (!removed) {
           return finish(request, noStore(empty(404)));
@@ -526,7 +527,7 @@ export function groupsRoutes(deps: GroupsDeps): GateRoute[] {
           role: body.role,
           now: deps.now(),
           actorUserId: userId,
-          childView: await childViewFor(tx, userId),
+          childView: "presence",
         });
         const answer: SetGroupMemberRoleResponse = { role: body.role };
         return finish(request, noStore(Response.json(answer)));
@@ -541,9 +542,10 @@ export function groupsRoutes(deps: GroupsDeps): GateRoute[] {
       exportGroupBody,
       [GROUPS_EXPORT, VIEW],
       async ({ tx, body, userId }) => {
+        const isAdmin = await isCommunityAdmin(tx, userId);
         const csv = await exportRosterCsv(tx, deps.kms, deps.keyArn, {
           groupId: body.groupId,
-          childView: await childViewFor(tx, userId),
+          childView: isAdmin ? "admin" : "presence",
           actorUserId: userId,
         });
         return finish(
