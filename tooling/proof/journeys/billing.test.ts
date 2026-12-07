@@ -143,20 +143,37 @@ describe("Stripe test mode only", () => {
 
   function fakePage(url: string) {
     const calls: string[] = [];
-    const locator = {
-      fill: async () => void calls.push("fill"),
-      click: async () => void calls.push("click"),
-      waitFor: async () => void calls.push("waitFor"),
-      isVisible: async () => false,
-      first: () => locator,
-    };
+    const fills: string[] = [];
+    function makeLocator(name: string): Record<string, unknown> {
+      const locator: Record<string, unknown> = {
+        fill: async (value: string) => {
+          calls.push(`fill:${name}`);
+          fills.push(value);
+        },
+        click: async () => void calls.push(`click:${name}`),
+        waitFor: async () => void calls.push(`waitFor:${name}`),
+        selectOption: async () => void calls.push(`selectOption:${name}`),
+        isVisible: async () => true,
+        or: () => locator,
+        first: () => locator,
+      };
+      return locator;
+    }
     const page = {
       url: () => url,
-      getByLabel: () => (calls.push("getByLabel"), locator),
-      getByRole: () => (calls.push("getByRole"), locator),
-      getByTestId: () => (calls.push("getByTestId"), locator),
+      locator: (selector: string) => (calls.push(`locator:${selector}`), makeLocator(selector)),
+      getByPlaceholder: (text: unknown) => (
+        calls.push(`getByPlaceholder:${String(text)}`),
+        makeLocator(String(text))
+      ),
+      getByLabel: (text: unknown) => (
+        calls.push(`getByLabel:${String(text)}`),
+        makeLocator(String(text))
+      ),
+      getByRole: () => (calls.push("getByRole"), makeLocator("role")),
+      getByTestId: (id: string) => (calls.push(`getByTestId:${id}`), makeLocator(id)),
     };
-    return { page, calls };
+    return { page, calls, fills };
   }
 
   it("types no card number on a page that is not a test-mode Checkout", async () => {
@@ -171,10 +188,20 @@ describe("Stripe test mode only", () => {
     }
   });
 
-  it("types only Stripe's published test card on a test-mode Checkout", async () => {
+  it("waits for the card number field before touching anything else", async () => {
     const { page, calls } = fakePage(TEST_URL);
     await payWithTestCard(page as never, "proof@example.invalid");
-    expect(calls).toContain("fill");
+    const firstInteraction = calls.find((c) => /^(waitFor|fill|click|selectOption)/.test(c));
+    expect(firstInteraction).toBe("waitFor:#cardNumber");
+    expect(calls).toContain("selectOption:#billingCountry");
+  });
+
+  it("types only Stripe's published test card on a test-mode Checkout", async () => {
+    const { page, calls, fills } = fakePage(TEST_URL);
+    await payWithTestCard(page as never, "proof@example.invalid");
+    expect(calls).toContain("fill:#cardNumber");
+    expect(fills).toContain("4242424242424242");
+    expect(fills.filter((v) => /^\d{13,19}$/.test(v))).toEqual(["4242424242424242"]);
     expect(STRIPE_TEST_CARD_NUMBER).toBe("4242424242424242");
     const card = testCardFor(new Date(2026, 11, 6));
     expect(card.number).toBe("4242424242424242");
