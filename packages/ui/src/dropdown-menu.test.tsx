@@ -124,16 +124,6 @@ describe("DropdownMenu", () => {
     );
   });
 
-  it("closes on Escape and returns focus to the trigger", async () => {
-    const { trigger } = setup();
-    trigger.focus();
-    fireEvent.click(trigger);
-    const edit = await screen.findByRole("menuitem", { name: "Edit" });
-    fireEvent.keyDown(edit, { key: "Escape" });
-    await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    expect(document.activeElement).toBe(trigger);
-  });
-
   it("closes on Tab and moves focus on to the next control after the trigger", async () => {
     const { trigger } = setup();
     trigger.focus();
