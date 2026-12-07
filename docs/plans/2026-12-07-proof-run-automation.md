@@ -11,7 +11,7 @@ Twelve tasks, one commit each, in order. Each task starts with a test that fails
 ### Task 1 — identity: store a given set-up code for provisioning (migration, expand)
 
 - **Files:**
-  - `modules/core/identity/db/schema.ts` and a generated `packages/db/drizzle/0028_*.sql`: add `setup_code_issued_by_provision` to the `second_factor_events_event` check only, dropped and re-added as in `0026`.
+  - `modules/core/identity/db/schema.ts` and a generated `packages/db/drizzle/0029_*.sql`: add `setup_code_issued_by_provision` to the `second_factor_events_event` check only, dropped and re-added as in `0026`.
   - `modules/core/identity/infrastructure/setup-code.ts`: split `writeSetupCodeTx` into `storeSetupCodeTx(tx, keys, { userId, code, issuedBy, now })`, internal, which normalises, takes the HMAC, replaces the row and clears accepted sessions. The existing function becomes generate-then-store and still returns the generated code.
   - Add `issueSetupCodeForProvision(sql, kms, keyArn, { userId, code, now })`. It derives the keys, then inside `sql.begin` it does this under `lockSecondFactor`:
     - if `isAwaitingSetupCodeInTx` is false, returns `setup_code_not_required`;
@@ -253,7 +253,7 @@ For each setting below, the implementer makes the source change once and sees th
 
 Revert the merge commit.
 
-- Migration `0028` is harmless if left in place. A later migration can remove it, after deleting its staging-only rows.
+- Migration `0029` is harmless if left in place. A later migration can remove it, after deleting its staging-only rows.
 - The Terraform variable defaults to null, so the next staging apply drops the environment entry.
 - `provision-owner` without `proof` was never affected.
 - Task 5's seams don't change behaviour.
