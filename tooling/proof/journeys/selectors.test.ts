@@ -37,8 +37,26 @@ describe("engagement-mass-times", () => {
   it("types into the editor by its label, not the first textbox, which is the sidebar's Community picker", async () => {
     const { page, log } = fakePage();
     await engagementMassTimes.run(page, withInvitation());
-    expect(log).toContain('fill role(textbox,"Schedule Content",exact)');
+    const fill = log.find((entry) => entry.startsWith("fill ") && entry.includes("Schedule"));
+    expect(fill).toContain('role(textbox,"Schedule Content",exact)');
     expect(log.some((entry) => entry === "fill role(textbox) > first")).toBe(false);
+  });
+
+  it("waits for Loading... to go and for the editor to be contenteditable before it types", async () => {
+    const { page, log } = fakePage();
+    await engagementMassTimes.run(page, withInvitation());
+    const fillAt = log.findIndex(
+      (entry) => entry.startsWith("fill ") && entry.includes("Schedule Content"),
+    );
+    expect(fillAt).toBeGreaterThan(-1);
+    const before = log.slice(0, fillAt);
+    expect(before).toContain('waitFor text("Loading...",exact)');
+    const editable = before.findIndex(
+      (entry) => entry.startsWith("waitFor ") && entry.includes('[contenteditable="true"]'),
+    );
+    expect(editable).toBeGreaterThan(-1);
+    expect(before.indexOf('waitFor text("Loading...",exact)')).toBeLessThan(editable);
+    expect(log[fillAt]).toContain('[contenteditable="true"]');
   });
 });
 

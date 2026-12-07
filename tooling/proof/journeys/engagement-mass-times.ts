@@ -25,7 +25,15 @@ export const engagementMassTimes: Journey = {
 
     // The schedule editor is a contenteditable with this label. The sidebar's Community picker is
     // a plain textbox that comes earlier on the page, so an unnamed textbox would pick that.
-    const editor = page.getByRole("textbox", { name: "Schedule Content", exact: true });
+    // It is read-only while the screen says "Loading..." and while the plan and community settle,
+    // and a fill on it then fails. So wait for the message to go, and for the editor to be
+    // contenteditable.
+    await page
+      .getByText("Loading...", { exact: true })
+      .waitFor({ state: "detached", timeout: STEP_MS });
+    const editor = page
+      .getByRole("textbox", { name: "Schedule Content", exact: true })
+      .and(page.locator('[contenteditable="true"]'));
     await editor.waitFor({ timeout: STEP_MS });
     await editor.fill(text);
     await page.getByRole("button", { name: "Save", exact: true }).click();

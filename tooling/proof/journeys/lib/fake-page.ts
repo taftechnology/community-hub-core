@@ -52,6 +52,8 @@ export function fakePage(options: FakeOptions = {}): FakePage {
   function locator(target: string): Record<string, unknown> {
     const child = (suffix: string) => locator(target === "" ? suffix : `${target} > ${suffix}`);
     const self: Record<string, unknown> = {
+      target,
+      and: (other: { target?: string }) => child(`and(${other.target ?? "?"})`),
       click: async () => {
         log.push(`click ${target}`);
         options.onClick?.[target]?.();
