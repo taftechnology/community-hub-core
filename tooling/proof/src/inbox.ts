@@ -16,6 +16,30 @@ export interface InboxDeps {
 
 export type MessageKind = "sign-in" | "invitation";
 
+/** What the local mail sink keeps. Only the fields the reader needs; the sink's own type fits. */
+export type SinkRecord =
+  | { kind: "otp"; to: string; code: string; at: Date }
+  | { kind: "invitation"; to: string; link: string; at: Date }
+  | { kind: "notice"; to: string; at: Date };
+
+/**
+ * The local target's inbox: the rehearsal's own mail sink, read in the same process. Nothing is
+ * signed or scanned there, because nothing leaves the process. The staging reader's checks stay
+ * with {@link InboxDeps}.
+ */
+export interface SinkInbox {
+  sink: { records(): readonly SinkRecord[] };
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+
+/** Where a run reads its mail from: the staging S3 inbox, or the local sink. */
+export type InboxSource = InboxDeps | SinkInbox;
+
+export function isSinkInbox(source: InboxSource): source is SinkInbox {
+  return "sink" in source;
+}
+
 export const POLL_MS = 2_000;
 export const TIMEOUT_MS = 60_000;
 
@@ -190,9 +214,12 @@ export function readAccepted(
  * reads. Other messages are left where they are. Times out without naming any address.
  */
 export async function readMessage(
-  deps: InboxDeps,
+  deps: InboxSource,
   want: { recipient: string; kind: MessageKind },
 ): Promise<string> {
+  if (isSinkInbox(deps)) {
+    return readFromSink(deps, want);
+  }
   const started = deps.now();
   const rejected = new Set<string>();
   for (;;) {
@@ -209,6 +236,54 @@ export async function readMessage(
         return value;
       }
       rejected.add(object.key);
+    }
+    if (deps.now() - started >= TIMEOUT_MS) {
+      throw new InboxTimeout(want.kind);
+    }
+    await deps.sleep(POLL_MS);
+  }
+}
+
+const sameAddress = (a: string, b: string): boolean =>
+  a.trim().toLowerCase() === b.trim().toLowerCase();
+
+/** Each message is read once, as the staging reader deletes the one it reads. */
+const taken = new WeakMap<object, Set<string>>();
+
+function signature(record: SinkRecord, index: number): string {
+  return `${index}|${record.kind}|${record.at.getTime()}|${record.to.toLowerCase()}`;
+}
+
+/** The newest not-yet-read message of this kind to this recipient, in the shape staging returns. */
+async function readFromSink(
+  deps: SinkInbox,
+  want: { recipient: string; kind: MessageKind },
+): Promise<string> {
+  const started = deps.now();
+  const seen = taken.get(deps.sink) ?? new Set<string>();
+  taken.set(deps.sink, seen);
+  for (;;) {
+    const records = deps.sink.records();
+    for (let i = records.length - 1; i >= 0; i -= 1) {
+      const record = records[i];
+      if (record === undefined || !sameAddress(record.to, want.recipient)) {
+        continue;
+      }
+      const key = signature(record, i);
+      if (seen.has(key)) {
+        continue;
+      }
+      if (want.kind === "sign-in" && record.kind === "otp") {
+        seen.add(key);
+        return record.code;
+      }
+      if (want.kind === "invitation" && record.kind === "invitation") {
+        const token = /#invite=([^\s"'<>]+)/.exec(record.link)?.[1];
+        if (token !== undefined) {
+          seen.add(key);
+          return `#invite=${token}`;
+        }
+      }
     }
     if (deps.now() - started >= TIMEOUT_MS) {
       throw new InboxTimeout(want.kind);

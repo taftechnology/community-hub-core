@@ -75,3 +75,23 @@ describe("secret store tells the output filter", () => {
     expect(refusedKinds("typed secondbackup2")).toContain("secret-value");
   });
 });
+
+describe("what a store hands to a saved state", () => {
+  it("lists secrets, backup codes and passkeys by identity, and registers passkey keys", () => {
+    const store = new SecretStore();
+    store.setSecret("id", "totpSecret", "AAAA");
+    store.setBackupCodes("id", ["B1", "B2"]);
+    store.setPasskeys("id", [
+      {
+        credentialId: "c",
+        isResidentCredential: true,
+        privateKey: "cHJpdmF0ZS1rZXk=",
+        signCount: 0,
+      },
+    ]);
+    expect(store.exportSecrets()).toEqual([{ identity: "id", kind: "totpSecret", value: "AAAA" }]);
+    expect(store.exportBackupCodes()).toEqual({ id: ["B1", "B2"] });
+    expect(Object.keys(store.exportPasskeys())).toEqual(["id"]);
+    expect(refusedKinds("cHJpdmF0ZS1rZXk=")).toContain("secret-value");
+  });
+});

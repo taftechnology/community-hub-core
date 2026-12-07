@@ -1,6 +1,7 @@
 import { createCollector } from "../../src/diagnostics.js";
 import type { JourneyContext } from "../../src/journey.js";
 import { SecretStore } from "../../src/secrets.js";
+import { stagingTarget } from "../../src/target.js";
 
 // A journey context for browser-free tests. Every value is made up: the host is `example.test`,
 // the slug has the shape provision-owner makes, and the TOTP source answers a fixed fake code.
@@ -18,6 +19,7 @@ export function fakeContext(overrides: Partial<JourneyContext> = {}): JourneyCon
     communitySlug: FAKE_SLUG,
     invitees: [],
     store,
+    target: stagingTarget,
     inbox: {} as JourneyContext["inbox"],
     totp: { next: async () => "000000" } as unknown as JourneyContext["totp"],
     limiter: {} as JourneyContext["limiter"],

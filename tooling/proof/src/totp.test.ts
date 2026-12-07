@@ -62,4 +62,25 @@ describe("totp source", () => {
     await source.next("other", RFC_SECRET);
     expect(clock.slept).toBe(0);
   });
+
+  it("on a resume, takes a first use to follow a use in the step that was running at load", async () => {
+    const clock = { now: 59_000, slept: 0 };
+    const source = createTotpSource(
+      {
+        now: () => clock.now,
+        sleep: (ms) => {
+          clock.now += ms;
+          clock.slept += ms;
+          return Promise.resolve();
+        },
+      },
+      { assumeUsedAt: 59_000 },
+    );
+    expect(await source.next("owner", RFC_SECRET)).toBe(totpAt(RFC_SECRET, 60_000));
+    expect(clock.slept).toBeGreaterThan(0);
+    // The step after the assumed one is free for any identity.
+    const slept = clock.slept;
+    expect(await source.next("other", RFC_SECRET)).toBe(totpAt(RFC_SECRET, 60_000));
+    expect(clock.slept).toBe(slept);
+  });
 });

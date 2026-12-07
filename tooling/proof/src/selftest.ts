@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { chromium } from "@playwright/test";
 
 import type { Out } from "./out.js";
+import { addVirtualPasskey, type PasskeyCredential } from "./passkey.js";
 import {
   checkAxe,
   checkNoSidewaysScroll,
@@ -29,7 +30,27 @@ function framePage(address: string): string {
   return `<!doctype html><html lang="en"><head><title>t</title></head><body style="margin:0"><main><h1>Frame</h1><iframe title="form" width="340" height="60" srcdoc="${inner.replaceAll('"', "&quot;")}"></iframe></main></body></html>`;
 }
 
+// A page that registers a passkey for `localhost` and signs in with one, for the passkey check.
+const WEBAUTHN_PAGE = `<!doctype html><html lang="en"><head><title>t</title></head><body><main><h1>Passkey</h1><script>
+window.register = async () => {
+  const made = await navigator.credentials.create({ publicKey: {
+    challenge: new Uint8Array(32), rp: { name: "t", id: "localhost" },
+    user: { id: new Uint8Array(8), name: "u", displayName: "u" },
+    pubKeyCredParams: [{ type: "public-key", alg: -7 }],
+    authenticatorSelection: { residentKey: "required", userVerification: "required" } } });
+  return made !== null;
+};
+window.signIn = async () => {
+  try {
+    const got = await navigator.credentials.get({ publicKey: {
+      challenge: new Uint8Array(32), rpId: "localhost", userVerification: "required", timeout: 5000 } });
+    return got !== null;
+  } catch { return false; }
+};
+</script></main></body></html>`;
+
 const PAGES: Record<string, string> = {
+  "/webauthn": WEBAUTHN_PAGE,
   "/": `<!doctype html><html lang="en"><head><title>t</title></head><body><main><h1>Clean</h1><label>Name <input type="text"></label></main></body></html>`,
   "/missing-label": `<!doctype html><html lang="en"><head><title>t</title></head><body><main><h1>Unlabelled</h1><input type="text"></main></body></html>`,
   // Two pages of the same shape that differ only in an address and a uuid, in a fixed-width font.
@@ -97,7 +118,35 @@ export async function selftest(out: Out): Promise<boolean> {
     } finally {
       rmSync(folder, { recursive: true, force: true });
     }
+    // A passkey exported from one browser context signs in a second one, which has none of its own.
+    const localhost = origin.replace("127.0.0.1", "localhost");
+    const withPasskey = async (
+      credentials: PasskeyCredential[],
+      register: boolean,
+    ): Promise<{ signedIn: boolean; exported: PasskeyCredential[] }> => {
+      const passkeyContext = await browser.newContext();
+      try {
+        const passkeyPage = await passkeyContext.newPage();
+        await passkeyPage.goto(`${localhost}/webauthn`);
+        const passkey = await addVirtualPasskey(passkeyPage, credentials);
+        if (register) {
+          await passkeyPage.evaluate("window.register()");
+        }
+        const signedIn = (await passkeyPage.evaluate("window.signIn()")) as boolean;
+        const exported = await passkey.export();
+        await passkey.remove();
+        return { signedIn, exported };
+      } finally {
+        await passkeyContext.close();
+      }
+    };
+    const first = await withPasskey([], true);
+    const second = await withPasskey(first.exported, false);
+    const control = await withPasskey([], false);
     const results = {
+      "a passkey is made and exported": first.signedIn && first.exported.length === 1,
+      "an exported passkey signs in a second browser context": second.signedIn,
+      "a browser context with no passkey does not sign in": !control.signedIn,
       "clean page has no axe violations": clean.count === 0,
       "clean page has no sideways scroll": cleanScroll,
       "missing label is caught": missing.ruleIds.includes("label"),

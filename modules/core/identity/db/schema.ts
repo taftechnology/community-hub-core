@@ -296,7 +296,7 @@ export function identityTables(identity: PgSchema) {
     (t) => [
       check(
         "second_factor_events_event",
-        sql`${t.event} in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_accepted', 'setup_code_issued_by_support')`,
+        sql`${t.event} in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_accepted', 'setup_code_issued_by_support', 'setup_code_issued_by_provision')`,
       ),
       check(
         "second_factor_events_actor_user_id",

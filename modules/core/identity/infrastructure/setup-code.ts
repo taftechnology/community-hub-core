@@ -89,6 +89,16 @@ export type IssueSetupCodeBySupportResult =
   | { outcome: "operator_target" }
   | { outcome: "setup_code_not_required" };
 
+export type IssueSetupCodeForProvisionInput = {
+  userId: string;
+  /** The set-up code the provisioning run chose; it is normalised and stored only as an HMAC. */
+  code: string;
+  now: Date;
+};
+
+export type IssueSetupCodeForProvisionResult =
+  { outcome: "issued" } | { outcome: "setup_code_not_required" };
+
 export type SendSetupCodeNoticeInput = {
   userId: string;
 };
@@ -220,13 +230,28 @@ export async function writeSetupCodeTx(
   keys: Pick<IdentityEmailKeys, "bidx">,
   input: WriteSetupCodeInput,
 ): Promise<string> {
+  const code = generateSetupCode();
+  await storeSetupCodeTx(tx, keys, { ...input, code });
+  return code;
+}
+
+/**
+ * Stores a given set-up code: normalises it, takes its HMAC, replaces any earlier code for the
+ * user and clears `setup_code_accepted_at` on their live `second_factor` sessions.
+ * Caller must already hold `lockSecondFactor(tx, input.userId)` in the same transaction.
+ */
+// Internal helper; not exported from public/.
+export async function storeSetupCodeTx(
+  tx: TransactionSql,
+  keys: Pick<IdentityEmailKeys, "bidx">,
+  input: WriteSetupCodeInput & { code: string },
+): Promise<void> {
   if (!UUID_REGEX.test(input.userId) || !UUID_REGEX.test(input.issuedBy)) {
     throw new IdentityError("invalid_input");
   }
-  const code = generateSetupCode();
-  const normalised = normaliseSetupCode(code);
+  const normalised = normaliseSetupCode(input.code);
   if (normalised === null) {
-    throw new Error("generated setup code failed normalisation");
+    throw new IdentityError("invalid_input");
   }
   const codeHash = await hmac(keys.bidx, SETUP_CODE_LABEL, new TextEncoder().encode(normalised));
   const nowIso = input.now.toISOString();
@@ -256,7 +281,6 @@ export async function writeSetupCodeTx(
       and revoked_at is null
       and setup_code_accepted_at is not null
   `;
-  return code;
 }
 
 /**
@@ -487,6 +511,40 @@ export async function issueSetupCodeBySupport(
       { actorUserId: input.operatorUserId, operatorEventId: eventId },
     );
     return { outcome: "issued", code, eventId };
+  });
+}
+
+/**
+ * Stores a set-up code that the provisioning run chose, for a marked person with no factor. One
+ * transaction under `lockSecondFactor(userId)`: `setup_code_not_required` for an unmarked person or
+ * one with a factor (nothing written); else the code row (`issued_by` is the person) and
+ * `setup_code_issued_by_provision`, which has no actor and no operator event. A code that fails
+ * normalisation throws `invalid_input` before the transaction. The code is stored only as an HMAC.
+ */
+export async function issueSetupCodeForProvision(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  input: IssueSetupCodeForProvisionInput,
+): Promise<IssueSetupCodeForProvisionResult> {
+  if (!UUID_REGEX.test(input.userId) || normaliseSetupCode(input.code) === null) {
+    throw new IdentityError("invalid_input");
+  }
+  const keys = await deriveIdentityEmailKeys(sql, kms, keyArn);
+
+  return sql.begin(async (tx): Promise<IssueSetupCodeForProvisionResult> => {
+    await lockSecondFactor(tx, input.userId);
+    if (!(await isAwaitingSetupCodeInTx(tx, input.userId))) {
+      return { outcome: "setup_code_not_required" };
+    }
+    await storeSetupCodeTx(tx, keys, {
+      userId: input.userId,
+      code: input.code,
+      issuedBy: input.userId,
+      now: input.now,
+    });
+    await appendSecondFactorEvent(tx, input.userId, "setup_code_issued_by_provision", input.now);
+    return { outcome: "issued" };
   });
 }
 

@@ -1,0 +1,209 @@
+import { LocalStackError } from "@community-hub/local-stack/errors";
+
+import type { BrowserHandle } from "./cli.js";
+import { evidenceDirFor, runAtSignal, type ExitSource } from "./evidence.js";
+import { registerSecretValue, setKnownValues } from "./filter.js";
+import { generateRunIdentity, GoFailure, type RunIdentity } from "./go.js";
+import type { Out } from "./out.js";
+import type { ProofInputs } from "./preflight.js";
+import { runIdFromOwner } from "./live.js";
+import type { ResumePlan, RunState } from "./state.js";
+import type { ProofTarget } from "./target.js";
+
+// `pnpm proof rehearse`: every journey, against the stack this Mac runs for the purpose. It
+// starts the stack, seeds billing, provisions the owner in-process through provision-owner's
+// own core, runs the journeys on the local target, sets self-serve billing at the runner's pause
+// and then resumes from `people-family` against the state it just wrote. It prints lengths,
+// booleans and result words only, as `go` does. It is not a proof: staging is still the proof.
+
+/** The journey the self-check of resume starts from. */
+export const RESUME_SELF_CHECK = "people-family";
+
+/** Things to stop, last added first, once. A step that fails does not stop the others. */
+export interface Cleanup {
+  add(step: () => void | Promise<void>): void;
+  run(): Promise<void>;
+}
+
+export function createCleanup(): Cleanup {
+  const steps: (() => void | Promise<void>)[] = [];
+  let running: Promise<void> | undefined;
+  return {
+    add(step) {
+      steps.push(step);
+    },
+    run() {
+      running ??= (async () => {
+        for (const step of steps.splice(0).reverse()) {
+          try {
+            await step();
+          } catch {
+            // Keep going: the rest of the stack must still come down.
+          }
+        }
+      })();
+      return running;
+    },
+  };
+}
+
+/** What a started stack gives the command. */
+export interface RehearsalStack {
+  target: ProofTarget;
+  inputs: ProofInputs;
+  /** provision-owner's core, in this process. Returns its result word, such as `created`. */
+  provision(identity: RunIdentity): Promise<string>;
+  /** Billing's `setMode` to `self_serve`, in this process. Returns the billing state word. */
+  setSelfServe(organisationSlug: string): Promise<string>;
+}
+
+export interface ResumeData {
+  state: RunState;
+  plan: ResumePlan;
+  from: string;
+  dir: string;
+}
+
+/** What one pass of the journeys needs, whether it is the first run or the resume. */
+export interface RehearseRun {
+  inputs: ProofInputs;
+  target: ProofTarget;
+  browser: BrowserHandle;
+  ownerEmail: string;
+  communitySlug: string;
+  organisationSlug: string;
+  /** Absent on the resume: the code was spent in the first pass. */
+  setupCode: string | undefined;
+  resume: ResumeData | undefined;
+  only: string | undefined;
+  keep: boolean;
+  out: Out;
+  /** The runner's self-serve step. It throws when the step did not happen. */
+  pause(message: string): Promise<void>;
+  /**
+   * The rehearsal owns the process's signals, because the stack must come down first. The
+   * evidence cleanup gets only the `exit` event.
+   */
+  exitSource: ExitSource;
+}
+
+export interface RehearseDeps {
+  /** Starts everything, adding each stop step to `cleanup` as soon as that part is up. */
+  startStack(cleanup: Cleanup, out: Out): Promise<RehearsalStack>;
+  launchBrowser(target: ProofTarget): Promise<BrowserHandle>;
+  /** One pass of the journeys. Returns the process exit code. */
+  runJourneys(run: RehearseRun): Promise<number>;
+  /** The state the first pass wrote, ready to resume from `from`. Undefined if it wrote none. */
+  loadResume(dir: string, from: string): ResumeData | undefined;
+  env: NodeJS.ProcessEnv;
+  proc: ExitSource;
+}
+
+/** The one word a missing tool or a busy port is reported as. */
+function wordFor(error: LocalStackError): string {
+  return error.code === "port-busy" && error.port !== undefined
+    ? `port-busy ${error.port}`
+    : error.code;
+}
+
+/** Returns the process exit code. */
+export async function rehearseCommand(
+  options: { only?: string | undefined; keep: boolean },
+  deps: RehearseDeps,
+  out: Out,
+): Promise<number> {
+  const cleanup = createCleanup();
+  const stopListening = runAtSignal(deps.proc, () => cleanup.run());
+  // The evidence folder is still deleted at exit after a clean run, but only after the stack is down.
+  const exitSource: ExitSource = {
+    once: (event, listener) => {
+      if (event === "exit") {
+        deps.proc.once("exit", listener);
+      }
+    },
+    exit: (code) => deps.proc.exit(code),
+  };
+  try {
+    let stack: RehearsalStack;
+    try {
+      stack = await deps.startStack(cleanup, out);
+    } catch (error) {
+      if (error instanceof LocalStackError) {
+        out.log(wordFor(error));
+        return 1;
+      }
+      throw error;
+    }
+    out.log("stack: ready");
+
+    const identity = generateRunIdentity(stack.inputs.zone);
+    registerSecretValue(identity.setupCode);
+    registerSecretValue(identity.ownerEmail);
+    registerSecretValue(identity.organisationSlug);
+    setKnownValues({ communitySlug: identity.communitySlug });
+    const word = await stack.provision(identity);
+    if (word !== "created") {
+      out.log(`provision-failed ${word}`);
+      return 1;
+    }
+    out.log("provision: created");
+
+    // As `go` does on staging: the mode step must find the state `none`, or the run says why.
+    const pause = async (): Promise<void> => {
+      const state = await stack.setSelfServe(identity.organisationSlug);
+      if (state !== "none") {
+        out.log(`mode-failed ${state}`);
+        throw new GoFailure(`mode-failed ${state}`);
+      }
+      out.log("mode: none");
+    };
+
+    const common = {
+      inputs: stack.inputs,
+      target: stack.target,
+      ownerEmail: identity.ownerEmail,
+      communitySlug: identity.communitySlug,
+      organisationSlug: identity.organisationSlug,
+      only: options.only,
+      keep: options.keep,
+      out,
+      pause,
+      exitSource,
+    };
+    const browser = await deps.launchBrowser(stack.target);
+    // Closed once, whichever comes first: the end of the run or a signal.
+    let closing: Promise<void> | undefined;
+    const closeBrowser = (): Promise<void> => (closing ??= browser.close());
+    cleanup.add(closeBrowser);
+    try {
+      let code = await deps.runJourneys({
+        ...common,
+        browser,
+        setupCode: identity.setupCode,
+        resume: undefined,
+      });
+
+      // The self-check of resume: from people-family, against the state the first pass just wrote.
+      const dir = evidenceDirFor(runIdFromOwner(identity.ownerEmail, stack.inputs.zone), deps.env);
+      const resume = deps.loadResume(dir, RESUME_SELF_CHECK);
+      if (resume === undefined) {
+        out.log("resume check: skipped");
+      } else {
+        out.log(`resume check: from ${RESUME_SELF_CHECK}`);
+        const again = await deps.runJourneys({
+          ...common,
+          browser,
+          setupCode: undefined,
+          resume,
+        });
+        code = code === 0 && again === 0 ? 0 : 1;
+      }
+      return code;
+    } finally {
+      await closeBrowser();
+    }
+  } finally {
+    stopListening();
+    await cleanup.run();
+  }
+}

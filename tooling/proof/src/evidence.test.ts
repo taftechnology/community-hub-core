@@ -4,9 +4,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { cleanupAtExit, createEvidence, type Report } from "./evidence.js";
+import {
+  CLEANUP_CAP_MS,
+  cleanupAtExit,
+  createEvidence,
+  runAtSignal,
+  type Report,
+} from "./evidence.js";
 import { clearKnownValues, FilterRefusal, setKnownValues } from "./filter.js";
 import { createOut } from "./out.js";
 
@@ -221,7 +227,7 @@ describe("PROOF_OUT", () => {
   });
 });
 
-describe("cleanup on exit and on a signal", () => {
+describe("what is kept at exit and on a signal", () => {
   function fakeProcess() {
     const listeners = new Map<string, () => void>();
     const exits: number[] = [];
@@ -239,33 +245,212 @@ describe("cleanup on exit and on a signal", () => {
     return createEvidence({ runId: "run-sig", keep, env: { PROOF_OUT: base }, out: quietOut() });
   }
 
-  it("deletes the folder on exit", () => {
+  it("deletes the folder on exit after a clean run", () => {
+    const evidence = made(false);
+    const { listeners, proc } = fakeProcess();
+    cleanupAtExit(evidence, proc);
+    evidence.markClean();
+    listeners.get("exit")?.();
+    expect(existsSync(evidence.dir)).toBe(false);
+  });
+
+  it("keeps the folder on exit after a failed run, without --keep", () => {
     const evidence = made(false);
     const { listeners, proc } = fakeProcess();
     cleanupAtExit(evidence, proc);
     listeners.get("exit")?.();
-    expect(existsSync(evidence.dir)).toBe(false);
+    expect(existsSync(evidence.dir)).toBe(true);
+    evidence.cleanup();
+  });
+
+  it("keeps the folder after a clean run with --keep", () => {
+    const evidence = made(true);
+    const { listeners, proc } = fakeProcess();
+    cleanupAtExit(evidence, proc);
+    evidence.markClean();
+    listeners.get("exit")?.();
+    expect(existsSync(evidence.dir)).toBe(true);
+    evidence.cleanup();
   });
 
   it.each([
     ["SIGINT", 130],
     ["SIGTERM", 143],
-  ])("deletes the folder on %s and exits %i", (signal, code) => {
+  ])("keeps the folder on %s, without --keep, and exits %i", (signal, code) => {
     const evidence = made(false);
     const { listeners, exits, proc } = fakeProcess();
     cleanupAtExit(evidence, proc);
     listeners.get(signal)?.();
-    expect(existsSync(evidence.dir)).toBe(false);
+    expect(existsSync(evidence.dir)).toBe(true);
     expect(exits).toEqual([code]);
+    evidence.cleanup();
   });
 
-  it("keeps the folder on a signal with --keep, and still exits", () => {
-    const evidence = made(true);
+  it("keeps the folder on a signal even after the run had been marked clean", () => {
+    const evidence = made(false);
     const { listeners, exits, proc } = fakeProcess();
     cleanupAtExit(evidence, proc);
+    evidence.markClean();
     listeners.get("SIGINT")?.();
     expect(existsSync(evidence.dir)).toBe(true);
     expect(exits).toEqual([130]);
     evidence.cleanup();
+  });
+});
+
+describe("an existing evidence folder", () => {
+  it("is reused for a resume, and refused when it is not a proof folder", () => {
+    const first = createEvidence({
+      runId: "run-again",
+      keep: true,
+      env: { PROOF_OUT: base },
+      out: quietOut(),
+    });
+    const again = createEvidence({
+      runId: "run-again",
+      keep: true,
+      env: {},
+      out: quietOut(),
+      existingDir: first.dir,
+    });
+    expect(again.dir).toBe(first.dir);
+    expect(() =>
+      createEvidence({
+        runId: "run-again",
+        keep: true,
+        env: {},
+        out: quietOut(),
+        existingDir: join(base, "somewhere-else"),
+      }),
+    ).toThrow(/proof folder/);
+    first.cleanup();
+  });
+});
+
+describe("runAtSignal", () => {
+  function fake() {
+    const listeners = new Map<string, () => void>();
+    const removed: string[] = [];
+    const exits: number[] = [];
+    return {
+      listeners,
+      removed,
+      exits,
+      proc: {
+        once: (event: string, listener: () => void) => void listeners.set(event, listener),
+        off: (event: string) => void removed.push(event),
+        exit: (code: number) => void exits.push(code),
+      },
+    };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("exits at once when the cleanup is synchronous", () => {
+    const { listeners, exits, proc } = fake();
+    let ran = false;
+    runAtSignal(proc, () => {
+      ran = true;
+    });
+    listeners.get("SIGTERM")?.();
+    expect(ran).toBe(true);
+    expect(exits).toEqual([143]);
+  });
+
+  it("awaits an async cleanup before it exits", async () => {
+    const { listeners, exits, proc } = fake();
+    let finish: () => void = () => undefined;
+    runAtSignal(
+      proc,
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    listeners.get("SIGINT")?.();
+    await Promise.resolve();
+    expect(exits).toEqual([]);
+    finish();
+    await vi.waitFor(() => {
+      expect(exits).toEqual([130]);
+    });
+  });
+
+  it("exits after the cap when the cleanup never finishes", async () => {
+    vi.useFakeTimers();
+    const { listeners, exits, proc } = fake();
+    runAtSignal(proc, () => new Promise<void>(() => undefined));
+    listeners.get("SIGINT")?.();
+    await vi.advanceTimersByTimeAsync(CLEANUP_CAP_MS - 1);
+    expect(exits).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(exits).toEqual([130]);
+    expect(CLEANUP_CAP_MS).toBe(15_000);
+  });
+
+  it("calls onCapped when the cap wins, and not when the cleanup finishes in time", async () => {
+    vi.useFakeTimers();
+    const slow = fake();
+    let capped = 0;
+    runAtSignal(
+      slow.proc,
+      () => new Promise<void>(() => undefined),
+      CLEANUP_CAP_MS,
+      () => {
+        capped += 1;
+      },
+    );
+    slow.listeners.get("SIGINT")?.();
+    await vi.advanceTimersByTimeAsync(CLEANUP_CAP_MS);
+    expect(slow.exits).toEqual([130]);
+    expect(capped).toBe(1);
+
+    const quick = fake();
+    runAtSignal(
+      quick.proc,
+      async () => undefined,
+      CLEANUP_CAP_MS,
+      () => {
+        capped += 1;
+      },
+    );
+    quick.listeners.get("SIGINT")?.();
+    await vi.advanceTimersByTimeAsync(CLEANUP_CAP_MS);
+    expect(quick.exits).toEqual([130]);
+    expect(capped).toBe(1);
+  });
+
+  it("exits even when the cleanup rejects", async () => {
+    const { listeners, exits, proc } = fake();
+    runAtSignal(proc, async () => {
+      throw new Error("boom");
+    });
+    listeners.get("SIGINT")?.();
+    await vi.waitFor(() => {
+      expect(exits).toEqual([130]);
+    });
+  });
+
+  it("returns a function that takes the listeners off again", () => {
+    const { removed, proc } = fake();
+    const stop = runAtSignal(proc, () => undefined);
+    stop();
+    expect(removed.sort()).toEqual(["SIGHUP", "SIGINT", "SIGTERM"]);
+  });
+
+  it("runs the same cleanup on a hang-up (a closed terminal) and exits 129", async () => {
+    const { listeners, exits, proc } = fake();
+    let ran = false;
+    runAtSignal(proc, async () => {
+      await Promise.resolve();
+      ran = true;
+    });
+    listeners.get("SIGHUP")?.();
+    await vi.waitFor(() => {
+      expect(exits).toEqual([129]);
+    });
+    expect(ran).toBe(true);
   });
 });

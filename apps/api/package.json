@@ -3,6 +3,12 @@
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "exports": {
+    "./local-seams": {
+      "types": "./dist/local-seams.d.ts",
+      "import": "./dist/local-seams.js"
+    }
+  },
   "scripts": {
     "lint": "eslint .",
     "typecheck": "tsc --build && tsc --noEmit -p tsconfig.test.json",

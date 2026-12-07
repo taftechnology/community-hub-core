@@ -5,7 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { bootstrapOwner, findOwner } from "@community-hub/access";
 import type { KmsPort } from "@community-hub/crypto";
-import { findOrCreateUserByEmail, findUserByEmail } from "@community-hub/identity";
+import {
+  findOrCreateUserByEmail,
+  findUserByEmail,
+  issueSetupCodeForProvision,
+} from "@community-hub/identity";
 import {
   createImplicitOrganisation,
   findCommunityBySlug,
@@ -28,10 +32,16 @@ vi.mock("@community-hub/access", () => ({
   findOwner: vi.fn(),
   bootstrapOwner: vi.fn(),
 }));
-vi.mock("@community-hub/identity", () => ({
-  findUserByEmail: vi.fn(),
-  findOrCreateUserByEmail: vi.fn(),
-}));
+vi.mock("@community-hub/identity", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@community-hub/identity")>();
+  return {
+    // The set-up code format check is the product's own, so it stays real.
+    normaliseSetupCode: actual.normaliseSetupCode,
+    findUserByEmail: vi.fn(),
+    findOrCreateUserByEmail: vi.fn(),
+    issueSetupCodeForProvision: vi.fn(),
+  };
+});
 vi.mock("@community-hub/db", async (importOriginal) => {
   const actual = await importOriginal<typeof import("@community-hub/db")>();
   return {
@@ -74,6 +84,7 @@ const mFindOwner = vi.mocked(findOwner);
 const mBootstrap = vi.mocked(bootstrapOwner);
 const mFindUser = vi.mocked(findUserByEmail);
 const mFindOrCreate = vi.mocked(findOrCreateUserByEmail);
+const mIssue = vi.mocked(issueSetupCodeForProvision);
 
 const fakeSql = { tag: "fake" } as unknown as ProvisionOwnerDeps["platform"];
 const fakeKms = { tag: "kms" } as unknown as KmsPort;
@@ -174,6 +185,7 @@ beforeEach(() => {
     communityGrantId: "66666666-6666-4666-8666-666666666666",
   });
   mFindUser.mockResolvedValue({ userId: OWNER_ID });
+  mIssue.mockResolvedValue({ outcome: "issued" });
 });
 
 describe("runProvisionOwner env", () => {
@@ -520,5 +532,163 @@ describe("provision-owner source", () => {
     expect(call).toMatch(/info:\s*\(\)\s*=>\s*undefined/);
     expect(call).not.toMatch(/console\s*\./);
     expect(call).not.toMatch(/process\s*\.\s*stdout/);
+  });
+});
+
+describe("runProvisionOwner proof path", () => {
+  const DOMAIN = "inbox.staging.example.test";
+  const PROOF_EMAIL = `proof-owner-abcd@${DOMAIN}`;
+  // Planted: neither form of this code may reach a stream.
+  const CODE = "ABCD EFGH 2345 67AB";
+  const CODE_RAW = "ABCDEFGH234567AB";
+
+  type ProofOptions = {
+    environment?: string | undefined;
+    domain?: string | undefined;
+    email?: string;
+    proof?: unknown;
+  };
+
+  async function runProof(options: ProofOptions = {}): Promise<ProvisionOwnerResult> {
+    const payload = {
+      organisationSlug: ORG_SLUG,
+      communitySlug: COMMUNITY_SLUG,
+      email: options.email ?? PROOF_EMAIL,
+      proof: "proof" in options ? options.proof : { setupCode: CODE },
+    };
+    const result = await runProvisionOwner({
+      source: { PROVISION_SECRET_ARN: ARN },
+      readSecret: async () => JSON.stringify(payload),
+      platform: fakeSql,
+      app: fakeSql,
+      identity: fakeSql,
+      kms: fakeKms,
+      keyArn: KEY_ARN,
+      now: () => new Date("2026-10-13T00:00:00+11:00"),
+      environment: "environment" in options ? options.environment : "staging",
+      proofInboxDomain: "domain" in options ? options.domain : DOMAIN,
+    });
+    const out = `${result.stdout}${result.stderr}`;
+    for (const value of [CODE, CODE_RAW, "ABCD", "EFGH", "2345", "67AB"]) {
+      expect(out).not.toContain(value);
+    }
+    return result;
+  }
+
+  function expectNoDatabaseWork(): void {
+    expect(mFindOrg).not.toHaveBeenCalled();
+    expect(mFindCommunity).not.toHaveBeenCalled();
+    expect(mCreateImplicit).not.toHaveBeenCalled();
+    expect(mFindOwner).not.toHaveBeenCalled();
+    expect(mFindOrCreate).not.toHaveBeenCalled();
+    expect(mFindUser).not.toHaveBeenCalled();
+    expect(mIssue).not.toHaveBeenCalled();
+    expect(mBootstrap).not.toHaveBeenCalled();
+  }
+
+  it("issues the given code for a proof owner on staging, then bootstraps", async () => {
+    expect(await runProof()).toEqual(created());
+    expect(mIssue).toHaveBeenCalledTimes(1);
+    expect(mIssue).toHaveBeenCalledWith(fakeSql, fakeKms, KEY_ARN, {
+      userId: OWNER_ID,
+      code: CODE,
+      now: new Date("2026-10-13T00:00:00+11:00"),
+    });
+    expect(mIssue.mock.invocationCallOrder[0]!).toBeGreaterThan(
+      mFindOrCreate.mock.invocationCallOrder[0]!,
+    );
+    expect(mIssue.mock.invocationCallOrder[0]!).toBeLessThan(
+      mBootstrap.mock.invocationCallOrder[0]!,
+    );
+  });
+
+  it.each([
+    ["prod", { environment: "prod" }],
+    ["no environment", { environment: undefined }],
+    ["a missing domain", { domain: undefined }],
+    ["a suffix collision without the @", { email: `proof-owner-abcd@evil${DOMAIN}` }],
+    ["a suffix collision with a longer local part", { email: `x@evil${DOMAIN}` }],
+    ["a subdomain of the domain", { email: `proof-owner-abcd@sub.${DOMAIN}` }],
+    ["an unescaped dot", { email: "proof-owner-abcd@inboxXstaging.example.test" }],
+    ["an upper-case address", { email: `Proof-Owner-abcd@${DOMAIN}` }],
+    ["an upper-case domain", { email: `proof-owner-abcd@${DOMAIN.toUpperCase()}` }],
+    ["a non-proof local part", { email: `someone@${DOMAIN}` }],
+    ["a too-short proof suffix", { email: `proof-owner-abc@${DOMAIN}` }],
+    ["a digit in the proof suffix", { email: `proof-owner-ab1d@${DOMAIN}` }],
+    ["a trailing newline", { email: `${PROOF_EMAIL}\n` }],
+    ["a malformed code", { proof: { setupCode: "not-a-code" } }],
+    ["an empty code", { proof: { setupCode: "" } }],
+  ] as [string, ProofOptions][])(
+    "refuses with proof for %s and does no database work",
+    async (_, options) => {
+      expect(await runProof(options)).toEqual(failure("proof"));
+      expectNoDatabaseWork();
+    },
+  );
+
+  it.each([
+    ["an extra key", { setupCode: CODE, extra: "x" }],
+    ["no code", {}],
+    ["a non-string code", { setupCode: 12 }],
+    ["an array", [CODE]],
+    ["null", null],
+    ["a string", CODE],
+  ] as [string, unknown][])("refuses with shape for proof holding %s", async (_, proof) => {
+    expect(await runProof({ proof })).toEqual(failure("shape"));
+    expectNoDatabaseWork();
+  });
+
+  it("escapes regex metacharacters in the domain", async () => {
+    // A domain with a "+" only matches itself when escaped.
+    const domain = "inbox.a+b.example.test";
+    expect(await runProof({ domain, email: `proof-owner-abcd@${domain}` })).toEqual(created());
+    vi.clearAllMocks();
+    expect(await runProof({ domain, email: "proof-owner-abcd@inbox.aab.example.test" })).toEqual(
+      failure("proof"),
+    );
+    expectNoDatabaseWork();
+  });
+
+  it("aborts with proof_code when the issue throws, before bootstrapping", async () => {
+    mIssue.mockRejectedValue(new Error(`boom ${CODE_RAW}`));
+    expect(await runProof()).toEqual(failure("proof_code"));
+    expect(mBootstrap).not.toHaveBeenCalled();
+  });
+
+  it("aborts with proof_code when the user is not awaiting a set-up code", async () => {
+    mIssue.mockResolvedValue({ outcome: "setup_code_not_required" });
+    expect(await runProof()).toEqual(failure("proof_code"));
+    expect(mBootstrap).not.toHaveBeenCalled();
+  });
+
+  it("issues nothing when the owner is already bootstrapped", async () => {
+    mFindOwner.mockResolvedValue({ userId: OWNER_ID });
+    mFindUser.mockResolvedValue({ userId: OWNER_ID });
+    expect(await runProof()).toEqual(bootstrapped());
+    expect(mIssue).not.toHaveBeenCalled();
+    expect(mFindOrCreate).not.toHaveBeenCalled();
+  });
+
+  it("issues nothing when the email is in use", async () => {
+    mFindOrCreate.mockResolvedValue({ userId: OWNER_ID, setupCode: "in_use" });
+    expect(await runProof()).toEqual(failure("in_use"));
+    expect(mIssue).not.toHaveBeenCalled();
+  });
+
+  it("without proof, never issues and behaves as before, even with the new deps set", async () => {
+    const result = await runProvisionOwner({
+      source: { PROVISION_SECRET_ARN: ARN },
+      readSecret: async () => SECRET,
+      platform: fakeSql,
+      app: fakeSql,
+      identity: fakeSql,
+      kms: fakeKms,
+      keyArn: KEY_ARN,
+      now: () => new Date("2026-10-13T00:00:00+11:00"),
+      environment: "prod",
+      proofInboxDomain: undefined,
+    });
+    expect(result).toEqual(created());
+    expect(mIssue).not.toHaveBeenCalled();
   });
 });

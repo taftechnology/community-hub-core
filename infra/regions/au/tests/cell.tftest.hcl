@@ -872,6 +872,11 @@ run "staging_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["PROOF_INBOX_DOMAIN"] == "inbox.communityhub-staging.net"
+    error_message = "the staging service environment carries the proof inbox domain"
+  }
+
+  assert {
     condition = (
       module.ingress.service_environment["BILLING_SECRET_ARN"] == module.db_secrets.billing_secret_arn &&
       module.ingress.service_environment["ADMIN_ORIGIN"] == "https://admin.communityhub-staging.net"
@@ -1015,6 +1020,11 @@ run "prod_image_set" {
       arn = "arn:aws:ecr:ap-southeast-2:123456789012:repository/ch-staging/service"
     }
     override_during = plan
+  }
+
+  assert {
+    condition     = !contains(keys(module.ingress.service_environment), "PROOF_INBOX_DOMAIN")
+    error_message = "the prod service environment never carries PROOF_INBOX_DOMAIN"
   }
 
   assert {
