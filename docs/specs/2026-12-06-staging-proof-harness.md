@@ -51,7 +51,11 @@ In:
   4. All Contacts: add an adult, then delete and restore.
   5. Family Records: add a family with a minor and emergency contacts, then the minor's field View with a fresh second factor. This journey's user is invited as Community Admin, because only a guardian or the Community Admin may view a minor's details (ADR 0017).
   6. Mass Times: edit and save.
-  7. Billing: General Settings shows the community's billing state. The read-only half checks "Read-only until billing is settled" on Users & Roles and Module Toggles. It needs a self-serve community with no live subscription, which the owner sets up with the runbook's Stripe test-mode steps. Without that it is reported as skipped.
+  7. Billing: General Settings shows the community's billing state. The read-only half checks "Read-only until billing is settled" on Users & Roles and Module Toggles. It needs a self-serve community with no live subscription, which the owner sets up with the runbook's Stripe test-mode steps. A third journey starts a Stripe test-mode trial from General Settings and waits for the subscription to show as Active.
+
+  Changed during task 8 by the chunk owner (2026-12-07): the billing journeys run by default, before the People and Mass Times journeys, because only a Stripe test-mode subscription assigns the plan those screens need.
+
+  Found while building that change (task 8): invitations and their acceptance are writes, which a self-serve organisation with no subscription refuses (402). So the organisation stays on invoice for the first three journeys, and the runner stops once before the billing journeys for the owner to run `mode <organisation slug> self_serve`. The People and Mass Times journeys need `billing-checkout` and are reported as skipped if it did not pass. The run order is the sign-in journeys, the three billing journeys, then journeys 4, 5 and 6.
 
   Groups has no admin screen yet, so it stays covered by the M14 check until it does. Bulletins (A2) is not on `main`. Whichever of A1 and A2 merges second adds a bulletins journey.
 
