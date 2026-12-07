@@ -391,6 +391,7 @@ describe("access routes", () => {
       "entitlements.manage",
       "service_times.manage",
       "people.delete",
+      "bulletins.manage",
       "groups.manage",
       "groups.export",
     ]);
@@ -749,6 +750,7 @@ describe("access routes", () => {
           "people.restricted.read": true,
           "service_times.manage": true,
           "people.delete": true,
+          "bulletins.manage": true,
           "groups.manage": true,
           "groups.export": true,
         },
@@ -893,6 +895,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": false,
         "people.delete": false,
+        "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
       });
@@ -990,6 +993,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": false,
         "people.delete": false,
+        "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
       });
@@ -1014,6 +1018,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": false,
         "people.delete": false,
+        "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
       });
@@ -1038,6 +1043,7 @@ describe("access routes", () => {
         "people.restricted.read": true,
         "service_times.manage": false,
         "people.delete": false,
+        "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
       });
@@ -1062,6 +1068,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": true,
         "people.delete": false,
+        "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
       });
@@ -1086,6 +1093,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": false,
         "people.delete": true,
+        "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
       });
@@ -1110,6 +1118,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": false,
         "people.delete": false,
+        "bulletins.manage": false,
         "groups.manage": true,
         "groups.export": false,
       });
@@ -1134,6 +1143,7 @@ describe("access routes", () => {
         "people.restricted.read": false,
         "service_times.manage": false,
         "people.delete": false,
+        "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": true,
       });

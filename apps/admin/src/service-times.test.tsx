@@ -53,6 +53,7 @@ const fullAccess: PeopleAccess = {
     "people.restricted.read": true,
     "people.delete": false,
     "service_times.manage": true,
+    "bulletins.manage": false,
   },
   entitlements: {
     "people.directory": true,
@@ -759,6 +760,7 @@ describe("ServiceTimesPage", () => {
         "people.restricted.read": true,
         "people.delete": false,
         "service_times.manage": false,
+        "bulletins.manage": false,
       },
       entitlements: {
         "people.directory": true,
@@ -783,6 +785,7 @@ describe("ServiceTimesPage", () => {
         "people.restricted.read": true,
         "people.delete": false,
         "service_times.manage": false,
+        "bulletins.manage": false,
       },
       entitlements: {
         "people.directory": true,
@@ -807,6 +810,7 @@ describe("ServiceTimesPage", () => {
         "people.restricted.read": true,
         "people.delete": false,
         "service_times.manage": true,
+        "bulletins.manage": false,
       },
       entitlements: {
         "people.directory": true,

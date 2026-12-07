@@ -35,6 +35,7 @@ export const CATALOGUE_PERMISSIONS = [
   "entitlements.manage",
   "service_times.manage",
   "people.delete",
+  "bulletins.manage",
   "groups.manage",
   "groups.export",
 ] as const;

@@ -56,7 +56,7 @@ const TEN_TONES = [
   "cyan",
 ] as const;
 
-const THIRTEEN_PERMISSIONS = [
+const FOURTEEN_PERMISSIONS = [
   "access.users.view",
   "access.users.manage",
   "access.roles.view",
@@ -68,6 +68,7 @@ const THIRTEEN_PERMISSIONS = [
   "entitlements.manage",
   "service_times.manage",
   "people.delete",
+  "bulletins.manage",
   "groups.manage",
   "groups.export",
 ] as const;
@@ -89,7 +90,7 @@ const FOURTEEN_ACTIVITY_KINDS = [
   "status_changed",
 ] as const;
 
-describe("groups fields, contact gender/address, activity detail and groups permissions migration 0027", () => {
+describe("groups fields, contact gender/address, activity detail and groups permissions migration 0028", () => {
   let database: FreshDatabase;
   let sql: ReturnType<typeof createPlaintextDirectSql>;
   let folder: string;
@@ -106,13 +107,13 @@ describe("groups fields, contact gender/address, activity detail and groups perm
     const runtime = loadRuntime();
     database = await freshDatabase(runtime.directUrl);
     sql = createPlaintextDirectSql(database.url);
-    folder = mkdtempSync(path.join(tmpdir(), "hub-db-groups-0027-"));
+    folder = mkdtempSync(path.join(tmpdir(), "hub-db-groups-0028-"));
 
-    // Step 1: Apply migrations idx 0..26 (before 0027)
+    // Step 1: Apply migrations idx 0..27 (before 0028)
     cpSync(DRIZZLE, folder, { recursive: true });
     const journalPath = path.join(folder, "meta/_journal.json");
     const preJournal = JSON.parse(readFileSync(journalPath, "utf8")) as Journal;
-    preJournal.entries = preJournal.entries.filter((entry) => entry.idx <= 26);
+    preJournal.entries = preJournal.entries.filter((entry) => entry.idx <= 27);
     writeFileSync(journalPath, JSON.stringify(preJournal, null, 2));
 
     await applyMigrations({
@@ -121,7 +122,7 @@ describe("groups fields, contact gender/address, activity detail and groups perm
       table: "__drizzle_migrations",
     });
 
-    // Step 2: Seed pre-0027 rows as migrator
+    // Step 2: Seed pre-0028 rows as migrator
     await sql.unsafe("set role migrator");
     await sql`
       insert into platform.organisations (id, slug, region, kind) values
@@ -164,22 +165,25 @@ describe("groups fields, contact gender/address, activity detail and groups perm
 
     await sql.unsafe("reset role");
 
-    // Step 3: Copy full drizzle up to idx 27 and apply 0027
+    // Step 3: Copy full drizzle up to idx 28 and apply 0028
     cpSync(DRIZZLE, folder, { recursive: true });
     const fullJournal = JSON.parse(
       readFileSync(path.join(DRIZZLE, "meta/_journal.json"), "utf8"),
     ) as Journal;
-    const entry27 = fullJournal.entries.find((entry) => entry.idx === 27);
-    expect(entry27, "migration 0027 entry exists in journal").toBeDefined();
+    const entry28 = fullJournal.entries.find((entry) => entry.idx === 28);
+    expect(entry28, "migration 0028 entry exists in journal").toBeDefined();
 
-    fullJournal.entries = fullJournal.entries.filter((entry) => entry.idx <= 27);
+    fullJournal.entries = fullJournal.entries.filter((entry) => entry.idx <= 28);
     writeFileSync(journalPath, JSON.stringify(fullJournal, null, 2));
 
-    await applyMigrations({
+    const report = await applyMigrations({
       sql,
       folder,
       table: "__drizzle_migrations",
     });
+    // The folder is capped at idx <= 28 and 0..27 were applied first, so exactly 0028 applies.
+    expect(report.applied).toHaveLength(1);
+    expect(report.applied[0]).toMatch(/^0028_/);
   }, 180_000);
 
   afterAll(async () => {
@@ -194,7 +198,7 @@ describe("groups fields, contact gender/address, activity detail and groups perm
     }
   }, 120_000);
 
-  it("keeps pre-0027 rows valid with defaulted colour and null new columns", async () => {
+  it("keeps pre-0028 rows valid with defaulted colour and null new columns", async () => {
     const result = await sql.begin(async (tx) => {
       await tx.unsafe("set role app");
       await tx`select set_config('app.org_id', ${orgId}, true)`;
@@ -247,7 +251,7 @@ describe("groups fields, contact gender/address, activity detail and groups perm
     expect(result.permRows).toEqual([{ permission: "people.delete" }]);
   });
 
-  it("pin 1: custom_role_permissions CHECK accepts groups.manage and groups.export and refuses an unknown key", async () => {
+  it("pin 1: custom_role_permissions CHECK accepts bulletins.manage, groups.manage and groups.export and refuses an unknown key", async () => {
     const roleId = newId();
     await sql.begin(async (tx) => {
       await tx.unsafe("set role app");
@@ -257,7 +261,7 @@ describe("groups fields, contact gender/address, activity detail and groups perm
         insert into app.custom_roles (id, org_id, community_id, key)
         values (${roleId}::uuid, ${orgId}::uuid, ${commId}::uuid, 'pin1_role')
       `;
-      for (const perm of THIRTEEN_PERMISSIONS) {
+      for (const perm of FOURTEEN_PERMISSIONS) {
         await tx`
           insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission)
           values (${orgId}::uuid, ${commId}::uuid, ${roleId}::uuid, ${perm})

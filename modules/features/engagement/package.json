@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@community-hub/db": "workspace:*",
+    "@community-hub/files": "workspace:*",
     "@community-hub/kernel": "workspace:*",
     "@community-hub/usage": "workspace:*",
     "drizzle-orm": "0.45.2",

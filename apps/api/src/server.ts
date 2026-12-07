@@ -25,6 +25,7 @@ const logger = createLogger();
 const POST_BODY_MAX_BYTES = 4096;
 const WEBHOOK_BODY_MAX_BYTES = 262_144;
 const CONTENT_BODY_MAX_BYTES = 131_072;
+const BULLETIN_BODY_MAX_BYTES = 1_048_576;
 
 function presentedHostnameFromReq(req: IncomingMessage): string | undefined {
   const raw = req.headers["x-community-hub-hostname"];
@@ -143,6 +144,12 @@ export function startServer(options: {
             presentedHost === options.env.API_HOSTNAME.toLowerCase()
           ) {
             maxBytes = CONTENT_BODY_MAX_BYTES;
+            isLargeBody = true;
+          } else if (
+            matchingRoute?.largeBody === "bulletin" &&
+            presentedHost === options.env.API_HOSTNAME.toLowerCase()
+          ) {
+            maxBytes = BULLETIN_BODY_MAX_BYTES;
             isLargeBody = true;
           }
 

@@ -248,6 +248,7 @@ describe("staff 2FA set-up code migration 0026", () => {
   }
 
   it("applies migration 0026 via applyProductMigrations and expands existing rows cleanly", async () => {
+    // The folder is capped at idx <= 26, so exactly 0026 is applied in this run.
     expect(migrationReport.applied).toHaveLength(1);
     expect(migrationReport.applied[0]).toMatch(/^0026_/);
 

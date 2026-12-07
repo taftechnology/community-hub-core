@@ -72,6 +72,28 @@ mock_provider "aws" {
     }
   }
 
+  mock_resource "aws_kms_key" {
+    defaults = {
+      arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-key"
+    }
+  }
+
+  mock_resource "aws_s3_bucket" {
+    defaults = {
+      arn                         = "arn:aws:s3:::mock-bucket"
+      bucket_regional_domain_name = "mock-bucket.s3.ap-southeast-2.amazonaws.com"
+    }
+  }
+
+  mock_resource "aws_cloudfront_distribution" {
+    defaults = {
+      id             = "E123MOCKFILES"
+      arn            = "arn:aws:cloudfront::123456789012:distribution/E123MOCKFILES"
+      domain_name    = "d111111abcdef8.cloudfront.net"
+      hosted_zone_id = "Z2FDTNDATAQYW2"
+    }
+  }
+
   mock_resource "aws_sesv2_email_identity" {
     defaults = {
       dkim_signing_attributes = {
@@ -524,6 +546,22 @@ run "staging_image_set" {
   }
 
   override_resource {
+    target = module.files.aws_s3_bucket.files
+    values = {
+      bucket = "ch-staging-files-20260101000000000000000001"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.files.aws_s3_bucket.public
+    values = {
+      bucket = "ch-staging-public-files-20260101000000000000000002"
+    }
+    override_during = plan
+  }
+
+  override_resource {
     target = module.db_secrets.aws_secretsmanager_secret.app
     values = {
       arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app"
@@ -732,6 +770,28 @@ run "staging_image_set" {
     )
     error_message = "staging service environment contains BILLING_SECRET_ARN and ADMIN_ORIGIN"
   }
+
+  assert {
+    condition = (
+      module.ingress.service_environment["FILES_BUCKET"] == module.files.bucket_name &&
+      module.ingress.service_environment["FILES_BUCKET"] == "ch-staging-files-20260101000000000000000001" &&
+      module.ingress.service_environment["PUBLIC_FILES_BUCKET"] == module.files.public_bucket_name &&
+      module.files.public_bucket_name == "ch-staging-public-files-20260101000000000000000002" &&
+      module.ingress.service_environment["PUBLIC_FILES_BASE_URL"] == "https://files.communityhub-staging.net" &&
+      module.ingress.service_environment["PUBLIC_FILES_DISTRIBUTION_ID"] == "E123MOCKFILES"
+    )
+    error_message = "staging service environment names the file buckets, the public base URL and the distribution"
+  }
+
+  assert {
+    condition = (
+      aws_iam_role_policy.files.policy == module.files.task_policy &&
+      aws_iam_role_policy.files.role == module.envelope.task_role_name &&
+      strcontains(aws_iam_role_policy.files.policy, "arn:aws:cloudfront::123456789012:distribution/E123MOCKFILES") &&
+      length(regexall("resource \"aws_iam_role_policy\" \"files\"", file("${path.module}/main.tf"))) == 1
+    )
+    error_message = "the service task role gets the files policy and nothing else from this module"
+  }
 }
 
 run "prod_image_set" {
@@ -749,6 +809,22 @@ run "prod_image_set" {
     attach_public_dns     = false
     desired_count         = 0
     service_image         = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-prod/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+  }
+
+  override_resource {
+    target = module.files.aws_s3_bucket.files
+    values = {
+      bucket = "ch-prod-files-20260101000000000000000001"
+    }
+    override_during = plan
+  }
+
+  override_resource {
+    target = module.files.aws_s3_bucket.public
+    values = {
+      bucket = "ch-prod-public-files-20260101000000000000000002"
+    }
+    override_during = plan
   }
 
   override_resource {
@@ -845,11 +921,11 @@ run "prod_image_set" {
 
   assert {
     condition = (
-      length(module.ingress.service_environment) == 20 &&
+      length(module.ingress.service_environment) == 24 &&
       !contains(keys(module.ingress.service_environment), "MAIL_FROM_ADDRESS") &&
       !contains(keys(module.ingress.service_environment), "SES_CONFIGURATION_SET")
     )
-    error_message = "prod service environment has 20 entries and neither mail variable"
+    error_message = "prod service environment has 24 entries and neither mail variable"
   }
 
   assert {
@@ -858,6 +934,18 @@ run "prod_image_set" {
       module.ingress.service_environment["ADMIN_ORIGIN"] == "https://admin.communityhub.one"
     )
     error_message = "prod service environment contains BILLING_SECRET_ARN and ADMIN_ORIGIN"
+  }
+
+  assert {
+    condition = (
+      module.ingress.service_environment["FILES_BUCKET"] == "ch-prod-files-20260101000000000000000001" &&
+      module.ingress.service_environment["PUBLIC_FILES_BUCKET"] == module.files.public_bucket_name &&
+      module.files.public_bucket_name == "ch-prod-public-files-20260101000000000000000002" &&
+      module.ingress.service_environment["PUBLIC_FILES_BASE_URL"] == "https://files.communityhub.one" &&
+      module.ingress.service_environment["PUBLIC_FILES_DISTRIBUTION_ID"] == "E123MOCKFILES" &&
+      aws_iam_role_policy.files.policy == module.files.task_policy
+    )
+    error_message = "prod service environment names the file buckets, the public base URL and the distribution"
   }
 }
 

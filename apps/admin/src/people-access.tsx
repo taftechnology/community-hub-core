@@ -18,6 +18,7 @@ export type PeopleAccess = {
     "people.restricted.read": boolean;
     "people.delete": boolean;
     "service_times.manage": boolean;
+    "bulletins.manage": boolean;
     // The Groups keys: absent means not granted, so a caller built before the Groups screen fits.
     "groups.manage"?: boolean;
     "groups.export"?: boolean;
@@ -49,6 +50,7 @@ export const defaultAccess: PeopleAccess = {
     "people.restricted.read": false,
     "people.delete": false,
     "service_times.manage": false,
+    "bulletins.manage": false,
     "groups.manage": false,
     "groups.export": false,
   },
@@ -97,6 +99,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "people.restricted.read": perms["people.restricted.read"] === true,
       "people.delete": perms["people.delete"] === true,
       "service_times.manage": perms["service_times.manage"] === true,
+      "bulletins.manage": perms["bulletins.manage"] === true,
       "groups.manage": perms["groups.manage"] === true,
       "groups.export": perms["groups.export"] === true,
     },

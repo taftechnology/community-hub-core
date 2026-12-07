@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 
 import { AcceptInvitation } from "./accept-invitation";
+import { BulletinsPage } from "./bulletins";
 import { BillingStatusProvider } from "./billing-status";
 import { CommunityProvider } from "./community";
 import { readAccessToken } from "./directory";
@@ -95,6 +96,7 @@ export const router = createBrowserRouter([
       { path: "groups/:id", element: <GroupPage /> },
       { path: "family-records", element: <FamilyRecordsPage /> },
       { path: "engagement/service-times", element: <ServiceTimesPage /> },
+      { path: "engagement/bulletins", element: <BulletinsPage /> },
     ],
   },
 ]);

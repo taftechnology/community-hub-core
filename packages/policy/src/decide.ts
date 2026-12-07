@@ -10,6 +10,7 @@ const CATALOGUE = [
   "entitlements.manage",
   "service_times.manage",
   "people.delete",
+  "bulletins.manage",
   "groups.manage",
   "groups.export",
 ] as const;
@@ -28,7 +29,7 @@ const BUNDLES: Record<string, readonly string[]> = {
   finance: EMPTY,
   safeguarding_officer: ["people.restricted.read", "access.users.view"],
   volunteer_coordinator: ["access.users.view"],
-  content_editor: ["service_times.manage"],
+  content_editor: ["service_times.manage", "bulletins.manage"],
   member: EMPTY,
 };
 

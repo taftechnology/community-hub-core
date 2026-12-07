@@ -2,13 +2,24 @@ import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { getTableColumns } from "drizzle-orm";
-import { pgSchema } from "drizzle-orm/pg-core";
+import { pgSchema, uuid } from "drizzle-orm/pg-core";
 import { beforeAll, describe, expect, it } from "vitest";
 
 import { applyProductMigrations, withAppTransaction } from "@community-hub/db";
 import { createPlaintextAppSql, createPlaintextDirectSql } from "@community-hub/db/plaintext";
 
 import { engagementTables } from "./schema.js";
+
+// The files table lives in core.files; the engagement schema only needs its key columns.
+function filesRefs(app: ReturnType<typeof pgSchema>) {
+  return {
+    files: app.table("files", {
+      orgId: uuid("org_id").notNull(),
+      communityId: uuid("community_id").notNull(),
+      id: uuid("id").notNull(),
+    }),
+  };
+}
 
 const DRIZZLE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -119,7 +130,8 @@ beforeAll(async () => {
 
 describe("engagement service_times schema and privileges", () => {
   it("has exact column list for service_times with expected types (pin 13)", () => {
-    const tables = engagementTables(pgSchema("app"));
+    const app = pgSchema("app");
+    const tables = engagementTables(app, filesRefs(app));
     const serviceTimesCols = Object.values(getTableColumns(tables.serviceTimes)).map((c) => c.name);
     expect(serviceTimesCols).toEqual([
       "org_id",
@@ -384,5 +396,196 @@ describe("engagement service_times schema and privileges", () => {
     const text = readFileSync(SCHEMA, "utf8");
     expect(text).not.toContain("pgSchema(");
     expect(hasDbImportOrExport(text)).toBe(false);
+  });
+});
+
+function bulletinsMigrationSql(): string {
+  const files = readdirSync(DRIZZLE).filter((name) => name.endsWith(".sql"));
+  const matches = files.filter((name) =>
+    readFileSync(path.join(DRIZZLE, name), "utf8").includes('CREATE TABLE "app"."bulletins"'),
+  );
+  expect(matches).toHaveLength(1);
+  return readFileSync(path.join(DRIZZLE, matches[0] ?? ""), "utf8");
+}
+
+const FILE_INSERT_SQL = `insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, object_key, created_by, created_at, updated_at)`;
+
+describe("engagement bulletins schema", () => {
+  it("has the spec's columns in order", () => {
+    const app = pgSchema("app");
+    const tables = engagementTables(app, filesRefs(app));
+    expect(Object.values(getTableColumns(tables.bulletins)).map((c) => c.name)).toEqual([
+      "org_id",
+      "community_id",
+      "id",
+      "title",
+      "kind",
+      "body_html",
+      "file_id",
+      "status",
+      "publish_date",
+      "publish_at",
+      "published_at",
+      "public_object_key",
+      "views",
+      "downloads",
+      "author_user_id",
+      "created_at",
+      "updated_at",
+    ]);
+  });
+
+  it("pins checks, the unique file_id, the composite foreign key and the policy", () => {
+    const sql = bulletinsMigrationSql();
+    const body = createBody(sql, "bulletins");
+    expect(body).toContain('CONSTRAINT "bulletins_org_id_id_pk" PRIMARY KEY("org_id","id")');
+    expect(body).toContain('CONSTRAINT "bulletins_file_id_unique" UNIQUE("file_id")');
+    expect(normalise(body)).toContain(
+      '"bulletins_kind" CHECK ("app"."bulletins"."kind" in (\'pdf\', \'text\'))',
+    );
+    expect(normalise(body)).toContain(
+      "\"bulletins_status\" CHECK (\"app\".\"bulletins\".\"status\" in ('draft', 'scheduled', 'published', 'archived'))",
+    );
+    expect(normalise(body)).toContain('char_length("app"."bulletins"."title") between 1 and 255');
+    expect(normalise(sql)).toContain(
+      'ALTER TABLE "app"."bulletins" ADD CONSTRAINT "bulletins_file_fk" FOREIGN KEY ("org_id","community_id","file_id") REFERENCES "app"."files"("org_id","community_id","id") ON DELETE restrict',
+    );
+    expect(sql).not.toMatch(/author_user_id[^;]*REFERENCES/);
+    expect(sql).toContain('ALTER TABLE "app"."bulletins" ENABLE ROW LEVEL SECURITY;');
+    expect(sql).toContain('ALTER TABLE "app"."bulletins" FORCE ROW LEVEL SECURITY;');
+    const policies = policyStatements(sql, "bulletins");
+    expect(policies).toHaveLength(1);
+    const predicate = `"app"."bulletins"."org_id" = current_setting('app.org_id')::uuid and "app"."bulletins"."community_id" = current_setting('app.community_id')::uuid`;
+    expect(policies[0]).toBe(
+      `CREATE POLICY "community_isolation" ON "app"."bulletins" AS PERMISSIVE FOR ALL TO public USING (${predicate}) WITH CHECK (${predicate});`,
+    );
+  });
+
+  it("widens the custom_role_permissions check with bulletins.manage", () => {
+    const sql = bulletinsMigrationSql();
+    expect(sql).toContain('DROP CONSTRAINT "custom_role_permissions_permission"');
+    expect(sql).toContain("'people.delete', 'bulletins.manage')");
+  });
+
+  it("has RLS and FORCE RLS on the live table", async () => {
+    const directSql = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+    try {
+      const [rel] = await directSql<{ relrowsecurity: boolean; relforcerowsecurity: boolean }[]>`
+        select c.relrowsecurity, c.relforcerowsecurity
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'app' and c.relname = 'bulletins'
+      `;
+      expect(rel).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
+    } finally {
+      await directSql.end({ timeout: 1 });
+    }
+  });
+
+  it("refuses a second bulletin with the same file_id (one file, one bulletin)", async () => {
+    const directSql = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+    const org = "c1111111-1111-4111-8111-111111111111";
+    const community = "c2222222-2222-4222-8222-222222222222";
+    const file = "c3333333-3333-4333-8333-333333333333";
+    const insertBulletin = () => directSql`
+      insert into app.bulletins (org_id, community_id, id, title, kind, file_id, status, publish_date, author_user_id, created_at, updated_at)
+      values (${org}, ${community}, gen_random_uuid(), 'Synthetic bulletin', 'pdf', ${file}, 'draft', current_date, gen_random_uuid(), now(), now())
+    `;
+    try {
+      await directSql.unsafe(
+        `${FILE_INSERT_SQL} values ('${org}', '${community}', '${file}', 'bulletin_pdf', 'application/pdf', 5, 'ready', 'k', gen_random_uuid(), now(), now())`,
+      );
+      await insertBulletin();
+      await expect(insertBulletin()).rejects.toMatchObject({ code: "23505" });
+    } finally {
+      await directSql`delete from app.bulletins where org_id = ${org}`.catch(() => {});
+      await directSql`delete from app.files where org_id = ${org}`.catch(() => {});
+      await directSql.end({ timeout: 1 });
+    }
+  });
+
+  it("refuses a file from another community and a bad kind, status or title", async () => {
+    const directSql = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+    const org = "d1111111-1111-4111-8111-111111111111";
+    const communityA = "d2222222-2222-4222-8222-222222222222";
+    const communityB = "d3333333-3333-4333-8333-333333333333";
+    const file = "d4444444-4444-4444-8444-444444444444";
+    const insert = (
+      community: string,
+      over: { kind?: string; status?: string; title?: string; fileId?: string | null },
+    ) => directSql`
+      insert into app.bulletins (org_id, community_id, id, title, kind, file_id, status, publish_date, author_user_id, created_at, updated_at)
+      values (${org}, ${community}, gen_random_uuid(), ${over.title ?? "Synthetic"}, ${over.kind ?? "pdf"}, ${over.fileId === undefined ? file : over.fileId}, ${over.status ?? "draft"}, current_date, gen_random_uuid(), now(), now())
+    `;
+    try {
+      await directSql.unsafe(
+        `${FILE_INSERT_SQL} values ('${org}', '${communityA}', '${file}', 'bulletin_pdf', 'application/pdf', 5, 'ready', 'k', gen_random_uuid(), now(), now())`,
+      );
+      await expect(insert(communityB, {})).rejects.toMatchObject({ code: "23503" });
+      await expect(insert(communityA, { kind: "image" })).rejects.toMatchObject({ code: "23514" });
+      await expect(insert(communityA, { status: "live", fileId: null })).rejects.toMatchObject({
+        code: "23514",
+      });
+      await expect(insert(communityA, { title: "", fileId: null })).rejects.toMatchObject({
+        code: "23514",
+      });
+      await expect(
+        insert(communityA, { title: "x".repeat(256), fileId: null }),
+      ).rejects.toMatchObject({ code: "23514" });
+      await insert(communityA, { title: "x".repeat(255) });
+    } finally {
+      await directSql`delete from app.bulletins where org_id = ${org}`.catch(() => {});
+      await directSql`delete from app.files where org_id = ${org}`.catch(() => {});
+      await directSql.end({ timeout: 1 });
+    }
+  });
+
+  it("isolates bulletins by organisation and community", async () => {
+    const runtime = loadRuntime();
+    const directSql = createPlaintextDirectSql(runtime.productOnlyUrl);
+    const appSql = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const orgA = "e1111111-1111-4111-8111-111111111111";
+    const commA = "e2222222-2222-4222-8222-222222222222";
+    const commA2 = "e3333333-3333-4333-8333-333333333333";
+    const orgB = "e4444444-4444-4444-8444-444444444444";
+    const commB = "e5555555-5555-4555-8555-555555555555";
+    const bulletin = "e6666666-6666-4666-8666-666666666666";
+    try {
+      await withAppTransaction(appSql, { orgId: orgA, communityId: commA }, async (tx) => {
+        await tx`
+          insert into app.bulletins (org_id, community_id, id, title, kind, body_html, status, publish_date, author_user_id, created_at, updated_at)
+          values (${orgA}, ${commA}, ${bulletin}, 'Synthetic', 'text', '<p>x</p>', 'draft', current_date, gen_random_uuid(), now(), now())
+        `;
+      });
+      for (const scope of [
+        { orgId: orgA, communityId: commA2 },
+        { orgId: orgB, communityId: commB },
+      ]) {
+        await withAppTransaction(appSql, scope, async (tx) => {
+          expect(await tx`select id from app.bulletins`).toHaveLength(0);
+          expect(
+            await tx`update app.bulletins set title = 'hacked' where id = ${bulletin} returning id`,
+          ).toHaveLength(0);
+          expect(
+            await tx`delete from app.bulletins where id = ${bulletin} returning id`,
+          ).toHaveLength(0);
+        });
+      }
+      await expect(
+        withAppTransaction(appSql, { orgId: orgB, communityId: commB }, async (tx) => {
+          await tx`
+            insert into app.bulletins (org_id, community_id, id, title, kind, body_html, status, publish_date, author_user_id, created_at, updated_at)
+            values (${orgA}, ${commA}, gen_random_uuid(), 'Synthetic', 'text', '<p>x</p>', 'draft', current_date, gen_random_uuid(), now(), now())
+          `;
+        }),
+      ).rejects.toMatchObject({ code: "42501" });
+      await withAppTransaction(appSql, { orgId: orgA, communityId: commA }, async (tx) => {
+        const rows = await tx<{ title: string }[]>`select title from app.bulletins`;
+        expect(rows.map((r) => r.title)).toEqual(["Synthetic"]);
+      });
+    } finally {
+      await directSql`delete from app.bulletins where org_id in (${orgA}, ${orgB})`.catch(() => {});
+      await appSql.end({ timeout: 1 });
+      await directSql.end({ timeout: 1 });
+    }
   });
 });

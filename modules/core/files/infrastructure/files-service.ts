@@ -1,0 +1,684 @@
+import { randomUUID } from "node:crypto";
+import type { Sql } from "postgres";
+
+import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+
+import { FileRejected, FilesError, type FileRejectedReason } from "../domain/error.js";
+import { fileKey, isPublicKey, publicKey, uploadKey, type KeyScope } from "../domain/keys.js";
+import { purposeRule, type FilePurpose } from "../domain/purposes.js";
+import { SIGNATURE_WINDOW_BYTES, checkSignature } from "../domain/signature.js";
+import type {
+  FilesLogEvent,
+  FilesLogger,
+  ObjectStore,
+  PresignedPost,
+  PublicFileCdn,
+} from "../ports.js";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const POST_EXPIRES_SECONDS = 600;
+const OPEN_EXPIRES_SECONDS = 300;
+const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
+/** How long a drain leaves a public copy alone while the save that made it may still commit. */
+const INTENT_GRACE_MS = 15 * 60 * 1000;
+export const DOWNLOAD_FILENAME = "bulletin.pdf";
+export const PUBLIC_CACHE_CONTROL = "public, max-age=3600";
+const PDF = "application/pdf";
+
+export interface FileActor {
+  readonly userId: string;
+  readonly permissions: readonly string[];
+}
+
+export interface FilesServiceDeps {
+  readonly sql: Sql;
+  readonly store: ObjectStore;
+  readonly cdn: PublicFileCdn;
+  readonly logger?: FilesLogger;
+  readonly now?: () => Date;
+  readonly newId?: () => string;
+  /** Source of the unguessable id in a public copy's key. */
+  readonly randomId?: () => string;
+}
+
+export interface CreateUploadInput {
+  readonly purpose: string;
+  readonly contentType: string;
+  readonly size: number;
+}
+
+export interface CreatedUpload {
+  readonly uploadId: string;
+  readonly post: PresignedPost;
+}
+
+export type Scope = KeyScope;
+
+interface FileRow {
+  id: string;
+  purpose: string;
+  content_type: string;
+  size_bytes: string | number;
+  status: "pending" | "checked" | "ready" | "discarded";
+  etag: string | null;
+  created_by: string;
+}
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
+function errorClass(error: unknown): string {
+  return error instanceof Error ? error.name : "unknown";
+}
+
+export function createFilesService(deps: FilesServiceDeps) {
+  const { sql, store, cdn } = deps;
+  const now = deps.now ?? (() => new Date());
+  const makeId = deps.newId ?? newId;
+  const randomId = deps.randomId ?? randomUUID;
+
+  function log(event: FilesLogEvent): void {
+    try {
+      deps.logger?.log(event);
+    } catch {
+      // Logging never breaks a file operation.
+    }
+  }
+
+  function assertScope(scope: Scope): void {
+    if (!isUuid(scope.orgId) || !isUuid(scope.communityId)) {
+      throw new FilesError("invalid_input");
+    }
+  }
+
+  function requirePermission(actor: FileActor, purpose: string): void {
+    const rule = purposeRule(purpose);
+    if (rule === null) {
+      throw new FilesError("invalid_input");
+    }
+    if (!isUuid(actor.userId) || !actor.permissions.includes(rule.permission)) {
+      throw new FilesError("forbidden");
+    }
+  }
+
+  async function loadRow(
+    tx: AppTransaction,
+    scope: Scope,
+    fileId: string,
+    lock: boolean,
+  ): Promise<FileRow | null> {
+    if (!isUuid(fileId)) {
+      return null;
+    }
+    // Row level security is the enforcement; the predicates are defence in depth.
+    const rows = lock
+      ? await tx<FileRow[]>`
+          select id, purpose, content_type, size_bytes, status, etag, created_by
+          from app.files
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${fileId}::uuid
+          for update
+        `
+      : await tx<FileRow[]>`
+          select id, purpose, content_type, size_bytes, status, etag, created_by
+          from app.files
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${fileId}::uuid
+        `;
+    return rows[0] ?? null;
+  }
+
+  async function deleteRow(scope: Scope, fileId: string): Promise<void> {
+    await withAppTransaction(sql, scope, async (tx) => {
+      await tx`
+        delete from app.files
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and id = ${fileId}::uuid
+      `;
+    });
+  }
+
+  async function reject(
+    scope: Scope,
+    row: FileRow,
+    reason: FileRejectedReason,
+    removeObject: boolean,
+  ): Promise<never> {
+    if (removeObject) {
+      try {
+        await store.delete(uploadKey(scope, row.id));
+      } catch {
+        // The one-day lifecycle rule removes what is left in uploads/.
+      }
+    }
+    await deleteRow(scope, row.id);
+    log({
+      event: "files.upload.rejected",
+      fileId: row.id,
+      purpose: row.purpose,
+      outcome: `rejected:${reason}`,
+    });
+    throw new FileRejected(reason);
+  }
+
+  async function createUpload(
+    scope: Scope,
+    actor: FileActor,
+    input: CreateUploadInput,
+  ): Promise<CreatedUpload> {
+    assertScope(scope);
+    requirePermission(actor, input.purpose);
+    const rule = purposeRule(input.purpose);
+    if (
+      rule === null ||
+      !rule.contentTypes.includes(input.contentType) ||
+      !Number.isInteger(input.size) ||
+      input.size < 1 ||
+      input.size > rule.maxBytes
+    ) {
+      throw new FilesError("invalid_input");
+    }
+
+    try {
+      await sweepStale(scope);
+    } catch (error) {
+      log({ event: "files.sweep.failed", outcome: "error", errorClass: errorClass(error) });
+    }
+
+    const uploadId = makeId();
+    const key = uploadKey(scope, uploadId);
+    const at = now();
+    await withAppTransaction(sql, scope, async (tx) => {
+      await tx`
+        insert into app.files (
+          org_id, community_id, id, purpose, content_type, size_bytes,
+          status, etag, object_key, created_by, created_at, updated_at
+        ) values (
+          ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${uploadId}::uuid,
+          ${input.purpose}, ${input.contentType}, ${input.size},
+          'pending', null, ${key}, ${actor.userId}::uuid, ${at}, ${at}
+        )
+      `;
+    });
+
+    const post = await store.presignPost({
+      key,
+      contentType: input.contentType,
+      minBytes: 1,
+      maxBytes: rule.maxBytes,
+      expiresSeconds: POST_EXPIRES_SECONDS,
+    });
+    log({
+      event: "files.upload.created",
+      fileId: uploadId,
+      purpose: input.purpose,
+      size: input.size,
+      outcome: "ok",
+    });
+    return { uploadId, post };
+  }
+
+  async function completeUpload(scope: Scope, actor: FileActor, uploadId: string): Promise<string> {
+    assertScope(scope);
+    const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, uploadId, false));
+    if (row === null || row.status === "discarded") {
+      throw new FilesError("not_found");
+    }
+    requirePermission(actor, row.purpose);
+    if (row.status === "checked" || row.status === "ready") {
+      return row.id;
+    }
+
+    const rule = purposeRule(row.purpose);
+    if (rule === null) {
+      throw new FilesError("invalid_input");
+    }
+    const key = uploadKey(scope, row.id);
+
+    const head = await store.head(key);
+    if (head.status === "missing") {
+      return reject(scope, row, "missing", false);
+    }
+    if (head.size < 1 || head.size > rule.maxBytes) {
+      return reject(scope, row, "too_large", true);
+    }
+    if (head.etag === "") {
+      // No copy is ever made without IfMatch, so an object with no ETag is refused.
+      throw new FilesError("store_failed");
+    }
+    // Pinned to the ETag recorded below: the bytes checked are the bytes that are recorded.
+    const prefix = await store.readPrefix(key, SIGNATURE_WINDOW_BYTES, head.etag);
+    if (prefix.status === "changed") {
+      return reject(scope, row, "changed", true);
+    }
+    if (!checkSignature(prefix.bytes, row.content_type)) {
+      return reject(scope, row, "wrong_type", true);
+    }
+
+    const at = now();
+    const updated = await withAppTransaction(sql, scope, async (tx) => {
+      const rows = await tx<{ id: string }[]>`
+        update app.files
+        set status = 'checked', etag = ${head.etag}, size_bytes = ${head.size}, updated_at = ${at}
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and id = ${row.id}::uuid
+          and status = 'pending'
+        returning id
+      `;
+      return rows.length;
+    });
+    if (updated === 0) {
+      // A concurrent complete won. The row is checked, ready or gone.
+      const again = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, row.id, false));
+      if (again === null || again.status === "discarded") {
+        throw new FilesError("not_found");
+      }
+    }
+    log({
+      event: "files.upload.checked",
+      fileId: row.id,
+      purpose: row.purpose,
+      size: head.size,
+      outcome: "ok",
+    });
+    return row.id;
+  }
+
+  /** Runs before the save transaction. The only S3 work of an attach lives here. */
+  async function prepareAttach(
+    scope: Scope,
+    fileId: string,
+    purpose: FilePurpose,
+  ): Promise<{ fileId: string }> {
+    assertScope(scope);
+    const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, fileId, false));
+    if (row === null) {
+      throw new FilesError("not_found");
+    }
+    if (row.purpose !== purpose) {
+      throw new FilesError("invalid_input");
+    }
+    if (row.status !== "checked" && row.status !== "ready") {
+      throw new FilesError("not_ready");
+    }
+    if (row.status === "ready") {
+      return { fileId: row.id };
+    }
+
+    if (row.etag === null || row.etag === "") {
+      // A checked file always has an ETag. Without one there is nothing to pin the copy to.
+      throw new FilesError("store_failed");
+    }
+    const target = fileKey(scope, row.id);
+    const present = await store.head(target);
+    if (present.status === "found") {
+      return { fileId: row.id };
+    }
+
+    const source = uploadKey(scope, row.id);
+    try {
+      await store.copy({
+        fromKey: source,
+        toKey: target,
+        ifMatchEtag: row.etag,
+      });
+    } catch (error) {
+      // Tell a changed or vanished source apart from a transient failure.
+      let sourceState: Awaited<ReturnType<ObjectStore["head"]>> | null = null;
+      try {
+        sourceState = await store.head(source);
+      } catch {
+        sourceState = null;
+      }
+      if (sourceState?.status === "found" && sourceState.etag !== row.etag) {
+        return reject(scope, row, "changed", true);
+      }
+      if (sourceState?.status === "missing") {
+        return reject(scope, row, "missing", false);
+      }
+      log({
+        event: "files.attach.failed",
+        fileId: row.id,
+        purpose: row.purpose,
+        outcome: "error",
+        errorClass: errorClass(error),
+      });
+      throw new FilesError("store_failed");
+    }
+    return { fileId: row.id };
+  }
+
+  /** Runs inside the save transaction. Makes no S3 call. */
+  async function claimForAttach(
+    tx: AppTransaction,
+    scope: Scope,
+    fileId: string,
+    purpose: FilePurpose,
+  ): Promise<void> {
+    assertScope(scope);
+    const row = await loadRow(tx, scope, fileId, true);
+    if (row === null) {
+      throw new FilesError("not_found");
+    }
+    if (row.purpose !== purpose) {
+      throw new FilesError("invalid_input");
+    }
+    if (row.status !== "checked" && row.status !== "ready") {
+      throw new FilesError("not_ready");
+    }
+    await tx`
+      update app.files
+      set status = 'ready', updated_at = ${now()}
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and id = ${fileId}::uuid
+    `;
+  }
+
+  /** Marks a file for removal, in the transaction that replaces or deletes its bulletin's PDF. */
+  async function discard(tx: AppTransaction, scope: Scope, fileId: string): Promise<void> {
+    assertScope(scope);
+    if (!isUuid(fileId)) {
+      throw new FilesError("not_found");
+    }
+    const rows = await tx<{ id: string }[]>`
+      update app.files
+      set status = 'discarded', updated_at = ${now()}
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and id = ${fileId}::uuid
+      returning id
+    `;
+    if (rows.length === 0) {
+      throw new FilesError("not_found");
+    }
+  }
+
+  /**
+   * Removes discarded files, checked files older than 24 hours and pending rows older than 24
+   * hours. Locks the rows it handles, so a concurrent claim waits and then finds them gone.
+   */
+  async function sweepStale(scope: Scope): Promise<number> {
+    assertScope(scope);
+    const cutoff = new Date(now().getTime() - STALE_AFTER_MS);
+    const removed = await withAppTransaction(sql, scope, async (tx) => {
+      const rows = await tx<{ id: string; status: string }[]>`
+        select id, status
+        from app.files
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and (
+            status = 'discarded'
+            or (status in ('checked', 'pending') and created_at < ${cutoff})
+          )
+        for update skip locked
+      `;
+      const deletable: string[] = [];
+      for (const row of rows) {
+        if (row.status !== "pending") {
+          try {
+            await store.delete(fileKey(scope, row.id));
+          } catch (error) {
+            log({
+              event: "files.sweep.object_failed",
+              fileId: row.id,
+              outcome: "kept",
+              errorClass: errorClass(error),
+            });
+            continue;
+          }
+        }
+        deletable.push(row.id);
+      }
+      if (deletable.length > 0) {
+        await tx`
+          delete from app.files
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = any(${deletable}::uuid[])
+        `;
+      }
+      return deletable.length;
+    });
+    if (removed > 0) {
+      log({ event: "files.sweep", outcome: "ok", count: removed });
+    }
+    return removed;
+  }
+
+  /** Makes a new, checked file from an existing one, for duplicating a bulletin. */
+  async function copyFile(scope: Scope, fileId: string): Promise<string> {
+    assertScope(scope);
+    const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, fileId, false));
+    if (row === null) {
+      throw new FilesError("not_found");
+    }
+    if (row.status !== "checked" && row.status !== "ready") {
+      throw new FilesError("not_ready");
+    }
+    const newFileId = makeId();
+    const target = uploadKey(scope, newFileId);
+    // A checked file that was never attached has no files/ copy yet.
+    const attached = await store.head(fileKey(scope, row.id));
+    let source: string;
+    let sourceEtag: string;
+    if (attached.status === "found") {
+      source = fileKey(scope, row.id);
+      sourceEtag = attached.etag;
+    } else {
+      if (row.etag === null || row.etag === "") {
+        throw new FilesError("store_failed");
+      }
+      source = uploadKey(scope, row.id);
+      sourceEtag = row.etag;
+    }
+    await store.copy({ fromKey: source, toKey: target, ifMatchEtag: sourceEtag });
+    const copied = await store.head(target);
+    if (copied.status === "missing") {
+      throw new FilesError("store_failed");
+    }
+    const at = now();
+    await withAppTransaction(sql, scope, async (tx) => {
+      await tx`
+        insert into app.files (
+          org_id, community_id, id, purpose, content_type, size_bytes,
+          status, etag, object_key, created_by, created_at, updated_at
+        ) values (
+          ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${newFileId}::uuid,
+          ${row.purpose}, ${row.content_type}, ${copied.size},
+          'checked', ${copied.etag}, ${target}, ${row.created_by}::uuid, ${at}, ${at}
+        )
+      `;
+    });
+    log({ event: "files.copied", fileId: newFileId, purpose: row.purpose, outcome: "ok" });
+    return newFileId;
+  }
+
+  async function readyRow(scope: Scope, fileId: string): Promise<FileRow> {
+    assertScope(scope);
+    const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, fileId, false));
+    if (row === null) {
+      throw new FilesError("not_found");
+    }
+    if (row.status !== "ready") {
+      throw new FilesError("not_ready");
+    }
+    return row;
+  }
+
+  /** A short-lived link, shown in the browser or saved. The filename is always fixed. */
+  async function openUrl(
+    scope: Scope,
+    fileId: string,
+    disposition: "inline" | "attachment",
+  ): Promise<string> {
+    const row = await readyRow(scope, fileId);
+    return store.presignGet({
+      key: fileKey(scope, row.id),
+      expiresSeconds: OPEN_EXPIRES_SECONDS,
+      filename: DOWNLOAD_FILENAME,
+      contentType: PDF,
+      disposition,
+    });
+  }
+
+  /**
+   * Copies a file to the public bucket under a random key. Returns the key. A save publishes
+   * before its transaction commits, so a `checked` file qualifies once prepareAttach has put its
+   * copy under files/.
+   */
+  async function publishCopy(scope: Scope, fileId: string): Promise<string> {
+    assertScope(scope);
+    const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, fileId, false));
+    if (row === null) {
+      throw new FilesError("not_found");
+    }
+    if (row.status !== "checked" && row.status !== "ready") {
+      throw new FilesError("not_ready");
+    }
+    const attached = await store.head(fileKey(scope, row.id));
+    if (attached.status === "missing") {
+      throw new FilesError("not_ready");
+    }
+    const key = publicKey(randomId());
+    // Write ahead: record the key before the object exists, in its own committed transaction. If
+    // the save then fails, or the process dies, a drain removes the copy once the grace passes.
+    const intendedAt = now();
+    await withAppTransaction(sql, scope, async (tx) => {
+      await tx`
+        insert into app.public_file_removals (org_id, community_id, object_key, created_at, not_before)
+        values (
+          ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${key}, ${intendedAt},
+          ${new Date(intendedAt.getTime() + INTENT_GRACE_MS)}
+        )
+        on conflict (community_id, object_key) do nothing
+      `;
+    });
+    await store.putPublicCopy({
+      ifMatchEtag: attached.etag,
+      fromKey: fileKey(scope, row.id),
+      toKey: key,
+      contentType: PDF,
+      cacheControl: PUBLIC_CACHE_CONTROL,
+    });
+    log({ event: "files.public_copy.created", fileId: row.id, outcome: "ok" });
+    return key;
+  }
+
+  /** Removes a public copy at once, when a commit fails or a promotion race is lost. */
+  async function deletePublicCopy(key: string): Promise<void> {
+    if (!isPublicKey(key)) {
+      throw new FilesError("invalid_input");
+    }
+    await store.deletePublic(key);
+  }
+
+  /**
+   * Called in the transaction that records a public copy's key on a bulletin. Deletes the
+   * write-ahead record, so the copy is no longer a candidate for removal.
+   */
+  async function confirmPublicCopy(tx: AppTransaction, scope: Scope, key: string): Promise<void> {
+    assertScope(scope);
+    if (!isPublicKey(key)) {
+      throw new FilesError("invalid_input");
+    }
+    await tx`
+      delete from app.public_file_removals
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and object_key = ${key}
+    `;
+  }
+
+  /** Queues a public copy for removal, in the caller's transaction. */
+  async function queueRemoval(tx: AppTransaction, scope: Scope, key: string): Promise<void> {
+    assertScope(scope);
+    if (!isPublicKey(key)) {
+      throw new FilesError("invalid_input");
+    }
+    await tx`
+      insert into app.public_file_removals (org_id, community_id, object_key, created_at)
+      values (${scope.orgId}::uuid, ${scope.communityId}::uuid, ${key}, ${now()})
+      on conflict (community_id, object_key) do nothing
+    `;
+  }
+
+  /**
+   * Deletes each queued public object, sends one invalidation for all their paths, and deletes
+   * the rows. A row whose step failed stays for the next call.
+   */
+  async function drainRemovals(scope: Scope): Promise<number> {
+    assertScope(scope);
+    return withAppTransaction(sql, scope, async (tx) => {
+      const rows = await tx<{ object_key: string }[]>`
+        select object_key
+        from app.public_file_removals
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and (not_before is null or not_before <= ${now()})
+        order by created_at, object_key
+        for update skip locked
+      `;
+      if (rows.length === 0) {
+        return 0;
+      }
+      const deleted: string[] = [];
+      for (const row of rows) {
+        try {
+          await store.deletePublic(row.object_key);
+          deleted.push(row.object_key);
+        } catch (error) {
+          log({
+            event: "files.removal.object_failed",
+            outcome: "kept",
+            errorClass: errorClass(error),
+          });
+        }
+      }
+      if (deleted.length === 0) {
+        return 0;
+      }
+      try {
+        await cdn.invalidate(deleted.map((key) => `/${key}`));
+      } catch (error) {
+        log({
+          event: "files.removal.invalidate_failed",
+          outcome: "kept",
+          errorClass: errorClass(error),
+        });
+        return 0;
+      }
+      await tx`
+        delete from app.public_file_removals
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and object_key = any(${deleted}::text[])
+      `;
+      log({ event: "files.removal.drained", outcome: "ok", count: deleted.length });
+      return deleted.length;
+    });
+  }
+
+  return {
+    createUpload,
+    completeUpload,
+    prepareAttach,
+    claimForAttach,
+    discard,
+    sweepStale,
+    copyFile,
+    openUrl,
+    publishCopy,
+    deletePublicCopy,
+    confirmPublicCopy,
+    queueRemoval,
+    drainRemovals,
+  };
+}
+
+export type FilesService = ReturnType<typeof createFilesService>;

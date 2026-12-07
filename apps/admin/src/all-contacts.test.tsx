@@ -5743,7 +5743,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         email: "ada@example.test",
         phone: "+61 400 555 001",
         age: 42,
-        createdAt: "2026-01-05T00:00:00Z",
+        // createdAt is an instant shown in the viewer's local zone, so build it at
+        // local noon: the calendar day is then 5 Jan in every machine time zone.
+        createdAt: new Date(2026, 0, 5, 12, 0, 0).toISOString(),
         status: "active",
         source: "website",
         groups: [

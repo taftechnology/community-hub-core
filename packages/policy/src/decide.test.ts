@@ -23,7 +23,7 @@ function actor(
 }
 
 describe("catalogue", () => {
-  it("lists the thirteen permissions in order", () => {
+  it("lists the fourteen permissions in order", () => {
     expect(catalogue()).toEqual([
       "access.users.view",
       "access.users.manage",
@@ -36,6 +36,7 @@ describe("catalogue", () => {
       "entitlements.manage",
       "service_times.manage",
       "people.delete",
+      "bulletins.manage",
       "groups.manage",
       "groups.export",
     ]);
@@ -80,7 +81,7 @@ describe("bundle", () => {
     ]);
     expect(bundle("safeguarding_officer")).toEqual(["people.restricted.read", "access.users.view"]);
     expect(bundle("volunteer_coordinator")).toEqual(["access.users.view"]);
-    expect(bundle("content_editor")).toEqual(["service_times.manage"]);
+    expect(bundle("content_editor")).toEqual(["service_times.manage", "bulletins.manage"]);
     expect(bundle("member")).toEqual([]);
   });
 
@@ -88,6 +89,23 @@ describe("bundle", () => {
     for (const role of ["org_owner", "org_admin", "community_admin", "content_editor"]) {
       const perms = bundle(role) ?? [];
       expect(perms, role).toContain("service_times.manage");
+    }
+  });
+
+  it("grants bulletins.manage to org_owner, org_admin, community_admin and content_editor, and not to staff", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin", "content_editor"]) {
+      expect(bundle(role) ?? [], role).toContain("bulletins.manage");
+    }
+    for (const role of [
+      "staff",
+      "finance",
+      "member",
+      "org_billing",
+      "org_auditor",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+    ]) {
+      expect(bundle(role) ?? [], role).not.toContain("bulletins.manage");
     }
   });
 

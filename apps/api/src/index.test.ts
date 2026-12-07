@@ -846,7 +846,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(101);
+    expect(routes).toHaveLength(112);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -899,6 +899,11 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/households/read", "read"],
         ["POST /v1/households/emergency-contacts/read", "read"],
         ["POST /v1/engagement/service-times/get", "read"],
+        ["POST /v1/engagement/bulletins/list", "read"],
+        ["POST /v1/engagement/bulletins/get", "read"],
+        ["POST /v1/engagement/bulletins/view", "read"],
+        ["POST /v1/engagement/bulletins/open", "read"],
+        ["POST /v1/engagement/bulletins/download", "read"],
         ["POST /v1/entitlements/list", "read"],
         ["POST /v1/access/grants", "write"],
         ["POST /v1/access/grants/revoke", "write"],
@@ -935,6 +940,12 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/households/restore", "write"],
         ["POST /v1/households/emergency-contacts/save", "write"],
         ["POST /v1/engagement/service-times/save", "write"],
+        ["POST /v1/engagement/bulletins/save", "write"],
+        ["POST /v1/engagement/bulletins/set-status", "write"],
+        ["POST /v1/engagement/bulletins/duplicate", "write"],
+        ["POST /v1/engagement/bulletins/delete", "write"],
+        ["POST /v1/files/uploads", "write"],
+        ["POST /v1/files/uploads/complete", "write"],
         ["POST /v1/entitlements/toggle", "write"],
         ["POST /v1/ops/enrolment/start", "exempt"],
         ["POST /v1/ops/enrolment/verify", "exempt"],
@@ -962,16 +973,18 @@ describe("api boot wiring of the billing adapter and logger", () => {
         .map((r) => [`${r.method} ${r.pattern}`, r.largeBody]),
     );
 
-    // Task 7 extends this expected set with POST /v1/engagement/service-times/save: "content"
     expect(largeBodyRoutes).toEqual({
       "POST /v1/stripe/webhook": "webhooks",
       "POST /v1/engagement/service-times/save": "content",
+      "POST /v1/engagement/bulletins/save": "bulletin",
     });
 
     const invalidContentRoutes = routes.filter(
       (r) =>
-        r.largeBody === "content" &&
-        (r.method !== "POST" || r.pattern !== "/v1/engagement/service-times/save"),
+        (r.largeBody === "content" &&
+          (r.method !== "POST" || r.pattern !== "/v1/engagement/service-times/save")) ||
+        (r.largeBody === "bulletin" &&
+          (r.method !== "POST" || r.pattern !== "/v1/engagement/bulletins/save")),
     );
     expect(invalidContentRoutes).toEqual([]);
   });

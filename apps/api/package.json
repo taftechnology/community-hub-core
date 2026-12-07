@@ -10,9 +10,13 @@
     "build": "tsc --build"
   },
   "dependencies": {
+    "@aws-sdk/client-cloudfront": "^3.758.0",
     "@aws-sdk/client-kms": "^3.758.0",
+    "@aws-sdk/client-s3": "^3.758.0",
     "@aws-sdk/client-secrets-manager": "^3.758.0",
     "@aws-sdk/client-sesv2": "^3.758.0",
+    "@aws-sdk/s3-presigned-post": "^3.758.0",
+    "@aws-sdk/s3-request-presigner": "^3.758.0",
     "@community-hub/access": "workspace:*",
     "@community-hub/billing": "workspace:*",
     "@community-hub/contracts": "workspace:*",
@@ -21,6 +25,7 @@
     "@community-hub/engagement": "workspace:*",
     "@community-hub/entitlements": "workspace:*",
     "@community-hub/entitlements-eval": "workspace:*",
+    "@community-hub/files": "workspace:*",
     "@community-hub/groups": "workspace:*",
     "@community-hub/identity": "workspace:*",
     "@community-hub/kernel": "workspace:*",

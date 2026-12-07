@@ -308,3 +308,14 @@ variable "ses_configuration_set" {
     error_message = "ses_configuration_set must match ^[A-Za-z0-9_-]{1,64}$."
   }
 }
+
+variable "files" {
+  type = object({
+    bucket          = string
+    public_bucket   = string
+    public_base_url = string
+    distribution_id = string
+  })
+  default     = null
+  description = "Optional file storage settings for the service: the private bucket, the public bucket, the public base URL and the CDN distribution id. When null, the four FILES_* environment entries are left out."
+}

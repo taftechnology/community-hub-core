@@ -50,7 +50,12 @@ export function useSidebarItems(): {
 } {
   const { access } = usePeopleAccess();
   const entitledKeys: string[] = [];
-  if (access.entitlements["module.engagement"] && access.permissions["service_times.manage"]) {
+  // Mass Times needs the entitlement and its permission. Bulletins needs only its permission: the
+  // page itself shows the upgrade prompt when the community lacks the entitlement.
+  const showMassTimes =
+    access.entitlements["module.engagement"] && access.permissions["service_times.manage"];
+  const showBulletins = access.permissions["bulletins.manage"];
+  if (showMassTimes || showBulletins) {
     entitledKeys.push("module.engagement");
   }
   const contactsEntitled =
@@ -84,11 +89,18 @@ export function useSidebarItems(): {
         id: "engagement",
         label: "Engagement",
         children: [
-          {
-            id: "service-times",
-            label: terminology("engagement.service_times").plural,
-            href: "/engagement/service-times",
-          },
+          ...(showMassTimes
+            ? [
+                {
+                  id: "service-times",
+                  label: terminology("engagement.service_times").plural,
+                  href: "/engagement/service-times",
+                },
+              ]
+            : []),
+          ...(showBulletins
+            ? [{ id: "bulletins", label: "Bulletins", href: "/engagement/bulletins" }]
+            : []),
         ],
       });
     } else if (label === "Contacts & Members") {

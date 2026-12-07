@@ -212,9 +212,10 @@ describe("access grant tables", () => {
     );
     expect(match).not.toBeNull();
     const permissionsInCheck = [...(match?.[1] ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1]);
-    expect(permissionsInCheck).toHaveLength(13);
+    expect(permissionsInCheck).toHaveLength(14);
     expect(permissionsInCheck).toContain("service_times.manage");
     expect(permissionsInCheck).toContain("people.delete");
+    expect(permissionsInCheck).toContain("bulletins.manage");
     expect(permissionsInCheck).toContain("groups.manage");
     expect(permissionsInCheck).toContain("groups.export");
     expect(new Set(permissionsInCheck)).toEqual(new Set(catalogue()));

@@ -1,5 +1,5 @@
 import { terminology } from "@community-hub/faith-church";
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import { MemoryRouter } from "react-router";
 
 import { AdminNav, findActiveId } from "./nav";
@@ -18,6 +18,7 @@ function renderNav(
       "people.restricted.read": false,
       "people.delete": false,
       "service_times.manage": false,
+      "bulletins.manage": false,
       ...access.permissions,
     },
     entitlements: {
@@ -202,6 +203,71 @@ describe("AdminNav", () => {
 
     expect(screen.queryByText("Engagement")).toBeNull();
     expect(screen.queryByRole("link", { name: plural })).toBeNull();
+  });
+
+  it("renders Bulletins under Engagement when caller has bulletins.manage and module.engagement", () => {
+    renderNav({
+      permissions: { "bulletins.manage": true },
+      entitlements: { "module.engagement": true },
+    });
+    expect(screen.getByText("Engagement")).toBeTruthy();
+    const link = screen.getByRole("link", { name: "Bulletins" });
+    expect(link.getAttribute("href")).toBe("/engagement/bulletins");
+    expect(
+      screen.queryByRole("link", { name: terminology("engagement.service_times").plural }),
+    ).toBeNull();
+  });
+
+  it("keeps Mass Times and Bulletins separate: each needs its own permission", () => {
+    renderNav({
+      permissions: { "service_times.manage": true, "bulletins.manage": false },
+      entitlements: { "module.engagement": true },
+    });
+    expect(screen.queryByRole("link", { name: "Bulletins" })).toBeNull();
+    expect(
+      screen.getByRole("link", { name: terminology("engagement.service_times").plural }),
+    ).toBeTruthy();
+  });
+
+  it("hides Bulletins when caller lacks bulletins.manage, even with the entitlement", () => {
+    renderNav({
+      permissions: { "service_times.manage": true, "bulletins.manage": false },
+      entitlements: { "module.engagement": true },
+    });
+    expect(screen.queryByRole("link", { name: "Bulletins" })).toBeNull();
+    cleanup();
+    renderNav({
+      permissions: { "bulletins.manage": false },
+      entitlements: { "module.engagement": true },
+    });
+    expect(screen.queryByText("Engagement")).toBeNull();
+  });
+
+  it("still shows Bulletins, which then shows the upgrade prompt, when the community lacks module.engagement", () => {
+    renderNav({
+      permissions: { "bulletins.manage": true },
+      entitlements: { "module.engagement": false },
+    });
+    expect(screen.getByRole("link", { name: "Bulletins" }).getAttribute("href")).toBe(
+      "/engagement/bulletins",
+    );
+    expect(
+      screen.queryByRole("link", { name: terminology("engagement.service_times").plural }),
+    ).toBeNull();
+  });
+
+  it("findActiveId selects bulletins on /engagement/bulletins", () => {
+    const items = [
+      {
+        id: "engagement",
+        label: "Engagement",
+        children: [
+          { id: "service-times", label: "Mass Times", href: "/engagement/service-times" },
+          { id: "bulletins", label: "Bulletins", href: "/engagement/bulletins" },
+        ],
+      },
+    ];
+    expect(findActiveId(items, [], "/engagement/bulletins")).toBe("bulletins");
   });
 
   it("shows Security after Users & Roles to every signed-in user, whatever their permissions", () => {

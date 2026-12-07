@@ -50,6 +50,8 @@ import { accessRoutes } from "./access-routes.js";
 import { authRoutes } from "./auth-routes.js";
 import type { Role } from "./checkout.js";
 import { engagementRoutes } from "./engagement-routes.js";
+import { bulletinRoutes } from "./bulletin-routes.js";
+import { filesRoutes } from "./files-routes.js";
 import { entitlementRoutes } from "./entitlement-routes.js";
 import { groupsRoutes } from "./groups-routes.js";
 import { householdRoutes } from "./household-routes.js";
@@ -90,6 +92,15 @@ function roleUrl(runtime: Runtime, role: "app" | "identity" | "platform"): strin
   const password = encodeURIComponent(runtime.passwords[role]);
   return `postgres://${role}:${password}@127.0.0.1:5432/hub_product_only`;
 }
+
+const FILES_ROUTE_KEYS = ["POST /v1/files/uploads", "POST /v1/files/uploads/complete"];
+// The bulletin write routes also call S3 after the guard, so they are exercised up to the guard.
+const BULLETIN_WRITE_ROUTE_KEYS = [
+  "POST /v1/engagement/bulletins/save",
+  "POST /v1/engagement/bulletins/set-status",
+  "POST /v1/engagement/bulletins/duplicate",
+  "POST /v1/engagement/bulletins/delete",
+];
 
 function envFor(port: number): ServiceEnv {
   const read = readServiceEnv(
@@ -1767,6 +1778,33 @@ describe("billing guard against a real database", () => {
         log: () => undefined,
         guardLog: () => undefined,
       }),
+      // The files service is never built here: the billing guard answers first, and no test in
+      // this file may reach S3.
+      ...filesRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        files: () => {
+          throw new Error("no S3 in this test");
+        },
+      }),
+      ...bulletinRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        housekeepingLog: () => undefined,
+        ports: () => {
+          throw new Error("no S3 in this test");
+        },
+      }),
       ...groupsRoutes({
         checkout,
         kms,
@@ -1813,10 +1851,14 @@ describe("billing guard against a real database", () => {
   it("guards every write route through the gate: 2xx and row count changes in ok, 402 with empty body and unchanged rows in read_only (pin 14)", async () => {
     const env = envFor(PORT);
     const prodRoutes = productionRoutes(env, pem);
+    // The files routes call S3 after the guard, and no test here may reach AWS. They are exercised
+    // up to the guard in the next test and end to end in files-routes.test.ts.
     const prodWriteKeys = new Set(
       prodRoutes
         .filter((r) => (r as { billing?: string }).billing === "write")
-        .map((r) => `${r.method} ${r.pattern}`),
+        .map((r) => `${r.method} ${r.pattern}`)
+        .filter((key) => !FILES_ROUTE_KEYS.includes(key))
+        .filter((key) => !BULLETIN_WRITE_ROUTE_KEYS.includes(key)),
     );
 
     // Verify fixture map covers exactly all write routes
@@ -1852,6 +1894,71 @@ describe("billing guard against a real database", () => {
       );
     }
   }, 60_000);
+
+  it("refuses both files routes with 402 and an empty body in the read_only state, before any S3 call", async () => {
+    const routes = productionRoutes(envFor(PORT), pem);
+    const present = routes
+      .filter((r) => (r as { billing?: string }).billing === "write")
+      .map((r) => `${r.method} ${r.pattern}`);
+    for (const key of FILES_ROUTE_KEYS) {
+      expect(present).toContain(key);
+    }
+    const setup = await createFreshSetup("read_only");
+    const upload = await post(
+      "/v1/files/uploads",
+      {
+        communitySlug: setup.slug,
+        purpose: "bulletin_pdf",
+        contentType: "application/pdf",
+        size: 1024,
+      },
+      setup.token,
+    );
+    expect(upload.status).toBe(402);
+    expect(await upload.text()).toBe("");
+    const complete = await post(
+      "/v1/files/uploads/complete",
+      { communitySlug: setup.slug, uploadId: newId() },
+      setup.token,
+    );
+    expect(complete.status).toBe(402);
+    expect(await complete.text()).toBe("");
+  }, 30_000);
+
+  it("refuses the four bulletin write routes with 402 and an empty body in the read_only state, before any S3 call", async () => {
+    const routes = productionRoutes(envFor(PORT), pem);
+    const present = routes
+      .filter((r) => (r as { billing?: string }).billing === "write")
+      .map((r) => `${r.method} ${r.pattern}`);
+    for (const key of BULLETIN_WRITE_ROUTE_KEYS) {
+      expect(present).toContain(key);
+    }
+    const setup = await createFreshSetup("read_only");
+    const id = newId();
+    const bodies: Record<string, unknown> = {
+      "/v1/engagement/bulletins/save": {
+        communitySlug: setup.slug,
+        title: "Synthetic bulletin",
+        kind: "text",
+        html: "<p>Synthetic</p>",
+        status: "draft",
+        timeZone: "Australia/Sydney",
+      },
+      "/v1/engagement/bulletins/set-status": {
+        communitySlug: setup.slug,
+        id,
+        status: "published",
+        timeZone: "Australia/Sydney",
+      },
+      "/v1/engagement/bulletins/duplicate": { communitySlug: setup.slug, id },
+      "/v1/engagement/bulletins/delete": { communitySlug: setup.slug, ids: [id] },
+    };
+    for (const [route, body] of Object.entries(bodies)) {
+      const response = await post(route, body, setup.token);
+      expect(response.status, route).toBe(402);
+      expect(await response.text()).toBe("");
+    }
+  }, 30_000);
 
   it("enforces tenant and billing boundaries across two organisations in both orders (pin 15)", async () => {
     // Order (i): A read_only, B ok

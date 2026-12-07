@@ -113,6 +113,7 @@ describe("access bodies", () => {
         "people.restricted.read": true,
         "service_times.manage": true,
         "people.delete": true,
+        "bulletins.manage": true,
         "groups.manage": false,
         "groups.export": false,
       };
@@ -154,6 +155,7 @@ describe("access bodies", () => {
           "people.restricted.read": true,
           "service_times.manage": true,
           "people.delete": false,
+          "bulletins.manage": true,
           "groups.manage": true,
           "groups.export": false,
         },
@@ -177,6 +179,7 @@ describe("access bodies", () => {
           "people.restricted.read",
           "service_times.manage",
           "people.delete",
+          "bulletins.manage",
           "groups.manage",
           "groups.export",
         ]),
@@ -190,6 +193,7 @@ describe("access bodies", () => {
         "people.restricted.read",
         "service_times.manage",
         "people.delete",
+        "bulletins.manage",
         "groups.manage",
         "groups.export",
       ]);
@@ -237,6 +241,15 @@ describe("access bodies", () => {
         capabilitiesResponse.safeParse({
           ...validResponse,
           permissions: missingPerm,
+        }).success,
+      ).toBe(false);
+
+      const missingBulletinsPerm = { ...validResponse.permissions };
+      delete (missingBulletinsPerm as Record<string, boolean>)["bulletins.manage"];
+      expect(
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          permissions: missingBulletinsPerm,
         }).success,
       ).toBe(false);
 

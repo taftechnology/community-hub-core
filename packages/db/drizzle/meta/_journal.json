@@ -194,8 +194,15 @@
     {
       "idx": 27,
       "version": "7",
-      "when": 1796560565754,
-      "tag": "0027_last_outlaw_kid",
+      "when": 1796590058356,
+      "tag": "0027_media_storage_bulletins",
+      "breakpoints": true
+    },
+    {
+      "idx": 28,
+      "version": "7",
+      "when": 1796625109190,
+      "tag": "0028_stiff_spacker_dave",
       "breakpoints": true
     }
   ]

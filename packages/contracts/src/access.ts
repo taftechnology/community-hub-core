@@ -117,6 +117,7 @@ export const CAPABILITIES_PERMISSIONS = [
   "people.restricted.read",
   "service_times.manage",
   "people.delete",
+  "bulletins.manage",
   "groups.manage",
   "groups.export",
 ] as const;
@@ -148,6 +149,7 @@ export const capabilitiesResponse = z
         "people.restricted.read": z.boolean(),
         "service_times.manage": z.boolean(),
         "people.delete": z.boolean(),
+        "bulletins.manage": z.boolean(),
         "groups.manage": z.boolean(),
         "groups.export": z.boolean(),
       })

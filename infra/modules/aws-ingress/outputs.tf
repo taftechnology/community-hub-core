@@ -48,3 +48,8 @@ output "service_environment" {
   description = "Container environment map when service_image is set, otherwise empty."
   value       = var.service_image == null ? {} : { for e in jsondecode(aws_ecs_task_definition.this[0].container_definitions)[0].environment : e.name => e.value }
 }
+
+output "public_zone_id" {
+  description = "Public hosted zone id this module uses, created or passed in."
+  value       = local.public_zone_id
+}
