@@ -267,7 +267,7 @@ describe("people app tables", () => {
     expect(sql).not.toContain("GRANT DELETE ON app.households TO app");
   });
 
-  it("defines persons.gender and persons.address as bytea, person_activity.detail as jsonb, and 0027 checks and grant (pin 36, pin 46)", () => {
+  it("defines persons.gender and persons.address as bytea, person_activity.detail as jsonb, and 0028 checks and grant (pin 36, pin 46)", () => {
     const tables = peopleTables(pgSchema("app"), { encryptedColumn, blindIndexColumn });
     const personCols = getTableColumns(tables.persons);
     expect(personCols.gender.getSQLType()).toBe("bytea");
@@ -279,7 +279,7 @@ describe("people app tables", () => {
     expect(activityCols.detail.getSQLType()).toBe("jsonb");
 
     const files = readdirSync(DRIZZLE).filter(
-      (name) => name.startsWith("0027_") && name.endsWith(".sql"),
+      (name) => name.startsWith("0028_") && name.endsWith(".sql"),
     );
     expect(files).toHaveLength(1);
     const sql = readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");

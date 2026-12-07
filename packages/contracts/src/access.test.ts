@@ -405,6 +405,7 @@ describe("access bodies", () => {
           "people.restricted.read": false,
           "service_times.manage": false,
           "people.delete": false,
+          "bulletins.manage": false,
           "groups.manage": true,
           "groups.export": true,
         },

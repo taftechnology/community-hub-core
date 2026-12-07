@@ -221,9 +221,9 @@ describe("access grant tables", () => {
     expect(new Set(permissionsInCheck)).toEqual(new Set(catalogue()));
   });
 
-  it("widens the custom_role_permissions CHECK for groups permissions in 0027", () => {
+  it("widens the custom_role_permissions CHECK for groups permissions in 0028", () => {
     const files = readdirSync(DRIZZLE).filter(
-      (name) => name.startsWith("0027_") && name.endsWith(".sql"),
+      (name) => name.startsWith("0028_") && name.endsWith(".sql"),
     );
     expect(files).toHaveLength(1);
     const sql = readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");

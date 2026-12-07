@@ -25,9 +25,9 @@ function groupsMigrationSql(): string {
   return readFileSync(path.join(DRIZZLE, matches[0] ?? ""), "utf8");
 }
 
-function migration0027Sql(): string {
+function migration0028Sql(): string {
   const files = readdirSync(DRIZZLE).filter(
-    (name) => name.startsWith("0027_") && name.endsWith(".sql"),
+    (name) => name.startsWith("0028_") && name.endsWith(".sql"),
   );
   expect(files).toHaveLength(1);
   return readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
@@ -157,9 +157,9 @@ describe("groups schema", () => {
       .filter((line) => line.startsWith('"') && !line.startsWith("CONSTRAINT"))
       .map((line) => line.match(/^"([^"]+)"/)?.[1])
       .filter((name): name is string => name !== undefined);
-    const sql0027 = migration0027Sql();
+    const sql0028 = migration0028Sql();
     const sqlGroupsAddedCols = [
-      ...sql0027.matchAll(/ALTER TABLE "app"\."groups" ADD COLUMN "([^"]+)"/g),
+      ...sql0028.matchAll(/ALTER TABLE "app"\."groups" ADD COLUMN "([^"]+)"/g),
     ].map((m) => m[1] ?? "");
     expect([...sqlGroupsInitialCols, ...sqlGroupsAddedCols]).toEqual(groupsCols);
 
@@ -173,25 +173,25 @@ describe("groups schema", () => {
     expect(sqlMemberCols).toEqual(memberCols);
   });
 
-  it("defines the 0027 groups columns and CHECK constraints (pin 36)", () => {
-    const sql0027 = migration0027Sql();
-    expect(sql0027).toContain('ALTER TABLE "app"."groups" ADD COLUMN "category" text;');
-    expect(sql0027).toContain(
+  it("defines the 0028 groups columns and CHECK constraints (pin 36)", () => {
+    const sql0028 = migration0028Sql();
+    expect(sql0028).toContain('ALTER TABLE "app"."groups" ADD COLUMN "category" text;');
+    expect(sql0028).toContain(
       'ALTER TABLE "app"."groups" ADD COLUMN "colour" text DEFAULT \'blue\' NOT NULL;',
     );
-    expect(sql0027).toContain('ALTER TABLE "app"."groups" ADD COLUMN "location" "bytea";');
-    expect(sql0027).toContain('ALTER TABLE "app"."groups" ADD COLUMN "meeting_day" smallint;');
-    expect(sql0027).toContain('ALTER TABLE "app"."groups" ADD COLUMN "meeting_time" time;');
-    expect(sql0027).not.toMatch(
+    expect(sql0028).toContain('ALTER TABLE "app"."groups" ADD COLUMN "location" "bytea";');
+    expect(sql0028).toContain('ALTER TABLE "app"."groups" ADD COLUMN "meeting_day" smallint;');
+    expect(sql0028).toContain('ALTER TABLE "app"."groups" ADD COLUMN "meeting_time" time;');
+    expect(sql0028).not.toMatch(
       /CREATE\s+(?:UNIQUE\s+)?INDEX[^;]*\bon\s+"app"\."groups"[^;]*location/i,
     );
 
-    const categoryCheck = normalise(checkConstraintBody(sql0027, "groups_category_len"));
+    const categoryCheck = normalise(checkConstraintBody(sql0028, "groups_category_len"));
     expect(categoryCheck).toBe(
       '"app"."groups"."category" is null or char_length("app"."groups"."category") between 1 and 60',
     );
 
-    const colourCheck = normalise(checkConstraintBody(sql0027, "groups_colour"));
+    const colourCheck = normalise(checkConstraintBody(sql0028, "groups_colour"));
     const colourValues = [...colourCheck.matchAll(/'([^']+)'/g)].map((m) => m[1]);
     expect(colourValues).toEqual([
       "blue",
@@ -206,12 +206,12 @@ describe("groups schema", () => {
       "cyan",
     ]);
 
-    const dayCheck = normalise(checkConstraintBody(sql0027, "groups_meeting_day"));
+    const dayCheck = normalise(checkConstraintBody(sql0028, "groups_meeting_day"));
     expect(dayCheck).toBe(
       '"app"."groups"."meeting_day" is null or "app"."groups"."meeting_day" between 1 and 7',
     );
 
-    const timeCheck = normalise(checkConstraintBody(sql0027, "groups_meeting_time_day"));
+    const timeCheck = normalise(checkConstraintBody(sql0028, "groups_meeting_time_day"));
     expect(timeCheck).toBe(
       '"app"."groups"."meeting_time" is null or "app"."groups"."meeting_day" is not null',
     );

@@ -9,7 +9,7 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 // The most entries the reader returns.
 export const ACTIVITY_LIMIT = 100;
 
-// The kinds `app.person_activity.kind` accepts (migration 0027).
+// The kinds `app.person_activity.kind` accepts (migration 0028).
 export const PERSON_ACTIVITY_KINDS = [
   "created",
   "tagged",
