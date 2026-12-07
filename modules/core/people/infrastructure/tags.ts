@@ -3,6 +3,7 @@ import { newId, type AppTransaction } from "@community-hub/db";
 import { PeopleError } from "../domain/error.js";
 import { normaliseTag } from "../domain/person.js";
 import { personIsMinor } from "./access-facts.js";
+import { recordPersonActivity } from "./activity.js";
 
 type TagLinkInput = {
   now: Date;
@@ -66,7 +67,6 @@ export async function attachTag(tx: AppTransaction, input: TagLinkInput): Promis
   ) {
     throw new PeopleError("not_found");
   }
-  const activityId = newId();
   try {
     await tx.savepoint("tag_link", async (sp) => {
       await sp`
@@ -78,19 +78,12 @@ export async function attachTag(tx: AppTransaction, input: TagLinkInput): Promis
           ${input.tagId}::uuid
         )
       `;
-      await sp`
-        insert into app.person_activity (
-          id, org_id, community_id, person_id, actor_user_id, kind, occurred_at
-        ) values (
-          ${activityId}::uuid,
-          current_setting('app.org_id')::uuid,
-          current_setting('app.community_id')::uuid,
-          ${input.personId}::uuid,
-          ${input.actorUserId}::uuid,
-          'tagged',
-          ${input.now}
-        )
-      `;
+      await recordPersonActivity(sp, {
+        personId: input.personId,
+        kind: "tagged",
+        actorUserId: input.actorUserId,
+        now: input.now,
+      });
     });
   } catch (error) {
     if (duplicateTag(error)) {
@@ -113,20 +106,12 @@ export async function detachTag(tx: AppTransaction, input: TagLinkInput): Promis
   if (removed[0] === undefined) {
     throw new PeopleError("not_found");
   }
-  const activityId = newId();
-  await tx`
-    insert into app.person_activity (
-      id, org_id, community_id, person_id, actor_user_id, kind, occurred_at
-    ) values (
-      ${activityId}::uuid,
-      current_setting('app.org_id')::uuid,
-      current_setting('app.community_id')::uuid,
-      ${input.personId}::uuid,
-      ${input.actorUserId}::uuid,
-      'untagged',
-      ${input.now}
-    )
-  `;
+  await recordPersonActivity(tx, {
+    personId: input.personId,
+    kind: "untagged",
+    actorUserId: input.actorUserId,
+    now: input.now,
+  });
 }
 
 export async function listPersonTags(

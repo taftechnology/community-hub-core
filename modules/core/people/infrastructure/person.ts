@@ -8,13 +8,17 @@ import { PeopleError } from "../domain/error.js";
 import {
   type AgeBasis,
   birthdayMd,
+  normaliseAddress,
   normaliseEmail,
+  normaliseGender,
   normaliseName,
   normalisePhone,
+  type PersonGender,
   type PersonSource,
   type PersonStatus,
   resolveAge,
 } from "../domain/person.js";
+import { recordPersonActivity } from "./activity.js";
 import { findDuplicateHolder } from "./duplicate-holder.js";
 import { lockVisibleHousehold } from "./household-lock.js";
 import { openHouseholdLabel } from "./household.js";
@@ -33,6 +37,8 @@ type PersonInput = {
   familyName: string;
   email: string | null;
   phone: string | null;
+  gender?: PersonGender | null;
+  address?: string | null;
   actorUserId: string | null;
   source?: PersonSource;
 };
@@ -50,6 +56,8 @@ type StoredAdult = {
   date_of_birth: Uint8Array | null;
   email: Uint8Array | null;
   phone: Uint8Array | null;
+  gender: Uint8Array | null;
+  address: Uint8Array | null;
 };
 
 function uuidToBytes(uuid: string): Uint8Array {
@@ -121,7 +129,7 @@ async function requireHousehold(tx: AppTransaction, householdId: string): Promis
   await lockVisibleHousehold(tx, householdId);
 }
 
-async function seal(
+export async function seal(
   enc: webcrypto.CryptoKey,
   keyId: string,
   personId: string,
@@ -186,13 +194,24 @@ export async function createPerson(
   if (minor && input.householdId === null) {
     throw new PeopleError("household_required");
   }
-  if (input.householdId !== null) {
-    await requireHousehold(tx, input.householdId);
+  if (
+    minor &&
+    ((input.gender !== undefined && input.gender !== null) ||
+      (input.address !== undefined && input.address !== null))
+  ) {
+    throw new PeopleError("invalid_input");
   }
   const givenName = normaliseName(input.givenName);
   const familyName = normaliseName(input.familyName);
   const email = input.email === null ? null : normaliseEmail(input.email);
   const phone = input.phone === null ? null : normalisePhone(input.phone);
+  const gender =
+    input.gender === undefined || input.gender === null ? null : normaliseGender(input.gender);
+  const address =
+    input.address === undefined || input.address === null ? null : normaliseAddress(input.address);
+  if (input.householdId !== null) {
+    await requireHousehold(tx, input.householdId);
+  }
   // A child may not join a family whose label holds the child's given name (spec D5, O3). The
   // family is locked above, so the label read here still stands when the child is written.
   if (minor && input.householdId !== null) {
@@ -243,6 +262,22 @@ export async function createPerson(
   );
   const emailBytes = await seal(keys.enc, fieldKeyId, personId, communityId, "people.email", email);
   const phoneBytes = await seal(keys.enc, fieldKeyId, personId, communityId, "people.phone", phone);
+  const genderBytes = await seal(
+    keys.enc,
+    fieldKeyId,
+    personId,
+    communityId,
+    "people.person_gender",
+    gender,
+  );
+  const addressBytes = await seal(
+    keys.enc,
+    fieldKeyId,
+    personId,
+    communityId,
+    "people.person_address",
+    address,
+  );
   const emailBidx = await indexOf(keys.bidx, "people.email", email);
   const phoneBidx = await indexOf(keys.bidx, "people.phone", phone);
   const clearGiven = minor ? null : givenName;
@@ -255,6 +290,7 @@ export async function createPerson(
           id, org_id, community_id, household_id, is_minor, age_basis, birthday_md,
           given_name, family_name, given_name_restricted, family_name_restricted,
           date_of_birth, email, email_bidx, phone, phone_bidx,
+          gender, address,
           source, created_at
         ) values (
           ${personId}::uuid,
@@ -273,24 +309,18 @@ export async function createPerson(
           ${emailBidx},
           ${phoneBytes},
           ${phoneBidx},
+          ${genderBytes},
+          ${addressBytes},
           ${source},
           ${input.now}
         )
       `;
-      const activityId = newId();
-      await sp`
-        insert into app.person_activity (
-          id, org_id, community_id, person_id, actor_user_id, kind, occurred_at
-        ) values (
-          ${activityId}::uuid,
-          current_setting('app.org_id')::uuid,
-          current_setting('app.community_id')::uuid,
-          ${personId}::uuid,
-          ${input.actorUserId}::uuid,
-          'created',
-          ${input.now}
-        )
-      `;
+      await recordPersonActivity(sp, {
+        personId,
+        kind: "created",
+        actorUserId: input.actorUserId,
+        now: input.now,
+      });
     });
   } catch (error) {
     const duplicate = duplicateError(error);
@@ -330,6 +360,8 @@ export type AdultReadPersonResult = {
   email: string | null;
   phone: string | null;
   dateOfBirth: string | null;
+  gender: PersonGender | null;
+  address: string | null;
   version: number;
   status: PersonStatus;
   source: PersonSource;
@@ -364,7 +396,9 @@ export async function readPerson(
       p.family_name,
       p.date_of_birth,
       p.email,
-      p.phone
+      p.phone,
+      p.gender,
+      p.address
     from app.persons p
     left join app.households h
       on h.id = p.household_id
@@ -398,6 +432,21 @@ export async function readPerson(
     communityId,
     "people.date_of_birth",
   );
+  const rawGender = await openField(
+    row.gender,
+    keys.enc,
+    row.id,
+    communityId,
+    "people.person_gender",
+  );
+  const gender = rawGender === null ? null : normaliseGender(rawGender);
+  const address = await openField(
+    row.address,
+    keys.enc,
+    row.id,
+    communityId,
+    "people.person_address",
+  );
   const recorded = actor(input.actorUserId);
   await appendAuditEvent(tx, {
     actorKind: recorded.actorKind,
@@ -417,6 +466,8 @@ export async function readPerson(
     email,
     phone,
     dateOfBirth,
+    gender,
+    address,
     version: row.version,
     status: row.status as PersonStatus,
     source: row.source as PersonSource,

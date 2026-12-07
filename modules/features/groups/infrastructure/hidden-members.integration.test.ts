@@ -422,7 +422,9 @@ describe("hidden contacts in group members", () => {
           { childView: "presence" },
         );
         expect([...groups.keys()]).toEqual([f.visibleId]);
-        expect(groups.get(f.visibleId)).toEqual([{ id: f.groupId, name: "Hidden Fixture Choir" }]);
+        expect(groups.get(f.visibleId)).toEqual([
+          { id: f.groupId, name: "Hidden Fixture Choir", role: "member", colour: "blue" },
+        ]);
       });
     });
   });
@@ -437,8 +439,10 @@ describe("hidden contacts in group members", () => {
         });
         const lines = csv.trim().split(/\r?\n/);
         expect(lines).toHaveLength(2);
-        expect(lines[0]).toBe('"given_name","family_name","role"');
-        expect(lines[1]).toBe('"Vera","Visible","member"');
+        expect(lines[0]).toBe(
+          '"given_name","family_name","role","email","phone","gender","address"',
+        );
+        expect(lines[1]).toBe('"Vera","Visible","member","","","",""');
         expect(csv).not.toContain("Hugo");
         expect(csv).not.toContain("Hidden");
       });

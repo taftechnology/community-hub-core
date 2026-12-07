@@ -11,6 +11,9 @@ import {
   listPeopleBody,
   peopleSummaryBody,
   type PeopleSummaryResponse,
+  personActivityBody,
+  type PersonActivityEntry,
+  type PersonActivityResponse,
   personDeleteBody,
   type PersonDeleteResponse,
   personRestoreBody,
@@ -19,6 +22,11 @@ import {
   readPersonBody,
   updatePersonBody,
 } from "@community-hub/contracts/people";
+import {
+  personGroupsBody,
+  type PersonGroup,
+  type PersonGroupsResponse,
+} from "@community-hub/contracts/groups";
 import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
 import { activeGroupsForPersons, listGroups, personIdsInGroup } from "@community-hub/groups";
 import { readSession } from "@community-hub/identity";
@@ -28,9 +36,12 @@ import {
   guardianHasMinorLink,
   hidePerson,
   listDeletedPersons,
+  listPersonActivity,
   listPersons,
   lockPersonForDelete,
   PeopleError,
+  personIsMinor,
+  readLinkedContacts,
   restorePerson,
   setPersonStatus,
   summarisePersons,
@@ -392,7 +403,8 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
             });
             items = result.items.map((item): AdultPersonListItem => ({
               ...item,
-              groups: groupsMap.get(item.personId) ?? [],
+              // The list shows id and name only; role and colour are for the contact's own panel.
+              groups: (groupsMap.get(item.personId) ?? []).map(({ id, name }) => ({ id, name })),
             }));
           }
 
@@ -452,6 +464,160 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
           }
           throw error;
         }
+      }),
+    );
+  }
+
+  // A contact's activity log, for people.manage. The person must be an adult in this community: a
+  // minor, a person in another community or organisation and one that does not exist all answer an
+  // empty 404. Entries carry kinds, ids, field names and who, never a value or a family label.
+  async function activity(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, personActivityBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    return deps.checkout("app", (sql) =>
+      withAppTransaction(sql, scope, async (tx) => {
+        const allowed = await holdsPermission(tx, actor.userId, MANAGE);
+        if (!allowed) {
+          await appendAuditEvent(tx, {
+            actorKind: "user",
+            actorId: actor.userId,
+            action: DENIED,
+            purpose: DENIED,
+            targetIds: [scope.orgId, scope.communityId],
+          });
+          return finish(request, noStore(empty(403)));
+        }
+
+        try {
+          const rows = await listPersonActivity(tx, body.personId);
+          if (rows === null) {
+            return finish(request, noStore(empty(404)));
+          }
+          // Guardian links are written on the child's row and never shown on an adult's.
+          const shown = rows.filter(
+            (row) => row.kind !== "guardian_linked" && row.kind !== "guardian_unlinked",
+          );
+
+          const actorIds = [
+            ...new Set(shown.flatMap((row) => (row.actorUserId === null ? [] : [row.actorUserId]))),
+          ];
+          const actorNames = new Map<string, string>();
+          if (actorIds.length > 0) {
+            const links = await tx<{ user_id: string; person_id: string }[]>`
+              select user_id::text as user_id, person_id::text as person_id
+              from app.user_links
+              where org_id = current_setting('app.org_id')::uuid
+                and community_id = current_setting('app.community_id')::uuid
+                and user_id = any(${actorIds}::uuid[])
+            `;
+            const contacts = await readLinkedContacts(tx, deps.kms, deps.keyArn, {
+              personIds: links.map((link) => link.person_id),
+              includePhone: false,
+              actorUserId: actor.userId,
+              childView: "presence",
+            });
+            for (const link of links) {
+              const contact = contacts.get(link.person_id);
+              if (contact !== undefined && !contact.minor) {
+                actorNames.set(link.user_id, `${contact.given} ${contact.family}`.trim());
+              }
+            }
+          }
+
+          const groups = shown.some((row) => row.kind.startsWith("group_"))
+            ? await listGroups(tx, { includeArchived: true })
+            : [];
+          const groupNames = new Map(groups.map((group) => [group.id, group.name]));
+
+          const items: PersonActivityEntry[] = shown.map((row) => {
+            const detail =
+              row.detail !== null && "groupId" in row.detail
+                ? { ...row.detail, groupName: groupNames.get(row.detail.groupId) ?? null }
+                : row.detail;
+            return {
+              id: row.id,
+              kind: row.kind as PersonActivityEntry["kind"],
+              detail,
+              actorName:
+                row.actorUserId === null ? null : (actorNames.get(row.actorUserId) ?? null),
+              actorKind: row.actorUserId === null ? "system" : "staff",
+              occurredAt: row.occurredAt.toISOString(),
+            };
+          });
+          const answer: PersonActivityResponse = { items };
+          return finish(request, noStore(Response.json(answer)));
+        } catch (error) {
+          if (error instanceof PeopleError) {
+            const mapped = statusForPeople(error);
+            if (mapped !== undefined) {
+              return finish(request, noStore(mapped));
+            }
+          }
+          throw error;
+        }
+      }),
+    );
+  }
+
+  // A contact's groups, for people.view and the groups.basic entitlement (the entitlement first).
+  // The person must be in this community and visible: another community's or organisation's id, a
+  // hidden contact and one that does not exist all answer an empty 404. A child is listed, with its
+  // groups and no role, for a Community Admin only; for anyone else it is the same 404. Who may see a
+  // child comes from the caller's community_admin role, never from the body or the restricted-read
+  // permission (ADR 0017).
+  async function personGroupsRoute(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, personGroupsBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    const hasGroups = await checkEntitlement(
+      { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog },
+      scope,
+      GROUPS_BASIC_ENTITLEMENT,
+    );
+    if (!hasGroups) {
+      return finish(request, noStore(empty(403)));
+    }
+
+    return deps.checkout("app", (sql) =>
+      withAppTransaction(sql, scope, async (tx) => {
+        const allowed = await holdsPermission(tx, actor.userId, VIEW);
+        if (!allowed) {
+          await appendAuditEvent(tx, {
+            actorKind: "user",
+            actorId: actor.userId,
+            action: DENIED,
+            purpose: ADULT_VIEW_PURPOSE,
+            targetIds: [scope.orgId, scope.communityId],
+          });
+          return finish(request, noStore(empty(403)));
+        }
+
+        const minor = await personIsMinor(tx, body.personId);
+        if (minor === null) {
+          return finish(request, noStore(empty(404)));
+        }
+        const isAdmin = await isCommunityAdmin(tx, actor.userId);
+        if (minor && !isAdmin) {
+          return finish(request, noStore(empty(404)));
+        }
+
+        const found = await activeGroupsForPersons(tx, [body.personId], {
+          childView: isAdmin ? "admin" : "presence",
+        });
+        const groups = (found.get(body.personId) ?? []).map((group): PersonGroup => {
+          const base = { id: group.id, name: group.name, colour: group.colour };
+          // A child's role is never shown.
+          return minor ? base : { ...base, role: group.role };
+        });
+        const answer: PersonGroupsResponse = { groups };
+        return finish(request, noStore(Response.json(answer)));
       }),
     );
   }
@@ -543,6 +709,8 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
             familyName: body.familyName,
             email: body.email ?? null,
             phone: body.phone ?? null,
+            ...(body.gender !== undefined ? { gender: body.gender } : {}),
+            ...(body.address !== undefined ? { address: body.address } : {}),
             actorUserId: actor.userId,
             ...(body.source !== undefined ? { source: body.source } : {}),
           });
@@ -596,6 +764,12 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
         }
         if (body.dateOfBirth !== undefined) {
           changes.dateOfBirth = body.dateOfBirth;
+        }
+        if (body.gender !== undefined) {
+          changes.gender = body.gender;
+        }
+        if (body.address !== undefined) {
+          changes.address = body.address;
         }
         if (body.source !== undefined) {
           changes.source = body.source;
@@ -839,6 +1013,20 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
       surface: "tenant",
       billing: "read",
       handle: read,
+    },
+    {
+      method: "POST",
+      pattern: "/v1/people/activity",
+      surface: "tenant",
+      billing: "read",
+      handle: activity,
+    },
+    {
+      method: "POST",
+      pattern: "/v1/people/groups",
+      surface: "tenant",
+      billing: "read",
+      handle: personGroupsRoute,
     },
     {
       method: "POST",

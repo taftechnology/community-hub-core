@@ -7,6 +7,7 @@ import {
   type CapabilitiesResponse,
 } from "@community-hub/contracts/access";
 import { withRequest } from "@community-hub/kernel";
+import { bundle } from "@community-hub/policy";
 
 const identity = vi.hoisted(() => ({
   readSession: vi.fn(),
@@ -391,6 +392,8 @@ describe("access routes", () => {
       "service_times.manage",
       "people.delete",
       "bulletins.manage",
+      "groups.manage",
+      "groups.export",
     ]);
     expect(body.grants).toEqual([
       {
@@ -501,6 +504,52 @@ describe("access routes", () => {
     expect(unlinked.status).toBe(403);
     expect(await unlinked.text()).toBe("");
     expect(access.unlinkUser).not.toHaveBeenCalled();
+  });
+
+  it("creates a custom role with groups.export and returns 400 for an unknown permission key", async () => {
+    const customRoleId = "00000000-0000-4000-8000-000000000088";
+    access.createCustomRole.mockReset();
+    access.createCustomRole.mockResolvedValueOnce({ customRoleId });
+
+    const created = await route("/v1/access/custom-roles").handle(
+      request(
+        "/v1/access/custom-roles",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          key: "groups_exporter",
+          permissions: ["groups.export"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(created.status).toBe(200);
+    expect(await created.json()).toEqual({ customRoleId });
+    expect(access.createCustomRole).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        key: "groups_exporter",
+        permissions: ["groups.export"],
+        actorUserId: USER,
+      }),
+    );
+
+    access.createCustomRole.mockReset();
+    access.createCustomRole.mockRejectedValueOnce(new access.AccessError("invalid_permission"));
+    const unknown = await route("/v1/access/custom-roles").handle(
+      request(
+        "/v1/access/custom-roles",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          key: "unknown_perm",
+          permissions: ["groups.unknown"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(unknown.status).toBe(400);
+    expect(await unknown.text()).toBe("");
   });
 
   it("maps a forbidden grant to an empty 403 and takes the actor from the session", async () => {
@@ -702,11 +751,14 @@ describe("access routes", () => {
           "service_times.manage": true,
           "people.delete": true,
           "bulletins.manage": true,
+          "groups.manage": true,
+          "groups.export": true,
         },
         entitlements: {
           "people.directory": true,
           "people.households": true,
           "module.engagement": true,
+          "groups.basic": true,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
       });
@@ -734,6 +786,11 @@ describe("access routes", () => {
         expect.anything(),
         { orgId: ORG, communityId: COMMUNITY },
         "module.engagement",
+      );
+      expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
+        expect.anything(),
+        { orgId: ORG, communityId: COMMUNITY },
+        "groups.basic",
       );
     });
 
@@ -839,11 +896,14 @@ describe("access routes", () => {
         "service_times.manage": false,
         "people.delete": false,
         "bulletins.manage": false,
+        "groups.manage": false,
+        "groups.export": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
         "people.households": true,
         "module.engagement": true,
+        "groups.basic": true,
       });
       expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
         expect.anything(),
@@ -859,6 +919,11 @@ describe("access routes", () => {
         expect.anything(),
         { orgId: ORG, communityId: COMMUNITY },
         "module.engagement",
+      );
+      expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
+        expect.anything(),
+        { orgId: ORG, communityId: COMMUNITY },
+        "groups.basic",
       );
     });
 
@@ -929,6 +994,8 @@ describe("access routes", () => {
         "service_times.manage": false,
         "people.delete": false,
         "bulletins.manage": false,
+        "groups.manage": false,
+        "groups.export": false,
       });
 
       // only people.manage
@@ -952,6 +1019,8 @@ describe("access routes", () => {
         "service_times.manage": false,
         "people.delete": false,
         "bulletins.manage": false,
+        "groups.manage": false,
+        "groups.export": false,
       });
 
       // only people.restricted.read
@@ -975,6 +1044,8 @@ describe("access routes", () => {
         "service_times.manage": false,
         "people.delete": false,
         "bulletins.manage": false,
+        "groups.manage": false,
+        "groups.export": false,
       });
 
       // only service_times.manage
@@ -998,6 +1069,8 @@ describe("access routes", () => {
         "service_times.manage": true,
         "people.delete": false,
         "bulletins.manage": false,
+        "groups.manage": false,
+        "groups.export": false,
       });
 
       // only people.delete
@@ -1021,6 +1094,58 @@ describe("access routes", () => {
         "service_times.manage": false,
         "people.delete": true,
         "bulletins.manage": false,
+        "groups.manage": false,
+        "groups.export": false,
+      });
+
+      // only groups.manage
+      access.holdsPermission.mockImplementation(
+        async (_tx: unknown, _userId: string, perm: string) => perm === "groups.manage",
+      );
+      const resGroupsManage = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(resGroupsManage.status).toBe(200);
+      const dataGroupsManage = (await resGroupsManage.json()) as CapabilitiesResponse;
+      expect(dataGroupsManage.permissions).toEqual({
+        "people.view": false,
+        "people.manage": false,
+        "people.restricted.read": false,
+        "service_times.manage": false,
+        "people.delete": false,
+        "bulletins.manage": false,
+        "groups.manage": true,
+        "groups.export": false,
+      });
+
+      // only groups.export
+      access.holdsPermission.mockImplementation(
+        async (_tx: unknown, _userId: string, perm: string) => perm === "groups.export",
+      );
+      const resGroupsExport = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(resGroupsExport.status).toBe(200);
+      const dataGroupsExport = (await resGroupsExport.json()) as CapabilitiesResponse;
+      expect(dataGroupsExport.permissions).toEqual({
+        "people.view": false,
+        "people.manage": false,
+        "people.restricted.read": false,
+        "service_times.manage": false,
+        "people.delete": false,
+        "bulletins.manage": false,
+        "groups.manage": false,
+        "groups.export": true,
       });
 
       // Entitlements toggles
@@ -1042,6 +1167,7 @@ describe("access routes", () => {
         "people.directory": true,
         "people.households": false,
         "module.engagement": false,
+        "groups.basic": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1061,6 +1187,7 @@ describe("access routes", () => {
         "people.directory": false,
         "people.households": true,
         "module.engagement": false,
+        "groups.basic": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1080,7 +1207,75 @@ describe("access routes", () => {
         "people.directory": false,
         "people.households": false,
         "module.engagement": true,
+        "groups.basic": false,
       });
+
+      entitlementGuard.checkEntitlement.mockImplementation(
+        async (_deps: unknown, _scope: unknown, key: string) => key === "groups.basic",
+      );
+      const resEnt4 = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(resEnt4.status).toBe(200);
+      const dataEnt4 = (await resEnt4.json()) as CapabilitiesResponse;
+      expect(dataEnt4.entitlements).toEqual({
+        "people.directory": false,
+        "people.households": false,
+        "module.engagement": false,
+        "groups.basic": true,
+      });
+    });
+
+    it("pin 38: reports groups.manage, groups.export and groups.basic true for community_admin with entitlement and false for staff without entitlement", async () => {
+      access.holdsAnyGrant.mockResolvedValue(true);
+      const adminPerms = new Set(bundle("community_admin") ?? []);
+      access.holdsPermission.mockImplementation(
+        async (_tx: unknown, _userId: string, perm: string) => adminPerms.has(perm),
+      );
+      access.isCommunityAdmin.mockResolvedValueOnce(true);
+      entitlementGuard.checkEntitlement.mockImplementation(
+        async (_deps: unknown, _scope: unknown, key: string) => key === "groups.basic",
+      );
+
+      const adminRes = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(adminRes.status).toBe(200);
+      const adminData = (await adminRes.json()) as CapabilitiesResponse;
+      expect(adminData.permissions["groups.manage"]).toBe(true);
+      expect(adminData.permissions["groups.export"]).toBe(true);
+      expect(adminData.entitlements["groups.basic"]).toBe(true);
+
+      const staffPerms = new Set(bundle("staff") ?? []);
+      access.holdsPermission.mockImplementation(
+        async (_tx: unknown, _userId: string, perm: string) => staffPerms.has(perm),
+      );
+      access.isCommunityAdmin.mockResolvedValueOnce(false);
+      entitlementGuard.checkEntitlement.mockResolvedValue(false);
+
+      const staffRes = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(staffRes.status).toBe(200);
+      const staffData = (await staffRes.json()) as CapabilitiesResponse;
+      expect(staffData.permissions["groups.manage"]).toBe(false);
+      expect(staffData.permissions["groups.export"]).toBe(false);
+      expect(staffData.entitlements["groups.basic"]).toBe(false);
     });
 
     it("answers stranger and unknown slug with identical empty 403 (pin 19)", async () => {

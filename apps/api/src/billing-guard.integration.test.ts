@@ -19,6 +19,7 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { addMember as addGroupMember, archiveGroup, createGroup } from "@community-hub/groups";
 import { rejectingSecondFactorNotice, type OtpMail } from "@community-hub/identity";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
 import { withRequest } from "@community-hub/kernel";
@@ -52,6 +53,7 @@ import { engagementRoutes } from "./engagement-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
 import { filesRoutes } from "./files-routes.js";
 import { entitlementRoutes } from "./entitlement-routes.js";
+import { groupsRoutes } from "./groups-routes.js";
 import { householdRoutes } from "./household-routes.js";
 import { lifeEventRoutes } from "./life-event-routes.js";
 import { peopleRoutes } from "./people-routes.js";
@@ -239,6 +241,7 @@ describe("billing guard against a real database", () => {
       entitlements: [
         { key: "people.directory", limit: null },
         { key: "people.households", limit: null },
+        { key: "groups.basic", limit: null },
         { key: "module.engagement", limit: null },
       ],
     });
@@ -494,6 +497,79 @@ describe("billing guard against a real database", () => {
         `;
         return rows[0]!.n;
       },
+    );
+  }
+
+  // A number that changes when the named group write lands.
+  async function groupMeasure(
+    setup: OrgSetup,
+    measure: "groups" | "active" | "archived" | "members" | "leaders" | "description",
+  ): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select case ${measure}::text
+            when 'groups' then (select count(*) from app.groups)
+            when 'active' then (select count(*) from app.groups where status = 'active')
+            when 'archived' then (select count(*) from app.groups where status = 'archived')
+            when 'members' then (select count(*) from app.group_members)
+            when 'leaders' then (select count(*) from app.group_members where role = 'leader')
+            else (select coalesce(sum(length(description)), 0) from app.groups)
+          end::int as n
+        `;
+        return rows[0]!.n;
+      },
+    );
+  }
+
+  // A group, and optionally an adult in it or an adult who is not, for the group write routes.
+  async function seedGroup(
+    setup: OrgSetup,
+    options: { archived?: boolean; member?: "in" | "out" } = {},
+  ): Promise<{ groupId: string; updatedAt: string; personId: string | null }> {
+    return withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(
+        app,
+        { orgId: setup.orgId, communityId: setup.communityId },
+        async (tx) => {
+          const group = await createGroup(tx, {
+            name: `Guard Group ${newId().slice(-8)}`,
+            kind: "group",
+            now: setup.now,
+            actorUserId: setup.ownerUserId,
+          });
+          let personId: string | null = null;
+          if (options.member !== undefined) {
+            const person = await createPerson(tx, kms, KEY_ARN, {
+              now: setup.now,
+              declaredAdult: true,
+              householdId: null,
+              dateOfBirth: "1985-05-05",
+              givenName: "GuardGroupMember",
+              familyName: "Synthetic",
+              email: null,
+              phone: null,
+              actorUserId: setup.ownerUserId,
+            });
+            personId = person.personId;
+            if (options.member === "in") {
+              await addGroupMember(tx, kms, KEY_ARN, {
+                groupId: group.id,
+                personId,
+                now: setup.now,
+                actorUserId: setup.ownerUserId,
+                childView: "presence",
+              });
+            }
+          }
+          if (options.archived === true) {
+            await archiveGroup(tx, group.id, { now: setup.now, actorUserId: setup.ownerUserId });
+          }
+          return { groupId: group.id, updatedAt: group.updatedAt.toISOString(), personId };
+        },
+      ),
     );
   }
 
@@ -1498,6 +1574,112 @@ describe("billing guard against a real database", () => {
         },
       },
     ],
+    [
+      "POST /v1/groups/create",
+      {
+        path: "/v1/groups/create",
+        prepare: async (setup) => ({
+          body: { communitySlug: setup.slug, name: "Guard Choir", kind: "group" },
+          count: () => groupMeasure(setup, "groups"),
+        }),
+      },
+    ],
+    [
+      "POST /v1/groups/update",
+      {
+        path: "/v1/groups/update",
+        prepare: async (setup) => {
+          const seeded = await seedGroup(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              groupId: seeded.groupId,
+              updatedAt: seeded.updatedAt,
+              description: "Updated by the guard test",
+            },
+            count: () => groupMeasure(setup, "description"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/groups/archive",
+      {
+        path: "/v1/groups/archive",
+        prepare: async (setup) => {
+          const seeded = await seedGroup(setup);
+          return {
+            body: { communitySlug: setup.slug, groupId: seeded.groupId },
+            count: () => groupMeasure(setup, "archived"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/groups/restore",
+      {
+        path: "/v1/groups/restore",
+        prepare: async (setup) => {
+          const seeded = await seedGroup(setup, { archived: true });
+          return {
+            body: { communitySlug: setup.slug, groupId: seeded.groupId },
+            count: () => groupMeasure(setup, "active"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/groups/members/add",
+      {
+        path: "/v1/groups/members/add",
+        prepare: async (setup) => {
+          const seeded = await seedGroup(setup, { member: "out" });
+          return {
+            body: {
+              communitySlug: setup.slug,
+              groupId: seeded.groupId,
+              personIds: [seeded.personId],
+            },
+            count: () => groupMeasure(setup, "members"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/groups/members/remove",
+      {
+        path: "/v1/groups/members/remove",
+        prepare: async (setup) => {
+          const seeded = await seedGroup(setup, { member: "in" });
+          return {
+            body: {
+              communitySlug: setup.slug,
+              groupId: seeded.groupId,
+              personId: seeded.personId,
+            },
+            count: () => groupMeasure(setup, "members"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/groups/members/role",
+      {
+        path: "/v1/groups/members/role",
+        prepare: async (setup) => {
+          const seeded = await seedGroup(setup, { member: "in" });
+          return {
+            body: {
+              communitySlug: setup.slug,
+              groupId: seeded.groupId,
+              personId: seeded.personId,
+              role: "leader",
+            },
+            count: () => groupMeasure(setup, "leaders"),
+          };
+        },
+      },
+    ],
   ]);
 
   beforeAll(async () => {
@@ -1622,6 +1804,15 @@ describe("billing guard against a real database", () => {
         ports: () => {
           throw new Error("no S3 in this test");
         },
+      }),
+      ...groupsRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
       }),
     ];
 

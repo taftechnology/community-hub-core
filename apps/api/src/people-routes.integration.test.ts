@@ -22,7 +22,7 @@ import { signInWithTotpInProcess } from "./test-support/second-factor.js";
 import { createRequestHandler, type RequestLogFields, withRequest } from "@community-hub/kernel";
 import { createHousehold, createPerson, setPersonStatus } from "@community-hub/people";
 import { addMember as addGroupMember, createGroup } from "@community-hub/groups";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 
 const { armed } = vi.hoisted(() => ({ armed: { value: false, secret: "" } }));
 
@@ -168,7 +168,8 @@ describe("people routes real-database integration (finding 3)", () => {
   const userIds: string[] = [];
   const capturedLogs: Array<{ message: string; fields?: Record<string, unknown> | undefined }> = [];
 
-  const now = new Date("2026-10-11T00:00:00.000Z");
+  const BASE_NOW = new Date("2026-10-11T00:00:00.000Z");
+  let now = BASE_NOW;
 
   const checkout = async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> => {
     if (role === "identity") {
@@ -1774,5 +1775,700 @@ describe("people routes real-database integration (finding 3)", () => {
       `,
     );
     expect(Number(auditRows[0]?.count ?? "0")).toBe(0);
+  });
+
+  describe("gender and address (Task 3)", () => {
+    const realNow = new Date();
+    const adultDob = `${realNow.getUTCFullYear() - 40}-05-15`;
+    const minorDob = `${realNow.getUTCFullYear() - 8}-05-15`;
+
+    beforeEach(() => {
+      now = realNow;
+    });
+
+    afterEach(() => {
+      now = BASE_NOW;
+    });
+
+    it("creates, reads, updates, preserves when omitted, clears, and refuses stale versions", async () => {
+      const org = await createOrgAndCommunity("t3-crud");
+      const viewer = await grantedUser(
+        { orgId: org.orgId, communityId: org.communityId, ownerUserId: org.ownerSession.userId },
+        "t3-viewer",
+        async (tx, userId) => {
+          const role = await createCustomRole(tx, {
+            now,
+            key: "t3_viewer",
+            permissions: ["people.view"],
+            actorUserId: org.ownerSession.userId,
+          });
+          await grantRole(tx, {
+            now,
+            userId,
+            roleKey: null,
+            customRoleId: role.customRoleId,
+            actorUserId: org.ownerSession.userId,
+          });
+        },
+      );
+
+      const initialAddress = "  42 Wattle Street\nSydney NSW 2000  ";
+      const expectedAddress = "42 Wattle Street\nSydney NSW 2000";
+
+      const createRes = await post(
+        "/v1/people/create",
+        {
+          communitySlug: org.slug,
+          givenName: "Matilda",
+          familyName: "Wattle",
+          dateOfBirth: adultDob,
+          gender: "female",
+          address: initialAddress,
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(createRes.status).toBe(201);
+      const { personId } = (await createRes.json()) as { personId: string };
+
+      // Raw DB bytes must not be plaintext
+      const rawRow = (
+        await withAppTransaction(
+          app,
+          { orgId: org.orgId, communityId: org.communityId },
+          (tx) => tx<{ gender: Uint8Array | null; address: Uint8Array | null }[]>`
+            select gender, address from app.persons where id = ${personId}::uuid
+          `,
+        )
+      )[0];
+      expect(rawRow?.gender).toBeInstanceOf(Uint8Array);
+      expect(rawRow?.address).toBeInstanceOf(Uint8Array);
+      expect(Buffer.from(rawRow!.gender!).toString("utf8")).not.toContain("female");
+      expect(Buffer.from(rawRow!.address!).toString("utf8")).not.toContain("Wattle");
+
+      // people.view holder reads decrypted gender and address
+      const readRes = await post(
+        "/v1/people/read",
+        { communitySlug: org.slug, personId },
+        viewer.accessToken,
+      );
+      expect(readRes.status).toBe(200);
+      expect(readRes.headers.get("cache-control")).toBe("no-store");
+      const readBody = (await readRes.json()) as {
+        gender: string | null;
+        address: string | null;
+        version: number;
+      };
+      expect(readBody.gender).toBe("female");
+      expect(readBody.address).toBe(expectedAddress);
+      expect(readBody.version).toBe(1);
+
+      // Update omitting gender and address leaves both unchanged
+      const omitRes = await post(
+        "/v1/people/update",
+        {
+          communitySlug: org.slug,
+          personId,
+          version: 1,
+          givenName: "Tilly",
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(omitRes.status).toBe(200);
+      expect(await omitRes.json()).toEqual({ version: 2 });
+
+      const afterOmit = (await (
+        await post("/v1/people/read", { communitySlug: org.slug, personId }, viewer.accessToken)
+      ).json()) as { givenName: string; gender: string | null; address: string | null };
+      expect(afterOmit.givenName).toBe("Tilly");
+      expect(afterOmit.gender).toBe("female");
+      expect(afterOmit.address).toBe(expectedAddress);
+
+      // Update both gender and address
+      const nextAddress = "17 Acacia Close\nBrisbane QLD 4000";
+      const updateRes = await post(
+        "/v1/people/update",
+        {
+          communitySlug: org.slug,
+          personId,
+          version: 2,
+          gender: "other",
+          address: `  ${nextAddress}  `,
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(updateRes.status).toBe(200);
+      expect(await updateRes.json()).toEqual({ version: 3 });
+
+      // Stale version returns 409 empty body and writes nothing
+      const staleRes = await post(
+        "/v1/people/update",
+        {
+          communitySlug: org.slug,
+          personId,
+          version: 2,
+          gender: "male",
+          address: "99 Stale Road",
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(staleRes.status).toBe(409);
+      expect(await staleRes.text()).toBe("");
+
+      const afterStale = (await (
+        await post("/v1/people/read", { communitySlug: org.slug, personId }, viewer.accessToken)
+      ).json()) as { version: number; gender: string | null; address: string | null };
+      expect(afterStale.version).toBe(3);
+      expect(afterStale.gender).toBe("other");
+      expect(afterStale.address).toBe(nextAddress);
+
+      // Clear gender with null, keeping address
+      const clearGenderRes = await post(
+        "/v1/people/update",
+        {
+          communitySlug: org.slug,
+          personId,
+          version: 3,
+          gender: null,
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(clearGenderRes.status).toBe(200);
+
+      const afterClearGender = (await (
+        await post("/v1/people/read", { communitySlug: org.slug, personId }, viewer.accessToken)
+      ).json()) as { version: number; gender: string | null; address: string | null };
+      expect(afterClearGender.version).toBe(4);
+      expect(afterClearGender.gender).toBeNull();
+      expect(afterClearGender.address).toBe(nextAddress);
+
+      // Clear address with null, then set and clear with whitespace
+      const clearAddrRes = await post(
+        "/v1/people/update",
+        {
+          communitySlug: org.slug,
+          personId,
+          version: 4,
+          address: null,
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(clearAddrRes.status).toBe(200);
+
+      const afterClearAddr = (await (
+        await post("/v1/people/read", { communitySlug: org.slug, personId }, viewer.accessToken)
+      ).json()) as { version: number; gender: string | null; address: string | null };
+      expect(afterClearAddr.address).toBeNull();
+
+      const resetAddrRes = await post(
+        "/v1/people/update",
+        {
+          communitySlug: org.slug,
+          personId,
+          version: 5,
+          address: "10 Temporary St",
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(resetAddrRes.status).toBe(200);
+
+      const blankAddrRes = await post(
+        "/v1/people/update",
+        {
+          communitySlug: org.slug,
+          personId,
+          version: 6,
+          address: "   ",
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(blankAddrRes.status).toBe(200);
+
+      const afterBlankAddr = (await (
+        await post("/v1/people/read", { communitySlug: org.slug, personId }, viewer.accessToken)
+      ).json()) as { address: string | null };
+      expect(afterBlankAddr.address).toBeNull();
+    });
+
+    it("minors, cross-organisation and cross-community ids answer 404 on read and update, and minor DOB on create answers 400", async () => {
+      const org1 = await createOrgAndCommunity("t3-scope-1");
+      const comm2 = await addCommunityToOrg(org1.orgId, "t3-scope-1b");
+      const org2 = await createOrgAndCommunity("t3-scope-2");
+
+      let minorId = "";
+      let comm2AdultId = "";
+      let org2AdultId = "";
+
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(
+          app,
+          { orgId: org1.orgId, communityId: org1.communityId },
+          async (tx) => {
+            const hh = await createHousehold(tx, kms, KEY_ARN, {
+              now,
+              label: "Scope Home",
+              actorUserId: org1.ownerSession.userId,
+            });
+            const minor = await createPerson(tx, kms, KEY_ARN, {
+              now,
+              declaredAdult: false,
+              householdId: hh.householdId,
+              dateOfBirth: minorDob,
+              givenName: "Young",
+              familyName: "Scope",
+              email: null,
+              phone: null,
+              actorUserId: org1.ownerSession.userId,
+            });
+            minorId = minor.personId;
+          },
+        ),
+      );
+
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(
+          app,
+          { orgId: org1.orgId, communityId: comm2.communityId },
+          async (tx) => {
+            const a = await createPerson(tx, kms, KEY_ARN, {
+              now,
+              declaredAdult: true,
+              householdId: null,
+              dateOfBirth: adultDob,
+              givenName: "CommTwo",
+              familyName: "Adult",
+              email: null,
+              phone: null,
+              gender: "female",
+              address: "2 Comm Two St",
+              actorUserId: org1.ownerSession.userId,
+            });
+            comm2AdultId = a.personId;
+          },
+        ),
+      );
+
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(
+          app,
+          { orgId: org2.orgId, communityId: org2.communityId },
+          async (tx) => {
+            const a = await createPerson(tx, kms, KEY_ARN, {
+              now,
+              declaredAdult: true,
+              householdId: null,
+              dateOfBirth: adultDob,
+              givenName: "OrgTwo",
+              familyName: "Adult",
+              email: null,
+              phone: null,
+              gender: "male",
+              address: "2 Org Two St",
+              actorUserId: org2.ownerSession.userId,
+            });
+            org2AdultId = a.personId;
+          },
+        ),
+      );
+
+      // Creating with a minor's DOB via /v1/people/create answers 400 and writes nothing
+      const countBefore = (
+        await withAppTransaction(
+          app,
+          { orgId: org1.orgId, communityId: org1.communityId },
+          (tx) => tx<{ n: number }[]>`select count(*)::int as n from app.persons`,
+        )
+      )[0]!.n;
+
+      const createMinorRes = await post(
+        "/v1/people/create",
+        {
+          communitySlug: org1.slug,
+          givenName: "Rejected",
+          familyName: "Minor",
+          dateOfBirth: minorDob,
+          gender: "female",
+          address: "1 Minor Rd",
+        },
+        org1.ownerSession.accessToken,
+      );
+      expect(createMinorRes.status).toBe(400);
+      expect(await createMinorRes.text()).toBe("");
+      const countAfter = (
+        await withAppTransaction(
+          app,
+          { orgId: org1.orgId, communityId: org1.communityId },
+          (tx) => tx<{ n: number }[]>`select count(*)::int as n from app.persons`,
+        )
+      )[0]!.n;
+      expect(countAfter).toBe(countBefore);
+
+      const absentId = newId();
+      const missingRead = await post(
+        "/v1/people/read",
+        { communitySlug: org1.slug, personId: absentId },
+        org1.ownerSession.accessToken,
+      );
+      expect(missingRead.status).toBe(404);
+      const missingReadText = await missingRead.text();
+      expect(missingReadText).toBe("");
+
+      for (const targetId of [minorId, comm2AdultId, org2AdultId]) {
+        const readRes = await post(
+          "/v1/people/read",
+          { communitySlug: org1.slug, personId: targetId },
+          org1.ownerSession.accessToken,
+        );
+        expect(readRes.status).toBe(404);
+        expect(await readRes.text()).toBe(missingReadText);
+
+        const updateRes = await post(
+          "/v1/people/update",
+          {
+            communitySlug: org1.slug,
+            personId: targetId,
+            version: 1,
+            gender: "other",
+            address: "100 Probe Rd",
+          },
+          org1.ownerSession.accessToken,
+        );
+        expect(updateRes.status).toBe(404);
+        expect(await updateRes.text()).toBe("");
+      }
+
+      // Cross-community and cross-org rows remain untouched at version 1
+      const comm2Row = (
+        await withAppTransaction(
+          app,
+          { orgId: org1.orgId, communityId: comm2.communityId },
+          (tx) => tx<{ version: number }[]>`
+            select version from app.persons where id = ${comm2AdultId}::uuid
+          `,
+        )
+      )[0];
+      expect(comm2Row?.version).toBe(1);
+
+      const org2Row = (
+        await withAppTransaction(
+          app,
+          { orgId: org2.orgId, communityId: org2.communityId },
+          (tx) => tx<{ version: number }[]>`
+            select version from app.persons where id = ${org2AdultId}::uuid
+          `,
+        )
+      )[0];
+      expect(org2Row?.version).toBe(1);
+    });
+
+    it("pin 43: people.view holder sending gender and address on create gets 403 and creates nothing", async () => {
+      const org = await createOrgAndCommunity("t3-p43");
+      const viewer = await grantedUser(
+        { orgId: org.orgId, communityId: org.communityId, ownerUserId: org.ownerSession.userId },
+        "t3-view-create",
+        async (tx, userId) => {
+          const role = await createCustomRole(tx, {
+            now,
+            key: "t3_view_only_create",
+            permissions: ["people.view"],
+            actorUserId: org.ownerSession.userId,
+          });
+          await grantRole(tx, {
+            now,
+            userId,
+            roleKey: null,
+            customRoleId: role.customRoleId,
+            actorUserId: org.ownerSession.userId,
+          });
+        },
+      );
+
+      const res = await post(
+        "/v1/people/create",
+        {
+          communitySlug: org.slug,
+          givenName: "Blocked",
+          familyName: "Create",
+          dateOfBirth: adultDob,
+          gender: "female",
+          address: "55 Viewer Street",
+        },
+        viewer.accessToken,
+      );
+      expect(res.status).toBe(403);
+      expect(await res.text()).toBe("");
+
+      const countRows = await withAppTransaction(
+        app,
+        { orgId: org.orgId, communityId: org.communityId },
+        (tx) => tx<{ n: number }[]>`select count(*)::int as n from app.persons`,
+      );
+      expect(countRows).toEqual([{ n: 0 }]);
+    });
+
+    it("pin 34: people.view holder sending gender and address on update gets 403 and writes nothing", async () => {
+      const org = await createOrgAndCommunity("t3-p34");
+      const viewer = await grantedUser(
+        { orgId: org.orgId, communityId: org.communityId, ownerUserId: org.ownerSession.userId },
+        "t3-view-update",
+        async (tx, userId) => {
+          const role = await createCustomRole(tx, {
+            now,
+            key: "t3_view_only_update",
+            permissions: ["people.view"],
+            actorUserId: org.ownerSession.userId,
+          });
+          await grantRole(tx, {
+            now,
+            userId,
+            roleKey: null,
+            customRoleId: role.customRoleId,
+            actorUserId: org.ownerSession.userId,
+          });
+        },
+      );
+
+      const createRes = await post(
+        "/v1/people/create",
+        {
+          communitySlug: org.slug,
+          givenName: "Target",
+          familyName: "Adult",
+          dateOfBirth: adultDob,
+          gender: "male",
+          address: "10 Original Road",
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(createRes.status).toBe(201);
+      const { personId } = (await createRes.json()) as { personId: string };
+
+      const updateRes = await post(
+        "/v1/people/update",
+        {
+          communitySlug: org.slug,
+          personId,
+          version: 1,
+          gender: "female",
+          address: "99 Hijack Road",
+        },
+        viewer.accessToken,
+      );
+      expect(updateRes.status).toBe(403);
+      expect(await updateRes.text()).toBe("");
+
+      const readRes = await post(
+        "/v1/people/read",
+        { communitySlug: org.slug, personId },
+        org.ownerSession.accessToken,
+      );
+      expect(readRes.status).toBe(200);
+      const body = (await readRes.json()) as {
+        version: number;
+        gender: string | null;
+        address: string | null;
+      };
+      expect(body.version).toBe(1);
+      expect(body.gender).toBe("male");
+      expect(body.address).toBe("10 Original Road");
+    });
+
+    it("pin 33: no gender or address fixture value appears in audit rows or captured logs", async () => {
+      const org = await createOrgAndCommunity("t3-p33");
+      const CREATE_ADDR = "742 Acacia Terrace\nPerth WA 6000";
+      const UPDATE_ADDR = "18 Grevillea Place\nHobart TAS 7000";
+
+      capturedLogs.length = 0;
+
+      const createRes = await post(
+        "/v1/people/create",
+        {
+          communitySlug: org.slug,
+          givenName: "AuditCreate",
+          familyName: "Adult",
+          dateOfBirth: adultDob,
+          gender: "other",
+          address: CREATE_ADDR,
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(createRes.status).toBe(201);
+      const { personId } = (await createRes.json()) as { personId: string };
+
+      const readRes = await post(
+        "/v1/people/read",
+        { communitySlug: org.slug, personId },
+        org.ownerSession.accessToken,
+      );
+      expect(readRes.status).toBe(200);
+
+      const updateRes = await post(
+        "/v1/people/update",
+        {
+          communitySlug: org.slug,
+          personId,
+          version: 1,
+          gender: "female",
+          address: UPDATE_ADDR,
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(updateRes.status).toBe(200);
+
+      const updatedAudits = await withAppTransaction(
+        app,
+        { orgId: org.orgId, communityId: org.communityId },
+        (tx) => tx<{ target_ids: string[] }[]>`
+          select target_ids::text[] as target_ids
+          from app.audit_events
+          where action = 'people.person.updated'
+            and org_id = ${org.orgId}::uuid
+        `,
+      );
+      expect(updatedAudits).toEqual([{ target_ids: [personId] }]);
+
+      const allAudits = await withAppTransaction(
+        app,
+        { orgId: org.orgId, communityId: org.communityId },
+        (tx) => tx`
+          select * from app.audit_events where org_id = ${org.orgId}::uuid
+        `,
+      );
+
+      const combinedText = JSON.stringify({ capturedLogs, allAudits });
+      for (const term of [
+        CREATE_ADDR,
+        "742 Acacia Terrace",
+        "Perth WA 6000",
+        UPDATE_ADDR,
+        "18 Grevillea Place",
+        "Hobart TAS 7000",
+        "female",
+        "other",
+      ]) {
+        expect(combinedText).not.toContain(term);
+      }
+    });
+
+    it("pin 44: no gender or address fixture value appears in logs or error bodies on stale version 409 or tampered ciphertext 500", async () => {
+      const org = await createOrgAndCommunity("t3-p44");
+      const INITIAL_ADDR = "942 Amberley Crescent\nUnit 7B";
+      const STALE_ADDR = "881 Coralberry Street\nAdelaide SA 5000";
+
+      const createRes = await post(
+        "/v1/people/create",
+        {
+          communitySlug: org.slug,
+          givenName: "LeakCheck",
+          familyName: "Adult",
+          dateOfBirth: adultDob,
+          gender: "female",
+          address: INITIAL_ADDR,
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(createRes.status).toBe(201);
+      const { personId } = (await createRes.json()) as { personId: string };
+
+      capturedLogs.length = 0;
+
+      const staleRes = await post(
+        "/v1/people/update",
+        {
+          communitySlug: org.slug,
+          personId,
+          version: 99,
+          gender: "other",
+          address: STALE_ADDR,
+        },
+        org.ownerSession.accessToken,
+      );
+      expect(staleRes.status).toBe(409);
+      const staleText = await staleRes.text();
+      expect(staleText).toBe("");
+
+      const staleLogs = JSON.stringify(capturedLogs);
+      for (const term of [
+        INITIAL_ADDR,
+        "942 Amberley Crescent",
+        STALE_ADDR,
+        "881 Coralberry Street",
+        "female",
+        "other",
+      ]) {
+        expect(staleLogs).not.toContain(term);
+      }
+
+      // Tampered address ciphertext returns 500 empty body and logs error class only
+      await withAppTransaction(
+        app,
+        { orgId: org.orgId, communityId: org.communityId },
+        async (tx) => {
+          const rows = await tx<{ address: Uint8Array | null }[]>`
+          select address from app.persons where id = ${personId}::uuid
+        `;
+          const tampered = new Uint8Array(rows[0]!.address!);
+          tampered[0] = tampered[0]! ^ 0xff;
+          await tx`
+          update app.persons set address = ${tampered} where id = ${personId}::uuid
+        `;
+        },
+      );
+
+      const kernelLogs: RequestLogFields[] = [];
+      const routes = peopleRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log,
+        guardLog,
+      });
+      const match = (request: Request) =>
+        routes.find(
+          (route) =>
+            route.method === request.method && route.pattern === new URL(request.url).pathname,
+        );
+      const handler = createRequestHandler(
+        {
+          info: (fields: RequestLogFields) => {
+            kernelLogs.push(fields);
+          },
+          pathFor: (request) => match(request)?.pattern ?? "unmatched",
+          acceptInboundRequestId: false,
+        },
+        (request) => {
+          const route = match(request);
+          if (route === undefined) {
+            return new Response(null, { status: 404 });
+          }
+          return route.handle(request, { billing: route.billing, pattern: route.pattern });
+        },
+      );
+
+      capturedLogs.length = 0;
+      const readRes = await handler(
+        new Request(`http://${API_HOSTNAME}/v1/people/read`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-community-hub-hostname": API_HOSTNAME,
+            authorization: `Bearer ${org.ownerSession.accessToken}`,
+          },
+          body: JSON.stringify({ communitySlug: org.slug, personId }),
+        }),
+      );
+      expect(readRes.status).toBe(500);
+      expect(await readRes.text()).toBe("");
+
+      const errorLog = kernelLogs.find((entry) => entry.errorClass !== undefined);
+      expect(errorLog).toBeDefined();
+      expect(errorLog?.errorClass).toMatch(/^[A-Za-z][A-Za-z0-9_]{0,63}$/);
+
+      const all500Logs = JSON.stringify({ kernelLogs, capturedLogs });
+      for (const term of [INITIAL_ADDR, "942 Amberley Crescent", "female", "LeakCheck"]) {
+        expect(all500Logs).not.toContain(term);
+      }
+    });
   });
 });

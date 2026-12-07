@@ -344,11 +344,14 @@ describe("access flow", () => {
           "service_times.manage": true,
           "people.delete": true,
           "bulletins.manage": true,
+          "groups.manage": true,
+          "groups.export": true,
         },
         entitlements: {
           "people.directory": true,
           "people.households": true,
           "module.engagement": false,
+          "groups.basic": false,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
       });
@@ -376,11 +379,14 @@ describe("access flow", () => {
           "service_times.manage": true,
           "people.delete": true,
           "bulletins.manage": true,
+          "groups.manage": true,
+          "groups.export": true,
         },
         entitlements: {
           "people.directory": true,
           "people.households": false,
           "module.engagement": false,
+          "groups.basic": false,
         },
         // The same caller is the Community Admin of the first community, so this is the case of
         // a Community Admin elsewhere in the organisation, who reaches this one by an
@@ -411,11 +417,14 @@ describe("access flow", () => {
           "service_times.manage": false,
           "people.delete": false,
           "bulletins.manage": false,
+          "groups.manage": false,
+          "groups.export": false,
         },
         entitlements: {
           "people.directory": true,
           "people.households": true,
           "module.engagement": false,
+          "groups.basic": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
       });

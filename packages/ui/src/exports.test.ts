@@ -76,3 +76,14 @@ it("exports ConfirmDialog", async () => {
   const ui = await import("./index.js");
   expect(typeof ui.ConfirmDialog).toBe("function");
 });
+
+it("exports the group and contact components", async () => {
+  const ui = await import("./index.js");
+  expect(typeof ui.StatCard).toBe("function");
+  expect(typeof ui.DropdownMenu).toBe("function");
+  expect(typeof ui.Combobox).toBe("function");
+  expect(typeof ui.SearchableList).toBe("function");
+  expect(typeof ui.ColourField).toBe("function");
+  expect(typeof ui.ActivityFeed).toBe("function");
+  expect(Array.isArray(ui.TONE_KEYS)).toBe(true);
+});

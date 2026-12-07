@@ -58,7 +58,12 @@ export function useSidebarItems(): {
   if (showMassTimes || showBulletins) {
     entitledKeys.push("module.engagement");
   }
-  if (access.entitlements["people.directory"] && access.permissions["people.view"]) {
+  const contactsEntitled =
+    access.entitlements["people.directory"] && access.permissions["people.view"];
+  // Groups need the groups.basic entitlement and people.view: a control that only 403s is not shown.
+  const groupsEntitled =
+    access.entitlements["groups.basic"] === true && access.permissions["people.view"];
+  if (contactsEntitled || groupsEntitled) {
     entitledKeys.push("people.directory");
   }
   if (access.entitlements["people.households"] && access.permissions["people.view"]) {
@@ -104,11 +109,24 @@ export function useSidebarItems(): {
         label: "Contacts & Members",
         heading: "People",
         children: [
-          {
-            id: "contacts",
-            label: "All Contacts",
-            href: "/contacts",
-          },
+          ...(contactsEntitled
+            ? [
+                {
+                  id: "contacts",
+                  label: "All Contacts",
+                  href: "/contacts",
+                },
+              ]
+            : []),
+          ...(groupsEntitled
+            ? [
+                {
+                  id: "groups",
+                  label: "Groups",
+                  href: "/groups",
+                },
+              ]
+            : []),
         ],
       });
     } else if (label === "Family Records") {

@@ -114,11 +114,14 @@ describe("access bodies", () => {
         "service_times.manage": true,
         "people.delete": true,
         "bulletins.manage": true,
+        "groups.manage": false,
+        "groups.export": false,
       };
       const entitlements = {
         "people.directory": true,
         "people.households": false,
         "module.engagement": true,
+        "groups.basic": false,
       };
       const roles = { communityAdmin: false, orgOwner: false, orgAdmin: false };
       const userId = "00000000-0000-4000-8000-000000000002";
@@ -153,11 +156,14 @@ describe("access bodies", () => {
           "service_times.manage": true,
           "people.delete": false,
           "bulletins.manage": true,
+          "groups.manage": true,
+          "groups.export": false,
         },
         entitlements: {
           "people.directory": true,
           "people.households": false,
           "module.engagement": true,
+          "groups.basic": true,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
       };
@@ -174,10 +180,12 @@ describe("access bodies", () => {
           "service_times.manage",
           "people.delete",
           "bulletins.manage",
+          "groups.manage",
+          "groups.export",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
-        new Set(["people.directory", "people.households", "module.engagement"]),
+        new Set(["people.directory", "people.households", "module.engagement", "groups.basic"]),
       );
       expect([...CAPABILITIES_ALLOW_LIST.permissions]).toEqual([
         "people.view",
@@ -186,11 +194,14 @@ describe("access bodies", () => {
         "service_times.manage",
         "people.delete",
         "bulletins.manage",
+        "groups.manage",
+        "groups.export",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
         "people.households",
         "module.engagement",
+        "groups.basic",
       ]);
 
       // Verify schema shape matches allow-list
@@ -270,6 +281,53 @@ describe("access bodies", () => {
         }).success,
       ).toBe(false);
 
+      const missingGroupsManagePerm = { ...validResponse.permissions };
+      delete (missingGroupsManagePerm as Record<string, boolean>)["groups.manage"];
+      expect(
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          permissions: missingGroupsManagePerm,
+        }).success,
+      ).toBe(false);
+
+      const missingGroupsExportPerm = { ...validResponse.permissions };
+      delete (missingGroupsExportPerm as Record<string, boolean>)["groups.export"];
+      expect(
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          permissions: missingGroupsExportPerm,
+        }).success,
+      ).toBe(false);
+
+      const missingGroupsBasicEnt = { ...validResponse.entitlements };
+      delete (missingGroupsBasicEnt as Record<string, boolean>)["groups.basic"];
+      expect(
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          entitlements: missingGroupsBasicEnt,
+        }).success,
+      ).toBe(false);
+
+      // Unknown groups keys rejected strictly
+      expect(
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          permissions: {
+            ...validResponse.permissions,
+            "groups.unknown": true,
+          },
+        }).success,
+      ).toBe(false);
+      expect(
+        capabilitiesResponse.safeParse({
+          ...validResponse,
+          entitlements: {
+            ...validResponse.entitlements,
+            "groups.extra": true,
+          },
+        }).success,
+      ).toBe(false);
+
       // The caller's own user id is required, and is a uuid
       const withoutUserId: Record<string, unknown> = { ...validResponse };
       delete withoutUserId.userId;
@@ -334,6 +392,55 @@ describe("access bodies", () => {
         capabilitiesResponse.safeParse({
           ...validResponse,
           orgId: ORGANISATION,
+        }).success,
+      ).toBe(false);
+    });
+
+    it("capabilities response accepts groups keys and stays strict", () => {
+      const base = {
+        userId: USER,
+        permissions: {
+          "people.view": false,
+          "people.manage": false,
+          "people.restricted.read": false,
+          "service_times.manage": false,
+          "people.delete": false,
+          "bulletins.manage": false,
+          "groups.manage": true,
+          "groups.export": true,
+        },
+        entitlements: {
+          "people.directory": false,
+          "people.households": false,
+          "module.engagement": false,
+          "groups.basic": true,
+        },
+        roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
+      };
+
+      expect(capabilitiesResponse.safeParse(base).success).toBe(true);
+      expect(
+        capabilitiesResponse.safeParse({
+          ...base,
+          permissions: { ...base.permissions, "groups.manage": "yes" },
+        }).success,
+      ).toBe(false);
+      expect(
+        capabilitiesResponse.safeParse({
+          ...base,
+          permissions: { ...base.permissions, "groups.export": 1 },
+        }).success,
+      ).toBe(false);
+      expect(
+        capabilitiesResponse.safeParse({
+          ...base,
+          entitlements: { ...base.entitlements, "groups.basic": "true" },
+        }).success,
+      ).toBe(false);
+      expect(
+        capabilitiesResponse.safeParse({
+          ...base,
+          permissions: { ...base.permissions, "groups.view": true },
         }).success,
       ).toBe(false);
     });

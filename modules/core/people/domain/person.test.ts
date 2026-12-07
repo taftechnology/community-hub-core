@@ -5,10 +5,13 @@ import {
   ageOn,
   birthdayMd,
   isMinor,
+  normaliseAddress,
   normaliseEmail,
+  normaliseGender,
   normaliseName,
   normalisePhone,
   normaliseTag,
+  PERSON_GENDERS,
   PERSON_SOURCES,
   resolveAge,
 } from "./person.js";
@@ -141,5 +144,31 @@ describe("person domain", () => {
     // Future date rejects with invalid_date
     throwsCode(() => ageOn("2026-10-12", SYDNEY_ELEVENTH), "invalid_date");
     throwsCode(() => ageOn("2026-02-31", SYDNEY_ELEVENTH), "invalid_date");
+  });
+
+  it("normaliseGender accepts male, female, other and rejects everything else", () => {
+    expect(PERSON_GENDERS).toEqual(["male", "female", "other"]);
+    expect(normaliseGender("male")).toBe("male");
+    expect(normaliseGender("female")).toBe("female");
+    expect(normaliseGender("other")).toBe("other");
+
+    for (const bad of ["", "Male", "FEMALE", "nonbinary", " male ", "unknown"]) {
+      throwsCode(() => normaliseGender(bad), "invalid_input");
+    }
+    throwsCode(() => normaliseGender(null as never), "invalid_input");
+  });
+
+  it("normaliseAddress trims, keeps line breaks, maps empty to null, and caps at 500 characters", () => {
+    expect(normaliseAddress("")).toBeNull();
+    expect(normaliseAddress("   \n\t\r\n  ")).toBeNull();
+    expect(normaliseAddress("  42 Wattle St\nUnit 3\r\nSydney NSW 2000  ")).toBe(
+      "42 Wattle St\nUnit 3\r\nSydney NSW 2000",
+    );
+    expect(normaliseAddress(`  ${"a".repeat(500)}  `)).toBe("a".repeat(500));
+
+    throwsCode(() => normaliseAddress("a".repeat(501)), "invalid_input");
+    throwsCode(() => normaliseAddress(`${"a".repeat(499)}\nbb`), "invalid_input");
+    throwsCode(() => normaliseAddress("123\x00Main St"), "invalid_input");
+    throwsCode(() => normaliseAddress(123 as never), "invalid_input");
   });
 });

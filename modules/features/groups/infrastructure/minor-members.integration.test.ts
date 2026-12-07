@@ -487,7 +487,9 @@ describe("children in group members", () => {
       const asked = [f.adultId, f.childOneId, f.childTwoId, f.outsiderId];
       const presence = await activeGroupsForPersons(tx, asked, { childView: "presence" });
       expect([...presence.keys()].sort()).toEqual([f.adultId, f.outsiderId].sort());
-      expect(presence.get(f.adultId)).toEqual([{ id: f.groupId, name: "Altar Servers" }]);
+      expect(presence.get(f.adultId)).toEqual([
+        { id: f.groupId, name: "Altar Servers", role: "leader", colour: "blue" },
+      ]);
       expect(presence.get(f.outsiderId)).toEqual([]);
       for (const id of [f.childOneId, f.childTwoId]) {
         expect(JSON.stringify([...presence.entries()])).not.toContain(id);
@@ -499,10 +501,12 @@ describe("children in group members", () => {
         [f.adultId, f.childOneId, f.childTwoId, f.outsiderId].sort(),
       );
       expect(admin.get(f.childOneId)).toEqual([
-        { id: f.groupId, name: "Altar Servers" },
-        { id: f.otherGroupId, name: "Choir Juniors" },
+        { id: f.groupId, name: "Altar Servers", role: "member", colour: "blue" },
+        { id: f.otherGroupId, name: "Choir Juniors", role: "member", colour: "blue" },
       ]);
-      expect(admin.get(f.childTwoId)).toEqual([{ id: f.groupId, name: "Altar Servers" }]);
+      expect(admin.get(f.childTwoId)).toEqual([
+        { id: f.groupId, name: "Altar Servers", role: "member", colour: "blue" },
+      ]);
       expectNoChildValue([...admin.entries()]);
     });
   });
@@ -518,15 +522,16 @@ describe("children in group members", () => {
         actorUserId: f.actorUserId,
       });
       expect(csv.trim().split(/\r?\n/)).toEqual([
-        '"given_name","family_name","role"',
-        '"Aurelia","Marchetti","leader"',
+        '"given_name","family_name","role","email","phone","gender","address"',
+        '"Aurelia","Marchetti","leader","","","",""',
       ]);
       expect(csv).not.toContain("Child");
       expectNoChildValue(csv);
       for (const id of childIds(f)) {
         expect(csv).not.toContain(id);
       }
-      expect(f.kms.decrypts()).toBe(0);
+      // One unwrap: the community key, for the adult's contact columns. No child's household key.
+      expect(f.kms.decrypts()).toBe(1);
       // One export is audited, with the group id and no person.
       const events = await tx<{ target_ids: string[] }[]>`
         select target_ids::text[] as target_ids
@@ -543,7 +548,9 @@ describe("children in group members", () => {
         childView: "presence",
         actorUserId: f.actorUserId,
       });
-      expect(csv.trim().split(/\r?\n/)).toEqual(['"given_name","family_name","role"']);
+      expect(csv.trim().split(/\r?\n/)).toEqual([
+        '"given_name","family_name","role","email","phone","gender","address"',
+      ]);
     });
   });
 
@@ -558,19 +565,20 @@ describe("children in group members", () => {
         actorUserId: f.actorUserId,
       });
       const lines = csv.trim().split(/\r?\n/);
-      expect(lines[0]).toBe('"given_name","family_name","role"');
+      expect(lines[0]).toBe('"given_name","family_name","role","email","phone","gender","address"');
       // The adult is unchanged and sorted first. Each child is the label alone, in the first
       // column, with no family name: Child 1 and Child 2 of one household, and the only child of
       // the other, in label order.
       expect(lines.slice(1)).toEqual([
-        '"Aurelia","Marchetti","leader"',
-        '"Child 1","","member"',
-        '"Child 1","","member"',
-        '"Child 2","","member"',
+        '"Aurelia","Marchetti","leader","","","",""',
+        '"Child 1","","","","","",""',
+        '"Child 1","","","","","",""',
+        '"Child 2","","","","","",""',
       ]);
       expectNoChildValue(csv);
-      // Nothing was decrypted, and no name read was audited.
-      expect(f.kms.decrypts()).toBe(0);
+      // One unwrap, the community key for the adult's contact columns, and no child's household
+      // key; no name read was audited.
+      expect(f.kms.decrypts()).toBe(1);
       expect(await auditCount(tx, "people.person.read")).toBe(0);
       const events = await tx<{ target_ids: string[] }[]>`
         select target_ids::text[] as target_ids
@@ -748,18 +756,20 @@ describe("children in group members", () => {
       });
       expect(await auditCount(tx, "groups.member.role_changed")).toBe(audited + 1);
 
-      // A Community Admin's view changes the child's role.
-      await setMemberRole(tx, {
-        groupId: f.groupId,
-        personId: f.childOneId,
-        role: "leader",
-        now: NOW,
-        actorUserId: f.actorUserId,
-        childView: "admin",
-      });
+      // A child's role is never changed, not even by a Community Admin's view (plan Task 6).
+      await expect(
+        setMemberRole(tx, {
+          groupId: f.groupId,
+          personId: f.childOneId,
+          role: "leader",
+          now: NOW,
+          actorUserId: f.actorUserId,
+          childView: "admin",
+        }),
+      ).rejects.toMatchObject({ code: "person_not_found" });
       const rows = new Map(await memberRows(tx, f.groupId));
-      expect(rows.get(f.childOneId)).toBe("leader");
-      expect(await auditCount(tx, "groups.member.role_changed")).toBe(audited + 2);
+      expect(rows.get(f.childOneId)).toBe("member");
+      expect(await auditCount(tx, "groups.member.role_changed")).toBe(audited + 1);
     });
   });
 

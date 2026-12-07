@@ -1,10 +1,15 @@
+// Type-only: drizzle-kit loads this file with require(), which cannot resolve the ESM-only
+// @community-hub/db package, so the column constructors come in as an argument instead.
+import type { encryptedColumn } from "@community-hub/db";
 import { sql, type SQL } from "drizzle-orm";
 import {
   check,
   foreignKey,
   pgPolicy,
   primaryKey,
+  smallint,
   text,
+  time,
   timestamp,
   uniqueIndex,
   uuid,
@@ -21,9 +26,11 @@ export interface GroupsSchemaRefs {
     readonly orgId: PgColumn;
     readonly id: PgColumn;
   };
+  readonly encryptedColumn: typeof encryptedColumn;
 }
 
 export function groupsTables(app: PgSchema, refs: GroupsSchemaRefs) {
+  const { encryptedColumn } = refs;
   const groups = app
     .table(
       "groups",
@@ -38,6 +45,11 @@ export function groupsTables(app: PgSchema, refs: GroupsSchemaRefs) {
         status: text("status").notNull(),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
         updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
+        category: text("category"),
+        colour: text("colour").notNull().default("blue"),
+        location: encryptedColumn("location", { label: "groups.group_location" }),
+        meetingDay: smallint("meeting_day"),
+        meetingTime: time("meeting_time"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -51,6 +63,22 @@ export function groupsTables(app: PgSchema, refs: GroupsSchemaRefs) {
         ),
         check("groups_kind", sql`${t.kind} in ('ministry', 'group')`),
         check("groups_status", sql`${t.status} in ('active', 'archived')`),
+        check(
+          "groups_category_len",
+          sql`${t.category} is null or char_length(${t.category}) between 1 and 60`,
+        ),
+        check(
+          "groups_colour",
+          sql`${t.colour} in ('blue', 'green', 'orange', 'violet', 'pink', 'fuchsia', 'teal', 'amber', 'rose', 'cyan')`,
+        ),
+        check(
+          "groups_meeting_day",
+          sql`${t.meetingDay} is null or ${t.meetingDay} between 1 and 7`,
+        ),
+        check(
+          "groups_meeting_time_day",
+          sql`${t.meetingTime} is null or ${t.meetingDay} is not null`,
+        ),
         pgPolicy("community_isolation", {
           for: "all",
           using: communityPredicate(t.orgId, t.communityId),

@@ -2,6 +2,7 @@ import { appendAuditEvent, type AppTransaction } from "@community-hub/db";
 
 import { PeopleError } from "../domain/error.js";
 import { type PersonStatus } from "../domain/person.js";
+import { recordPersonActivity } from "./activity.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -64,6 +65,13 @@ export async function setPersonStatus(
   `;
 
   if (updatedRows[0] !== undefined) {
+    await recordPersonActivity(tx, {
+      personId: input.personId,
+      kind: "status_changed",
+      actorUserId: input.actorUserId,
+      now: input.now ?? new Date(),
+      detail: { status: input.status },
+    });
     const rec = actor(input.actorUserId);
     await appendAuditEvent(tx, {
       actorKind: rec.actorKind,

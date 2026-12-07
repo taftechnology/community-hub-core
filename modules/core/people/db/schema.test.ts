@@ -1,7 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { blindIndexColumn, encryptedColumn, labelOf } from "@community-hub/db";
+import { getTableColumns } from "drizzle-orm";
+import { pgSchema } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
+
+import { peopleTables } from "./schema.js";
 
 const DRIZZLE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -260,5 +265,59 @@ describe("people app tables", () => {
       "GRANT UPDATE (status, deleted_at, deleted_by, emergency_contacts) ON app.households TO app;",
     );
     expect(sql).not.toContain("GRANT DELETE ON app.households TO app");
+  });
+
+  it("defines persons.gender and persons.address as bytea, person_activity.detail as jsonb, and 0028 checks and grant (pin 36, pin 46)", () => {
+    const tables = peopleTables(pgSchema("app"), { encryptedColumn, blindIndexColumn });
+    const personCols = getTableColumns(tables.persons);
+    expect(personCols.gender.getSQLType()).toBe("bytea");
+    expect(personCols.address.getSQLType()).toBe("bytea");
+    expect(labelOf(personCols.gender)).toBe("people.person_gender");
+    expect(labelOf(personCols.address)).toBe("people.person_address");
+
+    const activityCols = getTableColumns(tables.personActivity);
+    expect(activityCols.detail.getSQLType()).toBe("jsonb");
+
+    const files = readdirSync(DRIZZLE).filter(
+      (name) => name.startsWith("0028_") && name.endsWith(".sql"),
+    );
+    expect(files).toHaveLength(1);
+    const sql = readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
+
+    expect(sql).toContain('ALTER TABLE "app"."persons" ADD COLUMN "gender" "bytea";');
+    expect(sql).toContain('ALTER TABLE "app"."persons" ADD COLUMN "address" "bytea";');
+    expect(sql).toContain('ALTER TABLE "app"."person_activity" ADD COLUMN "detail" jsonb;');
+    expect(sql).toContain("GRANT UPDATE (gender, address) ON app.persons TO app;");
+    expect(sql).not.toMatch(/GRANT DELETE ON (?:TABLE\s+)?app\.(?:persons|person_activity)/i);
+    expect(sql).not.toMatch(/GRANT UPDATE[^;]*ON (?:TABLE\s+)?app\.person_activity/i);
+    expect(sql).not.toMatch(
+      /CREATE\s+(?:UNIQUE\s+)?INDEX[^;]*\bon\s+"app"\."persons"[^;]*(?:gender|address)/i,
+    );
+
+    const kindMatch = sql.match(
+      /CONSTRAINT "person_activity_kind" CHECK \("app"\."person_activity"\."kind" in \(([^)]+)\)\)/,
+    );
+    expect(kindMatch).not.toBeNull();
+    const kinds = [...(kindMatch?.[1] ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(kinds).toEqual([
+      "created",
+      "tagged",
+      "untagged",
+      "guardian_linked",
+      "guardian_unlinked",
+      "updated",
+      "group_added",
+      "group_removed",
+      "group_role_changed",
+      "household_joined",
+      "household_left",
+      "life_event_added",
+      "life_event_updated",
+      "status_changed",
+    ]);
+
+    expect(sql).toContain(
+      'CONSTRAINT "person_activity_detail_object" CHECK ("app"."person_activity"."detail" is null or jsonb_typeof("app"."person_activity"."detail") = \'object\')',
+    );
   });
 });

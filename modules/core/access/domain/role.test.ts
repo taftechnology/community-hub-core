@@ -44,6 +44,11 @@ describe("permission lists", () => {
     expect(parsePermissionList(["service_times.manage"])).toEqual(["service_times.manage"]);
     expect(parsePermissionList(["people.delete"])).toEqual(["people.delete"]);
     expect(parsePermissionList(["bulletins.manage"])).toEqual(["bulletins.manage"]);
+    expect(parsePermissionList(["groups.manage", "groups.export"])).toEqual([
+      "groups.manage",
+      "groups.export",
+    ]);
+    expect(parsePermissionList(["groups.export"])).toEqual(["groups.export"]);
   });
 
   it("rejects an empty list, a duplicate, and a string outside the catalogue", () => {

@@ -34,7 +34,7 @@ const RUNTIME = path.resolve(
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const REQUEST_ID = "44444444-4444-4444-8444-444444444444";
 const NOW = new Date("2026-10-11T00:00:00+11:00");
-const ACTIVITY_KEYS = ["actorUserId", "id", "kind", "occurredAt"];
+const ACTIVITY_KEYS = ["actorUserId", "detail", "id", "kind", "occurredAt"];
 
 function loadRuntime(): Runtime {
   return JSON.parse(readFileSync(RUNTIME, "utf8")) as Runtime;
@@ -136,7 +136,7 @@ describe("tags and activity", () => {
             { tagId: created.tagId, label: "choir" },
           ]);
           const activity = await listPersonActivity(tx, adult.personId);
-          expect(activity?.map((row) => row.kind)).toEqual(["created", "tagged"]);
+          expect(activity?.map((row) => row.kind)).toEqual(["tagged", "created"]);
           for (const row of activity ?? []) {
             expect(Object.keys(row).sort()).toEqual(ACTIVITY_KEYS);
           }
@@ -148,7 +148,7 @@ describe("tags and activity", () => {
             actorUserId: null,
           });
           const afterDetach = await listPersonActivity(tx, adult.personId);
-          expect(afterDetach?.map((row) => row.kind)).toEqual(["created", "tagged", "untagged"]);
+          expect(afterDetach?.map((row) => row.kind)).toEqual(["untagged", "tagged", "created"]);
           expect(await listPersonTags(tx, adult.personId)).toEqual([]);
 
           const missingId = newId();

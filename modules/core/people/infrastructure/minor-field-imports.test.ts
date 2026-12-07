@@ -20,6 +20,8 @@ const ADMIN_VIEW_ALLOW_LIST: Record<string, string> = {
   "apps/api/src/access-routes.ts": "the users list (the minor flag)",
   "apps/api/src/life-event-routes.ts": "the life-event list",
   "apps/api/src/household-routes.ts": "the household read (children as ids and labels)",
+  "apps/api/src/groups-routes.ts":
+    "the group list, group page, member list, member removal and roster export (children as ids and labels)",
 };
 
 type Violation = string;

@@ -11,6 +11,8 @@ const CATALOGUE = [
   "service_times.manage",
   "people.delete",
   "bulletins.manage",
+  "groups.manage",
+  "groups.export",
 ] as const;
 
 const BILLING = ["billing.view", "billing.manage"] as const;

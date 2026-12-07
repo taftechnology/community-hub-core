@@ -20,6 +20,7 @@ import {
   createTag,
   linkGuardian,
   readPerson,
+  updatePerson,
 } from "../public/index.js";
 import { communityFieldKeys, householdFieldKeys } from "./person-keys.js";
 
@@ -206,6 +207,8 @@ describe("person create and read", () => {
             email: "ada@example.com",
             phone: "61412345678",
             dateOfBirth: "2008-10-11",
+            gender: null,
+            address: null,
             version: 1,
             status: "active",
             source: "manual",
@@ -1136,6 +1139,575 @@ describe("person create and read", () => {
           expect((adultRead as { source?: unknown })?.source).toBe("family_records");
 
           expect(minorRead).toBeNull();
+        }),
+      );
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+});
+
+describe("adult gender and address (Task 3)", () => {
+  it("pin 4: gender and address on an adult are stored encrypted (raw bytes differ from plaintext) and decrypted on read", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const baseKms = createLocalKmsPort();
+    const organisationId = newId();
+    const communityId = newId();
+    const realNow = new Date();
+    const adultDob = `${realNow.getUTCFullYear() - 40}-05-15`;
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${organisationId}, ${`t3-p4-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values (${communityId}, ${organisationId}, ${`t3-p4-${communityId.slice(0, 8)}`}, 'au')
+        `;
+      });
+
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
+          const rawAddress = "  42 Wattle Street\nSydney NSW 2000  ";
+          const expectedAddress = "42 Wattle Street\nSydney NSW 2000";
+
+          const created = await createPerson(tx, baseKms, KEY_ARN, {
+            now: realNow,
+            declaredAdult: true,
+            householdId: null,
+            dateOfBirth: adultDob,
+            givenName: "Gemma",
+            familyName: "Banksia",
+            email: null,
+            phone: null,
+            gender: "female",
+            address: rawAddress,
+            actorUserId: null,
+          });
+
+          const rawRows = await tx<{ gender: Uint8Array | null; address: Uint8Array | null }[]>`
+            select gender, address from app.persons where id = ${created.personId}::uuid
+          `;
+          expect(rawRows[0]?.gender).toBeInstanceOf(Uint8Array);
+          expect(rawRows[0]?.address).toBeInstanceOf(Uint8Array);
+          const rawGenderText = Buffer.from(rawRows[0]!.gender!).toString("utf8");
+          const rawAddressText = Buffer.from(rawRows[0]!.address!).toString("utf8");
+          expect(rawGenderText).not.toContain("female");
+          expect(rawAddressText).not.toContain("Wattle");
+          expect(rawAddressText).not.toContain("Sydney");
+          expect(rawRows[0]!.address).not.toEqual(new TextEncoder().encode(expectedAddress));
+
+          const read = await readPerson(tx, baseKms, KEY_ARN, {
+            personId: created.personId,
+            actorUserId: null,
+          });
+          expect(read?.gender).toBe("female");
+          expect(read?.address).toBe(expectedAddress);
+
+          // Blank / whitespace address normalises to null and omits gender/address writes SQL null
+          const blank = await createPerson(tx, baseKms, KEY_ARN, {
+            now: realNow,
+            declaredAdult: true,
+            householdId: null,
+            dateOfBirth: adultDob,
+            givenName: "Noel",
+            familyName: "Banksia",
+            email: null,
+            phone: null,
+            gender: null,
+            address: "   \n  ",
+            actorUserId: null,
+          });
+          const blankRows = await tx<{ gender: Uint8Array | null; address: Uint8Array | null }[]>`
+            select gender, address from app.persons where id = ${blank.personId}::uuid
+          `;
+          expect(blankRows[0]).toEqual({ gender: null, address: null });
+          const blankRead = await readPerson(tx, baseKms, KEY_ARN, {
+            personId: blank.personId,
+            actorUserId: null,
+          });
+          expect(blankRead?.gender).toBeNull();
+          expect(blankRead?.address).toBeNull();
+
+          // Validation happens before any KMS/sealing call
+          let kmsCalls = 0;
+          const countingKms: KmsPort = {
+            generateDataKey: async (...args) => {
+              kmsCalls += 1;
+              return baseKms.generateDataKey(...args);
+            },
+            decrypt: async (...args) => {
+              kmsCalls += 1;
+              return baseKms.decrypt(...args);
+            },
+          };
+          await expect(
+            createPerson(tx, countingKms, KEY_ARN, {
+              now: realNow,
+              declaredAdult: true,
+              householdId: null,
+              dateOfBirth: adultDob,
+              givenName: "Bad",
+              familyName: "Gender",
+              email: null,
+              phone: null,
+              gender: "unknown" as never,
+              actorUserId: null,
+            }),
+          ).rejects.toMatchObject({ code: "invalid_input" });
+          await expect(
+            createPerson(tx, countingKms, KEY_ARN, {
+              now: realNow,
+              declaredAdult: true,
+              householdId: null,
+              dateOfBirth: adultDob,
+              givenName: "Long",
+              familyName: "Address",
+              email: null,
+              phone: null,
+              address: "a".repeat(501),
+              actorUserId: null,
+            }),
+          ).rejects.toMatchObject({ code: "invalid_input" });
+          expect(kmsCalls).toBe(0);
+        }),
+      );
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("pin 3: address and gender are sealed with their own AAD labels (swapped-label decrypt fails)", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const kms = createLocalKmsPort();
+    const organisationId = newId();
+    const communityId = newId();
+    const realNow = new Date();
+    const adultDob = `${realNow.getUTCFullYear() - 40}-05-15`;
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${organisationId}, ${`t3-p3-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values (${communityId}, ${organisationId}, ${`t3-p3-${communityId.slice(0, 8)}`}, 'au')
+        `;
+      });
+
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
+          const created = await createPerson(tx, kms, KEY_ARN, {
+            now: realNow,
+            declaredAdult: true,
+            householdId: null,
+            dateOfBirth: adultDob,
+            givenName: "Rowan",
+            familyName: "Acacia",
+            email: null,
+            phone: null,
+            gender: "other",
+            address: "17 Acacia Avenue\nMelbourne VIC 3000",
+            actorUserId: null,
+          });
+          const row = (
+            await tx<{ gender: Uint8Array | null; address: Uint8Array | null }[]>`
+              select gender, address from app.persons where id = ${created.personId}::uuid
+            `
+          )[0];
+          expect(row?.gender).toBeInstanceOf(Uint8Array);
+          expect(row?.address).toBeInstanceOf(Uint8Array);
+
+          const communityKeys = await communityFieldKeys(tx, kms, KEY_ARN);
+
+          const genderPlain = await decrypt(
+            asCiphertext(row!.gender!),
+            async () => communityKeys.enc,
+            {
+              tag: "chub/field/v1",
+              label: "people.person_gender",
+              rowId: uuidBytes(created.personId),
+              communityId: uuidBytes(communityId),
+            },
+          );
+          expect(new TextDecoder().decode(genderPlain)).toBe("other");
+
+          const addressPlain = await decrypt(
+            asCiphertext(row!.address!),
+            async () => communityKeys.enc,
+            {
+              tag: "chub/field/v1",
+              label: "people.person_address",
+              rowId: uuidBytes(created.personId),
+              communityId: uuidBytes(communityId),
+            },
+          );
+          expect(new TextDecoder().decode(addressPlain)).toBe(
+            "17 Acacia Avenue\nMelbourne VIC 3000",
+          );
+
+          // Swapped labels must fail
+          await expect(
+            decrypt(asCiphertext(row!.address!), async () => communityKeys.enc, {
+              tag: "chub/field/v1",
+              label: "people.person_gender",
+              rowId: uuidBytes(created.personId),
+              communityId: uuidBytes(communityId),
+            }),
+          ).rejects.toThrow();
+
+          await expect(
+            decrypt(asCiphertext(row!.gender!), async () => communityKeys.enc, {
+              tag: "chub/field/v1",
+              label: "people.person_address",
+              rowId: uuidBytes(created.personId),
+              communityId: uuidBytes(communityId),
+            }),
+          ).rejects.toThrow();
+
+          const read = await readPerson(tx, kms, KEY_ARN, {
+            personId: created.personId,
+            actorUserId: null,
+          });
+          expect(read?.gender).toBe("other");
+          expect(read?.address).toBe("17 Acacia Avenue\nMelbourne VIC 3000");
+        }),
+      );
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("pin 31: gender and address AAD bind chub/field/v1, label, person row id and community id", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const kms = createLocalKmsPort();
+    const organisationId = newId();
+    const communityId = newId();
+    const otherCommunityId = newId();
+    const realNow = new Date();
+    const adultDob = `${realNow.getUTCFullYear() - 40}-05-15`;
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${organisationId}, ${`t3-p31-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${communityId}, ${organisationId}, ${`t3-p31-c1-${communityId.slice(0, 8)}`}, 'au'),
+            (${otherCommunityId}, ${organisationId}, ${`t3-p31-c2-${otherCommunityId.slice(0, 8)}`}, 'au')
+        `;
+      });
+
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
+          const household = await createHousehold(tx, kms, KEY_ARN, {
+            now: realNow,
+            label: "Banksia Home",
+            actorUserId: null,
+          });
+          const person1 = await createPerson(tx, kms, KEY_ARN, {
+            now: realNow,
+            declaredAdult: true,
+            householdId: household.householdId,
+            dateOfBirth: adultDob,
+            givenName: "Arthur",
+            familyName: "Banksia",
+            email: null,
+            phone: null,
+            gender: "male",
+            address: "88 Banksia Way",
+            actorUserId: null,
+          });
+          const person2 = await createPerson(tx, kms, KEY_ARN, {
+            now: realNow,
+            declaredAdult: true,
+            householdId: household.householdId,
+            dateOfBirth: adultDob,
+            givenName: "Beatrice",
+            familyName: "Banksia",
+            email: null,
+            phone: null,
+            gender: "female",
+            address: "19 Waratah Place",
+            actorUserId: null,
+          });
+
+          const row = (
+            await tx<{ gender: Uint8Array | null; address: Uint8Array | null }[]>`
+              select gender, address from app.persons where id = ${person1.personId}::uuid
+            `
+          )[0];
+          expect(row?.gender).toBeInstanceOf(Uint8Array);
+          expect(row?.address).toBeInstanceOf(Uint8Array);
+
+          const read1 = await readPerson(tx, kms, KEY_ARN, {
+            personId: person1.personId,
+            actorUserId: null,
+          });
+          expect(read1?.gender).toBe("male");
+          expect(read1?.address).toBe("88 Banksia Way");
+
+          const communityKeys = await communityFieldKeys(tx, kms, KEY_ARN);
+
+          // Wrong row id (another person or the household id) must fail for both gender and address
+          for (const wrongRowId of [person2.personId, household.householdId]) {
+            await expect(
+              decrypt(asCiphertext(row!.gender!), async () => communityKeys.enc, {
+                tag: "chub/field/v1",
+                label: "people.person_gender",
+                rowId: uuidBytes(wrongRowId),
+                communityId: uuidBytes(communityId),
+              }),
+            ).rejects.toThrow();
+            await expect(
+              decrypt(asCiphertext(row!.address!), async () => communityKeys.enc, {
+                tag: "chub/field/v1",
+                label: "people.person_address",
+                rowId: uuidBytes(wrongRowId),
+                communityId: uuidBytes(communityId),
+              }),
+            ).rejects.toThrow();
+          }
+
+          // Wrong community id or wrong tag must fail
+          await expect(
+            decrypt(asCiphertext(row!.gender!), async () => communityKeys.enc, {
+              tag: "chub/field/v1",
+              label: "people.person_gender",
+              rowId: uuidBytes(person1.personId),
+              communityId: uuidBytes(otherCommunityId),
+            }),
+          ).rejects.toThrow();
+          await expect(
+            decrypt(asCiphertext(row!.address!), async () => communityKeys.enc, {
+              tag: "chub/field-identity/v1",
+              label: "people.person_address",
+              rowId: uuidBytes(person1.personId),
+              region: "au",
+            }),
+          ).rejects.toThrow();
+        }),
+      );
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("pin 5: createPerson refuses gender or address for a minor with invalid_input before sealing, and updatePerson refuses minor writes", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const baseKms = createLocalKmsPort();
+    const organisationId = newId();
+    const communityId = newId();
+    const realNow = new Date();
+    const minorDob = `${realNow.getUTCFullYear() - 8}-05-15`;
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${organisationId}, ${`t3-p5-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values (${communityId}, ${organisationId}, ${`t3-p5-${communityId.slice(0, 8)}`}, 'au')
+        `;
+      });
+
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
+          const household = await createHousehold(tx, baseKms, KEY_ARN, {
+            now: realNow,
+            label: "Minor Guard Home",
+            actorUserId: null,
+          });
+
+          let kmsCalls = 0;
+          const countingKms: KmsPort = {
+            generateDataKey: async (...args) => {
+              kmsCalls += 1;
+              return baseKms.generateDataKey(...args);
+            },
+            decrypt: async (...args) => {
+              kmsCalls += 1;
+              return baseKms.decrypt(...args);
+            },
+          };
+
+          await expect(
+            createPerson(tx, countingKms, KEY_ARN, {
+              now: realNow,
+              declaredAdult: false,
+              householdId: household.householdId,
+              dateOfBirth: minorDob,
+              givenName: "Child",
+              familyName: "Guard",
+              email: null,
+              phone: null,
+              gender: "female",
+              actorUserId: null,
+            }),
+          ).rejects.toMatchObject({ code: "invalid_input" });
+
+          await expect(
+            createPerson(tx, countingKms, KEY_ARN, {
+              now: realNow,
+              declaredAdult: false,
+              householdId: household.householdId,
+              dateOfBirth: minorDob,
+              givenName: "Child",
+              familyName: "Guard",
+              email: null,
+              phone: null,
+              address: "99 Minor Lane",
+              actorUserId: null,
+            }),
+          ).rejects.toMatchObject({ code: "invalid_input" });
+
+          expect(kmsCalls).toBe(0);
+          const countBefore = await tx<{ n: number }[]>`
+            select count(*)::int as n from app.persons
+          `;
+          expect(countBefore).toEqual([{ n: 0 }]);
+
+          // Creating the minor without gender or address succeeds with null columns
+          const minor = await createPerson(tx, baseKms, KEY_ARN, {
+            now: realNow,
+            declaredAdult: false,
+            householdId: household.householdId,
+            dateOfBirth: minorDob,
+            givenName: "Child",
+            familyName: "Guard",
+            email: null,
+            phone: null,
+            actorUserId: null,
+          });
+
+          kmsCalls = 0;
+          await expect(
+            updatePerson(tx, countingKms, KEY_ARN, {
+              personId: minor.personId,
+              version: 1,
+              changes: { gender: "male", address: "99 Minor Lane" },
+              actorUserId: null,
+              now: realNow,
+            }),
+          ).rejects.toMatchObject({ code: "not_found" });
+          expect(kmsCalls).toBe(0);
+
+          const minorRow = (
+            await tx<{ gender: Uint8Array | null; address: Uint8Array | null }[]>`
+              select gender, address from app.persons where id = ${minor.personId}::uuid
+            `
+          )[0];
+          expect(minorRow).toEqual({ gender: null, address: null });
+        }),
+      );
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("createPerson into a cross-organisation or cross-community household with gender and address throws not_found and writes nothing", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const kms = createLocalKmsPort();
+    const orgA = newId();
+    const commA1 = newId();
+    const commA2 = newId();
+    const orgB = newId();
+    const commB1 = newId();
+    const realNow = new Date();
+    const adultDob = `${realNow.getUTCFullYear() - 40}-05-15`;
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values
+            (${orgA}, ${`t3-xorg-a-${orgA.slice(0, 8)}`}, 'au', 'implicit'),
+            (${orgB}, ${`t3-xorg-b-${orgB.slice(0, 8)}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${commA1}, ${orgA}, ${`t3-xcomm-a1-${commA1.slice(0, 8)}`}, 'au'),
+            (${commA2}, ${orgA}, ${`t3-xcomm-a2-${commA2.slice(0, 8)}`}, 'au'),
+            (${commB1}, ${orgB}, ${`t3-xcomm-b1-${commB1.slice(0, 8)}`}, 'au')
+        `;
+      });
+
+      const householdA1 = await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          const hh = await createHousehold(tx, kms, KEY_ARN, {
+            now: realNow,
+            label: "Home A1",
+            actorUserId: null,
+          });
+          return hh.householdId;
+        }),
+      );
+
+      // Cross-community
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, { orgId: orgA, communityId: commA2 }, async (tx) => {
+          await expect(
+            createPerson(tx, kms, KEY_ARN, {
+              now: realNow,
+              declaredAdult: true,
+              householdId: householdA1,
+              dateOfBirth: adultDob,
+              givenName: "Cross",
+              familyName: "Comm",
+              email: null,
+              phone: null,
+              gender: "male",
+              address: "10 Cross St",
+              actorUserId: null,
+            }),
+          ).rejects.toMatchObject({ code: "not_found" });
+          expect(await tx<{ n: number }[]>`select count(*)::int as n from app.persons`).toEqual([
+            { n: 0 },
+          ]);
+        }),
+      );
+
+      // Cross-organisation
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          await expect(
+            createPerson(tx, kms, KEY_ARN, {
+              now: realNow,
+              declaredAdult: true,
+              householdId: householdA1,
+              dateOfBirth: adultDob,
+              givenName: "Cross",
+              familyName: "Org",
+              email: null,
+              phone: null,
+              gender: "female",
+              address: "10 Cross Org St",
+              actorUserId: null,
+            }),
+          ).rejects.toMatchObject({ code: "not_found" });
+          expect(await tx<{ n: number }[]>`select count(*)::int as n from app.persons`).toEqual([
+            { n: 0 },
+          ]);
         }),
       );
     } finally {

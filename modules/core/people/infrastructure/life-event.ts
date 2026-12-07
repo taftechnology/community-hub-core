@@ -7,6 +7,7 @@ import { recordSuccess } from "@community-hub/usage";
 import { type ChildView, isChildView } from "../domain/child-view.js";
 import { PeopleError } from "../domain/error.js";
 import { validateLifeEventInput, type LifeEventType } from "../domain/life-event.js";
+import { recordPersonActivity } from "./activity.js";
 import { derivePersonFieldKeys } from "./person-keys.js";
 
 const LIFE_EVENT_LISTED = "people.life_event.listed";
@@ -417,6 +418,15 @@ export async function createLifeEvent(
 
   await recordSuccess(tx, "people.households", input.now);
 
+  // An adult's event only: nothing is written for a child's.
+  await recordPersonActivity(tx, {
+    personId: person.id,
+    kind: "life_event_added",
+    actorUserId: input.actorUserId,
+    now: input.now,
+    detail: { lifeEventId: eventId },
+  });
+
   const recorded = actor(input.actorUserId);
   await appendAuditEvent(tx, {
     actorKind: recorded.actorKind,
@@ -535,6 +545,14 @@ export async function updateLifeEvent(
   if (updated[0] === undefined) {
     throw new PeopleError("conflict");
   }
+
+  await recordPersonActivity(tx, {
+    personId: existing.person_id,
+    kind: "life_event_updated",
+    actorUserId: input.actorUserId,
+    now: input.now,
+    detail: { lifeEventId: input.eventId },
+  });
 
   const recorded = actor(input.actorUserId);
   await appendAuditEvent(tx, {

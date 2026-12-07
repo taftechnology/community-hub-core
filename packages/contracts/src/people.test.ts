@@ -12,6 +12,8 @@ import {
   peopleErrorBody,
   peopleSummaryBody,
   peopleSummaryResponse,
+  personActivityBody,
+  personActivityResponse,
   personDeleteBody,
   personDeleteResponse,
   personRestoreBody,
@@ -19,6 +21,9 @@ import {
   personStatusBody,
   personStatusResponse,
   PERSON_SOURCES,
+  PERSON_GENDERS,
+  type AdultReadPersonResponse,
+  type PersonGender,
   readPersonBody,
   updatePersonBody,
 } from "./people.js";
@@ -191,6 +196,157 @@ describe("people contract schemas (pin 2)", () => {
     expect(updatePersonBody.safeParse(maxUpdateBody).success).toBe(true);
     const serializedUpdate = JSON.stringify(maxUpdateBody);
     expect(Buffer.byteLength(serializedUpdate, "utf8")).toBeLessThan(4096);
+  });
+
+  it("gender and address on adult create, update and read contracts (Task 3)", () => {
+    expect(PERSON_GENDERS).toEqual(["male", "female", "other"]);
+
+    for (const gender of ["male", "female", "other", null] as const) {
+      expect(
+        createPersonBody.safeParse({
+          communitySlug: "parish-au",
+          givenName: "Jane",
+          familyName: "Doe",
+          gender,
+        }).success,
+        String(gender),
+      ).toBe(true);
+
+      expect(
+        updatePersonBody.safeParse({
+          communitySlug: "parish-au",
+          personId: VALID_UUID,
+          version: 1,
+          gender,
+        }).success,
+        String(gender),
+      ).toBe(true);
+    }
+
+    for (const badGender of ["", "Male", "FEMALE", "nonbinary", "unknown", 123]) {
+      expect(
+        createPersonBody.safeParse({
+          communitySlug: "parish-au",
+          givenName: "Jane",
+          familyName: "Doe",
+          gender: badGender,
+        }).success,
+        String(badGender),
+      ).toBe(false);
+
+      expect(
+        updatePersonBody.safeParse({
+          communitySlug: "parish-au",
+          personId: VALID_UUID,
+          version: 1,
+          gender: badGender,
+        }).success,
+        String(badGender),
+      ).toBe(false);
+    }
+
+    const parsedCreate = createPersonBody.parse({
+      communitySlug: "parish-au",
+      givenName: "Jane",
+      familyName: "Doe",
+      gender: "female",
+      address: "  42 Wattle St\nSydney NSW 2000  ",
+    }) as { gender?: PersonGender | null; address?: string | null };
+    expect(parsedCreate.gender).toBe("female");
+    expect(parsedCreate.address).toBe("42 Wattle St\nSydney NSW 2000");
+
+    const parsedUpdate = updatePersonBody.parse({
+      communitySlug: "parish-au",
+      personId: VALID_UUID,
+      version: 1,
+      gender: null,
+      address: `  ${"a".repeat(500)}  `,
+    }) as { gender?: PersonGender | null; address?: string | null };
+    expect(parsedUpdate.gender).toBeNull();
+    expect(parsedUpdate.address).toBe("a".repeat(500));
+
+    // Empty / whitespace address is accepted and trimmed to ""
+    const parsedBlank = updatePersonBody.parse({
+      communitySlug: "parish-au",
+      personId: VALID_UUID,
+      version: 1,
+      address: "   ",
+    }) as { address?: string | null };
+    expect(parsedBlank.address).toBe("");
+
+    // Over 500 characters after trim is rejected
+    expect(
+      createPersonBody.safeParse({
+        communitySlug: "parish-au",
+        givenName: "Jane",
+        familyName: "Doe",
+        address: "a".repeat(501),
+      }).success,
+    ).toBe(false);
+    expect(
+      updatePersonBody.safeParse({
+        communitySlug: "parish-au",
+        personId: VALID_UUID,
+        version: 1,
+        address: `${"a".repeat(499)}\nbb`,
+      }).success,
+    ).toBe(false);
+
+    // Contracts stay strict with new fields present
+    expect(
+      createPersonBody.safeParse({
+        communitySlug: "parish-au",
+        givenName: "Jane",
+        familyName: "Doe",
+        gender: "other",
+        address: "10 High St",
+        extra: true,
+      }).success,
+    ).toBe(false);
+    expect(
+      updatePersonBody.safeParse({
+        communitySlug: "parish-au",
+        personId: VALID_UUID,
+        version: 1,
+        gender: "other",
+        address: "10 High St",
+        extra: true,
+      }).success,
+    ).toBe(false);
+
+    // Maximum create and update bodies with 500-char address stay under 4096 bytes
+    const fullCreate = {
+      communitySlug: "a".repeat(100),
+      givenName: "g".repeat(100),
+      familyName: "f".repeat(100),
+      email: `${"e".repeat(50)}@${"example".repeat(5)}.com`,
+      phone: "+614" + "1".repeat(20),
+      dateOfBirth: "1999-12-31",
+      gender: "female",
+      address: "a".repeat(500),
+    };
+    expect(createPersonBody.safeParse(fullCreate).success).toBe(true);
+    expect(Buffer.byteLength(JSON.stringify(fullCreate), "utf8")).toBeLessThan(4096);
+
+    const readShape: AdultReadPersonResponse = {
+      personId: VALID_UUID,
+      householdId: null,
+      isMinor: false,
+      ageBasis: "declared_adult",
+      birthdayMd: null,
+      givenName: "Jane",
+      familyName: "Doe",
+      email: null,
+      phone: null,
+      dateOfBirth: null,
+      gender: "female",
+      address: "42 Wattle St\nSydney NSW 2000",
+      version: 1,
+      status: "active",
+      source: "manual",
+    };
+    expect(readShape.gender).toBe("female");
+    expect(readShape.address).toBe("42 Wattle St\nSydney NSW 2000");
   });
 
   it("listPeopleBody refuses status, source and groupId with kind minors", () => {
@@ -869,5 +1025,82 @@ describe("the View contracts for a child's fields", () => {
       minorViewErrorBody.safeParse({ code: "fresh_required", personId: VALID_UUID }).success,
     ).toBe(false);
     expect(minorViewErrorBody.safeParse({}).success).toBe(false);
+  });
+});
+
+describe("the activity contracts", () => {
+  const entry = {
+    id: VALID_UUID,
+    kind: "updated",
+    detail: { fields: ["phone", "address"] },
+    actorName: "Aurelia Marchetti",
+    actorKind: "staff",
+    occurredAt: "2026-12-06T01:02:03.000Z",
+  };
+
+  it("the body takes a community slug and a person id and nothing else", () => {
+    expect(
+      personActivityBody.safeParse({ communitySlug: "parish-au", personId: VALID_UUID }).success,
+    ).toBe(true);
+    for (const body of [
+      { communitySlug: "parish-au" },
+      { communitySlug: "parish-au", personId: "nope" },
+      { communitySlug: "parish-au", personId: VALID_UUID, limit: 5 },
+      { communitySlug: "parish-au", personId: VALID_UUID, childView: "admin" },
+    ]) {
+      expect(personActivityBody.safeParse(body).success, JSON.stringify(body)).toBe(false);
+    }
+  });
+
+  it("the response carries ids, kinds, field names and a who, at most 100 entries", () => {
+    expect(personActivityResponse.safeParse({ items: [] }).success).toBe(true);
+    expect(personActivityResponse.safeParse({ items: [entry] }).success).toBe(true);
+    expect(
+      personActivityResponse.safeParse({
+        items: [
+          { ...entry, kind: "created", detail: null, actorName: null, actorKind: "system" },
+          {
+            ...entry,
+            kind: "group_role_changed",
+            detail: { groupId: VALID_UUID, groupName: "Choir", role: "leader" },
+          },
+          { ...entry, kind: "group_removed", detail: { groupId: VALID_UUID, groupName: null } },
+          { ...entry, kind: "household_joined", detail: { householdId: VALID_UUID } },
+          { ...entry, kind: "life_event_added", detail: { lifeEventId: VALID_UUID } },
+          { ...entry, kind: "status_changed", detail: { status: "inactive" } },
+        ],
+      }).success,
+    ).toBe(true);
+    expect(
+      personActivityResponse.safeParse({ items: Array.from({ length: 101 }, () => entry) }).success,
+    ).toBe(false);
+  });
+
+  it("the response refuses a value, a family label, a guardian kind or an extra key", () => {
+    for (const bad of [
+      { ...entry, detail: { fields: ["phone"], value: "+61400555101" } },
+      { ...entry, detail: { fields: ["notes"] } },
+      { ...entry, detail: { fields: [] } },
+      {
+        ...entry,
+        kind: "household_joined",
+        detail: { householdId: VALID_UUID, label: "Marchetti" },
+      },
+      {
+        ...entry,
+        kind: "household_joined",
+        detail: { householdId: VALID_UUID, householdLabel: "M" },
+      },
+      { ...entry, kind: "guardian_linked", detail: null },
+      { ...entry, kind: "guardian_unlinked", detail: null },
+      { ...entry, actorKind: "user" },
+      { ...entry, actorUserId: VALID_UUID },
+      { ...entry, label: "Marchetti" },
+    ]) {
+      expect(personActivityResponse.safeParse({ items: [bad] }).success, JSON.stringify(bad)).toBe(
+        false,
+      );
+    }
+    expect(personActivityResponse.safeParse({ items: [], extra: 1 }).success).toBe(false);
   });
 });

@@ -3,11 +3,13 @@ import { appendAuditEvent, type AppTransaction } from "@community-hub/db";
 import {
   personIsMinor,
   readRosterNames,
+  recordPersonActivity,
   visiblePersonIds,
   type ChildView,
 } from "@community-hub/people";
 
 import { GroupsError } from "../domain/error.js";
+import type { GroupColour } from "../domain/fields.js";
 import { isChildView } from "./child-view.js";
 
 export type GroupMemberRole = "leader" | "member";
@@ -31,6 +33,19 @@ export interface AddMemberInput {
   now: Date;
   actorUserId: string;
   childView: ChildView;
+}
+
+// The most people one batch adds.
+export const MAX_MEMBERS_PER_BATCH = 50;
+
+// A batch adds adults only: no route adds a child to a group, so a child's id is answered as a
+// person that does not exist, whatever the caller is. It therefore takes no childView.
+export interface AddMembersInput {
+  groupId: string;
+  personIds: string[];
+  role?: GroupMemberRole;
+  now: Date;
+  actorUserId: string;
 }
 
 export interface RemoveMemberInput {
@@ -188,6 +203,113 @@ export async function addMember(
   };
 }
 
+// Adds 1 to MAX_MEMBERS_PER_BATCH adults to a group in one transaction, with the checks of
+// addMember. Every id must be a visible adult of this community: one id that is hidden, a child,
+// or in another community or organisation fails the whole batch with person_not_found and adds
+// nobody. A person who is already a member fails it with already_member. Each added adult gets one
+// group_added activity row; the audit rows are the ones addMember writes.
+export async function addMembers(
+  tx: AppTransaction,
+  input: AddMembersInput,
+): Promise<GroupMemberRecord[]> {
+  if (
+    typeof input.groupId !== "string" ||
+    !UUID_RE.test(input.groupId) ||
+    !Array.isArray(input.personIds) ||
+    input.personIds.length < 1 ||
+    input.personIds.length > MAX_MEMBERS_PER_BATCH ||
+    input.personIds.some((id) => typeof id !== "string" || !UUID_RE.test(id)) ||
+    new Set(input.personIds.map((id) => id.toLowerCase())).size !== input.personIds.length ||
+    typeof input.actorUserId !== "string" ||
+    !UUID_RE.test(input.actorUserId) ||
+    !(input.now instanceof Date)
+  ) {
+    throw new GroupsError("invalid_input");
+  }
+
+  const role: GroupMemberRole = input.role ?? "member";
+  if (role !== "leader" && role !== "member") {
+    throw new GroupsError("invalid_input");
+  }
+
+  const groupRows = await tx<{ id: string; status: string }[]>`
+    select id::text as id, status
+    from app.groups
+    where id = ${input.groupId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+  `;
+  const group = groupRows[0];
+  if (group === undefined) {
+    throw new GroupsError("group_not_found");
+  }
+  if (group.status === "archived") {
+    throw new GroupsError("group_archived");
+  }
+
+  // One locked read answers existence, hidden and minor for every id: a contact being deleted
+  // waits here. "presence" leaves a child out, so a child is as missing as a hidden contact.
+  const personIds = input.personIds.map((id) => id.toLowerCase());
+  const visible = await visiblePersonIds(tx, personIds, { childView: "presence", lock: "share" });
+  if (visible.length !== personIds.length) {
+    throw new GroupsError("person_not_found");
+  }
+
+  try {
+    await tx.savepoint(async (sp) => {
+      for (const personId of personIds) {
+        await sp`
+          insert into app.group_members (
+            org_id,
+            community_id,
+            group_id,
+            person_id,
+            role,
+            added_at
+          ) values (
+            current_setting('app.org_id')::uuid,
+            current_setting('app.community_id')::uuid,
+            ${input.groupId}::uuid,
+            ${personId}::uuid,
+            ${role},
+            ${input.now}
+          )
+        `;
+      }
+    });
+  } catch (error) {
+    const violation = classifyMemberUniqueViolation(error);
+    if (violation === "already_member") {
+      throw new GroupsError("already_member");
+    }
+    throw error;
+  }
+
+  for (const personId of personIds) {
+    await appendAuditEvent(tx, {
+      actorKind: "user",
+      actorId: input.actorUserId,
+      action: "groups.member.added",
+      purpose: "groups.member.added",
+      targetIds: [input.groupId, personId],
+    });
+    await recordPersonActivity(tx, {
+      personId,
+      kind: "group_added",
+      actorUserId: input.actorUserId,
+      now: input.now,
+      detail: { groupId: input.groupId },
+    });
+  }
+
+  return personIds.map((personId) => ({
+    personId,
+    role,
+    isMinor: false,
+    addedAt: input.now,
+  }));
+}
+
 export async function removeMember(tx: AppTransaction, input: RemoveMemberInput): Promise<boolean> {
   if (
     typeof input.groupId !== "string" ||
@@ -257,6 +379,14 @@ export async function removeMember(tx: AppTransaction, input: RemoveMemberInput)
     purpose: "groups.member.removed",
     targetIds: [input.groupId, input.personId],
   });
+  // No row for a child: recordPersonActivity writes nothing for a minor.
+  await recordPersonActivity(tx, {
+    personId: input.personId,
+    kind: "group_removed",
+    actorUserId: input.actorUserId,
+    now: input.now ?? new Date(),
+    detail: { groupId: input.groupId },
+  });
 
   return true;
 }
@@ -293,11 +423,10 @@ export async function setMemberRole(tx: AppTransaction, input: SetMemberRoleInpu
     throw new GroupsError("group_archived");
   }
 
-  const visible = await visiblePersonIds(tx, [input.personId], {
-    childView: input.childView,
-    lock: "share",
-  });
-  if (visible.length === 0) {
+  // A child's role is never changed, by anyone: a child is not found here under either view, as a
+  // hidden contact is.
+  const isMinor = await personIsMinor(tx, input.personId, { lock: "share" });
+  if (isMinor !== false) {
     throw new GroupsError("person_not_found");
   }
 
@@ -333,6 +462,13 @@ export async function setMemberRole(tx: AppTransaction, input: SetMemberRoleInpu
     action: "groups.member.role_changed",
     purpose: "groups.member.role_changed",
     targetIds: [input.groupId, input.personId],
+  });
+  await recordPersonActivity(tx, {
+    personId: input.personId,
+    kind: "group_role_changed",
+    actorUserId: input.actorUserId,
+    now: input.now ?? new Date(),
+    detail: { groupId: input.groupId, role: input.role },
   });
 }
 
@@ -468,11 +604,19 @@ export async function personIdsInGroup(
   return rows.map((r) => r.person_id).filter((id) => visible.has(id));
 }
 
+// An active group a person belongs to, with the person's role in it and the group's colour.
+export interface PersonGroup {
+  id: string;
+  name: string;
+  role: GroupMemberRole;
+  colour: GroupColour;
+}
+
 export async function activeGroupsForPersons(
   tx: AppTransaction,
   personIds: string[],
   options: MemberViewOptions,
-): Promise<Map<string, { id: string; name: string }[]>> {
+): Promise<Map<string, PersonGroup[]>> {
   if (!isChildView(options?.childView)) {
     throw new GroupsError("invalid_input");
   }
@@ -490,16 +634,20 @@ export async function activeGroupsForPersons(
   if (ids.length === 0) {
     return new Map();
   }
-  const result = new Map<string, { id: string; name: string }[]>();
+  const result = new Map<string, PersonGroup[]>();
   for (const id of ids) {
     result.set(id, []);
   }
 
-  const rows = await tx<{ person_id: string; id: string; name: string }[]>`
+  const rows = await tx<
+    { person_id: string; id: string; name: string; role: string; colour: string }[]
+  >`
     select
       gm.person_id::text as person_id,
       g.id::text as id,
-      g.name
+      g.name,
+      gm.role,
+      g.colour
     from app.group_members gm
     inner join app.groups g
       on g.id = gm.group_id
@@ -513,7 +661,12 @@ export async function activeGroupsForPersons(
   `;
 
   for (const row of rows) {
-    result.get(row.person_id)?.push({ id: row.id, name: row.name });
+    result.get(row.person_id)?.push({
+      id: row.id,
+      name: row.name,
+      role: row.role as GroupMemberRole,
+      colour: row.colour as GroupColour,
+    });
   }
 
   return result;

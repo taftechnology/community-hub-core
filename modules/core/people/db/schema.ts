@@ -9,6 +9,7 @@ import {
   foreignKey,
   index,
   integer,
+  jsonb,
   pgPolicy,
   primaryKey,
   smallint,
@@ -185,6 +186,8 @@ export function peopleTables(
         emailBidx: blindIndexColumn("email_bidx", { purpose: "people.email" }),
         phone: encryptedColumn("phone", { label: "people.phone" }),
         phoneBidx: blindIndexColumn("phone_bidx", { purpose: "people.phone" }),
+        gender: encryptedColumn("gender", { label: "people.person_gender" }),
+        address: encryptedColumn("address", { label: "people.person_address" }),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -381,6 +384,7 @@ export function peopleTables(
         actorUserId: uuid("actor_user_id"),
         kind: text("kind").notNull(),
         occurredAt: tz("occurred_at").notNull(),
+        detail: jsonb("detail"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -392,7 +396,11 @@ export function peopleTables(
         index("person_activity_person_idx").on(t.orgId, t.personId),
         check(
           "person_activity_kind",
-          sql`${t.kind} in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked')`,
+          sql`${t.kind} in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked', 'updated', 'group_added', 'group_removed', 'group_role_changed', 'household_joined', 'household_left', 'life_event_added', 'life_event_updated', 'status_changed')`,
+        ),
+        check(
+          "person_activity_detail_object",
+          sql`${t.detail} is null or jsonb_typeof(${t.detail}) = 'object'`,
         ),
         pgPolicy("community_isolation", {
           for: "all",

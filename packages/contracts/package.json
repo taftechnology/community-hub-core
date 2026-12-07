@@ -35,6 +35,10 @@
       "types": "./dist/households.d.ts",
       "import": "./dist/households.js"
     },
+    "./groups": {
+      "types": "./dist/groups.d.ts",
+      "import": "./dist/groups.js"
+    },
     "./life-events": {
       "types": "./dist/life-events.d.ts",
       "import": "./dist/life-events.js"

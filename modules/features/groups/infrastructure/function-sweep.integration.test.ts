@@ -69,8 +69,18 @@ const GROUPS_EXPORTS: Record<string, Entry> = {
   restoreGroup: ["writer", "a group holds no person field; returns the group"],
   listGroups: ["checked", "groups only; no person field"],
   readGroup: ["checked", "a group only; no person field"],
+  readGroupDetail: [
+    "checked",
+    "adults by name; a minor is an id and a label, for a Community Admin",
+  ],
+  listGroupsPage: ["checked", "counts and adult leaders only; a minor is counted, never named"],
+  GROUPS_PAGE_SIZE: ["type-or-constant", "a constant number"],
+  GROUP_COLOURS: ["type-or-constant", "a constant list of tone keys"],
+  DEFAULT_GROUP_COLOUR: ["type-or-constant", "a constant tone key"],
   activeGroupsForPersons: ["checked", "group ids and names for people the view may show"],
   addMember: ["writer", "a minor member is a Community Admin's; the answer is ids and a role"],
+  addMembers: ["writer", "a batch adds adults only; a child's id is not found; the answer is ids"],
+  MAX_MEMBERS_PER_BATCH: ["type-or-constant", "a constant number"],
   removeMember: ["writer", "a minor member is a Community Admin's; the answer is a boolean"],
   setMemberRole: ["writer", "a minor member is a Community Admin's; the answer is nothing"],
   listMembers: ["checked", "a minor is counted, or an id and a label for a Community Admin"],
@@ -459,6 +469,20 @@ function addForEachChild(
 // readers
 add("listGroups", false, "", (x) => groups.listGroups(x.tx, { includeArchived: true }));
 add("readGroup", false, "", (x) => groups.readGroup(x.tx, x.t.groupId));
+add("readGroupDetail", true, "", (x) =>
+  groups.readGroupDetail(x.tx, x.kms, KEY_ARN, {
+    groupId: x.t.groupId,
+    actorUserId: x.actor,
+    childView: x.view,
+  }),
+);
+add("listGroupsPage", true, "", (x) =>
+  groups.listGroupsPage(x.tx, x.kms, KEY_ARN, {
+    status: "all",
+    actorUserId: x.actor,
+    childView: x.view,
+  }),
+);
 add("activeGroupsForPersons", true, "", (x) =>
   groups.activeGroupsForPersons(x.tx, [x.t.adultId, x.t.outsiderId, ...x.t.childIds], {
     childView: x.view,
@@ -539,6 +563,22 @@ addForEachChild("addMember", true, (x, childId) =>
     now: NOW,
     actorUserId: x.actor,
     childView: x.view,
+  }),
+);
+add("addMembers", false, "adult", (x) =>
+  groups.addMembers(x.tx, {
+    groupId: x.t.otherGroupId,
+    personIds: [x.t.adultId],
+    now: NOW,
+    actorUserId: x.actor,
+  }),
+);
+addForEachChild("addMembers", false, (x, childId) =>
+  groups.addMembers(x.tx, {
+    groupId: x.t.groupId,
+    personIds: [x.t.adultId, childId],
+    now: NOW,
+    actorUserId: x.actor,
   }),
 );
 addForEachChild("removeMember", true, (x, childId) =>

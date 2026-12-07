@@ -1,4 +1,14 @@
-import { Field, Input, Select } from "@community-hub/ui";
+import { Field, Input, Select, Textarea } from "@community-hub/ui";
+
+export const ADDRESS_MAX_LENGTH = 500;
+export const ADDRESS_TOO_LONG = "Address must be 500 characters or fewer.";
+
+export const GENDER_OPTIONS = [
+  { value: "", label: "None" },
+  { value: "male", label: "Male" },
+  { value: "female", label: "Female" },
+  { value: "other", label: "Other" },
+] as const;
 
 export type ContactFormData = {
   givenName: string;
@@ -6,6 +16,9 @@ export type ContactFormData = {
   email: string;
   phone: string;
   dateOfBirth: string;
+  // "" is not set; otherwise male, female or other.
+  gender: string;
+  address: string;
 };
 
 export type ContactSourceProp = {
@@ -20,7 +33,14 @@ export const initialFormData: ContactFormData = {
   email: "",
   phone: "",
   dateOfBirth: "",
+  gender: "",
+  address: "",
 };
+
+// The address is trimmed before it is counted and sent; line breaks inside it are kept.
+export function addressTooLong(data: ContactFormData): boolean {
+  return data.address.trim().length > ADDRESS_MAX_LENGTH;
+}
 
 export function ContactFields({
   prefix,
@@ -28,12 +48,15 @@ export function ContactFields({
   onChange,
   dobHelp,
   source,
+  details,
 }: {
   prefix: string;
   data: ContactFormData;
   onChange: (data: ContactFormData) => void;
   dobHelp?: string;
   source?: ContactSourceProp;
+  // Gender and address, for the screens that save them (All Contacts).
+  details?: boolean;
 }) {
   return (
     <>
@@ -77,6 +100,30 @@ export function ContactFields({
           onChange={(e) => onChange({ ...data, dateOfBirth: e.target.value })}
         />
       </Field>
+      {details ? (
+        <>
+          <Field label="Gender">
+            <Select
+              id={`${prefix}-gender`}
+              value={data.gender}
+              onChange={(e) => onChange({ ...data, gender: e.target.value })}
+            >
+              {GENDER_OPTIONS.map((option) => (
+                <option key={option.value} value={option.value}>
+                  {option.label}
+                </option>
+              ))}
+            </Select>
+          </Field>
+          <Field label="Address" {...(addressTooLong(data) ? { error: ADDRESS_TOO_LONG } : {})}>
+            <Textarea
+              id={`${prefix}-address`}
+              value={data.address}
+              onChange={(e) => onChange({ ...data, address: e.target.value })}
+            />
+          </Field>
+        </>
+      ) : null}
       {source ? (
         <Field label="Source">
           <Select

@@ -4359,10 +4359,12 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         "Email:",
         "Phone:",
         "Date of birth:",
+        "Gender:",
+        "Address:",
       ]);
 
       const dds = Array.from(document.querySelectorAll('[data-slot="panel"] dd'));
-      expect(dds).toHaveLength(5);
+      expect(dds).toHaveLength(7);
       expect(dds[0]?.textContent?.trim()).toBe("Kaelen");
       expect(dds[1]?.textContent?.trim()).toBe("Vex");
       expect(dds[2]?.textContent?.trim()).toBe("None");
@@ -7016,5 +7018,918 @@ describe("Contact delete on All Contacts (Task 9)", () => {
       expect(resultIds(results, "violations"), theme).toEqual([]);
     }
     delete document.documentElement.dataset.theme;
+  });
+});
+
+describe("Contact Details parity: gender, address, groups and activity (Task 10)", () => {
+  const ADA_ID = "00000000-0000-4000-8000-0000000000b1";
+  const GROUP_YOUTH = "00000000-0000-4000-8000-0000000000c1";
+  const GROUP_CHOIR = "00000000-0000-4000-8000-0000000000c2";
+  const GROUP_ALPHA = "00000000-0000-4000-8000-0000000000c3";
+  const GROUP_BETA = "00000000-0000-4000-8000-0000000000c4";
+  const EVENT_ID = "00000000-0000-4000-8000-0000000000d1";
+  const HOUSEHOLD_ID = "00000000-0000-4000-8000-0000000000e1";
+
+  const ADA_ITEM = {
+    id: ADA_ID,
+    givenName: "Ada",
+    familyName: "Lovelace",
+    email: "ada@example.test",
+    phone: "+61400000001",
+    age: 40,
+    createdAt: "2026-01-05T00:00:00Z",
+    status: "active",
+    source: "manual",
+    version: 3,
+  };
+
+  const ADA_DETAIL = {
+    personId: ADA_ID,
+    householdId: null,
+    isMinor: false,
+    ageBasis: "recorded",
+    birthdayMd: 512,
+    givenName: "Ada",
+    familyName: "Lovelace",
+    email: "ada@example.test",
+    phone: "+61400000001",
+    dateOfBirth: "1980-05-12",
+    gender: "female",
+    address: "12 Example Street\nSampleville NSW 2000",
+    version: 3,
+    status: "active",
+    source: "manual",
+  };
+
+  type Body = Record<string, unknown>;
+  type Handler = (body: Body) => Response | Promise<Response>;
+  type Call = { path: string; body: Body };
+  type Options = {
+    manage?: boolean;
+    groupsBasic?: boolean;
+    groupsManage?: boolean;
+    billing?: "ok" | "read_only";
+    detail?: Body;
+    read?: Handler;
+    groups?: Handler;
+    activity?: Handler;
+    groupList?: Handler;
+    add?: Handler;
+    remove?: Handler;
+    create?: Handler;
+    update?: Handler;
+  };
+
+  function json(status: number, value: unknown): Response {
+    return new Response(JSON.stringify(value), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  function groupSummary(id: string, name: string, colour: string, status = "active") {
+    return {
+      id,
+      name,
+      description: null,
+      kind: "group",
+      status,
+      category: null,
+      colour,
+      meetingDay: null,
+      meetingTime: null,
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      memberCount: 4,
+      leaders: [],
+    };
+  }
+
+  function activeGroupList(): Response {
+    const items = [
+      groupSummary(GROUP_YOUTH, "Youth Group", "teal"),
+      groupSummary(GROUP_CHOIR, "Parish Choir", "violet"),
+      groupSummary(GROUP_ALPHA, "Alpha Course", "amber"),
+    ];
+    return json(200, {
+      items,
+      page: 1,
+      pageSize: 25,
+      total: items.length,
+      counts: { totalGroups: 3, activeGroups: 3, archivedGroups: 0, totalMembers: 12 },
+      categories: [],
+    });
+  }
+
+  const JOINED = [
+    { id: GROUP_YOUTH, name: "Youth Group", colour: "teal", role: "leader" },
+    { id: GROUP_CHOIR, name: "Parish Choir", colour: "violet", role: "member" },
+  ];
+
+  function mockApi(options: Options = {}) {
+    const calls: Call[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (info, init) => {
+      const path = String(info).replace(/^https?:\/\/[^/]+/, "");
+      const body: Body =
+        typeof init?.body === "string" ? (JSON.parse(init.body) as Body) : ({} as Body);
+      calls.push({ path, body });
+
+      if (path === "/v1/access/capabilities") {
+        return json(200, {
+          userId: "00000000-0000-4000-8000-0000000009a1",
+          permissions: {
+            "people.view": true,
+            "people.manage": options.manage ?? true,
+            "people.restricted.read": false,
+            "people.delete": false,
+            "service_times.manage": false,
+            "groups.manage": options.groupsManage ?? false,
+            "groups.export": false,
+          },
+          entitlements: {
+            "people.directory": true,
+            "people.households": false,
+            "module.engagement": false,
+            "groups.basic": options.groupsBasic ?? true,
+          },
+          roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+        });
+      }
+      if (path === "/v1/billing/status") {
+        return json(200, {
+          state: options.billing ?? "ok",
+          trial_end: null,
+          grace_until: null,
+          canView: true,
+          canManage: true,
+        });
+      }
+      if (path === "/v1/people/list") {
+        return json(200, { items: [ADA_ITEM], nextCursor: null });
+      }
+      if (path === "/v1/people/summary") {
+        return json(200, { total: 1, active: 1, inactive: 0, addedSince: 0 });
+      }
+      if (path === "/v1/people/read") {
+        return options.read ? options.read(body) : json(200, options.detail ?? ADA_DETAIL);
+      }
+      if (path === "/v1/people/groups") {
+        return options.groups ? options.groups(body) : json(200, { groups: JOINED });
+      }
+      if (path === "/v1/people/activity") {
+        return options.activity ? options.activity(body) : json(200, { items: [] });
+      }
+      if (path === "/v1/groups/list") {
+        return options.groupList ? options.groupList(body) : activeGroupList();
+      }
+      if (path === "/v1/groups/members/add") {
+        return options.add ? options.add(body) : json(200, { personIds: [ADA_ID] });
+      }
+      if (path === "/v1/groups/members/remove") {
+        return options.remove ? options.remove(body) : json(200, { removed: true });
+      }
+      if (path === "/v1/people/create") {
+        return options.create ? options.create(body) : json(201, { personId: ADA_ID });
+      }
+      if (path === "/v1/people/update") {
+        return options.update ? options.update(body) : json(200, { version: 4 });
+      }
+      return new Response(null, { status: 404 });
+    });
+    return calls;
+  }
+
+  function callsTo(calls: Call[], path: string): Call[] {
+    return calls.filter((call) => call.path === path);
+  }
+
+  async function setCommunity() {
+    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
+      target: { value: SLUG },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  }
+
+  async function resetScreen() {
+    cleanup();
+    sessionStorage.clear();
+    vi.restoreAllMocks();
+    await router.navigate("/");
+  }
+
+  // Opens the contact through the list and its View button.
+  async function openContact(options: Options = {}) {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    const calls = mockApi(options);
+    const container = await showContacts();
+    await setCommunity();
+    await screen.findByRole("table", { name: "Contacts" });
+    fireEvent.click(screen.getByRole("button", { name: "View Ada Lovelace" }));
+    await screen.findByText("Given name:");
+    return { calls, container };
+  }
+
+  // Opens the contact from the deep link /contacts?person=<id>.
+  async function openByLink(options: Options = {}, id: string = ADA_ID) {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    const calls = mockApi(options);
+    await router.navigate(`/contacts?person=${id}`);
+    const view = render(<Shell />);
+    await setCommunity();
+    return { calls, container: view.container };
+  }
+
+  function detailTerms(): string[] {
+    return Array.from(document.querySelectorAll("dt")).map((dt) => dt.textContent ?? "");
+  }
+
+  function valueOf(term: string): HTMLElement {
+    const dt = Array.from(document.querySelectorAll("dt")).find((el) => el.textContent === term);
+    const dd = dt?.nextElementSibling;
+    if (!(dd instanceof HTMLElement)) {
+      throw new Error(`no value for ${term}`);
+    }
+    return dd;
+  }
+
+  async function axeViolations(container: HTMLElement): Promise<string[]> {
+    const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    return resultIds(results, "violations");
+  }
+
+  function localIso(year: number, month: number, day: number, hour: number, minute: number) {
+    return new Date(year, month - 1, day, hour, minute).toISOString();
+  }
+
+  describe("Personal Details", () => {
+    it("shows Gender and Address after Date of birth and keeps the address line breaks", async () => {
+      await openContact();
+
+      expect(detailTerms()).toEqual([
+        "Given name:",
+        "Family name:",
+        "Email:",
+        "Phone:",
+        "Date of birth:",
+        "Gender:",
+        "Address:",
+      ]);
+      expect(valueOf("Gender:").textContent).toBe("Female");
+      const address = valueOf("Address:");
+      expect(address.textContent).toBe("12 Example Street\nSampleville NSW 2000");
+      expect(address.querySelector(".whitespace-pre-line")).not.toBeNull();
+    });
+
+    it("shows Male and Other as well", async () => {
+      await openContact({ detail: { ...ADA_DETAIL, gender: "other" } });
+      expect(valueOf("Gender:").textContent).toBe("Other");
+      await resetScreen();
+
+      await openContact({ detail: { ...ADA_DETAIL, gender: "male" } });
+      expect(valueOf("Gender:").textContent).toBe("Male");
+    });
+
+    it("shows None when gender and address are empty", async () => {
+      await openContact({ detail: { ...ADA_DETAIL, gender: null, address: null } });
+      expect(valueOf("Gender:").textContent).toBe("None");
+      expect(valueOf("Address:").textContent).toBe("None");
+    });
+
+    it("shows None when an older answer has no gender or address at all", async () => {
+      const older: Record<string, unknown> = { ...ADA_DETAIL };
+      delete older.gender;
+      delete older.address;
+      await openContact({ detail: older });
+      expect(valueOf("Gender:").textContent).toBe("None");
+      expect(valueOf("Address:").textContent).toBe("None");
+    });
+  });
+
+  describe("Add and Edit contact", () => {
+    async function openAdd(options: Options = {}) {
+      sessionStorage.setItem("community-hub.access-token", TOKEN);
+      const calls = mockApi(options);
+      const container = await showContacts();
+      await setCommunity();
+      fireEvent.click(await screen.findByRole("button", { name: "Add contact" }));
+      await screen.findByRole("heading", { name: "Add Contact" });
+      fireEvent.change(screen.getByRole("textbox", { name: "Given name" }), {
+        target: { value: "Charles" },
+      });
+      fireEvent.change(screen.getByRole("textbox", { name: "Family name" }), {
+        target: { value: "Babbage" },
+      });
+      return { calls, container };
+    }
+
+    it("offers Gender (None, Male, Female, Other) and a multi-line Address", async () => {
+      const { container } = await openAdd();
+      const gender = screen.getByRole("combobox", { name: "Gender" });
+      expect(
+        Array.from(gender.querySelectorAll("option")).map((option) => option.textContent),
+      ).toEqual(["None", "Male", "Female", "Other"]);
+      expect((gender as HTMLSelectElement).value).toBe("");
+      const address = screen.getByRole("textbox", { name: "Address" });
+      expect(address.tagName).toBe("TEXTAREA");
+      expect(await axeViolations(container)).toEqual([]);
+    });
+
+    it("sends gender and address on create", async () => {
+      const { calls } = await openAdd();
+      fireEvent.change(screen.getByRole("combobox", { name: "Gender" }), {
+        target: { value: "other" },
+      });
+      fireEvent.change(screen.getByRole("textbox", { name: "Address" }), {
+        target: { value: "  3 Sample Road\nSampleville NSW 2000  " },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save contact" }));
+      await waitFor(() => expect(callsTo(calls, "/v1/people/create")).toHaveLength(1));
+      const sent = callsTo(calls, "/v1/people/create")[0]?.body;
+      expect(sent?.gender).toBe("other");
+      expect(sent?.address).toBe("3 Sample Road\nSampleville NSW 2000");
+    });
+
+    it("leaves gender and address out of create when they are not set", async () => {
+      const { calls } = await openAdd();
+      fireEvent.click(screen.getByRole("button", { name: "Save contact" }));
+      await waitFor(() => expect(callsTo(calls, "/v1/people/create")).toHaveLength(1));
+      const sent = callsTo(calls, "/v1/people/create")[0]?.body ?? {};
+      expect("gender" in sent).toBe(false);
+      expect("address" in sent).toBe(false);
+    });
+
+    it("refuses an address over 500 characters after trimming, and sends nothing", async () => {
+      const { calls } = await openAdd();
+      fireEvent.change(screen.getByRole("textbox", { name: "Address" }), {
+        target: { value: `${"a".repeat(501)}   ` },
+      });
+      expect(await screen.findByText("Address must be 500 characters or fewer.")).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Save contact" }));
+      await act(async () => {});
+      expect(callsTo(calls, "/v1/people/create")).toHaveLength(0);
+
+      fireEvent.change(screen.getByRole("textbox", { name: "Address" }), {
+        target: { value: `${"a".repeat(500)}   ` },
+      });
+      expect(screen.queryByText("Address must be 500 characters or fewer.")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Save contact" }));
+      await waitFor(() => expect(callsTo(calls, "/v1/people/create")).toHaveLength(1));
+      expect(callsTo(calls, "/v1/people/create")[0]?.body.address).toBe("a".repeat(500));
+    });
+
+    async function openEdit(options: Options = {}) {
+      const opened = await openContact(options);
+      fireEvent.click(screen.getByRole("button", { name: "Edit contact" }));
+      await screen.findByRole("heading", { name: "Edit Contact" });
+      return opened;
+    }
+
+    it("fills the edit form from the contact and passes axe", async () => {
+      const { container } = await openEdit();
+      expect((screen.getByRole("combobox", { name: "Gender" }) as HTMLSelectElement).value).toBe(
+        "female",
+      );
+      expect((screen.getByRole("textbox", { name: "Address" }) as HTMLTextAreaElement).value).toBe(
+        "12 Example Street\nSampleville NSW 2000",
+      );
+      expect(await axeViolations(container)).toEqual([]);
+    });
+
+    it("sends the changed gender on update and leaves out the address that did not change", async () => {
+      const { calls } = await openEdit();
+      fireEvent.change(screen.getByRole("combobox", { name: "Gender" }), {
+        target: { value: "male" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(callsTo(calls, "/v1/people/update")).toHaveLength(1));
+      const sent = callsTo(calls, "/v1/people/update")[0]?.body ?? {};
+      expect(sent.gender).toBe("male");
+      expect("address" in sent).toBe(false);
+    });
+
+    it("clearing gender and address sends null", async () => {
+      const { calls } = await openEdit();
+      fireEvent.change(screen.getByRole("combobox", { name: "Gender" }), {
+        target: { value: "" },
+      });
+      fireEvent.change(screen.getByRole("textbox", { name: "Address" }), {
+        target: { value: "   " },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(callsTo(calls, "/v1/people/update")).toHaveLength(1));
+      const sent = callsTo(calls, "/v1/people/update")[0]?.body ?? {};
+      expect(sent.gender).toBeNull();
+      expect(sent.address).toBeNull();
+    });
+
+    it("sets gender and address on a contact that had none", async () => {
+      const { calls } = await openEdit({ detail: { ...ADA_DETAIL, gender: null, address: null } });
+      fireEvent.change(screen.getByRole("combobox", { name: "Gender" }), {
+        target: { value: "female" },
+      });
+      fireEvent.change(screen.getByRole("textbox", { name: "Address" }), {
+        target: { value: "9 Test Lane" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(callsTo(calls, "/v1/people/update")).toHaveLength(1));
+      const sent = callsTo(calls, "/v1/people/update")[0]?.body ?? {};
+      expect(sent.gender).toBe("female");
+      expect(sent.address).toBe("9 Test Lane");
+    });
+  });
+
+  describe("Groups & Ministries", () => {
+    it("pin u9: hides Groups & Ministries without groups.basic and never asks for the groups", async () => {
+      const { calls } = await openContact({ groupsBasic: false, groupsManage: true });
+      await act(async () => {});
+      expect(screen.queryByRole("heading", { name: "Groups & Ministries" })).toBeNull();
+      expect(screen.queryByText("Not in any group")).toBeNull();
+      expect(screen.queryByRole("combobox", { name: "Add to group" })).toBeNull();
+      expect(callsTo(calls, "/v1/people/groups")).toHaveLength(0);
+      expect(callsTo(calls, "/v1/groups/list")).toHaveLength(0);
+    });
+
+    it("shows the groups as chips in the group's tone, linked to the group, with a Leader mark", async () => {
+      const { calls } = await openContact();
+      const panel = await screen.findByRole("region", { name: "Groups & Ministries" });
+      expect(callsTo(calls, "/v1/people/groups")[0]?.body).toEqual({
+        communitySlug: SLUG,
+        personId: ADA_ID,
+      });
+
+      const youth = await within(panel).findByRole("link", { name: "Youth Group" });
+      expect(youth.getAttribute("href")).toBe(`/groups/${GROUP_YOUTH}`);
+      const youthChip = youth.closest("li");
+      expect(youthChip?.className).toContain("bg-tone-teal-tint");
+      expect(youthChip?.className).toContain("text-tone-teal-ink");
+      expect(within(youthChip as HTMLElement).getByText("Leader")).toBeTruthy();
+
+      const choir = within(panel).getByRole("link", { name: "Parish Choir" });
+      expect(choir.getAttribute("href")).toBe(`/groups/${GROUP_CHOIR}`);
+      const choirChip = choir.closest("li");
+      expect(choirChip?.className).toContain("bg-tone-violet-tint");
+      expect(within(choirChip as HTMLElement).queryByText("Leader")).toBeNull();
+    });
+
+    it("shows Not in any group when the contact has none", async () => {
+      await openContact({ groups: () => json(200, { groups: [] }) });
+      expect(await screen.findByText("Not in any group")).toBeTruthy();
+    });
+
+    it("says it could not load, and retries", async () => {
+      let attempts = 0;
+      await openContact({
+        groups: () => {
+          attempts += 1;
+          return attempts === 1
+            ? new Response(null, { status: 500 })
+            : json(200, { groups: JOINED });
+        },
+      });
+      const panel = await screen.findByRole("region", { name: "Groups & Ministries" });
+      expect(await within(panel).findByText("Could not load. Try again.")).toBeTruthy();
+      fireEvent.click(within(panel).getByRole("button", { name: "Retry" }));
+      expect(await within(panel).findByRole("link", { name: "Youth Group" })).toBeTruthy();
+    });
+
+    it("offers no Add to group and no remove control without groups.manage", async () => {
+      const { calls } = await openContact({ groupsManage: false });
+      const panel = await screen.findByRole("region", { name: "Groups & Ministries" });
+      await within(panel).findByRole("link", { name: "Youth Group" });
+      expect(within(panel).queryByRole("combobox", { name: "Add to group" })).toBeNull();
+      expect(within(panel).queryByRole("button", { name: /Remove/ })).toBeNull();
+      expect(callsTo(calls, "/v1/groups/list")).toHaveLength(0);
+    });
+
+    it("adds the contact to an active group they are not in", async () => {
+      const { calls } = await openContact({ groupsManage: true });
+      const panel = await screen.findByRole("region", { name: "Groups & Ministries" });
+      await within(panel).findByRole("link", { name: "Youth Group" });
+
+      const combobox = await within(panel).findByRole("combobox", { name: "Add to group" });
+      expect(callsTo(calls, "/v1/groups/list")[0]?.body.status).toBe("active");
+      combobox.focus();
+      // "o" is in all three active names, so only the exclusion of the two joined groups leaves one.
+      fireEvent.input(combobox, { target: { value: "o" }, inputType: "insertText" });
+      const options = await screen.findAllByRole("option");
+      expect(options.map((option) => option.textContent?.trim())).toEqual(["Alpha Course"]);
+      fireEvent.click(options[0] as HTMLElement);
+      fireEvent.click(within(panel).getByRole("button", { name: "Add" }));
+
+      await waitFor(() => expect(callsTo(calls, "/v1/groups/members/add")).toHaveLength(1));
+      expect(callsTo(calls, "/v1/groups/members/add")[0]?.body).toEqual({
+        communitySlug: SLUG,
+        groupId: GROUP_ALPHA,
+        personIds: [ADA_ID],
+      });
+      await waitFor(() => expect(callsTo(calls, "/v1/people/groups")).toHaveLength(2));
+    });
+
+    it("keeps Add disabled until a group is chosen", async () => {
+      await openContact({ groupsManage: true });
+      const panel = await screen.findByRole("region", { name: "Groups & Ministries" });
+      await within(panel).findByRole("combobox", { name: "Add to group" });
+      expect(
+        (within(panel).getByRole("button", { name: "Add" }) as HTMLButtonElement).disabled,
+      ).toBe(true);
+    });
+
+    it("says so when the group is archived", async () => {
+      await openContact({
+        groupsManage: true,
+        add: () => json(409, { code: "group_archived" }),
+      });
+      const panel = await screen.findByRole("region", { name: "Groups & Ministries" });
+      const combobox = await within(panel).findByRole("combobox", { name: "Add to group" });
+      combobox.focus();
+      fireEvent.input(combobox, { target: { value: "Al" }, inputType: "insertText" });
+      fireEvent.click(await screen.findByRole("option", { name: "Alpha Course" }));
+      fireEvent.click(within(panel).getByRole("button", { name: "Add" }));
+      expect(
+        await within(panel).findByText("This group is archived. Restore it to change it."),
+      ).toBeTruthy();
+    });
+
+    it("removes the contact from a group only after a confirmation", async () => {
+      const { calls } = await openContact({ groupsManage: true });
+      const panel = await screen.findByRole("region", { name: "Groups & Ministries" });
+      await within(panel).findByRole("link", { name: "Parish Choir" });
+
+      fireEvent.click(within(panel).getByRole("button", { name: "Remove from Parish Choir" }));
+      const dialog = await screen.findByRole("dialog");
+      expect(within(dialog).getByText("Remove Ada from Parish Choir?")).toBeTruthy();
+      expect(callsTo(calls, "/v1/groups/members/remove")).toHaveLength(0);
+
+      fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      expect(callsTo(calls, "/v1/groups/members/remove")).toHaveLength(0);
+
+      fireEvent.click(within(panel).getByRole("button", { name: "Remove from Parish Choir" }));
+      const again = await screen.findByRole("dialog");
+      fireEvent.click(within(again).getByRole("button", { name: "Remove from group" }));
+      await waitFor(() => expect(callsTo(calls, "/v1/groups/members/remove")).toHaveLength(1));
+      expect(callsTo(calls, "/v1/groups/members/remove")[0]?.body).toEqual({
+        communitySlug: SLUG,
+        groupId: GROUP_CHOIR,
+        personId: ADA_ID,
+      });
+      await waitFor(() => expect(callsTo(calls, "/v1/people/groups")).toHaveLength(2));
+    });
+
+    it("offers no group changes while billing is read-only", async () => {
+      await openContact({ groupsManage: true, billing: "read_only" });
+      const panel = await screen.findByRole("region", { name: "Groups & Ministries" });
+      await within(panel).findByRole("link", { name: "Youth Group" });
+      expect(within(panel).queryByRole("combobox", { name: "Add to group" })).toBeNull();
+      expect(within(panel).queryByRole("button", { name: /Remove/ })).toBeNull();
+    });
+  });
+
+  describe("Activity Logs", () => {
+    const ENTRIES = [
+      {
+        id: "00000000-0000-4000-8000-0000000000f1",
+        kind: "group_added",
+        detail: { groupId: GROUP_YOUTH, groupName: "Youth Group" },
+        actorName: "Grace Hopper",
+        actorKind: "staff",
+        occurredAt: localIso(2026, 1, 5, 9, 15),
+      },
+      {
+        id: "00000000-0000-4000-8000-0000000000f2",
+        kind: "created",
+        detail: null,
+        actorName: null,
+        actorKind: "system",
+        occurredAt: localIso(2026, 1, 4, 14, 30),
+      },
+    ];
+
+    it("pin 26: hides Activity Logs from a people.view holder and never asks for activity", async () => {
+      const { calls } = await openContact({ manage: false, groupsManage: false });
+      await screen.findByRole("region", { name: "Groups & Ministries" });
+      await act(async () => {});
+      expect(screen.queryByRole("region", { name: "Activity Logs" })).toBeNull();
+      expect(screen.queryByText("Activity Logs")).toBeNull();
+      expect(callsTo(calls, "/v1/people/activity")).toHaveLength(0);
+    });
+
+    it("shows the count and each entry as type, action, title, date and who", async () => {
+      const { calls } = await openContact({
+        activity: () => json(200, { items: ENTRIES }),
+      });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      expect(await within(feed).findByText("2 entries")).toBeTruthy();
+      expect(callsTo(calls, "/v1/people/activity")[0]?.body).toEqual({
+        communitySlug: SLUG,
+        personId: ADA_ID,
+      });
+
+      const rows = within(feed).getAllByRole("listitem");
+      expect(rows).toHaveLength(2);
+      expect(rows[0]?.textContent).toBe(
+        "GroupAddedAdded to group: Youth Group5 Jan 2026, 9:15 am. By: Grace Hopper",
+      );
+      expect(rows[1]?.textContent).toBe(
+        "Profile UpdateCreatedContact created4 Jan 2026, 2:30 pm. By: System",
+      );
+    });
+
+    it("says 1 entry for one entry and No activity yet for none", async () => {
+      await openContact({ activity: () => json(200, { items: [ENTRIES[1]] }) });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      expect(await within(feed).findByText("1 entry")).toBeTruthy();
+      await resetScreen();
+
+      await openContact({ activity: () => json(200, { items: [] }) });
+      const empty = await screen.findByRole("region", { name: "Activity Logs" });
+      expect(await within(empty).findByText("No activity yet")).toBeTruthy();
+      expect(within(empty).getByText("0 entries")).toBeTruthy();
+    });
+
+    it("says it could not load, and retries", async () => {
+      let attempts = 0;
+      await openContact({
+        activity: () => {
+          attempts += 1;
+          return attempts === 1
+            ? new Response(null, { status: 500 })
+            : json(200, { items: ENTRIES });
+        },
+      });
+      expect(await screen.findByText("Could not load. Try again.")).toBeTruthy();
+      const feed = screen.getByRole("region", { name: "Activity Logs" });
+      fireEvent.click(within(feed).getByRole("button", { name: "Retry" }));
+      expect(await screen.findByText("2 entries")).toBeTruthy();
+    });
+
+    it("names who did it: the linked contact, a staff member or the system", async () => {
+      const when = localIso(2026, 3, 9, 8, 5);
+      await openContact({
+        activity: () =>
+          json(200, {
+            items: [
+              {
+                id: "00000000-0000-4000-8000-0000000001a1",
+                kind: "tagged",
+                detail: null,
+                actorName: "Alan Turing",
+                actorKind: "staff",
+                occurredAt: when,
+              },
+              {
+                id: "00000000-0000-4000-8000-0000000001a2",
+                kind: "untagged",
+                detail: null,
+                actorName: null,
+                actorKind: "staff",
+                occurredAt: when,
+              },
+              {
+                id: "00000000-0000-4000-8000-0000000001a3",
+                kind: "life_event_added",
+                detail: { lifeEventId: EVENT_ID },
+                actorName: null,
+                actorKind: "system",
+                occurredAt: when,
+              },
+            ],
+          }),
+      });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      const rows = await within(feed).findAllByRole("listitem");
+      expect(rows.map((row) => row.textContent)).toEqual([
+        "TagAddedTagged9 Mar 2026, 8:05 am. By: Alan Turing",
+        "TagRemovedUntagged9 Mar 2026, 8:05 am. By: A staff member",
+        "Life EventAddedLife event added9 Mar 2026, 8:05 am. By: System",
+      ]);
+    });
+
+    it("writes every title from the kind and its detail", async () => {
+      const when = localIso(2026, 2, 3, 16, 45);
+      let n = 0;
+      const entry = (kind: string, detail: Record<string, unknown> | null) => ({
+        id: `00000000-0000-4000-8000-0000000002${String(n++).padStart(2, "0")}`,
+        kind,
+        detail,
+        actorName: "Grace Hopper",
+        actorKind: "staff",
+        occurredAt: when,
+      });
+      const items = [
+        entry("updated", { fields: ["givenName", "familyName"] }),
+        entry("updated", { fields: ["email"] }),
+        entry("updated", { fields: ["dateOfBirth"] }),
+        entry("updated", { fields: ["gender"] }),
+        entry("updated", { fields: ["address"] }),
+        entry("updated", { fields: ["source"] }),
+        entry("updated", { fields: ["phone", "address"] }),
+        entry("status_changed", { status: "active" }),
+        entry("status_changed", { status: "inactive" }),
+        entry("group_removed", { groupId: GROUP_CHOIR, groupName: "Parish Choir" }),
+        entry("group_role_changed", {
+          groupId: GROUP_CHOIR,
+          groupName: "Parish Choir",
+          role: "leader",
+        }),
+        entry("group_role_changed", {
+          groupId: GROUP_CHOIR,
+          groupName: "Parish Choir",
+          role: "member",
+        }),
+        entry("group_added", { groupId: GROUP_BETA, groupName: null }),
+        entry("group_removed", { groupId: GROUP_BETA }),
+        entry("household_joined", { householdId: HOUSEHOLD_ID }),
+        entry("household_left", { householdId: HOUSEHOLD_ID }),
+        entry("life_event_updated", { lifeEventId: EVENT_ID }),
+      ];
+      await openContact({ activity: () => json(200, { items }) });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      const rows = await within(feed).findAllByRole("listitem");
+      const titles = rows.map((row) => row.querySelector("p")?.textContent);
+      expect(titles).toEqual([
+        "Given name updated, Family name updated",
+        "Email updated",
+        "Date of birth updated",
+        "Gender updated",
+        "Address updated",
+        "Source updated",
+        "Phone number updated, Address updated",
+        "Status changed to Active",
+        "Status changed to Inactive",
+        "Removed from group: Parish Choir",
+        "Made leader of: Parish Choir",
+        "Made member of: Parish Choir",
+        "Added to group: a group",
+        "Removed from group: a group",
+        "Added to a family",
+        "Removed from a family",
+        "Life event updated",
+      ]);
+      const typeAndAction = (row: HTMLElement) =>
+        Array.from(row.querySelectorAll("div > span"))
+          .map((el) => el.textContent)
+          .join("/");
+      expect(typeAndAction(rows[0] as HTMLElement)).toBe("Profile Update/Updated");
+      expect(typeAndAction(rows[7] as HTMLElement)).toBe("Profile Update/Updated");
+      expect(typeAndAction(rows[9] as HTMLElement)).toBe("Group/Removed");
+      expect(typeAndAction(rows[10] as HTMLElement)).toBe("Group/Updated");
+      expect(typeAndAction(rows[12] as HTMLElement)).toBe("Group/Added");
+      expect(typeAndAction(rows[14] as HTMLElement)).toBe("Family/Added");
+      expect(typeAndAction(rows[15] as HTMLElement)).toBe("Family/Removed");
+      expect(typeAndAction(rows[16] as HTMLElement)).toBe("Life Event/Updated");
+    });
+
+    it("pin u10: an updated entry with the field phone reads Phone number updated and nothing else from the entry", async () => {
+      const TEMPTING = {
+        fields: ["phone"],
+        value: "0400 999 123",
+        newValue: "0400 999 123",
+        oldValue: "0400 111 222",
+        text: "free text from the fixture",
+      };
+      await openContact({
+        activity: () =>
+          json(200, {
+            items: [
+              {
+                id: "00000000-0000-4000-8000-0000000003a1",
+                kind: "updated",
+                detail: TEMPTING,
+                actorName: "Grace Hopper",
+                actorKind: "staff",
+                occurredAt: localIso(2026, 5, 6, 10, 0),
+              },
+            ],
+          }),
+      });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      const row = await within(feed).findByRole("listitem");
+      expect(row.querySelector("p")?.textContent).toBe("Phone number updated");
+      expect(row.textContent).toBe(
+        "Profile UpdateUpdatedPhone number updated6 May 2026, 10:00 am. By: Grace Hopper",
+      );
+      expect(document.body.textContent).not.toContain("0400 999 123");
+      expect(document.body.textContent).not.toContain("0400 111 222");
+      expect(document.body.textContent).not.toContain("free text from the fixture");
+    });
+
+    it("never shows a family label or a guardian entry", async () => {
+      await openContact({
+        activity: () =>
+          json(200, {
+            items: [
+              {
+                id: "00000000-0000-4000-8000-0000000004a1",
+                kind: "household_joined",
+                detail: { householdId: HOUSEHOLD_ID, label: "Hopper Family" },
+                actorName: null,
+                actorKind: "system",
+                occurredAt: localIso(2026, 5, 6, 10, 0),
+              },
+              {
+                id: "00000000-0000-4000-8000-0000000004a2",
+                kind: "guardian_linked",
+                detail: null,
+                actorName: null,
+                actorKind: "system",
+                occurredAt: localIso(2026, 5, 6, 10, 0),
+              },
+            ],
+          }),
+      });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      expect(await within(feed).findByText("Added to a family")).toBeTruthy();
+      expect(feed.textContent).not.toContain("Hopper Family");
+      expect(feed.textContent).not.toMatch(/guardian/i);
+      expect(within(feed).getAllByRole("listitem")).toHaveLength(1);
+    });
+  });
+
+  describe("opening a contact from /contacts?person=<id>", () => {
+    it("opens that contact's panel with the id read once and nothing else in the address", async () => {
+      const { calls } = await openByLink();
+      expect(await screen.findByText("Given name:")).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Contact Details" })).toBeTruthy();
+      expect(valueOf("Gender:").textContent).toBe("Female");
+      expect(callsTo(calls, "/v1/people/read")).toHaveLength(1);
+      expect(callsTo(calls, "/v1/people/read")[0]?.body).toEqual({
+        communitySlug: SLUG,
+        personId: ADA_ID,
+      });
+      expect(window.location.search).toBe(`?person=${ADA_ID}`);
+      expect(window.location.pathname).toBe("/contacts");
+    });
+
+    it("shows the same not-found panel when the service refuses the id", async () => {
+      await openByLink({ read: () => new Response(null, { status: 404 }) });
+      expect(await screen.findByText("Contact not found")).toBeTruthy();
+      expect(screen.getByRole("heading", { name: "Contact Details" })).toBeTruthy();
+      expect(screen.queryByText("Given name:")).toBeNull();
+    });
+
+    it("shows the not-found panel for an id that is not an id, without asking the service", async () => {
+      const { calls } = await openByLink({}, "not-an-id");
+      expect(await screen.findByText("Contact not found")).toBeTruthy();
+      expect(callsTo(calls, "/v1/people/read")).toHaveLength(0);
+    });
+
+    it("Back to list returns to the list and drops the id from the address", async () => {
+      await openByLink();
+      await screen.findByText("Given name:");
+      fireEvent.click(screen.getByRole("button", { name: "Back to list" }));
+      expect(await screen.findByRole("table", { name: "Contacts" })).toBeTruthy();
+      expect(window.location.search).toBe("");
+      expect(screen.queryByText("Given name:")).toBeNull();
+    });
+
+    it("opens the list, not a panel, when there is no id", async () => {
+      sessionStorage.setItem("community-hub.access-token", TOKEN);
+      const calls = mockApi();
+      await showContacts();
+      await setCommunity();
+      expect(await screen.findByRole("table", { name: "Contacts" })).toBeTruthy();
+      expect(screen.queryByText("Given name:")).toBeNull();
+      expect(callsTo(calls, "/v1/people/read")).toHaveLength(0);
+    });
+  });
+
+  describe("accessibility", () => {
+    it("has no axe violations on the panel with Personal Details, groups and activity", async () => {
+      const { container } = await openContact({
+        groupsManage: true,
+        activity: () =>
+          json(200, {
+            items: [
+              {
+                id: "00000000-0000-4000-8000-0000000005a1",
+                kind: "group_added",
+                detail: { groupId: GROUP_YOUTH, groupName: "Youth Group" },
+                actorName: "Grace Hopper",
+                actorKind: "staff",
+                occurredAt: localIso(2026, 1, 5, 9, 15),
+              },
+            ],
+          }),
+      });
+      await screen.findByRole("link", { name: "Youth Group" });
+      await screen.findByText("1 entry");
+      await screen.findByRole("combobox", { name: "Add to group" });
+      for (const theme of ["light", "dark"] as const) {
+        document.documentElement.dataset.theme = theme;
+        expect(await axeViolations(container), theme).toEqual([]);
+      }
+      delete document.documentElement.dataset.theme;
+    });
+
+    it("has no axe violations on the panel when the contact is in no group and has no activity", async () => {
+      const { container } = await openContact({
+        groupsManage: true,
+        groups: () => json(200, { groups: [] }),
+      });
+      await screen.findByText("Not in any group");
+      await screen.findByText("No activity yet");
+      expect(await axeViolations(container)).toEqual([]);
+    });
   });
 });

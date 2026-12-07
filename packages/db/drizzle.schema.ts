@@ -89,7 +89,7 @@ const usageRows = usageTables(appNamespace);
 
 export const usageFactsDaily = usageRows.usageFactsDaily;
 
-const groupRows = groupsTables(appNamespace, { persons });
+const groupRows = groupsTables(appNamespace, { persons, encryptedColumn });
 
 export const groups = groupRows.groups;
 export const groupMembers = groupRows.groupMembers;

@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import type { KmsPort } from "@community-hub/crypto";
+import { decrypt, type Ciphertext, type KmsPort } from "@community-hub/crypto";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -21,6 +21,7 @@ import {
   readPerson,
   updatePerson,
 } from "../public/index.js";
+import { communityFieldKeys } from "./person-keys.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -1110,6 +1111,210 @@ describe("updatePerson", () => {
           });
         },
       );
+    } finally {
+      await cleanScope(directSql, scope);
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+      await directSql.end({ timeout: 1 });
+    }
+  });
+});
+
+function uuidBytes(uuid: string): Uint8Array {
+  const hex = uuid.replaceAll("-", "");
+  const out = new Uint8Array(16);
+  for (let i = 0; i < 16; i += 1) {
+    out[i] = Number.parseInt(hex.slice(i * 2, i * 2 + 2), 16);
+  }
+  return out;
+}
+
+describe("updatePerson gender and address (Task 3)", () => {
+  it("updates, preserves when omitted, clears with null or blank, and enforces stale version and AAD", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const directSql = createPlaintextDirectSql(runtime.productOnlyUrl);
+    const baseKms = createLocalKmsPort();
+    const scope = await createScope(platform);
+    const actorUserId = newId();
+    const realNow = new Date();
+    const adultDob = `${realNow.getUTCFullYear() - 40}-05-15`;
+
+    try {
+      let personId = "";
+      await withAppTransaction(
+        app,
+        { orgId: scope.orgId, communityId: scope.communityId },
+        async (tx) => {
+          await withRequest({ requestId: REQUEST_ID }, async () => {
+            const created = await createPerson(tx, baseKms, KEY_ARN, {
+              now: realNow,
+              declaredAdult: true,
+              householdId: null,
+              dateOfBirth: adultDob,
+              givenName: "Ada",
+              familyName: "Lovelace",
+              email: null,
+              phone: null,
+              actorUserId,
+            });
+            personId = created.personId;
+          });
+        },
+      );
+
+      await withAppTransaction(
+        app,
+        { orgId: scope.orgId, communityId: scope.communityId },
+        async (tx) => {
+          await withRequest({ requestId: REQUEST_ID }, async () => {
+            // Update both gender and address
+            const r1 = await updatePerson(tx, baseKms, KEY_ARN, {
+              personId,
+              version: 1,
+              changes: {
+                gender: "female",
+                address: "  10 Downing Crescent\nMelbourne VIC 3000  ",
+              },
+              actorUserId,
+              now: realNow,
+            });
+            expect(r1.version).toBe(2);
+
+            const raw = (
+              await tx<{ gender: Uint8Array | null; address: Uint8Array | null }[]>`
+                select gender, address from app.persons where id = ${personId}::uuid
+              `
+            )[0];
+            expect(raw?.gender).toBeInstanceOf(Uint8Array);
+            expect(raw?.address).toBeInstanceOf(Uint8Array);
+            expect(Buffer.from(raw!.gender!).toString("utf8")).not.toContain("female");
+            expect(Buffer.from(raw!.address!).toString("utf8")).not.toContain("Downing");
+
+            // Check AAD labels on updated bytes
+            const keys = await communityFieldKeys(tx, baseKms, KEY_ARN);
+            await expect(
+              decrypt(raw!.address! as never as Ciphertext, async () => keys.enc, {
+                tag: "chub/field/v1",
+                label: "people.person_gender",
+                rowId: uuidBytes(personId),
+                communityId: uuidBytes(scope.communityId),
+              }),
+            ).rejects.toThrow();
+
+            const read1 = await readPerson(tx, baseKms, KEY_ARN, { personId, actorUserId });
+            expect(read1?.gender).toBe("female");
+            expect(read1?.address).toBe("10 Downing Crescent\nMelbourne VIC 3000");
+
+            // Omitting gender and address leaves both unchanged
+            const r2 = await updatePerson(tx, baseKms, KEY_ARN, {
+              personId,
+              version: 2,
+              changes: { givenName: "Augusta" },
+              actorUserId,
+              now: realNow,
+            });
+            expect(r2.version).toBe(3);
+            const read2 = await readPerson(tx, baseKms, KEY_ARN, { personId, actorUserId });
+            expect(read2?.givenName).toBe("Augusta");
+            expect(read2?.gender).toBe("female");
+            expect(read2?.address).toBe("10 Downing Crescent\nMelbourne VIC 3000");
+
+            // Stale version throws conflict and writes nothing
+            await expect(
+              updatePerson(tx, baseKms, KEY_ARN, {
+                personId,
+                version: 2,
+                changes: { gender: "other", address: "99 Stale Way" },
+                actorUserId,
+                now: realNow,
+              }),
+            ).rejects.toMatchObject({ code: "conflict" });
+            const readAfterStale = await readPerson(tx, baseKms, KEY_ARN, {
+              personId,
+              actorUserId,
+            });
+            expect(readAfterStale?.version).toBe(3);
+            expect(readAfterStale?.gender).toBe("female");
+            expect(readAfterStale?.address).toBe("10 Downing Crescent\nMelbourne VIC 3000");
+
+            // Validation happens before sealing
+            let kmsCalls = 0;
+            const countingKms: KmsPort = {
+              generateDataKey: async (...args) => {
+                kmsCalls += 1;
+                return baseKms.generateDataKey(...args);
+              },
+              decrypt: async (...args) => {
+                kmsCalls += 1;
+                return baseKms.decrypt(...args);
+              },
+            };
+            await expect(
+              updatePerson(tx, countingKms, KEY_ARN, {
+                personId,
+                version: 3,
+                changes: { gender: "invalid" as never },
+                actorUserId,
+                now: realNow,
+              }),
+            ).rejects.toMatchObject({ code: "invalid_input" });
+            await expect(
+              updatePerson(tx, countingKms, KEY_ARN, {
+                personId,
+                version: 3,
+                changes: { address: "x".repeat(501) },
+                actorUserId,
+                now: realNow,
+              }),
+            ).rejects.toMatchObject({ code: "invalid_input" });
+            expect(kmsCalls).toBe(0);
+
+            // Clearing gender with null keeps address
+            const r3 = await updatePerson(tx, baseKms, KEY_ARN, {
+              personId,
+              version: 3,
+              changes: { gender: null },
+              actorUserId,
+              now: realNow,
+            });
+            expect(r3.version).toBe(4);
+            const read3 = await readPerson(tx, baseKms, KEY_ARN, { personId, actorUserId });
+            expect(read3?.gender).toBeNull();
+            expect(read3?.address).toBe("10 Downing Crescent\nMelbourne VIC 3000");
+
+            // Clearing address with whitespace/empty turns into SQL null
+            const r4 = await updatePerson(tx, baseKms, KEY_ARN, {
+              personId,
+              version: 4,
+              changes: { address: "   \n  " },
+              actorUserId,
+              now: realNow,
+            });
+            expect(r4.version).toBe(5);
+            const read4 = await readPerson(tx, baseKms, KEY_ARN, { personId, actorUserId });
+            expect(read4?.address).toBeNull();
+          });
+        },
+      );
+
+      // Audit rows hold ids only and never gender or address values
+      const audits = await directSql<{ action: string; target_ids: string[] }[]>`
+        select action, target_ids
+        from app.audit_events
+        where org_id = ${scope.orgId}::uuid
+          and action = 'people.person.updated'
+      `;
+      expect(audits).toHaveLength(4);
+      for (const row of audits) {
+        expect(row.target_ids).toEqual([personId]);
+      }
+      const allAuditsDump = JSON.stringify(
+        await directSql`select * from app.audit_events where org_id = ${scope.orgId}::uuid`,
+      );
+      expect(allAuditsDump).not.toContain("female");
+      expect(allAuditsDump).not.toContain("Downing");
     } finally {
       await cleanScope(directSql, scope);
       await platform.end({ timeout: 1 });

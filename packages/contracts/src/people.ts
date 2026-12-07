@@ -43,8 +43,14 @@ export const PERSON_STATUSES = ["active", "inactive"] as const;
 
 export type PersonStatus = (typeof PERSON_STATUSES)[number];
 
+export const PERSON_GENDERS = ["male", "female", "other"] as const;
+
+export type PersonGender = (typeof PERSON_GENDERS)[number];
+
 const personSource = z.enum(PERSON_SOURCES);
 const personStatus = z.enum(PERSON_STATUSES);
+const personGender = z.enum(PERSON_GENDERS);
+const address = z.string().trim().max(500);
 // "deleted" is a filter value on the list, never a stored status.
 const listStatus = z.enum([...PERSON_STATUSES, "deleted"]);
 const createUpdateSource = z.enum(["manual", "family_records"]);
@@ -94,6 +100,8 @@ export const createPersonBody = z
     email: email.nullable().optional(),
     phone: phone.nullable().optional(),
     dateOfBirth: dateOfBirth.nullable().optional(),
+    gender: personGender.nullable().optional(),
+    address: address.nullable().optional(),
     source: createUpdateSource.optional(),
   })
   .strict();
@@ -108,6 +116,8 @@ export const updatePersonBody = z
     email: email.nullable().optional(),
     phone: phone.nullable().optional(),
     dateOfBirth: dateOfBirth.nullable().optional(),
+    gender: personGender.nullable().optional(),
+    address: address.nullable().optional(),
     source: createUpdateSource.optional(),
   })
   .strict();
@@ -125,6 +135,73 @@ export const personStatusResponse = z
   .object({
     version: z.number().int().positive(),
     status: personStatus,
+  })
+  .strict();
+
+// Activity on a contact's page (people.manage). The response carries kinds, ids, field names, a
+// group's name and who did it: never a value, never a family label, never a guardian link (the
+// guardian kinds are written on the child's row and the reader refuses a minor, ADR 0017).
+export const personActivityBody = z
+  .object({
+    communitySlug: slug,
+    personId: uuid,
+  })
+  .strict();
+
+export const PERSON_ACTIVITY_FIELDS = [
+  "givenName",
+  "familyName",
+  "email",
+  "phone",
+  "dateOfBirth",
+  "gender",
+  "address",
+  "source",
+] as const;
+
+export const PERSON_ACTIVITY_KINDS = [
+  "created",
+  "tagged",
+  "untagged",
+  "updated",
+  "group_added",
+  "group_removed",
+  "group_role_changed",
+  "household_joined",
+  "household_left",
+  "life_event_added",
+  "life_event_updated",
+  "status_changed",
+] as const;
+
+export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
+
+const personActivityDetail = z
+  .object({
+    fields: z.array(z.enum(PERSON_ACTIVITY_FIELDS)).min(1).optional(),
+    groupId: uuid.optional(),
+    groupName: z.string().min(1).nullable().optional(),
+    role: z.enum(["leader", "member"]).optional(),
+    householdId: uuid.optional(),
+    lifeEventId: uuid.optional(),
+    status: personStatus.optional(),
+  })
+  .strict();
+
+export const personActivityEntry = z
+  .object({
+    id: uuid,
+    kind: z.enum(PERSON_ACTIVITY_KINDS),
+    detail: personActivityDetail.nullable(),
+    actorName: z.string().min(1).nullable(),
+    actorKind: z.enum(["staff", "system"]),
+    occurredAt: z.string().datetime(),
+  })
+  .strict();
+
+export const personActivityResponse = z
+  .object({
+    items: z.array(personActivityEntry).max(100),
   })
   .strict();
 
@@ -281,6 +358,9 @@ export type CreatePersonBody = z.infer<typeof createPersonBody>;
 export type UpdatePersonBody = z.infer<typeof updatePersonBody>;
 export type PersonStatusBody = z.infer<typeof personStatusBody>;
 export type PersonStatusResponse = z.infer<typeof personStatusResponse>;
+export type PersonActivityBody = z.infer<typeof personActivityBody>;
+export type PersonActivityEntry = z.infer<typeof personActivityEntry>;
+export type PersonActivityResponse = z.infer<typeof personActivityResponse>;
 export type PersonDeleteBody = z.infer<typeof personDeleteBody>;
 export type PersonDeleteResponse = z.infer<typeof personDeleteResponse>;
 export type PersonRestoreBody = z.infer<typeof personRestoreBody>;
@@ -346,6 +426,8 @@ export type AdultReadPersonResponse = {
   email: string | null;
   phone: string | null;
   dateOfBirth: string | null;
+  gender: PersonGender | null;
+  address: string | null;
   version: number;
   status: PersonStatus;
   source: PersonSource;

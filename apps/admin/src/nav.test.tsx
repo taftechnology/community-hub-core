@@ -337,3 +337,50 @@ describe("AdminNav", () => {
     expect(findActiveId(items, [], "/engagement/service-times")).toBe("service-times");
   });
 });
+
+describe("AdminNav Groups item", () => {
+  const entitled = {
+    permissions: { "people.view": true },
+    entitlements: { "people.directory": true, "groups.basic": true },
+  };
+
+  it("shows Groups under Contacts & Members for a caller with groups.basic and people.view", () => {
+    renderNav(entitled);
+
+    const links = screen.getAllByRole("link").map((link) => link.textContent);
+    expect(links.slice(links.indexOf("All Contacts"), links.indexOf("All Contacts") + 2)).toEqual([
+      "All Contacts",
+      "Groups",
+    ]);
+    expect(screen.getByRole("link", { name: "Groups" }).getAttribute("href")).toBe("/groups");
+  });
+
+  it("pin u4: hides Groups when the community lacks groups.basic", () => {
+    renderNav({
+      permissions: { "people.view": true },
+      entitlements: { "people.directory": true, "groups.basic": false },
+    });
+
+    expect(screen.getByRole("link", { name: "All Contacts" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Groups" })).toBeNull();
+  });
+
+  it("hides Groups when the caller lacks people.view", () => {
+    renderNav({
+      permissions: { "people.view": false, "people.manage": true, "groups.manage": true },
+      entitlements: { "people.directory": true, "groups.basic": true },
+    });
+
+    expect(screen.queryByRole("link", { name: "Groups" })).toBeNull();
+  });
+
+  it("shows Groups, and not All Contacts, when only groups.basic is on", () => {
+    renderNav({
+      permissions: { "people.view": true },
+      entitlements: { "people.directory": false, "groups.basic": true },
+    });
+
+    expect(screen.getByRole("link", { name: "Groups" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "All Contacts" })).toBeNull();
+  });
+});

@@ -3,6 +3,7 @@ import { appendAuditEvent, type AppTransaction } from "@community-hub/db";
 
 import { PeopleError } from "../domain/error.js";
 import { isMinor } from "../domain/person.js";
+import { recordPersonActivity } from "./activity.js";
 import { linkGuardian, type GuardianInput } from "./guardian.js";
 import { lockVisibleHousehold } from "./household-lock.js";
 import { createPerson } from "./person.js";
@@ -25,6 +26,7 @@ export type MoveAdultInput = {
   version: number;
   householdId: string | null;
   actorUserId: string | null;
+  now?: Date;
 };
 
 export type AddMinorInput = {
@@ -126,6 +128,29 @@ export async function moveAdult(
   `;
   if (updated[0] === undefined) {
     throw new PeopleError("conflict");
+  }
+
+  // Leaving one family and joining another are two entries; staying where they are writes none.
+  if (person.household_id?.toLowerCase() !== input.householdId?.toLowerCase()) {
+    const occurredAt = input.now ?? new Date();
+    if (person.household_id !== null) {
+      await recordPersonActivity(tx, {
+        personId: input.personId,
+        kind: "household_left",
+        actorUserId: input.actorUserId,
+        now: occurredAt,
+        detail: { householdId: person.household_id },
+      });
+    }
+    if (input.householdId !== null) {
+      await recordPersonActivity(tx, {
+        personId: input.personId,
+        kind: "household_joined",
+        actorUserId: input.actorUserId,
+        now: occurredAt,
+        detail: { householdId: input.householdId.toLowerCase() },
+      });
+    }
   }
 
   const recorded = actor(input.actorUserId);
@@ -254,6 +279,14 @@ export async function addAdult(
     phone: input.phone,
     actorUserId: input.actorUserId,
     source: "family_records",
+  });
+
+  await recordPersonActivity(tx, {
+    personId: created.personId,
+    kind: "household_joined",
+    actorUserId: input.actorUserId,
+    now: input.now,
+    detail: { householdId: input.householdId },
   });
 
   const recorded = actor(input.actorUserId);

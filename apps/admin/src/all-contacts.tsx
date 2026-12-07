@@ -1,7 +1,9 @@
 import {
+  ActivityFeed,
   Alert,
   Avatar,
   Button,
+  Combobox,
   ConfirmDialog,
   DataTable,
   type DataTableColumn,
@@ -15,17 +17,25 @@ import {
   Skeleton,
   StatusBadge,
   Switch,
+  TONE_KEYS,
+  type ToneKey,
 } from "@community-hub/ui";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
-import { Link } from "react-router";
+import { Link, useSearchParams } from "react-router";
 
 import { post } from "./api";
 import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { readAccessToken } from "./directory";
 import { usePeopleAccess } from "./people-access";
-import { type ContactFormData, ContactFields, initialFormData } from "./contact-fields";
+import {
+  type ContactFormData,
+  ContactFields,
+  addressTooLong,
+  initialFormData,
+} from "./contact-fields";
 import { duplicateDeletedMessage, readErrorCode } from "./duplicate-deleted";
+import { TONE_CHIP, TONE_DOT } from "./groups";
 import { ScreenTitle } from "./screen-title";
 
 export const PERSON_SOURCES = [
@@ -117,6 +127,8 @@ type PersonDetail = {
   email: string | null;
   phone: string | null;
   dateOfBirth: string | null;
+  gender: "male" | "female" | "other" | null;
+  address: string | null;
   version: number;
   status: "active" | "inactive";
   source: string;
@@ -206,6 +218,11 @@ function parsePersonDetail(value: unknown): PersonDetail | null {
     email: typeof value.email === "string" ? value.email : null,
     phone: typeof value.phone === "string" ? value.phone : null,
     dateOfBirth: typeof value.dateOfBirth === "string" ? value.dateOfBirth : null,
+    gender:
+      value.gender === "male" || value.gender === "female" || value.gender === "other"
+        ? value.gender
+        : null,
+    address: typeof value.address === "string" && value.address !== "" ? value.address : null,
     version: typeof value.version === "number" ? value.version : 1,
     status: value.status === "inactive" ? "inactive" : "active",
     source: typeof value.source === "string" ? value.source : "",
@@ -283,11 +300,576 @@ function formatDate(dateString: string): string {
   }
 }
 
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+const GENDER_LABELS: Record<string, string> = {
+  male: "Male",
+  female: "Female",
+  other: "Other",
+};
+
+const LOAD_FAILED = "Could not load. Try again.";
+
+type Load<T> = { state: "loading" } | { state: "error" } | { state: "ready"; value: T };
+
+function isToneKey(value: unknown): value is ToneKey {
+  return typeof value === "string" && (TONE_KEYS as readonly string[]).includes(value);
+}
+
+type JoinedGroup = {
+  id: string;
+  name: string;
+  colour: ToneKey;
+  leader: boolean;
+};
+
+function parseJoinedGroups(value: unknown): JoinedGroup[] | null {
+  if (!isRecord(value) || !Array.isArray(value.groups)) {
+    return null;
+  }
+  const groups: JoinedGroup[] = [];
+  for (const entry of value.groups) {
+    if (isRecord(entry) && typeof entry.id === "string" && typeof entry.name === "string") {
+      groups.push({
+        id: entry.id,
+        name: entry.name,
+        colour: isToneKey(entry.colour) ? entry.colour : "blue",
+        leader: entry.role === "leader",
+      });
+    }
+  }
+  return groups;
+}
+
+type ActiveGroup = { id: string; name: string };
+
+// The active groups, every page of them, for the Add to group list.
+function parseActiveGroupsPage(value: unknown): { items: ActiveGroup[]; total: number } | null {
+  if (!isRecord(value) || !Array.isArray(value.items) || typeof value.total !== "number") {
+    return null;
+  }
+  const items: ActiveGroup[] = [];
+  for (const entry of value.items) {
+    if (isRecord(entry) && typeof entry.id === "string" && typeof entry.name === "string") {
+      items.push({ id: entry.id, name: entry.name });
+    }
+  }
+  return { items, total: value.total };
+}
+
+const MAX_GROUP_PAGES = 40;
+
+function ContactGroupsPanel({
+  slug,
+  personId,
+  personName,
+  canChange,
+  onChanged,
+}: {
+  slug: string;
+  personId: string;
+  personName: string;
+  canChange: boolean;
+  onChanged: () => void;
+}) {
+  const [load, setLoad] = useState<Load<JoinedGroup[]>>({ state: "loading" });
+  const [active, setActive] = useState<Load<ActiveGroup[]>>({ state: "loading" });
+  const [picked, setPicked] = useState("");
+  const [adding, setAdding] = useState(false);
+  const addingRef = useRef(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<{ id: string; name: string } | null>(null);
+  const lastRemoveTarget = useRef<{ id: string; name: string } | null>(null);
+  const [removePending, setRemovePending] = useState(false);
+  const removePendingRef = useRef(false);
+  const [removeError, setRemoveError] = useState<string | undefined>(undefined);
+  const generation = useRef(0);
+  const activeGeneration = useRef(0);
+
+  const loadJoined = useCallback(async () => {
+    const mine = ++generation.current;
+    const response = await post("/v1/people/groups", { communitySlug: slug, personId });
+    if (mine !== generation.current) {
+      return;
+    }
+    if (response === "unavailable" || response.status !== 200) {
+      setLoad({ state: "error" });
+      return;
+    }
+    try {
+      const data: unknown = await response.json();
+      if (mine !== generation.current) {
+        return;
+      }
+      const parsed = parseJoinedGroups(data);
+      setLoad(parsed === null ? { state: "error" } : { state: "ready", value: parsed });
+    } catch {
+      if (mine === generation.current) {
+        setLoad({ state: "error" });
+      }
+    }
+  }, [slug, personId]);
+
+  const loadActive = useCallback(async () => {
+    const mine = ++activeGeneration.current;
+    setActive({ state: "loading" });
+    const found: ActiveGroup[] = [];
+    for (let page = 1; page <= MAX_GROUP_PAGES; page += 1) {
+      const response = await post("/v1/groups/list", {
+        communitySlug: slug,
+        status: "active",
+        page,
+      });
+      if (mine !== activeGeneration.current) {
+        return;
+      }
+      if (response === "unavailable" || response.status !== 200) {
+        setActive({ state: "error" });
+        return;
+      }
+      let parsed: { items: ActiveGroup[]; total: number } | null = null;
+      try {
+        parsed = parseActiveGroupsPage(await response.json());
+      } catch {
+        parsed = null;
+      }
+      if (mine !== activeGeneration.current) {
+        return;
+      }
+      if (parsed === null) {
+        setActive({ state: "error" });
+        return;
+      }
+      found.push(...parsed.items);
+      if (parsed.items.length === 0 || found.length >= parsed.total) {
+        break;
+      }
+    }
+    setActive({ state: "ready", value: found });
+  }, [slug]);
+
+  useEffect(() => {
+    void loadJoined();
+    return () => {
+      generation.current += 1;
+    };
+  }, [loadJoined]);
+
+  useEffect(() => {
+    if (!canChange) {
+      activeGeneration.current += 1;
+      return;
+    }
+    void loadActive();
+    return () => {
+      activeGeneration.current += 1;
+    };
+  }, [canChange, loadActive]);
+
+  const joined = load.state === "ready" ? load.value : [];
+  const joinedIds = new Set(joined.map((group) => group.id));
+  const options =
+    active.state === "ready"
+      ? active.value
+          .filter((group) => !joinedIds.has(group.id))
+          .map((group) => ({ value: group.id, label: group.name }))
+      : [];
+  const pickedValue = options.some((option) => option.value === picked) ? picked : "";
+
+  function failureText(status: number, code: string | null): string {
+    if (status === 402) {
+      return "Read-only until billing is settled.";
+    }
+    if (status === 403) {
+      return "You do not have permission to do that.";
+    }
+    if (status === 409 && code === "group_archived") {
+      return "This group is archived. Restore it to change it.";
+    }
+    if (status === 409 && code === "already_member") {
+      return "This contact is already in that group.";
+    }
+    if (status === 404) {
+      return "This group no longer exists. Reload to see the latest.";
+    }
+    return "Could not save. Try again.";
+  }
+
+  async function addToGroup() {
+    if (pickedValue === "" || addingRef.current) {
+      return;
+    }
+    addingRef.current = true;
+    setAdding(true);
+    setNotice(null);
+    try {
+      const response = await post("/v1/groups/members/add", {
+        communitySlug: slug,
+        groupId: pickedValue,
+        personIds: [personId],
+      });
+      if (response === "unavailable") {
+        setNotice("Could not save. Try again.");
+        return;
+      }
+      if (response.status === 200) {
+        setPicked("");
+        void loadJoined();
+        onChanged();
+        return;
+      }
+      const code = response.status === 409 ? await readErrorCode(response) : null;
+      setNotice(failureText(response.status, code));
+      if (response.status === 409 || response.status === 404) {
+        void loadJoined();
+        void loadActive();
+      }
+    } finally {
+      addingRef.current = false;
+      setAdding(false);
+    }
+  }
+
+  async function confirmRemove() {
+    const target = removeTarget;
+    if (target === null || removePendingRef.current) {
+      return;
+    }
+    removePendingRef.current = true;
+    setRemovePending(true);
+    setRemoveError(undefined);
+    try {
+      const response = await post("/v1/groups/members/remove", {
+        communitySlug: slug,
+        groupId: target.id,
+        personId,
+      });
+      if (response === "unavailable") {
+        setRemoveError("Could not save. Try again.");
+        return;
+      }
+      if (response.status === 200 || response.status === 404) {
+        setRemoveTarget(null);
+        setNotice(null);
+        void loadJoined();
+        onChanged();
+        return;
+      }
+      const code = response.status === 409 ? await readErrorCode(response) : null;
+      setRemoveError(failureText(response.status, code));
+    } finally {
+      removePendingRef.current = false;
+      setRemovePending(false);
+    }
+  }
+
+  const shownTarget = removeTarget ?? lastRemoveTarget.current;
+
+  return (
+    <div role="region" aria-label="Groups & Ministries" className="min-w-0">
+      <Panel title="Groups & Ministries" level={2}>
+        {notice !== null ? (
+          <Alert variant="destructive" live="polite">
+            <span>{notice}</span>
+          </Alert>
+        ) : null}
+
+        {load.state === "loading" ? <Skeleton /> : null}
+
+        {load.state === "error" ? (
+          <Alert variant="destructive" live="assertive">
+            <span>{LOAD_FAILED}</span>
+            <Button type="button" onClick={() => void loadJoined()}>
+              Retry
+            </Button>
+          </Alert>
+        ) : null}
+
+        {load.state === "ready" ? (
+          joined.length === 0 ? (
+            <EmptyState message="Not in any group" />
+          ) : (
+            <ul
+              aria-label="Groups and ministries"
+              className="m-0 flex list-none flex-wrap gap-2 p-0"
+            >
+              {joined.map((group) => (
+                <li
+                  key={group.id}
+                  className={`inline-flex items-center gap-1.5 rounded-full border px-2 text-[13px] leading-[20px] font-semibold ${TONE_CHIP[group.colour]}`}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={`size-2.5 shrink-0 rounded-full ${TONE_DOT[group.colour]}`}
+                  />
+                  <Link to={`/groups/${group.id}`} className="underline">
+                    {group.name}
+                  </Link>
+                  {group.leader ? (
+                    <span className="rounded-full border border-current px-1.5 text-xs">
+                      Leader
+                    </span>
+                  ) : null}
+                  {canChange ? (
+                    <button
+                      type="button"
+                      aria-label={`Remove from ${group.name}`}
+                      className="inline-flex size-6 shrink-0 items-center justify-center rounded-full outline-hidden hover:bg-card focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      onClick={() => {
+                        const target = { id: group.id, name: group.name };
+                        lastRemoveTarget.current = target;
+                        setRemoveError(undefined);
+                        setRemoveTarget(target);
+                      }}
+                    >
+                      <span aria-hidden="true">×</span>
+                    </button>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
+          )
+        ) : null}
+
+        {canChange && load.state === "ready" ? (
+          active.state === "error" ? (
+            <Alert variant="destructive" live="polite">
+              <span>Could not load the groups to add to. Try again.</span>
+              <Button type="button" onClick={() => void loadActive()}>
+                Retry
+              </Button>
+            </Alert>
+          ) : (
+            <div className="flex flex-wrap items-end gap-2">
+              <Combobox
+                label="Add to group"
+                options={options}
+                value={pickedValue}
+                onChange={setPicked}
+                disabled={active.state !== "ready"}
+                emptyText="No other active groups"
+                className="min-w-[220px] flex-1"
+              />
+              <Button
+                type="button"
+                disabled={pickedValue === "" || adding}
+                onClick={() => void addToGroup()}
+              >
+                Add
+              </Button>
+            </div>
+          )
+        ) : null}
+      </Panel>
+
+      <ConfirmDialog
+        open={removeTarget !== null}
+        onOpenChange={(open) => {
+          if (!open && !removePendingRef.current) {
+            setRemoveTarget(null);
+            setRemoveError(undefined);
+          }
+        }}
+        title={`Remove ${personName} from ${shownTarget?.name ?? "this group"}?`}
+        description="They stop being a member of this group. You can add them again later."
+        confirmLabel="Remove from group"
+        cancelLabel="Cancel"
+        tone="danger"
+        onConfirm={() => void confirmRemove()}
+        pending={removePending}
+        {...(removeError !== undefined ? { error: removeError } : {})}
+      />
+    </div>
+  );
+}
+
+// Field names the activity feed may name, as the people contract lists them. Only the name of a
+// field is ever shown, never a value (the contract carries none).
+const FIELD_LABELS: Record<string, string> = {
+  givenName: "Given name",
+  familyName: "Family name",
+  email: "Email",
+  phone: "Phone number",
+  dateOfBirth: "Date of birth",
+  gender: "Gender",
+  address: "Address",
+  source: "Source",
+};
+
+type ActivityRow = {
+  id: string;
+  type: string;
+  action: string;
+  title: string;
+  occurredAt: string;
+  who: string;
+};
+
+function activityLabels(
+  kind: string,
+  detail: Record<string, unknown> | null,
+): { type: string; action: string; title: string } | null {
+  const groupName =
+    detail !== null && typeof detail.groupName === "string" && detail.groupName !== ""
+      ? detail.groupName
+      : "a group";
+  switch (kind) {
+    case "created":
+      return { type: "Profile Update", action: "Created", title: "Contact created" };
+    case "updated": {
+      const fields =
+        detail !== null && Array.isArray(detail.fields)
+          ? detail.fields.filter(
+              (field): field is string => typeof field === "string" && field in FIELD_LABELS,
+            )
+          : [];
+      const title =
+        fields.length === 0
+          ? "Contact updated"
+          : fields.map((field) => `${FIELD_LABELS[field]} updated`).join(", ");
+      return { type: "Profile Update", action: "Updated", title };
+    }
+    case "status_changed":
+      return {
+        type: "Profile Update",
+        action: "Updated",
+        title:
+          detail?.status === "inactive" ? "Status changed to Inactive" : "Status changed to Active",
+      };
+    case "tagged":
+      return { type: "Tag", action: "Added", title: "Tagged" };
+    case "untagged":
+      return { type: "Tag", action: "Removed", title: "Untagged" };
+    case "group_added":
+      return { type: "Group", action: "Added", title: `Added to group: ${groupName}` };
+    case "group_removed":
+      return { type: "Group", action: "Removed", title: `Removed from group: ${groupName}` };
+    case "group_role_changed":
+      return {
+        type: "Group",
+        action: "Updated",
+        title:
+          detail?.role === "leader"
+            ? `Made leader of: ${groupName}`
+            : `Made member of: ${groupName}`,
+      };
+    case "household_joined":
+      return { type: "Family", action: "Added", title: "Added to a family" };
+    case "household_left":
+      return { type: "Family", action: "Removed", title: "Removed from a family" };
+    case "life_event_added":
+      return { type: "Life Event", action: "Added", title: "Life event added" };
+    case "life_event_updated":
+      return { type: "Life Event", action: "Updated", title: "Life event updated" };
+    default:
+      // An unknown kind (and a guardian link, which is never on an adult's feed) is not shown.
+      return null;
+  }
+}
+
+function parseActivity(value: unknown): ActivityRow[] | null {
+  if (!isRecord(value) || !Array.isArray(value.items)) {
+    return null;
+  }
+  const rows: ActivityRow[] = [];
+  for (const item of value.items) {
+    if (
+      !isRecord(item) ||
+      typeof item.id !== "string" ||
+      typeof item.kind !== "string" ||
+      typeof item.occurredAt !== "string"
+    ) {
+      continue;
+    }
+    const labels = activityLabels(item.kind, isRecord(item.detail) ? item.detail : null);
+    if (labels === null) {
+      continue;
+    }
+    const who =
+      item.actorKind === "system"
+        ? "System"
+        : typeof item.actorName === "string" && item.actorName !== ""
+          ? item.actorName
+          : "A staff member";
+    rows.push({ id: item.id, ...labels, occurredAt: item.occurredAt, who });
+  }
+  return rows;
+}
+
+function ContactActivityPanel({
+  slug,
+  personId,
+  refreshKey,
+}: {
+  slug: string;
+  personId: string;
+  refreshKey: number;
+}) {
+  const [load, setLoad] = useState<Load<ActivityRow[]>>({ state: "loading" });
+  const generation = useRef(0);
+
+  const loadActivity = useCallback(async () => {
+    const mine = ++generation.current;
+    const response = await post("/v1/people/activity", { communitySlug: slug, personId });
+    if (mine !== generation.current) {
+      return;
+    }
+    if (response === "unavailable" || response.status !== 200) {
+      setLoad({ state: "error" });
+      return;
+    }
+    try {
+      const data: unknown = await response.json();
+      if (mine !== generation.current) {
+        return;
+      }
+      const parsed = parseActivity(data);
+      setLoad(parsed === null ? { state: "error" } : { state: "ready", value: parsed });
+    } catch {
+      if (mine === generation.current) {
+        setLoad({ state: "error" });
+      }
+    }
+  }, [slug, personId]);
+
+  useEffect(() => {
+    void loadActivity();
+    return () => {
+      generation.current += 1;
+    };
+  }, [loadActivity, refreshKey]);
+
+  if (load.state === "error") {
+    return (
+      <div role="region" aria-label="Activity Logs" className="min-w-0">
+        <Panel title="Activity Logs" level={3}>
+          <Alert variant="destructive" live="assertive">
+            <span>{LOAD_FAILED}</span>
+            <Button type="button" onClick={() => void loadActivity()}>
+              Retry
+            </Button>
+          </Alert>
+        </Panel>
+      </div>
+    );
+  }
+
+  return load.state === "loading" ? (
+    <ActivityFeed entries={[]} loading />
+  ) : (
+    <ActivityFeed entries={load.value} />
+  );
+}
+
 export function AllContactsPage() {
   const token = readAccessToken();
   const { slug, version } = useCommunity();
   const { access } = usePeopleAccess();
   const { status, readiness, refresh: refreshBilling } = useBillingStatus();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const personParam = searchParams.get("person");
+  // The person a link opened, with the community, so one link opens one panel once.
+  const openedLinkRef = useRef<string | null>(null);
 
   const [activeTab, setActiveTab] = useState<"adults" | "minors">("adults");
   const [searchDraft, setSearchDraft] = useState("");
@@ -335,6 +917,8 @@ export function AllContactsPage() {
   const [detailLoading, setDetailLoading] = useState(false);
   const [detailNotFound, setDetailNotFound] = useState(false);
   const [detailError, setDetailError] = useState(false);
+  // Bumped when the groups panel changes a membership, so the activity feed reads again.
+  const [activityVersion, setActivityVersion] = useState(0);
 
   // Add & Edit form fields
   const [addForm, setAddForm] = useState<ContactFormData>(initialFormData);
@@ -744,6 +1328,8 @@ export function AllContactsPage() {
             email: parsed.email || "",
             phone: parsed.phone || "",
             dateOfBirth: parsed.dateOfBirth || "",
+            gender: parsed.gender ?? "",
+            address: parsed.address ?? "",
           });
           if (parsed.source === "manual" || parsed.source === "family_records") {
             setEditSource(parsed.source);
@@ -776,6 +1362,47 @@ export function AllContactsPage() {
     [slug, loadPersonDetail],
   );
 
+  // /contacts?person=<id> opens that contact's panel, once per community and id. The id is checked
+  // by the service as for a View from the list: another community's id, a hidden contact or a child
+  // the caller may not see all answer "Contact not found". Anything that is not an id is not asked.
+  useEffect(() => {
+    if (personParam === null) {
+      openedLinkRef.current = null;
+      return;
+    }
+    if (
+      token === null ||
+      !slug ||
+      !access.entitlements["people.directory"] ||
+      !access.permissions["people.view"]
+    ) {
+      return;
+    }
+    const key = `${slug}:${personParam}`;
+    if (openedLinkRef.current === key) {
+      return;
+    }
+    openedLinkRef.current = key;
+    if (!UUID_PATTERN.test(personParam)) {
+      detailGeneration.current += 1;
+      setSelectedPersonId(null);
+      setDetailPerson(null);
+      setDetailLoading(false);
+      setDetailError(false);
+      setDetailNotFound(true);
+      setView("detail");
+      return;
+    }
+    openDetail(personParam);
+  }, [
+    personParam,
+    token,
+    slug,
+    access.entitlements["people.directory"],
+    access.permissions["people.view"],
+    openDetail,
+  ]);
+
   function reloadDetail() {
     if (selectedPersonId && slug) {
       const mine = ++detailGeneration.current;
@@ -800,6 +1427,8 @@ export function AllContactsPage() {
       email: person.email || "",
       phone: person.phone || "",
       dateOfBirth: person.dateOfBirth || "",
+      gender: person.gender ?? "",
+      address: person.address ?? "",
     });
     if (person.source === "manual" || person.source === "family_records") {
       setEditSource(person.source);
@@ -819,6 +1448,19 @@ export function AllContactsPage() {
     setView("list");
     setSelectedPersonId(null);
     setDetailPerson(null);
+    setDetailNotFound(false);
+    setDetailError(false);
+    if (personParam !== null) {
+      openedLinkRef.current = null;
+      setSearchParams(
+        (previous) => {
+          const next = new URLSearchParams(previous);
+          next.delete("person");
+          return next;
+        },
+        { replace: true },
+      );
+    }
     reload();
   }
 
@@ -1059,6 +1701,10 @@ export function AllContactsPage() {
     if (submittingRef.current || !slug) {
       return;
     }
+    if (addressTooLong(addForm)) {
+      document.getElementById("add-address")?.focus();
+      return;
+    }
     submittingRef.current = true;
     setSubmitting(true);
     setAddNotice(null);
@@ -1078,6 +1724,12 @@ export function AllContactsPage() {
       }
       if (addForm.dateOfBirth.trim()) {
         body.dateOfBirth = addForm.dateOfBirth.trim();
+      }
+      if (addForm.gender !== "") {
+        body.gender = addForm.gender;
+      }
+      if (addForm.address.trim()) {
+        body.address = addForm.address.trim();
       }
 
       const response = await post("/v1/people/create", body);
@@ -1117,6 +1769,10 @@ export function AllContactsPage() {
     if (submittingRef.current || !slug || !detailPerson) {
       return;
     }
+    if (addressTooLong(editForm)) {
+      document.getElementById("edit-address")?.focus();
+      return;
+    }
     submittingRef.current = true;
     setSubmitting(true);
     setEditConflict(false);
@@ -1133,6 +1789,14 @@ export function AllContactsPage() {
         phone: editForm.phone.trim() || null,
         dateOfBirth: editForm.dateOfBirth.trim() || null,
       };
+      // Only a gender or address that changed is sent, so the activity feed does not list a field
+      // nobody touched. Clearing one sends null.
+      if (editForm.gender !== (detailPerson.gender ?? "")) {
+        body.gender = editForm.gender === "" ? null : editForm.gender;
+      }
+      if (editForm.address.trim() !== (detailPerson.address ?? "").trim()) {
+        body.address = editForm.address.trim() === "" ? null : editForm.address.trim();
+      }
       if (editSource === "manual" || editSource === "family_records") {
         body.source = editSource;
       }
@@ -1325,10 +1989,51 @@ export function AllContactsPage() {
                     <span className="text-muted-foreground">None</span>
                   ),
                 },
+                {
+                  term: "Gender:",
+                  value:
+                    detailPerson.gender !== null ? (
+                      GENDER_LABELS[detailPerson.gender]
+                    ) : (
+                      <span className="text-muted-foreground">None</span>
+                    ),
+                },
+                {
+                  term: "Address:",
+                  value:
+                    detailPerson.address !== null ? (
+                      <span className="block whitespace-pre-line">{detailPerson.address}</span>
+                    ) : (
+                      <span className="text-muted-foreground">None</span>
+                    ),
+                },
               ]}
             />
           ) : null}
         </Panel>
+
+        {detailLoaded && detailPerson.isAdultConfirmed && slug ? (
+          <>
+            {access.entitlements["groups.basic"] === true ? (
+              <ContactGroupsPanel
+                key={`groups-${detailPerson.personId}`}
+                slug={slug}
+                personId={detailPerson.personId}
+                personName={detailPerson.givenName}
+                canChange={access.permissions["groups.manage"] === true && !hideWrites}
+                onChanged={() => setActivityVersion((value) => value + 1)}
+              />
+            ) : null}
+            {access.permissions["people.manage"] ? (
+              <ContactActivityPanel
+                key={`activity-${detailPerson.personId}`}
+                slug={slug}
+                personId={detailPerson.personId}
+                refreshKey={activityVersion}
+              />
+            ) : null}
+          </>
+        ) : null}
       </>
     );
   }
@@ -1349,6 +2054,7 @@ export function AllContactsPage() {
               prefix="add"
               data={addForm}
               onChange={setAddForm}
+              details
               source={{
                 value: addSource,
                 onChange: setAddSource,
@@ -1416,6 +2122,7 @@ export function AllContactsPage() {
               prefix="edit"
               data={editForm}
               onChange={setEditForm}
+              details
               source={{
                 value: editSource,
                 onChange: setEditSource,
