@@ -57,7 +57,7 @@ function isConnectionError(error: unknown): boolean {
  * Test-mode placeholder amounts in cents (Q8b).
  * Real amounts are product data set in Stripe and never committed to this repository.
  */
-const TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS: Readonly<Record<string, number>> = {
+export const TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS: Readonly<Record<string, number>> = {
   starter_monthly: 1000,
   growth_monthly: 2000,
   ecommerce_monthly: 500,
@@ -67,7 +67,7 @@ const TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS: Readonly<Record<string, number>> = {
   sms_pack_monthly: 500,
 };
 
-const SEED_CATALOGUE_ITEMS = [
+export const SEED_CATALOGUE_ITEMS = [
   { key: "starter_monthly", name: "Starter" },
   { key: "growth_monthly", name: "Growth" },
   { key: "ecommerce_monthly", name: "Ecommerce" },

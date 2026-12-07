@@ -1,3 +1,7 @@
+import {
+  SEED_CATALOGUE_ITEMS,
+  TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS,
+} from "@community-hub/api/local-seams";
 import { currentSettings, insertSettings, type StripeBilling } from "@community-hub/billing";
 import { newId, type createPlatformSql } from "@community-hub/db";
 import { setPlanBilling, upsertPlan } from "@community-hub/entitlements";
@@ -21,17 +25,6 @@ export const STARTER_PLAN = {
     "giving.one_off",
   ],
 } as const;
-
-/** The seven lookup keys `billing-admin seed-test-catalogue` makes, with its placeholder test-mode amounts in cents. */
-export const CATALOGUE = [
-  { key: "starter_monthly", name: "Starter", cents: 1000 },
-  { key: "growth_monthly", name: "Growth", cents: 2000 },
-  { key: "ecommerce_monthly", name: "Ecommerce", cents: 500 },
-  { key: "website_monthly", name: "Website", cents: 500 },
-  { key: "mobile_monthly", name: "Mobile", cents: 500 },
-  { key: "branded_monthly", name: "Branded", cents: 500 },
-  { key: "sms_pack_monthly", name: "SMS Pack", cents: 500 },
-] as const;
 
 /**
  * Puts a rehearsal database in the state `billing-admin settings`, `plan` and `seed-test-catalogue`
@@ -70,7 +63,7 @@ export async function seedBilling(platform: PlatformSql, stripe: StripeBilling):
 
   const settings = await currentSettings(platform);
   const taxBehavior = settings?.pricesIncludeGst === false ? "exclusive" : "inclusive";
-  for (const item of CATALOGUE) {
+  for (const item of SEED_CATALOGUE_ITEMS) {
     const product = await stripe.ensureProduct({
       name: item.name,
       lookupKey: item.key,
@@ -80,7 +73,7 @@ export async function seedBilling(platform: PlatformSql, stripe: StripeBilling):
       productId: product.id,
       lookupKey: item.key,
       currency: "aud",
-      unitAmount: item.cents,
+      unitAmount: TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS[item.key]!,
       interval: "month",
       taxBehavior,
       idempotencyKey: `seed:price:${item.key}`,

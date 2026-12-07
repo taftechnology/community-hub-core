@@ -6,6 +6,10 @@ import { setMode } from "@community-hub/billing";
 import { withAppTransaction, newId } from "@community-hub/db";
 import { assignPlan } from "@community-hub/entitlements";
 import { withRequest } from "@community-hub/kernel";
+import {
+  SEED_CATALOGUE_ITEMS,
+  TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS,
+} from "@community-hub/api/local-seams";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createRehearsalCerts, hasOpenssl, type RehearsalCerts } from "./certs.js";
@@ -256,6 +260,24 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
       select stripe_status from platform.billing_accounts where organisation_id = ${orgId}
     `;
     expect(account?.stripe_status).toBe("active");
+  });
+
+  it("seeds exactly the catalogue billing-admin seeds, with its amounts", async () => {
+    const prices: { lookupKey: string; unitAmount: number }[] = [];
+    const port = {
+      ...stack.stripe.port,
+      ensurePrice: (input: Parameters<typeof stack.stripe.port.ensurePrice>[0]) => {
+        prices.push({ lookupKey: input.lookupKey, unitAmount: input.unitAmount });
+        return stack.stripe.port.ensurePrice(input);
+      },
+    };
+    await seedBilling(stack.platform, port);
+    expect(prices).toEqual(
+      SEED_CATALOGUE_ITEMS.map((item) => ({
+        lookupKey: item.key,
+        unitAmount: TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS[item.key],
+      })),
+    );
   });
 
   describe("the webhook route", () => {
