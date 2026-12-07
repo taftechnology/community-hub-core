@@ -5196,9 +5196,19 @@ Counts, statuses, HTTP codes, booleans, SHAs, digests, resource addresses, cost 
 
 ## Milestone proof (harness)
 
-This section runs `tooling/proof` against the staging hostname (AGENTS.md section 6, `docs/specs/2026-12-06-staging-proof-harness.md`). The project owner runs every apply and every one-off, or the owner's assistant does in the owner's terminal with each command approved. The assistant never applies on its own. The runbook records only the applies and their dates. Run evidence goes in the pull request body.
+This section runs `tooling/proof` against the staging hostname (AGENTS.md section 6, `docs/specs/2026-12-06-staging-proof-harness.md`, `docs/specs/2026-12-07-proof-run-automation.md`). The owner's assistant may run staging steps in the owner's terminal, and the owner approves each apply and each one-off before it runs. Production applies and one-offs stay owner-only, and this section never touches production. The runbook records only the applies and their dates. Run evidence goes in the pull request body.
 
-Shell variables and placeholders only, as above. Hold the account id, zone, both URLs and the inbox bucket name in shell variables, never printed: print lengths instead. In zsh write `${VAR}:text`, not `$VAR:text`. Start with `setopt pipefail`. Do not put an inline `#` comment inside a command string.
+Shell variables and placeholders only, as above. Never print the account id, zone, URLs or inbox bucket name: print lengths instead. In zsh write `${VAR}:text`, not `$VAR:text`. Start with `setopt pipefail`. Do not put an inline `#` comment inside a command string.
+
+### Order of a proof
+
+1. Pre-checks (read-only), then the unpark apply.
+2. Once per unpark, the one-offs on the empty database.
+3. `pnpm proof rehearse`, a local rehearsal that needs no staging.
+4. `pnpm proof go`, the staging proof. If `go` fails, fix the cause and resume it. If `go` itself is broken, `pnpm proof run` is the manual fallback.
+5. Park, and record the evidence.
+
+The rehearsal is not a proof. It finds harness bugs before the unpark. The staging run is the milestone proof.
 
 ### Pre-checks (read-only)
 
@@ -5235,79 +5245,76 @@ The chunk's approved spec must say why staging is unparked, the extra cost and h
 
     terraform plan -var-file=env/staging.tfvars -var-file=env/staging.local.tfvars -detailed-exitcode -input=false >/dev/null
 
-Hold the inbox bucket name without printing it, and print its length instead:
+### One-offs, once per unpark
 
-    export PROOF_INBOX_BUCKET=$(terraform output -raw proof_inbox_bucket)
-
-    print ${#PROOF_INBOX_BUCKET}
-
-### One-offs on a freshly unparked database
-
-A database that was just unparked is empty. Run these before **Pre-flight**, in this order. Each already has its own procedure, so this list only names them:
+A database that was just unparked is empty. Run these once, in this order, each checked as in its own procedure. `go` needs nothing else: it makes the owner itself, so no operator grant, no ops console and no passkey step is needed for a proof run.
 
 1. `db-bootstrap`, then `db-migrate`, as in **Ops console proof → One-offs**. Check the exit codes there.
-2. The ops operator, so the owner can issue set-up codes in the ops console: run **Grant, Recover and Revoke → Grant** from **Ops console proof** for the owner's own verified address, with `ROLE_KEYS=platform_security` in place of `platform_admin`. Then enrol that operator with two passkeys. Issuing a set-up code needs both.
-3. The billing one-offs, once per database, from **Stripe billing → billing-admin commands**. The billing journeys now run by default, because only a Stripe test-mode subscription makes the billing webhook assign the plan that shows the People and Mass Times screens (a fresh organisation has no plan, and its nav holds only Dashboard, Bulletins and Settings). Run, each checked as there:
+2. The billing one-offs, from **Stripe billing → billing-admin commands**:
    - `settings` (tax rate and trial days, as in **Stripe billing proof**);
    - `plan starter --lookup-key starter_monthly --trial-eligible true --entitlements module.engagement,module.forms,module.content,module.giving,people.directory,people.households,groups.basic,communications.email,giving.one_off`;
    - `seed-test-catalogue`.
 
-   The Stripe test-mode webhook must also be configured for staging, as in **Stripe billing proof** (an endpoint on the webhooks hostname at `/v1/stripe/webhook`, with its `whsec_` signing secret on the billing secret). Without it `billing-checkout` fails after the checkout, because the subscription never shows as Active.
+The Stripe test-mode webhook must also be configured for staging, as in **Stripe billing proof** (an endpoint on the webhooks hostname at `/v1/stripe/webhook`, with its `whsec_` signing secret on the billing secret). Without it `billing-checkout` fails after the checkout, because the subscription never shows as Active.
 
-### Pre-flight
+### Rehearse
 
-The harness takes each input from a shell variable, or asks at a hidden prompt: `PROOF_ACCOUNT_ID`, `PROOF_ZONE`, `PROOF_API_URL`, `PROOF_ADMIN_URL` and `PROOF_INBOX_BUCKET`. It reads no file. Export the four values you hold already, then run it from the repository root:
+    pnpm proof rehearse [--only <journey>] [--keep]
 
-    pnpm proof preflight
+It needs Docker, `openssl` and the repository's dependencies, and no AWS or staging. It starts a local stack (TLS Postgres, the real API and admin build, a mail sink and a fake Stripe Checkout, all on `.localhost` names), seeds billing, provisions an owner, runs every journey, then resumes from `people-family` against the state it just wrote, and tears the stack down. Its report is marked `target: local`. Fix every failure here before the unpark.
 
-It refuses the production zone, URLs outside the staging zone, the wrong AWS account, a cluster that is not running, a receipt rule that is not the proof inbox, and a bucket name without the proof prefix. If the inbox holds older messages it asks before deleting them. It exits non-zero with a named reason on the first failure. It starts no browser.
+| Word printed       | Meaning and what to do                                                    |
+| ------------------ | ------------------------------------------------------------------------- |
+| `docker`           | Docker is not running or not installed. Start it and run again.           |
+| `openssl`          | The `openssl` command is missing. Install it and run again.               |
+| `port-busy <port>` | A host port the stack needs is taken. Stop whatever holds it, then rerun. |
+| `hostname`         | A stack hostname does not end in `.localhost`. It is refused: do not use. |
 
-### Owner one-offs
+### Go
 
-Before every `run` and every `--only` re-run, make a fresh owner and a fresh set-up code. The owner address must be `proof-owner-<run>@inbox.${ZONE_NAME}`, where `<run>` is 4 to 20 lowercase letters that differ from every earlier run.
+    pnpm proof go [--keep] [--only <journey>]
 
-1. Run **Provision the first owner** (Create, Run, Delete and verify) with that address. Type it at the hidden prompt.
-2. In the ops console, issue the owner's set-up code ([`ops-second-factor-reset.md`](ops-second-factor-reset.md) **Issue a set-up code**). Read it from the console only. Never paste it into chat, a file or this runbook.
+`go` takes no typed values. It needs only the owner's AWS profile (ap-southeast-2). It derives the account, zone, URLs and inbox bucket, runs the pre-flight checks, makes the owner with a one-off, runs the journeys and sets the self-serve billing mode itself at the billing step. It prints only lengths, booleans and result words, for example `provision: created`, `secret deleted=true` and `mode: none`, then the journey table. The set-up code is made in memory, travels only in a short-lived encrypted secret, and is never printed or saved. The secret is force-deleted afterwards, on failure and on Ctrl-C too.
 
-3. Keep the community slug that **Provision the first owner** took at its hidden prompt. It must be a `proof-` slug followed by 8 lowercase hex digits (for example `proof-` plus `openssl rand -hex 4`). The harness types it into the admin's Community picker after sign-in, because the admin cannot find a community by itself. Export it for the run and print its length, never the value:
+The default journeys, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `billing`, `billing-readonly`, `billing-checkout`, `people-contacts`, `people-family`, `engagement-mass-times`. A failed journey is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed. `--only <name>` runs the owner journey, the named journey and the journey it needs.
 
-       read -rs "PROOF_COMMUNITY_SLUG?Community slug: "
+If a journey fails, or the run is interrupted, the evidence folder is kept, with its `state.json`. Resume from the failed journey without making a new owner:
 
-       export PROOF_COMMUNITY_SLUG
+    pnpm proof go --resume <journey> --out <folder>
 
-       print ${#PROOF_COMMUNITY_SLUG}
+`<folder>` is the `ch-proof-<run>` folder under `PROOF_OUT` or the temp folder. `--resume` does not combine with `--only`. A resumed identity that has used 4 email-code starts in the last hour waits for a free start and prints the wait. Never loop a failing journey.
 
-The harness asks for the community slug, the owner address and then the set-up code at hidden prompts. It also reads `PROOF_COMMUNITY_SLUG` and `PROOF_OWNER_EMAIL` if you export them. It refuses a slug that is not `proof-` plus 8 hex digits. A fresh owner needs a fresh slug too, so the one-off in step 1 runs with a new slug each time.
+| Word printed                  | Meaning and what to do                                                                                                             |
+| ----------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `bucket-not-unique`           | Not exactly one `ch-staging-proof-inbox-` bucket. Check the unpark apply.                                                          |
+| preflight words               | A named pre-flight refusal, for example `zone-is-production`, `account-mismatch`, `cluster-no-running-task`. Fix as named.         |
+| `inbox-domain-not-configured` | The staging task does not set `PROOF_INBOX_DOMAIN`. Apply the current Terraform and wait for the new task.                         |
+| `secret-name-busy`            | The fixed provision secret still exists after 60 s. Another run may be using it. Wait, then check it by hand. Do not delete blind. |
+| `proof`, `proof_code`         | `provision-owner` refused the proof request, or could not store the code. Check the task's environment and the logs.               |
+| `provision-failed <word>`     | `provision-owner` printed another word. Read that word's meaning in **Provision the first owner**.                                 |
+| `secret-not-deleted`          | The provision secret is still there after 60 s. Delete it and stop. Do not continue until it is gone.                              |
+| `mode-failed <word>`          | The self-serve step did not print `none`. The billing journeys and their dependants are skipped. Check the organisation.           |
+| `resume-only`                 | `--resume` was given with `--only`. Use one or the other.                                                                          |
+| `resume-owner`                | `auth-owner` cannot be resumed. A failed owner journey needs a fresh `go`.                                                         |
+| `resume-unknown`              | The journey name is not in the default list.                                                                                       |
+| `state-missing`               | No usable `state.json` in that folder. Check `--out`. If it is gone, start a fresh `go`.                                           |
+| `state-mode`                  | `state.json` is not mode 0600. Do not loosen it: start a fresh `go`.                                                               |
+| `state-repo`                  | The folder is not mode 0700, or is inside the repository. Use the original folder.                                                 |
+| `state-zone`                  | The state was written for another zone or target. Use the folder from this staging run.                                            |
 
-### Self-test, run and report
+### Run (manual fallback)
 
-    pnpm proof selftest
+If `go` itself is broken, run `pnpm proof preflight`, make the owner by hand, and then `pnpm proof run --keep`. The manual steps (a fresh `proof-owner-<run>@inbox.${ZONE_NAME}` owner through **Provision the first owner**, the ops console set-up code, and `billing-admin mode <organisation> self_serve` at the harness pause) are described in `docs/specs/2026-12-06-staging-proof-harness.md`; `run` still pauses and asks for them. `run` takes the inputs from `PROOF_ACCOUNT_ID`, `PROOF_ZONE`, `PROOF_API_URL`, `PROOF_ADMIN_URL` and `PROOF_INBOX_BUCKET`, or hidden prompts, and it reads no file. The owner signs in by email code 4 times in a run, and the server allows 5 starts in an hour for one address, so use a fresh owner for each full run.
 
-The self-test runs the harness helpers in a local browser against local fixtures. It needs no staging. Then:
+### Evidence, the stored message and park
 
-    pnpm proof run --keep
+The evidence folder is a temp folder outside the repository, mode 0700 (under `PROOF_OUT` if set). `state.json` in it is mode 0600 and never holds the set-up code. For `go`, `rehearse` and `run`, the folder is deleted at exit only after a run in which every journey finished and `--keep` was not given. A failed or interrupted run keeps it. Open screenshots from that folder only, and delete the folder when the diagnosis is done. `pnpm proof report` prints the table of the newest kept run.
 
-The default run is, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `billing`, `billing-readonly`, `billing-checkout`, `people-contacts`, `people-family`, `engagement-mass-times`. Nothing is opt-in. A journey that fails is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed.
+First run only: open one received sign-in message from the inbox bucket and confirm it carries the `Authentication-Results`, `X-SES-Spam-Verdict` and `X-SES-Virus-Verdict` headers. Print only whether each is present (yes or no), never the message. The harness fails closed if a header is missing.
 
-**The self-serve step (once per run's organisation).** Invitations and their acceptance are writes, which a self-serve organisation with no subscription refuses, so the organisation must still be on invoice while the first three journeys run. Before `billing` the harness stops and prints that the next journeys need `self_serve` mode. At that point run `billing-admin mode <organisation slug> self_serve` for the run's organisation (**Stripe billing → billing-admin commands → Mode**), check its exit code, then press Enter at the harness prompt. `billing` then shows "No active subscription", `billing-readonly` checks the read-only banner and that no write control shows, and `billing-checkout` starts a Stripe test-mode trial with Stripe's published test card and waits (up to 3 minutes) for the webhook to show the subscription as Active. The People and Mass Times journeys then wait (up to 3 minutes, reloading the admin) for their nav item, and fail with "plan not assigned after checkout" if the plan never arrives. A journey is reported `skipped` with the note "needs <name>" only when the journey it needs did not finish its flow: it threw, timed out or was itself skipped. A journey that finished its flow but recorded problems is still reported `failed`, and the journeys that need it run. Run the self-serve one-off first and check its exit code. Pressing Enter before it returns 0 makes `billing-readonly` fail (seen in a run). `billing-checkout` refuses any Checkout page that is not a Stripe test-mode session.
+Paste the report table into the pull request body, and nothing else from the run. It holds journey names, results, durations, counts and a **Problems** list (axe rule, impact, count, screen path with ids as `:id`, up to three cleaned selectors, failed requests by method, path and status, and console errors by category). It holds no hostname, query, body, node HTML or page text. Failure screenshots mask inputs, code displays, matching text and every iframe whole.
 
-Module toggles default to on once the plan is assigned (an organisation has no toggle row until someone switches a module off), so nothing is switched on in Module Toggles.
-
-`--only <name>` runs the owner journey, the named journey, and the journey the named one needs. For `people-contacts`, `people-family` and `engagement-mass-times` that is `billing-checkout`, because it is what assigns the plan, so the self-serve step applies to those runs too. `--only billing-readonly` and `--only billing-checkout` also stop for the self-serve step.
-
-The owner's journeys use the whole email-code cap: the owner signs in by email code four times (`auth-owner`, `billing`, `billing-readonly`, `billing-checkout`), and the server allows 5 starts in an hour for one address (`CODES_PER_HOUR` in `modules/core/identity/infrastructure/email-otp.ts`), so the harness stops itself at 4, one short. No other step makes the owner start a code (each invitee signs in as its own address), and the harness stops itself before a fifth start. So re-run owner journeys only with a fresh owner (above), or wait an hour from that address's first start. A `--only` re-run starts fewer codes (for a People journey, two: `auth-owner` and `billing-checkout`). Never loop a failing journey.
-
-The report and the masked screenshots are written to `${PROOF_OUT}/ch-proof-<run>` (the temp folder if `PROOF_OUT` is unset), mode 0700, outside the repository. `--keep` holds them; without it the folder is deleted at exit, and the report with it. To re-run one journey, run `pnpm proof run --only <name> --keep` after a fresh owner. Open the screenshots from that folder only, and delete the folder when the diagnosis is done. `pnpm proof run` prints the report table when it ends, so it can be pasted even without `--keep`. `pnpm proof report` prints the table of the newest kept run in that folder, or says none is kept.
-
-### First run only: check the stored message
-
-Open one received sign-in message from the inbox bucket and confirm it carries the `Authentication-Results`, `X-SES-Spam-Verdict` and `X-SES-Virus-Verdict` headers the reader expects. Print only whether each header is present (yes or no), never the message. The harness fails closed if a header is missing.
-
-### Evidence and park
-
-Paste the report table (printed at the end of `pnpm proof run`, or by `pnpm proof report` for a kept run) into the pull request body, and nothing else from the run. It holds journey names, results, durations and counts. It ends with a **Problems** list. For each journey it gives the axe rule, its impact and count, the screen path with ids as `:id`, and up to three cleaned element selectors. It also lists failed requests by method, path and status, and console errors by category. It holds no hostname, query, body, node HTML or page text. Failure screenshots mask inputs, code displays, matching text and every iframe whole.
-
-Never put these in the pull request, a log, a screenshot or this runbook: an email code, a TOTP secret or code, a backup code, the set-up code, a token, an invitation link, a hostname, a slug, an account id, an owner address. Synthetic names on staging screens may appear in screenshots in the local folder only. If a value of that kind appears, stop and tell the project owner.
+Never put these in the pull request, a log, a screenshot or this runbook: an email code, a TOTP secret or code, a backup code, the set-up code, a token, an invitation link, a hostname, a slug, an account id, an owner address. If a value of that kind appears, stop and tell the project owner.
 
 Then park: commit `enable_database = false` and `desired_count = 0`, with no `service_image` in any committed file, and apply as in **Unpark apply** from that commit. Check that the Plan line only destroys. Finish with a plan that shows no changes. Record the park SHA, its completion time and the hours the cost clock ran. Delete the evidence folder and unset the held variables:
 
