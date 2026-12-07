@@ -159,13 +159,14 @@ export const CLEANUP_CAP_MS = 15_000;
 
 /** The part of `process` the cleanup uses, so a test can give it a fake. */
 export interface ExitSource {
-  once(event: "exit" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  once(event: "exit" | "SIGINT" | "SIGTERM" | "SIGHUP", listener: () => void): unknown;
   exit(code: number): unknown;
-  off?(event: "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  off?(event: "SIGINT" | "SIGTERM" | "SIGHUP", listener: () => void): unknown;
 }
 
 /**
- * On Ctrl-C or a terminate signal, runs the cleanup and then exits 130 or 143, the shell's codes.
+ * On Ctrl-C, a terminate signal or a hang-up (a closed terminal), runs the cleanup and then exits 130,
+ * 143 or 129, the shell's codes.
  * A cleanup that returns a promise is awaited first, for at most `capMs`, and a cleanup that
  * fails does not stop the exit. A synchronous cleanup exits at once. Returns a function that takes
  * the listeners off again.
@@ -175,10 +176,11 @@ export function runAtSignal(
   cleanup: () => void | Promise<void>,
   capMs: number = CLEANUP_CAP_MS,
 ): () => void {
-  const added: { signal: "SIGINT" | "SIGTERM"; listener: () => void }[] = [];
+  const added: { signal: "SIGINT" | "SIGTERM" | "SIGHUP"; listener: () => void }[] = [];
   for (const [signal, code] of [
     ["SIGINT", 130],
     ["SIGTERM", 143],
+    ["SIGHUP", 129],
   ] as const) {
     const listener = (): void => {
       let pending: void | Promise<void>;

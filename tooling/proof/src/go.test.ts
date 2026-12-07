@@ -242,7 +242,7 @@ describe("pnpm proof go", () => {
     expect(lines).toContain("provision: created");
     expect(lines).toContain("secret deleted=true");
     expect(lines).toContain("mode: none");
-    expect(world.removed.sort()).toEqual(["SIGINT", "SIGTERM"]);
+    expect(world.removed.sort()).toEqual(["SIGHUP", "SIGINT", "SIGTERM"]);
   });
 
   it("puts the generated values in the secret and hands the journeys the same ones", async () => {

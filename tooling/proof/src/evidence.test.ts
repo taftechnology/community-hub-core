@@ -405,6 +405,20 @@ describe("runAtSignal", () => {
     const { removed, proc } = fake();
     const stop = runAtSignal(proc, () => undefined);
     stop();
-    expect(removed.sort()).toEqual(["SIGINT", "SIGTERM"]);
+    expect(removed.sort()).toEqual(["SIGHUP", "SIGINT", "SIGTERM"]);
+  });
+
+  it("runs the same cleanup on a hang-up (a closed terminal) and exits 129", async () => {
+    const { listeners, exits, proc } = fake();
+    let ran = false;
+    runAtSignal(proc, async () => {
+      await Promise.resolve();
+      ran = true;
+    });
+    listeners.get("SIGHUP")?.();
+    await vi.waitFor(() => {
+      expect(exits).toEqual([129]);
+    });
+    expect(ran).toBe(true);
   });
 });
