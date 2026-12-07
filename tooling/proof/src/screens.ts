@@ -2,10 +2,10 @@ import AxeBuilder from "@axe-core/playwright";
 import type { AxeResults, RunOptions } from "axe-core";
 import type { Browser, BrowserContext, Page } from "@playwright/test";
 
-import { createCollector, safeRuleId, type Diagnostics } from "./diagnostics.js";
+import { createCollector, safeRuleId, safeTargets, type Diagnostics } from "./diagnostics.js";
 
-// What the harness checks on a screen. It reports counts and rule ids only: never page text, a
-// URL, a selector's content or a console message.
+// What the harness checks on a screen. It reports counts, rule ids, the page path and a few
+// cleaned element selectors: never page text, node HTML, a host, a query or a console message.
 
 // ---- axe --------------------------------------------------------------------------------------
 
@@ -21,8 +21,13 @@ export function axeRunOptions(options: { contrast: boolean }): RunOptions {
 export interface AxeSummary {
   ruleIds: string[];
   count: number;
-  /** One entry per kept rule: its id, its impact and how many nodes it hit. No node HTML. */
-  findings: { rule: string; impact: string | null | undefined; count: number }[];
+  /** One entry per kept rule: id, impact, node count and up to three cleaned selectors. No node HTML. */
+  findings: {
+    rule: string;
+    impact: string | null | undefined;
+    count: number;
+    targets: string[];
+  }[];
 }
 
 export function summariseAxe(
@@ -37,6 +42,13 @@ export function summariseAxe(
       rule: safeRuleId(violation.id),
       impact: violation.impact,
       count: violation.nodes.length,
+      targets: safeTargets(
+        violation.nodes.map((node) =>
+          (node.target as readonly (string | readonly string[])[])
+            .map((part) => (typeof part === "string" ? part : part.join(" ")))
+            .join(" "),
+        ),
+      ),
     })),
   };
 }
@@ -135,6 +147,15 @@ export function statusInMessage(text: string): number | undefined {
   return match?.[1] === undefined ? undefined : Number(match[1]);
 }
 
+/** The page's address now, or "" when the page cannot say. Only its path is ever kept. */
+export function screenOf(page: Page): string {
+  try {
+    return page.url();
+  } catch {
+    return "";
+  }
+}
+
 export interface Watch {
   attach(page: Page): void;
   counts(): { console: number; requests: number };
@@ -151,6 +172,7 @@ export function createWatch(allow: Allow): Watch {
   const found = createCollector();
   return {
     attach(page) {
+      const screen = (): string => (typeof page.url === "function" ? screenOf(page) : "");
       page.on("console", (message) => {
         if (message.type() !== "error") {
           return;
@@ -162,7 +184,7 @@ export function createWatch(allow: Allow): Watch {
         };
         if (!allowed(observed, allow.console)) {
           consoleErrors += 1;
-          found.addConsole(message.type(), text);
+          found.addConsole(message.type(), text, screen());
         }
       });
       page.on("requestfailed", (request) => {
@@ -173,7 +195,7 @@ export function createWatch(allow: Allow): Watch {
         };
         if (!allowed(observed, allow.requests)) {
           failedRequests += 1;
-          found.addRequest(request.method(), request.url(), 0);
+          found.addRequest(request.method(), request.url(), 0, screen());
         }
       });
       page.on("response", (response) => {
@@ -189,7 +211,7 @@ export function createWatch(allow: Allow): Watch {
         };
         if (!allowed(observed, allow.requests)) {
           failedRequests += 1;
-          found.addRequest(request.method(), response.url(), response.status());
+          found.addRequest(request.method(), response.url(), response.status(), screen());
         }
       });
     },

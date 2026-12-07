@@ -296,10 +296,16 @@ describe("what the report says about a failed journey", () => {
   it("names the axe rule and impact, the request's method, id-free path and status, and the console category", async () => {
     const { deps, lines } = makeDeps();
     const watch = createCollector();
-    watch.addRequest("POST", "https://admin.example.test/v1/people/12345/view?x=1", 500);
+    watch.addRequest(
+      "POST",
+      "https://admin.example.test/v1/people/12345/view?x=1",
+      500,
+      "https://admin.example.test/people/12345",
+    );
     watch.addConsole(
       "error",
       "Failed to load resource: the server responded with a status of 500 ()",
+      "https://admin.example.test/people/12345",
     );
     deps.openPage = async (j) => ({
       page: {} as Page,
@@ -309,7 +315,7 @@ describe("what the report says about a failed journey", () => {
     });
     deps.makeContext = (j) => {
       const diagnostics = createCollector();
-      diagnostics.addAxe("label", "critical", 2);
+      diagnostics.addAxe("label", "critical", 2, "https://admin.example.test/", ["#name"]);
       return {
         journey: j,
         checks: { screens: 2, axe: 2 },
@@ -319,12 +325,20 @@ describe("what the report says about a failed journey", () => {
     const { results } = await runJourneys([journey("one", 1, async () => undefined)], deps);
     const result = results[0];
     expect(result?.status).toBe("failed");
-    expect(result?.note).toContain("axe: label critical x2");
-    expect(result?.note).toContain("POST /v1/people/:id/view 500 x1");
+    expect(result?.note).toContain("axe: label critical x2 on / at #name");
+    expect(result?.note).toContain("POST /v1/people/:id/view 500 x1 on /people/:id");
     expect(result?.note).toContain("status of 500");
-    expect(result?.diagnostics?.axe).toEqual([{ rule: "label", impact: "critical", count: 2 }]);
+    expect(result?.diagnostics?.axe).toEqual([
+      { rule: "label", impact: "critical", count: 2, screen: "/", targets: ["#name"] },
+    ]);
     expect(result?.diagnostics?.requests).toEqual([
-      { method: "POST", path: "/v1/people/:id/view", status: 500, count: 1 },
+      {
+        method: "POST",
+        path: "/v1/people/:id/view",
+        status: 500,
+        screen: "/people/:id",
+        count: 1,
+      },
     ]);
     const shown = lines.join("");
     expect(shown).toContain("journey one: failed (problems:");

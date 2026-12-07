@@ -10,6 +10,7 @@ import {
   mergeDiagnostics,
   safeCategory,
   safePath,
+  safeTarget,
 } from "./diagnostics.js";
 import { createEvidence } from "./evidence.js";
 import { clearKnownValues, setKnownValues } from "./filter.js";
@@ -18,6 +19,8 @@ import { createOut } from "./out.js";
 const ZONE = "staging.example.test";
 const SLUG = "proof-0a1b2c3d";
 const ACCOUNT = "123456789012";
+const SCREEN_A = `https://admin.${ZONE}/people?tab=1#x`;
+const SCREEN_B = `https://admin.${ZONE}/people/0a1b2c3d-1111-2222-3333-444455556666/edit`;
 
 beforeEach(() => {
   setKnownValues({ zone: ZONE, accountId: ACCOUNT, communitySlug: SLUG });
@@ -91,29 +94,35 @@ describe("safeCategory", () => {
 describe("collector", () => {
   it("merges repeats and keeps rule ids, impact and counts only", () => {
     const c = createCollector();
-    c.addAxe("color-contrast", "serious", 3);
-    c.addAxe("color-contrast", "serious", 2);
-    c.addAxe("Bad Rule!", null, 1);
-    c.addRequest("get", "https://h.example.test/a", 403);
-    c.addRequest("GET", "https://h.example.test/a?q=1", 403);
+    c.addAxe("color-contrast", "serious", 3, SCREEN_A);
+    c.addAxe("color-contrast", "serious", 2, SCREEN_A);
+    c.addAxe("Bad Rule!", null, 1, SCREEN_A);
+    c.addRequest("get", "https://h.example.test/a", 403, SCREEN_A);
+    c.addRequest("GET", "https://h.example.test/a?q=1", 403, SCREEN_A);
     expect(c.snapshot().axe).toEqual([
-      { rule: "color-contrast", impact: "serious", count: 5 },
-      { rule: "other", impact: "unknown", count: 1 },
+      { rule: "color-contrast", impact: "serious", count: 5, screen: "/people", targets: [] },
+      { rule: "other", impact: "unknown", count: 1, screen: "/people", targets: [] },
     ]);
     expect(c.snapshot().requests).toEqual([
-      { method: "OTHER", path: "/a", status: 403, count: 1 },
-      { method: "GET", path: "/a", status: 403, count: 1 },
+      { method: "OTHER", path: "/a", status: 403, screen: "/people", count: 1 },
+      { method: "GET", path: "/a", status: 403, screen: "/people", count: 1 },
     ]);
   });
 
   it("merges two sets and describes them in one line", () => {
     const a = createCollector();
-    a.addAxe("label", "critical", 1);
+    a.addAxe("label", "critical", 1, SCREEN_A, ["#name"]);
     const b = createCollector();
-    b.addAxe("label", "critical", 1);
-    b.addRequest("GET", "https://h.example.test/v1/x", 0);
+    b.addAxe("label", "critical", 1, SCREEN_A, ["#name", "input.big"]);
+    b.addRequest("GET", "https://h.example.test/v1/x", 0, SCREEN_A);
     const line = describeDiagnostics(mergeDiagnostics(a.snapshot(), b.snapshot()));
-    expect(line).toBe("axe: label critical x2; requests: GET /v1/x failed x1");
+    expect(line).toBe(
+      "axe: label critical x2 on /people at #name; requests: GET /v1/x failed x1 on /people",
+    );
+    expect(mergeDiagnostics(a.snapshot(), b.snapshot()).axe[0]?.targets).toEqual([
+      "#name",
+      "input.big",
+    ]);
   });
 });
 
@@ -129,11 +138,16 @@ describe("the kept report", () => {
       "POST",
       `https://admin.${ZONE}/v1/access/users/0a1b2c3d-1111-2222-3333-444455556666/reset?email=who@${ZONE}&code=12345678`,
       500,
+      SCREEN_A,
     );
-    c.addRequest("GET", `https://api.${ZONE}/v1/c/${SLUG}/12345`, 404);
-    c.addConsole("error", `Failed https://admin.${ZONE}/x?a=1 for who@${ZONE}`);
-    c.addConsole("error", "Failed to load resource: the server responded with a status of 500 ()");
-    c.addAxe("label", "critical", 1);
+    c.addRequest("GET", `https://api.${ZONE}/v1/c/${SLUG}/12345`, 404, SCREEN_A);
+    c.addConsole("error", `Failed https://admin.${ZONE}/x?a=1 for who@${ZONE}`, SCREEN_A);
+    c.addConsole(
+      "error",
+      "Failed to load resource: the server responded with a status of 500 ()",
+      SCREEN_A,
+    );
+    c.addAxe("label", "critical", 1, SCREEN_A, ["#email-field"]);
     const evidence = createEvidence({
       runId: "run-diag",
       keep: true,
@@ -174,6 +188,91 @@ describe("the kept report", () => {
     // The markdown table keeps its counts-only columns.
     expect(md).toContain("| Journey | Result | Time | Checks |");
     expect(md).toContain("screens 1, axe 1, console 2, requests 2");
-    expect(md).not.toContain("label");
+    // The problems list names the screen and the element, never a value.
+    expect(md).toContain("label critical x1 on /people at #email-field");
+  });
+});
+
+describe("which screen and which element", () => {
+  it("records the same rule on two screens as two entries, with the screen path", () => {
+    const c = createCollector();
+    c.addAxe("color-contrast", "serious", 1, SCREEN_A);
+    c.addAxe("color-contrast", "serious", 1, SCREEN_B);
+    c.addAxe("color-contrast", "serious", 1, SCREEN_B);
+    c.addRequest("GET", "https://h.example.test/v1/x", 500, SCREEN_A);
+    c.addRequest("GET", "https://h.example.test/v1/x", 500, SCREEN_B);
+    c.addConsole("error", "Applying inline style violates CSP", SCREEN_A);
+    c.addConsole("error", "Applying inline style violates CSP", SCREEN_B);
+    const snap = c.snapshot();
+    expect(snap.axe.map((e) => [e.screen, e.count])).toEqual([
+      ["/people", 1],
+      ["/people/:id/edit", 2],
+    ]);
+    expect(snap.requests.map((e) => e.screen)).toEqual(["/people", "/people/:id/edit"]);
+    expect(snap.consoleErrors.map((e) => e.screen)).toEqual(["/people", "/people/:id/edit"]);
+    expect(describeDiagnostics(snap)).toContain(
+      'console: error "Applying inline style violates CSP" x1 on /people, ',
+    );
+  });
+
+  it("keeps a screen as a path only: no host, query or hash, and withholds one it cannot read", () => {
+    const c = createCollector();
+    c.addConsole("error", "boom", `https://admin.${ZONE}/a?who=x@y.test#frag`);
+    c.addConsole("error", "boom", "not a url");
+    expect(c.snapshot().consoleErrors.map((e) => e.screen)).toEqual(["/a", "(withheld)"]);
+  });
+
+  it("merges entries on the same screen and keeps them apart across screens", () => {
+    const a = createCollector();
+    a.addAxe("label", "critical", 1, SCREEN_A);
+    const b = createCollector();
+    b.addAxe("label", "critical", 1, SCREEN_A);
+    b.addAxe("label", "critical", 1, SCREEN_B);
+    expect(mergeDiagnostics(a.snapshot(), b.snapshot()).axe).toHaveLength(2);
+  });
+
+  it("masks a uuid and long digit or hex runs in a target", () => {
+    expect(safeTarget("#row-0a1b2c3d-1111-2222-3333-444455556666 > td")).toBe("#row-:id > td");
+    expect(safeTarget("#user-1234567")).toBe("#user-:id");
+    expect(safeTarget("#c-deadbeef01")).toBe("#c-:id");
+    expect(safeTarget('input[name="email"]')).toBe('input[name="email"]');
+  });
+
+  it("drops a target holding an address, a host, a url or the run's values", () => {
+    for (const bad of [
+      'a[href="mailto:who@example.test"]',
+      "a[href='x.example.com']",
+      "img[src*='cdn.example.net']",
+      `a[href*="${ZONE}"]`,
+      `#c-${SLUG}`,
+      `#c-${SLUG.toUpperCase()}`,
+      `[data-account="${ACCOUNT}"]`,
+      'a[href="https://x.test/"]',
+    ]) {
+      expect(safeTarget(bad)).toBeUndefined();
+    }
+  });
+
+  it("strips disallowed characters and caps the length", () => {
+    expect(safeTarget("div{x}; a`b`\\#ok")).toBe("divx ab#ok");
+    expect(safeTarget("#" + "a".repeat(300))?.length).toBe(120);
+  });
+
+  it("never lets the run's zone or slug reach the snapshot or the described line", () => {
+    const c = createCollector();
+    c.addAxe("link-name", "serious", 1, SCREEN_A, [`a[href*="${ZONE}"]`, `#c-${SLUG}`, "#fine"]);
+    const snap = c.snapshot();
+    const text = JSON.stringify(snap) + describeDiagnostics(snap);
+    for (const never of [ZONE, SLUG, "example.test"]) {
+      expect(text).not.toContain(never);
+    }
+    expect(snap.axe[0]?.targets).toEqual(["#fine"]);
+    expect(describeDiagnostics(snap)).toContain("on /people at #fine");
+  });
+
+  it("keeps at most three targets", () => {
+    const c = createCollector();
+    c.addAxe("label", "critical", 5, SCREEN_A, ["#a", "#b", "#c", "#d", "#e"]);
+    expect(c.snapshot().axe[0]?.targets).toEqual(["#a", "#b", "#c"]);
   });
 });

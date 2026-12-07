@@ -4,7 +4,7 @@ import { createCollector, type DiagnosticsCollector } from "./diagnostics.js";
 import type { InboxDeps } from "./inbox.js";
 import type { Limiter } from "./limits.js";
 import type { Out } from "./out.js";
-import { checkAxe, checkNoSidewaysScroll, type Allow } from "./screens.js";
+import { checkAxe, checkNoSidewaysScroll, screenOf, type Allow } from "./screens.js";
 import type { SecretStore } from "./secrets.js";
 import type { TotpSource } from "./totp.js";
 
@@ -115,7 +115,13 @@ export function createJourneyContext(
     const axe = await checkAxe(page);
     add("axe", axe.count);
     for (const finding of axe.findings) {
-      diagnostics.addAxe(finding.rule, finding.impact, finding.count);
+      diagnostics.addAxe(
+        finding.rule,
+        finding.impact,
+        finding.count,
+        screenOf(page),
+        finding.targets,
+      );
     }
     if (!(await checkNoSidewaysScroll(page))) {
       add("sideways", 1);

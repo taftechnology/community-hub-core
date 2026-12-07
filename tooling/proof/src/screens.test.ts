@@ -45,6 +45,26 @@ describe("axe wrapper", () => {
     expect(JSON.stringify(summary)).not.toContain("<input");
   });
 
+  it("names the element by a sanitised selector, never its HTML", async () => {
+    document.body.innerHTML = `<main><h1>Page</h1><input id="who" type="text" /></main>`;
+    const results = await axe.run(document.body, axeRunOptions({ contrast: false }));
+    const label = summariseAxe(results, []).findings.find((finding) => finding.rule === "label");
+    expect(label?.targets).toEqual(["#who"]);
+    const none = summariseAxe(
+      {
+        violations: [
+          {
+            id: "label",
+            impact: "critical",
+            nodes: [{ target: ["#a@b.test"] }, { target: [["iframe", "#in"]] }],
+          },
+        ],
+      } as never,
+      [],
+    );
+    expect(none.findings[0]?.targets).toEqual(["iframe #in"]);
+  });
+
   it("passes a clean page", async () => {
     document.body.innerHTML = `<main><h1>Page</h1><label>Name <input type="text" /></label></main>`;
     const results = await axe.run(document.body, axeRunOptions({ contrast: false }));
@@ -109,6 +129,26 @@ describe("console and request watch", () => {
     fire("response", response("/v1/people", 500));
     fire("response", response("/v1/people", 200));
     expect(watch.counts()).toEqual({ console: 1, requests: 2 });
+  });
+
+  it("records the page path at the moment of each problem", () => {
+    let current = "/people";
+    const handlers = new Map<string, (arg: unknown) => void>();
+    const page = {
+      url: () => `${HOST}${current}?x=1`,
+      on: (event: string, handler: (arg: unknown) => void) => {
+        handlers.set(event, handler);
+      },
+    } as unknown as Page;
+    const watch = createWatch({ console: [], requests: [] });
+    watch.attach(page);
+    handlers.get("console")?.(consoleError("/x", "Applying inline style violates CSP"));
+    current = "/people/12345/edit";
+    handlers.get("console")?.(consoleError("/x", "Applying inline style violates CSP"));
+    handlers.get("response")?.(response("/v1/people", 500));
+    const details = watch.details();
+    expect(details.consoleErrors.map((e) => e.screen)).toEqual(["/people", "/people/:id/edit"]);
+    expect(details.requests.map((e) => e.screen)).toEqual(["/people/:id/edit"]);
   });
 
   it("allows only the status, method and resource type an entry names", () => {

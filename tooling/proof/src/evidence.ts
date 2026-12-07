@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { Diagnostics } from "./diagnostics.js";
+import { describeDiagnostics, hasDiagnostics, type Diagnostics } from "./diagnostics.js";
 import { assertSafe } from "./filter.js";
 import type { Out } from "./out.js";
 
@@ -12,7 +12,7 @@ export interface JourneyResult {
   durationMs: number;
   checks: Record<string, number>;
   note?: string;
-  /** Why a check failed: rule ids, methods, id-free paths, statuses. Kept in the JSON only. */
+  /** Why a check failed: rule ids, methods, id-free paths, statuses, screen paths and selectors. */
   diagnostics?: Diagnostics;
 }
 
@@ -35,6 +35,11 @@ export function reportMarkdown(report: Report): string {
         .map(([name, value]) => `${name} ${value}`)
         .join(", ")} |`,
   );
+  const problems = report.journeys
+    .filter((journey) => journey.diagnostics !== undefined && hasDiagnostics(journey.diagnostics))
+    .map(
+      (journey) => `- ${journey.name}: ${describeDiagnostics(journey.diagnostics as Diagnostics)}`,
+    );
   return [
     `# Proof report: ${report.run}`,
     "",
@@ -42,6 +47,7 @@ export function reportMarkdown(report: Report): string {
     "| --- | --- | --- | --- |",
     ...rows,
     "",
+    ...(problems.length === 0 ? [] : ["## Problems", "", ...problems, ""]),
   ].join("\n");
 }
 
