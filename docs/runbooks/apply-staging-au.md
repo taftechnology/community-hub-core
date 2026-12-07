@@ -5247,7 +5247,12 @@ A database that was just unparked is empty. Run these before **Pre-flight**, in 
 
 1. `db-bootstrap`, then `db-migrate`, as in **Ops console proof → One-offs**. Check the exit codes there.
 2. The ops operator, so the owner can issue set-up codes in the ops console: run **Grant, Recover and Revoke → Grant** from **Ops console proof** for the owner's own verified address, with `ROLE_KEYS=platform_security` in place of `platform_admin`. Then enrol that operator with two passkeys. Issuing a set-up code needs both.
-3. Only if `billing-readonly` or `billing-checkout` will run: the billing-admin one-offs from **Stripe billing → billing-admin commands**. A community with no billing account is on invoice (`Billing is handled by invoice.` on General Settings, and no Start subscription button), so `billing` passes either way, but `billing-checkout` and `billing-readonly` need a self-serve community with no live subscription.
+3. The billing one-offs, once per database, from **Stripe billing → billing-admin commands**. The billing journeys now run by default, because only a Stripe test-mode subscription makes the billing webhook assign the plan that shows the People and Mass Times screens (a fresh organisation has no plan, and its nav holds only Dashboard, Bulletins and Settings). Run, each checked as there:
+   - `settings` (tax rate and trial days, as in **Stripe billing proof**);
+   - `plan starter --lookup-key starter_monthly --trial-eligible true --entitlements module.engagement,module.forms,module.content,module.giving,people.directory,people.households,groups.basic,communications.email,giving.one_off`;
+   - `seed-test-catalogue`.
+
+   The Stripe test-mode webhook must also be configured for staging, as in **Stripe billing proof** (an endpoint on the webhooks hostname at `/v1/stripe/webhook`, with its `whsec_` signing secret on the billing secret). Without it `billing-checkout` fails after the checkout, because the subscription never shows as Active.
 
 ### Pre-flight
 
@@ -5282,9 +5287,15 @@ The self-test runs the harness helpers in a local browser against local fixtures
 
     pnpm proof run --keep
 
-The default run covers the journeys that are not opt-in. `billing-readonly` and `billing-checkout` are opt-in: run them only with `--only <name>`. `billing-checkout` uses Stripe test mode only and refuses any session that is not one. A journey that fails is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed.
+The default run is, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `billing`, `billing-readonly`, `billing-checkout`, `people-contacts`, `people-family`, `engagement-mass-times`. Nothing is opt-in. A journey that fails is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed.
 
-The owner's journeys use the whole email-code cap: the owner signs in by email code four times (`auth-owner`, `billing`, `billing-readonly`, `billing-checkout`), and the server allows 4 starts in an hour for one address. So re-run owner journeys only with a fresh owner (above), or wait an hour from that address's first start. Never loop a failing journey.
+**The self-serve step (once per run's organisation).** Invitations and their acceptance are writes, which a self-serve organisation with no subscription refuses, so the organisation must still be on invoice while the first three journeys run. Before `billing` the harness stops and prints that the next journeys need `self_serve` mode. At that point run `billing-admin mode <organisation slug> self_serve` for the run's organisation (**Stripe billing → billing-admin commands → Mode**), check its exit code, then press Enter at the harness prompt. `billing` then shows "No active subscription", `billing-readonly` checks the read-only banner and that no write control shows, and `billing-checkout` starts a Stripe test-mode trial with Stripe's published test card and waits (up to 3 minutes) for the webhook to show the subscription as Active. The People and Mass Times journeys then wait (up to 3 minutes, reloading the admin) for their nav item, and fail with "plan not assigned after checkout" if the plan never arrives. If `billing-checkout` fails they are reported `skipped` with the note "needs billing-checkout" instead of timing out. `billing-checkout` refuses any Checkout page that is not a Stripe test-mode session.
+
+Module toggles default to on once the plan is assigned (an organisation has no toggle row until someone switches a module off), so nothing is switched on in Module Toggles.
+
+`--only <name>` runs the owner journey, the named journey, and the journey the named one needs. For `people-contacts`, `people-family` and `engagement-mass-times` that is `billing-checkout`, because it is what assigns the plan, so the self-serve step applies to those runs too. `--only billing-readonly` and `--only billing-checkout` also stop for the self-serve step.
+
+The owner's journeys use the whole email-code cap: the owner signs in by email code four times (`auth-owner`, `billing`, `billing-readonly`, `billing-checkout`), and the server allows 4 starts in an hour for one address. No other step makes the owner start a code (each invitee signs in as its own address), and the harness stops itself before a fifth start. So re-run owner journeys only with a fresh owner (above), or wait an hour from that address's first start. A `--only` re-run starts fewer codes (for a People journey, two: `auth-owner` and `billing-checkout`). Never loop a failing journey.
 
 The report and the masked screenshots are written to `${PROOF_OUT}/ch-proof-<run>` (the temp folder if `PROOF_OUT` is unset), mode 0700, outside the repository. `--keep` holds them; without it the folder is deleted at exit, and the report with it. To re-run one journey, run `pnpm proof run --only <name> --keep` after a fresh owner. Open the screenshots from that folder only, and delete the folder when the diagnosis is done. `pnpm proof run` prints the report table when it ends, so it can be pasted even without `--keep`. `pnpm proof report` prints the table of the newest kept run in that folder, or says none is kept.
 
