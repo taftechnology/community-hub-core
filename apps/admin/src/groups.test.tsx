@@ -836,7 +836,7 @@ describe("Group page", () => {
     const headers = within(screen.getByRole("table", { name: "Members" }))
       .getAllByRole("columnheader")
       .map((header) => header.textContent);
-    expect(headers).toEqual(["Name", "Email", "Phone", "Role", "Date added", "Actions"]);
+    expect(headers).toEqual(["Name", "Email", "Phone", "Role", "Date added", "Contact", "Actions"]);
 
     const grace = rowOf("Grace Hopper");
     expect(within(grace).getByText("grace@example.test")).toBeTruthy();
@@ -915,6 +915,40 @@ describe("Group page", () => {
         .map((button) => button.textContent),
     ).toEqual(["Remove"]);
     expect(within(row).getByRole("button", { name: "Remove Child 1" })).toBeTruthy();
+  });
+
+  it("links each adult row to that contact's panel with View contact", async () => {
+    mockApi({}, { "/v1/groups/members/list": () => json({ members: [ADULT_GRACE, ADULT_ALAN] }) });
+    await showGroups(`/groups/${ID_A}`);
+    await pageReady();
+
+    const grace = within(rowOf("Grace Hopper")).getByRole("link", { name: /View contact/ });
+    expect(grace.getAttribute("href")).toBe(`/contacts?person=${P_GRACE}`);
+    const alan = within(rowOf("Alan Turing")).getByRole("link", { name: /View contact/ });
+    expect(alan.getAttribute("href")).toBe(`/contacts?person=${P_ALAN}`);
+  });
+
+  it("shows no View contact link when the community has no All Contacts", async () => {
+    mockApi(
+      { directory: false },
+      { "/v1/groups/members/list": () => json({ members: [ADULT_GRACE] }) },
+    );
+    await showGroups(`/groups/${ID_A}`);
+    await pageReady();
+
+    expect(screen.queryByRole("link", { name: /View contact/ })).toBeNull();
+  });
+
+  it("pin u8: shows no View contact link on a child row", async () => {
+    mockApi({}, { "/v1/groups/members/list": () => json({ members: [ADULT_GRACE, CHILD_ONE] }) });
+    await showGroups(`/groups/${ID_A}`);
+    await pageReady();
+
+    expect(within(rowOf("Grace Hopper")).getByRole("link", { name: /View contact/ })).toBeTruthy();
+    const child = rowOf("Child 1");
+    expect(within(child).queryByRole("link", { name: /View contact/ })).toBeNull();
+    expect(within(child).queryAllByRole("link")).toHaveLength(0);
+    expect(document.body.innerHTML).not.toContain(`/contacts?person=${P_CHILD}`);
   });
 
   it("shows no Remove on a child to a caller who cannot manage", async () => {

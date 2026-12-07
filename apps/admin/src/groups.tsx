@@ -264,7 +264,7 @@ const NAME_GUIDANCE = "Do not use a child's name in a group name.";
 
 // Written out in full so Tailwind can see each class. Colour is never the only signal: every use
 // is beside the group's name or the tone's own name.
-const TONE_CHIP: Record<ToneKey, string> = {
+export const TONE_CHIP: Record<ToneKey, string> = {
   blue: "bg-tone-blue-tint text-tone-blue-ink border-tone-blue-ink",
   green: "bg-tone-green-tint text-tone-green-ink border-tone-green-ink",
   orange: "bg-tone-orange-tint text-tone-orange-ink border-tone-orange-ink",
@@ -277,7 +277,7 @@ const TONE_CHIP: Record<ToneKey, string> = {
   cyan: "bg-tone-cyan-tint text-tone-cyan-ink border-tone-cyan-ink",
 };
 
-const TONE_DOT: Record<ToneKey, string> = {
+export const TONE_DOT: Record<ToneKey, string> = {
   blue: "bg-tone-blue-ink",
   green: "bg-tone-green-ink",
   orange: "bg-tone-orange-ink",
@@ -1120,6 +1120,8 @@ function useGroupsAccess() {
     canManage: access.permissions["groups.manage"] === true,
     canExport: access.permissions["groups.export"] === true,
     canCreateContact: access.permissions["people.manage"] === true,
+    // A group page links an adult row to All Contacts, which needs its own entitlement.
+    canViewContacts: access.entitlements["people.directory"] === true,
   };
 }
 
@@ -1557,7 +1559,7 @@ type RemoveTarget = { personId: string; label: string };
 
 export function GroupPage() {
   const { id } = useParams();
-  const { token, slug, version, allowed, canManage, canExport, canCreateContact } =
+  const { token, slug, version, allowed, canManage, canExport, canCreateContact, canViewContacts } =
     useGroupsAccess();
   const groupId = id !== undefined && UUID_PATTERN.test(id) ? id : null;
 
@@ -1791,6 +1793,26 @@ export function GroupPage() {
       header: "Date added",
       render: (member) => (member.kind === "adult" ? formatDate(member.addedAt) : null),
     },
+    ...(canViewContacts
+      ? [
+          {
+            key: "contact",
+            header: "Contact",
+            srHeader: true,
+            // An adult only: a child has no contact page to open (ADR 0017).
+            render: (member: Member) =>
+              member.kind === "adult" ? (
+                <Link
+                  to={`/contacts?person=${member.personId}`}
+                  aria-label={`View contact ${memberLabel(member)}`}
+                  className="text-primary-ink underline"
+                >
+                  View contact
+                </Link>
+              ) : null,
+          },
+        ]
+      : []),
     ...(memberControls
       ? [
           {
