@@ -1,14 +1,16 @@
 import type { Journey } from "../src/journey.js";
 import { startAsInvitee } from "./lib/invitee.js";
 import { openNavScreen } from "./lib/nav.js";
+import { waitForPlan } from "./lib/plan.js";
 import { massTimesText } from "./lib/synthetic.js";
 
 const STEP_MS = 30_000;
 
-/** Journey 6: Mass Times. Edit and save, go away and back through the nav, see the saved text. */
+/** Journey 9: Mass Times. Edit and save, go away and back through the nav, see the saved text. */
 export const engagementMassTimes: Journey = {
   name: "engagement-mass-times",
-  order: 6,
+  order: 9,
+  needs: "billing-checkout",
   identity: "masstimes",
   role: "community_admin",
   emailCodeBudget: 1,
@@ -17,6 +19,7 @@ export const engagementMassTimes: Journey = {
   async run(page, ctx) {
     const text = massTimesText(ctx.runId);
     await startAsInvitee(page, ctx);
+    await waitForPlan(page, ctx, { group: "Engagement", label: "Mass Times" });
     await openNavScreen(page, "Engagement", "Mass Times");
     await page.getByRole("heading", { name: "Mass Times" }).waitFor({ timeout: STEP_MS });
 

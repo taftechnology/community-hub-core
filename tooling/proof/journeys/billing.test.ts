@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { skippedResults, selectJourneys } from "../src/runner.js";
+import { selectJourneys } from "../src/runner.js";
 import { JOURNEYS } from "./index.js";
 import {
   assertStripeTestCheckoutUrl,
@@ -13,22 +13,16 @@ import {
   type CheckoutRoute,
 } from "./lib/stripe.js";
 
-describe("the opt-in billing journeys", () => {
-  it("are reported as skipped when they are not selected", () => {
-    const skipped = skippedResults(JOURNEYS, selectJourneys(JOURNEYS));
-    expect(skipped.map((result) => result.name)).toEqual(["billing-readonly", "billing-checkout"]);
-    expect(skipped.every((result) => result.status === "skipped")).toBe(true);
-    expect(skipped.every((result) => result.durationMs === 0)).toBe(true);
-  });
-
-  it("skips only the one that was not named", () => {
-    const skipped = skippedResults(JOURNEYS, selectJourneys(JOURNEYS, "billing-readonly"));
-    expect(skipped.map((result) => result.name)).toEqual(["billing-checkout"]);
-  });
-
-  it("are not skipped when there is nothing left to skip", () => {
-    const only = selectJourneys(JOURNEYS, "billing-checkout");
-    expect(skippedResults(JOURNEYS, only).map((result) => result.name)).toEqual([
+describe("the billing journeys in the default run", () => {
+  it("run by default, and a People journey named alone brings billing-checkout, not billing-readonly", () => {
+    expect(selectJourneys(JOURNEYS).map((j) => j.name)).toContain("billing-checkout");
+    expect(selectJourneys(JOURNEYS, "people-contacts").map((j) => j.name)).toEqual([
+      "auth-owner",
+      "billing-checkout",
+      "people-contacts",
+    ]);
+    expect(selectJourneys(JOURNEYS, "billing-readonly").map((j) => j.name)).toEqual([
+      "auth-owner",
       "billing-readonly",
     ]);
   });

@@ -1,5 +1,7 @@
 import type { Journey } from "../src/journey.js";
 import { signInAsOwner } from "./lib/invitee.js";
+import { setCommunity } from "./lib/community.js";
+import { waitForActiveSubscription } from "./lib/plan.js";
 import { openSettingsScreen } from "./lib/sign-in.js";
 import {
   assertStripeTestCheckoutUrl,
@@ -14,14 +16,16 @@ const CHECKOUT_MS = 120_000;
 /**
  * Stripe test mode only. Starts a subscription on Stripe's own test Checkout page with Stripe's
  * published test card. It refuses to continue, and the redirect is aborted, unless the session is
- * a test-mode one. It runs only when named, because it changes the community's billing state.
+ * a test-mode one. It runs by default, after billing-readonly and before the People and Mass Times
+ * journeys, because the plan those screens need is assigned only by Stripe's webhook after a
+ * subscription starts. It then waits for the subscription to show as Active.
  */
 export const billingCheckout: Journey = {
   name: "billing-checkout",
-  order: 9,
+  order: 6,
   identity: "owner-checkout",
   role: "owner",
-  optIn: true,
+  needsSelfServe: true,
   emailCodeBudget: 1,
   allow: { console: [], requests: [] },
   timeLimitMs: 14 * 60 * 1000,
@@ -36,9 +40,10 @@ export const billingCheckout: Journey = {
     });
     assertStripeTestCheckoutUrl(page.url());
     await payWithTestCard(page, ctx.email);
-    // Back on the admin, the state shows the new subscription.
+    // Back on the admin: the webhook, a moment later, makes the state Active and assigns the plan.
     const origin = new URL(ctx.adminUrl).origin;
     await page.waitForURL((url) => url.origin === origin, { timeout: CHECKOUT_MS });
-    await page.getByText("State", { exact: true }).waitFor({ timeout: STEP_MS });
+    await setCommunity(page, ctx);
+    await waitForActiveSubscription(page, ctx);
   },
 };

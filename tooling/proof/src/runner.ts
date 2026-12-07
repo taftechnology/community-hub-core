@@ -14,6 +14,11 @@ import { describeError, type Out } from "./out.js";
 
 export const OWNER_JOURNEY = "auth-owner";
 
+/** Shown once, before the first journey that needs the organisation to be self-serve. */
+export const SELF_SERVE_STEP =
+  "The next journeys need this run's organisation in self_serve billing mode. Set it now " +
+  "(billing-admin: mode <organisation slug> self_serve), then continue.";
+
 /** Everything the runner needs from outside. Tests give it fakes. */
 export interface RunnerDeps {
   out: Out;
@@ -29,36 +34,28 @@ export interface RunnerDeps {
   /** A masked screenshot into the run's evidence folder. */
   screenshot(page: Page, journey: Journey): Promise<void>;
   makeContext(journey: Journey, page: Page): JourneyContext;
+  /** Prints the message and waits for the owner to confirm the step is done. */
+  pause(message: string): Promise<void>;
 }
 
-/** With `only`, the owner journey (it sets up the owner and the invites) plus the named one. */
+/**
+ * With `only`, the owner journey (it sets up the owner and the invites) plus the named one, plus
+ * the journey the named one needs (for a People or Mass Times journey, `billing-checkout`, which
+ * is what assigns the plan those screens need).
+ */
 export function selectJourneys(all: readonly Journey[], only?: string): Journey[] {
   const ordered = [...all].sort((a, b) => a.order - b.order);
   if (only === undefined) {
-    return ordered.filter((journey) => journey.optIn !== true);
+    return ordered;
   }
   const wanted = ordered.find((journey) => journey.name === only);
   if (wanted === undefined) {
     throw new Error("no journey has that name");
   }
-  return ordered.filter((journey) => journey.name === OWNER_JOURNEY || journey === wanted);
-}
-
-/** One `skipped` result for each opt-in journey that was not selected. */
-export function skippedResults(
-  all: readonly Journey[],
-  selected: readonly Journey[],
-): JourneyResult[] {
-  return [...all]
-    .sort((a, b) => a.order - b.order)
-    .filter((journey) => journey.optIn === true && !selected.includes(journey))
-    .map((journey) => ({
-      name: journey.name,
-      status: "skipped" as const,
-      durationMs: 0,
-      checks: {},
-      note: "opt-in: name it with --only to run it",
-    }));
+  return ordered.filter(
+    (journey) =>
+      journey.name === OWNER_JOURNEY || journey === wanted || journey.name === wanted.needs,
+  );
 }
 
 class TimeLimit extends Error {
@@ -170,8 +167,29 @@ export async function runJourneys(
   deps: RunnerDeps,
 ): Promise<{ results: JourneyResult[]; exitCode: 0 | 1 }> {
   const results: JourneyResult[] = [];
+  const passed = new Set<string>();
+  let confirmedSelfServe = false;
   for (const journey of journeys) {
-    results.push(await runOne(journey, deps));
+    if (journey.needs !== undefined && !passed.has(journey.needs)) {
+      deps.out.log(`journey ${journey.name}: skipped (needs ${journey.needs})`);
+      results.push({
+        name: journey.name,
+        status: "skipped",
+        durationMs: 0,
+        checks: {},
+        note: `needs ${journey.needs}`,
+      });
+      continue;
+    }
+    if (journey.needsSelfServe === true && !confirmedSelfServe) {
+      await deps.pause(SELF_SERVE_STEP);
+      confirmedSelfServe = true;
+    }
+    const result = await runOne(journey, deps);
+    if (result.status === "passed") {
+      passed.add(journey.name);
+    }
+    results.push(result);
   }
   return { results, exitCode: results.some((result) => result.status === "failed") ? 1 : 0 };
 }

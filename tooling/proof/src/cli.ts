@@ -157,6 +157,10 @@ export async function main(argv: readonly string[]): Promise<number> {
             only,
             keep,
             out: log,
+            pause: async (message) => {
+              log.log(message);
+              await askHidden("Press Enter when it is done: ");
+            },
           });
         },
       },

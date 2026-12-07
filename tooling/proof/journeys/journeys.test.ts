@@ -6,19 +6,18 @@ import { allowRule } from "../src/screens.js";
 import { JOURNEYS } from "./index.js";
 
 describe("the registered journeys", () => {
-  it("are in the spec's order, with unique names", () => {
+  it("are in run order, with unique names", () => {
     expect(JOURNEYS.map((journey) => journey.name)).toEqual([
       "auth-owner",
       "auth-invite-passkey",
       "auth-backup",
-      "people-contacts",
-      "people-family",
-      "engagement-mass-times",
       "billing",
       "billing-readonly",
       "billing-checkout",
+      "people-contacts",
+      "people-family",
+      "engagement-mass-times",
     ]);
-    expect(JOURNEYS.map((journey) => journey.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
     expect(new Set(JOURNEYS.map((journey) => journey.name)).size).toBe(JOURNEYS.length);
   });
 
@@ -48,6 +47,10 @@ describe("the registered journeys", () => {
     expect(JOURNEYS.slice(1, 3).every((journey) => journey.role === "staff")).toBe(true);
   });
 
+  it("order the journeys by their order number, starting at 1 with no gaps", () => {
+    expect(JOURNEYS.map((journey) => journey.order)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+  });
+
   const byName = (name: string) => JOURNEYS.find((journey) => journey.name === name);
 
   it("give the people and Mass Times journeys a Community Admin, who alone holds their permissions", () => {
@@ -64,19 +67,47 @@ describe("the registered journeys", () => {
     }
   });
 
-  it("make only the two billing journeys that change or need billing state opt-in", () => {
-    expect(JOURNEYS.filter((journey) => journey.optIn === true).map((j) => j.name)).toEqual([
-      "billing-readonly",
-      "billing-checkout",
-    ]);
+  it("run every journey by default: none is opt-in", () => {
+    expect(JOURNEYS.every((journey) => !("optIn" in journey))).toBe(true);
   });
 
-  it("keep the owner within four email-code starts across the whole run", () => {
-    const ownerStarts = JOURNEYS.filter((journey) => journey.role === "owner").reduce(
-      (total, journey) => total + journey.emailCodeBudget,
-      0,
+  it("run the billing chain before the People and Mass Times journeys, which need billing-checkout", () => {
+    const names = JOURNEYS.map((journey) => journey.name);
+    const checkout = names.indexOf("billing-checkout");
+    expect(names.indexOf("billing")).toBeLessThan(names.indexOf("billing-readonly"));
+    expect(names.indexOf("billing-readonly")).toBeLessThan(checkout);
+    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+      expect(names.indexOf(name)).toBeGreaterThan(checkout);
+      expect(byName(name)?.needs).toBe("billing-checkout");
+    }
+    expect(byName("billing-checkout")?.needs).toBeUndefined();
+  });
+
+  it("ask for the self-serve step before the first billing journey, and only on the billing journeys", () => {
+    const flagged = JOURNEYS.filter((journey) => journey.needsSelfServe === true).map(
+      (journey) => journey.name,
     );
-    expect(ownerStarts).toBeLessThanOrEqual(MAX_STARTS_PER_HOUR);
+    expect(flagged).toEqual(["billing", "billing-readonly", "billing-checkout"]);
+    // Invitations and acceptances are writes, so the steps before the first flagged journey must
+    // all run while the organisation can still write.
+    expect(JOURNEYS[3]?.name).toBe("billing");
+  });
+
+  it("keep the owner at exactly the four email-code starts the server allows in an hour", () => {
+    const owner = JOURNEYS.filter((journey) => journey.role === "owner");
+    expect(owner.map((journey) => [journey.name, journey.emailCodeBudget])).toEqual([
+      ["auth-owner", 1],
+      ["billing", 1],
+      ["billing-readonly", 1],
+      ["billing-checkout", 1],
+    ]);
+    expect(owner.reduce((total, journey) => total + journey.emailCodeBudget, 0)).toBe(
+      MAX_STARTS_PER_HOUR,
+    );
+    // Every other journey signs in as its own invitee address, never as the owner.
+    for (const journey of JOURNEYS.filter((j) => j.role !== "owner")) {
+      expect(journey.role).not.toBe("owner");
+    }
   });
 
   it("give each invitee journey one email-code start, because it signs in once", () => {

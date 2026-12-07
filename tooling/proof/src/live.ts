@@ -12,7 +12,7 @@ import type { ProofInputs } from "./preflight.js";
 import { createWatch, contextOptions, failureScreenshot } from "./screens.js";
 import { SecretStore } from "./secrets.js";
 import { createTotpSource } from "./totp.js";
-import { runJourneys, selectJourneys, skippedResults } from "./runner.js";
+import { runJourneys, selectJourneys } from "./runner.js";
 
 // The real run: wires the journeys to a real browser, the real inbox and a local evidence folder.
 // Nothing here is reached by `pnpm gate`.
@@ -96,6 +96,8 @@ export interface LiveRun {
   only: string | undefined;
   keep: boolean;
   out: Out;
+  /** Prints a step for the owner and waits for them to confirm it is done. */
+  pause(message: string): Promise<void>;
 }
 
 /** Runs the selected journeys, writes the report, and returns the process exit code. */
@@ -152,11 +154,12 @@ export async function runLive(run: LiveRun): Promise<number> {
       });
     },
     makeContext: (journey) => createJourneyContext(base, journey, emailOf(journey)),
+    pause: run.pause,
   });
 
   const report = {
     run: runId,
-    journeys: [...results, ...skippedResults(run.journeys, selected)],
+    journeys: results,
   };
   evidence.writeReport(report);
   printReportTable(reportMarkdown(report), run.out);

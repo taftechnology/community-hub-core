@@ -23,6 +23,7 @@ import { billing } from "./billing.js";
 import { engagementMassTimes } from "./engagement-mass-times.js";
 import { fakeContext } from "./lib/fake-context.js";
 import { fakePage } from "./lib/fake-page.js";
+import { peopleContacts } from "./people-contacts.js";
 import { MINOR_VIEW_PATH, peopleFamily } from "./people-family.js";
 
 function withInvitation() {
@@ -57,5 +58,22 @@ describe("people-family", () => {
       { path: MINOR_VIEW_PATH, status: 403, method: "POST" },
     ]);
     expect(MINOR_VIEW_PATH).toBe("/v1/people/minors/view");
+  });
+});
+
+describe("the People and Mass Times journeys wait for the plan", () => {
+  it.each([
+    [peopleContacts, 'css(nav) > text("Contacts & Members",exact) > first'],
+    [peopleFamily, 'css(nav) > text("Family Records",exact) > first'],
+    [engagementMassTimes, 'css(nav) > text("Engagement",exact) > first'],
+  ])("%# looks for its nav item before it clicks it", async (journey, probe) => {
+    const { page, log } = fakePage();
+    await journey.run(page, withInvitation());
+    const waited = log.indexOf(`waitFor ${probe}`);
+    const clicked = log.findIndex(
+      (entry) => entry.startsWith("click css(nav)") && entry.includes("exact)"),
+    );
+    expect(waited).toBeGreaterThanOrEqual(0);
+    expect(clicked).toBeGreaterThan(waited);
   });
 });

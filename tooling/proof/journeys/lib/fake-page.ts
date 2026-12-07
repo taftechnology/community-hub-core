@@ -12,6 +12,8 @@ export interface FakeOptions {
   visible?: Record<string, boolean>;
   /** What `count()` answers, by target description. Default: 1. */
   counts?: Record<string, number>;
+  /** Makes `waitFor` reject for the targets this answers true for, as a timeout would. */
+  rejectWaitFor?: (target: string) => boolean;
   /** Runs when a target is clicked, for a step that moves the page. */
   onClick?: Record<string, () => void>;
 }
@@ -57,7 +59,12 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       fill: async () => void log.push(`fill ${target}`),
       check: async () => void log.push(`check ${target}`),
       selectOption: async () => void log.push(`select ${target}`),
-      waitFor: async () => void log.push(`waitFor ${target}`),
+      waitFor: async () => {
+        log.push(`waitFor ${target}`);
+        if (options.rejectWaitFor?.(target) === true) {
+          throw new Error("timed out");
+        }
+      },
       isVisible: async () => options.visible?.[target] ?? true,
       count: async () => options.counts?.[target] ?? 1,
       inputValue: async () => options.values?.[target] ?? "",

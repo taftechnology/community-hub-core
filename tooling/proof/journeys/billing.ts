@@ -13,15 +13,17 @@ async function openBilling(page: Page): Promise<void> {
 }
 
 /**
- * Journey 7, first half: General Settings shows the community's billing state. It runs as the
- * owner, who holds the billing permissions and who signed in and set up two-step sign-in in
- * journey 1. It changes nothing.
+ * Journey 4: General Settings shows the community's billing state. It runs as the owner, who holds
+ * the billing permissions and who signed in and set up two-step sign-in in journey 1. It changes
+ * nothing. The run's organisation is self-serve by now (the runner waits for that), so the state
+ * is "No active subscription".
  */
 export const billing: Journey = {
   name: "billing",
-  order: 7,
+  order: 4,
   identity: "owner-billing",
   role: "owner",
+  needsSelfServe: true,
   // One more sign-in for the owner.
   emailCodeBudget: 1,
   allow: { console: [], requests: [] },
@@ -41,16 +43,17 @@ export const billing: Journey = {
 };
 
 /**
- * Journey 7, second half. It needs a self-serve community with no live subscription, which the
- * owner sets up with the runbook's Stripe test-mode steps, so it runs only when named. Inviting
- * and accepting are writes, which a read-only community refuses, so this uses the owner too.
+ * Journey 5. A self-serve community with no subscription is read-only: Users & Roles and Module
+ * Toggles say so and show no write control. Inviting and accepting are writes, which such a
+ * community refuses, so this uses the owner, and the invitations were sent and taken before the
+ * run's organisation was made self-serve.
  */
 export const billingReadonly: Journey = {
   name: "billing-readonly",
-  order: 8,
+  order: 5,
   identity: "owner-readonly",
   role: "owner",
-  optIn: true,
+  needsSelfServe: true,
   emailCodeBudget: 1,
   allow: { console: [], requests: [] },
   timeLimitMs: 14 * 60 * 1000,

@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import type { Journey, JourneyContext } from "../src/journey.js";
 import { startAsInvitee } from "./lib/invitee.js";
 import { openNavScreen } from "./lib/nav.js";
+import { waitForPlan } from "./lib/plan.js";
 import { confirmWithAuthenticator } from "./lib/sign-in.js";
 import {
   emergencyContacts,
@@ -102,14 +103,15 @@ async function hideAndRestoreFamily(page: Page, label: string): Promise<void> {
 }
 
 /**
- * Journey 5: Family Records. A family with one adult guardian and one minor, two emergency
+ * Journey 8: Family Records. A family with one adult guardian and one minor, two emergency
  * contacts, the minor's field View with a fresh second factor, then hide and restore a family.
  * The user is a Community Admin, because only a guardian or the Community Admin may view a
  * minor's details (ADR 0017).
  */
 export const peopleFamily: Journey = {
   name: "people-family",
-  order: 5,
+  order: 8,
+  needs: "billing-checkout",
   identity: "family",
   role: "community_admin",
   emailCodeBudget: 1,
@@ -123,6 +125,7 @@ export const peopleFamily: Journey = {
   async run(page, ctx) {
     const labels = householdLabels(ctx.runId);
     await startAsInvitee(page, ctx);
+    await waitForPlan(page, ctx, { label: "Family Records" });
     await openNavScreen(page, undefined, "Family Records");
     await page.getByRole("heading", { name: "Family Records" }).waitFor({ timeout: STEP_MS });
 

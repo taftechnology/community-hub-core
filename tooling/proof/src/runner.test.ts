@@ -51,6 +51,10 @@ function makeDeps() {
     async screenshot(_page, j) {
       calls.push(`shot:${j.name}`);
     },
+    async pause(message) {
+      calls.push("pause");
+      lines.push(`${message}\n`);
+    },
     makeContext(j) {
       return {
         journey: j,
@@ -140,17 +144,8 @@ describe("runJourneys", () => {
 });
 
 describe("selectJourneys", () => {
-  it("returns every journey that is not opt-in with no --only", () => {
-    expect(selectJourneys(JOURNEYS).map((j) => j.name)).toEqual(
-      JOURNEYS.filter((j) => j.optIn !== true).map((j) => j.name),
-    );
-  });
-
-  it("returns an opt-in journey, with the owner's, only when it is named", () => {
-    expect(selectJourneys(JOURNEYS, "billing-readonly").map((j) => j.name)).toEqual([
-      "auth-owner",
-      "billing-readonly",
-    ]);
+  it("returns every journey, in order, with no --only", () => {
+    expect(selectJourneys(JOURNEYS).map((j) => j.name)).toEqual(JOURNEYS.map((j) => j.name));
   });
 
   it("returns the owner journey plus the named one", () => {
@@ -158,6 +153,20 @@ describe("selectJourneys", () => {
       "auth-owner",
       "auth-backup",
     ]);
+    expect(selectJourneys(JOURNEYS, "billing-readonly").map((j) => j.name)).toEqual([
+      "auth-owner",
+      "billing-readonly",
+    ]);
+  });
+
+  it("adds the journey a named journey needs: billing-checkout for People and Mass Times", () => {
+    for (const name of ["people-contacts", "people-family", "engagement-mass-times"]) {
+      expect(selectJourneys(JOURNEYS, name).map((j) => j.name)).toEqual([
+        "auth-owner",
+        "billing-checkout",
+        name,
+      ]);
+    }
   });
 
   it("returns only the owner journey for --only auth-owner", () => {
@@ -166,6 +175,84 @@ describe("selectJourneys", () => {
 
   it("refuses an unknown name", () => {
     expect(() => selectJourneys(JOURNEYS, "nope")).toThrow();
+  });
+});
+
+describe("a journey that needs another", () => {
+  it("is skipped, not run, when the journey it needs failed, and says why", async () => {
+    const { deps, calls, lines } = makeDeps();
+    const ran: string[] = [];
+    const journeys = [
+      journey("pay", 1, async () => {
+        throw new Error("boom");
+      }),
+      { ...journey("later", 2, async () => void ran.push("later")), needs: "pay" },
+      journey("other", 3, async () => void ran.push("other")),
+    ];
+    const { results, exitCode } = await runJourneys(journeys, deps);
+    expect(results.map((r) => [r.name, r.status])).toEqual([
+      ["pay", "failed"],
+      ["later", "skipped"],
+      ["other", "passed"],
+    ]);
+    expect(results[1]?.note).toBe("needs pay");
+    expect(results[1]?.durationMs).toBe(0);
+    expect(ran).toEqual(["other"]);
+    expect(calls).not.toContain("open:later");
+    expect(lines.join("")).toContain("journey later: skipped (needs pay)");
+    expect(exitCode).toBe(1);
+  });
+
+  it("runs when the journey it needs passed", async () => {
+    const { deps } = makeDeps();
+    const { results, exitCode } = await runJourneys(
+      [
+        journey("pay", 1, async () => undefined),
+        { ...journey("later", 2, async () => undefined), needs: "pay" },
+      ],
+      deps,
+    );
+    expect(results.map((r) => r.status)).toEqual(["passed", "passed"]);
+    expect(exitCode).toBe(0);
+  });
+
+  it("is skipped when the journey it needs was never selected", async () => {
+    const { deps } = makeDeps();
+    const { results } = await runJourneys(
+      [{ ...journey("later", 1, async () => undefined), needs: "pay" }],
+      deps,
+    );
+    expect(results[0]?.status).toBe("skipped");
+  });
+});
+
+describe("the self-serve step", () => {
+  it("waits once, before the first journey that needs it, and not before the ones ahead of it", async () => {
+    const { deps, calls } = makeDeps();
+    const journeys = [
+      journey("invite", 1, async () => undefined),
+      { ...journey("a", 2, async () => undefined), needsSelfServe: true },
+      { ...journey("b", 3, async () => undefined), needsSelfServe: true },
+    ];
+    await runJourneys(journeys, deps);
+    expect(calls.filter((c) => c === "pause")).toHaveLength(1);
+    expect(calls.indexOf("open:invite")).toBeLessThan(calls.indexOf("pause"));
+    expect(calls.indexOf("pause")).toBeLessThan(calls.indexOf("open:a"));
+  });
+
+  it("does not wait when no journey needs it", async () => {
+    const { deps, calls } = makeDeps();
+    await runJourneys([journey("invite", 1, async () => undefined)], deps);
+    expect(calls).not.toContain("pause");
+  });
+
+  it("does not wait for a journey that is skipped", async () => {
+    const { deps, calls } = makeDeps();
+    await runJourneys(
+      [{ ...journey("a", 1, async () => undefined), needs: "missing", needsSelfServe: true }],
+      deps,
+    );
+    expect(calls).not.toContain("pause");
   });
 });
 

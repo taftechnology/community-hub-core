@@ -9,17 +9,18 @@ import { peopleContacts } from "./people-contacts.js";
 import { peopleFamily } from "./people-family.js";
 
 /**
- * In the spec's order. `billing-readonly` and `billing-checkout` are opt-in: they run only when
- * named with `--only`, and the report says `skipped` otherwise.
+ * In run order. The billing journeys come before the People and Mass Times journeys, because only
+ * the subscription that `billing-checkout` starts makes Stripe's webhook assign the plan those
+ * screens need. A journey that `needs` another is skipped if that one did not pass.
  */
 export const JOURNEYS: readonly Journey[] = [
   authOwner,
   authInvitePasskey,
   authBackup,
-  peopleContacts,
-  peopleFamily,
-  engagementMassTimes,
   billing,
   billingReadonly,
   billingCheckout,
+  peopleContacts,
+  peopleFamily,
+  engagementMassTimes,
 ];

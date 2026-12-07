@@ -3,6 +3,7 @@ import type { Page } from "@playwright/test";
 import type { Journey } from "../src/journey.js";
 import { startAsInvitee } from "./lib/invitee.js";
 import { openNavScreen } from "./lib/nav.js";
+import { waitForPlan } from "./lib/plan.js";
 import { contactNames } from "./lib/synthetic.js";
 
 const STEP_MS = 30_000;
@@ -16,10 +17,11 @@ async function chooseStatus(page: Page, label: string): Promise<void> {
   await page.getByLabel("Status", { exact: true }).selectOption({ label });
 }
 
-/** Journey 4: All Contacts. Add an adult, delete, see it under Deleted, restore. */
+/** Journey 7: All Contacts. Add an adult, delete, see it under Deleted, restore. */
 export const peopleContacts: Journey = {
   name: "people-contacts",
-  order: 4,
+  order: 7,
+  needs: "billing-checkout",
   identity: "contacts",
   role: "community_admin",
   // Accept: one sign-in.
@@ -30,6 +32,7 @@ export const peopleContacts: Journey = {
     const { given, family } = contactNames(ctx.runId);
     const full = `${given} ${family}`;
     await startAsInvitee(page, ctx);
+    await waitForPlan(page, ctx, { group: "Contacts & Members", label: "All Contacts" });
     await openNavScreen(page, "Contacts & Members", "All Contacts");
     await page.getByRole("heading", { name: "All Contacts" }).waitFor({ timeout: STEP_MS });
 

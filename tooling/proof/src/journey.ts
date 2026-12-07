@@ -25,10 +25,17 @@ export interface Journey {
   allow: Allow;
   timeLimitMs: number;
   /**
-   * True for a journey that needs a state the owner sets up first (or changes it). It runs only
-   * when named with `--only`, and is reported as `skipped` otherwise.
+   * The name of a journey that must have passed first. If it did not, this one is reported as
+   * `skipped` with the note "needs <name>" and is not run. With `--only`, the named journey is
+   * selected along with this one.
    */
-  optIn?: boolean;
+  needs?: string;
+  /**
+   * True for a journey that needs the run's organisation in `self_serve` billing mode. The runner
+   * stops once, before the first such journey, and waits for the owner to confirm that the mode
+   * was set. Invitations are writes, so the mode is switched only after they were sent and taken.
+   */
+  needsSelfServe?: boolean;
   run(page: Page, ctx: JourneyContext): Promise<void>;
 }
 
