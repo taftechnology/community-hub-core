@@ -2,15 +2,15 @@ import { join } from "node:path";
 
 import type { Browser, Page } from "@playwright/test";
 
-import { realInboxDeps } from "./aws.js";
 import { cleanupAtExit, createEvidence, reportMarkdown } from "./evidence.js";
 import { printReportTable } from "./report.js";
 import { addressFor, createJourneyContext, type Invitee, type Journey } from "./journey.js";
 import { createLimiter, waitForEmailStarts } from "./limits.js";
 import type { Out } from "./out.js";
 import type { ProofInputs } from "./preflight.js";
-import { createWatch, contextOptions, failureScreenshot } from "./screens.js";
+import { createWatch, failureScreenshot } from "./screens.js";
 import { SecretStore } from "./secrets.js";
+import { newTargetContext, stagingTarget, type ProofTarget } from "./target.js";
 import { createTotpSource } from "./totp.js";
 import { runJourneys, selectJourneys } from "./runner.js";
 import {
@@ -132,6 +132,8 @@ export function planInvitees(
 }
 
 export interface LiveRun {
+  /** Where the run is pointed. Absent means staging, as before. */
+  target?: ProofTarget;
   inputs: ProofInputs;
   browser: unknown;
   journeys: readonly Journey[];
@@ -157,6 +159,7 @@ export interface LiveRun {
 /** Runs the selected journeys, writes the report, and returns the process exit code. */
 export async function runLive(run: LiveRun): Promise<number> {
   const browser = run.browser as Browser;
+  const target = run.target ?? stagingTarget;
   const zone = run.inputs.zone;
   const inboxDomain = `inbox.${zone}`;
   const runId = runIdFromOwner(run.ownerEmail, zone);
@@ -186,7 +189,12 @@ export async function runLive(run: LiveRun): Promise<number> {
     communitySlug: run.communitySlug,
     invitees: planInvitees(selected, runId, inboxDomain),
     store,
-    inbox: realInboxDeps(zone, run.inputs.inboxBucket, run.inputs.accountId),
+    target,
+    inbox: target.inbox({
+      zone,
+      inboxBucket: run.inputs.inboxBucket,
+      accountId: run.inputs.accountId,
+    }),
     totp: createTotpSource({
       now: () => Date.now(),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -206,7 +214,7 @@ export async function runLive(run: LiveRun): Promise<number> {
     writeState(
       evidence.dir,
       buildState({
-        target: "staging",
+        target: target.name,
         zone,
         runId,
         ownerEmail: run.ownerEmail,
@@ -238,7 +246,7 @@ export async function runLive(run: LiveRun): Promise<number> {
       out: run.out,
       now: () => Date.now(),
       async openPage(journey) {
-        const context = await browser.newContext(contextOptions("light"));
+        const context = await newTargetContext(target, browser, "light");
         const page = await context.newPage();
         const watch = createWatch(journey.allow);
         watch.attach(page);

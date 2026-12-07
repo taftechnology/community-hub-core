@@ -3,18 +3,12 @@ import { signInAsOwner } from "./lib/invitee.js";
 import { setCommunity } from "./lib/community.js";
 import { waitForActiveSubscription } from "./lib/plan.js";
 import { openSettingsScreen } from "./lib/sign-in.js";
-import {
-  assertStripeTestCheckoutUrl,
-  guardCheckoutRoute,
-  isStripeTestCheckoutUrl,
-  payWithTestCard,
-} from "./lib/stripe.js";
 
 const STEP_MS = 30_000;
 const CHECKOUT_MS = 120_000;
 
 /**
- * Stripe test mode only. Starts a subscription on Stripe's own test Checkout page with Stripe's
+ * Stripe test mode only (on the local target, the rehearsal's own test Checkout). Starts a subscription on Stripe's own test Checkout page with Stripe's
  * published test card. It refuses to continue, and the redirect is aborted, unless the session is
  * a test-mode one. It runs by default, after billing-readonly and before the People and Mass Times
  * journeys, because the plan those screens need is assigned only by Stripe's webhook after a
@@ -37,13 +31,14 @@ export const billingCheckout: Journey = {
     await signInAsOwner(page, ctx);
     await openSettingsScreen(page, "General Settings");
     await page.getByRole("heading", { name: "Billing" }).waitFor({ timeout: STEP_MS });
-    await guardCheckoutRoute(page);
+    const checkout = ctx.target.checkout;
+    await checkout.guardCheckoutRoute(page);
     await page.getByRole("button", { name: "Start subscription", exact: true }).first().click();
-    await page.waitForURL((url) => isStripeTestCheckoutUrl(url.toString()), {
+    await page.waitForURL((url) => checkout.isCheckoutUrl(url.toString()), {
       timeout: CHECKOUT_MS,
     });
-    assertStripeTestCheckoutUrl(page.url());
-    await payWithTestCard(page, ctx.email);
+    checkout.assertCheckoutUrl(page.url());
+    await checkout.pay(page, ctx.email);
     // Back on the admin: the webhook, a moment later, makes the state Active and assigns the plan.
     const origin = new URL(ctx.adminUrl).origin;
     await page.waitForURL((url) => url.origin === origin, { timeout: CHECKOUT_MS });

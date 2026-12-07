@@ -10,6 +10,7 @@ import { JOURNEYS } from "../journeys/index.js";
 import { parseCommunitySlug, parseGoArgs, parseRunArgs, runLive } from "./live.js";
 import { reportFromKeptRun } from "./report.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
+import { launchBrowser, stagingTarget, type ProofTarget } from "./target.js";
 import { readZones } from "./zones.js";
 
 export interface BrowserHandle {
@@ -128,9 +129,10 @@ export async function readSetupCode(
   return code;
 }
 
-async function launchChromium(): Promise<BrowserHandle> {
+/** Staging unless a target is given: no extra arguments, as before. */
+export async function launchChromium(target: ProofTarget = stagingTarget): Promise<BrowserHandle> {
   const { chromium } = await import("@playwright/test");
-  return chromium.launch();
+  return launchBrowser(target, chromium);
 }
 
 /** The real answers for `go`: AWS in ap-southeast-2, a real browser, the real journeys. */

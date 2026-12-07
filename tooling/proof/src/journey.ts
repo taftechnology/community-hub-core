@@ -1,9 +1,10 @@
 import type { Page } from "@playwright/test";
 
 import { createCollector, type DiagnosticsCollector } from "./diagnostics.js";
-import type { InboxDeps } from "./inbox.js";
+import type { InboxSource } from "./inbox.js";
 import type { Limiter } from "./limits.js";
 import type { Out } from "./out.js";
+import { stagingTarget, type ProofTarget } from "./target.js";
 import { checkAxe, checkNoSidewaysScroll, screenOf, type Allow } from "./screens.js";
 import type { SecretStore } from "./secrets.js";
 import type { TotpSource } from "./totp.js";
@@ -61,13 +62,17 @@ export interface RunBase {
   /** The staff users the owner journey invites: one per selected later journey. */
   invitees: readonly Invitee[];
   store: SecretStore;
-  inbox: InboxDeps;
+  inbox: InboxSource;
+  /** Where the run is pointed. Absent means staging. */
+  target?: ProofTarget;
   totp: TotpSource;
   limiter: Limiter;
   out: Out;
 }
 
 export interface JourneyContext extends RunBase {
+  /** The run's target, which holds the Stripe guard and payment step. */
+  target: ProofTarget;
   journey: Journey;
   /** This journey's own address and the key its secrets are stored under. */
   email: string;
@@ -124,6 +129,7 @@ export function createJourneyContext(
   }
   return {
     ...base,
+    target: base.target ?? stagingTarget,
     journey,
     email,
     checks,
