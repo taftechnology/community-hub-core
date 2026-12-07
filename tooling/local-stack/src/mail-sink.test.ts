@@ -1,0 +1,60 @@
+import { describe, expect, it } from "vitest";
+
+import { createMailSink } from "./mail-sink.js";
+
+describe("mail sink", () => {
+  const fixed = new Date("2026-12-07T00:00:00Z");
+
+  it("records a sign-in code and finds the newest for an address", async () => {
+    const sink = createMailSink({ now: () => fixed });
+    await sink.otp.send({ to: "Ada@Example.test", code: "111111" });
+    await sink.otp.send({ to: "ada@example.test", code: "222222" });
+    await sink.otp.send({ to: "other@example.test", code: "333333" });
+    expect(sink.newestCode("ADA@example.test")).toBe("222222");
+    expect(sink.records()[0]).toEqual({
+      kind: "otp",
+      to: "Ada@Example.test",
+      code: "111111",
+      at: fixed,
+    });
+  });
+
+  it("records an invitation link", async () => {
+    const sink = createMailSink({ now: () => fixed });
+    const expiresAt = new Date("2026-12-14T00:00:00Z");
+    await sink.invitations.send({
+      to: "new@example.test",
+      communitySlug: "st-test",
+      link: "https://admin.localhost/accept#abc",
+      expiresAt,
+    });
+    expect(sink.newestLink("new@example.test")).toBe("https://admin.localhost/accept#abc");
+    expect(sink.records()[0]).toMatchObject({ kind: "invitation", to: "new@example.test" });
+    expect(sink.newestCode("new@example.test")).toBeUndefined();
+  });
+
+  it("records a second-factor notice by kind", async () => {
+    const sink = createMailSink({ now: () => fixed });
+    await sink.notices.send({ to: "ada@example.test", kind: "setup_code_issued" });
+    expect(sink.records()[0]).toEqual({
+      kind: "notice",
+      to: "ada@example.test",
+      noticeKind: "setup_code_issued",
+      at: fixed,
+    });
+  });
+
+  it("returns copies, so a caller cannot rewrite the record", async () => {
+    const sink = createMailSink();
+    await sink.otp.send({ to: "a@example.test", code: "1" });
+    sink.records().pop();
+    expect(sink.records()).toHaveLength(1);
+  });
+
+  it("clears", async () => {
+    const sink = createMailSink();
+    await sink.otp.send({ to: "a@example.test", code: "1" });
+    sink.clear();
+    expect(sink.records()).toHaveLength(0);
+  });
+});

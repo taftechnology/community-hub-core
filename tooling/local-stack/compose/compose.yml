@@ -1,0 +1,22 @@
+# Throwaway Postgres 17 with TLS for a local proof rehearsal. Separate from the
+# integration-test database (packages/db/test/docker-compose.yml, ports 5432 and
+# 6432). Started through src/compose.ts with a unique project name; never run
+# by hand. Published on loopback only, on host port 54329 by default.
+services:
+  postgres:
+    image: postgres:17
+    entrypoint: ["/tls-entrypoint.sh"]
+    environment:
+      POSTGRES_USER: hub
+      POSTGRES_PASSWORD: ${LOCAL_STACK_PG_PASSWORD:?set by the helper}
+      POSTGRES_DB: hub
+    ports:
+      - "127.0.0.1:${LOCAL_STACK_PG_PORT:-54329}:5432"
+    volumes:
+      - ${LOCAL_STACK_PG_CERT_DIR:?set by the helper}:/certs:ro
+      - ./postgres-tls-entrypoint.sh:/tls-entrypoint.sh:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U hub -d hub"]
+      interval: 1s
+      timeout: 5s
+      retries: 60

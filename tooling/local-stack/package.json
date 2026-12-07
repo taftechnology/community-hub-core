@@ -1,0 +1,21 @@
+{
+  "name": "@community-hub/local-stack",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@community-hub/access": "workspace:*",
+    "@community-hub/crypto": "workspace:*",
+    "@community-hub/identity": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2",
+    "vitest": "^4.1.11"
+  }
+}

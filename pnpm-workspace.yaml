@@ -3,6 +3,7 @@ packages:
   - "apps/*"
   - "tooling/checks/*"
   - "tooling/proof"
+  - "tooling/local-stack"
   - "modules/core/tenancy"
   - "modules/core/identity"
   - "modules/core/people"
