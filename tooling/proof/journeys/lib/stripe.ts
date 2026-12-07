@@ -114,6 +114,9 @@ export async function guardCheckoutRoute(page: Page): Promise<void> {
 /** Stripe now renders the whole hosted form inside one embedded frame. */
 const FORM_FRAME = 'iframe[title="Secure embedded form frame"]';
 
+/** The submit button's whole name. Anchored, so "Pay securely with Link" never matches. */
+export const SUBMIT_BUTTON_NAME = /^(Start trial|Subscribe|Pay)$/;
+
 /**
  * Types the test card into Stripe's hosted Checkout, after proving the page is a test session.
  * The address check comes first, before any field is touched. Stripe renders the form in an
@@ -151,10 +154,14 @@ export async function payWithTestCard(page: Page, email: string): Promise<void> 
   if (await postcode.isVisible()) {
     await postcode.fill(card.postcode);
   }
-  await scope
-    .getByTestId("payment-form-submit-button")
-    .or(scope.getByTestId("hosted-payment-submit-button"))
-    .or(scope.getByRole("button", { name: /^(Start trial|Subscribe|Pay)/i }))
-    .first()
-    .click();
+  // Chosen by priority, not by page order: Stripe's Link button comes before the form's own submit.
+  let submit = scope.getByRole("button", { name: SUBMIT_BUTTON_NAME });
+  for (const id of ["payment-form-submit-button", "hosted-payment-submit-button"]) {
+    const byId = scope.getByTestId(id);
+    if ((await byId.count()) > 0) {
+      submit = byId;
+      break;
+    }
+  }
+  await submit.first().click();
 }

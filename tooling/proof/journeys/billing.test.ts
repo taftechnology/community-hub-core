@@ -9,6 +9,7 @@ import {
   isStripeTestCheckoutUrl,
   payWithTestCard,
   STRIPE_TEST_CARD_NUMBER,
+  SUBMIT_BUTTON_NAME,
   testCardFor,
   type CheckoutRoute,
 } from "./lib/stripe.js";
@@ -144,31 +145,54 @@ describe("Stripe test mode only", () => {
   const FRAME = 'iframe[title="Secure embedded form frame"]';
   const NUMBER = 'input[autocomplete="cc-number"]';
 
-  function fakePage(url: string, options: { frame: boolean } = { frame: true }) {
+  // The form's buttons in page order: Stripe's Link button comes before the form's own submit.
+  const BUTTONS = [
+    { id: "link", name: "Pay securely with Link" },
+    { id: "submit", name: "Start trial" },
+  ];
+
+  function fakePage(url: string, options: { frame?: boolean; submitTestId?: string | null } = {}) {
+    const hasFrame = options.frame ?? true;
+    const submitTestId =
+      options.submitTestId === undefined ? "payment-form-submit-button" : options.submitTestId;
     const calls: string[] = [];
     const fills: string[] = [];
     function makeScope(scope: string) {
-      function makeLocator(name: string): Record<string, unknown> {
+      function makeLocator(name: string, ids: string[] = [name]): Record<string, unknown> {
         const label = `${scope}:${name}`;
         const locator: Record<string, unknown> = {
+          ids,
           fill: async (value: string) => {
             calls.push(`fill:${label}`);
             fills.push(value);
           },
-          click: async () => void calls.push(`click:${label}`),
+          click: async () => void calls.push(`click:${scope}:${ids[0] ?? "nothing"}`),
           waitFor: async () => void calls.push(`waitFor:${label}`),
           selectOption: async () => void calls.push(`selectOption:${label}`),
           isVisible: async () => true,
-          count: async () => (name === FRAME && options.frame ? 1 : 0),
-          or: () => locator,
-          first: () => locator,
+          count: async () => (name === FRAME ? (hasFrame ? 1 : 0) : ids.length),
+          // Like Playwright: the union, in page order.
+          or: (other: { ids: string[] }) =>
+            makeLocator(
+              name,
+              [...new Set([...ids, ...other.ids])].sort(
+                (x, y) =>
+                  BUTTONS.findIndex((bt) => bt.id === x) - BUTTONS.findIndex((bt) => bt.id === y),
+              ),
+            ),
+          first: () => makeLocator(name, ids.slice(0, 1)),
         };
         return locator;
       }
       return {
         locator: (selector: string) => makeLocator(selector),
-        getByTestId: (id: string) => makeLocator(`testid:${id}`),
-        getByRole: () => makeLocator("role"),
+        getByTestId: (id: string) =>
+          makeLocator(`testid:${id}`, id === submitTestId ? ["submit"] : []),
+        getByRole: (_role: string, opts: { name: RegExp }) =>
+          makeLocator(
+            "role",
+            BUTTONS.filter((bt) => opts.name.test(bt.name)).map((bt) => bt.id),
+          ),
         getByLabel: (text: unknown) => makeLocator(`label:${String(text)}`),
       };
     }
@@ -221,7 +245,7 @@ describe("Stripe test mode only", () => {
     expect(calls).toContain('fill:frame:input[autocomplete="cc-exp"]');
     expect(calls).toContain('fill:frame:input[autocomplete="cc-csc"]');
     expect(calls).toContain('selectOption:frame:select[autocomplete~="country"]');
-    expect(calls).toContain("click:frame:testid:payment-form-submit-button");
+    expect(calls).toContain("click:frame:submit");
     expect(calls.filter((c) => c.startsWith("fill:page:"))).toEqual([]);
   });
 
@@ -232,6 +256,36 @@ describe("Stripe test mode only", () => {
     expect(calls).toContain(`waitFor:page:${NUMBER}`);
     expect(calls).toContain(`fill:page:${NUMBER}`);
     expect(calls.filter((c) => c.startsWith("fill:frame:"))).toEqual([]);
+  });
+
+  it("clicks the form's own submit button by test id, never Link's button", async () => {
+    const { page, calls } = fakePage(TEST_URL);
+    await payWithTestCard(page as never, "proof@example.invalid");
+    expect(calls.filter((c) => c.startsWith("click:"))).toEqual(["click:frame:submit"]);
+  });
+
+  it("falls back to the other test id, then to the button's exact name", async () => {
+    const hosted = fakePage(TEST_URL, { submitTestId: "hosted-payment-submit-button" });
+    await payWithTestCard(hosted.page as never, "proof@example.invalid");
+    expect(hosted.calls.filter((c) => c.startsWith("click:"))).toEqual(["click:frame:submit"]);
+    const byName = fakePage(TEST_URL, { submitTestId: null });
+    await payWithTestCard(byName.page as never, "proof@example.invalid");
+    expect(byName.calls.filter((c) => c.startsWith("click:"))).toEqual(["click:frame:submit"]);
+  });
+
+  it("matches the submit button's name exactly, so Link's button never matches", () => {
+    for (const ok of ["Start trial", "Subscribe", "Pay"]) {
+      expect(SUBMIT_BUTTON_NAME.test(ok)).toBe(true);
+    }
+    for (const bad of [
+      "Pay securely with Link",
+      "Pay with Link",
+      "Subscribe now",
+      "Start trial now",
+      "",
+    ]) {
+      expect(SUBMIT_BUTTON_NAME.test(bad)).toBe(false);
+    }
   });
 
   it("types only Stripe's published test card on a test-mode Checkout", async () => {
