@@ -27,6 +27,8 @@ export interface PreflightDeps {
   zones: Zones;
   now(): Date;
   callerAccount(): Promise<string | undefined>;
+  /** The first hosted zone Route 53 lists at or after this name, in the caller's account. */
+  hostedZone(name: string): Promise<{ name: string; isPrivate: boolean } | undefined>;
   describeCluster(name: string): Promise<{ status?: string; runningTasks?: number } | undefined>;
   activeRuleSet(): Promise<{ name?: string; recipientSets: string[][] } | undefined>;
   listInbox(): Promise<InboxObject[]>;
@@ -41,6 +43,7 @@ export type PreflightReason =
   | "url-outside-zone"
   | "inbox-bucket-invalid"
   | "account-mismatch"
+  | "zone-not-in-account"
   | "cluster-not-active"
   | "cluster-no-running-task"
   | "receipt-rule-not-active"
@@ -112,6 +115,20 @@ export async function preflight(
     throw new PreflightFailure("account-mismatch");
   }
   out.log(`account: matches=true length=${account.length}`);
+
+  // 3b. The staging zone is hosted here, as a public zone with exactly that name. Route 53 lists
+  // by name order, so a longer name that sorts first must not pass. This ties the run to the
+  // account that owns the zone, whatever was typed.
+  const hosted = await deps.hostedZone(deps.zones.staging);
+  const dotless = (name: string): string => name.toLowerCase().replace(/\.$/, "");
+  if (
+    hosted === undefined ||
+    dotless(hosted.name) !== dotless(deps.zones.staging) ||
+    hosted.isPrivate
+  ) {
+    throw new PreflightFailure("zone-not-in-account");
+  }
+  out.log("zone hosted: public=true exact=true");
 
   // 4. The staging cluster is active and running at least one task.
   const cluster = await deps.describeCluster(CLUSTER);

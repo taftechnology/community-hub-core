@@ -146,7 +146,7 @@ The inbox bucket holds raw MIME messages for synthetic addresses only. They're c
   - `@axe-core/playwright` (MPL-2.0, Deque): runs axe in the real browser. The gate's own tests use the repo's existing `axe-core` and `jsdom`, so `pnpm test` needs no browser.
   - `@aws-sdk/client-sts`, `client-ecs`, `client-ses` and `client-s3` (Apache-2.0, AWS), at the repo's SDK line: the safety checks and the inbox.
   - The entry point runs with the root's existing `tsx`, as `pnpm gate` does.
-- **AWS permissions the owner's profile needs:** `sts:GetCallerIdentity`, `ecs:DescribeClusters`, `ses:DescribeActiveReceiptRuleSet`, and on the inbox bucket only `s3:ListBucket`, `s3:GetObject` and `s3:DeleteObject`. The owner's existing administrator profile has them. Nothing else is written.
+- **AWS permissions the owner's profile needs:** `sts:GetCallerIdentity`, `ecs:DescribeClusters`, `ses:DescribeActiveReceiptRuleSet`, `route53:ListHostedZonesByName`, and on the inbox bucket only `s3:ListBucket`, `s3:GetObject` and `s3:DeleteObject`. The owner's existing administrator profile has them. Nothing else is written.
 
 ## Cost
 

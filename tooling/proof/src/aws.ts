@@ -7,6 +7,7 @@ import {
   S3Client,
   type _Object,
 } from "@aws-sdk/client-s3";
+import { ListHostedZonesByNameCommand, Route53Client } from "@aws-sdk/client-route-53";
 import { DescribeActiveReceiptRuleSetCommand, SESClient } from "@aws-sdk/client-ses";
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
 
@@ -37,6 +38,7 @@ export function realPreflightDeps(
   const sts = new STSClient({ region: REGION });
   const ecs = new ECSClient({ region: REGION });
   const ses = new SESClient({ region: REGION });
+  const route53 = new Route53Client({ region: "us-east-1" });
   const s3 = options.s3 ?? new S3Client({ region: REGION });
   const owner = bucketOwner;
   return {
@@ -44,6 +46,15 @@ export function realPreflightDeps(
     now: () => new Date(),
     async callerAccount() {
       return (await sts.send(new GetCallerIdentityCommand({}))).Account;
+    },
+    async hostedZone(name) {
+      const zone = (
+        await route53.send(new ListHostedZonesByNameCommand({ DNSName: name, MaxItems: 1 }))
+      ).HostedZones?.[0];
+      if (zone?.Name === undefined) {
+        return undefined;
+      }
+      return { name: zone.Name, isPrivate: zone.Config?.PrivateZone === true };
     },
     async describeCluster(name) {
       const cluster = (await ecs.send(new DescribeClustersCommand({ clusters: [name] })))
