@@ -166,6 +166,14 @@ Found by the Task 2 implementer, who stopped before committing: `apps/api/src/ac
 - **Rule for every task:** when a task changes on purpose an exact list, count, column set, response shape or migration sequence that an existing test pins, that existing test may be updated to the new value, and nothing else in it may change. The implementer lists each such file in the report with the assertion it changed. Relaxing an assertion (for example `toEqual` to `toMatchObject`, or removing a key from the expectation) is still forbidden, and a test that fails for any other reason is still a stop.
 - **Task 2 also updates** `apps/api/src/access-flow.integration.test.ts` (the three keys in the three expected objects: `true` for the holder of the catalogue with `groups.basic` on, `false` otherwise).
 
+## Amendment A4 (2026-12-07): a shared Dialog, and a contact link
+
+Found reviewing Task 9 (`2042f58`): the screen needed a form dialog, `packages/ui` has none (its `Drawer` is the dark navigation drawer), and the admin cannot import Base UI directly, so the implementer wrote a local modal with its own focus handling. The members table also has no "View contact" link, because a contact has no address in the admin (All Contacts opens its panel from screen state).
+
+- **Fix C1 (on Task 9):** `packages/ui/src/dialog.tsx` with its test and axe test, a `Dialog` (the design system names it) on the Base UI Dialog primitive: title, description, body, footer actions, focus moves in and returns to the opener, Escape closes, scroll lock, `aria-modal`. `apps/admin/src/groups.tsx` uses it for create, edit and Add members and drops its local modal. Pin `u7`: the Dialog returns focus to the opener on close.
+- **Task 10 also:** All Contacts opens a contact's panel from `/contacts?person=<opaque id>` (the id is checked by the API as today: another community's id, a hidden contact or a child the caller may not see answers the same "not found" panel as now, and nothing about the person is put in the URL beyond the id); the group page's adult rows link "View contact" to it. Pin `u8`: a child row never gets the link.
+- **Task 9 file list** also covers `apps/admin/src/people-access.tsx` and its test (the admin reads the groups capabilities there).
+
 ## Security-relevant settings: pin and weakening
 
 Each weakening is run once in a scratch tree by the reviewer agent's pin runner, the named test must fail, and the source is restored. Never committed.
