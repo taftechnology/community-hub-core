@@ -126,7 +126,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       /^y(es)?$/i.test(
         await askHidden(`Inbox holds ${count} older message(s). Delete them? [y/N] `),
       );
-    const preflightDeps = realPreflightDeps(inputs.inboxBucket, confirmClear);
+    const preflightDeps = realPreflightDeps(inputs.inboxBucket, inputs.accountId, confirmClear);
     if (command === "preflight") {
       await preflight(inputs, preflightDeps, out);
       return 0;

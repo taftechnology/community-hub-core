@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { realInboxDeps, realPreflightDeps, type S3Like } from "./aws.js";
 
 const OWNER = "111111111111";
-const ACCOUNTS = { staging: OWNER, prod: "222222222222" };
 const BUCKET = "ch-staging-proof-inbox-20261206abc";
 
 function fakeS3(): { s3: S3Like; inputs: { name: string; input: Record<string, unknown> }[] } {
@@ -26,7 +25,7 @@ function fakeS3(): { s3: S3Like; inputs: { name: string; input: Record<string, u
 describe("every S3 call names the expected bucket owner", () => {
   it("on the preflight list and delete", async () => {
     const { s3, inputs } = fakeS3();
-    const deps = realPreflightDeps(BUCKET, async () => true, { s3, accounts: ACCOUNTS });
+    const deps = realPreflightDeps(BUCKET, OWNER, async () => true, { s3 });
     await deps.listInbox();
     await deps.deleteInbox(["mail/a"]);
     expect(inputs.map((call) => call.name)).toEqual([
@@ -41,7 +40,7 @@ describe("every S3 call names the expected bucket owner", () => {
 
   it("on the inbox reader's list, get and delete", async () => {
     const { s3, inputs } = fakeS3();
-    const deps = realInboxDeps("staging.example.invalid", BUCKET, { s3, accounts: ACCOUNTS });
+    const deps = realInboxDeps("staging.example.invalid", BUCKET, OWNER, { s3 });
     await deps.list();
     await deps.read("mail/a");
     await deps.remove("mail/a");

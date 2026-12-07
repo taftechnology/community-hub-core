@@ -14,7 +14,6 @@ import {
 const PROD = "prod.example.invalid";
 const STAGING = "staging.example.invalid";
 const ACCOUNT = "111111111111";
-const PROD_ACCOUNT = "222222222222";
 const RUN_START = new Date("2026-12-06T10:00:00Z");
 
 const GOOD_INPUTS: ProofInputs = {
@@ -29,7 +28,6 @@ function makeDeps(overrides: Partial<PreflightDeps> = {}) {
   const calls: string[] = [];
   const deps: PreflightDeps = {
     zones: { prod: PROD, staging: STAGING },
-    accounts: { prod: PROD_ACCOUNT, staging: ACCOUNT },
     now: () => RUN_START,
     callerAccount: async () => {
       calls.push("sts");
@@ -173,40 +171,6 @@ describe("preflight", () => {
     const reason = await reasonOf(GOOD_INPUTS, deps);
     expect(reason).toBe("account-mismatch");
     expect(calls).toEqual(["sts"]);
-  });
-
-  it("refuses a caller that is not the committed staging account, even when PROOF_ACCOUNT_ID matches it", async () => {
-    const other = "333333333333";
-    const { deps, calls } = makeDeps({ callerAccount: async () => other });
-    expect(await reasonOf({ ...GOOD_INPUTS, accountId: other }, deps)).toBe("account-mismatch");
-    expect(calls).toEqual([]);
-  });
-
-  it("refuses the production account, even when the committed staging literal is wrong", async () => {
-    const { deps } = makeDeps({
-      callerAccount: async () => PROD_ACCOUNT,
-      accounts: { prod: PROD_ACCOUNT, staging: PROD_ACCOUNT },
-    });
-    expect(await reasonOf({ ...GOOD_INPUTS, accountId: PROD_ACCOUNT }, deps)).toBe(
-      "account-mismatch",
-    );
-  });
-
-  it("refuses when the committed staging and production literals are the same", async () => {
-    const { deps } = makeDeps({ accounts: { prod: ACCOUNT, staging: ACCOUNT } });
-    expect(await reasonOf(GOOD_INPUTS, deps)).toBe("account-mismatch");
-  });
-
-  it("refuses a malformed committed staging literal", async () => {
-    const { deps } = makeDeps({ accounts: { prod: PROD_ACCOUNT, staging: "12345" } });
-    expect(await reasonOf(GOOD_INPUTS, deps)).toBe("account-mismatch");
-  });
-
-  it("still refuses when the caller is staging but PROOF_ACCOUNT_ID is not", async () => {
-    const { deps } = makeDeps();
-    expect(await reasonOf({ ...GOOD_INPUTS, accountId: "333333333333" }, deps)).toBe(
-      "account-mismatch",
-    );
   });
 
   it("refuses when STS returns no account", async () => {

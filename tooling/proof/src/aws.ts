@@ -10,7 +10,6 @@ import {
 import { DescribeActiveReceiptRuleSetCommand, SESClient } from "@aws-sdk/client-ses";
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
 
-import { readAccounts, type Accounts } from "./accounts.js";
 import type { InboxDeps } from "./inbox.js";
 import { INBOX_PREFIX, type PreflightDeps } from "./preflight.js";
 import { readZones } from "./zones.js";
@@ -22,8 +21,6 @@ export type S3Like = Pick<S3Client, "send">;
 
 export interface AwsOptions {
   s3?: S3Like;
-  /** The committed account ids. Every S3 call names the staging one as the expected bucket owner. */
-  accounts?: Accounts;
 }
 
 /**
@@ -32,18 +29,18 @@ export interface AwsOptions {
  */
 export function realPreflightDeps(
   inboxBucket: string,
+  /** The caller's own account: preflight requires it to equal PROOF_ACCOUNT_ID before any S3 call. */
+  bucketOwner: string,
   confirmClear: (count: number) => Promise<boolean>,
   options: AwsOptions = {},
 ): PreflightDeps {
-  const accounts = options.accounts ?? readAccounts();
   const sts = new STSClient({ region: REGION });
   const ecs = new ECSClient({ region: REGION });
   const ses = new SESClient({ region: REGION });
   const s3 = options.s3 ?? new S3Client({ region: REGION });
-  const owner = accounts.staging;
+  const owner = bucketOwner;
   return {
     zones: readZones(),
-    accounts,
     now: () => new Date(),
     async callerAccount() {
       return (await sts.send(new GetCallerIdentityCommand({}))).Account;
@@ -108,10 +105,11 @@ export function realPreflightDeps(
 export function realInboxDeps(
   zone: string,
   inboxBucket: string,
+  bucketOwner: string,
   options: AwsOptions = {},
 ): InboxDeps {
   const s3 = options.s3 ?? new S3Client({ region: REGION });
-  const owner = (options.accounts ?? readAccounts()).staging;
+  const owner = bucketOwner;
   return {
     zone,
     now: () => Date.now(),
