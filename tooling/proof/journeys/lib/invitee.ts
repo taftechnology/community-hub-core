@@ -11,12 +11,16 @@ import {
   signInWithEmailCode,
 } from "./sign-in.js";
 
-/** An invitee's first visit: open the invitation, sign in, accept, and set up two-step sign-in. */
+/**
+ * An invitee's first visit, in the order the admin enforces: open the invitation, sign in with an
+ * email code, set up two-step sign-in, and only then accept (the "Accept invitation" button is on
+ * the screen the admin shows once sign-in has finished).
+ */
 export async function startAsInvitee(page: Page, ctx: JourneyContext): Promise<void> {
   await openInvitation(page, ctx);
   await signInWithEmailCode(page, ctx);
-  await acceptInvitation(page);
   await setUpAuthenticator(page, ctx);
+  await acceptInvitation(page);
   await setCommunity(page, ctx);
 }
 

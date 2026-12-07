@@ -17,12 +17,18 @@ export async function inviteUsers(page: Page, ctx: JourneyContext): Promise<void
   }
   await openSettingsScreen(page, "Users & Roles");
   for (const invitee of ctx.invitees) {
-    await page.getByLabel("Email", { exact: true }).fill(invitee.email);
-    await page
+    // The Users & Roles screen has a second "Role" field (the grant panel), so every control is
+    // scoped to the "Invite user" panel.
+    const panel = page.locator("#invite-user");
+    await panel.getByLabel("Email", { exact: true }).fill(invitee.email);
+    await panel
       .getByLabel("Role", { exact: true })
       .selectOption({ label: ROLE_LABELS[invitee.role] });
-    await page.getByRole("button", { name: "Send invitation", exact: true }).click();
-    await page.getByRole("status").first().waitFor({ timeout: 30_000 });
+    await panel.getByRole("button", { name: "Send invitation", exact: true }).click();
+    await page
+      .getByRole("status")
+      .filter({ hasText: `Invitation sent to ${invitee.email}` })
+      .waitFor({ timeout: 30_000 });
     const fragment = await readMessage(ctx.inbox, { recipient: invitee.email, kind: "invitation" });
     ctx.store.setSecret(invitee.email, "inviteLink", fragment);
   }
@@ -35,7 +41,8 @@ export function isInviteFragment(value: string): boolean {
 
 /**
  * Opens the admin at its root and sets the invitation fragment in the page, then reloads so the
- * admin reads it. The root path is the only one that survives a reload.
+ * admin reads it. The root path is the only one that survives a reload. The reload is a separate
+ * Playwright call, so the page has finished loading again before the next step starts.
  */
 export async function openInvitation(page: Page, ctx: JourneyContext): Promise<void> {
   const fragment = ctx.store.getSecret(ctx.email, "inviteLink");
@@ -45,9 +52,8 @@ export async function openInvitation(page: Page, ctx: JourneyContext): Promise<v
   await openAdminRoot(page, ctx.adminUrl);
   await page.evaluate((hash) => {
     window.location.hash = hash;
-    window.location.reload();
   }, fragment);
-  await page.waitForLoadState("domcontentloaded");
+  await page.reload({ waitUntil: "domcontentloaded" });
 }
 
 export async function acceptInvitation(page: Page): Promise<void> {

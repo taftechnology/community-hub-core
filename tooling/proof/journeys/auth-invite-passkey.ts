@@ -1,11 +1,10 @@
 import { addVirtualPasskey } from "../src/passkey.js";
 import type { Journey } from "../src/journey.js";
 import { openSettingsScreen } from "./lib/sign-in.js";
-import { acceptInvitation, openInvitation } from "./lib/invite.js";
+import { startAsInvitee } from "./lib/invitee.js";
 import {
   confirmWithAuthenticator,
   secondFactorWithPasskey,
-  setUpAuthenticator,
   signInWithEmailCode,
   signOut,
 } from "./lib/sign-in.js";
@@ -24,17 +23,16 @@ export const authInvitePasskey: Journey = {
   async run(page, ctx) {
     const passkey = await addVirtualPasskey(page);
     try {
-      await openInvitation(page, ctx);
-      await signInWithEmailCode(page, ctx);
-      await acceptInvitation(page);
-      await setUpAuthenticator(page, ctx);
+      await startAsInvitee(page, ctx);
       await ctx.checkScreens(page);
 
       await openSettingsScreen(page, "Security");
       await page.getByRole("button", { name: "Add a passkey", exact: true }).click();
       await page.getByRole("heading", { name: "Confirm it's you" }).waitFor({ timeout: 30_000 });
       await confirmWithAuthenticator(page, ctx);
-      await page.getByText("Your passkeys").waitFor({ timeout: 30_000 });
+      await page
+        .getByRole("list", { name: "Your passkeys", exact: true })
+        .waitFor({ timeout: 30_000 });
       await ctx.checkScreens(page);
 
       await signOut(page, ctx);
