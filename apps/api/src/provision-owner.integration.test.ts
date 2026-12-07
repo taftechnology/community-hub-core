@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { findOwner } from "@community-hub/access";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
@@ -19,6 +19,8 @@ import {
   verifyEmailOtp,
   type OtpMail,
 } from "@community-hub/identity";
+
+import type { KmsPort } from "@community-hub/crypto";
 
 import { runProvisionOwner, type ProvisionOwnerResult } from "./provision-owner.js";
 
@@ -538,6 +540,152 @@ describe("runProvisionOwner against the test database", () => {
         email: "other-person@example.test",
       });
       expect(mismatch).toEqual({ exitCode: 1, stdout: "", stderr: "owner\n" });
+    } finally {
+      await closeConns(conns);
+    }
+  });
+});
+
+describe("runProvisionOwner proof path against the test database", () => {
+  const DOMAIN = "inbox.staging.example.test";
+  const PROOF_EMAIL = "proof-owner-abcd@inbox.staging.example.test";
+  const CODE = "WXYZ-2345-6723-ABCD";
+  const CODE_RAW = "WXYZ23456723ABCD";
+
+  // Other suites in this package delete identity.users without clearing these rows first.
+  afterAll(async () => {
+    const runtime = loadRuntime();
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    const conns = connect(runtime);
+    try {
+      await direct`delete from identity.second_factor_events`;
+      await clearIdentity(conns);
+    } finally {
+      await closeConns(conns);
+      await direct.end({ timeout: 1 });
+    }
+  });
+
+  function proofRun(
+    conns: Conns,
+    payload: { organisationSlug: string; communitySlug: string },
+    kms: KmsPort = conns.kms,
+  ): Promise<ProvisionOwnerResult> {
+    return runProvisionOwner({
+      source: { PROVISION_SECRET_ARN: ARN },
+      readSecret: async () =>
+        JSON.stringify({ ...payload, email: PROOF_EMAIL, proof: { setupCode: CODE } }),
+      platform: conns.platform,
+      app: conns.app,
+      identity: conns.identity,
+      kms,
+      keyArn: KEY_ARN,
+      now: () => NOW,
+      environment: "staging",
+      proofInboxDomain: DOMAIN,
+    });
+  }
+
+  function noFourCharRunOfCode(text: string): void {
+    for (let i = 0; i + 4 <= CODE_RAW.length; i += 1) {
+      expect(text).not.toContain(CODE_RAW.slice(i, i + 4));
+    }
+  }
+
+  it("stores the code and its event, and prints only created", async () => {
+    const conns = connect(loadRuntime());
+    try {
+      await clearIdentity(conns);
+      const result = await proofRun(conns, {
+        organisationSlug: "prov-proof-org",
+        communitySlug: "prov-proof-com",
+      });
+      expect(result).toEqual({ exitCode: 0, stdout: "created\n", stderr: "" });
+      noFourCharRunOfCode(result.stdout);
+      noFourCharRunOfCode(result.stderr);
+
+      const user = await findUserByEmail(conns.identity, conns.kms, KEY_ARN, {
+        email: PROOF_EMAIL,
+      });
+      const codes = await conns.identity<{ n: number; issued_by: string }[]>`
+        select count(*)::int as n, max(issued_by::text) as issued_by
+        from identity.setup_codes where user_id = ${user!.userId}
+      `;
+      expect(codes[0]).toEqual({ n: 1, issued_by: user!.userId });
+      const events = await conns.identity<{ actor: string | null }[]>`
+        select actor_user_id::text as actor from identity.second_factor_events
+        where user_id = ${user!.userId} and event = 'setup_code_issued_by_provision'
+      `;
+      expect(events).toEqual([{ actor: null }]);
+
+      const scope = await scopeBySlug(conns, "prov-proof-org", "prov-proof-com");
+      expect(await grantCounts(conns, scope!)).toEqual({ organisation: 1, community: 1 });
+    } finally {
+      await closeConns(conns);
+    }
+  });
+
+  it("issues nothing on a rerun once the owner is bootstrapped", async () => {
+    const conns = connect(loadRuntime());
+    try {
+      await clearIdentity(conns);
+      const payload = { organisationSlug: "prov-proof-re-org", communitySlug: "prov-proof-re-com" };
+      expect((await proofRun(conns, payload)).stdout).toBe("created\n");
+      const before = await conns.identity<{ n: number }[]>`
+        select count(*)::int as n from identity.second_factor_events
+        where event = 'setup_code_issued_by_provision'
+      `;
+      const second = await proofRun(conns, payload);
+      expect(second).toEqual({ exitCode: 0, stdout: "already_bootstrapped\n", stderr: "" });
+      const after = await conns.identity<{ n: number }[]>`
+        select count(*)::int as n from identity.second_factor_events
+        where event = 'setup_code_issued_by_provision'
+      `;
+      expect(after[0]?.n).toBe(before[0]?.n);
+    } finally {
+      await closeConns(conns);
+    }
+  });
+
+  it("leaves no owner grant when the issue throws, and a rerun completes", async () => {
+    const conns = connect(loadRuntime());
+    try {
+      await clearIdentity(conns);
+      const payload = {
+        organisationSlug: "prov-proof-fail-org",
+        communitySlug: "prov-proof-fail-com",
+      };
+      // Fails the key derivation inside the issue (the first KMS use after the user exists).
+      let armed = true;
+      const flaky: KmsPort = {
+        generateDataKey: (...args) => conns.kms.generateDataKey(...args),
+        decrypt: async (...args) => {
+          if (armed) {
+            const rows = await conns.identity<{ n: number }[]>`
+              select count(*)::int as n from identity.users
+            `;
+            if ((rows[0]?.n ?? 0) > 0) {
+              throw new Error(`kms failed ${CODE_RAW}`);
+            }
+          }
+          return conns.kms.decrypt(...args);
+        },
+      };
+      const failed = await proofRun(conns, payload, flaky);
+      expect(failed.exitCode).toBe(1);
+      expect(failed.stdout).toBe("");
+      expect(failed.stderr).toBe("proof_code\n");
+      noFourCharRunOfCode(`${failed.stdout}${failed.stderr}`);
+
+      const scope = await scopeBySlug(conns, "prov-proof-fail-org", "prov-proof-fail-com");
+      expect(scope).not.toBeNull();
+      expect(await withAppTransaction(conns.app, scope!, (tx) => findOwner(tx))).toBeNull();
+      expect(await grantCounts(conns, scope!)).toEqual({ organisation: 0, community: 0 });
+
+      armed = false;
+      const rerun = await proofRun(conns, payload, flaky);
+      expect(rerun).toEqual({ exitCode: 0, stdout: "created\n", stderr: "" });
+      expect(await grantCounts(conns, scope!)).toEqual({ organisation: 1, community: 1 });
     } finally {
       await closeConns(conns);
     }
