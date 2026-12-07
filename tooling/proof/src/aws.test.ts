@@ -146,29 +146,50 @@ describe("go's AWS calls", () => {
     expect(await realGoAws({ secrets: missing }).secretExists("n")).toBe(false);
   });
 
-  it("runs the one-off on the service's own network and task definition", async () => {
-    const { client, calls } = recorder((name) =>
-      name === "DescribeServicesCommand"
-        ? {
-            services: [
+  function serviceWorld(deployed: string) {
+    return recorder((name) => {
+      if (name === "DescribeServicesCommand") {
+        return {
+          services: [
+            {
+              taskDefinition: deployed,
+              networkConfiguration: {
+                awsvpcConfiguration: { subnets: ["s-1"], securityGroups: ["sg-1"] },
+              },
+            },
+          ],
+        };
+      }
+      if (name === "DescribeTaskDefinitionCommand") {
+        return {
+          taskDefinition: {
+            containerDefinitions: [
               {
-                networkConfiguration: {
-                  awsvpcConfiguration: { subnets: ["s-1"], securityGroups: ["sg-1"] },
-                },
+                name: "service",
+                environment: [{ name: "PROOF_INBOX_DOMAIN", value: "inbox.x.invalid" }],
               },
             ],
-          }
-        : { tasks: [{ taskArn: "arn:aws:ecs:ap-southeast-2:1:task/ch-staging/abc123" }] },
-    );
-    const id = await realGoAws({ ecs: client }).runOneOff({
+          },
+        };
+      }
+      return { tasks: [{ taskArn: "arn:aws:ecs:ap-southeast-2:1:task/ch-staging/abc123" }] };
+    });
+  }
+
+  it("runs the one-off on the service's own network and the revision the check read", async () => {
+    const { client, calls } = serviceWorld("arn:td:7");
+    const aws = realGoAws({ ecs: client });
+    expect(await aws.serviceHasInboxDomain()).toBe(true);
+    const id = await aws.runOneOff({
       command: ["node", "/app/x.js"],
       env: { A: "b" },
     });
     expect(id).toBe("abc123");
-    expect(calls[1]?.name).toBe("RunTaskCommand");
-    expect(calls[1]?.input).toMatchObject({
+    const run = calls.find((call) => call.name === "RunTaskCommand");
+    // The exact deployed revision, not the family name (which would run the latest revision).
+    expect(run?.input.taskDefinition).toBe("arn:td:7");
+    expect(run?.input).toMatchObject({
       cluster: "ch-staging",
-      taskDefinition: "ch-staging",
       launchType: "FARGATE",
       networkConfiguration: {
         awsvpcConfiguration: {
@@ -187,6 +208,42 @@ describe("go's AWS calls", () => {
         ],
       },
     });
+  });
+
+  it("keeps using the revision it checked, even if the service has moved on since", async () => {
+    let deployed = "arn:td:7";
+    const { client, calls } = recorder((name) => {
+      if (name === "DescribeServicesCommand") {
+        return { services: [{ taskDefinition: deployed }] };
+      }
+      if (name === "DescribeTaskDefinitionCommand") {
+        return {
+          taskDefinition: {
+            containerDefinitions: [
+              {
+                name: "service",
+                environment: [{ name: "PROOF_INBOX_DOMAIN", value: "inbox.x.invalid" }],
+              },
+            ],
+          },
+        };
+      }
+      return { tasks: [{ taskArn: "arn:aws:ecs:ap-southeast-2:1:task/ch-staging/abc123" }] };
+    });
+    const aws = realGoAws({ ecs: client });
+    await aws.serviceHasInboxDomain();
+    deployed = "arn:td:8";
+    await aws.runOneOff({ command: ["node", "/app/x.js"] });
+    const run = calls.find((call) => call.name === "RunTaskCommand");
+    expect(run?.input.taskDefinition).toBe("arn:td:7");
+  });
+
+  it("refuses to run a one-off before the check has read the deployed revision", async () => {
+    const { client, calls } = serviceWorld("arn:td:7");
+    await expect(
+      realGoAws({ ecs: client }).runOneOff({ command: ["node", "/app/x.js"] }),
+    ).rejects.toThrow("task-definition");
+    expect(calls.some((call) => call.name === "RunTaskCommand")).toBe(false);
   });
 
   it("returns only the first word of the first log line", async () => {

@@ -191,7 +191,6 @@ export interface GoAwsOptions {
 }
 
 const SERVICE_NAME = CLUSTER;
-const TASK_DEFINITION = CLUSTER;
 const CONTAINER = "service";
 const LOG_GROUP = `/community-hub/${CLUSTER}/service`;
 const APP_SECRET = `${CLUSTER}-app`;
@@ -218,6 +217,10 @@ export function realGoAws(options: GoAwsOptions = {}): GoAws {
   const logs = (options.logs ??
     new CloudWatchLogsClient({ region: REGION })) as CloudWatchLogsClient;
   const sleep = options.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+
+  // The revision the staging check read. The one-offs run on exactly this revision, so the check
+  // and the one-off can never be about different task definitions. It is never printed.
+  let checkedDefinition: string | undefined;
 
   async function describeService() {
     const service = (
@@ -258,6 +261,7 @@ export function realGoAws(options: GoAwsOptions = {}): GoAws {
       if (definitionArn === undefined) {
         return false;
       }
+      checkedDefinition = definitionArn;
       const definition = (
         await ecs.send(new DescribeTaskDefinitionCommand({ taskDefinition: definitionArn }))
       ).taskDefinition;
@@ -305,6 +309,9 @@ export function realGoAws(options: GoAwsOptions = {}): GoAws {
       }
     },
     async runOneOff(oneOff: OneOff) {
+      if (checkedDefinition === undefined) {
+        throw new Error("task-definition");
+      }
       const network = (await describeService()).networkConfiguration?.awsvpcConfiguration;
       const environment = Object.entries(oneOff.env ?? {}).map(([name, value]) => ({
         name,
@@ -313,7 +320,7 @@ export function realGoAws(options: GoAwsOptions = {}): GoAws {
       const started = await ecs.send(
         new RunTaskCommand({
           cluster: CLUSTER,
-          taskDefinition: TASK_DEFINITION,
+          taskDefinition: checkedDefinition,
           launchType: "FARGATE",
           networkConfiguration: {
             awsvpcConfiguration: {
