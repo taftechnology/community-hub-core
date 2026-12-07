@@ -18,6 +18,7 @@ import {
   grantOperator,
   issueSetupCode,
   issueSetupCodeBySupport,
+  issueSetupCodeForProvision,
   normaliseSetupCode,
   readSessionWithKind,
   readSetupCodeStatus,
@@ -2235,6 +2236,113 @@ describe("issueSetupCode, deleteSetupCode, issueSetupCodeBySupport and sendSetup
       ]);
       expect(JSON.stringify(failLogs)).not.toContain(address);
       expect(JSON.stringify(failLogs)).not.toContain(user.userId);
+    });
+  });
+});
+
+describe("issueSetupCodeForProvision", () => {
+  const kms = createLocalKmsPort();
+  const GIVEN_CODE = "ABCD-EFGH-JKLM-NPQR";
+
+  async function markedUser(sql: Sql, email: string, now: Date): Promise<string> {
+    const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, { email });
+    await requireSetupCode(sql, { userId, now });
+    return userId;
+  }
+
+  it("stores the given code for a marked user, with no actor, and enterSetupCode accepts it once", async () => {
+    const now = new Date("2026-12-07T04:00:00.000Z");
+    await withSql(async (sql) => {
+      const userId = await markedUser(sql, "prov-ok@example.test", now);
+      await expect(
+        issueSetupCodeForProvision(sql, kms, KEY_ARN, { userId, code: GIVEN_CODE, now }),
+      ).resolves.toEqual({ outcome: "issued" });
+
+      const keys = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+      const normalised = normaliseSetupCode(GIVEN_CODE);
+      if (normalised === null) {
+        throw new Error("fixture code must normalise");
+      }
+      const expected = await hmac(
+        keys.bidx,
+        "identity.setup_code",
+        new TextEncoder().encode(normalised),
+      );
+      const rows = await sql<{ code_hash: Uint8Array; issued_by: string }[]>`
+        select code_hash, issued_by from identity.setup_codes where user_id = ${userId}
+      `;
+      expect(rows).toHaveLength(1);
+      expect(Buffer.from(rows[0]?.code_hash ?? []).equals(Buffer.from(expected))).toBe(true);
+      expect(rows[0]?.issued_by).toBe(userId);
+
+      const events = await sql<
+        { event: string; actor_user_id: string | null; operator_event_id: string | null }[]
+      >`
+        select event, actor_user_id, operator_event_id from identity.second_factor_events
+        where user_id = ${userId}
+      `;
+      expect(events).toEqual([
+        {
+          event: "setup_code_issued_by_provision",
+          actor_user_id: null,
+          operator_event_id: null,
+        },
+      ]);
+
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, { accessToken: sf.accessToken, code: GIVEN_CODE, now }),
+      ).resolves.toEqual({ outcome: "accepted" });
+      await expect(
+        enterSetupCode(sql, kms, KEY_ARN, { accessToken: sf.accessToken, code: GIVEN_CODE, now }),
+      ).resolves.toEqual({ outcome: "invalid" });
+    });
+  });
+
+  it("gives setup_code_not_required and writes nothing for a user who is not marked", async () => {
+    const now = new Date("2026-12-07T04:10:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "prov-unmarked@example.test",
+      });
+      await expect(
+        issueSetupCodeForProvision(sql, kms, KEY_ARN, { userId, code: GIVEN_CODE, now }),
+      ).resolves.toEqual({ outcome: "setup_code_not_required" });
+      expect(await sql`select user_id from identity.setup_codes`).toHaveLength(0);
+      expect(await sql`select id from identity.second_factor_events`).toHaveLength(0);
+    });
+  });
+
+  it("throws invalid_input for a malformed code and writes nothing", async () => {
+    const now = new Date("2026-12-07T04:20:00.000Z");
+    await withSql(async (sql) => {
+      const userId = await markedUser(sql, "prov-bad@example.test", now);
+      await expect(
+        issueSetupCodeForProvision(sql, kms, KEY_ARN, { userId, code: "not a code", now }),
+      ).rejects.toBeInstanceOf(IdentityError);
+      expect(await sql`select user_id from identity.setup_codes`).toHaveLength(0);
+      expect(await sql`select id from identity.second_factor_events`).toHaveLength(0);
+    });
+  });
+
+  it("the database allows setup_code_issued_by_provision only without an actor", async () => {
+    const now = new Date("2026-12-07T04:30:00.000Z");
+    await withSql(async (sql, direct) => {
+      const userId = await markedUser(sql, "prov-actor@example.test", now);
+      await direct`
+        insert into identity.second_factor_events (id, user_id, event, occurred_at)
+        values (${newId()}, ${userId}, 'setup_code_issued_by_provision', ${now})
+      `;
+      await expect(
+        direct`
+          insert into identity.second_factor_events (id, user_id, event, occurred_at, actor_user_id)
+          values (${newId()}, ${userId}, 'setup_code_issued_by_provision', ${now}, ${userId})
+        `,
+      ).rejects.toThrow(/second_factor_events_actor_user_id/);
     });
   });
 });
