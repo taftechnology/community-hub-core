@@ -129,7 +129,7 @@ The inbox bucket holds raw MIME messages for synthetic addresses only. They're c
   1. The inbox infrastructure exists only in staging. The prod plan has none of it.
   2. The inbox bucket blocks public access, denies non-TLS requests, allows `s3:PutObject` only to `ses.amazonaws.com` with `aws:SourceAccount` and the receipt rule's ARN, and expires objects after 1 day.
   3. The receipt rule accepts only `inbox.<staging zone>` recipients and has spam and virus scanning on.
-  4. The harness refuses to start unless the account, the `ch-staging` cluster, the active receipt rule and the staging zone all match, and it refuses the production zone outright. Each check is tested with a stubbed AWS client answering for prod, and each has its own must-fail change.
+  4. The harness refuses to start unless the account, the staging zone is hosted as a public zone in the caller's account (Route 53 `ListHostedZonesByName`; amended 2026-12-07), the `ch-staging` cluster, the active receipt rule and the staging zone all match, and it refuses the production zone outright. Each check is tested with a stubbed AWS client answering for prod, and each has its own must-fail change.
   5. The inbox reader accepts only a message for the expected recipient, from the product's sending address, with `dkim=pass` and `dmarc=pass` in `Authentication-Results`, and with spam and virus verdicts of `PASS`. Each check has its own must-fail change.
   6. The output filter refuses to write a value that matches an 8-digit email code, a 6-digit TOTP code, a backup code, a base32 secret, a JWT, an `@`, the staging zone or a UUID. It guards the report, every log line and every printed error. It is tested with each kind, each with its own must-fail change.
 
@@ -144,7 +144,7 @@ The inbox bucket holds raw MIME messages for synthetic addresses only. They're c
 - New dev dependencies, all in `tooling/proof` only and never in any image:
   - `@playwright/test` (Apache-2.0, Microsoft): drives Chromium.
   - `@axe-core/playwright` (MPL-2.0, Deque): runs axe in the real browser. The gate's own tests use the repo's existing `axe-core` and `jsdom`, so `pnpm test` needs no browser.
-  - `@aws-sdk/client-sts`, `client-ecs`, `client-ses` and `client-s3` (Apache-2.0, AWS), at the repo's SDK line: the safety checks and the inbox.
+  - `@aws-sdk/client-sts`, `client-ecs`, `client-ses`, `client-s3` and `client-route-53` (amended 2026-12-07) (Apache-2.0, AWS), at the repo's SDK line: the safety checks and the inbox.
   - The entry point runs with the root's existing `tsx`, as `pnpm gate` does.
 - **AWS permissions the owner's profile needs:** `sts:GetCallerIdentity`, `ecs:DescribeClusters`, `ses:DescribeActiveReceiptRuleSet`, `route53:ListHostedZonesByName`, and on the inbox bucket only `s3:ListBucket`, `s3:GetObject` and `s3:DeleteObject`. The owner's existing administrator profile has them. Nothing else is written.
 

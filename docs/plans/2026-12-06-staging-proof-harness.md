@@ -74,7 +74,7 @@ This plan assumes the spec's recommended answers to D1 to D4. A different answer
 - `pnpm-workspace.yaml` gains `tooling/proof`.
 - `tooling/proof/package.json`: `@community-hub/proof`, private, `"type": "module"`.
   - Scripts `lint` (`eslint .`), `typecheck` (`tsc --noEmit`) and `test` (`vitest run --config vitest.config.ts`), as `tooling/checks/gate/package.json` has, so turbo runs them in the gate.
-  - Dev dependencies, as the spec's Contracts list: `@playwright/test`, `@axe-core/playwright`, `@aws-sdk/client-sts`, `client-ecs`, `client-ses` and `client-s3`, plus the repo's existing `axe-core`, `jsdom` and `vitest` versions.
+  - Dev dependencies, as the spec's Contracts list: `@playwright/test`, `@axe-core/playwright`, `@aws-sdk/client-sts`, `client-ecs`, `client-ses`, `client-s3` and `client-route-53` (amended 2026-12-07), plus the repo's existing `axe-core`, `jsdom` and `vitest` versions.
 - `tooling/proof/tsconfig.json` and `vitest.config.ts`. Lint uses the root ESLint config, as `tooling/checks/gate` does. There is no `playwright.config.ts`: the harness drives Chromium through the Playwright library API (`chromium.launch`), with no trace, no video and no automatic screenshots; it takes masked screenshots itself.
 - `src/cli.ts`, `src/preflight.ts`, `src/zones.ts`, `src/filter.ts`, `src/out.ts`.
 - Root `package.json`: `"proof": "tsx tooling/proof/src/cli.ts"`, as `gate` and `check:boundaries` run. Imports use `.js` specifiers, as the rest of the repo does.
@@ -94,6 +94,7 @@ Nothing is read from a committed file except the zone literals.
 1. `PROOF_ZONE` is not the production zone from `zones.ts`, and equals the staging zone.
 2. Both URLs are `https`, and their hosts end with `.${PROOF_ZONE}`.
 3. STS `GetCallerIdentity` account equals `PROOF_ACCOUNT_ID`.
+   3b. Zone ownership (amended 2026-12-07): Route 53 `ListHostedZonesByName` for the staging zone literal (`MaxItems 1`) returns exactly that name, trailing dot ignored, as a public zone. This ties the run to the account that owns the staging zone. Every S3 call also names the caller's account as `ExpectedBucketOwner`.
 4. ECS `DescribeClusters` for `ch-staging` is `ACTIVE`, with a running task count of at least 1.
 5. SES `DescribeActiveReceiptRuleSet` returns `ch-staging-proof`, with a rule whose recipients are exactly `inbox.${PROOF_ZONE}`.
 6. The inbox bucket holds no message older than the run start (SES's set-up test object, `AMAZON_SES_SETUP_NOTIFICATION`, is ignored), or the owner confirms clearing it.
