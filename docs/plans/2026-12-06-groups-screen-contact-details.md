@@ -174,6 +174,16 @@ Found reviewing Task 9 (`2042f58`): the screen needed a form dialog, `packages/u
 - **Task 10 also:** All Contacts opens a contact's panel from `/contacts?person=<opaque id>` (the id is checked by the API as today: another community's id, a hidden contact or a child the caller may not see answers the same "not found" panel as now, and nothing about the person is put in the URL beyond the id); the group page's adult rows link "View contact" to it. Pin `u8`: a child row never gets the link.
 - **Task 9 file list** also covers `apps/admin/src/people-access.tsx` and its test (the admin reads the groups capabilities there).
 
+## Amendment A5 (2026-12-07): merge main after the Bulletins chunk
+
+Found when the pull request opened: it conflicts with `main`. PR #104 (media storage and Bulletins) merged first, with its own migration `0027_media_storage_bulletins` (it widens the custom-role permission CHECK with `bulletins.manage`) and the same catalogue, capabilities, nav, shell, route-count and docs files this chunk changes.
+
+- Merge `origin/main` into the branch with a merge commit (no rebase, no force push).
+- This chunk's migration becomes `0028`: delete `0027_last_outlaw_kid.sql`, its snapshot and journal entry, and generate again from the merged schema on top of main's `0027` snapshot; hand-append the same `GRANT UPDATE (gender, address) ON app.persons TO app;`. The CHECK holds the 14 keys: main's 12 (with `bulletins.manage`) plus `groups.manage`, `groups.export`. The SQL is otherwise the same as before.
+- The catalogue (`decide.ts`, `role.ts`, the access schema and their tests) keeps main's order and appends `groups.manage`, `groups.export` after `bulletins.manage`; the capabilities allow-lists, the admin nav, shell routes, `people-access.tsx`, the API route list and count, `architecture.md`, `docs/roadmap.md` and `docs/work-split.md` hold both chunks' entries.
+- Migration tests: `groups-contact-details-migration.integration.test.ts` caps at `idx <= 27` then `idx <= 28`; the 0026 test keeps a cap (whichever of main's and A2's forms, as long as it proves exactly `0026_` applied).
+- Then the full local gate, and every pin of this chunk again through `pinrun` (pins 1, 36, 46 patch the new `0028` file).
+
 ## Security-relevant settings: pin and weakening
 
 Each weakening is run once in a scratch tree by the reviewer agent's pin runner, the named test must fail, and the source is restored. Never committed.
