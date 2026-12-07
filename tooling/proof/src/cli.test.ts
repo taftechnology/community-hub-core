@@ -1,10 +1,40 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { PassThrough } from "node:stream";
 
-import { askHidden, readCommunitySlug, readSetupCode } from "./cli.js";
+import {
+  askHidden,
+  main,
+  readCommunitySlug,
+  readSetupCode,
+  REHEARSE_BUILD_ARGS,
+  runRehearse,
+  type RehearseEntry,
+} from "./cli.js";
 import { clearKnownValues, refusedKinds } from "./filter.js";
 import { InvalidCommunitySlug } from "./live.js";
+import type { Out } from "./out.js";
+
+// Counts how often the rehearsal's modules (which need a built workspace) are loaded at all.
+const loaded = vi.hoisted(() => ({ rehearse: 0, stack: 0 }));
+vi.mock("./rehearse.js", () => {
+  loaded.rehearse += 1;
+  return { rehearseCommand: vi.fn() };
+});
+vi.mock("./rehearse-stack.js", () => {
+  loaded.stack += 1;
+  return { startRealStack: vi.fn() };
+});
+
+function recordingOut() {
+  const lines: string[] = [];
+  const out: Out = {
+    log: (line) => void lines.push(line),
+    error: (error, step) => void lines.push(`error at ${step}: ${String(error)}`),
+    json: (value) => JSON.stringify(value),
+  };
+  return { out, lines };
+}
 
 const SLUG = "proof-0a1b2c3d";
 
@@ -96,5 +126,72 @@ describe("askHidden", () => {
     input.write("\u0003");
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(raised).toBe(1);
+  });
+});
+
+describe("the rehearsal's modules", () => {
+  it("are not loaded by importing the CLI or by any command but rehearse", async () => {
+    // preflight, run, go, selftest and report need no built workspace. The usage line is the one
+    // command that can run here with no AWS, no browser and no state.
+    expect(loaded).toEqual({ rehearse: 0, stack: 0 });
+    expect(await main([])).toBe(2);
+    expect(loaded).toEqual({ rehearse: 0, stack: 0 });
+  });
+
+  it("are loaded only after the build, by rehearse", async () => {
+    const order: string[] = [];
+    const { out } = recordingOut();
+    const entry: RehearseEntry = {
+      build: async () => {
+        order.push("build");
+        return true;
+      },
+      load: async () => {
+        order.push("load");
+        return async () => {
+          order.push("run");
+          return 0;
+        };
+      },
+    };
+    expect(await runRehearse({ keep: false }, out, entry)).toBe(0);
+    expect(order).toEqual(["build", "load", "run"]);
+  });
+
+  it("refuse with the one word build when the build fails, and load nothing", async () => {
+    const { out, lines } = recordingOut();
+    let didLoad = false;
+    const entry: RehearseEntry = {
+      build: async () => false,
+      load: async () => {
+        didLoad = true;
+        return async () => 0;
+      },
+    };
+    expect(await runRehearse({ keep: false }, out, entry)).toBe(1);
+    expect(lines).toEqual(["build"]);
+    expect(didLoad).toBe(false);
+  });
+
+  it("refuse with the one word build when loading them fails, with no stack and no path", async () => {
+    const { out, lines } = recordingOut();
+    const entry: RehearseEntry = {
+      build: async () => true,
+      load: async () => {
+        throw new Error("ERR_MODULE_NOT_FOUND /Users/someone/apps/api/dist/local-seams.js");
+      },
+    };
+    expect(await runRehearse({ keep: false }, out, entry)).toBe(1);
+    expect(lines).toEqual(["build"]);
+  });
+
+  it("build what the rehearsal runs, through turbo so it is cached", () => {
+    expect(REHEARSE_BUILD_ARGS).toEqual([
+      "exec",
+      "turbo",
+      "run",
+      "build",
+      "--filter=@community-hub/proof...",
+    ]);
   });
 });

@@ -1,13 +1,13 @@
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { realGoAws, realPreflightDeps } from "./aws.js";
 import { registerSecretValue, setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
 import { goCommand, type GoDeps } from "./go.js";
-import { rehearseCommand, type RehearseDeps } from "./rehearse.js";
-import { startRealStack } from "./rehearse-stack.js";
+import type { Cleanup, RehearsalStack, RehearseDeps } from "./rehearse.js";
 import { JOURNEYS } from "../journeys/index.js";
 import { parseCommunitySlug, parseGoArgs, parseRunArgs, runLive } from "./live.js";
 import { reportFromKeptRun } from "./report.js";
@@ -189,7 +189,9 @@ function realGoDeps(): GoDeps {
 }
 
 /** The real answers for `rehearse`: the local stack, a real browser, the real journeys. */
-function realRehearseDeps(): RehearseDeps {
+function realRehearseDeps(
+  startRealStack: (cleanup: Cleanup, out: Out) => Promise<RehearsalStack>,
+): RehearseDeps {
   return {
     startStack: (cleanup, out) => {
       // The API logs one JSON line per request with `console.log`. Those lines hold request ids,
@@ -239,6 +241,64 @@ function realRehearseDeps(): RehearseDeps {
   };
 }
 
+const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+
+/** The workspace build `rehearse` runs first: the packages it imports, through turbo (cached). */
+export const REHEARSE_BUILD_ARGS = [
+  "exec",
+  "turbo",
+  "run",
+  "build",
+  "--filter=@community-hub/proof...",
+];
+
+/** What `rehearse` needs from outside: the build, and the modules that need the build. */
+export interface RehearseEntry {
+  /** True when the workspace built. Prints nothing. */
+  build(): Promise<boolean>;
+  /** Loads the rehearsal's modules, which import built packages, and returns the command. */
+  load(): Promise<
+    (options: { only?: string | undefined; keep: boolean }, out: Out) => Promise<number>
+  >;
+}
+
+const realRehearseEntry: RehearseEntry = {
+  build: () =>
+    new Promise<boolean>((resolve) => {
+      const child = spawn("pnpm", REHEARSE_BUILD_ARGS, { cwd: REPO_ROOT, stdio: "ignore" });
+      child.once("error", () => resolve(false));
+      child.once("close", (code) => resolve(code === 0));
+    }),
+  load: async () => {
+    // Dynamic, so that no other command needs a built workspace.
+    const [{ rehearseCommand }, { startRealStack }] = await Promise.all([
+      import("./rehearse.js"),
+      import("./rehearse-stack.js"),
+    ]);
+    return (options, out) => rehearseCommand(options, realRehearseDeps(startRealStack), out);
+  },
+};
+
+/** Builds what the rehearsal runs, then runs it. Either step failing is the one word `build`. */
+export async function runRehearse(
+  options: { only?: string | undefined; keep: boolean },
+  out: Out,
+  entry: RehearseEntry = realRehearseEntry,
+): Promise<number> {
+  if (!(await entry.build())) {
+    out.log("build");
+    return 1;
+  }
+  let run;
+  try {
+    run = await entry.load();
+  } catch {
+    out.log("build");
+    return 1;
+  }
+  return run(options, out);
+}
+
 export async function main(argv: readonly string[]): Promise<number> {
   const out = createOut();
   const [command, ...rest] = argv;
@@ -265,7 +325,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       return 0;
     }
     if (command === "rehearse") {
-      return await rehearseCommand(parseRunArgs(rest), realRehearseDeps(), out);
+      return await runRehearse(parseRunArgs(rest), out);
     }
     if (command === "go") {
       return await goCommand(parseGoArgs(rest), realGoDeps(), out);
