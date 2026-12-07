@@ -10,6 +10,20 @@ import { goToScreen, openAdminRoot } from "../../src/screens.js";
 
 const STEP_TIMEOUT_MS = 30_000;
 
+// The shell's top-right control when nobody is signed in. Its visible text is "Sign in", but the
+// admin gives the link the accessible name below (apps/admin/src/shell-layout.tsx, renderLink).
+const SIGN_IN_LINK = "Sign in to your account";
+
+/**
+ * From the signed-out admin root, opens the sign-in form by clicking the shell's "Sign in" link.
+ * That is an in-app move, so it needs no deep link. An invitation link does not need this: the
+ * admin sends a visitor holding an invitation straight to the sign-in form.
+ */
+export async function openSignIn(page: Page): Promise<void> {
+  await page.getByRole("link", { name: SIGN_IN_LINK, exact: true }).click();
+  await page.getByLabel("Email", { exact: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
+}
+
 /** Email, "Send code", the code from the inbox, "Verify". Counts one email-code start. */
 export async function signInWithEmailCode(page: Page, ctx: JourneyContext): Promise<void> {
   ctx.startEmailCode();
@@ -98,10 +112,17 @@ export async function secondFactorWithBackupCode(page: Page, ctx: JourneyContext
   await page.getByRole("button", { name: "Continue", exact: true }).click();
 }
 
-export async function signOut(page: Page): Promise<void> {
+/**
+ * Signs out, then comes back to the sign-in form by the admin root. The admin ends a session by
+ * loading `/sign-in` afresh (apps/admin/src/sign-out.ts), which a hosted admin with no rewrite
+ * answers 403, so the form is reached from the root, as every other sign-in is.
+ */
+export async function signOut(page: Page, ctx: JourneyContext): Promise<void> {
   await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
-  await page.getByLabel("Email", { exact: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
+  await page.waitForURL((url) => url.pathname === "/sign-in", { timeout: STEP_TIMEOUT_MS });
+  await openAdminRoot(page, ctx.adminUrl);
+  await openSignIn(page);
 }
 
 /** Settings screens sit under a collapsible "Settings" group in the nav. */

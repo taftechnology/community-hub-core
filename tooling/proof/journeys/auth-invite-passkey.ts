@@ -18,7 +18,8 @@ export const authInvitePasskey: Journey = {
   role: "staff",
   // Accept, sign in, sign in with the passkey.
   emailCodeBudget: 3,
-  allow: { console: [], requests: [] },
+  // Signing out loads /sign-in afresh, which the hosted admin may refuse with 403.
+  allow: { console: ["/sign-in"], requests: ["/sign-in"] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
     const passkey = await addVirtualPasskey(page);
@@ -36,7 +37,7 @@ export const authInvitePasskey: Journey = {
       await page.getByText("Your passkeys").waitFor({ timeout: 30_000 });
       await ctx.checkScreens(page);
 
-      await signOut(page);
+      await signOut(page, ctx);
       await signInWithEmailCode(page, ctx);
       await secondFactorWithPasskey(page);
       await page.getByRole("button", { name: "Account", exact: true }).waitFor({ timeout: 30_000 });

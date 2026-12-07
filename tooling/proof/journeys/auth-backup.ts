@@ -16,7 +16,8 @@ export const authBackup: Journey = {
   role: "staff",
   // Accept, then one sign-in with the backup code.
   emailCodeBudget: 2,
-  allow: { console: [], requests: [] },
+  // Signing out loads /sign-in afresh, which the hosted admin may refuse with 403.
+  allow: { console: ["/sign-in"], requests: ["/sign-in"] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
     await openInvitation(page, ctx);
@@ -24,7 +25,7 @@ export const authBackup: Journey = {
     await acceptInvitation(page);
     await setUpAuthenticator(page, ctx);
     const before = ctx.store.backupCodesLeft(ctx.email);
-    await signOut(page);
+    await signOut(page, ctx);
     await signInWithEmailCode(page, ctx);
     await secondFactorWithBackupCode(page, ctx);
     if (ctx.store.backupCodesLeft(ctx.email) !== before - 1) {

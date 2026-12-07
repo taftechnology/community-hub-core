@@ -4,6 +4,7 @@ import type { JourneyContext } from "../../src/journey.js";
 import { openAdminRoot } from "../../src/screens.js";
 import { acceptInvitation, openInvitation } from "./invite.js";
 import {
+  openSignIn,
   secondFactorWithAuthenticator,
   setUpAuthenticator,
   signInWithEmailCode,
@@ -23,6 +24,7 @@ export async function startAsInvitee(page: Page, ctx: JourneyContext): Promise<v
  */
 export async function signInAsOwner(page: Page, ctx: JourneyContext): Promise<void> {
   await openAdminRoot(page, ctx.adminUrl);
+  await openSignIn(page);
   await signInWithEmailCode(page, ctx);
   await secondFactorWithAuthenticator(page, ctx);
   await page.getByRole("button", { name: "Account", exact: true }).waitFor({ timeout: 30_000 });

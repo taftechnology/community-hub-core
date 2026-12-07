@@ -1,5 +1,10 @@
 import type { Journey } from "../src/journey.js";
-import { enterSetupCode, setUpAuthenticator, signInWithEmailCode } from "./lib/sign-in.js";
+import {
+  enterSetupCode,
+  openSignIn,
+  setUpAuthenticator,
+  signInWithEmailCode,
+} from "./lib/sign-in.js";
 import { inviteUsers } from "./lib/invite.js";
 import { openAdminRoot } from "../src/screens.js";
 
@@ -14,6 +19,7 @@ export const authOwner: Journey = {
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
     await openAdminRoot(page, ctx.adminUrl);
+    await openSignIn(page);
     await signInWithEmailCode(page, ctx);
     await enterSetupCode(page, ctx);
     await setUpAuthenticator(page, ctx);
