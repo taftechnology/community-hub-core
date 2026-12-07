@@ -39,15 +39,37 @@ const ENV_NAMES = {
   inboxBucket: "PROOF_INBOX_BUCKET",
 } as const;
 
-/** A prompt whose typed characters are not echoed. */
-export function askHidden(question: string): Promise<string> {
+export interface PromptIo {
+  input: NodeJS.ReadableStream;
+  /** Called on Ctrl-C at the prompt. The default raises a process SIGINT. */
+  raiseSigint(): void;
+  write(text: string): void;
+}
+
+const REAL_IO: PromptIo = {
+  input: process.stdin,
+  raiseSigint: () => {
+    process.kill(process.pid, "SIGINT");
+  },
+  write: (text) => process.stdout.write(text),
+};
+
+/**
+ * A prompt whose typed characters are not echoed. Ctrl-C is turned back into a process SIGINT:
+ * readline would otherwise swallow it, and the evidence cleanup runs on that signal.
+ */
+export function askHidden(question: string, io: PromptIo = REAL_IO): Promise<string> {
   const muted = new Writable({ write: (_chunk, _encoding, done) => done() });
-  const rl = createInterface({ input: process.stdin, output: muted, terminal: true });
-  process.stdout.write(question);
+  const rl = createInterface({ input: io.input, output: muted, terminal: true });
+  io.write(question);
   return new Promise((resolve) => {
+    rl.on("SIGINT", () => {
+      rl.close();
+      io.raiseSigint();
+    });
     rl.question("", (answer) => {
       rl.close();
-      process.stdout.write("\n");
+      io.write("\n");
       resolve(answer.trim());
     });
   });

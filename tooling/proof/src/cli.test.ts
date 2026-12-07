@@ -1,6 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import { readCommunitySlug, readSetupCode } from "./cli.js";
+import { PassThrough } from "node:stream";
+
+import { askHidden, readCommunitySlug, readSetupCode } from "./cli.js";
 import { clearKnownValues, refusedKinds } from "./filter.js";
 import { InvalidCommunitySlug } from "./live.js";
 
@@ -66,5 +68,33 @@ describe("readSetupCode", () => {
     expect(code).toBe("synthetic-setup-word");
     expect(asked).toEqual(["Set-up code: "]);
     expect(refusedKinds("fill failed for synthetic-setup-word")).toContain("secret-value");
+  });
+});
+
+describe("askHidden", () => {
+  it("answers with the typed line, trimmed", async () => {
+    const input = new PassThrough();
+    const answer = askHidden("q: ", {
+      input,
+      raiseSigint: () => undefined,
+      write: () => undefined,
+    });
+    input.write("  typed value \n");
+    expect(await answer).toBe("typed value");
+  });
+
+  it("re-raises Ctrl-C as a process SIGINT, so the evidence cleanup runs", async () => {
+    const input = new PassThrough();
+    let raised = 0;
+    void askHidden("q: ", {
+      input,
+      raiseSigint: () => {
+        raised += 1;
+      },
+      write: () => undefined,
+    });
+    input.write("\u0003");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(raised).toBe(1);
   });
 });
