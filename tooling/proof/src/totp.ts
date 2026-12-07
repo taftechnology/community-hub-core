@@ -44,15 +44,25 @@ export interface TotpSource {
   next(identity: string, secret: string): Promise<string>;
 }
 
-export function createTotpSource(clock: {
-  now(): number;
-  sleep(ms: number): Promise<void>;
-}): TotpSource {
+/**
+ * `assumeUsedAt`, for a resume: the saved run may have used a code in the step that is still
+ * running, and the product never accepts a step twice. An identity with no use of its own yet is
+ * taken to have used a code at that time, so its first code comes from the step after it.
+ */
+export function createTotpSource(
+  clock: {
+    now(): number;
+    sleep(ms: number): Promise<void>;
+  },
+  options: { assumeUsedAt?: number } = {},
+): TotpSource {
   const lastStep = new Map<string, number>();
+  const assumed =
+    options.assumeUsedAt === undefined ? undefined : Math.floor(options.assumeUsedAt / STEP_MS);
   return {
     async next(identity, secret) {
       let step = Math.floor(clock.now() / STEP_MS);
-      const last = lastStep.get(identity);
+      const last = lastStep.get(identity) ?? assumed;
       if (last !== undefined && step <= last) {
         // A step is never reused: wait for the one after the last used.
         await clock.sleep((last + 1) * STEP_MS - clock.now());

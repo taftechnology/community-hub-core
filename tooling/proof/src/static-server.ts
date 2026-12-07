@@ -64,7 +64,10 @@ export async function serveStatic(root: string): Promise<StaticServer> {
     }
     res.writeHead(200, {
       "content-type": TYPES[extname(file)] ?? "application/octet-stream",
-      "cache-control": "no-store",
+      // As the CDN serves a build: hashed assets for good, the page itself always checked again.
+      "cache-control": file.includes(`${sep}assets${sep}`)
+        ? "public, max-age=31536000, immutable"
+        : "no-cache",
     });
     createReadStream(file).pipe(res);
   });

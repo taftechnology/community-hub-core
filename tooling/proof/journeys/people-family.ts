@@ -69,11 +69,15 @@ async function addEmergencyContacts(page: Page): Promise<void> {
 /** The minor's field is hidden. View asks for a fresh authenticator code, then shows the value. */
 async function viewMinorField(page: Page, ctx: JourneyContext): Promise<void> {
   await page.getByRole("button", { name: /^View date of birth for /, exact: false }).click();
-  await page.getByRole("heading", { name: "Confirm it's you" }).waitFor({ timeout: STEP_MS });
-  await confirmWithAuthenticator(page, ctx);
-  await page
-    .getByRole("button", { name: /^Hide date of birth for /, exact: false })
-    .waitFor({ timeout: STEP_MS });
+  // A run that has just signed in with its authenticator (a resume) is already fresh, and the
+  // admin shows the value at once. Only a run that is not fresh gets the confirmation first.
+  const confirm = page.getByRole("heading", { name: "Confirm it's you" });
+  const shown = page.getByRole("button", { name: /^Hide date of birth for /, exact: false });
+  await confirm.or(shown).first().waitFor({ timeout: STEP_MS });
+  if (await confirm.isVisible()) {
+    await confirmWithAuthenticator(page, ctx);
+  }
+  await shown.waitFor({ timeout: STEP_MS });
 }
 
 /**
@@ -97,8 +101,11 @@ async function hideAndRestoreFamily(page: Page, label: string): Promise<void> {
   await restore.click();
   await restore.waitFor({ state: "detached", timeout: STEP_MS });
   await page.getByLabel("Status", { exact: true }).selectOption({ label: "Active" });
+  // A resume runs this journey a second time in the same run, so two households may share the
+  // label by now. Either one is the restored family.
   await page
     .getByRole("button", { name: `View ${label}`, exact: true })
+    .first()
     .waitFor({ timeout: STEP_MS });
 }
 

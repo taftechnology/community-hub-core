@@ -138,6 +138,23 @@ export async function launchChromium(target: ProofTarget = stagingTarget): Promi
   return launchBrowser(target, chromium);
 }
 
+/**
+ * The rehearsal's browser. Playwright's own signal handlers would exit the process before the
+ * stack is down, so they are off: the rehearsal closes the browser itself, then the stack.
+ */
+async function launchRehearsalChromium(target: ProofTarget): Promise<BrowserHandle> {
+  const { chromium } = await import("@playwright/test");
+  return launchBrowser(target, {
+    launch: (options) =>
+      chromium.launch({
+        ...options,
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        handleSIGHUP: false,
+      }),
+  });
+}
+
 /** The real answers for `go`: AWS in ap-southeast-2, a real browser, the real journeys. */
 function realGoDeps(): GoDeps {
   return {
@@ -174,7 +191,7 @@ function realGoDeps(): GoDeps {
 function realRehearseDeps(): RehearseDeps {
   return {
     startStack: startRealStack,
-    launchBrowser: launchChromium,
+    launchBrowser: launchRehearsalChromium,
     runJourneys: (run) =>
       runLive({
         target: run.target,

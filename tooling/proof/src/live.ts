@@ -197,10 +197,14 @@ export async function runLive(run: LiveRun): Promise<number> {
       inboxBucket: run.inputs.inboxBucket,
       accountId: run.inputs.accountId,
     }),
-    totp: createTotpSource({
-      now: () => Date.now(),
-      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    }),
+    totp: createTotpSource(
+      {
+        now: () => Date.now(),
+        sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      },
+      // A resume may start within the step in which the saved run used its last code.
+      run.resume === undefined ? {} : { assumeUsedAt: Date.now() },
+    ),
     limiter,
     out: run.out,
   };

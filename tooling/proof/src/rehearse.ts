@@ -171,6 +171,10 @@ export async function rehearseCommand(
       exitSource,
     };
     const browser = await deps.launchBrowser(stack.target);
+    // Closed once, whichever comes first: the end of the run or a signal.
+    let closing: Promise<void> | undefined;
+    const closeBrowser = (): Promise<void> => (closing ??= browser.close());
+    cleanup.add(closeBrowser);
     try {
       let code = await deps.runJourneys({
         ...common,
@@ -196,7 +200,7 @@ export async function rehearseCommand(
       }
       return code;
     } finally {
-      await browser.close();
+      await closeBrowser();
     }
   } finally {
     stopListening();
