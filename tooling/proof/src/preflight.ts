@@ -1,3 +1,4 @@
+import type { Accounts } from "./accounts.js";
 import type { Out } from "./out.js";
 import type { Zones } from "./zones.js";
 
@@ -25,6 +26,8 @@ export interface InboxObject {
 /** Everything preflight touches outside the process. Tests stub it; `aws.ts` answers it for real. */
 export interface PreflightDeps {
   zones: Zones;
+  /** The account ids the committed staging and production tfvars name. */
+  accounts: Accounts;
   now(): Date;
   callerAccount(): Promise<string | undefined>;
   describeCluster(name: string): Promise<{ status?: string; runningTasks?: number } | undefined>;
@@ -106,9 +109,23 @@ export async function preflight(
   }
   out.log("inbox bucket: ok");
 
-  // 3. The AWS profile is in the staging account.
+  // 3. The AWS profile is in the staging account the repository commits, never the production one.
+  // PROOF_ACCOUNT_ID must agree with it, but it cannot stand in for it.
+  const committed = deps.accounts;
+  if (
+    !/^\d{12}$/.test(committed.staging) ||
+    !/^\d{12}$/.test(committed.prod) ||
+    committed.staging === committed.prod
+  ) {
+    throw new PreflightFailure("account-mismatch");
+  }
   const account = await deps.callerAccount();
-  if (account === undefined || account !== inputs.accountId) {
+  if (
+    account === undefined ||
+    account !== committed.staging ||
+    account === committed.prod ||
+    account !== inputs.accountId
+  ) {
     throw new PreflightFailure("account-mismatch");
   }
   out.log(`account: matches=true length=${account.length}`);

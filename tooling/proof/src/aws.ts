@@ -10,6 +10,7 @@ import {
 import { DescribeActiveReceiptRuleSetCommand, SESClient } from "@aws-sdk/client-ses";
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts";
 
+import { readAccounts } from "./accounts.js";
 import type { InboxDeps } from "./inbox.js";
 import { INBOX_PREFIX, type PreflightDeps } from "./preflight.js";
 import { readZones } from "./zones.js";
@@ -30,6 +31,7 @@ export function realPreflightDeps(
   const s3 = new S3Client({ region: REGION });
   return {
     zones: readZones(),
+    accounts: readAccounts(),
     now: () => new Date(),
     async callerAccount() {
       return (await sts.send(new GetCallerIdentityCommand({}))).Account;
