@@ -5289,7 +5289,7 @@ The self-test runs the harness helpers in a local browser against local fixtures
 
 The default run is, in order: `auth-owner`, `auth-invite-passkey`, `auth-backup`, `billing`, `billing-readonly`, `billing-checkout`, `people-contacts`, `people-family`, `engagement-mass-times`. Nothing is opt-in. A journey that fails is recorded with a masked screenshot, and the run goes on. The process exits non-zero if any journey failed.
 
-**The self-serve step (once per run's organisation).** Invitations and their acceptance are writes, which a self-serve organisation with no subscription refuses, so the organisation must still be on invoice while the first three journeys run. Before `billing` the harness stops and prints that the next journeys need `self_serve` mode. At that point run `billing-admin mode <organisation slug> self_serve` for the run's organisation (**Stripe billing → billing-admin commands → Mode**), check its exit code, then press Enter at the harness prompt. `billing` then shows "No active subscription", `billing-readonly` checks the read-only banner and that no write control shows, and `billing-checkout` starts a Stripe test-mode trial with Stripe's published test card and waits (up to 3 minutes) for the webhook to show the subscription as Active. The People and Mass Times journeys then wait (up to 3 minutes, reloading the admin) for their nav item, and fail with "plan not assigned after checkout" if the plan never arrives. If `billing-checkout` fails they are reported `skipped` with the note "needs billing-checkout" instead of timing out. `billing-checkout` refuses any Checkout page that is not a Stripe test-mode session.
+**The self-serve step (once per run's organisation).** Invitations and their acceptance are writes, which a self-serve organisation with no subscription refuses, so the organisation must still be on invoice while the first three journeys run. Before `billing` the harness stops and prints that the next journeys need `self_serve` mode. At that point run `billing-admin mode <organisation slug> self_serve` for the run's organisation (**Stripe billing → billing-admin commands → Mode**), check its exit code, then press Enter at the harness prompt. `billing` then shows "No active subscription", `billing-readonly` checks the read-only banner and that no write control shows, and `billing-checkout` starts a Stripe test-mode trial with Stripe's published test card and waits (up to 3 minutes) for the webhook to show the subscription as Active. The People and Mass Times journeys then wait (up to 3 minutes, reloading the admin) for their nav item, and fail with "plan not assigned after checkout" if the plan never arrives. A journey is reported `skipped` with the note "needs <name>" only when the journey it needs did not finish its flow: it threw, timed out or was itself skipped. A journey that finished its flow but recorded problems is still reported `failed`, and the journeys that need it run. Run the self-serve one-off first and check its exit code. Pressing Enter before it returns 0 makes `billing-readonly` fail (seen in a run). `billing-checkout` refuses any Checkout page that is not a Stripe test-mode session.
 
 Module toggles default to on once the plan is assigned (an organisation has no toggle row until someone switches a module off), so nothing is switched on in Module Toggles.
 
@@ -5305,13 +5305,19 @@ Open one received sign-in message from the inbox bucket and confirm it carries t
 
 ### Evidence and park
 
-Paste the report table (printed at the end of `pnpm proof run`, or by `pnpm proof report` for a kept run) into the pull request body, and nothing else from the run. It holds journey names, results, durations and counts only.
+Paste the report table (printed at the end of `pnpm proof run`, or by `pnpm proof report` for a kept run) into the pull request body, and nothing else from the run. It holds journey names, results, durations and counts. It ends with a **Problems** list. For each journey it gives the axe rule, its impact and count, the screen path with ids as `:id`, and up to three cleaned element selectors. It also lists failed requests by method, path and status, and console errors by category. It holds no hostname, query, body, node HTML or page text. Failure screenshots mask inputs, code displays, matching text and every iframe whole.
 
 Never put these in the pull request, a log, a screenshot or this runbook: an email code, a TOTP secret or code, a backup code, the set-up code, a token, an invitation link, a hostname, a slug, an account id, an owner address. Synthetic names on staging screens may appear in screenshots in the local folder only. If a value of that kind appears, stop and tell the project owner.
 
 Then park: commit `enable_database = false` and `desired_count = 0`, with no `service_image` in any committed file, and apply as in **Unpark apply** from that commit. Check that the Plan line only destroys. Finish with a plan that shows no changes. Record the park SHA, its completion time and the hours the cost clock ran. Delete the evidence folder and unset the held variables:
 
     unset PROOF_INBOX_BUCKET PROOF_ACCOUNT_ID PROOF_ZONE PROOF_API_URL PROOF_ADMIN_URL PROOF_OWNER_EMAIL PROOF_COMMUNITY_SLUG
+
+### Apply record
+
+- Unpark (task 7) at `07448273`, completed 2026-12-07 at about 00:15Z (the evening of 2026-12-06 local time). The follow-up plan showed no changes.
+- Park (task 8) at `41d2794c`, 2026-12-07 from 06:21Z to 06:25Z. The Plan line was 0 to add, 0 to change, 18 to destroy: the eight resources under `module.rds[0]`, the four db-ops resources and the six ECS ingress resources. The follow-up plan showed no changes (detailed exit code 0). A live read-only check found 0 RDS instances and 0 ECS services in `ch-staging`.
+- The cost clock ran about 6 hours 6 minutes (target 4, hard stop 24).
 
 ## Restore drill
 
