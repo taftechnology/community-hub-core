@@ -78,6 +78,22 @@ describe("describeError", () => {
     expect(text).not.toContain("Proofadult");
   });
 
+  it("cuts the first line before locator text, so no synthetic name is kept", () => {
+    const text = describeError(
+      new Error(
+        "locator.click: Error: strict mode violation: getByRole('button', { name: 'View Proofadult Proofabc' }) resolved to 2 elements:\n  1) ...",
+      ),
+      "people-contacts",
+    );
+    expect(text).toBe("Error at people-contacts: locator.click: Error: strict mode violation:");
+    expect(describeError(new Error("page.locator('#x Proofadult') failed"), "s")).not.toContain(
+      "Proofadult",
+    );
+    expect(describeError(new Error('waiting for locator("li") Proofadult'), "s")).not.toContain(
+      "Proofadult",
+    );
+  });
+
   it("never prints or records a registered set-up code from a fill timeout", () => {
     registerSecretValue("setup-code-xyz");
     const { out, stdout, stderr } = capture();
@@ -91,7 +107,7 @@ describe("describeError", () => {
 
   it("drops a first line that holds a registered value", () => {
     registerSecretValue("setup-code-xyz");
-    const text = describeError(new Error('fill "setup-code-xyz" timed out'), "auth-owner");
+    const text = describeError(new Error("fill setup-code-xyz timed out"), "auth-owner");
     expect(text).not.toContain("setup-code-xyz");
     expect(text).toBe("Error at auth-owner");
   });

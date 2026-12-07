@@ -94,6 +94,16 @@ export function safeMethod(method: string): string {
   return /^[A-Z]{3,7}$/.test(method) ? method : "OTHER";
 }
 
+/** Cuts text at its first quote character (straight, back-tick or curly), dropping the rest. */
+export function cutAtQuote(text: string): string {
+  return text.replace(/["'`\u2018-\u201f].*$/s, "");
+}
+
+/** Cuts a line at the first quote character or Playwright locator call, whichever comes first. */
+export function cutAtName(text: string): string {
+  return cutAtQuote(text.replace(/(?:getBy[A-Z]|locator\().*$/s, "")).trimEnd();
+}
+
 /**
  * The first characters of a console message, cut at its first quote character, with web addresses, host names, query strings and long
  * digit runs removed. If what is left would still be refused by the output filter (a zone, an
@@ -101,8 +111,7 @@ export function safeMethod(method: string): string {
  */
 export function safeCategory(text: string): string {
   // Anything after the first quote character is cut: it is where a contact's name would be.
-  const cleaned = text
-    .replace(/["'`\u2018-\u201f].*$/s, "")
+  const cleaned = cutAtQuote(text)
     .replace(/\bhttps?:\/\/\S+/gi, "(url)")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "(id)")
     .replace(/\S*[?#]\S*/g, "(query)")
