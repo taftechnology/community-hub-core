@@ -67,15 +67,6 @@ async function buildAdmin(outDir: string): Promise<void> {
 }
 
 export async function startRealStack(cleanup: Cleanup, out: Out): Promise<RehearsalStack> {
-  // The API logs one JSON line per request with `console.log`. Those lines hold request ids, and
-  // the harness prints only through its filter, so they are dropped for as long as the stack runs.
-  // The harness itself never uses `console.log`.
-  const originalLog = console.log;
-  console.log = () => undefined;
-  cleanup.add(() => {
-    console.log = originalLog;
-  });
-
   // A missing openssl and a busy port are named before anything slow starts.
   const certs = createRehearsalCerts();
   cleanup.add(() => certs.dispose());

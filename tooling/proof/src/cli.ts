@@ -190,7 +190,17 @@ function realGoDeps(): GoDeps {
 /** The real answers for `rehearse`: the local stack, a real browser, the real journeys. */
 function realRehearseDeps(): RehearseDeps {
   return {
-    startStack: startRealStack,
+    startStack: (cleanup, out) => {
+      // The API logs one JSON line per request with `console.log`. Those lines hold request ids,
+      // and the harness prints only through its filter, so they are dropped for as long as the
+      // stack runs. The harness itself prints through `out`, never `console.log`.
+      const originalLog = console.log;
+      console.log = () => undefined;
+      cleanup.add(() => {
+        console.log = originalLog;
+      });
+      return startRealStack(cleanup, out);
+    },
     launchBrowser: launchRehearsalChromium,
     runJourneys: (run) =>
       runLive({
