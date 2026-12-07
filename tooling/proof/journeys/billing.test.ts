@@ -38,6 +38,28 @@ describe("Stripe test mode only", () => {
     expect(isStripeTestCheckoutUrl("https://checkout.stripe.com/pay/cs_test_a1B2")).toBe(true);
   });
 
+  it("accepts the /g/pay/ shape Stripe returns now, with and without a fragment", () => {
+    expect(isStripeTestCheckoutUrl("https://checkout.stripe.com/g/pay/cs_test_abc123")).toBe(true);
+    expect(
+      isStripeTestCheckoutUrl("https://checkout.stripe.com/g/pay/cs_test_abc123#fidkdWxOYHwn"),
+    ).toBe(true);
+    expect(isStripeTestCheckoutUrl("https://checkout.stripe.com/c/pay/cs_test_abc123")).toBe(true);
+  });
+
+  it("refuses a bad first segment, extra segments and a live /g/ session", () => {
+    for (const bad of [
+      "https://checkout.stripe.com/g/pay/cs_live_abc123",
+      "https://checkout.stripe.com/gg/pay/cs_test_abc123",
+      "https://checkout.stripe.com/1/pay/cs_test_abc123",
+      "https://checkout.stripe.com/G/pay/cs_test_abc123",
+      "https://checkout.stripe.com/g/x/pay/cs_test_abc123",
+      "https://checkout.stripe.com/g/pay/cs_test_abc123/extra",
+      "https://checkout.stripe.com/g/pay/",
+    ]) {
+      expect(isStripeTestCheckoutUrl(bad)).toBe(false);
+    }
+  });
+
   it("refuses a live session, another host, http, a look-alike host and a bare path", () => {
     for (const bad of [
       "https://checkout.stripe.com/c/pay/cs_live_a1B2c3D4",

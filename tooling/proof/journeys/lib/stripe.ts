@@ -33,7 +33,8 @@ class NotTestCheckout extends Error {
   }
 }
 
-const TEST_PATH = /^\/(?:c\/)?pay\/cs_test_[A-Za-z0-9_]+$/;
+/** `/pay/`, `/c/pay/` and `/g/pay/`: Stripe puts one lowercase letter before `pay`. */
+const TEST_PATH = /^\/(?:[a-z]\/)?pay\/cs_test_[A-Za-z0-9_]+$/;
 
 /** Stripe's own host, https, no user, no port, and a `cs_test_` session. Anything else is refused. */
 export function isStripeTestCheckoutUrl(raw: string): boolean {
