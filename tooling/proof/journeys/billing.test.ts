@@ -141,38 +141,52 @@ describe("Stripe test mode only", () => {
     expect(ok.calls).toEqual(["fetch", "fulfill"]);
   });
 
-  function fakePage(url: string) {
+  const FRAME = 'iframe[title="Secure embedded form frame"]';
+  const NUMBER = 'input[autocomplete="cc-number"]';
+
+  function fakePage(url: string, options: { frame: boolean } = { frame: true }) {
     const calls: string[] = [];
     const fills: string[] = [];
-    function makeLocator(name: string): Record<string, unknown> {
-      const locator: Record<string, unknown> = {
-        fill: async (value: string) => {
-          calls.push(`fill:${name}`);
-          fills.push(value);
-        },
-        click: async () => void calls.push(`click:${name}`),
-        waitFor: async () => void calls.push(`waitFor:${name}`),
-        selectOption: async () => void calls.push(`selectOption:${name}`),
-        isVisible: async () => true,
-        or: () => locator,
-        first: () => locator,
+    function makeScope(scope: string) {
+      function makeLocator(name: string): Record<string, unknown> {
+        const label = `${scope}:${name}`;
+        const locator: Record<string, unknown> = {
+          fill: async (value: string) => {
+            calls.push(`fill:${label}`);
+            fills.push(value);
+          },
+          click: async () => void calls.push(`click:${label}`),
+          waitFor: async () => void calls.push(`waitFor:${label}`),
+          selectOption: async () => void calls.push(`selectOption:${label}`),
+          isVisible: async () => true,
+          count: async () => (name === FRAME && options.frame ? 1 : 0),
+          or: () => locator,
+          first: () => locator,
+        };
+        return locator;
+      }
+      return {
+        locator: (selector: string) => makeLocator(selector),
+        getByTestId: (id: string) => makeLocator(`testid:${id}`),
+        getByRole: () => makeLocator("role"),
+        getByLabel: (text: unknown) => makeLocator(`label:${String(text)}`),
       };
-      return locator;
     }
     const page = {
       url: () => url,
-      locator: (selector: string) => (calls.push(`locator:${selector}`), makeLocator(selector)),
-      getByPlaceholder: (text: unknown) => (
-        calls.push(`getByPlaceholder:${String(text)}`),
-        makeLocator(String(text))
-      ),
-      getByLabel: (text: unknown) => (
-        calls.push(`getByLabel:${String(text)}`),
-        makeLocator(String(text))
-      ),
-      getByRole: () => (calls.push("getByRole"), makeLocator("role")),
-      getByTestId: (id: string) => (calls.push(`getByTestId:${id}`), makeLocator(id)),
+      ...makeScope("page"),
+      frameLocator: (selector: string) => {
+        calls.push(`frameLocator:${selector}`);
+        return makeScope("frame");
+      },
     };
+    // Any call on the page before the URL check would show up here.
+    const record = (name: string, fn: (...args: never[]) => unknown) =>
+      ((...args: never[]) => (calls.push(`call:${name}`), fn(...args))) as never;
+    page.locator = record("locator", page.locator) as typeof page.locator;
+    page.getByTestId = record("getByTestId", page.getByTestId) as typeof page.getByTestId;
+    page.getByRole = record("getByRole", page.getByRole) as typeof page.getByRole;
+    page.getByLabel = record("getByLabel", page.getByLabel) as typeof page.getByLabel;
     return { page, calls, fills };
   }
 
@@ -188,19 +202,41 @@ describe("Stripe test mode only", () => {
     }
   });
 
-  it("waits for the card number field before touching anything else", async () => {
+  function interactions(calls: string[]) {
+    return calls.filter((c) => /^(waitFor|fill|click|selectOption):/.test(c));
+  }
+
+  it("waits for the form frame before touching anything else", async () => {
     const { page, calls } = fakePage(TEST_URL);
     await payWithTestCard(page as never, "proof@example.invalid");
-    const firstInteraction = calls.find((c) => /^(waitFor|fill|click|selectOption)/.test(c));
-    expect(firstInteraction).toBe("waitFor:#cardNumber");
-    expect(calls).toContain("selectOption:#billingCountry");
+    expect(interactions(calls)[0]).toBe(`waitFor:page:${FRAME}`);
+  });
+
+  it("fills the fields inside the embedded frame when it is there", async () => {
+    const { page, calls } = fakePage(TEST_URL, { frame: true });
+    await payWithTestCard(page as never, "proof@example.invalid");
+    expect(calls).toContain(`frameLocator:${FRAME}`);
+    expect(calls).toContain(`waitFor:frame:${NUMBER}`);
+    expect(calls).toContain(`fill:frame:${NUMBER}`);
+    expect(calls).toContain('fill:frame:input[autocomplete="cc-exp"]');
+    expect(calls).toContain('fill:frame:input[autocomplete="cc-csc"]');
+    expect(calls).toContain('selectOption:frame:select[autocomplete~="country"]');
+    expect(calls).toContain("click:frame:testid:payment-form-submit-button");
+    expect(calls.filter((c) => c.startsWith("fill:page:"))).toEqual([]);
+  });
+
+  it("fills the fields on the page for the older layout with no frame", async () => {
+    const { page, calls } = fakePage(TEST_URL, { frame: false });
+    await payWithTestCard(page as never, "proof@example.invalid");
+    expect(calls.some((c) => c.startsWith("frameLocator:"))).toBe(false);
+    expect(calls).toContain(`waitFor:page:${NUMBER}`);
+    expect(calls).toContain(`fill:page:${NUMBER}`);
+    expect(calls.filter((c) => c.startsWith("fill:frame:"))).toEqual([]);
   });
 
   it("types only Stripe's published test card on a test-mode Checkout", async () => {
-    const { page, calls, fills } = fakePage(TEST_URL);
+    const { page, fills } = fakePage(TEST_URL);
     await payWithTestCard(page as never, "proof@example.invalid");
-    expect(calls).toContain("fill:#cardNumber");
-    expect(fills).toContain("4242424242424242");
     expect(fills.filter((v) => /^\d{13,19}$/.test(v))).toEqual(["4242424242424242"]);
     expect(STRIPE_TEST_CARD_NUMBER).toBe("4242424242424242");
     const card = testCardFor(new Date(2026, 11, 6));

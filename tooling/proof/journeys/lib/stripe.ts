@@ -111,47 +111,50 @@ export async function guardCheckoutRoute(page: Page): Promise<void> {
   );
 }
 
+/** Stripe now renders the whole hosted form inside one embedded frame. */
+const FORM_FRAME = 'iframe[title="Secure embedded form frame"]';
+
 /**
  * Types the test card into Stripe's hosted Checkout, after proving the page is a test session.
- * The address check comes first, before any field is touched. Checkout's card inputs have
- * placeholders, not labels, so each field is found by its stable id or its placeholder.
+ * The address check comes first, before any field is touched. Stripe renders the form in an
+ * embedded frame, so the fields are looked up there, or on the page for the older layout, and are
+ * found by their autocomplete attributes.
  */
 export async function payWithTestCard(page: Page, email: string): Promise<void> {
   assertStripeTestCheckoutUrl(page.url());
   const card = testCardFor(new Date());
-  const cardNumber = page.locator("#cardNumber").or(page.getByPlaceholder(/^Card number$/i));
-  // The page renders late, so wait for the card field before looking at the others.
-  await cardNumber.waitFor({ state: "visible", timeout: 60_000 });
-  const emailField = page.locator("#email").or(page.getByLabel("Email", { exact: true }));
+  const frame = page.locator(FORM_FRAME);
+  // The page renders late, so wait for the frame (or the card field itself) before anything else.
+  await frame
+    .or(page.locator('input[autocomplete="cc-number"]'))
+    .first()
+    .waitFor({ state: "visible", timeout: 60_000 });
+  const scope = (await frame.count()) > 0 ? page.frameLocator(FORM_FRAME) : page;
+  const number = scope.locator('input[autocomplete="cc-number"]');
+  await number.waitFor({ state: "visible", timeout: 60_000 });
+  const emailField = scope.locator('input[autocomplete="email"]');
   if (await emailField.isVisible()) {
     await emailField.fill(email);
   }
-  await cardNumber.fill(card.number);
-  await page
-    .locator("#cardExpiry")
-    .or(page.getByPlaceholder(/^MM \/ YY$/i))
-    .fill(card.expiry);
-  await page
-    .locator("#cardCvc")
-    .or(page.getByPlaceholder(/^(Security code|CVC)$/i))
-    .fill(card.cvc);
-  const holder = page
-    .locator("#billingName")
-    .or(page.getByPlaceholder(/^(First and last name|Name on card)$/i));
+  await number.fill(card.number);
+  await scope.locator('input[autocomplete="cc-exp"]').fill(card.expiry);
+  await scope.locator('input[autocomplete="cc-csc"]').fill(card.cvc);
+  const holder = scope.locator('input[autocomplete="cc-name"]');
   if (await holder.isVisible()) {
     await holder.fill(card.name);
   }
-  const country = page.locator("#billingCountry");
+  const country = scope.locator('select[autocomplete~="country"]');
   if (await country.isVisible()) {
     await country.selectOption("AU");
   }
-  const postcode = page.locator("#billingPostalCode");
+  const postcode = scope.locator('input[autocomplete~="postal-code"]');
   if (await postcode.isVisible()) {
     await postcode.fill(card.postcode);
   }
-  await page
-    .getByTestId("hosted-payment-submit-button")
-    .or(page.getByRole("button", { name: /^(Start trial|Subscribe|Pay)/i }))
+  await scope
+    .getByTestId("payment-form-submit-button")
+    .or(scope.getByTestId("hosted-payment-submit-button"))
+    .or(scope.getByRole("button", { name: /^(Start trial|Subscribe|Pay)/i }))
     .first()
     .click();
 }
