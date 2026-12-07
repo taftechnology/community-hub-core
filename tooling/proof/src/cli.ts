@@ -3,7 +3,7 @@ import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
 
 import { realPreflightDeps } from "./aws.js";
-import { setKnownValues } from "./filter.js";
+import { registerSecretValue, setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
 import { JOURNEYS } from "../journeys/index.js";
 import { parseCommunitySlug, parseRunArgs, runLive } from "./live.js";
@@ -147,6 +147,7 @@ export async function main(argv: readonly string[]): Promise<number> {
               : await askHidden("Owner address (from provision-owner): ");
           const communitySlug = await readCommunitySlug();
           const setupCode = await askHidden("Set-up code: ");
+          registerSecretValue(setupCode);
           exitCode = await runLive({
             inputs,
             browser,

@@ -43,12 +43,36 @@ export function setKnownValues(values: {
 
 export function clearKnownValues(): void {
   known = NOTHING_KNOWN;
+  secretValues.clear();
+}
+
+const secretValues = new Set<string>();
+
+/**
+ * A secret the harness has just learned (set-up code, TOTP secret, a backup code, an invitation
+ * token). Any later text that holds it is refused, whatever else surrounds it. Memory only.
+ */
+export function registerSecretValue(value: string): void {
+  if (value !== "") {
+    secretValues.add(value);
+  }
 }
 
 // RFC 4648 base32 upper-case: the alphabet of the product's backup codes and TOTP secrets.
 const B32 = "[A-Z2-7]";
 
 const PATTERNS: readonly { kind: string; test: (text: string) => boolean }[] = [
+  {
+    kind: "secret-value",
+    test: (t) => {
+      for (const value of secretValues) {
+        if (t.includes(value)) {
+          return true;
+        }
+      }
+      return false;
+    },
+  },
   { kind: "email-code", test: (t) => /(?<!\d)\d{8}(?!\d)/.test(t) },
   { kind: "totp-code", test: (t) => /(?<!\d)\d{6}(?!\d)/.test(t) },
   {

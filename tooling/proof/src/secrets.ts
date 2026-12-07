@@ -1,5 +1,7 @@
 import { inspect } from "node:util";
 
+import { registerSecretValue } from "./filter.js";
+
 export type SecretKind = "totpSecret" | "setupCode" | "inviteLink";
 
 const HIDDEN = "[secret store: nothing shown]";
@@ -14,6 +16,11 @@ export class SecretStore {
 
   setSecret(identity: string, kind: SecretKind, value: string): void {
     this.#values.set(`${identity}\u0000${kind}`, value);
+    // The output filter learns it now, so no later line or error can carry it out.
+    registerSecretValue(value);
+    if (kind === "inviteLink") {
+      registerSecretValue(value.replace(/^#invite=/, ""));
+    }
   }
 
   getSecret(identity: string, kind: SecretKind): string | undefined {
@@ -22,6 +29,9 @@ export class SecretStore {
 
   setBackupCodes(identity: string, codes: readonly string[]): void {
     this.#backup.set(identity, [...codes]);
+    for (const code of codes) {
+      registerSecretValue(code);
+    }
   }
 
   takeBackupCode(identity: string): string | undefined {

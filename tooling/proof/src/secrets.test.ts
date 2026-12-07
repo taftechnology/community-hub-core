@@ -1,7 +1,8 @@
 import { inspect } from "node:util";
 
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
+import { clearKnownValues, refusedKinds } from "./filter.js";
 import { SecretStore } from "./secrets.js";
 
 const SECRET = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
@@ -46,5 +47,31 @@ describe("secret store", () => {
     for (const secret of [SECRET, BACKUP, LINK, SETUP, "tokenvalue123", "owner", "invitee"]) {
       expect(shown).not.toContain(secret);
     }
+  });
+});
+
+describe("secret store tells the output filter", () => {
+  afterEach(() => {
+    clearKnownValues();
+  });
+
+  it.each([
+    ["TOTP secret", "totpSecret", "tsecretvalue77"],
+    ["set-up code", "setupCode", "setup-code-value"],
+    ["invitation fragment", "inviteLink", "#invite=tokenvalue123"],
+  ] as const)("registers a %s", (_name, kind, value) => {
+    new SecretStore().setSecret("owner", kind, value);
+    expect(refusedKinds(`fill failed for ${value}`)).toContain("secret-value");
+  });
+
+  it("registers the invitation token on its own", () => {
+    new SecretStore().setSecret("invitee", "inviteLink", "#invite=tokenvalue123");
+    expect(refusedKinds("link tokenvalue123 here")).toContain("secret-value");
+  });
+
+  it("registers each backup code", () => {
+    new SecretStore().setBackupCodes("owner", ["firstbackup1", "secondbackup2"]);
+    expect(refusedKinds("typed firstbackup1")).toContain("secret-value");
+    expect(refusedKinds("typed secondbackup2")).toContain("secret-value");
   });
 });
