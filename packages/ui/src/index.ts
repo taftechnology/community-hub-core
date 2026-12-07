@@ -1,3 +1,9 @@
+export {
+  ActivityFeed,
+  formatActivityTime,
+  type ActivityEntry,
+  type ActivityFeedProps,
+} from "./activity-feed.js";
 export { Alert, AlertDescription, AlertTitle, alertVariants } from "./alert.js";
 export { AppShell, type AppShellProps } from "./app-shell.js";
 export { AppSidebar, type AppSidebarProps, type SidebarItem } from "./app-sidebar.js";
@@ -9,12 +15,15 @@ export {
   type Community,
   type CommunitySwitcherProps,
 } from "./community-switcher.js";
+export { ColourField, type ColourFieldProps } from "./colour-field.js";
+export { Combobox, type ComboboxOption, type ComboboxProps } from "./combobox.js";
 export { DataTable, type DataTableColumn, type DataTableProps } from "./data-table.js";
 export {
   DescriptionList,
   type DescriptionListItem,
   type DescriptionListProps,
 } from "./description-list.js";
+export { DropdownMenu, type DropdownMenuEntry, type DropdownMenuProps } from "./dropdown-menu.js";
 export { ConfirmDialog, type ConfirmDialogProps } from "./confirm-dialog.js";
 export { Drawer, type DrawerProps } from "./drawer.js";
 export { EmptyState, type EmptyStateProps } from "./empty-state.js";
@@ -25,8 +34,14 @@ export { Logo, type LogoProps } from "./logo.js";
 export { Pagination, type PaginationProps } from "./pagination.js";
 export { Panel, type PanelProps } from "./panel.js";
 export { RestrictedValue, type RestrictedValueProps } from "./restricted-value.js";
+export {
+  SearchableList,
+  type SearchableListItem,
+  type SearchableListProps,
+} from "./searchable-list.js";
 export { Select, type SelectProps } from "./select.js";
 export { Skeleton, type SkeletonProps } from "./skeleton.js";
+export { StatCard, type StatCardProps } from "./stat-card.js";
 export { StatusBadge, type StatusBadgeProps, type StatusBadgeTone } from "./status-badge.js";
 export { Switch, type SwitchProps } from "./switch.js";
 export {
@@ -40,6 +55,7 @@ export {
   TableRow,
 } from "./table.js";
 export { Textarea, type TextareaProps } from "./textarea.js";
+export { TONE_KEYS, TONE_NAMES, type ToneKey } from "./tone.js";
 export {
   THEME_STORAGE_KEY,
   applyTheme,
