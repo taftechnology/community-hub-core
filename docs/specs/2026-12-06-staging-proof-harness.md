@@ -2,6 +2,7 @@
 
 Slug: staging-proof-harness
 Status: approved (2026-12-06, Abdus Salam)
+Amended 2026-12-07 after review: the inbox bucket is a generated `ch-staging-proof-inbox-<suffix>` name, given to the harness as `PROOF_INBOX_BUCKET`; the server's email-code limit is 5 starts per address and purpose in any 60 minutes (`modules/core/identity/infrastructure/email-otp.ts`, `CODES_PER_HOUR`), and the harness stops itself at 4, one start short; the promise to retry a failed journey once with a fresh invitee was consciously dropped (a re-run needs a fresh owner, and `--resume` is planned in lane A row A13).
 Architecture refs: §23.3 (testing), §23.1 (no production data outside production); D16; AGENTS.md §6 (milestone proofs), §8
 Work split: lane A, row A1 (day one). Sensitive: authentication (it signs in as synthetic staff), and it adds a staging resource billed by the month.
 
@@ -33,7 +34,7 @@ These are my recommendations. Each needs the project owner's answer before appro
 In:
 
 - A new workspace package, `tooling/proof`. It runs Playwright on Chromium against the staging admin and API hostnames, given at run time and never stored. It includes:
-  - **Identities:** synthetic staff `proof-<journey>-<run>@inbox.<staging zone>`. The first owner signs in once, then invites **one staff user per journey**, so no address comes near the limit of 5 email codes per hour. The harness counts starts per address and stops before a fifth in an hour. Each identity's TOTP secret, backup codes and passkey live only in memory for that run.
+  - **Identities:** synthetic staff `proof-<journey>-<run>@inbox.<staging zone>`. The first owner signs in once, then invites **one staff user per journey**, so no address comes near the server's limit of 5 email codes per hour (`CODES_PER_HOUR` in `modules/core/identity/infrastructure/email-otp.ts`). The harness counts starts per address and stops itself before a fifth in an hour, so one start is always spare. Each identity's TOTP secret, backup codes and passkey live only in memory for that run.
   - **Email codes and invitations:** read from the inbox bucket. A message is used only if it is for that recipient, comes from the product's sending address, its `Authentication-Results` header shows `dkim=pass` for the sending domain and `dmarc=pass`, and its `X-SES-Spam-Verdict` and `X-SES-Virus-Verdict` headers are `PASS`. A sign-in message (subject "Your sign-in code") gives the 8-digit code. An invitation message gives the invite link. A spoofed message is ignored. Each message is deleted once read.
   - **TOTP:** RFC 6238 with `node:crypto` (about 30 lines; no new library). The secret is read from the API's set-up response during the run (the same value the screen shows under "can't scan?"). The product refuses a code from a 30-second step it has already accepted, so the harness remembers the last step used per identity and waits for the next one.
   - **Passkeys:** Chromium's virtual WebAuthn authenticator (CDP `WebAuthn.addVirtualAuthenticator`, user verification on).
@@ -63,7 +64,7 @@ In:
   - an SES receipt rule set and rule for `inbox.<staging zone>`;
   - an MX record;
   - an SES domain identity for the subdomain;
-  - a private S3 bucket `<name>-proof-inbox`: SSE-S3, all public access blocked, a TLS-only policy, writes allowed only to SES for this account's receipt rule, objects expiring after 1 day.
+  - a private S3 bucket with a generated `ch-staging-proof-inbox-<suffix>` name (S3 names are global; the harness is given it as `PROOF_INBOX_BUCKET`): SSE-S3, all public access blocked, a TLS-only policy, writes allowed only to SES for this account's receipt rule, objects expiring after 1 day.
 - A runbook section **Milestone proof (harness)** of at most about 150 lines: the owner's steps, the commands, and what to paste into the PR.
 - A pull-request evidence block: the report's Markdown table, nothing else. Evidence goes in the PR body (AGENTS.md §6). The runbook records only the applies.
 
@@ -163,12 +164,12 @@ Expected total: **under US$0.10 a month.** No NAT gateway, load balancer or inte
 
 ## Risks
 
-| Risk                                                                   | Mitigation                                                                                                                                                            |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Someone reads the inbox bucket and signs in as synthetic staging staff | Staging only, synthetic data only. Codes are single-use and short-lived. Messages are deleted on read and expire in a day. Read access needs the owner's AWS profile. |
-| The harness is pointed at production                                   | The account, cluster and zone checks all fail closed. Production has no inbox subdomain, so no code could arrive anyway.                                              |
-| Flaky browser steps waste an unpark window                             | Each journey is independent and retried once. `--only` re-runs one journey.                                                                                           |
-| A new screen ships without a journey                                   | Each chunk's PR names the milestone proof that covers it (AGENTS.md §8). The proof PR lists journeys added since the last one.                                        |
+| Risk                                                                   | Mitigation                                                                                                                                                                       |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Someone reads the inbox bucket and signs in as synthetic staging staff | Staging only, synthetic data only. Codes are single-use and short-lived. Messages are deleted on read and expire in a day. Read access needs the owner's AWS profile.            |
+| The harness is pointed at production                                   | The account, cluster and zone checks all fail closed. Production has no inbox subdomain, so no code could arrive anyway.                                                         |
+| Flaky browser steps waste an unpark window                             | Each journey is independent and is not retried: a failure is reported and the run moves on. `--only` re-runs one journey, after a fresh owner (lane A row A13 plans `--resume`). |
+| A new screen ships without a journey                                   | Each chunk's PR names the milestone proof that covers it (AGENTS.md §8). The proof PR lists journeys added since the last one.                                                   |
 
 ## Laravel parity
 
