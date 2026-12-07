@@ -36,7 +36,7 @@ describe("helper output goes through the output filter", () => {
     }
   });
 
-  it("no helper prints or writes by itself: only out.ts and the evidence writer do", () => {
+  it("no helper prints or writes by itself: only out.ts, the evidence writer and the state file do", () => {
     const sources = readdirSync(DIR).filter(
       (name) => name.endsWith(".ts") && !name.endsWith(".test.ts"),
     );
@@ -46,7 +46,9 @@ describe("helper output goes through the output filter", () => {
       if (!allowedToPrint.has(name)) {
         expect(text, name).not.toMatch(/console\.|process\.std(out|err)/);
       }
-      if (name !== "evidence.ts") {
+      // state.ts writes the one file that holds secrets, on purpose and not through the filter:
+      // it is 0600 in the run's 0700 folder, and its own tests pin that it never holds the code.
+      if (name !== "evidence.ts" && name !== "state.ts") {
         expect(text, name).not.toMatch(/writeFileSync|appendFileSync|createWriteStream/);
       }
     }

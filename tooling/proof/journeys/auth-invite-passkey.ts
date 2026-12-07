@@ -21,7 +21,8 @@ export const authInvitePasskey: Journey = {
   allow: { console: [SIGN_OUT_403.console], requests: [SIGN_OUT_403.request] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
-    const passkey = await addVirtualPasskey(page);
+    // A resume brings the passkey saved by the run it resumes.
+    const passkey = await addVirtualPasskey(page, ctx.store.getPasskeys(ctx.email));
     try {
       await startAsInvitee(page, ctx);
       await ctx.checkScreens(page);
@@ -41,6 +42,15 @@ export const authInvitePasskey: Journey = {
       await page.getByRole("button", { name: "Account", exact: true }).waitFor({ timeout: 30_000 });
       await ctx.checkScreens(page);
     } finally {
+      // Kept in the store, so the run's state can save it for a resume.
+      await passkey
+        .export()
+        .then((credentials) => {
+          if (credentials.length > 0) {
+            ctx.store.setPasskeys(ctx.email, credentials);
+          }
+        })
+        .catch(() => undefined);
       await passkey.remove().catch(() => undefined);
     }
   },

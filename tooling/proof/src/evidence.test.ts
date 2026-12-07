@@ -227,7 +227,7 @@ describe("PROOF_OUT", () => {
   });
 });
 
-describe("cleanup on exit and on a signal", () => {
+describe("what is kept at exit and on a signal", () => {
   function fakeProcess() {
     const listeners = new Map<string, () => void>();
     const exits: number[] = [];
@@ -245,34 +245,85 @@ describe("cleanup on exit and on a signal", () => {
     return createEvidence({ runId: "run-sig", keep, env: { PROOF_OUT: base }, out: quietOut() });
   }
 
-  it("deletes the folder on exit", () => {
+  it("deletes the folder on exit after a clean run", () => {
+    const evidence = made(false);
+    const { listeners, proc } = fakeProcess();
+    cleanupAtExit(evidence, proc);
+    evidence.markClean();
+    listeners.get("exit")?.();
+    expect(existsSync(evidence.dir)).toBe(false);
+  });
+
+  it("keeps the folder on exit after a failed run, without --keep", () => {
     const evidence = made(false);
     const { listeners, proc } = fakeProcess();
     cleanupAtExit(evidence, proc);
     listeners.get("exit")?.();
-    expect(existsSync(evidence.dir)).toBe(false);
+    expect(existsSync(evidence.dir)).toBe(true);
+    evidence.cleanup();
+  });
+
+  it("keeps the folder after a clean run with --keep", () => {
+    const evidence = made(true);
+    const { listeners, proc } = fakeProcess();
+    cleanupAtExit(evidence, proc);
+    evidence.markClean();
+    listeners.get("exit")?.();
+    expect(existsSync(evidence.dir)).toBe(true);
+    evidence.cleanup();
   });
 
   it.each([
     ["SIGINT", 130],
     ["SIGTERM", 143],
-  ])("deletes the folder on %s and exits %i", (signal, code) => {
+  ])("keeps the folder on %s, without --keep, and exits %i", (signal, code) => {
     const evidence = made(false);
     const { listeners, exits, proc } = fakeProcess();
     cleanupAtExit(evidence, proc);
     listeners.get(signal)?.();
-    expect(existsSync(evidence.dir)).toBe(false);
+    expect(existsSync(evidence.dir)).toBe(true);
     expect(exits).toEqual([code]);
+    evidence.cleanup();
   });
 
-  it("keeps the folder on a signal with --keep, and still exits", () => {
-    const evidence = made(true);
+  it("keeps the folder on a signal even after the run had been marked clean", () => {
+    const evidence = made(false);
     const { listeners, exits, proc } = fakeProcess();
     cleanupAtExit(evidence, proc);
+    evidence.markClean();
     listeners.get("SIGINT")?.();
     expect(existsSync(evidence.dir)).toBe(true);
     expect(exits).toEqual([130]);
     evidence.cleanup();
+  });
+});
+
+describe("an existing evidence folder", () => {
+  it("is reused for a resume, and refused when it is not a proof folder", () => {
+    const first = createEvidence({
+      runId: "run-again",
+      keep: true,
+      env: { PROOF_OUT: base },
+      out: quietOut(),
+    });
+    const again = createEvidence({
+      runId: "run-again",
+      keep: true,
+      env: {},
+      out: quietOut(),
+      existingDir: first.dir,
+    });
+    expect(again.dir).toBe(first.dir);
+    expect(() =>
+      createEvidence({
+        runId: "run-again",
+        keep: true,
+        env: {},
+        out: quietOut(),
+        existingDir: join(base, "somewhere-else"),
+      }),
+    ).toThrow(/proof folder/);
+    first.cleanup();
   });
 });
 

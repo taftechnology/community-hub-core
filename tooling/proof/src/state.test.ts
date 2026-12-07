@@ -1,0 +1,272 @@
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import { JOURNEYS } from "../journeys/index.js";
+import { clearKnownValues, refusedKinds } from "./filter.js";
+import { createLimiter } from "./limits.js";
+import type { PasskeyCredential } from "./passkey.js";
+import { SecretStore } from "./secrets.js";
+import {
+  STATE_FILE,
+  StateRefusal,
+  buildState,
+  loadState,
+  planResume,
+  restoreState,
+  writeState,
+  type RunState,
+} from "./state.js";
+
+const ZONE = "staging.example.invalid";
+const OWNER = `proof-owner-abcdefgh@inbox.${ZONE}`;
+const STAFF = `proof-invite-passkey-abcdefgh@inbox.${ZONE}`;
+const SETUP_CODE = "QWERTYUIOPASDFGH";
+const TOTP = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+const BACKUP = "ABCDEFGHJKLM";
+const TOKEN = "tok-9Zx.AbC_defGhi";
+const PASSKEY: PasskeyCredential = {
+  credentialId: "Y3JlZC1pZA==",
+  isResidentCredential: true,
+  rpId: "admin.example.invalid",
+  privateKey: "cHJpdmF0ZS1rZXktYnl0ZXM=",
+  userHandle: "dXNlcg==",
+  signCount: 2,
+};
+
+let base: string;
+let dir: string;
+beforeEach(() => {
+  base = mkdtempSync(join(tmpdir(), "proof-state-test-"));
+  dir = join(base, "ch-proof-abcdefgh");
+  mkdirSync(dir, { mode: 0o700 });
+  chmodSync(dir, 0o700);
+});
+afterEach(() => {
+  clearKnownValues();
+  rmSync(base, { recursive: true, force: true });
+});
+
+function fixture(journeys: RunState["journeys"] = []) {
+  const store = new SecretStore();
+  store.setSecret(OWNER, "setupCode", SETUP_CODE);
+  store.setSecret(OWNER, "totpSecret", TOTP);
+  store.setBackupCodes(OWNER, [BACKUP, "NOPQRSTUVWXY"]);
+  store.setSecret(STAFF, "inviteLink", `#invite=${TOKEN}`);
+  store.setPasskeys(STAFF, [PASSKEY]);
+  let now = 1_000_000;
+  const limiter = createLimiter(() => now);
+  limiter.recordStart(OWNER);
+  now += 60_000;
+  limiter.recordStart(STAFF);
+  const state = buildState({
+    target: "staging",
+    zone: ZONE,
+    runId: "abcdefgh",
+    ownerEmail: OWNER,
+    organisationSlug: "proof-11112222",
+    communitySlug: "proof-33334444",
+    store,
+    limiter,
+    journeys,
+  });
+  return { store, limiter, state };
+}
+
+const EXPECT = { zone: ZONE, target: "staging" } as const;
+
+describe("state file", () => {
+  it("round-trips through a 0600 file in the evidence folder", () => {
+    const { state } = fixture([{ name: "auth-owner", status: "passed", finished: true }]);
+    writeState(dir, state);
+    const file = join(dir, STATE_FILE);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(loadState(dir, EXPECT)).toEqual(state);
+    expect(state.identities[OWNER]?.totpSecret).toBe(TOTP);
+    expect(state.identities[OWNER]?.backupCodes).toEqual([BACKUP, "NOPQRSTUVWXY"]);
+    expect(state.identities[STAFF]?.passkeys).toEqual([PASSKEY]);
+    expect(state.emailStarts[OWNER]).toEqual([1_000_000]);
+    expect(state.emailStarts[STAFF]).toEqual([1_060_000]);
+  });
+
+  it("is written 0600 even over an older, wider file, and leaves no temp file", () => {
+    const file = join(dir, STATE_FILE);
+    writeFileSync(file, "old", { mode: 0o644 });
+    chmodSync(file, 0o644);
+    writeState(dir, fixture().state);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+    expect(statSync(dir).mode & 0o777).toBe(0o700);
+    expect(existsSync(`${file}.tmp`)).toBe(false);
+  });
+
+  it("never holds the set-up code", () => {
+    writeState(dir, fixture().state);
+    const text = readFileSync(join(dir, STATE_FILE), "utf8");
+    expect(text).not.toContain(SETUP_CODE);
+    expect(text.toLowerCase()).not.toContain("setupcode");
+  });
+
+  it("keeps an invitation link only for an identity that has not set up sign-in yet", () => {
+    const { store, limiter } = fixture();
+    store.setSecret(OWNER, "inviteLink", "#invite=ownertoken");
+    const state = buildState({
+      target: "staging",
+      zone: ZONE,
+      runId: "abcdefgh",
+      ownerEmail: OWNER,
+      organisationSlug: "proof-11112222",
+      communitySlug: "proof-33334444",
+      store,
+      limiter,
+      journeys: [],
+    });
+    expect(state.identities[STAFF]?.inviteLink).toBe(`#invite=${TOKEN}`);
+    expect(state.identities[OWNER]?.inviteLink).toBeUndefined();
+  });
+
+  it("restores the store and the limiter from the saved state", () => {
+    const { state } = fixture();
+    const store = new SecretStore();
+    let now = 1_100_000;
+    const limiter = createLimiter(() => now);
+    restoreState(state, store, limiter);
+    expect(store.getSecret(OWNER, "totpSecret")).toBe(TOTP);
+    expect(store.getSecret(OWNER, "setupCode")).toBeUndefined();
+    expect(store.backupCodesLeft(OWNER)).toBe(2);
+    expect(store.takeBackupCode(OWNER)).toBe(BACKUP);
+    expect(store.getSecret(STAFF, "inviteLink")).toBe(`#invite=${TOKEN}`);
+    expect(store.getPasskeys(STAFF)).toEqual([PASSKEY]);
+    expect(limiter.snapshot()[STAFF]).toEqual([1_060_000]);
+    now += 1;
+  });
+});
+
+describe("state refusals", () => {
+  it("state-missing: no file, or one that is not a state", () => {
+    expect(() => loadState(dir, EXPECT)).toThrow(StateRefusal);
+    try {
+      loadState(dir, EXPECT);
+    } catch (error) {
+      expect((error as StateRefusal).word).toBe("state-missing");
+    }
+    const file = join(dir, STATE_FILE);
+    writeFileSync(file, "not json", { mode: 0o600 });
+    expect(() => loadState(dir, EXPECT)).toThrow(/state-missing/);
+  });
+
+  it("state-mode: the file is not 0600", () => {
+    writeState(dir, fixture().state);
+    chmodSync(join(dir, STATE_FILE), 0o644);
+    expect(() => loadState(dir, EXPECT)).toThrow(/state-mode/);
+    chmodSync(join(dir, STATE_FILE), 0o640);
+    expect(() => loadState(dir, EXPECT)).toThrow(/state-mode/);
+  });
+
+  it("state-repo: the folder is not 0700", () => {
+    writeState(dir, fixture().state);
+    chmodSync(dir, 0o755);
+    expect(() => loadState(dir, EXPECT)).toThrow(/state-repo/);
+  });
+
+  it("state-repo: the folder is inside the repository, even with the right modes", () => {
+    const repo = fileURLToPath(new URL("../../../", import.meta.url));
+    const inside = mkdtempSync(join(repo, "tooling", "proof", ".state-repo-test-"));
+    try {
+      chmodSync(inside, 0o700);
+      writeState(inside, fixture().state);
+      expect(() => loadState(inside, EXPECT)).toThrow(/state-repo/);
+    } finally {
+      rmSync(inside, { recursive: true, force: true });
+    }
+  });
+
+  it("state-zone: written for another zone, another target, or an owner outside the zone", () => {
+    writeState(dir, fixture().state);
+    expect(() => loadState(dir, { zone: "other.example.invalid", target: "staging" })).toThrow(
+      /state-zone/,
+    );
+    expect(() => loadState(dir, { zone: ZONE, target: "local" })).toThrow(/state-zone/);
+    const state = fixture().state;
+    state.ownerEmail = "proof-owner-abcdefgh@inbox.other.example.invalid";
+    writeState(dir, state);
+    expect(() => loadState(dir, EXPECT)).toThrow(/state-zone/);
+  });
+
+  it("a refusal prints its word only", () => {
+    expect(new StateRefusal("state-mode").message).toBe("state-mode");
+  });
+});
+
+describe("loaded secrets and the output filter", () => {
+  it("refuses the TOTP secret, a backup code and an invitation token once loaded", () => {
+    writeState(dir, fixture().state);
+    clearKnownValues();
+    expect(refusedKinds(`x ${TOKEN} y`)).not.toContain("secret-value");
+    loadState(dir, EXPECT);
+    expect(refusedKinds(`x ${TOTP.toLowerCase()} y`)).toContain("secret-value");
+    expect(refusedKinds(`x ${BACKUP} y`)).toContain("secret-value");
+    expect(refusedKinds(`x ${TOKEN} y`)).toContain("secret-value");
+    expect(refusedKinds(`x #invite=${TOKEN} y`)).toContain("secret-value");
+    expect(refusedKinds(`x ${PASSKEY.privateKey} y`)).toContain("secret-value");
+  });
+});
+
+describe("planResume", () => {
+  const records = (names: string[]): RunState["journeys"] =>
+    names.map((name) => ({ name, status: "passed", finished: true }));
+  const upTo = (last: string): string[] => {
+    const names = JOURNEYS.map((journey) => journey.name);
+    return names.slice(0, names.indexOf(last) + 1);
+  };
+
+  it("resumes at people-family: earlier journeys are skipped and billing-checkout counts as finished", () => {
+    const { state } = fixture(records(upTo("people-contacts")));
+    const plan = planResume(state, JOURNEYS, "people-family");
+    expect(plan.journeys.map((journey) => journey.name)).toEqual([
+      "people-family",
+      "engagement-mass-times",
+    ]);
+    expect(plan.priorFinished).toContain("billing-checkout");
+    expect(plan.priorFinished).toContain("auth-owner");
+    expect(plan.skipSelfServe).toBe(true);
+    expect(plan.prior.map((record) => record.name)).toEqual(upTo("people-contacts"));
+  });
+
+  it("does not count a journey that did not finish, and keeps the mode step", () => {
+    const names = upTo("billing-readonly");
+    const { state } = fixture([
+      ...records(names),
+      { name: "billing-checkout", status: "failed", finished: false },
+    ]);
+    const plan = planResume(state, JOURNEYS, "billing-checkout");
+    expect(plan.skipSelfServe).toBe(false);
+    expect(plan.priorFinished).not.toContain("billing-checkout");
+  });
+
+  it("keeps the mode step when billing-checkout did not finish, resuming later", () => {
+    const { state } = fixture([
+      ...records(upTo("billing-readonly")),
+      { name: "billing-checkout", status: "failed", finished: false },
+      { name: "people-contacts", status: "skipped", finished: false },
+    ]);
+    expect(planResume(state, JOURNEYS, "people-contacts").skipSelfServe).toBe(false);
+  });
+
+  it("refuses the owner journey with resume-owner, and an unknown name", () => {
+    const { state } = fixture();
+    expect(() => planResume(state, JOURNEYS, "auth-owner")).toThrow(/resume-owner/);
+    expect(() => planResume(state, JOURNEYS, "no-such-journey")).toThrow(/resume-unknown/);
+  });
+});

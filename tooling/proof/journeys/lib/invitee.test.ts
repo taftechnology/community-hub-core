@@ -54,6 +54,20 @@ describe("startAsInvitee", () => {
   });
 });
 
+describe("startAsInvitee on a resume", () => {
+  it("signs in with the saved authenticator secret and does not open or accept an invitation", async () => {
+    const { page, log } = fakePage();
+    const ctx = fakeContext();
+    ctx.store.setSecret(ctx.email, "totpSecret", "FAKESECRET");
+    await startAsInvitee(page, ctx);
+    expect(log).not.toContain(`click ${ACCEPT}`);
+    expect(log).not.toContain("reload");
+    expect(log).not.toContain('click role(button,"Use an authenticator app",exact)');
+    expect(log).toContain('click role(button,"Verify",exact)');
+    expect(log).toContain('click role(button,"Confirm",exact)');
+  });
+});
+
 describe("openInvitation", () => {
   it("sets the fragment, then reloads in a separate call so the load has finished before the next step", async () => {
     const { page, log } = fakePage();

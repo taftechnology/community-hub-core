@@ -7,7 +7,7 @@ import { registerSecretValue, setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
 import { goCommand, type GoDeps } from "./go.js";
 import { JOURNEYS } from "../journeys/index.js";
-import { parseCommunitySlug, parseRunArgs, runLive } from "./live.js";
+import { parseCommunitySlug, parseGoArgs, parseRunArgs, runLive } from "./live.js";
 import { reportFromKeptRun } from "./report.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
 import { readZones } from "./zones.js";
@@ -154,6 +154,9 @@ function realGoDeps(): GoDeps {
         ownerEmail: run.ownerEmail,
         communitySlug: run.communitySlug,
         setupCode: run.setupCode,
+        organisationSlug: run.organisationSlug,
+        saveState: true,
+        ...(run.resume === undefined ? {} : { resume: run.resume }),
         only: run.only,
         keep: run.keep,
         out: run.out,
@@ -173,7 +176,7 @@ export async function main(argv: readonly string[]): Promise<number> {
     command !== "selftest"
   ) {
     out.log(
-      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--keep] | report",
+      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--keep] | go --resume name --out folder [--keep] | report",
     );
     return 2;
   }
@@ -187,7 +190,7 @@ export async function main(argv: readonly string[]): Promise<number> {
       return 0;
     }
     if (command === "go") {
-      return await goCommand(parseRunArgs(rest), realGoDeps(), out);
+      return await goCommand(parseGoArgs(rest), realGoDeps(), out);
     }
     const inputs = await loadInputs();
     const confirmClear = async (count: number): Promise<boolean> =>

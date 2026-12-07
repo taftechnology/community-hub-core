@@ -5,6 +5,15 @@ import { runAtSignal, type ExitSource } from "./evidence.js";
 import { refusedKinds, registerSecretValue, setKnownValues } from "./filter.js";
 import type { Out } from "./out.js";
 import { preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
+import {
+  assertResumable,
+  loadState,
+  planResume,
+  StateRefusal,
+  type ResumePlan,
+  type RunState,
+} from "./state.js";
+import { JOURNEYS } from "../journeys/index.js";
 import type { Zones } from "./zones.js";
 
 // `pnpm proof go`: one command for a staging run. It takes no typed values. It derives its inputs,
@@ -63,7 +72,11 @@ export interface GoRun {
   browser: BrowserHandle;
   ownerEmail: string;
   communitySlug: string;
-  setupCode: string;
+  organisationSlug: string;
+  /** Absent on a resume: the code was spent in the run being resumed. */
+  setupCode: string | undefined;
+  /** Set on a resume: the saved state, what to run again, and the folder to keep using. */
+  resume: { state: RunState; plan: ResumePlan; from: string; dir: string } | undefined;
   only: string | undefined;
   keep: boolean;
   out: Out;
@@ -224,12 +237,36 @@ async function setSelfServe(deps: GoDeps, organisationSlug: string, out: Out): P
 
 /** Returns the process exit code. Anything that is not a named refusal is thrown to the caller. */
 export async function goCommand(
-  options: { only?: string | undefined; keep: boolean },
+  options: {
+    only?: string | undefined;
+    keep: boolean;
+    resume?: string | undefined;
+    out?: string | undefined;
+  },
   deps: GoDeps,
   out: Out,
 ): Promise<number> {
   try {
+    if (options.resume !== undefined) {
+      // These are refused before anything is read or any AWS call is made.
+      if (options.only !== undefined) {
+        throw new GoFailure("resume-only");
+      }
+      assertResumable(JOURNEYS, options.resume);
+    }
     const zone = deps.zones.staging;
+    // A resume loads the saved state first, so a state that is refused stops the run before any
+    // AWS call. Loading registers every saved secret with the output filter.
+    let resume: GoRun["resume"];
+    let saved: RunState | undefined;
+    if (options.resume !== undefined && options.out !== undefined) {
+      saved = loadState(options.out, { zone, target: "staging" });
+      const plan = planResume(saved, JOURNEYS, options.resume);
+      resume = { state: saved, plan, from: options.resume, dir: options.out };
+      registerSecretValue(saved.ownerEmail);
+      registerSecretValue(saved.organisationSlug);
+      setKnownValues({ communitySlug: saved.communitySlug });
+    }
     const account = await deps.aws.callerAccount();
     if (account === undefined) {
       // Preflight turns an unknown account into its own refusal word.
@@ -259,13 +296,29 @@ export async function goCommand(
       throw new GoFailure("inbox-domain-not-configured");
     }
 
-    const identity = generateRunIdentity(zone);
-    registerSecretValue(identity.setupCode);
-    registerSecretValue(identity.ownerEmail);
-    registerSecretValue(identity.organisationSlug);
-    setKnownValues({ communitySlug: identity.communitySlug });
-
-    await provisionOwner(deps, identity, out);
+    // A resume does not make a new owner: it signs in again with the saved identities.
+    let identity: {
+      ownerEmail: string;
+      organisationSlug: string;
+      communitySlug: string;
+      setupCode: string | undefined;
+    };
+    if (saved === undefined) {
+      const fresh = generateRunIdentity(zone);
+      registerSecretValue(fresh.setupCode);
+      registerSecretValue(fresh.ownerEmail);
+      registerSecretValue(fresh.organisationSlug);
+      setKnownValues({ communitySlug: fresh.communitySlug });
+      await provisionOwner(deps, fresh, out);
+      identity = fresh;
+    } else {
+      identity = {
+        ownerEmail: saved.ownerEmail,
+        organisationSlug: saved.organisationSlug,
+        communitySlug: saved.communitySlug,
+        setupCode: undefined,
+      };
+    }
 
     const browser = await deps.launchBrowser();
     try {
@@ -274,7 +327,9 @@ export async function goCommand(
         browser,
         ownerEmail: identity.ownerEmail,
         communitySlug: identity.communitySlug,
+        organisationSlug: identity.organisationSlug,
         setupCode: identity.setupCode,
+        resume,
         only: options.only,
         keep: options.keep,
         out,
@@ -284,6 +339,10 @@ export async function goCommand(
       await browser.close();
     }
   } catch (error) {
+    if (error instanceof StateRefusal) {
+      out.log(error.word);
+      return 1;
+    }
     if (error instanceof GoFailure) {
       // A refusal word that is already printed (the mode step) is not printed twice.
       if (!error.word.startsWith("mode-failed")) {

@@ -1,3 +1,7 @@
+import { chmodSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { clearKnownValues, refusedKinds } from "./filter.js";
@@ -9,9 +13,12 @@ import {
   type GoDeps,
   type GoRun,
 } from "./go.js";
+import { createLimiter } from "./limits.js";
 import { runIdFromOwner } from "./live.js";
 import type { Out } from "./out.js";
 import type { PreflightDeps } from "./preflight.js";
+import { SecretStore } from "./secrets.js";
+import { buildState, writeState } from "./state.js";
 
 const PROD = "prod.example.invalid";
 const STAGING = "staging.example.invalid";
@@ -525,5 +532,131 @@ describe("generateRunIdentity", () => {
     const b = generateRunIdentity("staging.example.invalid");
     expect(a.setupCode).not.toBe(b.setupCode);
     expect(a.ownerEmail).not.toBe(b.ownerEmail);
+  });
+});
+
+describe("pnpm proof go --resume", () => {
+  const OWNER = `proof-owner-abcdefgh@inbox.${STAGING}`;
+  const TOTP = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
+  let base: string | undefined;
+
+  afterEach(() => {
+    if (base !== undefined) {
+      rmSync(base, { recursive: true, force: true });
+      base = undefined;
+    }
+  });
+
+  function saved(zone = STAGING, names: string[] = ["auth-owner"]): string {
+    base = mkdtempSync(join(tmpdir(), "proof-go-resume-"));
+    const dir = join(base, "ch-proof-abcdefgh");
+    mkdirSync(dir, { mode: 0o700 });
+    chmodSync(dir, 0o700);
+    const store = new SecretStore();
+    store.setSecret(OWNER, "totpSecret", TOTP);
+    const limiter = createLimiter();
+    limiter.recordStart(OWNER);
+    writeState(
+      dir,
+      buildState({
+        target: "staging",
+        zone,
+        runId: "abcdefgh",
+        ownerEmail: OWNER,
+        organisationSlug: "proof-11112222",
+        communitySlug: "proof-33334444",
+        store,
+        limiter,
+        journeys: names.map((name) => ({ name, status: "passed", finished: true })),
+      }),
+    );
+    return dir;
+  }
+
+  it("refuses the owner journey with resume-owner before it touches AWS or the folder", async () => {
+    const world = makeWorld();
+    const { out, lines } = recordingOut();
+    const exit = await goCommand(
+      { keep: false, resume: "auth-owner", out: "/nowhere" },
+      world.deps,
+      out,
+    );
+    expect(exit).toBe(1);
+    expect(lines).toEqual(["resume-owner"]);
+    expect(world.calls).toEqual([]);
+  });
+
+  it("refuses --only together with --resume", async () => {
+    const world = makeWorld();
+    const { out, lines } = recordingOut();
+    const exit = await goCommand(
+      { keep: false, only: "auth-backup", resume: "people-family", out: "/nowhere" },
+      world.deps,
+      out,
+    );
+    expect(exit).toBe(1);
+    expect(lines).toEqual(["resume-only"]);
+  });
+
+  it("prints the refusal word for a missing state, with nothing else", async () => {
+    const world = makeWorld();
+    const { out, lines } = recordingOut();
+    base = mkdtempSync(join(tmpdir(), "proof-go-resume-"));
+    const empty = join(base, "ch-proof-abcdefgh");
+    mkdirSync(empty, { mode: 0o700 });
+    const exit = await goCommand(
+      { keep: false, resume: "people-family", out: empty },
+      world.deps,
+      out,
+    );
+    expect(exit).toBe(1);
+    expect(lines).toEqual(["state-missing"]);
+    expect(world.calls).not.toContain("create");
+  });
+
+  it("refuses a state written for another zone", async () => {
+    const world = makeWorld();
+    const { out, lines } = recordingOut();
+    const dir = saved("other.example.invalid");
+    const exit = await goCommand(
+      { keep: false, resume: "people-family", out: dir },
+      world.deps,
+      out,
+    );
+    expect(exit).toBe(1);
+    expect(lines).toEqual(["state-zone"]);
+  });
+
+  it("resumes without a new owner: preflight runs, no secret is made, the saved identities are handed on", async () => {
+    const world = makeWorld();
+    const { out, lines } = recordingOut();
+    const dir = saved(STAGING, ["auth-owner", "billing-checkout"]);
+    const exit = await goCommand(
+      { keep: false, resume: "people-family", out: dir },
+      world.deps,
+      out,
+    );
+    expect(exit).toBe(0);
+    const names = world.calls.filter((call) => !call.startsWith("pf:"));
+    expect(names).toContain("sts");
+    expect(names).toContain("task-definition");
+    for (const never of ["create", "run:provision", "delete", "wait:provision"]) {
+      expect(names).not.toContain(never);
+    }
+    const [run] = world.runs;
+    expect(run?.ownerEmail).toBe(OWNER);
+    expect(run?.communitySlug).toBe("proof-33334444");
+    expect(run?.organisationSlug).toBe("proof-11112222");
+    expect(run?.setupCode).toBeUndefined();
+    expect(run?.resume?.from).toBe("people-family");
+    expect(run?.resume?.dir).toBe(dir);
+    expect(run?.resume?.plan.skipSelfServe).toBe(true);
+    expect(run?.resume?.plan.priorFinished).toContain("billing-checkout");
+    // The mode step on a resume uses the saved organisation, and still requires none.
+    expect(world.state.kms).toContain("proof-11112222");
+    const text = lines.join("\n").toLowerCase();
+    expect(text).not.toContain("@");
+    expect(text).not.toContain(TOTP.toLowerCase());
+    expect(refusedKinds(TOTP)).toContain("secret-value");
   });
 });

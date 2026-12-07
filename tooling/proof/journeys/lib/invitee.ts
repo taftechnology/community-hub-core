@@ -17,6 +17,12 @@ import {
  * the screen the admin shows once sign-in has finished).
  */
 export async function startAsInvitee(page: Page, ctx: JourneyContext): Promise<void> {
+  if (ctx.store.getSecret(ctx.email, "totpSecret") !== undefined) {
+    // A resumed identity: it set up two-step sign-in and accepted in the run being resumed, so
+    // it signs in again with an email code and its saved authenticator secret.
+    await signInAsOwner(page, ctx);
+    return;
+  }
   await openInvitation(page, ctx);
   await signInWithEmailCode(page, ctx);
   await setUpAuthenticator(page, ctx);

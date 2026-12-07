@@ -25,6 +25,9 @@ export interface Report {
 export interface Evidence {
   dir: string;
   writeReport(report: Report): void;
+  /** Says that every journey finished, so the folder may be deleted at exit unless --keep. */
+  markClean(): void;
+  isClean(): boolean;
   cleanup(): void;
 }
 
@@ -76,7 +79,7 @@ function realPathOfNearest(path: string): string {
  * True when the path is the repository or anywhere under it, after symlinks are resolved and, on
  * macOS and Windows, with case ignored. Evidence must never land in git.
  */
-function isInsideRepository(path: string): boolean {
+export function isInsideRepository(path: string): boolean {
   const fold = (value: string): string =>
     process.platform === "darwin" || process.platform === "win32" ? value.toLowerCase() : value;
   const from = relative(fold(realPathOfNearest(REPO_ROOT)), fold(realPathOfNearest(path)));
@@ -92,20 +95,40 @@ export function createEvidence(options: {
   keep: boolean;
   env: NodeJS.ProcessEnv;
   out: Out;
+  /** A folder an earlier run kept, reused by a resume. It must be a `ch-proof-` folder. */
+  existingDir?: string;
 }): Evidence {
   if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(options.runId)) {
     throw new Error("run id must be a plain name");
   }
-  const configured = options.env.PROOF_OUT;
-  const base = configured !== undefined && configured !== "" ? configured : tmpdir();
-  if (isInsideRepository(base)) {
-    throw new Error("PROOF_OUT must be outside the repository");
+  let dir: string;
+  if (options.existingDir !== undefined) {
+    dir = resolve(options.existingDir);
+    if (!basename(dir).startsWith("ch-proof-")) {
+      throw new Error("the folder is not a proof folder");
+    }
+    if (isInsideRepository(dir)) {
+      throw new Error("the proof folder must be outside the repository");
+    }
+  } else {
+    const configured = options.env.PROOF_OUT;
+    const base = configured !== undefined && configured !== "" ? configured : tmpdir();
+    if (isInsideRepository(base)) {
+      throw new Error("PROOF_OUT must be outside the repository");
+    }
+    dir = join(base, `ch-proof-${options.runId}`);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
   }
-  const dir = join(base, `ch-proof-${options.runId}`);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
+  let clean = false;
   return {
     dir,
+    markClean() {
+      clean = true;
+    },
+    isClean() {
+      return clean;
+    },
     writeReport(report) {
       // Both texts are checked before either file is written.
       const json = options.out.json(report);
@@ -178,14 +201,16 @@ export function runAtSignal(
 }
 
 /**
- * Deletes the run's folder when the process exits or is stopped with Ctrl-C or a terminate
- * signal, unless the run was started with --keep. A signal exits 130 or 143, the shell's codes.
+ * The folder is deleted at exit only after a run in which every journey finished (`markClean`),
+ * and not with --keep. A failed run keeps it, and so does a run stopped with Ctrl-C or a
+ * terminate signal, because a resume needs the saved state in it. A signal exits 130 or 143, the
+ * shell's codes.
  */
 export function cleanupAtExit(evidence: Evidence, proc: ExitSource = process): void {
   proc.once("exit", () => {
-    evidence.cleanup();
+    if (evidence.isClean()) {
+      evidence.cleanup();
+    }
   });
-  runAtSignal(proc, () => {
-    evidence.cleanup();
-  });
+  runAtSignal(proc, () => undefined);
 }

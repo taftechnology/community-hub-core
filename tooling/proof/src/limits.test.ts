@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { JOURNEYS } from "../journeys/index.js";
 import { createJourneyContext } from "./journey.js";
-import { createLimiter } from "./limits.js";
+import { createLimiter, waitForEmailStarts } from "./limits.js";
 import { SecretStore } from "./secrets.js";
 
 const MINUTE = 60_000;
@@ -84,5 +84,69 @@ describe("the default run's owner", () => {
     expect(() => {
       limiter.recordStart(base.ownerEmail);
     }).toThrow(/limit/);
+  });
+});
+
+describe("limiter state and the wait for a free start", () => {
+  it("snapshots the starts and loads them back", () => {
+    let now = 5_000_000;
+    const limiter = createLimiter(() => now);
+    limiter.recordStart("a");
+    now += 1000;
+    limiter.recordStart("a");
+    const snapshot = limiter.snapshot();
+    expect(snapshot).toEqual({ a: [5_000_000, 5_001_000] });
+    const other = createLimiter(() => now);
+    other.load(snapshot);
+    expect(other.snapshot()).toEqual(snapshot);
+  });
+
+  it("says how long until an address has room for what a journey needs", () => {
+    let now = 0;
+    const limiter = createLimiter(() => now);
+    for (let i = 0; i < 4; i += 1) {
+      limiter.recordStart("a");
+      now += MINUTE;
+    }
+    // Starts at 0, 1, 2, 3 minutes; now is minute 4. One free start comes when minute 0 ages out.
+    expect(limiter.msUntilFree("a", 1)).toBe(56 * MINUTE);
+    expect(limiter.msUntilFree("a", 2)).toBe(57 * MINUTE);
+    expect(limiter.msUntilFree("b", 3)).toBe(0);
+  });
+
+  it("waits, prints the wait without the address, and then goes on", async () => {
+    let now = 0;
+    const limiter = createLimiter(() => now);
+    for (let i = 0; i < 4; i += 1) {
+      limiter.recordStart("someone@example.invalid");
+    }
+    const lines: string[] = [];
+    const slept: number[] = [];
+    await waitForEmailStarts({
+      limiter,
+      needs: [{ address: "someone@example.invalid", starts: 1 }],
+      sleep: async (ms) => {
+        slept.push(ms);
+        now += ms;
+      },
+      log: (line) => void lines.push(line),
+    });
+    expect(slept).toEqual([60 * MINUTE]);
+    expect(lines).toEqual(["email-code limit: waiting 60 min for a free start"]);
+    expect(() => {
+      limiter.recordStart("someone@example.invalid");
+    }).not.toThrow();
+  });
+
+  it("does not wait when there is room", async () => {
+    const limiter = createLimiter(() => 0);
+    const slept: number[] = [];
+    await waitForEmailStarts({
+      limiter,
+      needs: [{ address: "a", starts: 1 }],
+      sleep: async (ms) => void slept.push(ms),
+      log: () => undefined,
+    });
+    expect(slept).toEqual([]);
   });
 });

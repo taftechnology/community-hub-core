@@ -7,7 +7,7 @@ import { createOut } from "./out.js";
 import { SecretStore } from "./secrets.js";
 import type { Journey, JourneyContext } from "./journey.js";
 import { createJourneyContext } from "./journey.js";
-import { runJourneys, selectJourneys, type RunnerDeps } from "./runner.js";
+import { runJourneys, selectFrom, selectJourneys, type RunnerDeps } from "./runner.js";
 import { JOURNEYS } from "../journeys/index.js";
 
 function silent() {
@@ -431,5 +431,75 @@ describe("what the report says about a failed journey", () => {
     const { deps } = makeDeps();
     const { results } = await runJourneys([journey("one", 1, async () => undefined)], deps);
     expect(results[0]?.diagnostics).toBeUndefined();
+  });
+});
+
+describe("a resumed run", () => {
+  it("counts journeys finished in the saved run for needs, and skips the self-serve step when told", async () => {
+    const { deps, calls } = makeDeps();
+    const onJourney: [string, boolean][] = [];
+    const journeys = [
+      { ...journey("family", 8, async () => undefined), needs: "checkout", needsSelfServe: true },
+    ];
+    const { results, exitCode } = await runJourneys(journeys, deps, {
+      priorFinished: ["checkout"],
+      skipSelfServe: true,
+      onJourney: (result, finished) => void onJourney.push([result.name, finished]),
+    });
+    expect(results.map((r) => r.status)).toEqual(["passed"]);
+    expect(exitCode).toBe(0);
+    expect(calls).not.toContain("pause");
+    expect(onJourney).toEqual([["family", true]]);
+  });
+
+  it("skips a journey whose need was not finished in the saved run", async () => {
+    const { deps } = makeDeps();
+    const { results } = await runJourneys(
+      [{ ...journey("family", 8, async () => undefined), needs: "checkout" }],
+      deps,
+      { priorFinished: [] },
+    );
+    expect(results[0]?.status).toBe("skipped");
+  });
+
+  it("still runs the self-serve step on a resume that is not told to skip it", async () => {
+    const { deps, calls } = makeDeps();
+    await runJourneys(
+      [{ ...journey("pay", 6, async () => undefined), needsSelfServe: true }],
+      deps,
+      { priorFinished: [], skipSelfServe: false },
+    );
+    expect(calls).toContain("pause");
+  });
+
+  it("reports each journey to the hook as it ends, finished or not", async () => {
+    const { deps } = makeDeps();
+    const seen: [string, boolean][] = [];
+    await runJourneys(
+      [
+        journey("a", 1, async () => undefined),
+        journey("b", 2, async () => {
+          throw new Error("boom");
+        }),
+      ],
+      deps,
+      { onJourney: (result, finished) => void seen.push([result.name, finished]) },
+    );
+    expect(seen).toEqual([
+      ["a", true],
+      ["b", false],
+    ]);
+  });
+});
+
+describe("selectFrom", () => {
+  it("keeps the named journey and every later one, in order", () => {
+    expect(selectFrom(JOURNEYS, "people-family").map((j) => j.name)).toEqual([
+      "people-family",
+      "engagement-mass-times",
+    ]);
+  });
+  it("refuses an unknown name", () => {
+    expect(() => selectFrom(JOURNEYS, "nope")).toThrow();
   });
 });
