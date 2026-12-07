@@ -222,8 +222,8 @@ describe("exportRosterCsv", () => {
 
           const parsedWithout = parseCsv(csvWithout);
           expect(parsedWithout).toEqual([
-            ["given_name", "family_name", "role"],
-            ["Alice", "Singer", "member"],
+            ["given_name", "family_name", "role", "email", "phone", "gender", "address"],
+            ["Alice", "Singer", "member", "", "", "", ""],
           ]);
 
           // No people.person.read audit event was written
@@ -242,9 +242,9 @@ describe("exportRosterCsv", () => {
 
           const parsedWith = parseCsv(csvWith);
           expect(parsedWith).toEqual([
-            ["given_name", "family_name", "role"],
-            ["Alice", "Singer", "member"],
-            ["Child 1", "", "leader"],
+            ["given_name", "family_name", "role", "email", "phone", "gender", "address"],
+            ["Alice", "Singer", "member", "", "", "", ""],
+            ["Child 1", "", "", "", "", "", ""],
           ]);
           expect(csvWith).not.toContain("Charlie");
           expect(csvWith).not.toContain("Smith");
@@ -454,10 +454,10 @@ describe("exportRosterCsv", () => {
 
           const parsed = parseCsv(csv);
           expect(parsed).toEqual([
-            ["given_name", "family_name", "role"],
-            ["Identical", "Name", "leader"],
-            ["Identical", "Name", "member"],
-            ["Child 1", "", "leader"],
+            ["given_name", "family_name", "role", "email", "phone", "gender", "address"],
+            ["Identical", "Name", "leader", "", "", "", ""],
+            ["Identical", "Name", "member", "", "", "", ""],
+            ["Child 1", "", "", "", "", "", ""],
           ]);
           expect(csv).not.toContain("Alex");
           expect(csv).not.toContain("Alpha");
@@ -600,7 +600,9 @@ describe("exportRosterCsv", () => {
             actorUserId,
           });
 
-          expect(csv).toBe('"given_name","family_name","role"\n');
+          expect(csv).toBe(
+            '"given_name","family_name","role","email","phone","gender","address"\n',
+          );
 
           const audit = await tx<{ action: string; target_ids: string[] }[]>`
             select action, target_ids::text[] as target_ids from app.audit_events
@@ -670,7 +672,9 @@ describe("exportRosterCsv", () => {
             actorUserId,
           });
 
-          expect(csv).toBe('"given_name","family_name","role"\n');
+          expect(csv).toBe(
+            '"given_name","family_name","role","email","phone","gender","address"\n',
+          );
 
           // Under admin the same group is one row: the label, and no name of the minor.
           const adminCsv = await exportRosterCsv(tx, kms, KEY_ARN, {
@@ -678,7 +682,9 @@ describe("exportRosterCsv", () => {
             childView: "admin",
             actorUserId,
           });
-          expect(adminCsv).toBe('"given_name","family_name","role"\n"Child 1","","member"\n');
+          expect(adminCsv).toBe(
+            '"given_name","family_name","role","email","phone","gender","address"\n"Child 1","","","","","",""\n',
+          );
           expect(adminCsv).not.toContain("OnlyMinor");
         });
       });
@@ -935,8 +941,8 @@ describe("exportRosterCsv", () => {
 
           const parsed = parseCsv(csv);
           expect(parsed).toEqual([
-            ["given_name", "family_name", "role"],
-            ["Bob", "Archived", "member"],
+            ["given_name", "family_name", "role", "email", "phone", "gender", "address"],
+            ["Bob", "Archived", "member", "", "", "", ""],
           ]);
         });
       });

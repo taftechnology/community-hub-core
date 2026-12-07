@@ -49,6 +49,8 @@ export { DEFAULT_GROUP_COLOUR, GROUP_COLOURS, type GroupColour } from "../domain
 export {
   activeGroupsForPersons,
   addMember,
+  addMembers,
+  MAX_MEMBERS_PER_BATCH,
   removeMember,
   setMemberRole,
   listMembers,
@@ -57,6 +59,7 @@ export {
   type GroupMemberRole,
   type GroupMemberRecord,
   type AddMemberInput,
+  type AddMembersInput,
   type RemoveMemberInput,
   type SetMemberRoleInput,
   type ListMembersInput,

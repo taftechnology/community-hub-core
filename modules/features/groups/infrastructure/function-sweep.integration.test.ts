@@ -79,6 +79,8 @@ const GROUPS_EXPORTS: Record<string, Entry> = {
   DEFAULT_GROUP_COLOUR: ["type-or-constant", "a constant tone key"],
   activeGroupsForPersons: ["checked", "group ids and names for people the view may show"],
   addMember: ["writer", "a minor member is a Community Admin's; the answer is ids and a role"],
+  addMembers: ["writer", "a batch adds adults only; a child's id is not found; the answer is ids"],
+  MAX_MEMBERS_PER_BATCH: ["type-or-constant", "a constant number"],
   removeMember: ["writer", "a minor member is a Community Admin's; the answer is a boolean"],
   setMemberRole: ["writer", "a minor member is a Community Admin's; the answer is nothing"],
   listMembers: ["checked", "a minor is counted, or an id and a label for a Community Admin"],
@@ -561,6 +563,22 @@ addForEachChild("addMember", true, (x, childId) =>
     now: NOW,
     actorUserId: x.actor,
     childView: x.view,
+  }),
+);
+add("addMembers", false, "adult", (x) =>
+  groups.addMembers(x.tx, {
+    groupId: x.t.otherGroupId,
+    personIds: [x.t.adultId],
+    now: NOW,
+    actorUserId: x.actor,
+  }),
+);
+addForEachChild("addMembers", false, (x, childId) =>
+  groups.addMembers(x.tx, {
+    groupId: x.t.groupId,
+    personIds: [x.t.adultId, childId],
+    now: NOW,
+    actorUserId: x.actor,
   }),
 );
 addForEachChild("removeMember", true, (x, childId) =>

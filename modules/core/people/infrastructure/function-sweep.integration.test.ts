@@ -126,6 +126,7 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   openCommunityField: ["adult-only", "opens one value of a non-person row; takes no person id"],
   readRosterNames: ["checked", "adults by name; a minor is only counted, or an id and a label"],
   visiblePersonIds: ["checked", "ids only; a minor's id only for a Community Admin"],
+  readRosterContacts: ["minor-refused", "a minor has no row; adults' contact details only"],
   readLinkedContacts: ["checked", "a minor is absent, or { minor: true } for a Community Admin"],
   createLifeEvent: ["writer", "returns an id and a version"],
   listLifeEvents: ["checked", "a minor's events are ids only, for a Community Admin only"],
@@ -163,6 +164,8 @@ const GROUPS_EXPORTS: Record<string, Entry> = {
   DEFAULT_GROUP_COLOUR: ["covered-by-GS", "a constant tone key; classified in the groups sweep"],
   activeGroupsForPersons: ["covered-by-GS", "takes childView; called under both views in GS"],
   addMember: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
+  addMembers: ["covered-by-GS", "adults only; a child's id is not found; called in GS"],
+  MAX_MEMBERS_PER_BATCH: ["covered-by-GS", "a constant number; classified in the groups sweep"],
   removeMember: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
   setMemberRole: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
   listMembers: ["covered-by-GS", "takes childView; called under both views in GS"],
@@ -651,6 +654,14 @@ add("readRosterNames", true, "", (x) =>
     personIds: [x.t.adultId, ...x.t.childIds],
     childView: x.view,
     actorUserId: x.actor,
+  }),
+);
+addForEachChild("readRosterContacts", false, (x, child) =>
+  people.readRosterContacts(x.tx, x.kms, KEY_ARN, { personIds: [child.id] }),
+);
+add("readRosterContacts", false, "adult and children", (x) =>
+  people.readRosterContacts(x.tx, x.kms, KEY_ARN, {
+    personIds: [x.t.adultId, ...x.t.childIds],
   }),
 );
 add("visiblePersonIds", true, "", (x) =>

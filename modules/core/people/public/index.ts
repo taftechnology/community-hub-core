@@ -166,6 +166,12 @@ export {
   type OpenMinorFieldInput,
 } from "../infrastructure/minor-field.js";
 export { readRosterNames, visiblePersonIds } from "../infrastructure/roster-names.js";
+// The email, phone, gender and address of adults for a roster file. A minor is never read.
+export {
+  readRosterContacts,
+  type ReadRosterContactsInput,
+  type RosterContact,
+} from "../infrastructure/roster-contacts.js";
 export {
   readLinkedContacts,
   type LinkedContact,
