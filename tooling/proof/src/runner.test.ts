@@ -306,6 +306,35 @@ describe("the self-serve step", () => {
   });
 });
 
+describe("a self-serve step that fails", () => {
+  it("skips the journeys that need it and their dependants, still runs the rest, and exits 1", async () => {
+    const { deps, calls } = makeDeps();
+    deps.pause = async () => {
+      calls.push("pause");
+      throw new Error("mode");
+    };
+    const journeys = [
+      journey("invite", 1, async () => undefined),
+      { ...journey("pay", 2, async () => undefined), needsSelfServe: true },
+      { ...journey("after-pay", 3, async () => undefined), needs: "pay" },
+      journey("other", 4, async () => undefined),
+      { ...journey("pay-again", 5, async () => undefined), needsSelfServe: true },
+    ];
+    const { results, exitCode } = await runJourneys(journeys, deps);
+    expect(calls.filter((c) => c === "pause")).toHaveLength(1);
+    expect(results.map((r) => [r.name, r.status])).toEqual([
+      ["invite", "passed"],
+      ["pay", "skipped"],
+      ["after-pay", "skipped"],
+      ["other", "passed"],
+      ["pay-again", "skipped"],
+    ]);
+    expect(calls).not.toContain("open:pay");
+    expect(calls).not.toContain("open:pay-again");
+    expect(exitCode).toBe(1);
+  });
+});
+
 describe("createJourneyContext", () => {
   function base() {
     return {

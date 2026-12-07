@@ -4,9 +4,15 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { cleanupAtExit, createEvidence, type Report } from "./evidence.js";
+import {
+  CLEANUP_CAP_MS,
+  cleanupAtExit,
+  createEvidence,
+  runAtSignal,
+  type Report,
+} from "./evidence.js";
 import { clearKnownValues, FilterRefusal, setKnownValues } from "./filter.js";
 import { createOut } from "./out.js";
 
@@ -267,5 +273,87 @@ describe("cleanup on exit and on a signal", () => {
     expect(existsSync(evidence.dir)).toBe(true);
     expect(exits).toEqual([130]);
     evidence.cleanup();
+  });
+});
+
+describe("runAtSignal", () => {
+  function fake() {
+    const listeners = new Map<string, () => void>();
+    const removed: string[] = [];
+    const exits: number[] = [];
+    return {
+      listeners,
+      removed,
+      exits,
+      proc: {
+        once: (event: string, listener: () => void) => void listeners.set(event, listener),
+        off: (event: string) => void removed.push(event),
+        exit: (code: number) => void exits.push(code),
+      },
+    };
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("exits at once when the cleanup is synchronous", () => {
+    const { listeners, exits, proc } = fake();
+    let ran = false;
+    runAtSignal(proc, () => {
+      ran = true;
+    });
+    listeners.get("SIGTERM")?.();
+    expect(ran).toBe(true);
+    expect(exits).toEqual([143]);
+  });
+
+  it("awaits an async cleanup before it exits", async () => {
+    const { listeners, exits, proc } = fake();
+    let finish: () => void = () => undefined;
+    runAtSignal(
+      proc,
+      () =>
+        new Promise<void>((resolve) => {
+          finish = resolve;
+        }),
+    );
+    listeners.get("SIGINT")?.();
+    await Promise.resolve();
+    expect(exits).toEqual([]);
+    finish();
+    await vi.waitFor(() => {
+      expect(exits).toEqual([130]);
+    });
+  });
+
+  it("exits after the cap when the cleanup never finishes", async () => {
+    vi.useFakeTimers();
+    const { listeners, exits, proc } = fake();
+    runAtSignal(proc, () => new Promise<void>(() => undefined));
+    listeners.get("SIGINT")?.();
+    await vi.advanceTimersByTimeAsync(CLEANUP_CAP_MS - 1);
+    expect(exits).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(exits).toEqual([130]);
+    expect(CLEANUP_CAP_MS).toBe(15_000);
+  });
+
+  it("exits even when the cleanup rejects", async () => {
+    const { listeners, exits, proc } = fake();
+    runAtSignal(proc, async () => {
+      throw new Error("boom");
+    });
+    listeners.get("SIGINT")?.();
+    await vi.waitFor(() => {
+      expect(exits).toEqual([130]);
+    });
+  });
+
+  it("returns a function that takes the listeners off again", () => {
+    const { removed, proc } = fake();
+    const stop = runAtSignal(proc, () => undefined);
+    stop();
+    expect(removed.sort()).toEqual(["SIGINT", "SIGTERM"]);
   });
 });

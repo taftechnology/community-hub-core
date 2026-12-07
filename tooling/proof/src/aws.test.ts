@@ -1,6 +1,8 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
-import { realInboxDeps, realPreflightDeps, type S3Like } from "./aws.js";
+import { realGoAws, realInboxDeps, realPreflightDeps, type S3Like, type SendLike } from "./aws.js";
 
 const OWNER = "111111111111";
 const BUCKET = "ch-staging-proof-inbox-20261206abc";
@@ -52,5 +54,172 @@ describe("every S3 call names the expected bucket owner", () => {
     for (const call of inputs) {
       expect(call.input.ExpectedBucketOwner).toBe(OWNER);
     }
+  });
+});
+
+describe("go's AWS calls", () => {
+  function recorder(answer: (name: string, input: Record<string, unknown>) => unknown) {
+    const calls: { name: string; input: Record<string, unknown> }[] = [];
+    const client: SendLike = {
+      async send(command) {
+        const { constructor, input } = command as {
+          constructor: { name: string };
+          input: Record<string, unknown>;
+        };
+        calls.push({ name: constructor.name, input });
+        return answer(constructor.name, input);
+      },
+    };
+    return { client, calls };
+  }
+
+  class NotFound extends Error {
+    constructor() {
+      super("gone");
+      this.name = "ResourceNotFoundException";
+    }
+  }
+
+  it("pins every client it creates to ap-southeast-2", () => {
+    const source = readFileSync(new URL("./aws.ts", import.meta.url), "utf8");
+    const creations = [...source.matchAll(/new (\w+Client)\(\{([^}]*)\}\)/g)];
+    expect(creations.length).toBeGreaterThanOrEqual(10);
+    for (const [, name, options] of creations) {
+      // Route 53 is a global service, signed in us-east-1. Everything else is Sydney.
+      const expected = name === "Route53Client" ? 'region: "us-east-1"' : "region: REGION";
+      expect(options, name).toContain(expected);
+    }
+  });
+
+  it("lists only the proof inbox buckets, in Sydney", async () => {
+    const { client, calls } = recorder(() => ({
+      Buckets: [{ Name: "ch-staging-proof-inbox-aaa" }, { Name: "other" }],
+    }));
+    const aws = realGoAws({ s3: client });
+    expect(await aws.listInboxBuckets()).toEqual(["ch-staging-proof-inbox-aaa"]);
+    expect(calls[0]?.name).toBe("ListBucketsCommand");
+    expect(calls[0]?.input.BucketRegion).toBe("ap-southeast-2");
+    expect(calls[0]?.input.Prefix).toBe("ch-staging-proof-inbox-");
+  });
+
+  it("finds the inbox domain in the service's current task definition, as a boolean", async () => {
+    for (const [environment, expected] of [
+      [[{ name: "PROOF_INBOX_DOMAIN", value: "inbox.x.invalid" }], true],
+      [[{ name: "PROOF_INBOX_DOMAIN", value: "" }], false],
+      [[{ name: "OTHER", value: "v" }], false],
+    ] as const) {
+      const { client, calls } = recorder((name) =>
+        name === "DescribeServicesCommand"
+          ? { services: [{ taskDefinition: "arn:td:1" }] }
+          : { taskDefinition: { containerDefinitions: [{ name: "service", environment }] } },
+      );
+      expect(await realGoAws({ ecs: client }).serviceHasInboxDomain()).toBe(expected);
+      expect(calls.map((call) => call.name)).toEqual([
+        "DescribeServicesCommand",
+        "DescribeTaskDefinitionCommand",
+      ]);
+      expect(calls[1]?.input.taskDefinition).toBe("arn:td:1");
+    }
+  });
+
+  it("creates the secret under the app secret's key, and returns its ARN", async () => {
+    const { client, calls } = recorder((name) =>
+      name === "DescribeSecretCommand" ? { KmsKeyId: "key-1" } : { ARN: "arn:secret" },
+    );
+    const arn = await realGoAws({ secrets: client }).createProvisionSecret("n", "v");
+    expect(arn).toBe("arn:secret");
+    expect(calls[0]?.input.SecretId).toBe("ch-staging-app");
+    expect(calls[1]?.name).toBe("CreateSecretCommand");
+    expect(calls[1]?.input).toEqual({ Name: "n", KmsKeyId: "key-1", SecretString: "v" });
+  });
+
+  it("deletes without a recovery window, and treats a missing secret as deleted", async () => {
+    const { client, calls } = recorder(() => ({}));
+    await realGoAws({ secrets: client }).deleteSecret("n");
+    expect(calls[0]?.input).toEqual({ SecretId: "n", ForceDeleteWithoutRecovery: true });
+    const missing: SendLike = {
+      async send() {
+        throw new NotFound();
+      },
+    };
+    await expect(realGoAws({ secrets: missing }).deleteSecret("n")).resolves.toBeUndefined();
+    expect(await realGoAws({ secrets: missing }).secretExists("n")).toBe(false);
+  });
+
+  it("runs the one-off on the service's own network and task definition", async () => {
+    const { client, calls } = recorder((name) =>
+      name === "DescribeServicesCommand"
+        ? {
+            services: [
+              {
+                networkConfiguration: {
+                  awsvpcConfiguration: { subnets: ["s-1"], securityGroups: ["sg-1"] },
+                },
+              },
+            ],
+          }
+        : { tasks: [{ taskArn: "arn:aws:ecs:ap-southeast-2:1:task/ch-staging/abc123" }] },
+    );
+    const id = await realGoAws({ ecs: client }).runOneOff({
+      command: ["node", "/app/x.js"],
+      env: { A: "b" },
+    });
+    expect(id).toBe("abc123");
+    expect(calls[1]?.name).toBe("RunTaskCommand");
+    expect(calls[1]?.input).toMatchObject({
+      cluster: "ch-staging",
+      taskDefinition: "ch-staging",
+      launchType: "FARGATE",
+      networkConfiguration: {
+        awsvpcConfiguration: {
+          subnets: ["s-1"],
+          securityGroups: ["sg-1"],
+          assignPublicIp: "ENABLED",
+        },
+      },
+      overrides: {
+        containerOverrides: [
+          {
+            name: "service",
+            command: ["node", "/app/x.js"],
+            environment: [{ name: "A", value: "b" }],
+          },
+        ],
+      },
+    });
+  });
+
+  it("returns only the first word of the first log line", async () => {
+    const { client, calls } = recorder(() => ({
+      events: [{ message: "created secret-looking-text more words" }],
+    }));
+    const word = await realGoAws({ logs: client }).firstLogWord("abc123");
+    expect(word).toBe("created");
+    expect(calls[0]?.input.logGroupName).toBe("/community-hub/ch-staging/service");
+    expect(calls[0]?.input.logStreamName).toBe("service/service/abc123");
+  });
+
+  it("waits for the log to appear, then gives up with undefined", async () => {
+    let tries = 0;
+    const { client } = recorder(() => {
+      tries += 1;
+      if (tries < 3) {
+        throw new NotFound();
+      }
+      return { events: [] };
+    });
+    const word = await realGoAws({ logs: client, sleep: async () => undefined }).firstLogWord("t");
+    expect(word).toBeUndefined();
+    expect(tries).toBe(6);
+  });
+
+  it("polls DescribeTasks until the task is stopped", async () => {
+    let polls = 0;
+    const { client } = recorder(() => {
+      polls += 1;
+      return { tasks: [{ lastStatus: polls < 3 ? "RUNNING" : "STOPPED" }] };
+    });
+    await realGoAws({ ecs: client, sleep: async () => undefined }).waitStopped("t");
+    expect(polls).toBe(3);
   });
 });

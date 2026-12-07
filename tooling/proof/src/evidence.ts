@@ -121,10 +121,60 @@ export function createEvidence(options: {
   };
 }
 
+/** The longest an async cleanup may take once a signal arrives. Then the process exits anyway. */
+export const CLEANUP_CAP_MS = 15_000;
+
 /** The part of `process` the cleanup uses, so a test can give it a fake. */
 export interface ExitSource {
   once(event: "exit" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
   exit(code: number): unknown;
+  off?(event: "SIGINT" | "SIGTERM", listener: () => void): unknown;
+}
+
+/**
+ * On Ctrl-C or a terminate signal, runs the cleanup and then exits 130 or 143, the shell's codes.
+ * A cleanup that returns a promise is awaited first, for at most `capMs`, and a cleanup that
+ * fails does not stop the exit. A synchronous cleanup exits at once. Returns a function that takes
+ * the listeners off again.
+ */
+export function runAtSignal(
+  proc: ExitSource,
+  cleanup: () => void | Promise<void>,
+  capMs: number = CLEANUP_CAP_MS,
+): () => void {
+  const added: { signal: "SIGINT" | "SIGTERM"; listener: () => void }[] = [];
+  for (const [signal, code] of [
+    ["SIGINT", 130],
+    ["SIGTERM", 143],
+  ] as const) {
+    const listener = (): void => {
+      let pending: void | Promise<void>;
+      try {
+        pending = cleanup();
+      } catch {
+        pending = undefined;
+      }
+      if (!(pending instanceof Promise)) {
+        proc.exit(code);
+        return;
+      }
+      let timer: NodeJS.Timeout | undefined;
+      const cap = new Promise<void>((resolve) => {
+        timer = setTimeout(resolve, capMs);
+      });
+      void Promise.race([pending.catch(() => undefined), cap]).finally(() => {
+        clearTimeout(timer);
+        proc.exit(code);
+      });
+    };
+    proc.once(signal, listener);
+    added.push({ signal, listener });
+  }
+  return () => {
+    for (const { signal, listener } of added) {
+      proc.off?.(signal, listener);
+    }
+  };
 }
 
 /**
@@ -135,13 +185,7 @@ export function cleanupAtExit(evidence: Evidence, proc: ExitSource = process): v
   proc.once("exit", () => {
     evidence.cleanup();
   });
-  for (const [signal, code] of [
-    ["SIGINT", 130],
-    ["SIGTERM", 143],
-  ] as const) {
-    proc.once(signal, () => {
-      evidence.cleanup();
-      proc.exit(code);
-    });
-  }
+  runAtSignal(proc, () => {
+    evidence.cleanup();
+  });
 }

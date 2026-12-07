@@ -178,7 +178,7 @@ export async function runJourneys(
   const results: JourneyResult[] = [];
   // Journeys whose flow ran to its end. One that finished but recorded problems is in here too.
   const finished = new Set<string>();
-  let confirmedSelfServe = false;
+  let selfServe: "unconfirmed" | "confirmed" | "failed" = "unconfirmed";
   for (const journey of journeys) {
     if (journey.needs !== undefined && !finished.has(journey.needs)) {
       deps.out.log(`journey ${journey.name}: skipped (needs ${journey.needs})`);
@@ -191,9 +191,25 @@ export async function runJourneys(
       });
       continue;
     }
-    if (journey.needsSelfServe === true && !confirmedSelfServe) {
-      await deps.pause(SELF_SERVE_STEP);
-      confirmedSelfServe = true;
+    if (journey.needsSelfServe === true && selfServe === "unconfirmed") {
+      // A step that throws did not happen. Its journeys are skipped, and so are their dependants.
+      try {
+        await deps.pause(SELF_SERVE_STEP);
+        selfServe = "confirmed";
+      } catch {
+        selfServe = "failed";
+      }
+    }
+    if (journey.needsSelfServe === true && selfServe === "failed") {
+      deps.out.log(`journey ${journey.name}: skipped (self-serve step failed)`);
+      results.push({
+        name: journey.name,
+        status: "skipped",
+        durationMs: 0,
+        checks: {},
+        note: "self-serve step failed",
+      });
+      continue;
     }
     const ran = await runOne(journey, deps);
     if (ran.finished) {
@@ -201,5 +217,6 @@ export async function runJourneys(
     }
     results.push(ran.result);
   }
-  return { results, exitCode: results.some((result) => result.status === "failed") ? 1 : 0 };
+  const failed = selfServe === "failed" || results.some((result) => result.status === "failed");
+  return { results, exitCode: failed ? 1 : 0 };
 }

@@ -1,0 +1,296 @@
+import { randomBytes, randomInt } from "node:crypto";
+
+import type { BrowserHandle } from "./cli.js";
+import { runAtSignal, type ExitSource } from "./evidence.js";
+import { refusedKinds, registerSecretValue, setKnownValues } from "./filter.js";
+import type { Out } from "./out.js";
+import { preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
+import type { Zones } from "./zones.js";
+
+// `pnpm proof go`: one command for a staging run. It takes no typed values. It derives its inputs,
+// runs A1's preflight, gives a synthetic owner a set-up code through provision-owner, and runs the
+// journeys. It prints lengths, booleans and result words only.
+
+/** The one fixed provision secret name (the name the task role is granted on). */
+export const PROVISION_SECRET_NAME = "ch-staging-provision-owner";
+const WAIT_STEP_MS = 2_000;
+const WAIT_LIMIT_MS = 60_000;
+/** One-off result words are plain lower-case words like `created`, with no digits. */
+const RESULT_WORD = /^[a-z_]{1,24}$/;
+
+/** A refusal or failure that has one word to print. */
+export class GoFailure extends Error {
+  readonly word: string;
+  constructor(word: string) {
+    super(word);
+    this.name = "GoFailure";
+    this.word = word;
+  }
+}
+
+/** A command for the staging service's task definition, run as a one-off. */
+export interface OneOff {
+  command: string[];
+  env?: Record<string, string>;
+}
+
+/** Everything `go` asks of AWS beyond preflight. Tests give fakes; `aws.ts` answers it for real. */
+export interface GoAws {
+  callerAccount(): Promise<string | undefined>;
+  /** Names of the buckets that start with the proof inbox's prefix. */
+  listInboxBuckets(): Promise<string[]>;
+  /** True when the staging service's current task definition sets PROOF_INBOX_DOMAIN. */
+  serviceHasInboxDomain(): Promise<boolean>;
+  secretExists(name: string): Promise<boolean>;
+  /** Creates the secret under the staging secrets key. Returns its ARN. */
+  createProvisionSecret(name: string, value: string): Promise<string>;
+  /** Deletes without a recovery window. A secret that is already gone is not an error. */
+  deleteSecret(name: string): Promise<void>;
+  /** Starts the one-off and returns the task id. */
+  runOneOff(oneOff: OneOff): Promise<string>;
+  waitStopped(taskId: string): Promise<void>;
+  /** Only the first word of the task's log, or undefined when it wrote nothing. */
+  firstLogWord(taskId: string): Promise<string | undefined>;
+}
+
+export interface Clock {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+
+export interface GoRun {
+  inputs: ProofInputs;
+  browser: BrowserHandle;
+  ownerEmail: string;
+  communitySlug: string;
+  setupCode: string;
+  only: string | undefined;
+  keep: boolean;
+  out: Out;
+  /** The runner's self-serve step. It throws when the step did not happen. */
+  pause(message: string): Promise<void>;
+}
+
+export interface GoDeps {
+  aws: GoAws;
+  zones: Zones;
+  preflightDeps(
+    inboxBucket: string,
+    account: string,
+    confirmClear: (count: number) => Promise<boolean>,
+  ): PreflightDeps;
+  clock: Clock;
+  proc: ExitSource;
+  launchBrowser(): Promise<BrowserHandle>;
+  runJourneys(run: GoRun): Promise<number>;
+}
+
+export interface RunIdentity {
+  ownerEmail: string;
+  organisationSlug: string;
+  communitySlug: string;
+  setupCode: string;
+}
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+/**
+ * A fresh owner address, two slugs and a set-up code. The code is made the way the product makes
+ * one: 16 characters of RFC 4648 base32 from random bytes. This file does not import the identity
+ * module, which would put the product's database code into the harness. A test pins that the
+ * product's own normaliser accepts what is made here.
+ */
+export function generateRunIdentity(zone: string): RunIdentity {
+  let letters = "";
+  for (let i = 0; i < 8; i += 1) {
+    letters += String.fromCharCode(97 + randomInt(26));
+  }
+  let setupCode = "";
+  for (const byte of randomBytes(16)) {
+    setupCode += BASE32.charAt(byte & 0x1f);
+  }
+  return {
+    ownerEmail: `proof-owner-${letters}@inbox.${zone}`,
+    organisationSlug: `proof-${randomBytes(4).toString("hex")}`,
+    communitySlug: `proof-${randomBytes(4).toString("hex")}`,
+    setupCode,
+  };
+}
+
+/** A one-off's first log word, made safe to print. */
+function safeWord(word: string | undefined): string {
+  if (word === undefined || word === "") {
+    return "silent";
+  }
+  return RESULT_WORD.test(word) && refusedKinds(word).length === 0 ? word : "unreadable";
+}
+
+async function pollUntil(
+  clock: Clock,
+  done: () => Promise<boolean>,
+  failure: string,
+): Promise<void> {
+  const deadline = clock.now() + WAIT_LIMIT_MS;
+  for (;;) {
+    if (await done()) {
+      return;
+    }
+    if (clock.now() >= deadline) {
+      throw new GoFailure(failure);
+    }
+    await clock.sleep(WAIT_STEP_MS);
+  }
+}
+
+/**
+ * Creates the provision secret, runs provision-owner, reads its result word, and deletes the
+ * secret in every case: on success, on a failure word, when a step throws, and on Ctrl-C or a
+ * terminate signal, which wait for the delete before the process exits.
+ */
+async function provisionOwner(deps: GoDeps, identity: RunIdentity, out: Out): Promise<void> {
+  const { aws, clock } = deps;
+  let owned = false;
+  let deletion: Promise<void> | undefined;
+  const ensureDeleted = (): Promise<void> => {
+    deletion ??= (async () => {
+      try {
+        await aws.deleteSecret(PROVISION_SECRET_NAME);
+      } catch {
+        // The poll below decides: a delete that did not take is found still there.
+      }
+      await pollUntil(
+        clock,
+        async () => !(await aws.secretExists(PROVISION_SECRET_NAME)),
+        "secret-not-deleted",
+      );
+      out.log("secret deleted=true");
+    })();
+    return deletion;
+  };
+  const stopListening = runAtSignal(deps.proc, () => (owned ? ensureDeleted() : undefined));
+  try {
+    // Only a name this run found free is ever created, and so only ours is ever deleted.
+    await pollUntil(
+      clock,
+      async () => !(await aws.secretExists(PROVISION_SECRET_NAME)),
+      "secret-name-busy",
+    );
+    try {
+      owned = true;
+      const arn = await aws.createProvisionSecret(
+        PROVISION_SECRET_NAME,
+        JSON.stringify({
+          organisationSlug: identity.organisationSlug,
+          communitySlug: identity.communitySlug,
+          email: identity.ownerEmail,
+          proof: { setupCode: identity.setupCode },
+        }),
+      );
+      const taskId = await aws.runOneOff({
+        command: ["node", "/app/provision-owner.js"],
+        env: { PROVISION_SECRET_ARN: arn },
+      });
+      await aws.waitStopped(taskId);
+      const word = safeWord(await aws.firstLogWord(taskId));
+      if (word === "created") {
+        out.log("provision: created");
+      } else if (word === "proof" || word === "proof_code") {
+        throw new GoFailure(word);
+      } else {
+        throw new GoFailure(`provision-failed ${word}`);
+      }
+    } finally {
+      // A delete that is not confirmed replaces any error in flight, on purpose.
+      await ensureDeleted();
+    }
+  } finally {
+    stopListening();
+  }
+}
+
+/** The self-serve step: `billing-admin mode <organisation> self_serve`, which must print `none`. */
+async function setSelfServe(deps: GoDeps, organisationSlug: string, out: Out): Promise<void> {
+  const taskId = await deps.aws.runOneOff({
+    command: ["node", "/app/billing-admin.js", "mode", organisationSlug, "self_serve"],
+  });
+  await deps.aws.waitStopped(taskId);
+  const word = safeWord(await deps.aws.firstLogWord(taskId));
+  if (word !== "none") {
+    out.log(`mode-failed ${word}`);
+    throw new GoFailure(`mode-failed ${word}`);
+  }
+  out.log("mode: none");
+}
+
+/** Returns the process exit code. Anything that is not a named refusal is thrown to the caller. */
+export async function goCommand(
+  options: { only?: string | undefined; keep: boolean },
+  deps: GoDeps,
+  out: Out,
+): Promise<number> {
+  try {
+    const zone = deps.zones.staging;
+    const account = await deps.aws.callerAccount();
+    if (account === undefined) {
+      // Preflight turns an unknown account into its own refusal word.
+      setKnownValues({ zone });
+    } else {
+      setKnownValues({ zone, accountId: account });
+    }
+    const buckets = await deps.aws.listInboxBuckets();
+    const [inboxBucket] = buckets;
+    if (buckets.length !== 1 || inboxBucket === undefined) {
+      throw new GoFailure("bucket-not-unique");
+    }
+    const inputs: ProofInputs = {
+      accountId: account ?? "",
+      zone,
+      apiUrl: `https://au.api.${zone}`,
+      adminUrl: `https://admin.${zone}`,
+      inboxBucket,
+    };
+    // Older inbox mail is synthetic staging mail: it is deleted with no prompt, and counted.
+    const confirmClear = async (count: number): Promise<boolean> => {
+      out.log(`inbox: deleting ${count} older message(s)`);
+      return true;
+    };
+    await preflight(inputs, deps.preflightDeps(inboxBucket, inputs.accountId, confirmClear), out);
+    if (!(await deps.aws.serviceHasInboxDomain())) {
+      throw new GoFailure("inbox-domain-not-configured");
+    }
+
+    const identity = generateRunIdentity(zone);
+    registerSecretValue(identity.setupCode);
+    registerSecretValue(identity.ownerEmail);
+    registerSecretValue(identity.organisationSlug);
+    setKnownValues({ communitySlug: identity.communitySlug });
+
+    await provisionOwner(deps, identity, out);
+
+    const browser = await deps.launchBrowser();
+    try {
+      return await deps.runJourneys({
+        inputs,
+        browser,
+        ownerEmail: identity.ownerEmail,
+        communitySlug: identity.communitySlug,
+        setupCode: identity.setupCode,
+        only: options.only,
+        keep: options.keep,
+        out,
+        pause: () => setSelfServe(deps, identity.organisationSlug, out),
+      });
+    } finally {
+      await browser.close();
+    }
+  } catch (error) {
+    if (error instanceof GoFailure) {
+      // A refusal word that is already printed (the mode step) is not printed twice.
+      if (!error.word.startsWith("mode-failed")) {
+        out.log(error.word);
+      }
+      return 1;
+    }
+    throw error;
+  }
+}

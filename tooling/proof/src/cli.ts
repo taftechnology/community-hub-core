@@ -2,13 +2,15 @@ import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
 import { pathToFileURL } from "node:url";
 
-import { realPreflightDeps } from "./aws.js";
+import { realGoAws, realPreflightDeps } from "./aws.js";
 import { registerSecretValue, setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
+import { goCommand, type GoDeps } from "./go.js";
 import { JOURNEYS } from "../journeys/index.js";
 import { parseCommunitySlug, parseRunArgs, runLive } from "./live.js";
 import { reportFromKeptRun } from "./report.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
+import { readZones } from "./zones.js";
 
 export interface BrowserHandle {
   close(): Promise<void>;
@@ -131,16 +133,48 @@ async function launchChromium(): Promise<BrowserHandle> {
   return chromium.launch();
 }
 
+/** The real answers for `go`: AWS in ap-southeast-2, a real browser, the real journeys. */
+function realGoDeps(): GoDeps {
+  return {
+    aws: realGoAws(),
+    zones: readZones(),
+    preflightDeps: (inboxBucket, account, confirmClear) =>
+      realPreflightDeps(inboxBucket, account, confirmClear),
+    clock: {
+      now: () => Date.now(),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    },
+    proc: process,
+    launchBrowser: launchChromium,
+    runJourneys: (run) =>
+      runLive({
+        inputs: run.inputs,
+        browser: run.browser,
+        journeys: JOURNEYS,
+        ownerEmail: run.ownerEmail,
+        communitySlug: run.communitySlug,
+        setupCode: run.setupCode,
+        only: run.only,
+        keep: run.keep,
+        out: run.out,
+        pause: run.pause,
+      }),
+  };
+}
+
 export async function main(argv: readonly string[]): Promise<number> {
   const out = createOut();
   const [command, ...rest] = argv;
   if (
     command !== "preflight" &&
     command !== "run" &&
+    command !== "go" &&
     command !== "report" &&
     command !== "selftest"
   ) {
-    out.log("usage: pnpm proof preflight | selftest | run [--only name] [--keep] | report");
+    out.log(
+      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--keep] | report",
+    );
     return 2;
   }
   try {
@@ -151,6 +185,9 @@ export async function main(argv: readonly string[]): Promise<number> {
     if (command === "report") {
       reportFromKeptRun(process.env, out);
       return 0;
+    }
+    if (command === "go") {
+      return await goCommand(parseRunArgs(rest), realGoDeps(), out);
     }
     const inputs = await loadInputs();
     const confirmClear = async (count: number): Promise<boolean> =>
