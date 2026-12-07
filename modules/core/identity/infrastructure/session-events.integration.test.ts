@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
-import { applyProductMigrations } from "@community-hub/db";
+import { applyProductMigrations, newId } from "@community-hub/db";
 import { createPlaintextDirectSql, createPlaintextIdentitySql } from "@community-hub/db/plaintext";
 import type { Sql } from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -16,7 +16,10 @@ import {
   beginPasskeyAuthentication,
   beginTenantPasskeyRegistration,
   confirmTotpSetup,
+  endSession,
   finishTenantPasskeyRegistration,
+  lastSignIns,
+  refreshSession,
   startEmailOtp,
   startTotpSetup,
   verifyEmailOtp,
@@ -34,6 +37,7 @@ import {
   verifyOperatorEnrolment,
 } from "./operator.js";
 import { finishPasskeyAuthentication } from "./passkey.js";
+import { recordSessionEvent } from "./session-events.js";
 import { createSession, createSessionInTransaction } from "./session.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
@@ -583,6 +587,418 @@ describe("session_events: tenant sign-ins", () => {
         refresh_family: sessionRow!.refresh_family,
         occurred_at: now,
       });
+    });
+  });
+});
+
+describe("session_events: sign-out and refresh reuse", () => {
+  const kms = createLocalKmsPort();
+
+  // Pin 21
+  it("b2 pin 21: endSession on a live tenant session writes one signed_out row and double sign-out writes only one", async () => {
+    const t0 = new Date("2026-12-07T14:00:00.000Z");
+    const t1 = new Date("2026-12-07T14:05:00.000Z");
+    const t2 = new Date("2026-12-07T14:06:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-pin21@example.test",
+      });
+      const session = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const familyRows = await sql<{ refresh_family: string }[]>`
+        select refresh_family::text from identity.sessions where user_id = ${userId}
+      `;
+      const family = familyRows[0]!.refresh_family;
+
+      await endSession(sql, kms, KEY_ARN, {
+        accessToken: session.accessToken,
+        now: t1,
+      });
+      await endSession(sql, kms, KEY_ARN, {
+        accessToken: session.accessToken,
+        now: t2,
+      });
+
+      const events = await sql<
+        {
+          user_id: string;
+          action: string;
+          method: string | null;
+          refresh_family: string;
+          occurred_at: Date;
+        }[]
+      >`
+        select user_id::text, action, method, refresh_family::text, occurred_at
+        from identity.session_events
+        where user_id = ${userId}
+        order by occurred_at
+      `;
+      expect(events).toHaveLength(1);
+      expect(events[0]).toEqual({
+        user_id: userId,
+        action: "signed_out",
+        method: null,
+        refresh_family: family,
+        occurred_at: t1,
+      });
+    });
+  });
+
+  // Pin 21a
+  it("b2 pin 21a: endSession on a second_factor session writes nothing to session_events", async () => {
+    const t0 = new Date("2026-12-07T14:10:00.000Z");
+    const t1 = new Date("2026-12-07T14:11:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-pin21a@example.test",
+      });
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "second_factor",
+      });
+
+      await endSession(sql, kms, KEY_ARN, {
+        accessToken: sf.accessToken,
+        now: t1,
+      });
+
+      const sessions = await sql<{ revoked_at: Date | null }[]>`
+        select revoked_at from identity.sessions where user_id = ${userId}
+      `;
+      expect(sessions).toHaveLength(1);
+      expect(sessions[0]!.revoked_at).toEqual(t1);
+
+      const events = await sql<{ id: string }[]>`
+        select id::text from identity.session_events where user_id = ${userId}
+      `;
+      expect(events).toHaveLength(0);
+    });
+  });
+
+  it("normal refresh rotation writes nothing to session_events", async () => {
+    const t0 = new Date("2026-12-07T14:20:00.000Z");
+    const t1 = new Date("2026-12-07T14:25:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-rotate@example.test",
+      });
+      const s1 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const s2 = await refreshSession(sql, kms, KEY_ARN, {
+        refreshToken: s1.refreshToken,
+        now: t1,
+      });
+      expect(s2).not.toBeNull();
+
+      const events = await sql<{ id: string }[]>`
+        select id::text from identity.session_events where user_id = ${userId}
+      `;
+      expect(events).toHaveLength(0);
+    });
+  });
+
+  it("tenant refresh reuse writes one family_revoked row", async () => {
+    const t0 = new Date("2026-12-07T14:30:00.000Z");
+    const t1 = new Date("2026-12-07T14:35:00.000Z");
+    const t2 = new Date("2026-12-07T14:40:00.000Z");
+    const t3 = new Date("2026-12-07T14:41:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-tenant-reuse@example.test",
+      });
+      const s1 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "tenant",
+        factor: "passkey_uv",
+      });
+      const familyRows = await sql<{ refresh_family: string }[]>`
+        select refresh_family::text from identity.sessions where user_id = ${userId}
+      `;
+      const family = familyRows[0]!.refresh_family;
+      const s2 = await refreshSession(sql, kms, KEY_ARN, {
+        refreshToken: s1.refreshToken,
+        now: t1,
+      });
+      expect(s2).not.toBeNull();
+
+      expect(
+        await refreshSession(sql, kms, KEY_ARN, {
+          refreshToken: s1.refreshToken,
+          now: t2,
+        }),
+      ).toBeNull();
+      // A subsequent replay finds nothing left to revoke and writes nothing extra.
+      expect(
+        await refreshSession(sql, kms, KEY_ARN, {
+          refreshToken: s1.refreshToken,
+          now: t3,
+        }),
+      ).toBeNull();
+
+      const events = await sql<
+        {
+          user_id: string;
+          action: string;
+          method: string | null;
+          refresh_family: string;
+          occurred_at: Date;
+        }[]
+      >`
+        select user_id::text, action, method, refresh_family::text, occurred_at
+        from identity.session_events
+        where user_id = ${userId}
+        order by occurred_at
+      `;
+      expect(events).toHaveLength(1);
+      expect(events[0]).toEqual({
+        user_id: userId,
+        action: "family_revoked",
+        method: null,
+        refresh_family: family,
+        occurred_at: t2,
+      });
+    });
+  });
+
+  // Pin 22
+  it("b2 pin 22: operator refresh reuse writes nothing to session_events", async () => {
+    const t0 = new Date("2026-12-07T14:50:00.000Z");
+    const t1 = new Date("2026-12-07T14:55:00.000Z");
+    const t2 = new Date("2026-12-07T15:00:00.000Z");
+    const abs = new Date("2026-12-07T22:00:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-pin22@example.test",
+      });
+      const o1 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "operator",
+        absoluteExpiresAt: abs,
+      });
+      const o2 = await refreshSession(sql, kms, KEY_ARN, {
+        refreshToken: o1.refreshToken,
+        now: t1,
+        kinds: ["operator"],
+      });
+      expect(o2).not.toBeNull();
+
+      expect(
+        await refreshSession(sql, kms, KEY_ARN, {
+          refreshToken: o1.refreshToken,
+          now: t2,
+          kinds: ["operator"],
+        }),
+      ).toBeNull();
+
+      const live = await sql<{ id: string }[]>`
+        select id::text from identity.sessions where user_id = ${userId} and revoked_at is null
+      `;
+      expect(live).toHaveLength(0);
+
+      const events = await sql<{ id: string }[]>`
+        select id::text from identity.session_events where user_id = ${userId}
+      `;
+      expect(events).toHaveLength(0);
+    });
+  });
+
+  // Pin 22a
+  it("b2 pin 22a: tenant refresh reuse after sign-out writes nothing new to session_events", async () => {
+    const t0 = new Date("2026-12-07T15:10:00.000Z");
+    const t1 = new Date("2026-12-07T15:15:00.000Z");
+    const t2 = new Date("2026-12-07T15:20:00.000Z");
+    const t3 = new Date("2026-12-07T15:25:00.000Z");
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-pin22a@example.test",
+      });
+      const s1 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const s2 = await refreshSession(sql, kms, KEY_ARN, {
+        refreshToken: s1.refreshToken,
+        now: t1,
+      });
+      expect(s2).not.toBeNull();
+
+      await endSession(sql, kms, KEY_ARN, {
+        accessToken: s2!.accessToken,
+        now: t2,
+      });
+      expect(
+        await refreshSession(sql, kms, KEY_ARN, {
+          refreshToken: s1.refreshToken,
+          now: t3,
+        }),
+      ).toBeNull();
+
+      const events = await sql<{ action: string; occurred_at: Date }[]>`
+        select action, occurred_at
+        from identity.session_events
+        where user_id = ${userId}
+        order by occurred_at
+      `;
+      expect(events).toEqual([{ action: "signed_out", occurred_at: t2 }]);
+    });
+  });
+});
+
+describe("session_events: lastSignIns reader", () => {
+  const kms = createLocalKmsPort();
+
+  // Pin 23
+  it("b2 pin 23: lastSignIns returns latest signed_in per user and ignores later signed_out and family_revoked", async () => {
+    const t1 = new Date("2026-12-07T08:00:00.000Z");
+    const t2 = new Date("2026-12-07T09:00:00.000Z");
+    const t3 = new Date("2026-12-07T10:00:00.000Z");
+    const t4 = new Date("2026-12-07T11:00:00.000Z");
+    await withSql(async (sql) => {
+      const { userId: userA } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-pin23-a@example.test",
+      });
+      const { userId: userB } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-pin23-b@example.test",
+      });
+      const famA1 = newId();
+      const famA2 = newId();
+      const famB = newId();
+
+      await recordSessionEvent(sql, {
+        userId: userA,
+        action: "signed_in",
+        method: "passkey",
+        refreshFamily: famA1,
+        occurredAt: t1,
+      });
+      await recordSessionEvent(sql, {
+        userId: userA,
+        action: "signed_in",
+        method: "totp",
+        refreshFamily: famA2,
+        occurredAt: t2,
+      });
+      await recordSessionEvent(sql, {
+        userId: userA,
+        action: "signed_out",
+        refreshFamily: famA2,
+        occurredAt: t3,
+      });
+      await recordSessionEvent(sql, {
+        userId: userA,
+        action: "family_revoked",
+        refreshFamily: famA1,
+        occurredAt: t4,
+      });
+
+      await recordSessionEvent(sql, {
+        userId: userB,
+        action: "signed_in",
+        method: "backup_code",
+        refreshFamily: famB,
+        occurredAt: t1,
+      });
+      await recordSessionEvent(sql, {
+        userId: userB,
+        action: "family_revoked",
+        refreshFamily: famB,
+        occurredAt: t3,
+      });
+
+      const result = await lastSignIns(sql, [userA, userB]);
+      expect(result.size).toBe(2);
+      expect(result.get(userA)).toEqual(t2);
+      expect(result.get(userB)).toEqual(t1);
+    });
+  });
+
+  it("lastSignIns returns no entry for a user with no signed_in row", async () => {
+    const t1 = new Date("2026-12-07T08:00:00.000Z");
+    const t2 = new Date("2026-12-07T09:00:00.000Z");
+    await withSql(async (sql) => {
+      const { userId: signedInUser } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-last-has@example.test",
+      });
+      const { userId: signOutOnlyUser } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-last-out-only@example.test",
+      });
+      const { userId: emptyUser } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-last-none@example.test",
+      });
+
+      await recordSessionEvent(sql, {
+        userId: signedInUser,
+        action: "signed_in",
+        method: "factor_setup",
+        refreshFamily: newId(),
+        occurredAt: t1,
+      });
+      await recordSessionEvent(sql, {
+        userId: signOutOnlyUser,
+        action: "signed_out",
+        refreshFamily: newId(),
+        occurredAt: t2,
+      });
+
+      const result = await lastSignIns(sql, [signedInUser, signOutOnlyUser, emptyUser]);
+      expect(result.size).toBe(1);
+      expect(result.get(signedInUser)).toEqual(t1);
+      expect(result.has(signOutOnlyUser)).toBe(false);
+      expect(result.has(emptyUser)).toBe(false);
+    });
+  });
+
+  it("lastSignIns reads only the given userIds and returns an empty map without querying on empty input", async () => {
+    const t1 = new Date("2026-12-07T08:00:00.000Z");
+    const t2 = new Date("2026-12-07T09:00:00.000Z");
+    await withSql(async (sql) => {
+      const { userId: included } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-last-included@example.test",
+      });
+      const { userId: excluded } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-last-excluded@example.test",
+      });
+
+      await recordSessionEvent(sql, {
+        userId: included,
+        action: "signed_in",
+        method: "passkey",
+        refreshFamily: newId(),
+        occurredAt: t1,
+      });
+      await recordSessionEvent(sql, {
+        userId: excluded,
+        action: "signed_in",
+        method: "passkey",
+        refreshFamily: newId(),
+        occurredAt: t2,
+      });
+
+      const result = await lastSignIns(sql, [included]);
+      expect(result.size).toBe(1);
+      expect(result.get(included)).toEqual(t1);
+      expect(result.has(excluded)).toBe(false);
+
+      const throwingSql = new Proxy(sql, {
+        apply() {
+          throw new Error("should not query on empty userIds");
+        },
+      });
+      const empty = await lastSignIns(throwingSql, []);
+      expect(empty.size).toBe(0);
     });
   });
 });

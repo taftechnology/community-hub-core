@@ -74,6 +74,7 @@ export {
   type SessionKind,
   type SessionTokens,
 } from "../infrastructure/session.js";
+export { lastSignIns } from "../infrastructure/session-events.js";
 export {
   beginOperatorAuthentication,
   beginOperatorPasskeyRegistration,

@@ -44,3 +44,28 @@ export async function recordSessionEvent(
     )
   `;
 }
+
+/**
+ * Return the latest `signed_in` timestamp per user id from `identity.session_events`.
+ * Users with no recorded sign-in are omitted. Empty input returns an empty map without querying.
+ */
+export async function lastSignIns(
+  sql: Sql | TransactionSql,
+  userIds: readonly string[],
+): Promise<Map<string, Date>> {
+  if (userIds.length === 0) {
+    return new Map();
+  }
+  const rows = await sql<{ user_id: string; last_signed_in_at: Date }[]>`
+    select user_id, max(occurred_at) as last_signed_in_at
+    from identity.session_events
+    where action = 'signed_in'
+      and user_id = any(${[...userIds]}::uuid[])
+    group by user_id
+  `;
+  const result = new Map<string, Date>();
+  for (const row of rows) {
+    result.set(row.user_id, row.last_signed_in_at);
+  }
+  return result;
+}

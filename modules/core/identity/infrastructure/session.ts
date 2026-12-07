@@ -406,12 +406,22 @@ export async function refreshSession(
         and refresh_expires_at > ${now}::timestamptz
     `;
     if (existing[0]?.replaced_by != null) {
-      await tx`
+      const revoked = await tx<{ kind: SessionKind; user_id: string; refresh_family: string }[]>`
         update identity.sessions
         set revoked_at = ${now}::timestamptz
         where refresh_family = ${family}
           and revoked_at is null
+        returning kind, user_id, refresh_family
       `;
+      const tenantRow = revoked.find((r) => r.kind === "tenant");
+      if (tenantRow !== undefined) {
+        await recordSessionEvent(tx, {
+          userId: tenantRow.user_id,
+          action: "family_revoked",
+          refreshFamily: tenantRow.refresh_family,
+          occurredAt: input.now,
+        });
+      }
     }
     return null;
   });
@@ -454,12 +464,22 @@ export async function endSession(
     await tx`
       select pg_advisory_xact_lock(hashtextextended('family:' || ${row.refresh_family}::text, 0))
     `;
-    await tx`
+    const revoked = await tx<{ kind: SessionKind; user_id: string; refresh_family: string }[]>`
       update identity.sessions
       set revoked_at = ${nowIso}::timestamptz
       where refresh_family = ${row.refresh_family}
         and revoked_at is null
+      returning kind, user_id, refresh_family
     `;
+    const tenantRow = revoked.find((r) => r.kind === "tenant");
+    if (tenantRow !== undefined) {
+      await recordSessionEvent(tx, {
+        userId: tenantRow.user_id,
+        action: "signed_out",
+        refreshFamily: tenantRow.refresh_family,
+        occurredAt: input.now,
+      });
+    }
   });
 }
 
