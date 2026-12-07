@@ -1,0 +1,58 @@
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { fileFor, serveStatic, type StaticServer } from "./static-server.js";
+
+let root: string;
+let outside: string;
+let server: StaticServer;
+
+beforeAll(async () => {
+  const base = mkdtempSync(join(tmpdir(), "ch-static-test-"));
+  root = join(base, "site");
+  outside = join(base, "outside.txt");
+  mkdirSync(join(root, "assets"), { recursive: true });
+  writeFileSync(join(root, "index.html"), "<p>index</p>");
+  writeFileSync(join(root, "assets", "app.js"), "export {};");
+  writeFileSync(outside, "not for the browser");
+  server = await serveStatic(root);
+});
+
+afterAll(async () => {
+  await server.close();
+  rmSync(join(root, ".."), { recursive: true, force: true });
+});
+
+describe("the rehearsal's static server", () => {
+  it("serves a file with its type", async () => {
+    const res = await fetch(`${server.url}/assets/app.js`);
+    expect(res.status).toBe(200);
+    expect(res.headers.get("content-type")).toContain("javascript");
+    expect(await res.text()).toBe("export {};");
+  });
+
+  it("falls back to index.html for a route that is not a file", async () => {
+    const res = await fetch(`${server.url}/people/contacts`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("<p>index</p>");
+  });
+
+  it("listens on loopback", () => {
+    expect(server.url.startsWith("http://127.0.0.1:")).toBe(true);
+  });
+
+  it("never names a file outside the folder", () => {
+    expect(fileFor(root, "/../outside.txt")).toBeUndefined();
+    expect(fileFor(root, "/%2e%2e/outside.txt")).toBeUndefined();
+    expect(fileFor(root, "/assets/../../outside.txt")).toBeUndefined();
+    expect(fileFor(root, "/a%00b")).toBeUndefined();
+  });
+
+  it("never answers a traversal attempt with the outside file", async () => {
+    const res = await fetch(`${server.url}/%2e%2e/outside.txt`);
+    expect(await res.text()).not.toBe("not for the browser");
+  });
+});

@@ -8,10 +8,13 @@ export type LocalStackErrorCode = "openssl" | "docker" | "port-busy" | "proxy-co
 
 export class LocalStackError extends Error {
   readonly code: LocalStackErrorCode;
+  /** The host port, for `port-busy`. */
+  readonly port: number | undefined;
 
-  constructor(code: LocalStackErrorCode, message: string) {
+  constructor(code: LocalStackErrorCode, message: string, port?: number) {
     super(message);
     this.name = "LocalStackError";
     this.code = code;
+    this.port = port;
   }
 }

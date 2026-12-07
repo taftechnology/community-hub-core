@@ -2,7 +2,7 @@ import { join } from "node:path";
 
 import type { Browser, Page } from "@playwright/test";
 
-import { cleanupAtExit, createEvidence, reportMarkdown } from "./evidence.js";
+import { cleanupAtExit, createEvidence, reportMarkdown, type ExitSource } from "./evidence.js";
 import { printReportTable } from "./report.js";
 import { addressFor, createJourneyContext, type Invitee, type Journey } from "./journey.js";
 import { createLimiter, waitForEmailStarts } from "./limits.js";
@@ -149,6 +149,8 @@ export interface LiveRun {
   /** Set on a resume: the saved state, what to run again, and the folder to keep using. */
   resume?: { state: RunState; plan: ResumePlan; dir: string };
   sleep?: (ms: number) => Promise<void>;
+  /** The process, for the evidence cleanup. A caller that handles signals itself gives its own. */
+  exitSource?: ExitSource;
   only: string | undefined;
   keep: boolean;
   out: Out;
@@ -171,7 +173,7 @@ export async function runLive(run: LiveRun): Promise<number> {
     out: run.out,
     ...(run.resume === undefined ? {} : { existingDir: run.resume.dir }),
   });
-  cleanupAtExit(evidence);
+  cleanupAtExit(evidence, run.exitSource);
 
   const store = new SecretStore();
   const limiter = createLimiter();
@@ -283,6 +285,7 @@ export async function runLive(run: LiveRun): Promise<number> {
 
   const report = {
     run: runId,
+    ...(run.target === undefined ? {} : { target: run.target.name }),
     journeys: results,
   };
   evidence.writeReport(report);

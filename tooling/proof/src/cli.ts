@@ -6,11 +6,14 @@ import { realGoAws, realPreflightDeps } from "./aws.js";
 import { registerSecretValue, setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
 import { goCommand, type GoDeps } from "./go.js";
+import { rehearseCommand, type RehearseDeps } from "./rehearse.js";
+import { startRealStack } from "./rehearse-stack.js";
 import { JOURNEYS } from "../journeys/index.js";
 import { parseCommunitySlug, parseGoArgs, parseRunArgs, runLive } from "./live.js";
 import { reportFromKeptRun } from "./report.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
 import { launchBrowser, stagingTarget, type ProofTarget } from "./target.js";
+import { loadState, planResume } from "./state.js";
 import { readZones } from "./zones.js";
 
 export interface BrowserHandle {
@@ -167,6 +170,47 @@ function realGoDeps(): GoDeps {
   };
 }
 
+/** The real answers for `rehearse`: the local stack, a real browser, the real journeys. */
+function realRehearseDeps(): RehearseDeps {
+  return {
+    startStack: startRealStack,
+    launchBrowser: launchChromium,
+    runJourneys: (run) =>
+      runLive({
+        target: run.target,
+        inputs: run.inputs,
+        browser: run.browser,
+        journeys: JOURNEYS,
+        ownerEmail: run.ownerEmail,
+        communitySlug: run.communitySlug,
+        setupCode: run.setupCode,
+        organisationSlug: run.organisationSlug,
+        saveState: true,
+        ...(run.resume === undefined ? {} : { resume: run.resume }),
+        only: run.only,
+        keep: run.keep,
+        out: run.out,
+        pause: run.pause,
+        exitSource: run.exitSource,
+      }),
+    loadResume: (dir, from) => {
+      let state;
+      try {
+        state = loadState(dir, { zone: "localhost", target: "local" });
+      } catch {
+        return undefined;
+      }
+      // Only a run that reached the journey has anything to resume from.
+      if (!state.journeys.some((record) => record.name === from)) {
+        return undefined;
+      }
+      return { state, plan: planResume(state, JOURNEYS, from), from, dir };
+    },
+    env: process.env,
+    proc: process,
+  };
+}
+
 export async function main(argv: readonly string[]): Promise<number> {
   const out = createOut();
   const [command, ...rest] = argv;
@@ -174,11 +218,12 @@ export async function main(argv: readonly string[]): Promise<number> {
     command !== "preflight" &&
     command !== "run" &&
     command !== "go" &&
+    command !== "rehearse" &&
     command !== "report" &&
     command !== "selftest"
   ) {
     out.log(
-      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--keep] | go --resume name --out folder [--keep] | report",
+      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--keep] | go --resume name --out folder [--keep] | rehearse [--only name] [--keep] | report",
     );
     return 2;
   }
@@ -190,6 +235,9 @@ export async function main(argv: readonly string[]): Promise<number> {
     if (command === "report") {
       reportFromKeptRun(process.env, out);
       return 0;
+    }
+    if (command === "rehearse") {
+      return await rehearseCommand(parseRunArgs(rest), realRehearseDeps(), out);
     }
     if (command === "go") {
       return await goCommand(parseGoArgs(rest), realGoDeps(), out);

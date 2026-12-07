@@ -19,6 +19,8 @@ export interface JourneyResult {
 
 export interface Report {
   run: string;
+  /** Set for a run that names its target (a local rehearsal). */
+  target?: "staging" | "local";
   journeys: JourneyResult[];
 }
 
@@ -47,6 +49,7 @@ export function reportMarkdown(report: Report): string {
   return [
     `# Proof report: ${report.run}`,
     "",
+    ...(report.target === undefined ? [] : [`target: ${report.target}`, ""]),
     "| Journey | Result | Time | Checks |",
     "| --- | --- | --- | --- |",
     ...rows,
@@ -90,6 +93,13 @@ export function isInsideRepository(path: string): boolean {
  * The folder for one run: mode 0700, inside PROOF_OUT or the temp folder, named for the run. Only
  * that folder is ever deleted. Reports are written through the output filter and the run's `Out`.
  */
+/** Where a run's evidence folder is: PROOF_OUT or the temp folder, then `ch-proof-<run>`. */
+export function evidenceDirFor(runId: string, env: NodeJS.ProcessEnv): string {
+  const configured = env.PROOF_OUT;
+  const base = configured !== undefined && configured !== "" ? configured : tmpdir();
+  return join(base, `ch-proof-${runId}`);
+}
+
 export function createEvidence(options: {
   runId: string;
   keep: boolean;

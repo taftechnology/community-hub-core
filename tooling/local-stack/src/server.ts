@@ -3,6 +3,7 @@ import { once } from "node:events";
 import type { Server } from "node:http";
 import type { AddressInfo } from "node:net";
 
+import type { KmsPort } from "@community-hub/crypto";
 import {
   applyProductMigrations,
   createAppSql,
@@ -156,6 +157,9 @@ export type LocalStack = {
   /** Every mail the API sent, so the harness reads a code or a link here. */
   sink: MailSink;
   stripe: FakeStripe;
+  /** The in-memory KMS the API uses, and the key id it is given, for in-process provisioning. */
+  kms: KmsPort;
+  keyArn: string;
   /** The platform role's pool, for `seedBilling` and for tests. Closed by `stop`. */
   platform: RoleSql["platform"];
   /** Opens another pool as one of the three login roles, over the same verified TLS. Closed by `stop`. */
@@ -237,8 +241,9 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
   try {
     await prepareDatabase(options, env, passwords);
 
+    const kms = createInMemoryKms();
     const bound = bindServices(env, options.certs.caCertPem, undefined, {
-      kms: createInMemoryKms(),
+      kms,
       otpMail: sink.otp,
       secondFactorNotice: sink.notices,
       invitationMail: sink.invitations,
@@ -319,6 +324,8 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
       hostnames,
       sink,
       stripe,
+      kms,
+      keyArn: KEY_ARN,
       platform,
       openSql,
       api: { host: address.address, port: address.port },

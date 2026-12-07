@@ -12,3 +12,8 @@ export type { GateRoute } from "./gate.js";
 export type { ServiceEnv } from "./env.js";
 export { readServiceEnv } from "./env.js";
 export { SEED_CATALOGUE_ITEMS, TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS } from "./billing-admin.js";
+export {
+  runProvisionOwner,
+  type ProvisionOwnerDeps,
+  type ProvisionOwnerResult,
+} from "./provision-owner.js";

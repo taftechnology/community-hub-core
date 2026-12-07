@@ -41,7 +41,7 @@ export function assertPortFree(port: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const probe = createServer();
     probe.once("error", () =>
-      reject(new LocalStackError("port-busy", `port ${port} is already in use`)),
+      reject(new LocalStackError("port-busy", `port ${port} is already in use`, port)),
     );
     probe.listen(port, "127.0.0.1", () => {
       probe.close(() => resolve());
