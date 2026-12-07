@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { connect as netConnect } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 
@@ -16,6 +17,18 @@ const docker = dockerAvailable();
 if (!docker) {
   console.warn("docker is not running: skipping the TLS Postgres test.");
 }
+
+describe("the compose file", () => {
+  it("publishes every port on loopback only", () => {
+    const text = readFileSync(new URL("../compose/compose.yml", import.meta.url), "utf8");
+    // Every `- "host:port:port"` entry under a `ports:` key, with no YAML parser.
+    const published = [...text.matchAll(/^\s+-\s+"([^"]*:\d+)"\s*$/gm)].map((m) => m[1] ?? "");
+    expect(published.length).toBeGreaterThan(0);
+    for (const entry of published) {
+      expect(entry.startsWith("127.0.0.1:"), entry).toBe(true);
+    }
+  });
+});
 
 describe("compose helpers", () => {
   it("uses neither 5432 nor 6432 by default", () => {

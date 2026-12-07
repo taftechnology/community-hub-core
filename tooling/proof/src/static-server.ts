@@ -25,6 +25,8 @@ const TYPES: Record<string, string> = {
 export interface StaticServer {
   /** `http://127.0.0.1:<port>`. */
   url: string;
+  /** The address the server is bound to, as the operating system reports it. */
+  address: string;
   close(): Promise<void>;
 }
 
@@ -75,9 +77,10 @@ export async function serveStatic(root: string): Promise<StaticServer> {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", () => resolveListening());
   });
-  const { port } = server.address() as AddressInfo;
+  const bound = server.address() as AddressInfo;
   return {
-    url: `http://127.0.0.1:${port}`,
+    url: `http://127.0.0.1:${bound.port}`,
+    address: bound.address,
     close: () =>
       new Promise<void>((resolveClosed) => {
         server.close(() => resolveClosed());

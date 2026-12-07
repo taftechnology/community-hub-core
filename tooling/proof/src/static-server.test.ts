@@ -27,6 +27,11 @@ afterAll(async () => {
 });
 
 describe("the rehearsal's static server", () => {
+  it("listens on loopback only", () => {
+    expect(server.address).toBe("127.0.0.1");
+    expect(server.url.startsWith("http://127.0.0.1:")).toBe(true);
+  });
+
   it("serves a file with its type", async () => {
     const res = await fetch(`${server.url}/assets/app.js`);
     expect(res.status).toBe(200);

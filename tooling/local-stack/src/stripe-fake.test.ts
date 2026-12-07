@@ -167,6 +167,12 @@ describe.skipIf(!hasOpenssl())("fake Stripe page and Pay (needs openssl)", () =>
     certs?.dispose();
   });
 
+  it("listens on loopback only, because this page can send a signed webhook", async () => {
+    stripe = createFakeStripe({ webhookSecret: SECRET });
+    const { address } = await stripe.listen();
+    expect(address).toBe("127.0.0.1");
+  });
+
   async function started(): Promise<{ stripe: FakeStripe; port: number; id: string; org: string }> {
     stripe = createFakeStripe({ webhookSecret: SECRET });
     const { port } = await stripe.listen();
