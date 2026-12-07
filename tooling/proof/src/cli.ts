@@ -95,6 +95,15 @@ export async function readCommunitySlug(
   return slug;
 }
 
+/** The set-up code, typed at a hidden prompt and made known to the output filter at once. */
+export async function readSetupCode(
+  ask: (question: string) => Promise<string> = askHidden,
+): Promise<string> {
+  const code = await ask("Set-up code: ");
+  registerSecretValue(code);
+  return code;
+}
+
 async function launchChromium(): Promise<BrowserHandle> {
   const { chromium } = await import("@playwright/test");
   return chromium.launch();
@@ -146,8 +155,7 @@ export async function main(argv: readonly string[]): Promise<number> {
               ? owner
               : await askHidden("Owner address (from provision-owner): ");
           const communitySlug = await readCommunitySlug();
-          const setupCode = await askHidden("Set-up code: ");
-          registerSecretValue(setupCode);
+          const setupCode = await readSetupCode();
           exitCode = await runLive({
             inputs,
             browser,
