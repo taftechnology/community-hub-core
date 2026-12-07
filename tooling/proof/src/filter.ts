@@ -54,7 +54,7 @@ const secretValues = new Set<string>();
  */
 export function registerSecretValue(value: string): void {
   if (value !== "") {
-    secretValues.add(value);
+    secretValues.add(value.toLowerCase());
   }
 }
 
@@ -65,8 +65,9 @@ const PATTERNS: readonly { kind: string; test: (text: string) => boolean }[] = [
   {
     kind: "secret-value",
     test: (t) => {
+      const lower = t.toLowerCase();
       for (const value of secretValues) {
-        if (t.includes(value)) {
+        if (lower.includes(value)) {
           return true;
         }
       }

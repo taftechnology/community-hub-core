@@ -141,6 +141,12 @@ describe("secret values registered when the harness learns them", () => {
     expect(refusedKinds("plain-setup-word")).toEqual([]);
   });
 
+  it("matches in any letter case", () => {
+    registerSecretValue("Plain-Setup-Word");
+    expect(refusedKinds("fill 'PLAIN-setup-WORD' failed")).toContain("secret-value");
+    expect(refusedKinds("fill 'plain-setup-word' failed")).toContain("secret-value");
+  });
+
   it("ignores an empty value", () => {
     registerSecretValue("");
     expect(refusedKinds("anything at all")).toEqual([]);
