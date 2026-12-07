@@ -48,6 +48,8 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
   refreshAnswer?: boolean;
   matchesAnswer?: boolean;
 
+  constructor(private readonly now: () => Date = () => new Date()) {}
+
   async sweep(now: Date): Promise<{ erased: number; deleted: number }> {
     this.calls.push({ method: "sweep", now });
     let erased = 0;
@@ -75,7 +77,7 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
         entry.communityId === input.communityId &&
         entry.address.toLowerCase() === input.address.toLowerCase() &&
         !entry.closed &&
-        entry.expiresAt > new Date()
+        entry.expiresAt > this.now()
       ) {
         return { ok: false, reason: "already_invited" };
       }
@@ -117,7 +119,7 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
   async open(invitationIds: readonly string[]): Promise<Map<string, string>> {
     this.calls.push({ method: "open", invitationIds });
     const result = new Map<string, string>();
-    const now = new Date();
+    const now = this.now();
     for (const id of invitationIds) {
       const entry = this.entries.get(id);
       if (entry && !entry.closed && entry.expiresAt > now) {
@@ -133,7 +135,7 @@ export class MemoryInvitationAddresses implements InvitationAddresses {
       return this.matchesAnswer;
     }
     const entry = this.entries.get(input.invitationId);
-    if (!entry || entry.closed || entry.expiresAt <= new Date()) {
+    if (!entry || entry.closed || entry.expiresAt <= this.now()) {
       return false;
     }
     const userAddress = this.userAddresses.get(input.userId);
