@@ -20,6 +20,7 @@ import {
   invitationActionBody,
   issueSetupCodeRequest,
   linkUserBody,
+  listCommunitiesBody,
   listGrantsBody,
   listInvitationsBody,
   listUsersBody,
@@ -906,6 +907,14 @@ const ROUTES: Record<string, RouteSpec> = {
     schema: listGrantsBody,
     nonAdmin: () => [call("the grants")],
     admin: () => [call("the grants")],
+  },
+  // The memberships route names no community and reads nothing about a person: its body is empty.
+  "POST /v1/access/communities/list": {
+    file: ACCESS_FILE,
+    schema: listCommunitiesBody,
+    bare: true,
+    nonAdmin: () => [call("the caller's own communities")],
+    admin: () => [call("the caller's own communities")],
   },
   "POST /v1/access/users/list": {
     file: ACCESS_FILE,

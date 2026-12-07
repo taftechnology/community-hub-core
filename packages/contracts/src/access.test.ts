@@ -18,6 +18,8 @@ import {
   issueSetupCodeRequest,
   issueSetupCodeResponse,
   linkUserBody,
+  listCommunitiesBody,
+  listCommunitiesResponse,
   listGrantsBody,
   listInvitationsBody,
   listInvitationsResponse,
@@ -1159,5 +1161,41 @@ describe("access bodies", () => {
       expect(issueSetupCodeResponse.safeParse({ code: 1234 }).success).toBe(false);
       expect(issueSetupCodeResponse.safeParse({ code: grouped, extra: true }).success).toBe(false);
     });
+  });
+});
+
+describe("community memberships contracts", () => {
+  const COMMUNITY = "00000000-0000-4000-8000-0000000000c1";
+
+  it("b2 pin 24: the body is strict and empty, so any field is refused", () => {
+    expect(listCommunitiesBody.safeParse({}).success).toBe(true);
+    expect(listCommunitiesBody.safeParse({ userId: USER }).success).toBe(false);
+    expect(listCommunitiesBody.safeParse({ communitySlug: "ada" }).success).toBe(false);
+    expect(listCommunitiesBody.safeParse({ extra: true }).success).toBe(false);
+    expect(listCommunitiesBody.safeParse(null).success).toBe(false);
+    expect(listCommunitiesBody.safeParse([]).success).toBe(false);
+  });
+
+  it("parses the response and refuses a missing, extra or malformed field", () => {
+    const item = { id: COMMUNITY, slug: "st-marys", label: "st-marys" };
+    expect(listCommunitiesResponse.safeParse({ communities: [item] }).success).toBe(true);
+    expect(listCommunitiesResponse.safeParse({ communities: [] }).success).toBe(true);
+    expect(listCommunitiesResponse.safeParse({}).success).toBe(false);
+    expect(listCommunitiesResponse.safeParse({ communities: [], extra: 1 }).success).toBe(false);
+    expect(
+      listCommunitiesResponse.safeParse({ communities: [{ ...item, extra: true }] }).success,
+    ).toBe(false);
+    expect(
+      listCommunitiesResponse.safeParse({ communities: [{ id: COMMUNITY, slug: "x" }] }).success,
+    ).toBe(false);
+    expect(
+      listCommunitiesResponse.safeParse({ communities: [{ ...item, id: "not-a-uuid" }] }).success,
+    ).toBe(false);
+    expect(listCommunitiesResponse.safeParse({ communities: [{ ...item, slug: 5 }] }).success).toBe(
+      false,
+    );
+    expect(
+      listCommunitiesResponse.safeParse({ communities: [{ ...item, label: null }] }).success,
+    ).toBe(false);
   });
 });

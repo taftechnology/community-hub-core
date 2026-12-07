@@ -288,10 +288,11 @@ describe("access routes", () => {
     identity.readUserEmails.mockResolvedValue(new Map());
   });
 
-  it("registers eleven tenant posts", () => {
+  it("registers twelve tenant posts", () => {
     const routes = accessRoutes(deps());
     expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
       "POST /v1/access/grants/list",
+      "POST /v1/access/communities/list",
       "POST /v1/access/users/list",
       "POST /v1/access/capabilities",
       "POST /v1/access/grants",
