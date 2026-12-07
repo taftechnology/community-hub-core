@@ -1173,6 +1173,9 @@ describe("Add members dialog", () => {
     const form = await openAdd();
 
     fireEvent.click(await within(form).findByRole("button", { name: "Add New Contact" }));
+    // The button that was clicked is gone: focus must stay in the dialog, not drop to the page.
+    await within(form).findByRole("textbox", { name: "Given name" });
+    await waitFor(() => expect(form.contains(document.activeElement)).toBe(true));
     fireEvent.change(within(form).getByRole("textbox", { name: "Given name" }), {
       target: { value: "Ada" },
     });

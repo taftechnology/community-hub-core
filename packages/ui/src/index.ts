@@ -23,6 +23,7 @@ export {
   type DescriptionListItem,
   type DescriptionListProps,
 } from "./description-list.js";
+export { Dialog, type DialogProps } from "./dialog.js";
 export { DropdownMenu, type DropdownMenuEntry, type DropdownMenuProps } from "./dropdown-menu.js";
 export { ConfirmDialog, type ConfirmDialogProps } from "./confirm-dialog.js";
 export { Drawer, type DrawerProps } from "./drawer.js";

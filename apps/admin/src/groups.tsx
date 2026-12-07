@@ -7,6 +7,7 @@ import {
   DataTable,
   type DataTableColumn,
   DescriptionList,
+  Dialog,
   DropdownMenu,
   type DropdownMenuEntry,
   EmptyState,
@@ -28,7 +29,6 @@ import {
 } from "@community-hub/ui";
 import {
   type FormEvent,
-  type KeyboardEvent,
   type ReactNode,
   useCallback,
   useEffect,
@@ -408,103 +408,6 @@ function failureMessage(failure: Failure): string {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The screen's own dialog. The shared library has a confirmation dialog only, so a form that must
-// hold focus, close on Escape and give focus back is built here, once, for the three forms.
-// ---------------------------------------------------------------------------------------------
-
-const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function Modal({
-  title,
-  focusKey,
-  onClose,
-  children,
-}: {
-  title: string;
-  // Changes when the dialog's content is swapped, so focus returns to the dialog and not to the page.
-  focusKey?: string;
-  onClose: () => void;
-  children: ReactNode;
-}) {
-  const titleId = useId();
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const onCloseRef = useRef(onClose);
-  onCloseRef.current = onClose;
-
-  useEffect(() => {
-    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    return () => {
-      if (opener?.isConnected) {
-        opener.focus();
-      }
-    };
-  }, []);
-
-  useEffect(() => {
-    dialogRef.current?.focus();
-  }, [focusKey]);
-
-  function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const target = event.target;
-    if (event.key === "Escape") {
-      // A combobox that is open closes its own list first.
-      if (
-        event.defaultPrevented ||
-        (target instanceof HTMLElement && target.getAttribute("aria-expanded") === "true")
-      ) {
-        return;
-      }
-      event.preventDefault();
-      event.stopPropagation();
-      onCloseRef.current();
-      return;
-    }
-    if (event.key !== "Tab") {
-      return;
-    }
-    const dialog = dialogRef.current;
-    if (dialog === null) {
-      return;
-    }
-    const focusable = Array.from(dialog.querySelectorAll<HTMLElement>(FOCUSABLE));
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (first === undefined || last === undefined) {
-      event.preventDefault();
-      return;
-    }
-    if (event.shiftKey && (target === first || target === dialog)) {
-      event.preventDefault();
-      last.focus();
-    } else if (!event.shiftKey && target === last) {
-      event.preventDefault();
-      first.focus();
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center overflow-y-auto p-4">
-      <div aria-hidden="true" className="fixed inset-0 bg-scrim" />
-      <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        onKeyDown={onKeyDown}
-        className="relative my-8 grid w-full max-w-xl gap-4 rounded-lg border border-border bg-card p-4 text-card-foreground shadow-overlay focus:outline-none"
-      >
-        <h2 id={titleId} className="m-0 text-base font-semibold leading-[22px] text-foreground">
-          {title}
-        </h2>
-        {children}
-      </div>
-    </div>
-  );
-}
-
-// ---------------------------------------------------------------------------------------------
 // Contact search for the member pickers (the existing /v1/people/list search)
 // ---------------------------------------------------------------------------------------------
 
@@ -671,6 +574,7 @@ function GroupFormModal({
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
   const [picked, setPicked] = useState<string[]>([]);
+  const formId = useId();
   const people = usePeopleSearch(slug, new Set(), !editing);
   const [suggested, setSuggested] = useState(categories);
   const readGeneration = useRef(0);
@@ -812,10 +716,24 @@ function GroupFormModal({
   }
 
   const title = editing ? "Edit group" : "Create group";
+  const closeDialog = (open: boolean) => {
+    if (!open) {
+      onClose();
+    }
+  };
 
   if (load.state !== "ready") {
     return (
-      <Modal title={title} onClose={onClose}>
+      <Dialog
+        open
+        onOpenChange={closeDialog}
+        title={title}
+        footer={
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+        }
+      >
         {load.state === "loading" ? <Skeleton /> : null}
         {load.state === "error" ? (
           <Alert variant="destructive" live="assertive">
@@ -826,19 +744,28 @@ function GroupFormModal({
           </Alert>
         ) : null}
         {load.state === "gone" ? <Alert live="polite">Group not found</Alert> : null}
-        <div className="flex justify-end">
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-        </div>
-      </Modal>
+      </Dialog>
     );
   }
 
   const categoryOptions = suggested.map((entry) => ({ value: entry, label: entry }));
 
   return (
-    <Modal title={title} onClose={onClose}>
+    <Dialog
+      open
+      onOpenChange={closeDialog}
+      title={title}
+      footer={
+        <>
+          <Button type="button" variant="outline" onClick={onClose}>
+            Cancel
+          </Button>
+          <Button type="submit" form={formId} disabled={saving}>
+            {editing ? "Save group" : "Create group"}
+          </Button>
+        </>
+      }
+    >
       {stale ? (
         <Alert live="assertive">
           <span>{STALE_MESSAGE}</span>
@@ -852,7 +779,7 @@ function GroupFormModal({
           <span>{notice}</span>
         </Alert>
       ) : null}
-      <form noValidate onSubmit={submit} className="grid gap-4">
+      <form id={formId} noValidate onSubmit={submit} className="grid gap-4">
         <Field
           label="Name"
           help={NAME_GUIDANCE}
@@ -957,16 +884,8 @@ function GroupFormModal({
             <span>Could not load contacts. Try again.</span>
           </Alert>
         ) : null}
-        <div className="flex flex-wrap justify-end gap-2">
-          <Button type="button" variant="outline" onClick={onClose}>
-            Cancel
-          </Button>
-          <Button type="submit" disabled={saving}>
-            {editing ? "Save group" : "Create group"}
-          </Button>
-        </div>
       </form>
-    </Modal>
+    </Dialog>
   );
 }
 
@@ -989,6 +908,9 @@ function AddMembersModal({
   onClose: () => void;
   onAdded: () => void;
 }) {
+  const formId = useId();
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const modeChanged = useRef(false);
   const people = usePeopleSearch(slug, existing);
   const [picked, setPicked] = useState<string[]>([]);
   const [mode, setMode] = useState<"pick" | "create">("pick");
@@ -1078,64 +1000,66 @@ function AddMembersModal({
     }
   }
 
+  // The button that switched the view is gone, so focus moves to the first field of the new view
+  // and does not drop to the page behind the dialog.
+  useEffect(() => {
+    if (!modeChanged.current) {
+      modeChanged.current = true;
+      return;
+    }
+    bodyRef.current?.querySelector<HTMLElement>("input")?.focus();
+  }, [mode]);
+
+  const closeDialog = (open: boolean) => {
+    if (!open) {
+      onClose();
+    }
+  };
+
   if (mode === "create") {
     return (
-      <Modal title="Add members" focusKey="create" onClose={onClose}>
-        <h3 className="m-0 text-base font-semibold text-foreground">New contact</h3>
-        {contactNotice !== null ? (
-          <Alert variant="destructive" live="assertive">
-            <span>{contactNotice}</span>
-          </Alert>
-        ) : null}
-        <form onSubmit={saveContact} className="grid gap-4">
-          <ContactFields prefix="group-new-contact" data={contact} onChange={setContact} />
-          <div className="flex flex-wrap justify-end gap-2">
+      <Dialog
+        open
+        onOpenChange={closeDialog}
+        title="Add members"
+        footer={
+          <>
             <Button type="button" variant="outline" onClick={() => setMode("pick")}>
               Back to results
             </Button>
-            <Button type="submit" disabled={saving}>
+            <Button type="submit" form={formId} disabled={saving}>
               Save contact
             </Button>
-          </div>
-        </form>
-      </Modal>
+          </>
+        }
+      >
+        <div ref={bodyRef} className="grid gap-4">
+          <h3 className="m-0 text-base font-semibold text-foreground">New contact</h3>
+          {contactNotice !== null ? (
+            <Alert variant="destructive" live="assertive">
+              <span>{contactNotice}</span>
+            </Alert>
+          ) : null}
+          <form id={formId} onSubmit={saveContact} className="grid gap-4">
+            <ContactFields prefix="group-new-contact" data={contact} onChange={setContact} />
+          </form>
+        </div>
+      </Dialog>
     );
   }
 
   return (
-    <Modal title="Add members" focusKey="pick" onClose={onClose}>
-      {notice !== null ? (
-        <Alert variant="destructive" live="assertive">
-          <span>{notice}</span>
-        </Alert>
-      ) : null}
-      {people.failed ? (
-        <Alert variant="destructive" live="assertive">
-          <span>{LOAD_FAILED}</span>
-          <Button type="button" onClick={() => void people.search("")}>
-            Retry
-          </Button>
-        </Alert>
-      ) : null}
-      <SearchableList
-        label="Contacts"
-        items={people.items}
-        selected={picked}
-        onChange={setPicked}
-        onSearch={(query) => void people.search(query)}
-        max={MAX_PICKED}
-        loading={people.loading}
-        emptyText="No contacts found"
-      />
-      <div className="flex flex-wrap justify-between gap-2">
-        <div>
+    <Dialog
+      open
+      onOpenChange={closeDialog}
+      title="Add members"
+      footer={
+        <>
           {canCreateContact ? (
             <Button type="button" variant="outline" onClick={() => setMode("create")}>
               Add New Contact
             </Button>
           ) : null}
-        </div>
-        <div className="flex flex-wrap gap-2">
           <Button type="button" variant="outline" onClick={onClose}>
             Cancel
           </Button>
@@ -1146,9 +1070,35 @@ function AddMembersModal({
           >
             Add selected
           </Button>
-        </div>
+        </>
+      }
+    >
+      <div ref={bodyRef} className="grid gap-4">
+        {notice !== null ? (
+          <Alert variant="destructive" live="assertive">
+            <span>{notice}</span>
+          </Alert>
+        ) : null}
+        {people.failed ? (
+          <Alert variant="destructive" live="assertive">
+            <span>{LOAD_FAILED}</span>
+            <Button type="button" onClick={() => void people.search("")}>
+              Retry
+            </Button>
+          </Alert>
+        ) : null}
+        <SearchableList
+          label="Contacts"
+          items={people.items}
+          selected={picked}
+          onChange={setPicked}
+          onSearch={(query) => void people.search(query)}
+          max={MAX_PICKED}
+          loading={people.loading}
+          emptyText="No contacts found"
+        />
       </div>
-    </Modal>
+    </Dialog>
   );
 }
 
