@@ -47,10 +47,14 @@ export const peopleContacts: Journey = {
     await ctx.checkScreens(page);
 
     await page.getByRole("button", { name: `Delete ${full}`, exact: true }).click();
-    await page.getByRole("button", { name: "Delete contact", exact: true }).click();
-    await page
-      .getByRole("button", { name: `View ${full}`, exact: true })
-      .waitFor({ state: "detached", timeout: STEP_MS });
+    const confirmDelete = page.getByRole("button", { name: "Delete contact", exact: true });
+    await confirmDelete.click();
+    // The dialog is modal, so while it is open the list is hidden from the page's roles and "View"
+    // looks gone before the delete has answered. The dialog closes when the delete answers 200, and
+    // the screen then reloads the list. Wait for that reload to say nothing matches, so the Deleted
+    // list is asked for after the delete, and no earlier reload can overwrite it.
+    await confirmDelete.waitFor({ state: "detached", timeout: STEP_MS });
+    await page.getByText("No contacts match", { exact: true }).waitFor({ timeout: STEP_MS });
 
     await chooseStatus(page, "Deleted");
     await search(page, family);

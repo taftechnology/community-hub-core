@@ -60,6 +60,23 @@ describe("engagement-mass-times", () => {
   });
 });
 
+describe("people-contacts", () => {
+  it("lets the delete finish and the list reload before it switches to Deleted", async () => {
+    const { page, log } = fakePage();
+    await peopleContacts.run(page, withInvitation());
+    const confirm = log.indexOf('click role(button,"Delete contact",exact)');
+    const status = log.findIndex((entry, i) => i > confirm && entry.startsWith("select "));
+    expect(confirm).toBeGreaterThan(-1);
+    expect(status).toBeGreaterThan(confirm);
+    const between = log.slice(confirm + 1, status);
+    // The dialog is gone (the delete answered), then the reloaded list says nothing matches.
+    const closed = between.indexOf('waitFor role(button,"Delete contact",exact)');
+    const reloaded = between.indexOf('waitFor text("No contacts match",exact)');
+    expect(closed).toBeGreaterThan(-1);
+    expect(reloaded).toBeGreaterThan(closed);
+  });
+});
+
 describe("billing", () => {
   it("accepts the State row or the invoice sentence, since a community with no billing account is on invoice", async () => {
     const { page, log } = fakePage();
