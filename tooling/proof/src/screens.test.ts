@@ -17,6 +17,7 @@ import {
   newScreenContext,
   openAdminRoot,
   summariseAxe,
+  textMaskPatterns,
 } from "./screens.js";
 
 afterEach(() => {
@@ -273,22 +274,82 @@ describe("browser contexts", () => {
 });
 
 describe("failure screenshots", () => {
-  it("masks the set-up key, the backup-code list and every input", async () => {
-    let options: { mask?: unknown[]; path?: string } = {};
+  function recordingPage() {
+    let options: { mask?: { target: string }[]; path?: string } = {};
     const page = {
-      locator: (selector: string) => ({ selector }),
+      locator: (selector: string) => ({ target: `css:${selector}` }),
+      getByText: (pattern: RegExp) => ({ target: `text:${String(pattern)}` }),
       screenshot: (given: typeof options) => {
         options = given;
         return Promise.resolve(Buffer.alloc(0));
       },
     } as unknown as Page;
+    return { page, taken: () => options };
+  }
+
+  it("masks the set-up key, the backup-code list and every input", async () => {
+    const { page, taken } = recordingPage();
     await failureScreenshot(page, "/tmp/x/fail.png");
-    expect(options.path).toBe("/tmp/x/fail.png");
-    const masked = (options.mask as { selector: string }[]).map((m) => m.selector);
-    expect(masked).toEqual([...maskSelectors()]);
-    const joined = masked.join(" ");
-    for (const part of ["input", "textarea", ".font-mono", "ul[role=list]", "[role=img]"]) {
-      expect(joined).toContain(part);
+    expect(taken().path).toBe("/tmp/x/fail.png");
+    const masked = (taken().mask ?? []).map((m) => m.target);
+    for (const selector of maskSelectors()) {
+      expect(masked).toContain(`css:${selector}`);
     }
+    for (const part of ["input", "textarea", ".font-mono", "ul[role=list]", "[role=img]"]) {
+      expect(masked.join(" ")).toContain(part);
+    }
+  });
+
+  it("also masks visible text holding an address, a uuid, the zone, the slug and the account id", async () => {
+    const { page, taken } = recordingPage();
+    await failureScreenshot(page, "/tmp/x/fail.png", {
+      zone: "staging.example.test",
+      communitySlug: "proof-0a1b2c3d",
+      accountId: "123456789012",
+    });
+    const masked = (taken().mask ?? []).map((m) => m.target).filter((t) => t.startsWith("text:"));
+    expect(masked).toEqual([
+      "text:/@/",
+      "text:/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i",
+      "text:/staging\\.example\\.test/i",
+      "text:/proof-0a1b2c3d/i",
+      "text:/123456789012/i",
+    ]);
+  });
+});
+
+describe("text mask patterns", () => {
+  const known = {
+    zone: "staging.example.test",
+    communitySlug: "proof-0a1b2c3d",
+    accountId: "123456789012",
+  };
+  const matches = (text: string) => textMaskPatterns(known).some((pattern) => pattern.test(text));
+
+  it.each([
+    "someone@inbox.staging.example.test",
+    "a@b",
+    "INBOX.STAGING.EXAMPLE.TEST",
+    "community proof-0a1b2c3d",
+    "account 123456789012",
+    "0a1b2c3d-1111-2222-3333-444455556666",
+  ])("covers %s", (text) => {
+    expect(matches(text)).toBe(true);
+  });
+
+  it.each(["Users & Roles", "Invitation sent", "stagingXexampleXtest", "proof-0a1b2c3e"])(
+    "leaves %s showing",
+    (text) => {
+      expect(matches(text)).toBe(false);
+    },
+  );
+
+  it("treats a dot in the zone as a dot, not any character", () => {
+    expect(textMaskPatterns({ zone: "a.b" }).some((pattern) => pattern.test("axb"))).toBe(false);
+  });
+
+  it("adds only the values it is given", () => {
+    expect(textMaskPatterns({})).toHaveLength(2);
+    expect(textMaskPatterns({ zone: "" })).toHaveLength(2);
   });
 });

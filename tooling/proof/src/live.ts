@@ -140,11 +140,16 @@ export async function runLive(run: LiveRun): Promise<number> {
       return {
         page,
         counts: () => watch.counts(),
+        details: () => watch.details(),
         close: () => context.close(),
       };
     },
     async screenshot(page: Page, journey) {
-      await failureScreenshot(page, join(evidence.dir, `${journey.name}.png`));
+      await failureScreenshot(page, join(evidence.dir, `${journey.name}.png`), {
+        zone,
+        accountId: run.inputs.accountId,
+        communitySlug: run.communitySlug,
+      });
     },
     makeContext: (journey) => createJourneyContext(base, journey, emailOf(journey)),
   });

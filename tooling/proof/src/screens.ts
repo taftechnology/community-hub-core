@@ -247,9 +247,44 @@ export function maskSelectors(): readonly string[] {
   return ["input", "textarea", ".font-mono", "ul[role=list]", "[role=img]"];
 }
 
-export async function failureScreenshot(page: Page, path: string): Promise<void> {
+/** The run's own values, which a screenshot must never show as text. All optional. */
+export interface KnownText {
+  zone?: string | undefined;
+  accountId?: string | undefined;
+  communitySlug?: string | undefined;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+const UUID_SHAPE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+/**
+ * Patterns for visible text that a failure screenshot covers: anything holding the run's zone, an
+ * address (an `@`), the community slug, the account id, or a UUID-shaped value such as a user id.
+ */
+export function textMaskPatterns(known: KnownText): RegExp[] {
+  const patterns: RegExp[] = [/@/, UUID_SHAPE];
+  for (const value of [known.zone, known.communitySlug, known.accountId]) {
+    if (value !== undefined && value !== "") {
+      patterns.push(new RegExp(escapeRegExp(value), "i"));
+    }
+  }
+  return patterns;
+}
+
+/** Covers inputs and code displays by selector, and any visible text from `textMaskPatterns`. */
+export async function failureScreenshot(
+  page: Page,
+  path: string,
+  known: KnownText = {},
+): Promise<void> {
   await page.screenshot({
     path,
-    mask: maskSelectors().map((selector) => page.locator(selector)),
+    mask: [
+      ...maskSelectors().map((selector) => page.locator(selector)),
+      ...textMaskPatterns(known).map((pattern) => page.getByText(pattern)),
+    ],
   });
 }
