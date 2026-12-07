@@ -162,7 +162,10 @@ async function pollUntil(
  */
 async function provisionOwner(deps: GoDeps, identity: RunIdentity, out: Out): Promise<void> {
   const { aws, clock } = deps;
+  // Ownership starts only when the create has landed. A create that is refused (the name was
+  // taken meanwhile) or interrupted never makes the name ours, so it is never deleted.
   let owned = false;
+  let creation: Promise<string> | undefined;
   let deletion: Promise<void> | undefined;
   const ensureDeleted = (): Promise<void> => {
     deletion ??= (async () => {
@@ -180,7 +183,13 @@ async function provisionOwner(deps: GoDeps, identity: RunIdentity, out: Out): Pr
     })();
     return deletion;
   };
-  const stopListening = runAtSignal(deps.proc, () => (owned ? ensureDeleted() : undefined));
+  const stopListening = runAtSignal(deps.proc, async () => {
+    // A create that is still in flight is waited for first, so the delete cannot run before it.
+    await creation?.catch(() => undefined);
+    if (owned) {
+      await ensureDeleted();
+    }
+  });
   try {
     // Only a name this run found free is ever created, and so only ours is ever deleted.
     await pollUntil(
@@ -189,16 +198,21 @@ async function provisionOwner(deps: GoDeps, identity: RunIdentity, out: Out): Pr
       "secret-name-busy",
     );
     try {
-      owned = true;
-      const arn = await aws.createProvisionSecret(
-        PROVISION_SECRET_NAME,
-        JSON.stringify({
-          organisationSlug: identity.organisationSlug,
-          communitySlug: identity.communitySlug,
-          email: identity.ownerEmail,
-          proof: { setupCode: identity.setupCode },
-        }),
-      );
+      creation = aws
+        .createProvisionSecret(
+          PROVISION_SECRET_NAME,
+          JSON.stringify({
+            organisationSlug: identity.organisationSlug,
+            communitySlug: identity.communitySlug,
+            email: identity.ownerEmail,
+            proof: { setupCode: identity.setupCode },
+          }),
+        )
+        .then((created) => {
+          owned = true;
+          return created;
+        });
+      const arn = await creation;
       const taskId = await aws.runOneOff({
         command: ["node", "/app/provision-owner.js"],
         env: { PROVISION_SECRET_ARN: arn },
@@ -214,7 +228,9 @@ async function provisionOwner(deps: GoDeps, identity: RunIdentity, out: Out): Pr
       }
     } finally {
       // A delete that is not confirmed replaces any error in flight, on purpose.
-      await ensureDeleted();
+      if (owned) {
+        await ensureDeleted();
+      }
     }
   } finally {
     stopListening();

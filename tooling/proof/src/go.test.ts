@@ -49,6 +49,8 @@ interface Script {
   modeWord?: string | undefined;
   waitStopped?: (taskId: string, which: string) => Promise<void>;
   deleteSecret?: () => Promise<void>;
+  /** Runs inside the create call, before the secret exists. It may hold or reject. */
+  createSecret?: () => Promise<void>;
   inboxOlder?: number;
 }
 
@@ -92,6 +94,7 @@ function makeWorld(script: Script = {}) {
     },
     async createProvisionSecret(name, value) {
       calls.push("create");
+      await script.createSecret?.();
       state.secretName = name;
       state.secretValue = value;
       secrets.add(name);
@@ -375,6 +378,45 @@ describe("pnpm proof go", () => {
       expect(world.exits).toEqual([130]);
     });
     expect(world.calls.filter((call) => call === "delete")).toHaveLength(1);
+  });
+
+  it("never deletes when the create is refused, because the name is not this run's", async () => {
+    const world = makeWorld({
+      createSecret: async () => {
+        throw new Error("the name was taken meanwhile");
+      },
+    });
+    const { out } = recordingOut();
+    await expect(goCommand({ keep: false }, world.deps, out)).rejects.toThrow();
+    expect(world.calls).toContain("create");
+    expect(world.calls).not.toContain("delete");
+    expect(world.calls).not.toContain("run:provision");
+  });
+
+  it("waits for a create that is in flight when a signal comes, then deletes", async () => {
+    let finishCreate: () => void = () => undefined;
+    const world = makeWorld({
+      createSecret: () =>
+        new Promise<void>((resolve) => {
+          finishCreate = resolve;
+        }),
+    });
+    const { out } = recordingOut();
+    void goCommand({ keep: false }, world.deps, out).catch(() => undefined);
+    await vi.waitFor(() => {
+      expect(world.calls).toContain("create");
+    });
+    world.listeners.get("SIGINT")?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    // The create has not landed: nothing is deleted yet and the process has not exited.
+    expect(world.calls).not.toContain("delete");
+    expect(world.exits).toEqual([]);
+    finishCreate();
+    await vi.waitFor(() => {
+      expect(world.exits).toEqual([130]);
+    });
+    expect(world.calls.filter((call) => call === "delete")).toHaveLength(1);
+    expect(world.calls.lastIndexOf("exists")).toBeGreaterThan(world.calls.indexOf("delete"));
   });
 
   it("does not delete a secret it did not create when a signal comes while waiting for the name", async () => {
