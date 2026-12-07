@@ -33,6 +33,10 @@ function makeDeps(overrides: Partial<PreflightDeps> = {}) {
       calls.push("sts");
       return ACCOUNT;
     },
+    hostedZone: async () => {
+      calls.push("route53");
+      return { name: `${STAGING}.`, isPrivate: false };
+    },
     describeCluster: async (name) => {
       calls.push(`ecs:${name}`);
       return { status: "ACTIVE", runningTasks: 1 };
@@ -85,7 +89,7 @@ describe("preflight", () => {
     const { out } = silentOut();
     const result = await preflight(GOOD_INPUTS, deps, out);
     expect(result.runStart).toEqual(RUN_START);
-    expect(calls).toEqual(["sts", "ecs:ch-staging", "ses", "s3:list"]);
+    expect(calls).toEqual(["sts", "route53", "ecs:ch-staging", "ses", "s3:list"]);
   });
 
   it("refuses the production zone, with no AWS call", async () => {
@@ -173,6 +177,43 @@ describe("preflight", () => {
     expect(calls).toEqual(["sts"]);
   });
 
+  describe("the staging zone is hosted in the caller's account", () => {
+    it("passes when the exact public zone comes back, with or without the trailing dot", async () => {
+      for (const name of [`${STAGING}.`, STAGING.toUpperCase()]) {
+        const { deps } = makeDeps({ hostedZone: async () => ({ name, isPrivate: false }) });
+        await expect(preflight(GOOD_INPUTS, deps, silentOut().out)).resolves.toBeDefined();
+      }
+    });
+
+    it("refuses when no zone comes back, and stops before the cluster", async () => {
+      const { deps, calls } = makeDeps({ hostedZone: async () => undefined });
+      expect(await reasonOf(GOOD_INPUTS, deps)).toBe("zone-not-in-account");
+      expect(calls).toEqual(["sts"]);
+    });
+
+    it("refuses a different name that sorts first, such as a longer suffix", async () => {
+      for (const name of [`${STAGING}.au.`, `x${STAGING}.`, `sub.${STAGING}.`]) {
+        const { deps } = makeDeps({ hostedZone: async () => ({ name, isPrivate: false }) });
+        expect(await reasonOf(GOOD_INPUTS, deps)).toBe("zone-not-in-account");
+      }
+    });
+
+    it("refuses a private zone", async () => {
+      const { deps } = makeDeps({
+        hostedZone: async () => ({ name: `${STAGING}.`, isPrivate: true }),
+      });
+      expect(await reasonOf(GOOD_INPUTS, deps)).toBe("zone-not-in-account");
+    });
+
+    it("prints booleans only", async () => {
+      const { deps } = makeDeps();
+      const { out, stdout } = silentOut();
+      await preflight(GOOD_INPUTS, deps, out);
+      expect(stdout.join("")).toContain("zone hosted: public=true");
+      expect(stdout.join("")).not.toContain(STAGING);
+    });
+  });
+
   it("refuses when STS returns no account", async () => {
     const { deps } = makeDeps({ callerAccount: async () => undefined });
     expect(await reasonOf(GOOD_INPUTS, deps)).toBe("account-mismatch");
@@ -188,7 +229,7 @@ describe("preflight", () => {
     });
     expect(await reasonOf(GOOD_INPUTS, deps)).toBe("cluster-not-active");
     expect(asked).toEqual(["ch-staging"]);
-    expect(calls).toEqual(["sts"]);
+    expect(calls).toEqual(["sts", "route53"]);
   });
 
   it("refuses a cluster that does not exist", async () => {
@@ -204,7 +245,7 @@ describe("preflight", () => {
       },
     });
     expect(await reasonOf(GOOD_INPUTS, deps)).toBe("cluster-no-running-task");
-    expect(calls).toEqual(["sts", "ecs:ch-staging"]);
+    expect(calls).toEqual(["sts", "route53", "ecs:ch-staging"]);
   });
 
   it("refuses when no receipt rule set is active", async () => {
@@ -215,7 +256,7 @@ describe("preflight", () => {
       },
     });
     expect(await reasonOf(GOOD_INPUTS, deps)).toBe("receipt-rule-not-active");
-    expect(calls).toEqual(["sts", "ecs:ch-staging", "ses"]);
+    expect(calls).toEqual(["sts", "route53", "ecs:ch-staging", "ses"]);
   });
 
   it("refuses an active rule set with another name", async () => {

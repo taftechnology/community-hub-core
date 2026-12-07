@@ -2,6 +2,7 @@
 
 Slug: staging-proof-harness
 Status: approved (2026-12-06, Abdus Salam)
+Amended 2026-12-07 after review: the inbox bucket is a generated `ch-staging-proof-inbox-<suffix>` name, given to the harness as `PROOF_INBOX_BUCKET`; the server's email-code limit is 5 starts per address and purpose in any 60 minutes (`modules/core/identity/infrastructure/email-otp.ts`, `CODES_PER_HOUR`), and the harness stops itself at 4, one start short; the promise to retry a failed journey once with a fresh invitee was consciously dropped (a re-run needs a fresh owner, and `--resume` is planned in lane A row A13).
 Architecture refs: §23.3 (testing), §23.1 (no production data outside production); D16; AGENTS.md §6 (milestone proofs), §8
 Work split: lane A, row A1 (day one). Sensitive: authentication (it signs in as synthetic staff), and it adds a staging resource billed by the month.
 
@@ -33,7 +34,7 @@ These are my recommendations. Each needs the project owner's answer before appro
 In:
 
 - A new workspace package, `tooling/proof`. It runs Playwright on Chromium against the staging admin and API hostnames, given at run time and never stored. It includes:
-  - **Identities:** synthetic staff `proof-<journey>-<run>@inbox.<staging zone>`. The first owner signs in once, then invites **one staff user per journey**, so no address comes near the limit of 5 email codes per hour. The harness counts starts per address and stops before a fifth in an hour. Each identity's TOTP secret, backup codes and passkey live only in memory for that run.
+  - **Identities:** synthetic staff `proof-<journey>-<run>@inbox.<staging zone>`. The first owner signs in once, then invites **one staff user per journey**, so no address comes near the server's limit of 5 email codes per hour (`CODES_PER_HOUR` in `modules/core/identity/infrastructure/email-otp.ts`). The harness counts starts per address and stops itself before a fifth in an hour, so one start is always spare. Each identity's TOTP secret, backup codes and passkey live only in memory for that run.
   - **Email codes and invitations:** read from the inbox bucket. A message is used only if it is for that recipient, comes from the product's sending address, its `Authentication-Results` header shows `dkim=pass` for the sending domain and `dmarc=pass`, and its `X-SES-Spam-Verdict` and `X-SES-Virus-Verdict` headers are `PASS`. A sign-in message (subject "Your sign-in code") gives the 8-digit code. An invitation message gives the invite link. A spoofed message is ignored. Each message is deleted once read.
   - **TOTP:** RFC 6238 with `node:crypto` (about 30 lines; no new library). The secret is read from the API's set-up response during the run (the same value the screen shows under "can't scan?"). The product refuses a code from a 30-second step it has already accepted, so the harness remembers the last step used per identity and waits for the next one.
   - **Passkeys:** Chromium's virtual WebAuthn authenticator (CDP `WebAuthn.addVirtualAuthenticator`, user verification on).
@@ -63,7 +64,7 @@ In:
   - an SES receipt rule set and rule for `inbox.<staging zone>`;
   - an MX record;
   - an SES domain identity for the subdomain;
-  - a private S3 bucket `<name>-proof-inbox`: SSE-S3, all public access blocked, a TLS-only policy, writes allowed only to SES for this account's receipt rule, objects expiring after 1 day.
+  - a private S3 bucket with a generated `ch-staging-proof-inbox-<suffix>` name (S3 names are global; the harness is given it as `PROOF_INBOX_BUCKET`): SSE-S3, all public access blocked, a TLS-only policy, writes allowed only to SES for this account's receipt rule, objects expiring after 1 day.
 - A runbook section **Milestone proof (harness)** of at most about 150 lines: the owner's steps, the commands, and what to paste into the PR.
 - A pull-request evidence block: the report's Markdown table, nothing else. Evidence goes in the PR body (AGENTS.md §6). The runbook records only the applies.
 
@@ -128,7 +129,7 @@ The inbox bucket holds raw MIME messages for synthetic addresses only. They're c
   1. The inbox infrastructure exists only in staging. The prod plan has none of it.
   2. The inbox bucket blocks public access, denies non-TLS requests, allows `s3:PutObject` only to `ses.amazonaws.com` with `aws:SourceAccount` and the receipt rule's ARN, and expires objects after 1 day.
   3. The receipt rule accepts only `inbox.<staging zone>` recipients and has spam and virus scanning on.
-  4. The harness refuses to start unless the account, the `ch-staging` cluster, the active receipt rule and the staging zone all match, and it refuses the production zone outright. Each check is tested with a stubbed AWS client answering for prod, and each has its own must-fail change.
+  4. The harness refuses to start unless the account, the staging zone is hosted as a public zone in the caller's account (Route 53 `ListHostedZonesByName`; amended 2026-12-07), the `ch-staging` cluster, the active receipt rule and the staging zone all match, and it refuses the production zone outright. Each check is tested with a stubbed AWS client answering for prod, and each has its own must-fail change.
   5. The inbox reader accepts only a message for the expected recipient, from the product's sending address, with `dkim=pass` and `dmarc=pass` in `Authentication-Results`, and with spam and virus verdicts of `PASS`. Each check has its own must-fail change.
   6. The output filter refuses to write a value that matches an 8-digit email code, a 6-digit TOTP code, a backup code, a base32 secret, a JWT, an `@`, the staging zone or a UUID. It guards the report, every log line and every printed error. It is tested with each kind, each with its own must-fail change.
 
@@ -143,9 +144,9 @@ The inbox bucket holds raw MIME messages for synthetic addresses only. They're c
 - New dev dependencies, all in `tooling/proof` only and never in any image:
   - `@playwright/test` (Apache-2.0, Microsoft): drives Chromium.
   - `@axe-core/playwright` (MPL-2.0, Deque): runs axe in the real browser. The gate's own tests use the repo's existing `axe-core` and `jsdom`, so `pnpm test` needs no browser.
-  - `@aws-sdk/client-sts`, `client-ecs`, `client-ses` and `client-s3` (Apache-2.0, AWS), at the repo's SDK line: the safety checks and the inbox.
+  - `@aws-sdk/client-sts`, `client-ecs`, `client-ses`, `client-s3` and `client-route-53` (amended 2026-12-07) (Apache-2.0, AWS), at the repo's SDK line: the safety checks and the inbox.
   - The entry point runs with the root's existing `tsx`, as `pnpm gate` does.
-- **AWS permissions the owner's profile needs:** `sts:GetCallerIdentity`, `ecs:DescribeClusters`, `ses:DescribeActiveReceiptRuleSet`, and on the inbox bucket only `s3:ListBucket`, `s3:GetObject` and `s3:DeleteObject`. The owner's existing administrator profile has them. Nothing else is written.
+- **AWS permissions the owner's profile needs:** `sts:GetCallerIdentity`, `ecs:DescribeClusters`, `ses:DescribeActiveReceiptRuleSet`, `route53:ListHostedZonesByName`, and on the inbox bucket only `s3:ListBucket`, `s3:GetObject` and `s3:DeleteObject`. The owner's existing administrator profile has them. Nothing else is written.
 
 ## Cost
 
@@ -163,12 +164,12 @@ Expected total: **under US$0.10 a month.** No NAT gateway, load balancer or inte
 
 ## Risks
 
-| Risk                                                                   | Mitigation                                                                                                                                                            |
-| ---------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Someone reads the inbox bucket and signs in as synthetic staging staff | Staging only, synthetic data only. Codes are single-use and short-lived. Messages are deleted on read and expire in a day. Read access needs the owner's AWS profile. |
-| The harness is pointed at production                                   | The account, cluster and zone checks all fail closed. Production has no inbox subdomain, so no code could arrive anyway.                                              |
-| Flaky browser steps waste an unpark window                             | Each journey is independent and retried once. `--only` re-runs one journey.                                                                                           |
-| A new screen ships without a journey                                   | Each chunk's PR names the milestone proof that covers it (AGENTS.md §8). The proof PR lists journeys added since the last one.                                        |
+| Risk                                                                   | Mitigation                                                                                                                                                                       |
+| ---------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Someone reads the inbox bucket and signs in as synthetic staging staff | Staging only, synthetic data only. Codes are single-use and short-lived. Messages are deleted on read and expire in a day. Read access needs the owner's AWS profile.            |
+| The harness is pointed at production                                   | The account, cluster and zone checks all fail closed. Production has no inbox subdomain, so no code could arrive anyway.                                                         |
+| Flaky browser steps waste an unpark window                             | Each journey is independent and is not retried: a failure is reported and the run moves on. `--only` re-runs one journey, after a fresh owner (lane A row A13 plans `--resume`). |
+| A new screen ships without a journey                                   | Each chunk's PR names the milestone proof that covers it (AGENTS.md §8). The proof PR lists journeys added since the last one.                                                   |
 
 ## Laravel parity
 

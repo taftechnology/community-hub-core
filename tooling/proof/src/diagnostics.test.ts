@@ -70,6 +70,17 @@ describe("safeCategory", () => {
     }
   });
 
+  it("pins the host stripping: an unknown host is replaced, not kept", () => {
+    expect(safeCategory("blocked by cdn.thirdparty.example now")).toBe("blocked by (host) now");
+  });
+
+  it("cuts at the first quote character and drops what follows", () => {
+    expect(safeCategory('Failed to open "Proofadult Proofabc" for edit')).toBe("Failed to open");
+    expect(safeCategory("Failed to open 'Proofadult' ok")).toBe("Failed to open");
+    expect(safeCategory("No row for \u201cProofadult\u201d")).toBe("No row for");
+    expect(safeCategory("Delete `Proofadult` failed")).toBe("Delete");
+  });
+
   it("withholds a message that still holds an address, a slug or a uuid", () => {
     for (const text of ["user someone@host failed", `community ${SLUG} missing`]) {
       const category = safeCategory(text);
@@ -235,7 +246,30 @@ describe("which screen and which element", () => {
     expect(safeTarget("#row-0a1b2c3d-1111-2222-3333-444455556666 > td")).toBe("#row-:id > td");
     expect(safeTarget("#user-1234567")).toBe("#user-:id");
     expect(safeTarget("#c-deadbeef01")).toBe("#c-:id");
-    expect(safeTarget('input[name="email"]')).toBe('input[name="email"]');
+  });
+
+  it("keeps the attribute name and replaces every quoted value with an ellipsis", () => {
+    expect(safeTarget('button[aria-label="Delete Proofadult Proofabc"]')).toBe(
+      'button[aria-label="…"]',
+    );
+    expect(safeTarget('input[name="email"]')).toBe('input[name="…"]');
+    expect(safeTarget("a[title='Proofadult Proofabc'][role=button]")).toBe(
+      'a[title="…"][role="…"]',
+    );
+    expect(safeTarget('li[data-x="a"] > b[data-y="b"]')).toBe('li[data-x="…"] > b[data-y="…"]');
+  });
+
+  it("replaces a value that holds an escaped quote whole", () => {
+    expect(safeTarget('button[aria-label="Delete O\\"Brien Proofabc"]')).toBe(
+      'button[aria-label="…"]',
+    );
+    expect(safeTarget("a[title='It\\'s Proofabc']")).toBe('a[title="…"]');
+  });
+
+  it("drops a target with an unterminated quote, so no name is kept", () => {
+    expect(safeTarget('button[aria-label="Delete Proofadult Proofabc"')).toBeUndefined();
+    expect(safeTarget("a[title='Proofadult")).toBeUndefined();
+    expect(safeTarget('li:has-text("Proofadult Proofabc")')).toBeUndefined();
   });
 
   it("drops a target holding an address, a host, a url or the run's values", () => {

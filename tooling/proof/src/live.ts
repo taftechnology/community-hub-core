@@ -120,7 +120,7 @@ export async function runLive(run: LiveRun): Promise<number> {
     communitySlug: run.communitySlug,
     invitees: planInvitees(selected, runId, inboxDomain),
     store,
-    inbox: realInboxDeps(zone, run.inputs.inboxBucket),
+    inbox: realInboxDeps(zone, run.inputs.inboxBucket, run.inputs.accountId),
     totp: createTotpSource({
       now: () => Date.now(),
       sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),

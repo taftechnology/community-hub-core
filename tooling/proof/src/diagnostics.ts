@@ -94,13 +94,24 @@ export function safeMethod(method: string): string {
   return /^[A-Z]{3,7}$/.test(method) ? method : "OTHER";
 }
 
+/** Cuts text at its first quote character (straight, back-tick or curly), dropping the rest. */
+export function cutAtQuote(text: string): string {
+  return text.replace(/["'`\u2018-\u201f].*$/s, "");
+}
+
+/** Cuts a line at the first quote character or Playwright locator call, whichever comes first. */
+export function cutAtName(text: string): string {
+  return cutAtQuote(text.replace(/(?:getBy[A-Z]|locator\().*$/s, "")).trimEnd();
+}
+
 /**
- * The first characters of a console message, with web addresses, host names, query strings and long
+ * The first characters of a console message, cut at its first quote character, with web addresses, host names, query strings and long
  * digit runs removed. If what is left would still be refused by the output filter (a zone, an
  * account id, a slug, an address, a code), only the kinds that matched are kept.
  */
 export function safeCategory(text: string): string {
-  const cleaned = text
+  // Anything after the first quote character is cut: it is where a contact's name would be.
+  const cleaned = cutAtQuote(text)
     .replace(/\bhttps?:\/\/\S+/gi, "(url)")
     .replace(/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi, "(id)")
     .replace(/\S*[?#]\S*/g, "(query)")
@@ -120,7 +131,8 @@ const HOST_LIKE =
 /**
  * An element selector made safe to keep, or undefined when it cannot be. Ids and long digit or hex
  * runs become `:id`. A selector that holds an address, a host, a web address or one of the run's own
- * values (zone, account, slug) is dropped whole. Only selector characters stay, at most 120.
+ * values (zone, account, slug) is dropped whole. Every attribute value is replaced by an ellipsis.
+ * Only selector characters stay, at most 120.
  */
 export function safeTarget(raw: string): string | undefined {
   // The run's own values are looked for before ids are masked, or a masked slug would slip by.
@@ -134,8 +146,17 @@ export function safeTarget(raw: string): string | undefined {
   if (masked.includes("@") || HOST_LIKE.test(masked) || refusedKinds(masked).length > 0) {
     return undefined;
   }
-  const kept = masked
-    .replace(/[^A-Za-z0-9_#.:>()[\]="\-, *+~]/g, "")
+  // Every attribute value (quoted or bare) becomes an ellipsis: it can name a contact.
+  const valueless = masked.replace(
+    /\[\s*([\w-]+)\s*([~|^$*]?=)\s*(?:"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\]\s]*)(?:\s+[iIsS])?\s*\]/g,
+    '[$1$2"…"]',
+  );
+  // Fail closed: a quote left outside an ellipsis could carry a name, so the target is dropped.
+  if (/["']/.test(valueless.replace(/"…"/g, ""))) {
+    return undefined;
+  }
+  const kept = valueless
+    .replace(/[^A-Za-z0-9_#.:>()[\]="\-, *+~…]/g, "")
     .trim()
     .slice(0, TARGET_CHARS);
   return kept === "" || refusedKinds(kept).length > 0 ? undefined : kept;

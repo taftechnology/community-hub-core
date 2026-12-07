@@ -1,3 +1,4 @@
+import { cutAtName } from "./diagnostics.js";
 import { assertSafe, assertSafeValue, FilterRefusal, refusedKinds } from "./filter.js";
 
 export interface Sink {
@@ -15,7 +16,10 @@ export interface Out {
 export function describeError(error: unknown, step: string): string {
   const safeStep = refusedKinds(step).length === 0 ? step : "unknown-step";
   const name = error instanceof Error ? error.constructor.name : "Thrown";
-  const message = error instanceof Error ? error.message : String(error);
+  // Only the first line, cut before any locator text: Playwright echoes fill values and names.
+  const message = cutAtName(
+    (error instanceof Error ? error.message : String(error)).split(/\r?\n/, 1)[0] ?? "",
+  );
   const head = `${refusedKinds(name).length === 0 ? name : "Error"} at ${safeStep}`;
   if (refusedKinds(message).length > 0 || message === "") {
     return head;

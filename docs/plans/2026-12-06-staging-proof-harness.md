@@ -4,6 +4,7 @@ Spec: docs/specs/2026-12-06-staging-proof-harness.md
 
 Slug: staging-proof-harness
 Status: approved (2026-12-06, Abdus Salam)
+Amended 2026-12-07 after review: the inbox bucket is a generated `ch-staging-proof-inbox-<suffix>` name, given to the harness as `PROOF_INBOX_BUCKET`; the server's email-code limit is 5 starts per address and purpose in any 60 minutes (`modules/core/identity/infrastructure/email-otp.ts`, `CODES_PER_HOUR`), and the harness stops itself at 4, one start short; the promise to retry a failed journey once with a fresh invitee was consciously dropped (a re-run needs a fresh owner, and `--resume` is planned in lane A row A13).
 Branch: feat/2026-12-06-staging-proof-harness
 Sensitive: yes (authentication, as it signs in as synthetic staff). The owner's assistant runs the second review in a fresh session when the PR opens.
 
@@ -37,7 +38,7 @@ This plan assumes the spec's recommended answers to D1 to D4. A different answer
 
 **Files:** `infra/regions/au/proof-inbox.tf`, exactly as probed. Every resource has `count = local.ses_enabled ? 1 : 0` (3 for the DKIM records).
 
-- The bucket `<name>-proof-inbox`:
+- The bucket, with a generated `ch-staging-proof-inbox-<suffix>` name:
   - public access blocked, bucket-owner-enforced ownership, SSE-S3;
   - objects expire after 1 day;
   - the policy allows only `ses.amazonaws.com` to `PutObject` under `mail/`, with `aws:SourceAccount` and the receipt rule's ARN, and denies non-TLS requests.
@@ -73,7 +74,7 @@ This plan assumes the spec's recommended answers to D1 to D4. A different answer
 - `pnpm-workspace.yaml` gains `tooling/proof`.
 - `tooling/proof/package.json`: `@community-hub/proof`, private, `"type": "module"`.
   - Scripts `lint` (`eslint .`), `typecheck` (`tsc --noEmit`) and `test` (`vitest run --config vitest.config.ts`), as `tooling/checks/gate/package.json` has, so turbo runs them in the gate.
-  - Dev dependencies, as the spec's Contracts list: `@playwright/test`, `@axe-core/playwright`, `@aws-sdk/client-sts`, `client-ecs`, `client-ses` and `client-s3`, plus the repo's existing `axe-core`, `jsdom` and `vitest` versions.
+  - Dev dependencies, as the spec's Contracts list: `@playwright/test`, `@axe-core/playwright`, `@aws-sdk/client-sts`, `client-ecs`, `client-ses`, `client-s3` and `client-route-53` (amended 2026-12-07), plus the repo's existing `axe-core`, `jsdom` and `vitest` versions.
 - `tooling/proof/tsconfig.json` and `vitest.config.ts`. Lint uses the root ESLint config, as `tooling/checks/gate` does. There is no `playwright.config.ts`: the harness drives Chromium through the Playwright library API (`chromium.launch`), with no trace, no video and no automatic screenshots; it takes masked screenshots itself.
 - `src/cli.ts`, `src/preflight.ts`, `src/zones.ts`, `src/filter.ts`, `src/out.ts`.
 - Root `package.json`: `"proof": "tsx tooling/proof/src/cli.ts"`, as `gate` and `check:boundaries` run. Imports use `.js` specifiers, as the rest of the repo does.
@@ -93,6 +94,7 @@ Nothing is read from a committed file except the zone literals.
 1. `PROOF_ZONE` is not the production zone from `zones.ts`, and equals the staging zone.
 2. Both URLs are `https`, and their hosts end with `.${PROOF_ZONE}`.
 3. STS `GetCallerIdentity` account equals `PROOF_ACCOUNT_ID`.
+   3b. Zone ownership (amended 2026-12-07): Route 53 `ListHostedZonesByName` for the staging zone literal (`MaxItems 1`) returns exactly that name, trailing dot ignored, as a public zone. This ties the run to the account that owns the staging zone. Every S3 call also names the caller's account as `ExpectedBucketOwner`.
 4. ECS `DescribeClusters` for `ch-staging` is `ACTIVE`, with a running task count of at least 1.
 5. SES `DescribeActiveReceiptRuleSet` returns `ch-staging-proof`, with a rule whose recipients are exactly `inbox.${PROOF_ZONE}`.
 6. The inbox bucket holds no message older than the run start (SES's set-up test object, `AMAZON_SES_SETUP_NOTIFICATION`, is ignored), or the owner confirms clearing it.
@@ -218,14 +220,14 @@ A journey is data plus a function. The data is its name, its order, the identity
 **Runner rules:**
 
 - Each journey signs in once, checks its screens with `screens.ts`, and stays under 14 minutes. The runner stops a journey at its limit and moves on.
-- Each journey declares its email-code budget: journey 1 uses 1, journey 2 uses 3 (accept, sign in, sign in with the passkey), and the others use 1 or 2. A retry uses a **fresh invitee**, invited by the owner, so no address ever goes past 4 starts in an hour. The owner's own budget is 1.
+- Each journey declares its email-code budget: journey 1 uses 1, journey 2 uses 3 (accept, sign in, sign in with the passkey), and the others use 1 or 2. A retry with a fresh invitee was dropped (see the amendment above): no address ever goes past 4 starts in an hour because each journey uses its own address and a re-run needs a fresh owner. The owner's own budget is 1.
 - Every `run`, including `--only <name>`, starts fresh: a new run ID, a new owner from `provision-owner`, and a new set-up code typed at the prompt. `--only` runs journey 1 (to set up the owner and the invites it needs) and the named journey. Nothing is persisted between runs, and `limits.ts` counts within one process only, which is enough because every address is new.
 
 **Test first** (browser-free):
 
 - `journeys.test.ts`:
   - the registered journeys are in the spec's order, with unique names;
-  - no two journeys share an identity, every budget is at most 4, the owner's is 1, and a retry is given a new identity;
+  - no two journeys share an identity, every budget is at most 4, the owner's is 1;
   - journey 5's identity has role `community_admin`;
   - every allow-list entry is a fixed path pattern, never a hostname.
 - `runner.test.ts`, with a fake page:

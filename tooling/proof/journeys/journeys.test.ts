@@ -33,12 +33,14 @@ describe("the registered journeys", () => {
     ).toBe(3);
   });
 
-  it("give a retry a new identity and so a new address", () => {
+  it("give each journey its own identity and so its own address", () => {
+    const domain = "inbox.staging.example.invalid";
+    const addresses = JOURNEYS.map((journey) => addressFor(journey, "abcdefgh", domain));
+    expect(new Set(addresses).size).toBe(JOURNEYS.length);
     for (const journey of JOURNEYS) {
-      const first = addressFor(journey, "abcdefgh", "inbox.staging.example.invalid", 1);
-      const retry = addressFor(journey, "abcdefgh", "inbox.staging.example.invalid", 2);
-      expect(retry).not.toBe(first);
-      expect(identityFor(journey, "abcdefgh", 2)).not.toBe(identityFor(journey, "abcdefgh", 1));
+      expect(addressFor(journey, "abcdefgh", domain)).toBe(
+        `${identityFor(journey, "abcdefgh")}@${domain}`,
+      );
     }
   });
 

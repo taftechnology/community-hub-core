@@ -6,6 +6,7 @@ import {
   clearKnownValues,
   FilterRefusal,
   refusedKinds,
+  registerSecretValue,
   setKnownValues,
 } from "./filter.js";
 
@@ -117,5 +118,37 @@ describe("the community slug", () => {
     setKnownValues({ communitySlug: SLUG });
     clearKnownValues();
     expect(refusedKinds(`community ${SLUG}`)).not.toContain("community-slug");
+  });
+});
+
+describe("secret values registered when the harness learns them", () => {
+  it("refuses any text holding a registered value, by kind only", () => {
+    registerSecretValue("plain-setup-word");
+    expect(refusedKinds("fill 'plain-setup-word' failed")).toContain("secret-value");
+    try {
+      assertSafe("fill 'plain-setup-word' failed");
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(FilterRefusal);
+      expect(String((error as Error).message)).not.toContain("plain-setup-word");
+    }
+  });
+
+  it("is not refused before registration, and is forgotten by clearKnownValues", () => {
+    expect(refusedKinds("plain-setup-word")).toEqual([]);
+    registerSecretValue("plain-setup-word");
+    clearKnownValues();
+    expect(refusedKinds("plain-setup-word")).toEqual([]);
+  });
+
+  it("matches in any letter case", () => {
+    registerSecretValue("Plain-Setup-Word");
+    expect(refusedKinds("fill 'PLAIN-setup-WORD' failed")).toContain("secret-value");
+    expect(refusedKinds("fill 'plain-setup-word' failed")).toContain("secret-value");
+  });
+
+  it("ignores an empty value", () => {
+    registerSecretValue("");
+    expect(refusedKinds("anything at all")).toEqual([]);
   });
 });
