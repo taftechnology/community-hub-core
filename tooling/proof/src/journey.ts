@@ -81,20 +81,14 @@ export interface JourneyContext extends RunBase {
   checkScreens(page: Page): Promise<void>;
 }
 
-/** The address's local part, which is also the secret-store key. A retry gets a new one. */
-export function identityFor(journey: Journey, runId: string, attempt = 1): string {
-  const suffix = attempt <= 1 ? "" : `-r${attempt}`;
-  return `proof-${journey.identity}-${runId}${suffix}`;
+/** The address's local part, which is also the secret-store key. */
+export function identityFor(journey: Journey, runId: string): string {
+  return `proof-${journey.identity}-${runId}`;
 }
 
 /** `zone` is the staging zone. Synthetic addresses live on its `inbox.` subdomain only. */
-export function addressFor(
-  journey: Journey,
-  runId: string,
-  inboxDomain: string,
-  attempt = 1,
-): string {
-  return `${identityFor(journey, runId, attempt)}@${inboxDomain}`;
+export function addressFor(journey: Journey, runId: string, inboxDomain: string): string {
+  return `${identityFor(journey, runId)}@${inboxDomain}`;
 }
 
 const DESKTOP = { width: 1280, height: 800 } as const;
