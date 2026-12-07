@@ -216,6 +216,56 @@ describe("a journey that needs another", () => {
     expect(exitCode).toBe(0);
   });
 
+  it("runs when the journey it needs finished its flow but was marked failed for problems", async () => {
+    const { deps } = makeDeps();
+    const ran: string[] = [];
+    deps.openPage = async (j) => ({
+      page: {} as Page,
+      counts: () => (j.name === "pay" ? { console: 0, requests: 1 } : { console: 0, requests: 0 }),
+      close: async () => undefined,
+    });
+    const { results, exitCode } = await runJourneys(
+      [
+        journey("pay", 1, async () => void ran.push("pay")),
+        { ...journey("later", 2, async () => void ran.push("later")), needs: "pay" },
+      ],
+      deps,
+    );
+    expect(results.map((r) => [r.name, r.status])).toEqual([
+      ["pay", "failed"],
+      ["later", "passed"],
+    ]);
+    expect(ran).toEqual(["pay", "later"]);
+    expect(exitCode).toBe(1);
+  });
+
+  it("is skipped when the journey it needs timed out", async () => {
+    const { deps } = makeDeps();
+    const { results } = await runJourneys(
+      [
+        journey("pay", 1, () => new Promise<void>(() => undefined), 20),
+        { ...journey("later", 2, async () => undefined), needs: "pay" },
+      ],
+      deps,
+    );
+    expect(results.map((r) => [r.name, r.status])).toEqual([
+      ["pay", "failed"],
+      ["later", "skipped"],
+    ]);
+  });
+
+  it("is skipped when the journey it needs was itself skipped", async () => {
+    const { deps } = makeDeps();
+    const { results } = await runJourneys(
+      [
+        { ...journey("pay", 1, async () => undefined), needs: "missing" },
+        { ...journey("later", 2, async () => undefined), needs: "pay" },
+      ],
+      deps,
+    );
+    expect(results.map((r) => r.status)).toEqual(["skipped", "skipped"]);
+  });
+
   it("is skipped when the journey it needs was never selected", async () => {
     const { deps } = makeDeps();
     const { results } = await runJourneys(

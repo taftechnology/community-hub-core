@@ -91,7 +91,11 @@ function problemNote(names: readonly string[], diagnostics: Diagnostics): string
   return `${head} (${detail})`;
 }
 
-async function runOne(journey: Journey, deps: RunnerDeps): Promise<JourneyResult> {
+/** `finished` is true when the flow ran to its end, whatever the problems it recorded. */
+async function runOne(
+  journey: Journey,
+  deps: RunnerDeps,
+): Promise<{ result: JourneyResult; finished: boolean }> {
   const started = deps.now();
   let opened: Awaited<ReturnType<RunnerDeps["openPage"]>>;
   try {
@@ -100,21 +104,26 @@ async function runOne(journey: Journey, deps: RunnerDeps): Promise<JourneyResult
     deps.out.error(error, journey.name);
     deps.out.log(`journey ${journey.name}: failed`);
     return {
-      name: journey.name,
-      status: "failed",
-      durationMs: deps.now() - started,
-      checks: {},
-      note: describeError(error, journey.name),
+      finished: false,
+      result: {
+        name: journey.name,
+        status: "failed",
+        durationMs: deps.now() - started,
+        checks: {},
+        note: describeError(error, journey.name),
+      },
     };
   }
   const ctx = deps.makeContext(journey, opened.page);
   let status: JourneyResult["status"] = "passed";
   let note: string | undefined;
   let diagnostics: Diagnostics = EMPTY_DIAGNOSTICS;
+  let finished = false;
   try {
     const work = journey.run(opened.page, ctx);
     work.catch(() => undefined);
     await withLimit(work, journey.timeLimitMs);
+    finished = true;
     const watched = opened.counts();
     ctx.checks.console = watched.console;
     ctx.checks.requests = watched.requests;
@@ -158,7 +167,7 @@ async function runOne(journey: Journey, deps: RunnerDeps): Promise<JourneyResult
       ? `journey ${journey.name}: ${status}`
       : `journey ${journey.name}: ${status} (${note})`,
   );
-  return result;
+  return { result, finished };
 }
 
 /** Runs the journeys one after another. A failure never stops the next one. */
@@ -167,10 +176,11 @@ export async function runJourneys(
   deps: RunnerDeps,
 ): Promise<{ results: JourneyResult[]; exitCode: 0 | 1 }> {
   const results: JourneyResult[] = [];
-  const passed = new Set<string>();
+  // Journeys whose flow ran to its end. One that finished but recorded problems is in here too.
+  const finished = new Set<string>();
   let confirmedSelfServe = false;
   for (const journey of journeys) {
-    if (journey.needs !== undefined && !passed.has(journey.needs)) {
+    if (journey.needs !== undefined && !finished.has(journey.needs)) {
       deps.out.log(`journey ${journey.name}: skipped (needs ${journey.needs})`);
       results.push({
         name: journey.name,
@@ -185,11 +195,11 @@ export async function runJourneys(
       await deps.pause(SELF_SERVE_STEP);
       confirmedSelfServe = true;
     }
-    const result = await runOne(journey, deps);
-    if (result.status === "passed") {
-      passed.add(journey.name);
+    const ran = await runOne(journey, deps);
+    if (ran.finished) {
+      finished.add(journey.name);
     }
-    results.push(result);
+    results.push(ran.result);
   }
   return { results, exitCode: results.some((result) => result.status === "failed") ? 1 : 0 };
 }

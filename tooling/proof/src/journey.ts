@@ -25,7 +25,8 @@ export interface Journey {
   allow: Allow;
   timeLimitMs: number;
   /**
-   * The name of a journey that must have passed first. If it did not, this one is reported as
+   * The name of a journey whose flow must have finished first (problems it recorded do not count
+   * against it; a throw, a time-out or a skip do). If it did not finish, this one is reported as
    * `skipped` with the note "needs <name>" and is not run. With `--only`, the named journey is
    * selected along with this one.
    */
