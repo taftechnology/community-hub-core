@@ -2,9 +2,10 @@ import type { JourneyContext } from "../../src/journey.js";
 import { SecretStore } from "../../src/secrets.js";
 
 // A journey context for browser-free tests. Every value is made up: the host is `example.test`,
-// and the TOTP source answers a fixed fake code.
+// the slug has the shape provision-owner makes, and the TOTP source answers a fixed fake code.
 
 export const FAKE_ADMIN_URL = "https://admin.example.test/";
+export const FAKE_SLUG = "proof-0a1b2c3d";
 
 export function fakeContext(overrides: Partial<JourneyContext> = {}): JourneyContext {
   const store = new SecretStore();
@@ -13,6 +14,7 @@ export function fakeContext(overrides: Partial<JourneyContext> = {}): JourneyCon
     zone: "staging.example.test",
     adminUrl: FAKE_ADMIN_URL,
     ownerEmail: "proof-owner-abcdefgh@inbox.staging.example.test",
+    communitySlug: FAKE_SLUG,
     invitees: [],
     store,
     inbox: {} as JourneyContext["inbox"],

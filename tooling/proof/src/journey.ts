@@ -44,6 +44,11 @@ export interface RunBase {
   zone: string;
   adminUrl: string;
   ownerEmail: string;
+  /**
+   * The community the run's owner and invitees belong to, as provision-owner made it. The admin
+   * has no way to find it, so each journey types it into the sidebar's community picker.
+   */
+  communitySlug: string;
   /** The staff users the owner journey invites: one per selected later journey. */
   invitees: readonly Invitee[];
   store: SecretStore;

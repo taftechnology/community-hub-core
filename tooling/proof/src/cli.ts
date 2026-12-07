@@ -6,7 +6,7 @@ import { realPreflightDeps } from "./aws.js";
 import { setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
 import { JOURNEYS } from "../journeys/index.js";
-import { parseRunArgs, runLive } from "./live.js";
+import { parseCommunitySlug, parseRunArgs, runLive } from "./live.js";
 import { reportFromKeptRun } from "./report.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
 
@@ -76,6 +76,25 @@ export async function loadInputs(
   return inputs;
 }
 
+/**
+ * The community provision-owner made for this run: from `PROOF_COMMUNITY_SLUG`, else a hidden
+ * prompt. It must be a `proof-<8 hex digits>` slug, and it is made known to the output filter
+ * before anything else can print it.
+ */
+export async function readCommunitySlug(
+  env: NodeJS.ProcessEnv = process.env,
+  ask: (question: string) => Promise<string> = askHidden,
+): Promise<string> {
+  const given = env.PROOF_COMMUNITY_SLUG;
+  const typed =
+    given !== undefined && given !== ""
+      ? given
+      : await ask("Community slug (from provision-owner): ");
+  const slug = parseCommunitySlug(typed);
+  setKnownValues({ communitySlug: slug });
+  return slug;
+}
+
 async function launchChromium(): Promise<BrowserHandle> {
   const { chromium } = await import("@playwright/test");
   return chromium.launch();
@@ -120,18 +139,20 @@ export async function main(argv: readonly string[]): Promise<number> {
         preflight: preflightDeps,
         launchBrowser: launchChromium,
         runJourneys: async (browser, log) => {
-          // Both values are typed at hidden prompts after the safety checks have passed.
+          // These values are typed at hidden prompts after the safety checks have passed.
           const owner = process.env.PROOF_OWNER_EMAIL;
           const ownerEmail =
             owner !== undefined && owner !== ""
               ? owner
               : await askHidden("Owner address (from provision-owner): ");
+          const communitySlug = await readCommunitySlug();
           const setupCode = await askHidden("Set-up code: ");
           exitCode = await runLive({
             inputs,
             browser,
             journeys: JOURNEYS,
             ownerEmail,
+            communitySlug,
             setupCode,
             only,
             keep,

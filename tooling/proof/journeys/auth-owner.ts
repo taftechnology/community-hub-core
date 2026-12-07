@@ -5,6 +5,7 @@ import {
   setUpAuthenticator,
   signInWithEmailCode,
 } from "./lib/sign-in.js";
+import { setCommunity } from "./lib/community.js";
 import { inviteUsers } from "./lib/invite.js";
 import { openAdminRoot } from "../src/screens.js";
 
@@ -23,6 +24,7 @@ export const authOwner: Journey = {
     await signInWithEmailCode(page, ctx);
     await enterSetupCode(page, ctx);
     await setUpAuthenticator(page, ctx);
+    await setCommunity(page, ctx);
     await ctx.checkScreens(page);
     await inviteUsers(page, ctx);
     await ctx.checkScreens(page);

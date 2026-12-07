@@ -81,3 +81,41 @@ describe("output filter allows", () => {
     expect(() => assertSafeValue({ "x@y": 1 })).toThrow(FilterRefusal);
   });
 });
+
+describe("the community slug", () => {
+  const SLUG = "proof-0a1b2c3d";
+
+  it("is refused once it is known, in any case, and its value is not in the refusal", () => {
+    setKnownValues({ communitySlug: SLUG });
+    expect(refusedKinds(`community ${SLUG} opened`)).toContain("community-slug");
+    expect(refusedKinds(`community ${SLUG.toUpperCase()}`)).toContain("community-slug");
+    try {
+      assertSafe(`community ${SLUG}`);
+      expect.unreachable();
+    } catch (error) {
+      expect(error).toBeInstanceOf(FilterRefusal);
+      expect(String((error as Error).message)).not.toContain(SLUG);
+    }
+  });
+
+  it("is not refused before it is known, and other proof- text is not refused after", () => {
+    expect(refusedKinds(`community ${SLUG}`)).not.toContain("community-slug");
+    setKnownValues({ communitySlug: SLUG });
+    expect(refusedKinds("journey proof-owner passed")).toEqual([]);
+  });
+
+  it("is added without forgetting the zone and the account id", () => {
+    setKnownValues({ communitySlug: SLUG });
+    expect(refusedKinds(`host ${ZONE}`)).toContain("zone");
+    expect(refusedKinds(`account ${ACCOUNT}`)).toContain("account-id");
+    setKnownValues({ zone: "other.example.invalid" });
+    expect(refusedKinds(`community ${SLUG}`)).toContain("community-slug");
+    expect(refusedKinds(`account ${ACCOUNT}`)).toContain("account-id");
+  });
+
+  it("is forgotten by clearKnownValues", () => {
+    setKnownValues({ communitySlug: SLUG });
+    clearKnownValues();
+    expect(refusedKinds(`community ${SLUG}`)).not.toContain("community-slug");
+  });
+});

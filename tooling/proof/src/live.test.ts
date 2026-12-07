@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { parseRunArgs, planInvitees, runIdFromOwner } from "./live.js";
+import {
+  InvalidCommunitySlug,
+  parseCommunitySlug,
+  parseRunArgs,
+  planInvitees,
+  runIdFromOwner,
+} from "./live.js";
 import { JOURNEYS } from "../journeys/index.js";
 import { selectJourneys } from "./runner.js";
 
@@ -77,5 +83,35 @@ describe("planInvitees", () => {
       `inbox.${ZONE}`,
     );
     expect(invitees).toEqual([]);
+  });
+});
+
+describe("parseCommunitySlug", () => {
+  it("accepts the slug provision-owner makes: proof- and 8 lower-case hex digits", () => {
+    expect(parseCommunitySlug("proof-0a1b2c3d")).toBe("proof-0a1b2c3d");
+    expect(parseCommunitySlug("  proof-0a1b2c3d\n")).toBe("proof-0a1b2c3d");
+  });
+
+  it("refuses anything else with a named error that does not quote the value", () => {
+    for (const bad of [
+      "",
+      "proof-0a1b2c3",
+      "proof-0a1b2c3de",
+      "proof-0A1B2C3D",
+      "proof-0a1b2c3g",
+      "owner-0a1b2c3d",
+      "proof_0a1b2c3d",
+      "x proof-0a1b2c3d",
+      "https://example.test/proof-0a1b2c3d",
+    ]) {
+      try {
+        parseCommunitySlug(bad);
+        expect.unreachable();
+      } catch (error) {
+        expect(error).toBeInstanceOf(InvalidCommunitySlug);
+        expect((error as Error).name).toBe("InvalidCommunitySlug");
+        expect((error as Error).message).not.toContain(bad === "" ? "\u0000" : bad);
+      }
+    }
   });
 });

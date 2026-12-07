@@ -2,6 +2,7 @@ import type { Page } from "@playwright/test";
 
 import type { JourneyContext } from "../../src/journey.js";
 import { openAdminRoot } from "../../src/screens.js";
+import { setCommunity } from "./community.js";
 import { acceptInvitation, openInvitation } from "./invite.js";
 import {
   openSignIn,
@@ -16,6 +17,7 @@ export async function startAsInvitee(page: Page, ctx: JourneyContext): Promise<v
   await signInWithEmailCode(page, ctx);
   await acceptInvitation(page);
   await setUpAuthenticator(page, ctx);
+  await setCommunity(page, ctx);
 }
 
 /**
@@ -28,4 +30,5 @@ export async function signInAsOwner(page: Page, ctx: JourneyContext): Promise<vo
   await signInWithEmailCode(page, ctx);
   await secondFactorWithAuthenticator(page, ctx);
   await page.getByRole("button", { name: "Account", exact: true }).waitFor({ timeout: 30_000 });
+  await setCommunity(page, ctx);
 }

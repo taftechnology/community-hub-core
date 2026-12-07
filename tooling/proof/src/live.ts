@@ -47,6 +47,25 @@ export function runIdFromOwner(ownerEmail: string, zone: string): string {
   return match[1];
 }
 
+/** provision-owner's slugs are made as `proof-` and 8 hex digits. Anything else is refused. */
+const COMMUNITY_SLUG = /^proof-[0-9a-f]{8}$/;
+
+export class InvalidCommunitySlug extends Error {
+  constructor() {
+    super("the community slug is not a proof-<8 hex digits> slug");
+    this.name = "InvalidCommunitySlug";
+  }
+}
+
+/** Returns the slug, or throws without quoting what was given. */
+export function parseCommunitySlug(value: string): string {
+  const slug = value.trim();
+  if (!COMMUNITY_SLUG.test(slug)) {
+    throw new InvalidCommunitySlug();
+  }
+  return slug;
+}
+
 export function planInvitees(
   selected: readonly Journey[],
   runId: string,
@@ -71,6 +90,8 @@ export interface LiveRun {
   browser: unknown;
   journeys: readonly Journey[];
   ownerEmail: string;
+  /** The community provision-owner made, which every journey picks in the sidebar. */
+  communitySlug: string;
   setupCode: string;
   only: string | undefined;
   keep: boolean;
@@ -94,6 +115,7 @@ export async function runLive(run: LiveRun): Promise<number> {
     zone,
     adminUrl: run.inputs.adminUrl,
     ownerEmail: run.ownerEmail,
+    communitySlug: run.communitySlug,
     invitees: planInvitees(selected, runId, inboxDomain),
     store,
     inbox: realInboxDeps(zone, run.inputs.inboxBucket),

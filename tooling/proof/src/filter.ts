@@ -13,24 +13,36 @@ export class FilterRefusal extends Error {
 interface Known {
   zone: string | undefined;
   accountId: string | undefined;
+  communitySlug: string | undefined;
 }
 
-let known: Known = { zone: undefined, accountId: undefined };
+const NOTHING_KNOWN: Known = { zone: undefined, accountId: undefined, communitySlug: undefined };
 
-/** Values typed or taken at run time. Held in memory only. */
+let known: Known = NOTHING_KNOWN;
+
+function given(value: string | undefined): string | undefined {
+  return value === undefined || value === "" ? undefined : value;
+}
+
+/**
+ * Values typed or taken at run time. Held in memory only. A call sets the values it names and
+ * leaves the others as they were, because they arrive at different steps of a run.
+ */
 export function setKnownValues(values: {
   zone?: string | undefined;
   accountId?: string | undefined;
+  communitySlug?: string | undefined;
 }): void {
   known = {
-    zone: values.zone === undefined || values.zone === "" ? undefined : values.zone.toLowerCase(),
-    accountId:
-      values.accountId === undefined || values.accountId === "" ? undefined : values.accountId,
+    zone: "zone" in values ? given(values.zone)?.toLowerCase() : known.zone,
+    accountId: "accountId" in values ? given(values.accountId) : known.accountId,
+    communitySlug:
+      "communitySlug" in values ? given(values.communitySlug)?.toLowerCase() : known.communitySlug,
   };
 }
 
 export function clearKnownValues(): void {
-  known = { zone: undefined, accountId: undefined };
+  known = NOTHING_KNOWN;
 }
 
 // RFC 4648 base32 upper-case: the alphabet of the product's backup codes and TOTP secrets.
@@ -58,6 +70,10 @@ const PATTERNS: readonly { kind: string; test: (text: string) => boolean }[] = [
   {
     kind: "account-id",
     test: (t) => known.accountId !== undefined && t.includes(known.accountId),
+  },
+  {
+    kind: "community-slug",
+    test: (t) => known.communitySlug !== undefined && t.toLowerCase().includes(known.communitySlug),
   },
 ];
 

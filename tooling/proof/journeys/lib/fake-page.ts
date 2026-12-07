@@ -20,6 +20,7 @@ interface LocatorOptions {
   name?: string | RegExp;
   exact?: boolean;
   hasText?: string | RegExp;
+  has?: unknown;
 }
 
 function text(value: string | RegExp | undefined): string {
@@ -61,7 +62,8 @@ export function fakePage(options: FakeOptions = {}): FakePage {
       count: async () => options.counts?.[target] ?? 1,
       inputValue: async () => options.values?.[target] ?? "",
       first: () => child("first"),
-      filter: (filter: LocatorOptions) => child(`filter(${text(filter.hasText)})`),
+      filter: (filter: LocatorOptions) =>
+        child(filter.has === undefined ? `filter(${text(filter.hasText)})` : "filter(has)"),
       or: () => child("or"),
       locator: (selector: string) => child(`css(${selector})`),
       getByRole: (role: string, roleOptions?: LocatorOptions) =>

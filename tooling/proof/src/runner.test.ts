@@ -167,6 +167,7 @@ describe("createJourneyContext", () => {
       zone: "staging.example.invalid",
       adminUrl: "https://admin.staging.example.invalid",
       ownerEmail: "proof-owner-abcdefgh@inbox.staging.example.invalid",
+      communitySlug: "proof-0a1b2c3d",
       invitees: [],
       store: new SecretStore(),
       inbox: {} as never,
