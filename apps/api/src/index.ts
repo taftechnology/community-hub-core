@@ -25,6 +25,7 @@ import { authRoutes, type AuthDeps } from "./auth-routes.js";
 import { secondFactorRoutes } from "./second-factor-routes.js";
 import { accessRoutes, type AccessDeps } from "./access-routes.js";
 import { peopleRoutes, type PeopleDeps } from "./people-routes.js";
+import { groupsRoutes, type GroupsDeps } from "./groups-routes.js";
 import { householdRoutes, type HouseholdDeps } from "./household-routes.js";
 import { lifeEventRoutes, type LifeEventDeps } from "./life-event-routes.js";
 import { minorViewRoutes, type MinorViewDeps } from "./minor-view-routes.js";
@@ -159,6 +160,7 @@ export function bindServices(
   auth: AuthDeps;
   access: AccessDeps;
   people: PeopleDeps;
+  groups: GroupsDeps;
   households: HouseholdDeps;
   lifeEvents: LifeEventDeps;
   minorView: MinorViewDeps;
@@ -339,6 +341,19 @@ export function bindServices(
         logger.info(message, fields);
       },
     },
+    groups: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+    },
     households: {
       checkout: shared.checkout,
       get kms() {
@@ -451,6 +466,7 @@ export function productionRoutes(env: ServiceEnv, pem: string): readonly GateRou
     ...accessRoutes(bound.access),
     ...invitationRoutes(bound.invitations),
     ...peopleRoutes(bound.people),
+    ...groupsRoutes(bound.groups),
     ...householdRoutes(bound.households),
     ...lifeEventRoutes(bound.lifeEvents),
     ...minorViewRoutes(bound.minorView),

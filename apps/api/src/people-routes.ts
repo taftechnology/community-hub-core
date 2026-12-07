@@ -22,6 +22,11 @@ import {
   readPersonBody,
   updatePersonBody,
 } from "@community-hub/contracts/people";
+import {
+  personGroupsBody,
+  type PersonGroup,
+  type PersonGroupsResponse,
+} from "@community-hub/contracts/groups";
 import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
 import { activeGroupsForPersons, listGroups, personIdsInGroup } from "@community-hub/groups";
 import { readSession } from "@community-hub/identity";
@@ -35,6 +40,7 @@ import {
   listPersons,
   lockPersonForDelete,
   PeopleError,
+  personIsMinor,
   readLinkedContacts,
   restorePerson,
   setPersonStatus,
@@ -557,6 +563,64 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
     );
   }
 
+  // A contact's groups, for people.view and the groups.basic entitlement (the entitlement first).
+  // The person must be in this community and visible: another community's or organisation's id, a
+  // hidden contact and one that does not exist all answer an empty 404. A child is listed, with its
+  // groups and no role, for a Community Admin only; for anyone else it is the same 404. Who may see a
+  // child comes from the caller's community_admin role, never from the body or the restricted-read
+  // permission (ADR 0017).
+  async function personGroupsRoute(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, personGroupsBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    const hasGroups = await checkEntitlement(
+      { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog },
+      scope,
+      GROUPS_BASIC_ENTITLEMENT,
+    );
+    if (!hasGroups) {
+      return finish(request, noStore(empty(403)));
+    }
+
+    return deps.checkout("app", (sql) =>
+      withAppTransaction(sql, scope, async (tx) => {
+        const allowed = await holdsPermission(tx, actor.userId, VIEW);
+        if (!allowed) {
+          await appendAuditEvent(tx, {
+            actorKind: "user",
+            actorId: actor.userId,
+            action: DENIED,
+            purpose: ADULT_VIEW_PURPOSE,
+            targetIds: [scope.orgId, scope.communityId],
+          });
+          return finish(request, noStore(empty(403)));
+        }
+
+        const minor = await personIsMinor(tx, body.personId);
+        if (minor === null) {
+          return finish(request, noStore(empty(404)));
+        }
+        if (minor && !(await isCommunityAdmin(tx, actor.userId))) {
+          return finish(request, noStore(empty(404)));
+        }
+
+        const found = await activeGroupsForPersons(tx, [body.personId], {
+          childView: minor ? "admin" : "presence",
+        });
+        const groups = (found.get(body.personId) ?? []).map((group): PersonGroup => {
+          const base = { id: group.id, name: group.name, colour: group.colour };
+          // A child's role is never shown.
+          return minor ? base : { ...base, role: group.role };
+        });
+        const answer: PersonGroupsResponse = { groups };
+        return finish(request, noStore(Response.json(answer)));
+      }),
+    );
+  }
+
   async function summary(request: Request, context: RouteContext): Promise<Response> {
     const prep = await prepare(request, context, peopleSummaryBody);
     if (!prep.ok) {
@@ -955,6 +1019,13 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
       surface: "tenant",
       billing: "read",
       handle: activity,
+    },
+    {
+      method: "POST",
+      pattern: "/v1/people/groups",
+      surface: "tenant",
+      billing: "read",
+      handle: personGroupsRoute,
     },
     {
       method: "POST",

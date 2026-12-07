@@ -846,7 +846,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(89);
+    expect(routes).toHaveLength(101);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -887,6 +887,11 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/people/read", "read"],
         ["POST /v1/people/summary", "read"],
         ["POST /v1/people/activity", "read"],
+        ["POST /v1/people/groups", "read"],
+        ["POST /v1/groups/list", "read"],
+        ["POST /v1/groups/read", "read"],
+        ["POST /v1/groups/members/list", "read"],
+        ["POST /v1/groups/export", "read"],
         ["POST /v1/people/life-events/list", "read"],
         ["POST /v1/people/minors/view", "read"],
         ["POST /v1/people/minors/life-events/view", "read"],
@@ -909,6 +914,13 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/people/status", "write"],
         ["POST /v1/people/delete", "write"],
         ["POST /v1/people/restore", "write"],
+        ["POST /v1/groups/create", "write"],
+        ["POST /v1/groups/update", "write"],
+        ["POST /v1/groups/archive", "write"],
+        ["POST /v1/groups/restore", "write"],
+        ["POST /v1/groups/members/add", "write"],
+        ["POST /v1/groups/members/remove", "write"],
+        ["POST /v1/groups/members/role", "write"],
         ["POST /v1/people/life-events/create", "write"],
         ["POST /v1/people/life-events/update", "write"],
         ["POST /v1/households/create", "write"],
