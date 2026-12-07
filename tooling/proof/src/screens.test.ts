@@ -335,9 +335,20 @@ describe("failure screenshots", () => {
     for (const selector of maskSelectors()) {
       expect(masked).toContain(`css:${selector}`);
     }
-    for (const part of ["input", "textarea", ".font-mono", "ul[role=list]", "[role=img]"]) {
+    for (const part of [
+      "input",
+      "textarea",
+      ".font-mono",
+      "ul[role=list]",
+      "[role=img]",
+      "iframe",
+    ]) {
       expect(masked.join(" ")).toContain(part);
     }
+  });
+
+  it("covers every iframe whole, since text inside a frame cannot be matched", () => {
+    expect(maskSelectors()).toContain("iframe");
   });
 
   it("also masks visible text holding an address, a uuid, the zone, the slug and the account id", async () => {

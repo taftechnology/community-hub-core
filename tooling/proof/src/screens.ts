@@ -264,9 +264,13 @@ export function newScreenContext(browser: Browser, scheme: Scheme): Promise<Brow
 
 // ---- failure screenshots ----------------------------------------------------------------------
 
-/** The set-up key, the backup-code list, the QR picture and every code or text input. */
+/**
+ * The set-up key, the backup-code list, the QR picture, every code or text input, and every iframe.
+ * An iframe is covered whole: its content (a payment form, say) is cross-origin, so no selector or
+ * text pattern from here can reach inside it.
+ */
 export function maskSelectors(): readonly string[] {
-  return ["input", "textarea", ".font-mono", "ul[role=list]", "[role=img]"];
+  return ["input", "textarea", ".font-mono", "ul[role=list]", "[role=img]", "iframe"];
 }
 
 /** The run's own values, which a screenshot must never show as text. All optional. */
@@ -296,7 +300,10 @@ export function textMaskPatterns(known: KnownText): RegExp[] {
   return patterns;
 }
 
-/** Covers inputs and code displays by selector, and any visible text from `textMaskPatterns`. */
+/**
+ * Covers inputs, code displays and every iframe (whole) by selector, and any visible text from
+ * `textMaskPatterns`. The text patterns reach the main page only, never the inside of a frame.
+ */
 export async function failureScreenshot(
   page: Page,
   path: string,
