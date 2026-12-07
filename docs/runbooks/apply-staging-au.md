@@ -5261,7 +5261,7 @@ The Stripe test-mode webhook must also be configured for staging, as in **Stripe
 
     pnpm proof rehearse [--only <journey>] [--keep]
 
-It needs Docker, `openssl` and the repository's dependencies, and no AWS or staging. It starts a local stack (TLS Postgres, the real API and admin build, a mail sink and a fake Stripe Checkout, all on `.localhost` names), seeds billing, provisions an owner, runs every journey, then resumes from `people-family` against the state it just wrote, and tears the stack down. Its report is marked `target: local`. Fix every failure here before the unpark.
+It needs Docker, `openssl` and the repository's dependencies, and no AWS or staging. It builds the API and its packages first (turbo, cached) and prints `build` if that fails. `go`, `run` and the other commands need no build. It starts a local stack (TLS Postgres, the real API and admin build, a mail sink and a fake Stripe Checkout, all on `.localhost` names), seeds billing, provisions an owner, runs every journey, then resumes from `people-family` against the state it just wrote, and tears the stack down. Its report is marked `target: local`. Fix every harness failure here before the unpark. Product findings (axe, console, requests) are recorded, not fixed here.
 
 | Word printed       | Meaning and what to do                                                    |
 | ------------------ | ------------------------------------------------------------------------- |

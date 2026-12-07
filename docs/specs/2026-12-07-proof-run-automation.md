@@ -2,6 +2,7 @@
 
 Slug: proof-run-automation
 Status: approved (2026-12-07, Abdus Salam)
+Amended 2026-12-07 after review: the Risks note on an operator with their own environment is corrected, and the local rehearsal's inbox domain is `inbox.proof.localhost`, so it has the staging shape.
 Architecture refs: §23.3 (testing), §23.1 (no production data outside production), §12.3 (no personal data in logs); D16; AGENTS.md §6 (milestone proofs), §8
 Work split: lane A, row A13. Sensitive: authentication. It adds a way to give a synthetic staging owner a set-up code without an operator, and it includes a migration.
 
@@ -156,7 +157,7 @@ No new personal-data column, no new `app` table and no encrypted-column change.
 
 ## Rules touched
 
-- **Authentication:** the third set-up code path. It needs staging, the inbox domain and a proof-owner address. Each refusal has a must-fail test. All three read configuration, so they guard against misconfiguration. They are not a boundary against someone who can already run a production one-off with their own environment; such a person has database-level power anyway. The address check holds even then, because only the staging inbox domain receives mail. The owner still signs in with an email code, enters the set-up code and sets up TOTP, as on the other paths.
+- **Authentication:** the third set-up code path. It needs staging, the inbox domain and a proof-owner address. Each refusal has a must-fail test. All three read configuration, so they guard against misconfiguration. They are not a boundary against someone who can already run a production one-off with their own environment; such a person has database-level power anyway. Such a person can also point `PROOF_INBOX_DOMAIN` at a domain they receive mail on, so the address check does not hold against them either. The path is acceptable because it gives them nothing new: they can already bootstrap a fresh community with an address they control. (Amended 2026-12-07 after review.) The owner still signs in with an email code, enters the set-up code and sets up TOTP, as on the other paths.
 - **Audit:** every proof-path code writes `setup_code_issued_by_provision`. `access.owner.bootstrapped` is unchanged.
 - **Billing:** `self_serve` is set only by the harness at the billing step, on staging through `billing-admin` and locally in-process. Production provisioning is unchanged.
 - **Secrets (rule 8):** the code exists in harness memory and, briefly, in the encrypted secret. It is never in `state.json`, a log or output. Every loaded or generated secret is registered with the output filter.

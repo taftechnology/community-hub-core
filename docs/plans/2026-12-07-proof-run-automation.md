@@ -164,7 +164,7 @@ Twelve tasks, one commit each, in order. Each task starts with a test that fails
 ### Task 9 — local stack: composition root and fake Stripe
 
 - **Files:**
-  - `tooling/local-stack/src/server.ts`: builds `ServiceEnv` directly, with staging, `inbox.localhost`, the `.localhost` hostnames and the rehearsal CA. It also sets `ADMIN_ORIGIN=https://admin.localhost` and a placeholder `BILLING_SECRET_ARN` of the right shape. `bindServices` gives invitations and billing their admin origin only when a billing secret ARN is set. The secret is never read, because Stripe and `readSecret` are overridden. It calls `bindServices` with the local ports, then `buildRoutes`, then `startServer` on `127.0.0.1`.
+  - `tooling/local-stack/src/server.ts`: builds `ServiceEnv` directly, with staging, `inbox.proof.localhost` (amended 2026-12-07 after review), the `.localhost` hostnames and the rehearsal CA. It also sets `ADMIN_ORIGIN=https://admin.localhost` and a placeholder `BILLING_SECRET_ARN` of the right shape. `bindServices` gives invitations and billing their admin origin only when a billing secret ARN is set. The secret is never read, because Stripe and `readSecret` are overridden. It calls `bindServices` with the local ports, then `buildRoutes`, then `startServer` on `127.0.0.1`.
   - `stripe-fake.ts`: serves the checkout URL and the page through the proxy. "Pay" sends a signed `checkout.session.completed` to `webhooks.localhost`, and `retrieveSubscription` is answered from memory.
   - `tooling/local-stack/src/seed.ts`: the billing settings, the starter plan and the catalogue, using the functions `billing-admin` uses.
   - Tests.
