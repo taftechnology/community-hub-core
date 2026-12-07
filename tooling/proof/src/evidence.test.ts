@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readFileSync, statSync, symlinkSync } from "node:fs";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -182,6 +182,32 @@ describe("PROOF_OUT", () => {
         }),
       ).toThrow(/repository/);
     }
+  });
+
+  it("is refused through a symlink that points into the repository", () => {
+    const link = join(mkdtempSync(join(tmpdir(), "proof-link-")), "out");
+    symlinkSync(join(REPO, "docs"), link);
+    expect(() =>
+      createEvidence({
+        runId: "run-link",
+        keep: false,
+        env: { PROOF_OUT: join(link, "sub") },
+        out: quietOut(),
+      }),
+    ).toThrow(/repository/);
+    expect(existsSync(join(REPO, "docs", "sub"))).toBe(false);
+  });
+
+  // On a case-insensitive filesystem (macOS, Windows) an upper-cased path is the same folder.
+  it.skipIf(!existsSync(REPO.toUpperCase()))("is refused with its case changed", () => {
+    expect(() =>
+      createEvidence({
+        runId: "run-case",
+        keep: false,
+        env: { PROOF_OUT: join(REPO.toUpperCase(), "docs") },
+        out: quietOut(),
+      }),
+    ).toThrow(/repository/);
   });
 
   it("is allowed outside the repository", () => {

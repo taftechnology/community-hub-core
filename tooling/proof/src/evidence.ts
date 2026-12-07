@@ -1,6 +1,6 @@
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative, resolve, isAbsolute } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { describeDiagnostics, hasDiagnostics, type Diagnostics } from "./diagnostics.js";
@@ -54,9 +54,32 @@ export function reportMarkdown(report: Report): string {
 
 const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
 
-/** True when the path is the repository or anywhere under it. Evidence must never land in git. */
+/** The real path of the nearest folder that exists, with the missing tail put back on. */
+function realPathOfNearest(path: string): string {
+  const missing: string[] = [];
+  let current = resolve(path);
+  for (;;) {
+    try {
+      return join(realpathSync.native(current), ...missing.reverse());
+    } catch {
+      const parent = dirname(current);
+      if (parent === current) {
+        return resolve(path);
+      }
+      missing.push(basename(current));
+      current = parent;
+    }
+  }
+}
+
+/**
+ * True when the path is the repository or anywhere under it, after symlinks are resolved and, on
+ * macOS and Windows, with case ignored. Evidence must never land in git.
+ */
 function isInsideRepository(path: string): boolean {
-  const from = relative(REPO_ROOT, resolve(path));
+  const fold = (value: string): string =>
+    process.platform === "darwin" || process.platform === "win32" ? value.toLowerCase() : value;
+  const from = relative(fold(realPathOfNearest(REPO_ROOT)), fold(realPathOfNearest(path)));
   return from === "" || (!from.startsWith("..") && !isAbsolute(from));
 }
 
