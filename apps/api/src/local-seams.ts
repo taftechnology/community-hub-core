@@ -1,0 +1,13 @@
+// The entry a different composition root imports (`@community-hub/api/local-seams`). The image
+// does not use it: the production entry point is `index.ts`, started with no overrides.
+export {
+  bindServices,
+  buildRoutes,
+  type BillingDeps,
+  type BoundServices,
+  type ServiceOverrides,
+} from "./index.js";
+export { startServer, type SignalSource } from "./server.js";
+export type { GateRoute } from "./gate.js";
+export type { ServiceEnv } from "./env.js";
+export { readServiceEnv } from "./env.js";
