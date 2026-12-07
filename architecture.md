@@ -1360,6 +1360,8 @@ Production data is never copied to non-production environments.
 | End to end         | Playwright (admin), Maestro or Detox (mobile)                   | Critical journeys: sign-in, donate, RSVP, consent (check-in is not built — ADR 0017)                                                      |
 | Accessibility      | axe (or equivalent) in Playwright; native a11y checks on mobile | WCAG 2.2 AA on admin, portal, ops and host islands ([§8.5](#85-client-surfaces))                                                          |
 
+Milestone proofs run with `tooling/proof` against the staging hostname (AGENTS.md §6). Synthetic identities receive mail on a staging-only SES inbox.
+
 ---
 
 ## 24. Migrating from self-hosted Laravel
