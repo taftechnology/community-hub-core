@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -42,6 +42,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   clearKnownValues();
+  rmSync(base, { recursive: true, force: true });
 });
 
 describe("printReportTable", () => {

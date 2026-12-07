@@ -600,16 +600,18 @@ describe("pnpm proof go --resume", () => {
   const OWNER = `proof-owner-abcdefgh@inbox.${STAGING}`;
   const TOTP = "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP";
   let base: string | undefined;
+  const made: string[] = [];
 
   afterEach(() => {
-    if (base !== undefined) {
-      rmSync(base, { recursive: true, force: true });
-      base = undefined;
+    for (const folder of made.splice(0)) {
+      rmSync(folder, { recursive: true, force: true });
     }
+    base = undefined;
   });
 
   function saved(zone = STAGING, names: string[] = ["auth-owner"]): string {
     base = mkdtempSync(join(tmpdir(), "proof-go-resume-"));
+    made.push(base);
     const dir = join(base, "ch-proof-abcdefgh");
     mkdirSync(dir, { mode: 0o700 });
     chmodSync(dir, 0o700);
@@ -663,6 +665,7 @@ describe("pnpm proof go --resume", () => {
     const world = makeWorld();
     const { out, lines } = recordingOut();
     base = mkdtempSync(join(tmpdir(), "proof-go-resume-"));
+    made.push(base);
     const empty = join(base, "ch-proof-abcdefgh");
     mkdirSync(empty, { mode: 0o700 });
     const exit = await goCommand(
