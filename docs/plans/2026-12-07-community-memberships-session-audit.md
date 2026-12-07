@@ -129,6 +129,12 @@ Files: `docs/adr/0026-community-memberships-and-session-record.md` (O1, O2, O3 a
 
 Test first: `pnpm format:check` and the traceability check locally.
 
+## Amendment A1 (2026-12-07): no foreign key from session events to users
+
+Task 2's first run stopped correctly before committing: with sign-ins recorded, the cleanup in about 33 existing integration test files (`delete from identity.users`) fails on the `session_events` foreign key, and the `identity` role cannot delete `session_events` rows (pin 1). `identity.second_factor_events.user_id` has no foreign key to `identity.users` for the same reason: an append-only event record outlives the user. `session_events.user_id` follows it. This also removes the erasure block the round-1 check named (L2).
+
+Task 2 therefore also changes, in the same commit: `modules/core/identity/db/schema.ts` (drop `.references(() => users.id)` on `session_events.user_id`), `packages/db/drizzle/0029_closed_quentin_quire.sql` (drop the `ADD CONSTRAINT "session_events_user_id_users_id_fk"` statement) and `packages/db/drizzle/meta/0029_snapshot.json` (drop that foreign key entry), so that `drizzle-kit generate` then reports no change; and `packages/db/test/memberships-session-audit-migration.integration.test.ts` gains `b2 pin 1b: …`, asserting `identity.session_events` has no foreign key and that deleting a user with session events as `identity` succeeds and leaves the rows. `0029` is not on `main`, so editing it on this branch is allowed (AGENTS.md §7 and `docs/work-split.md` forbid editing a migration already on `main`). No existing test file's cleanup changes.
+
 ## Security-relevant settings: pin and weakening
 
 Each weakening is run once in a scratch tree by the reviewer agent's pin runner, the named test must fail, and the source is restored. Never committed.

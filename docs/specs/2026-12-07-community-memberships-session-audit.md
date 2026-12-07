@@ -65,21 +65,21 @@ Two modules change, `core/identity` and `core/access`, with `packages/db` (the m
 
 ### `identity.session_events` (migration `0029`)
 
-| Column           | Type                                   | Classification | Notes                                                                                                     |
-| ---------------- | -------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------- |
-| `id`             | uuid PK                                | internal       |                                                                                                           |
-| `user_id`        | uuid, FK `identity.users.id`, not null | internal       | plain foreign key with no `ON DELETE` action, as `identity.sessions.user_id`                              |
-| `action`         | text, not null                         | internal       | CHECK in (`signed_in`, `signed_out`, `family_revoked`)                                                    |
-| `method`         | text, null                             | internal       | CHECK in (`passkey`, `totp`, `backup_code`, `factor_setup`); not null exactly when `action = 'signed_in'` |
-| `refresh_family` | uuid, not null                         | internal       | the session family the event belongs to                                                                   |
-| `occurred_at`    | timestamptz, not null                  | internal       | the caller's injected clock                                                                               |
+| Column           | Type                  | Classification | Notes                                                                                                                       |
+| ---------------- | --------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | uuid PK               | internal       |                                                                                                                             |
+| `user_id`        | uuid, not null        | internal       | no foreign key to `identity.users`, as `identity.second_factor_events.user_id`: the record outlives the user (amendment A1) |
+| `action`         | text, not null        | internal       | CHECK in (`signed_in`, `signed_out`, `family_revoked`)                                                                      |
+| `method`         | text, null            | internal       | CHECK in (`passkey`, `totp`, `backup_code`, `factor_setup`); not null exactly when `action = 'signed_in'`                   |
+| `refresh_family` | uuid, not null        | internal       | the session family the event belongs to                                                                                     |
+| `occurred_at`    | timestamptz, not null | internal       | the caller's injected clock                                                                                                 |
 
 - No request id: the six sign-in functions take none today, and the record is about the account, not the request (D3).
 - Index `(user_id, occurred_at)` (project owner condition, O2), for the last sign-in read.
 - No IP address, user agent, email, community or organisation id. Identity tables have no `org_id` (AGENTS.md §1 rule 2, architecture §6.3).
 - Grants: migration `0000_schemas.sql:15` gives `identity` `SELECT, INSERT, UPDATE, DELETE` on new identity tables by default, so `0029` runs `REVOKE UPDATE, DELETE, TRUNCATE ON identity.session_events FROM identity, PUBLIC` and `REVOKE ALL ON identity.session_events FROM app, platform, PUBLIC`, as `0012` and `0024` did (project owner condition, O2). `identity` keeps `SELECT, INSERT`. `app` and `platform` have no `USAGE` on the `identity` schema either.
 - `modules/core/identity/module.manifest.ts` `dataClasses` and its `domain/manifest.test.ts` list every column as `internal`, in the migration task.
-- Retention: kept as `identity.operator_events` is, until audit retention is designed (O2). That design must also cover erasure of a user, which this foreign key (like `operator_events`) would block.
+- Retention: kept as `identity.operator_events` is, until audit retention is designed (O2). With no foreign key (amendment A1), erasing a user leaves that user's rows: ids, enums and times only, no personal data. The retention design decides whether erasure also removes them.
 
 ### `app.user_role_communities(p_user_id uuid)` (migration `0029`)
 
@@ -125,7 +125,7 @@ No other column changes. No `app` table is added.
 | Last sign-in read or shown for a minor-linked or unreadable user                                | Read only for `emailUserIds`; `null` on hidden rows for both callers; fixtures give those users a recorded sign-in, so the test fails if it leaks.                                                                                                                             |
 | Admin shows another community's rows after a switch                                             | Switching returns to the Dashboard and every screen's community-change guard stays; a test switches with a pending response and expects the stale one ignored.                                                                                                                 |
 | Cross-organisation activity: last sign-in reveals that a user signed in to another organisation | Accepted by the project owner (O3 (a)); recorded as a residual in ADR 0026.                                                                                                                                                                                                    |
-| Erasure of a user is blocked by the foreign key                                                 | Same as `operator_events` today; the retention design under O2 covers it.                                                                                                                                                                                                      |
+| Rows of an erased user remain                                                                   | Ids, enums and times only (no personal data); no foreign key, as `identity.second_factor_events` (amendment A1); the retention design under O2 decides erasure.                                                                                                                |
 | Migration number clash with another lane                                                        | `docs/work-split.md`: regenerate on clash.                                                                                                                                                                                                                                     |
 
 ## Laravel parity
