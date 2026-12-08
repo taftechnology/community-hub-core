@@ -119,7 +119,12 @@ const columns: DataTableColumn<OpsAuditEvent>[] = [
   {
     key: "ticket",
     header: AUDIT_COLUMN_TICKET,
-    render: (event) => event.ticketReference ?? AUDIT_NONE,
+    render: (event) =>
+      event.ticketReference === null ? (
+        AUDIT_NONE
+      ) : (
+        <span className="whitespace-nowrap">{event.ticketReference}</span>
+      ),
   },
   {
     key: "request",

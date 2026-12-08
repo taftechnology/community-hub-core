@@ -221,6 +221,25 @@ describe("Operators screen", () => {
     expect(within(other).getByRole("button", { name: /copy id/i })).not.toBeNull();
   });
 
+  it("hides the empty actions cell of your own row on narrow screens", async () => {
+    await openScreen(stubDeps(routesFor(securityMe)));
+    const cells = within(rowOf(ME_ID)).getAllByRole("cell");
+    expect(cells[cells.length - 1]!.className).toContain("max-sm:hidden");
+    const otherCells = within(rowOf(OTHER_ID)).getAllByRole("cell");
+    expect(otherCells[otherCells.length - 1]!.className).not.toContain("max-sm:hidden");
+  });
+
+  it("moves focus into the revoke and recover forms when they open", async () => {
+    await openScreen(stubDeps(routesFor(securityMe)));
+    fireEvent.click(within(rowOf(OTHER_ID)).getByRole("button", { name: /revoke/i }));
+    const revokeForm = await screen.findByRole("form", { name: "Revoke operator access" });
+    expect(revokeForm.contains(document.activeElement)).toBe(true);
+
+    fireEvent.click(within(rowOf(WAITING_ID)).getByRole("button", { name: /recover/i }));
+    const recoverForm = await screen.findByRole("form", { name: "Recover operator" });
+    expect(recoverForm.contains(document.activeElement)).toBe(true);
+  });
+
   it("shows Recover to platform_security and not to platform_admin", async () => {
     const security = await openScreen(stubDeps(routesFor(securityMe)));
     expect(within(rowOf(OTHER_ID)).getByRole("button", { name: /recover/i })).not.toBeNull();
@@ -244,7 +263,8 @@ describe("Operators screen", () => {
     fireEvent.click(
       within(dialog).getByRole("button", { name: OPERATORS_GRANT_DIALOG_CONFIRM_LABEL }),
     );
-    await screen.findByText(CODE);
+    const codeText = await screen.findByText(CODE);
+    expect(codeText.className).toContain("break-all");
     expect(screen.getByText(OPERATORS_CODE_INSTRUCTION)).not.toBeNull();
     const sent = callsTo(deps, GRANT_PATH)[0]!.body as Record<string, unknown>;
     expect(sent.email).toBe(ADDRESS);

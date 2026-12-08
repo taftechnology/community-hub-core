@@ -177,6 +177,7 @@ export function Operators({ deps }: OperatorsProps) {
   const noticeRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const actionHeadingRef = useRef<HTMLHeadingElement>(null);
   const counter = useRef(0);
   const running = useRef(false);
   const noticeId = useId();
@@ -198,6 +199,15 @@ export function Operators({ deps }: OperatorsProps) {
       noticeRef.current?.focus();
     }
   }, [notice]);
+
+  // The revoke and recover form opens below the page's other forms: take focus and show it.
+  const actionKey = action ? `${action.kind}:${action.userId}` : undefined;
+  useEffect(() => {
+    if (actionKey !== undefined) {
+      actionHeadingRef.current?.focus();
+      actionHeadingRef.current?.scrollIntoView?.({ block: "center" });
+    }
+  }, [actionKey]);
 
   useEffect(() => {
     if (code !== undefined) {
@@ -649,7 +659,7 @@ export function Operators({ deps }: OperatorsProps) {
             <p id="operators-code-heading" className="m-0 mt-2 text-sm font-semibold">
               {OPERATORS_CODE_HEADING}
             </p>
-            <p className="m-0 font-mono text-xl font-bold tracking-widest select-all">
+            <p className="m-0 font-mono text-xl font-bold tracking-widest break-all select-all">
               {code.value}
             </p>
           </Alert>
@@ -778,7 +788,11 @@ export function Operators({ deps }: OperatorsProps) {
           onSubmit={submitAction}
           className="flex flex-col gap-3"
         >
-          <h2 className="m-0 text-lg font-semibold text-foreground">
+          <h2
+            ref={actionHeadingRef}
+            tabIndex={-1}
+            className="m-0 text-lg font-semibold text-foreground outline-none"
+          >
             {action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING}
             {": "}
             <span className="font-mono">{action.userId.slice(0, 8)}</span>

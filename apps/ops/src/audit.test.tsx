@@ -229,7 +229,7 @@ describe("Audit page", () => {
     expect(within(consoleRow).getByTitle(ME_ID)).not.toBeNull();
     expect(within(consoleRow).getByTitle(SUBJECT_ID)).not.toBeNull();
     expect(within(consoleRow).queryByText(AUDIT_NOT_FROM_CONSOLE)).toBeNull();
-    expect(within(consoleRow).getByText("SUP-1234")).not.toBeNull();
+    expect(within(consoleRow).getByText("SUP-1234").className).toContain("whitespace-nowrap");
 
     // An old-shape row and a closed-window clean-up row: no actor.
     for (const id of [OLD_ID, CLOSED_ID]) {
