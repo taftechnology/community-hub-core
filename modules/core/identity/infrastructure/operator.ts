@@ -631,9 +631,11 @@ export async function grantOperatorAs(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
-  input: GrantOperatorAsInput,
+  rawInput: GrantOperatorAsInput,
 ): Promise<OperatorEnrolmentIssued> {
-  assertConsoleInput(input.actorUserId, input.ticketReference);
+  assertConsoleInput(rawInput.actorUserId, rawInput.ticketReference);
+  // The contract's uuid pattern is case-insensitive, so ids are compared in one case.
+  const input = { ...rawInput, actorUserId: rawInput.actorUserId.toLowerCase() };
   const enrolmentCode = newOperatorEnrolmentCode();
   const { validatedRoles, normalisedCode } = validateGrantInput(input.roleKeys, enrolmentCode);
   const requestsSecurity = validatedRoles.includes("platform_security");
@@ -697,11 +699,17 @@ export async function grantOperatorAs(
 }
 
 /** Console revoke (ADR 0028). Ends the target's operator and enrolment sessions and deletes their ops passkeys. */
-export async function revokeOperatorAs(sql: Sql, input: RevokeOperatorAsInput): Promise<void> {
-  assertConsoleInput(input.actorUserId, input.ticketReference);
-  if (!UUID_REGEX.test(input.targetUserId)) {
+export async function revokeOperatorAs(sql: Sql, rawInput: RevokeOperatorAsInput): Promise<void> {
+  assertConsoleInput(rawInput.actorUserId, rawInput.ticketReference);
+  if (!UUID_REGEX.test(rawInput.targetUserId)) {
     throw new IdentityError("invalid_input");
   }
+  // The contract's uuid pattern is case-insensitive, so ids are compared in one case.
+  const input = {
+    ...rawInput,
+    actorUserId: rawInput.actorUserId.toLowerCase(),
+    targetUserId: rawInput.targetUserId.toLowerCase(),
+  };
   await sql.begin(async (tx) => {
     await lockOperatorRoster(tx);
     const actorRoles = await readActiveRoles(tx, input.actorUserId);
@@ -737,12 +745,18 @@ export async function recoverOperatorAs(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
-  input: RecoverOperatorAsInput,
+  rawInput: RecoverOperatorAsInput,
 ): Promise<OperatorEnrolmentIssued> {
-  assertConsoleInput(input.actorUserId, input.ticketReference);
-  if (!UUID_REGEX.test(input.targetUserId)) {
+  assertConsoleInput(rawInput.actorUserId, rawInput.ticketReference);
+  if (!UUID_REGEX.test(rawInput.targetUserId)) {
     throw new IdentityError("invalid_input");
   }
+  // The contract's uuid pattern is case-insensitive, so ids are compared in one case.
+  const input = {
+    ...rawInput,
+    actorUserId: rawInput.actorUserId.toLowerCase(),
+    targetUserId: rawInput.targetUserId.toLowerCase(),
+  };
   const enrolmentCode = newOperatorEnrolmentCode();
   const { validatedRoles, normalisedCode } = validateGrantInput(input.roleKeys, enrolmentCode);
   const codeHash = await enrolmentCodeHash(sql, kms, keyArn, normalisedCode);

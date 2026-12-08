@@ -570,6 +570,12 @@ describe("console operator writes", () => {
       await expectIdentityError(revokeAs(actor, actor), "self");
     });
 
+    it("refuses self when the target id is written in upper case", async () => {
+      const actor = await seedOperator("actor", ["platform_admin"]);
+      const upper = { ...actor, userId: actor.userId.toUpperCase() };
+      await expectIdentityError(revokeAs(actor, upper), "self");
+    });
+
     it("refuses not_operator for a user with no live grant", async () => {
       const actor = await seedOperator("actor", ["platform_admin"]);
       const nobody = await seedUser("nobody");
@@ -729,6 +735,8 @@ describe("console operator writes", () => {
       const actor = await seedOperator("actor", ["platform_security"]);
       const nobody = await seedUser("nobody");
       await expectIdentityError(recoverAs(actor, actor, ["platform_security"]), "self");
+      const upper = { ...actor, userId: actor.userId.toUpperCase() };
+      await expectIdentityError(recoverAs(actor, upper, ["platform_security"]), "self");
       await expectIdentityError(recoverAs(actor, nobody, ["platform_support"]), "not_operator");
     });
 

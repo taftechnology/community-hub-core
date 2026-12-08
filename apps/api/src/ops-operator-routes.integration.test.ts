@@ -724,6 +724,9 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
       const answer = await revoke(admin, admin.userId);
       expect(answer.status).toBe(403);
       expect(opsOperatorErrorResponse.parse(JSON.parse(answer.text))).toEqual({ error: "self" });
+      const upper = await revoke(admin, admin.userId.toUpperCase());
+      expect(upper.status).toBe(403);
+      expect(JSON.parse(upper.text)).toEqual({ error: "self" });
     });
 
     it("refuses the last active platform_admin", async () => {
@@ -791,6 +794,9 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
       const self = await recover(security, security.userId, ["platform_support"]);
       expect(self.status).toBe(403);
       expect(JSON.parse(self.text)).toEqual({ error: "self" });
+      const upper = await recover(security, security.userId.toUpperCase(), ["platform_support"]);
+      expect(upper.status).toBe(403);
+      expect(JSON.parse(upper.text)).toEqual({ error: "self" });
 
       const nobody = await seedUser("nobody");
       const missing = await recover(security, nobody.userId, ["platform_support"]);
