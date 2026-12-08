@@ -353,3 +353,167 @@ export const opsOrganisationBillingReconcileResponse = z.strictObject({
 export type OpsOrganisationBillingReconcileResponse = z.infer<
   typeof opsOrganisationBillingReconcileResponse
 >;
+
+// Operators and the audit view (spec "ops-operators"). Every route is a POST on a fixed path, with
+// IDs in the body. An address appears only in the `find` and `grant` request bodies and in no answer.
+// The ticket reference is the same fixed-format id as the other console writes.
+export const OPERATOR_ROLE_KEYS = [
+  "platform_admin",
+  "platform_support",
+  "platform_security",
+] as const;
+
+const operatorRoleKey = z.enum(OPERATOR_ROLE_KEYS);
+
+// At least one role, each known, none twice.
+const operatorRoleKeys = z
+  .array(operatorRoleKey)
+  .min(1)
+  .refine((keys) => new Set(keys).size === keys.length, { message: "roleKeys must be unique" });
+
+export const opsOperatorsListBody = z.strictObject({});
+export const opsOperatorsOptionsBody = passkeyAuthenticateOptionsBody;
+
+export const opsOperatorFindBody = z.strictObject({
+  email: z.string().min(1).max(254),
+});
+
+export const opsOperatorGrantBody = z.strictObject({
+  email: z.string().min(1).max(254),
+  roleKeys: operatorRoleKeys,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOperatorGrantBody = z.infer<typeof opsOperatorGrantBody>;
+
+export const opsOperatorRevokeBody = z.strictObject({
+  userId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOperatorRevokeBody = z.infer<typeof opsOperatorRevokeBody>;
+
+export const opsOperatorRecoverBody = z.strictObject({
+  userId: uuid,
+  roleKeys: operatorRoleKeys,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOperatorRecoverBody = z.infer<typeof opsOperatorRecoverBody>;
+
+export const OPERATOR_ROLE_STATUSES = ["active", "pending", "window_closed"] as const;
+
+export const opsOperatorRosterRoleSchema = z.strictObject({
+  roleKey: operatorRoleKey,
+  status: z.enum(OPERATOR_ROLE_STATUSES),
+  // ISO 8601; null once the role is active.
+  enrolmentExpiresAt: z.string().nullable(),
+});
+
+export const opsOperatorRosterRowSchema = z.strictObject({
+  userId: uuid,
+  roles: z.array(opsOperatorRosterRoleSchema),
+  passkeyCount: z.number().int().nonnegative(),
+  lastSignedInAt: z.string().nullable(),
+  grantedAt: z.string(),
+  isYou: z.boolean(),
+});
+
+export const opsOperatorsListResponse = z.strictObject({
+  operators: z.array(opsOperatorRosterRowSchema),
+});
+
+export type OpsOperatorsListResponse = z.infer<typeof opsOperatorsListResponse>;
+
+export const opsOperatorFindResponse = z.strictObject({ userId: uuid });
+
+// The code is shown once and never stored in the clear; the window end is an ISO 8601 time.
+export const opsOperatorGrantResponse = z.strictObject({
+  userId: uuid,
+  enrolmentCode: z.string().min(1),
+  enrolmentExpiresAt: z.string(),
+});
+
+export type OpsOperatorGrantResponse = z.infer<typeof opsOperatorGrantResponse>;
+
+export const opsOperatorRecoverResponse = z.strictObject({
+  enrolmentCode: z.string().min(1),
+  enrolmentExpiresAt: z.string(),
+});
+
+export type OpsOperatorRecoverResponse = z.infer<typeof opsOperatorRecoverResponse>;
+
+// The words the console error bodies carry: `{"error": <word>}`.
+export const OPERATOR_ERROR_WORDS = [
+  "fresh_required",
+  "self",
+  "already_operator",
+  "last_holder",
+] as const;
+
+export const opsOperatorErrorResponse = z.strictObject({ error: z.enum(OPERATOR_ERROR_WORDS) });
+
+export const MAX_AUDIT_EVENTS_LIMIT = 100;
+
+export const opsAuditEventsBody = z.strictObject({
+  subjectId: uuid.optional(),
+  includeRoutine: z.boolean().optional(),
+  cursor: z.string().min(1).max(200).optional(),
+  limit: z.number().int().min(1).max(MAX_AUDIT_EVENTS_LIMIT).optional(),
+});
+
+export type OpsAuditEventsBody = z.infer<typeof opsAuditEventsBody>;
+
+export const opsAuditEventSchema = z.strictObject({
+  id: z.string(),
+  userId: uuid,
+  actorUserId: uuid.nullable(),
+  targetUserId: uuid.nullable(),
+  targetOrganisationId: uuid.nullable(),
+  targetCommunityId: uuid.nullable(),
+  // A free string: a later chunk may add an action before its label is listed.
+  action: z.string().min(1),
+  roleKey: operatorRoleKey.nullable(),
+  ticketReference: z.string().nullable(),
+  requestId: z.string().nullable(),
+  occurredAt: z.string(),
+});
+
+export type OpsAuditEvent = z.infer<typeof opsAuditEventSchema>;
+
+export const opsAuditEventsResponse = z.strictObject({
+  events: z.array(opsAuditEventSchema),
+  nextCursor: z.string().nullable(),
+});
+
+export type OpsAuditEventsResponse = z.infer<typeof opsAuditEventsResponse>;
+
+// Action names in words, one list for the console. A test pins that every action the database
+// allows has a label; an action without one is shown by its key (`operatorActionLabel`).
+export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
+  granted: "Operator access granted",
+  revoked: "Operator access revoked",
+  recovery_regrant: "Operator access recovered",
+  enrolment_started: "Enrolment started",
+  passkey_registered: "Passkey registered",
+  activated: "Operator activated",
+  signed_in: "Signed in",
+  sign_in_refused: "Sign-in refused",
+  signed_out: "Signed out",
+  second_factor_reset: "Second factor reset",
+  setup_code_issue: "Set-up code issued",
+  community_create: "Community created",
+  organisation_update: "Organisation updated",
+  community_update: "Community updated",
+  community_type_create: "Community type created",
+  community_suspend: "Community suspended",
+  community_unsuspend: "Community unsuspended",
+  billing_reconcile: "Billing reconciled",
+};
+
+export function operatorActionLabel(action: string): string {
+  return Object.hasOwn(OPERATOR_ACTION_LABELS, action) ? OPERATOR_ACTION_LABELS[action]! : action;
+}
