@@ -167,11 +167,21 @@ export function billingWebhookRoutes(deps: BillingWebhookDeps): GateRoute[] {
                     // The subscription is linked now. When every community of the organisation
                     // is suspended, collection is paused. A failure never changes this answer:
                     // it is logged by kind and the ops organisation page shows the mismatch.
-                    const reconciled = await deps.checkout("platform", (sql) =>
-                      reconcileCollection({ sql: sql as BillingSql, port: deps.port }, orgId!, {
-                        eventId: event.id,
-                      }),
-                    );
+                    let reconciled: string = "failed";
+                    try {
+                      reconciled = await deps.checkout("platform", (sql) =>
+                        reconcileCollection({ sql: sql as BillingSql, port: deps.port }, orgId!, {
+                          eventId: event.id,
+                        }),
+                      );
+                    } catch {
+                      // The stage is the message; no ID, error text or personal data is logged.
+                      deps.log("webhook_reconcile_threw", {
+                        operation: "stripe_webhook",
+                        outcome: "failed",
+                      });
+                      reconciled = "threw";
+                    }
                     if (reconciled === "failed") {
                       deps.log("webhook_reconcile", {
                         operation: "stripe_webhook",

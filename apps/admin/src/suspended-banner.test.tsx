@@ -57,6 +57,13 @@ describe("SuspendedBanner", () => {
     expect(screen.queryByRole("status")).toBeNull();
   });
 
+  it("uses the spec's exact wording", () => {
+    renderBanner({ slug: "parish", suspended: true });
+    expect(screen.getByRole("status").textContent).toContain(
+      "This community is suspended. You can view everything, but changes are turned off. Contact Community Hub support.",
+    );
+  });
+
   it("shows no reason text and no contact details", () => {
     renderBanner({ slug: "parish", suspended: true });
     const text = screen.getByRole("status").textContent ?? "";

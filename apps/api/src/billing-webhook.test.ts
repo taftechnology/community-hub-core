@@ -698,6 +698,30 @@ describe("billing-webhook", () => {
         }),
       );
     });
+
+    it("a reconcile that throws does not change the webhook's answer or outcome, and logs a fixed message", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("linked");
+      billingRepo.applySubscription.mockResolvedValueOnce("applied");
+      billingRepo.reconcileCollection.mockRejectedValueOnce(new Error("checkout unavailable"));
+      const { deps, loggedLines } = createTestDeps({ port: checkoutPort("evt_pauseThrow") });
+      const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+
+      const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+
+      expect(res.status).toBe(200);
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_pauseThrow",
+        "processed",
+      );
+      const line = loggedLines.find((l) => l["message"] === "webhook_reconcile_threw");
+      expect(line).toEqual(
+        expect.objectContaining({ operation: "stripe_webhook", outcome: "failed" }),
+      );
+      expect(JSON.stringify(line)).not.toContain(validOrgId);
+      expect(JSON.stringify(line)).not.toContain("checkout unavailable");
+    });
   });
 
   describe("checkout.session.completed", () => {
