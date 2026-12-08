@@ -3,6 +3,7 @@ import {
   isReplayOutcome,
   linkSubscription,
   markOutcome,
+  reconcileCollection,
   recordReceived,
   BillingUnavailable,
   type ApplySubscriptionResult,
@@ -162,6 +163,24 @@ export function billingWebhookRoutes(deps: BillingWebhookDeps): GateRoute[] {
                     const mapped = outcomeFromApplyResult(applyResult);
                     outcome = mapped.outcome;
                     errorCode = mapped.errorCode;
+
+                    // The subscription is linked now. When every community of the organisation
+                    // is suspended, collection is paused. A failure never changes this answer:
+                    // it is logged by kind and the ops organisation page shows the mismatch.
+                    const reconciled = await deps.checkout("platform", (sql) =>
+                      reconcileCollection({ sql: sql as BillingSql, port: deps.port }, orgId!, {
+                        eventId: event.id,
+                      }),
+                    );
+                    if (reconciled === "failed") {
+                      deps.log("webhook_reconcile", {
+                        operation: "stripe_webhook",
+                        stripeEventId: event.id,
+                        stripeEventType: event.type,
+                        organisationId: orgId,
+                        outcome: "failed",
+                      });
+                    }
                   }
                 }
               } else {

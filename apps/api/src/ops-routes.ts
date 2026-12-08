@@ -1,3 +1,4 @@
+import type { StripeBilling } from "@community-hub/billing";
 import {
   opsEnrolmentStartBody,
   opsEnrolmentVerifyBody,
@@ -43,6 +44,7 @@ import { getRequestContext } from "@community-hub/kernel";
 import { listDirectory } from "@community-hub/tenancy";
 
 import { adminRpIdFrom } from "./auth-routes.js";
+import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
 import type { Checkout } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
 import { opsCommunityRoutes } from "./ops-community-routes.js";
@@ -111,6 +113,9 @@ export const OPS_USER_LABEL = "Community Hub operator";
 export type OpsDeps = {
   checkout: Checkout<OpsSql>;
   appCheckout: Checkout<AppSql>;
+  // The Stripe port for the community billing reconcile. Without it the ops routes use the
+  // rejecting port, so a reconcile answers `failed` and never reaches Stripe (fail closed).
+  stripe?: StripeBilling | undefined;
   kms: KmsPort;
   keyArn: string;
   mail: OtpMail;
@@ -787,6 +792,9 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get appCheckout() {
           return deps.appCheckout;
+        },
+        get stripe() {
+          return deps.stripe ?? rejectingStripeBilling;
         },
         get kms() {
           return deps.kms;

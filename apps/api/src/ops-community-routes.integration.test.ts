@@ -3,7 +3,17 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { inspect } from "node:util";
-import { opsPasskeyAuthenticateOptionsResponse } from "@community-hub/contracts/ops";
+import {
+  BillingUnavailable,
+  linkSubscription,
+  setMode,
+  type PauseBehavior,
+  type StripeBilling,
+} from "@community-hub/billing";
+import {
+  opsOrganisationDetailResponse,
+  opsPasskeyAuthenticateOptionsResponse,
+} from "@community-hub/contracts/ops";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -155,6 +165,41 @@ describe("the ops community routes (create, edit and the type list) against Post
   let support: Operator;
   const tag = newId().replaceAll("-", "").slice(-8);
 
+  // A Stripe that keeps pause state per subscription and never touches the network. A test sets
+  // failPause or failRetrieve to make the next call fail.
+  const stripeState = {
+    pause: new Map<string, PauseBehavior | null>(),
+    calls: [] as { subscriptionId: string; behavior: PauseBehavior | null; key: string }[],
+    failPause: false,
+    failRetrieve: false,
+  };
+  const stripePort = {
+    retrieveSubscription: async (id: string) => {
+      if (stripeState.failRetrieve) {
+        throw new BillingUnavailable("STRIPE_CONNECTION");
+      }
+      return {
+        id,
+        customerId: "cus_fake",
+        status: "active",
+        lookupKey: "starter_monthly",
+        quantity: 1,
+        currentPeriodEnd: null,
+        trialEnd: null,
+        taxRateId: null,
+        organisationIdMetadata: null,
+        pauseCollection: stripeState.pause.get(id) ?? null,
+      };
+    },
+    setPauseCollection: async (id: string, behavior: PauseBehavior | null, key: string) => {
+      if (stripeState.failPause) {
+        throw new BillingUnavailable("STRIPE_API");
+      }
+      stripeState.calls.push({ subscriptionId: id, behavior, key });
+      stripeState.pause.set(id, behavior);
+    },
+  } as unknown as StripeBilling;
+
   const checkout = async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> => {
     if (role === "identity") {
       return run(identity as never);
@@ -173,6 +218,7 @@ describe("the ops community routes (create, edit and the type list) against Post
     return {
       checkout,
       appCheckout: checkout,
+      stripe: stripePort,
       kms,
       keyArn: KEY_ARN,
       mail: new MemoryOtpMail(),
@@ -540,6 +586,10 @@ describe("the ops community routes (create, edit and the type list) against Post
   beforeEach(() => {
     logged = [];
     failAppCheckouts = 0;
+    stripeState.pause.clear();
+    stripeState.calls.length = 0;
+    stripeState.failPause = false;
+    stripeState.failRetrieve = false;
   });
 
   afterEach(async () => {
@@ -586,6 +636,7 @@ describe("the ops community routes (create, edit and the type list) against Post
       ]);
     }
     for (const orgId of orgIds) {
+      await direct`delete from platform.billing_accounts where organisation_id = ${orgId}::uuid`;
       // The platform role cannot delete suspension history (append-only); the migrator can.
       await direct`
         delete from platform.community_suspension_events
@@ -1004,8 +1055,11 @@ describe("the ops community routes (create, edit and the type list) against Post
           typeKey: "church",
           typeLabel: "Parish / church",
           verticalPack: "faith-church",
+          suspendedAt: null,
+          suspendedReason: null,
         },
       ],
+      billingCollection: null,
     });
     const types = await post("/v1/ops/community-types/list", support.token, {});
     expect(types.status).toBe(200);
@@ -1353,6 +1407,219 @@ describe("the ops community routes (create, edit and the type list) against Post
       expect((await suspensionOf(made.communityId)).suspended_at).toBeNull();
       expect(await suspensionHistory(made.communityId)).toHaveLength(0);
       expect(answer.text).not.toContain(SEAM_TEXT);
+    });
+  });
+  describe("billing reconcile for suspended organisations (spec setting 11)", () => {
+    async function liveBilling(label: string): Promise<{
+      organisationId: string;
+      communityId: string;
+      subscriptionId: string;
+    }> {
+      const made = newOrgInput(label, ownerAddress(label));
+      const created = await create(admin, made.input);
+      expect(created.status).toBe(200);
+      const body = JSON.parse(created.text) as { organisationId: string; communityId: string };
+      await platformRows(made.slugs);
+      const subscriptionId = `sub_${newId().replaceAll("-", "")}`;
+      await setMode(platform, body.organisationId, "self_serve");
+      await linkSubscription(
+        platform,
+        body.organisationId,
+        `cus_${newId().replaceAll("-", "")}`,
+        subscriptionId,
+        "active",
+      );
+      return { ...body, subscriptionId };
+    }
+
+    async function detailOf(organisationId: string) {
+      const answer = await post("/v1/ops/organisations/get", admin.token, { organisationId });
+      expect(answer.status).toBe(200);
+      return opsOrganisationDetailResponse.parse(JSON.parse(answer.text));
+    }
+
+    async function reconcileRoute(operator: Operator, organisationId: string): Promise<Answer> {
+      const assertion = await lifecycleAssertion(operator);
+      return post("/v1/ops/organisations/billing/reconcile", operator.token, {
+        organisationId,
+        ticketReference: TICKET,
+        assertion,
+      });
+    }
+
+    it("suspending the only community pauses collection, the detail says so, and unsuspending resumes it", async () => {
+      const made = await liveBilling("pause");
+
+      const before = await detailOf(made.organisationId);
+      expect(before.billingCollection).toEqual({ expected: "active", actual: "active" });
+      expect(before.communities[0]).toMatchObject({ suspendedAt: null, suspendedReason: null });
+
+      const suspended = await suspend(admin, made.communityId, { reason: "abuse" });
+      expect(suspended.status).toBe(200);
+      expect(JSON.parse(suspended.text)).toEqual({ billing: "paused" });
+      expect(stripeState.calls).toHaveLength(1);
+      expect(stripeState.calls[0]).toMatchObject({
+        subscriptionId: made.subscriptionId,
+        behavior: "keep_as_draft",
+      });
+      const events = (await operatorEvents("community_suspend", admin.userId)).filter(
+        (e) => e.target_community_id === made.communityId,
+      );
+      expect(stripeState.calls[0]?.key).toBe(`pause:${made.organisationId}:${events[0]?.id}`);
+
+      const during = await detailOf(made.organisationId);
+      expect(during.billingCollection).toEqual({ expected: "paused", actual: "paused" });
+      expect(during.communities[0]).toMatchObject({
+        suspendedAt: baseNow.toISOString(),
+        suspendedReason: "abuse",
+      });
+      // The mirrored billing state is untouched (setting 12).
+      const account = await direct<{ stripe_status: string }[]>`
+        select stripe_status from platform.billing_accounts
+        where organisation_id = ${made.organisationId}::uuid
+      `;
+      expect(account[0]?.stripe_status).toBe("active");
+
+      const resumed = await unsuspend(admin, made.communityId);
+      expect(JSON.parse(resumed.text)).toEqual({ billing: "resumed" });
+      expect(stripeState.calls).toHaveLength(2);
+      expect(stripeState.calls[1]).toMatchObject({ behavior: null });
+      expect((await detailOf(made.organisationId)).billingCollection).toEqual({
+        expected: "active",
+        actual: "active",
+      });
+    });
+
+    it("a Stripe failure answers failed after the suspension commits, the detail shows the mismatch, and the reconcile route fixes it with its own event", async () => {
+      const made = await liveBilling("fail");
+      stripeState.failPause = true;
+
+      const suspended = await suspend(admin, made.communityId);
+      expect(suspended.status).toBe(200);
+      expect(JSON.parse(suspended.text)).toEqual({ billing: "failed" });
+      expect((await suspensionOf(made.communityId)).suspended_at).not.toBeNull();
+      expect(logged).toContain("ops_community_billing_failed:suspend");
+
+      expect((await detailOf(made.organisationId)).billingCollection).toEqual({
+        expected: "paused",
+        actual: "active",
+      });
+
+      // Stripe cannot be read: the page still loads and says it does not know.
+      stripeState.failRetrieve = true;
+      expect((await detailOf(made.organisationId)).billingCollection).toEqual({
+        expected: "paused",
+        actual: "unknown",
+      });
+      stripeState.failRetrieve = false;
+
+      // Support cannot reconcile.
+      expect(
+        (
+          await post("/v1/ops/organisations/billing/reconcile", support.token, {
+            organisationId: made.organisationId,
+            ticketReference: TICKET,
+            assertion: await lifecycleAssertion(admin),
+          })
+        ).status,
+      ).toBe(403);
+      expect(await operatorEvents("billing_reconcile", admin.userId)).toHaveLength(0);
+
+      // Still failing: the answer is failed, the event is written, nothing else changes.
+      const stillFailing = await reconcileRoute(admin, made.organisationId);
+      expect(stillFailing.status).toBe(200);
+      expect(JSON.parse(stillFailing.text)).toEqual({ billing: "failed" });
+
+      stripeState.failPause = false;
+      const fixed = await reconcileRoute(admin, made.organisationId);
+      expect(fixed.status).toBe(200);
+      expect(fixed.cacheControl).toBe("no-store");
+      expect(JSON.parse(fixed.text)).toEqual({ billing: "paused" });
+      expect((await detailOf(made.organisationId)).billingCollection).toEqual({
+        expected: "paused",
+        actual: "paused",
+      });
+
+      const reconcileEvents = (await operatorEvents("billing_reconcile", admin.userId)).filter(
+        (e) => e.target_organisation_id === made.organisationId,
+      );
+      expect(reconcileEvents).toHaveLength(2);
+      expect(reconcileEvents[1]).toMatchObject({
+        target_organisation_id: made.organisationId,
+        target_community_id: null,
+        ticket_reference: TICKET,
+      });
+      expect(stripeState.calls).toHaveLength(1);
+      expect(stripeState.calls[0]?.key).toBe(
+        `pause:${made.organisationId}:${reconcileEvents[1]?.id}`,
+      );
+
+      // An organisation that does not exist is 404 before any event is written.
+      const missing = await reconcileRoute(admin, newId());
+      expect(missing.status).toBe(404);
+      expect(await operatorEvents("billing_reconcile", admin.userId)).toHaveLength(2);
+
+      // An event that cannot be written stops it before Stripe is asked.
+      await failEventsFor("billing_reconcile");
+      const calls = stripeState.calls.length;
+      const blocked = await reconcileRoute(admin, made.organisationId);
+      expect(blocked.status).toBe(503);
+      expect(stripeState.calls).toHaveLength(calls);
+      expect(blocked.text).not.toContain(SEAM_TEXT);
+    });
+
+    it("one of two communities suspended keeps collection running; a new community in a fully suspended organisation resumes it", async () => {
+      const made = await liveBilling("two");
+      const second = await create(admin, {
+        organisation: { existingId: made.organisationId },
+        community: {
+          name: "Second",
+          slug: `oc-two-${tag}-${newId().replaceAll("-", "").slice(-6)}-com2`,
+          typeKey: "church",
+        },
+      });
+      expect(second.status).toBe(200);
+      const secondId = (JSON.parse(second.text) as { communityId: string }).communityId;
+
+      const first = await suspend(admin, made.communityId);
+      expect(JSON.parse(first.text)).toEqual({ billing: "unchanged" });
+      expect(stripeState.calls).toHaveLength(0);
+
+      const both = await suspend(admin, secondId);
+      expect(JSON.parse(both.text)).toEqual({ billing: "paused" });
+      expect(stripeState.calls).toHaveLength(1);
+
+      // A third community is created active: the organisation is no longer fully suspended.
+      const third = await create(admin, {
+        organisation: { existingId: made.organisationId },
+        community: {
+          name: "Third",
+          slug: `oc-two-${tag}-${newId().replaceAll("-", "").slice(-6)}-com3`,
+          typeKey: "church",
+        },
+      });
+      expect(third.status).toBe(200);
+      expect(stripeState.calls).toHaveLength(2);
+      expect(stripeState.calls[1]).toMatchObject({
+        subscriptionId: made.subscriptionId,
+        behavior: null,
+      });
+      expect((await detailOf(made.organisationId)).billingCollection).toEqual({
+        expected: "active",
+        actual: "active",
+      });
+    });
+
+    it("an organisation with no live self-serve subscription never reaches Stripe", async () => {
+      const made = newOrgInput("invoiced", ownerAddress("invoiced"));
+      const created = await create(admin, made.input);
+      const body = JSON.parse(created.text) as { organisationId: string; communityId: string };
+      await platformRows(made.slugs);
+
+      const suspended = await suspend(admin, body.communityId);
+      expect(JSON.parse(suspended.text)).toEqual({ billing: "unchanged" });
+      expect((await detailOf(body.organisationId)).billingCollection).toBeNull();
+      expect(stripeState.calls).toHaveLength(0);
     });
   });
 });

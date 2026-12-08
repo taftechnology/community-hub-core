@@ -358,6 +358,11 @@ describe("ops flow integration", () => {
     await directSql`delete from identity.passkey_credentials`;
     await directSql`delete from identity.passkey_challenges`;
     await directSql`delete from identity.otp_challenges`;
+    // Which files run before this one follows the order vitest picks, and some leave second-factor
+    // rows behind. The users go only after the rows that point at them.
+    await directSql`delete from identity.backup_codes`;
+    await directSql`delete from identity.totp_credentials`;
+    await directSql`delete from identity.setup_codes`;
     await directSql`delete from identity.users`;
     await directSql`delete from identity.identity_keys`;
 

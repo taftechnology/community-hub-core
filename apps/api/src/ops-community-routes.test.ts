@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import {
+  readCollectionState,
+  reconcileCollection,
+  type StripeBilling,
+} from "@community-hub/billing";
 import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
 import type { KmsPort } from "@community-hub/crypto";
 import {
@@ -30,6 +35,11 @@ import { opsCommunityRoutes, type OpsCommunityDeps } from "./ops-community-route
 import type { OpsGuardDeps } from "./ops-guard.js";
 import { DEFAULT_OPS_PERMISSIONS } from "./ops-routes.js";
 
+vi.mock("@community-hub/billing", async (importOriginal) => ({
+  ...(await importOriginal()),
+  reconcileCollection: vi.fn(),
+  readCollectionState: vi.fn(),
+}));
 vi.mock("@community-hub/identity", async (importOriginal) => ({
   ...(await importOriginal()),
   readOperatorSession: vi.fn(),
@@ -75,6 +85,8 @@ const mCreateType = vi.mocked(createCommunityType);
 const mLifecycle = vi.mocked(findCommunityLifecycle);
 const mSuspend = vi.mocked(suspendCommunity);
 const mUnsuspend = vi.mocked(unsuspendCommunity);
+const mReconcile = vi.mocked(reconcileCollection);
+const mCollection = vi.mocked(readCollectionState);
 const mBootstrap = vi.mocked(bootstrapFirstOwner);
 const mWithApp = vi.mocked(withAppTransaction);
 const mAudit = vi.mocked(appendAuditEvent);
@@ -85,6 +97,8 @@ const ORG = "22222222-2222-4222-8222-222222222222";
 const COMMUNITY = "33333333-3333-4333-8333-333333333333";
 const REQUEST_ID = "44444444-4444-4444-8444-444444444444";
 const NOW = new Date("2026-12-08T00:00:00.000Z");
+const EVENT_ID = "55555555-5555-4555-8555-555555555555";
+const STRIPE = { retrieveSubscription: vi.fn() } as unknown as StripeBilling;
 const OWNER_EMAIL = "first.owner.secret@example.test";
 const TICKET = "SUP-1234";
 const ASSERTION = {
@@ -120,6 +134,7 @@ function makeDeps(): { deps: OpsCommunityDeps; guard: OpsGuardDeps } {
   const deps = {
     checkout,
     appCheckout: checkout,
+    stripe: STRIPE,
     kms: {} as KmsPort,
     keyArn: "arn:aws:kms:ap-southeast-2:123456789012:key/mrk-0",
     now: () => NOW,
@@ -215,7 +230,9 @@ beforeEach(() => {
     rpId: HOST,
   } as unknown as Awaited<ReturnType<typeof beginPasskeyAuthentication>>);
   mVerify.mockResolvedValue({} as never);
-  mEvent.mockResolvedValue("55555555-5555-4555-8555-555555555555");
+  mEvent.mockResolvedValue(EVENT_ID);
+  mReconcile.mockResolvedValue("unchanged");
+  mCollection.mockResolvedValue(null);
   mFindOrg.mockResolvedValue(null);
   mFindCommunity.mockResolvedValue(null);
   mCommunityOrg.mockResolvedValue(ORG);
@@ -247,10 +264,16 @@ const UNSUSPEND_BODY = {
   ticketReference: TICKET,
   assertion: ASSERTION,
 };
+const RECONCILE_BODY = {
+  organisationId: ORG,
+  ticketReference: TICKET,
+  assertion: ASSERTION,
+};
 const WRITE_ROUTES: [string, unknown][] = [
   ["/v1/ops/communities/lifecycle/options", {}],
   ["/v1/ops/communities/suspend", SUSPEND_BODY],
   ["/v1/ops/communities/unsuspend", UNSUSPEND_BODY],
+  ["/v1/ops/organisations/billing/reconcile", RECONCILE_BODY],
   ["/v1/ops/communities/create/options", {}],
   ["/v1/ops/communities/create", NEW_BODY],
   ["/v1/ops/organisations/update", { organisationId: ORG, name: "New name" }],
@@ -796,7 +819,7 @@ describe("edits and type add: the event comes first and the answers are bare", (
 });
 
 describe("the read routes", () => {
-  it("answers the organisation detail without the suspension fields", async () => {
+  it("answers the organisation detail with each community's suspension and the collection state", async () => {
     mGetOrg.mockResolvedValue({
       id: ORG,
       slug: "example-diocese",
@@ -814,8 +837,19 @@ describe("the read routes", () => {
           suspendedAt: null,
           suspendedReason: null,
         },
+        {
+          id: "66666666-6666-4666-8666-666666666666",
+          slug: "st-john",
+          name: "St John",
+          typeKey: "church",
+          typeLabel: "Parish / church",
+          verticalPack: "faith-church",
+          suspendedAt: new Date("2026-12-01T09:30:00.000Z"),
+          suspendedReason: "non_payment",
+        },
       ],
     });
+    mCollection.mockResolvedValue({ expected: "paused", actual: "active" });
     const answer = await call("/v1/ops/organisations/get", { organisationId: ORG });
     expect(answer.status).toBe(200);
     expect(answer.cacheControl).toBe("no-store");
@@ -833,9 +867,53 @@ describe("the read routes", () => {
           typeKey: "church",
           typeLabel: "Parish / church",
           verticalPack: "faith-church",
+          suspendedAt: null,
+          suspendedReason: null,
+        },
+        {
+          id: "66666666-6666-4666-8666-666666666666",
+          slug: "st-john",
+          name: "St John",
+          typeKey: "church",
+          typeLabel: "Parish / church",
+          verticalPack: "faith-church",
+          suspendedAt: "2026-12-01T09:30:00.000Z",
+          suspendedReason: "non_payment",
         },
       ],
+      billingCollection: { expected: "paused", actual: "active" },
     });
+    expect(mCollection).toHaveBeenCalledWith({ sql: expect.anything(), port: STRIPE }, ORG);
+  });
+
+  it("answers a null collection state when the organisation has no live subscription", async () => {
+    mGetOrg.mockResolvedValue({
+      id: ORG,
+      slug: "example-diocese",
+      name: null,
+      kind: "implicit",
+      region: "au",
+      communities: [],
+    });
+    mCollection.mockResolvedValue(null);
+    const answer = await call("/v1/ops/organisations/get", { organisationId: ORG });
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toMatchObject({ communities: [], billingCollection: null });
+  });
+
+  it("a failing collection read answers 503 with no detail", async () => {
+    mGetOrg.mockResolvedValue({
+      id: ORG,
+      slug: "example-diocese",
+      name: null,
+      kind: "implicit",
+      region: "au",
+      communities: [],
+    });
+    mCollection.mockRejectedValue(new Error("db down at host.internal"));
+    const answer = await call("/v1/ops/organisations/get", { organisationId: ORG });
+    expect(answer.status).toBe(503);
+    expect(answer.text).not.toContain("host.internal");
   });
 
   it("answers 404 for a missing organisation", async () => {
@@ -1007,6 +1085,60 @@ describe("suspend and unsuspend (spec D3, settings 9 and 10)", () => {
     expect(order).toEqual([...order].sort((a, b) => a - b));
   });
 
+  it("suspend: reconciles billing after the audit row, with the operator event id, and answers what it did", async () => {
+    mReconcile.mockResolvedValue("paused");
+    const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "paused" });
+    expect(mReconcile).toHaveBeenCalledTimes(1);
+    expect(mReconcile).toHaveBeenCalledWith({ sql: expect.anything(), port: STRIPE }, ORG, {
+      eventId: EVENT_ID,
+    });
+    const order = [mEvent, mSuspend, mAudit, mReconcile].map(
+      (mock) => mock.mock.invocationCallOrder[0] as number,
+    );
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("suspend: a failed reconcile still answers 200 with billing failed, and the suspension stands", async () => {
+    mReconcile.mockResolvedValue("failed");
+    const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "failed" });
+    expect(mSuspend).toHaveBeenCalledTimes(1);
+    expect(logged).toContain("ops_community_billing_failed:suspend");
+  });
+
+  it("suspend: a reconcile that throws is reported as failed, without detail", async () => {
+    mReconcile.mockRejectedValue(new Error("stripe down at host.internal"));
+    const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "failed" });
+    expect(logged.join("\n")).not.toContain("host.internal");
+  });
+
+  it("suspend: a failed audit write and a failed reconcile are both reported", async () => {
+    mAudit.mockRejectedValue(new Error("audit down"));
+    mReconcile.mockResolvedValue("failed");
+    const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "failed", audit: "failed" });
+    expect(mReconcile).toHaveBeenCalledTimes(1);
+  });
+
+  it("suspend: no reconcile when the suspension was refused", async () => {
+    mSuspend.mockResolvedValue({ ok: false, error: "already_suspended" });
+    await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: true });
+    await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(mReconcile).not.toHaveBeenCalled();
+  });
+
+  it("suspend: a reconcile that resumed (a stale pause corrected) is not reported as a pause", async () => {
+    mReconcile.mockResolvedValue("resumed");
+    const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "unchanged" });
+  });
+
   it("suspend: already suspended answers 409 before any operator event or change", async () => {
     mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: true });
     const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
@@ -1077,6 +1209,36 @@ describe("suspend and unsuspend (spec D3, settings 9 and 10)", () => {
     });
   });
 
+  it("unsuspend: reconciles billing after the audit row, with the operator event id, and answers what it did", async () => {
+    mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: true });
+    mReconcile.mockResolvedValue("resumed");
+    const answer = await call("/v1/ops/communities/unsuspend", UNSUSPEND_BODY);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "resumed" });
+    expect(mReconcile).toHaveBeenCalledWith({ sql: expect.anything(), port: STRIPE }, ORG, {
+      eventId: EVENT_ID,
+    });
+    const order = [mEvent, mUnsuspend, mAudit, mReconcile].map(
+      (mock) => mock.mock.invocationCallOrder[0] as number,
+    );
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("unsuspend: a failed reconcile answers 200 with billing failed", async () => {
+    mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: true });
+    mReconcile.mockRejectedValue(new Error("stripe down"));
+    const answer = await call("/v1/ops/communities/unsuspend", UNSUSPEND_BODY);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "failed" });
+    expect(logged).toContain("ops_community_billing_failed:unsuspend");
+  });
+
+  it("unsuspend: a pause reported by the reconcile is not reported as a resume", async () => {
+    mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: true });
+    mReconcile.mockResolvedValue("paused");
+    const answer = await call("/v1/ops/communities/unsuspend", UNSUSPEND_BODY);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "unchanged" });
+  });
+
   it("unsuspend: not suspended answers 409 before any operator event", async () => {
     mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: false });
     const answer = await call("/v1/ops/communities/unsuspend", UNSUSPEND_BODY);
@@ -1099,5 +1261,155 @@ describe("suspend and unsuspend (spec D3, settings 9 and 10)", () => {
     const { SUSPENSION_REASONS } = await import("@community-hub/tenancy");
     const { SUSPENSION_REASON_KEYS } = await import("@community-hub/contracts/ops");
     expect([...SUSPENSION_REASON_KEYS]).toEqual([...SUSPENSION_REASONS]);
+  });
+});
+
+describe("reconcile billing (spec 'Billing reconcile', setting 11)", () => {
+  const PATH = "/v1/ops/organisations/billing/reconcile";
+
+  it("only platform_admin may reconcile; support and security get 403 and nothing is written", async () => {
+    for (const role of ["platform_support", "platform_security"]) {
+      mSession.mockResolvedValue(sessionFor([role]));
+      expect((await call(PATH, RECONCILE_BODY)).status, role).toBe(403);
+    }
+    expect(mVerify).not.toHaveBeenCalled();
+    expect(mEvent).not.toHaveBeenCalled();
+    expect(mReconcile).not.toHaveBeenCalled();
+  });
+
+  it("answers fresh_required and writes nothing without a valid assertion", async () => {
+    mVerify.mockResolvedValue(null);
+    const answer = await call(PATH, RECONCILE_BODY);
+    expect(answer.status).toBe(403);
+    expect(JSON.parse(answer.text)).toEqual({ error: "fresh_required" });
+    expect(mEvent).not.toHaveBeenCalled();
+    expect(mReconcile).not.toHaveBeenCalled();
+  });
+
+  it("refuses when the role was removed before the assertion", async () => {
+    mSession
+      .mockResolvedValueOnce(sessionFor(["platform_admin"]))
+      .mockResolvedValueOnce(sessionFor(["platform_support"]));
+    expect((await call(PATH, RECONCILE_BODY)).status).toBe(403);
+    expect(mEvent).not.toHaveBeenCalled();
+    expect(mReconcile).not.toHaveBeenCalled();
+  });
+
+  it("needs a ticket and an organisation: a missing or malformed one is 400, before the passkey", async () => {
+    for (const bad of [
+      { ...RECONCILE_BODY, ticketReference: "no" },
+      { ...RECONCILE_BODY, organisationId: "x" },
+      { ...RECONCILE_BODY, extra: 1 },
+    ]) {
+      expect((await call(PATH, bad)).status).toBe(400);
+    }
+    const without: Record<string, unknown> = { ...RECONCILE_BODY };
+    delete without.ticketReference;
+    expect((await call(PATH, without)).status).toBe(400);
+    expect(mVerify).not.toHaveBeenCalled();
+    expect(mEvent).not.toHaveBeenCalled();
+  });
+
+  it("answers 404 for an organisation that does not exist, before any event", async () => {
+    mGetOrg.mockResolvedValue(null);
+    const answer = await call(PATH, RECONCILE_BODY);
+    expect(answer.status).toBe(404);
+    expect(JSON.parse(answer.text)).toEqual({ error: "not_found" });
+    expect(mEvent).not.toHaveBeenCalled();
+    expect(mReconcile).not.toHaveBeenCalled();
+  });
+
+  it("writes its own billing_reconcile event with the organisation and ticket, then reconciles with that event id", async () => {
+    mGetOrg.mockResolvedValue({
+      id: ORG,
+      slug: "example-diocese",
+      name: null,
+      kind: "implicit",
+      region: "au",
+      communities: [],
+    });
+    mReconcile.mockResolvedValue("paused");
+    const answer = await call(PATH, RECONCILE_BODY);
+    expect(answer.status).toBe(200);
+    expect(answer.cacheControl).toBe("no-store");
+    expect(JSON.parse(answer.text)).toEqual({ billing: "paused" });
+    expect(mEvent).toHaveBeenCalledTimes(1);
+    expect(mEvent.mock.calls[0]?.[1]).toEqual({
+      operatorUserId: OPERATOR,
+      action: "billing_reconcile",
+      targetOrganisationId: ORG,
+      ticketReference: TICKET,
+      requestId: REQUEST_ID,
+      now: NOW,
+    });
+    expect(mReconcile).toHaveBeenCalledWith({ sql: expect.anything(), port: STRIPE }, ORG, {
+      eventId: EVENT_ID,
+    });
+    expect(mEvent.mock.invocationCallOrder[0]).toBeLessThan(
+      mReconcile.mock.invocationCallOrder[0] as number,
+    );
+  });
+
+  it("answers 503 and does not reconcile when the operator event cannot be written", async () => {
+    mGetOrg.mockResolvedValue({
+      id: ORG,
+      slug: "example-diocese",
+      name: null,
+      kind: "implicit",
+      region: "au",
+      communities: [],
+    });
+    mEvent.mockRejectedValue(new Error("insert failed"));
+    const answer = await call(PATH, RECONCILE_BODY);
+    expect(answer.status).toBe(503);
+    expect(mReconcile).not.toHaveBeenCalled();
+  });
+
+  it("answers failed, not an error, when Stripe cannot be reached", async () => {
+    mGetOrg.mockResolvedValue({
+      id: ORG,
+      slug: "example-diocese",
+      name: null,
+      kind: "implicit",
+      region: "au",
+      communities: [],
+    });
+    mReconcile.mockResolvedValue("failed");
+    const answer = await call(PATH, RECONCILE_BODY);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "failed" });
+  });
+});
+
+describe("create: billing follows a new community in a suspended organisation", () => {
+  it("an existing organisation: reconciles after the audit row, so a fully suspended organisation resumes", async () => {
+    mReconcile.mockResolvedValue("resumed");
+    const answer = await call("/v1/ops/communities/create", EXISTING_BODY);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({
+      organisationId: ORG,
+      communityId: COMMUNITY,
+      owner: "none",
+    });
+    expect(mReconcile).toHaveBeenCalledTimes(1);
+    expect(mReconcile).toHaveBeenCalledWith({ sql: expect.anything(), port: STRIPE }, ORG, {
+      eventId: EVENT_ID,
+    });
+    expect(mAudit.mock.invocationCallOrder[0]).toBeLessThan(
+      mReconcile.mock.invocationCallOrder[0] as number,
+    );
+  });
+
+  it("a failed reconcile never fails the create, and is logged by kind only", async () => {
+    mReconcile.mockRejectedValue(new Error("stripe down at host.internal"));
+    const answer = await call("/v1/ops/communities/create", EXISTING_BODY);
+    expect(answer.status).toBe(200);
+    expect(logged).toContain("ops_community_billing_failed:create");
+    expect(logged.join("\n")).not.toContain("host.internal");
+  });
+
+  it("a new organisation has nothing to reconcile", async () => {
+    await call("/v1/ops/communities/create", NEW_BODY);
+    expect(mReconcile).not.toHaveBeenCalled();
   });
 });

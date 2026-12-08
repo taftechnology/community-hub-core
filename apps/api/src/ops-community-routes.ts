@@ -7,13 +7,21 @@ import {
   opsCommunityTypesListBody,
   opsCommunityUnsuspendBody,
   opsCommunityUpdateBody,
+  opsOrganisationBillingReconcileBody,
   opsOrganisationGetBody,
   opsOrganisationUpdateBody,
   type OpsCommunityCreateResponse,
   type OpsCommunitySuspendResponse,
   type OpsCommunityUnsuspendResponse,
+  type OpsOrganisationBillingReconcileResponse,
   type OpsOrganisationDetailResponse,
 } from "@community-hub/contracts/ops";
+import {
+  readCollectionState,
+  reconcileCollection,
+  type ReconcileOutcome,
+  type StripeBilling,
+} from "@community-hub/billing";
 import type { KmsPort } from "@community-hub/crypto";
 import { appendAuditEvent, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -53,11 +61,14 @@ import {
 } from "./ops-guard.js";
 
 type OpsSql = Parameters<typeof startOperatorEnrolment>[0];
+type PlatformSql = Parameters<typeof reconcileCollection>[0]["sql"];
 type AppSql = Parameters<typeof withAppTransaction>[0];
 
 export type OpsCommunityDeps = {
   checkout: Checkout<OpsSql>;
   appCheckout: Checkout<AppSql>;
+  // The Stripe port, for the billing reconcile. Read on use, so it may resolve lazily.
+  stripe: StripeBilling;
   kms: KmsPort;
   keyArn: string;
   now: () => Date;
@@ -118,27 +129,56 @@ const TYPE_STATUS = {
 //
 // No answer and no log line carries the owner's address. Failures are logged by stage only.
 export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps): GateRoute[] {
-  /** True when the event is written. A failure is logged by action only and the change is not made. */
+  /**
+   * The event's id when it is written, null when it is not. A failure is logged by action only and
+   * the change is not made.
+   */
   async function recordEvent(input: {
     operatorUserId: string;
     action: PlatformOperatorAction;
     targetOrganisationId?: string;
     targetCommunityId?: string;
     ticketReference?: string;
-  }): Promise<boolean> {
+  }): Promise<string | null> {
     try {
-      await deps.checkout("identity", (sql) =>
+      return await deps.checkout("identity", (sql) =>
         recordPlatformOperatorEvent(sql, {
           ...input,
           requestId: getRequestContext().requestId,
           now: deps.now(),
         }),
       );
-      return true;
     } catch {
       deps.log(`ops_community_event_failed:${input.action}`);
-      return false;
+      return null;
     }
+  }
+
+  /**
+   * Brings the organisation's Stripe collection in step with its communities, after a change has
+   * committed. It never throws and never changes the answer's status: a failure is logged by kind
+   * only and answered as `failed`, and the organisation page then shows the mismatch with a
+   * Reconcile billing button.
+   */
+  async function reconcile(
+    organisationId: string,
+    eventId: string,
+    caller: "create" | "suspend" | "unsuspend" | "reconcile",
+  ): Promise<ReconcileOutcome> {
+    let outcome: ReconcileOutcome;
+    try {
+      outcome = await deps.checkout("platform", (sql) =>
+        reconcileCollection({ sql: sql as PlatformSql, port: deps.stripe }, organisationId, {
+          eventId,
+        }),
+      );
+    } catch {
+      outcome = "failed";
+    }
+    if (outcome === "failed") {
+      deps.log(`ops_community_billing_failed:${caller}`);
+    }
+    return outcome;
   }
 
   /**
@@ -191,7 +231,10 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
           if (detail === null) {
             return error(404, "not_found");
           }
-          // Platform data only. The suspension fields join the answer with the suspend routes.
+          // Platform data only, plus what Stripe says about the collection (no personal data).
+          const billingCollection = await deps.checkout("platform", (sql) =>
+            readCollectionState({ sql: sql as PlatformSql, port: deps.stripe }, detail.id),
+          );
           const answer: OpsOrganisationDetailResponse = {
             id: detail.id,
             slug: detail.slug,
@@ -205,7 +248,13 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
               typeKey: community.typeKey,
               typeLabel: community.typeLabel,
               verticalPack: community.verticalPack,
+              suspendedAt:
+                community.suspendedAt === null ? null : community.suspendedAt.toISOString(),
+              // The database check keeps it to the four reasons the contract lists.
+              suspendedReason:
+                community.suspendedReason as OpsOrganisationDetailResponse["communities"][number]["suspendedReason"],
             })),
+            billingCollection,
           };
           return jsonResponse(200, answer);
         } catch {
@@ -319,7 +368,7 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
             targetCommunityId: communityId,
             ticketReference: body.ticketReference,
           });
-          if (!recorded) {
+          if (recorded === null) {
             return error(503, "unavailable");
           }
 
@@ -393,6 +442,9 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
               }),
             ),
           );
+          // A new active community in a fully suspended organisation ends the pause. The create
+          // is done either way: a failure is logged and the organisation page shows the mismatch.
+          await reconcile(resolved.organisationId, recorded, "create");
           const answer: OpsCommunityCreateResponse = {
             organisationId: resolved.organisationId,
             communityId: resolved.communityId,
@@ -469,7 +521,7 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
             targetCommunityId: body.communityId,
             ticketReference: body.ticketReference,
           });
-          if (!recorded) {
+          if (recorded === null) {
             return error(503, "unavailable");
           }
 
@@ -492,9 +544,12 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
             operator.userId,
             "tenancy.community.suspended",
           );
-          // The billing reconcile joins here with the billing task; until then nothing changes.
+          // The reconcile runs after the commit and the audit row, never inside the suspension. It
+          // may answer `resumed` when it corrects a stale pause; the suspend answer has no word for
+          // that, so it reads as unchanged and the organisation page shows the state.
+          const outcome = await reconcile(result.organisationId, recorded, "suspend");
           const answer: OpsCommunitySuspendResponse = {
-            billing: "unchanged",
+            billing: outcome === "paused" || outcome === "failed" ? outcome : "unchanged",
             ...(audit ? {} : { audit: "failed" as const }),
           };
           return jsonResponse(200, answer);
@@ -552,7 +607,7 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
             targetCommunityId: body.communityId,
             ticketReference: body.ticketReference,
           });
-          if (!recorded) {
+          if (recorded === null) {
             return error(503, "unavailable");
           }
 
@@ -573,13 +628,78 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
             operator.userId,
             "tenancy.community.unsuspended",
           );
+          const outcome = await reconcile(result.organisationId, recorded, "unsuspend");
           const answer: OpsCommunityUnsuspendResponse = {
-            billing: "unchanged",
+            billing: outcome === "resumed" || outcome === "failed" ? outcome : "unchanged",
             ...(audit ? {} : { audit: "failed" as const }),
           };
           return jsonResponse(200, answer);
         } catch {
           deps.log(`ops_community_unsuspend_failed:${stage}`);
+          return error(503, "unavailable");
+        }
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/organisations/billing/reconcile",
+      surface: "ops",
+      billing: "exempt",
+      // Reconcile billing (spec "Billing reconcile"). The order of the checks:
+      //   1 Origin  2 session, role, permission  3 body  4 passkey  5 role read again
+      //   6 read the organisation (404 before anything is written)  7 operator event
+      //   8 the reconcile. A Stripe failure answers 200 with billing "failed": the event stands
+      //   and the button can be pressed again.
+      handle: async (request) => {
+        const operator = await requireOperator(guard, request, lifecycleRule);
+        if (operator instanceof Response) {
+          return operator;
+        }
+        const body = await readJson(request, opsOrganisationBillingReconcileBody);
+        if (body === undefined) {
+          return empty(400);
+        }
+        let stage = "passkey";
+        try {
+          const denied = await verifyAssertionAndRecheck(
+            guard,
+            operator,
+            body.assertion,
+            lifecycleRule,
+            (next) => {
+              stage = next;
+            },
+          );
+          if (denied !== null) {
+            return denied;
+          }
+
+          stage = "read";
+          const detail = await deps.checkout("platform", (sql) =>
+            getOrganisation(sql, body.organisationId),
+          );
+          if (detail === null) {
+            return error(404, "not_found");
+          }
+
+          stage = "event";
+          const recorded = await recordEvent({
+            operatorUserId: operator.userId,
+            action: "billing_reconcile",
+            targetOrganisationId: body.organisationId,
+            ticketReference: body.ticketReference,
+          });
+          if (recorded === null) {
+            return error(503, "unavailable");
+          }
+
+          stage = "reconcile";
+          const answer: OpsOrganisationBillingReconcileResponse = {
+            billing: await reconcile(body.organisationId, recorded, "reconcile"),
+          };
+          return jsonResponse(200, answer);
+        } catch {
+          deps.log(`ops_billing_reconcile_failed:${stage}`);
           return error(503, "unavailable");
         }
       },
@@ -604,7 +724,7 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
             action: "organisation_update",
             targetOrganisationId: body.organisationId,
           });
-          if (!recorded) {
+          if (recorded === null) {
             return error(503, "unavailable");
           }
           const result = await deps.checkout("platform", (sql) =>
@@ -646,7 +766,7 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
             targetOrganisationId: organisationId,
             targetCommunityId: body.communityId,
           });
-          if (!recorded) {
+          if (recorded === null) {
             return error(503, "unavailable");
           }
           const result = await deps.checkout("platform", (sql) =>
@@ -684,7 +804,7 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
             operatorUserId: operator.userId,
             action: "community_type_create",
           });
-          if (!recorded) {
+          if (recorded === null) {
             return error(503, "unavailable");
           }
           const result = await deps.checkout("platform", (sql) =>

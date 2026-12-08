@@ -26,6 +26,7 @@ export {
   type CreateTaxRateInput,
   type EnsurePriceInput,
   type EnsureProductInput,
+  type PauseBehavior,
   type PortalSessionResult,
   type StripeBilling,
   type StripePrice,
@@ -70,3 +71,12 @@ export {
   type ApplySubscriptionHooks,
   type ApplySubscriptionResult,
 } from "../infrastructure/apply.js";
+
+export {
+  readCollectionState,
+  reconcileCollection,
+  type CollectionState,
+  type ReconcileDeps,
+  type ReconcileOptions,
+  type ReconcileOutcome,
+} from "../infrastructure/reconcile.js";

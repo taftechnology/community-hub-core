@@ -565,6 +565,10 @@ export function bindServices(
       checkout: shared.checkout,
       // The support reset route's own `app` checkout (P2). No other ops route is given it.
       appCheckout: shared.checkout,
+      // The community billing reconcile: the same lazily built port as the billing routes.
+      get stripe() {
+        return billing.port;
+      },
       get kms() {
         return shared.kms;
       },

@@ -26,6 +26,8 @@ import {
   opsEnrolmentVerifyBody,
   opsExpiresInResponse,
   opsMeResponse,
+  opsOrganisationBillingReconcileBody,
+  opsOrganisationBillingReconcileResponse,
   opsOrganisationDetailResponse,
   opsOrganisationGetBody,
   opsOrganisationUpdateBody,
@@ -753,13 +755,100 @@ describe("ops support set-up code schemas", () => {
             typeKey: "church",
             typeLabel: "Parish / church",
             verticalPack: "faith-church",
+            suspendedAt: null,
+            suspendedReason: null,
           },
         ],
+        billingCollection: null,
       };
       expect(opsOrganisationDetailResponse.safeParse(detail).success).toBe(true);
       expect(opsOrganisationDetailResponse.safeParse({ ...detail, owner: "x" }).success).toBe(
         false,
       );
+      const [community] = detail.communities;
+      const withCommunity = (patch: Record<string, unknown>) => ({
+        ...detail,
+        communities: [{ ...community, ...patch }],
+      });
+      // Per community: whether it is suspended and why.
+      expect(
+        opsOrganisationDetailResponse.safeParse(
+          withCommunity({ suspendedAt: "2026-12-08T12:00:00.000Z", suspendedReason: "abuse" }),
+        ).success,
+      ).toBe(true);
+      expect(
+        opsOrganisationDetailResponse.safeParse(
+          withCommunity({ suspendedAt: "2026-12-08T12:00:00.000Z" }),
+        ).success,
+      ).toBe(false);
+      expect(
+        opsOrganisationDetailResponse.safeParse(withCommunity({ suspendedReason: "because" }))
+          .success,
+      ).toBe(false);
+      expect(
+        opsOrganisationDetailResponse.safeParse({
+          ...detail,
+          communities: [
+            {
+              id: COMMUNITY,
+              slug: "a",
+              name: null,
+              typeKey: "c",
+              typeLabel: "C",
+              verticalPack: "p",
+            },
+          ],
+        }).success,
+      ).toBe(false);
+      // Expected and actual collection state, null when there is no live subscription.
+      for (const actual of ["paused", "active", "unknown"]) {
+        expect(
+          opsOrganisationDetailResponse.safeParse({
+            ...detail,
+            billingCollection: { expected: "paused", actual },
+          }).success,
+        ).toBe(true);
+      }
+      expect(
+        opsOrganisationDetailResponse.safeParse({
+          ...detail,
+          billingCollection: { expected: "unknown", actual: "paused" },
+        }).success,
+      ).toBe(false);
+      expect(
+        opsOrganisationDetailResponse.safeParse({
+          ...detail,
+          billingCollection: { expected: "paused", actual: "paused", extra: 1 },
+        }).success,
+      ).toBe(false);
+      const withoutCollection: Record<string, unknown> = { ...detail };
+      delete withoutCollection.billingCollection;
+      expect(opsOrganisationDetailResponse.safeParse(withoutCollection).success).toBe(false);
+    });
+
+    it("the billing reconcile body takes an organisation, a ticket and a passkey, and the answer is strict", () => {
+      const body = { organisationId: ORG, ticketReference: "SUP-1234", assertion };
+      expect(opsOrganisationBillingReconcileBody.safeParse(body).success).toBe(true);
+      expect(opsOrganisationBillingReconcileBody.safeParse({ ...body, extra: 1 }).success).toBe(
+        false,
+      );
+      expect(
+        opsOrganisationBillingReconcileBody.safeParse({ ...body, organisationId: "x" }).success,
+      ).toBe(false);
+      for (const missing of ["organisationId", "ticketReference", "assertion"]) {
+        const without: Record<string, unknown> = { ...body };
+        delete without[missing];
+        expect(opsOrganisationBillingReconcileBody.safeParse(without).success, missing).toBe(false);
+      }
+      for (const billing of ["paused", "resumed", "unchanged", "failed"]) {
+        expect(opsOrganisationBillingReconcileResponse.safeParse({ billing }).success).toBe(true);
+      }
+      expect(opsOrganisationBillingReconcileResponse.safeParse({ billing: "maybe" }).success).toBe(
+        false,
+      );
+      expect(
+        opsOrganisationBillingReconcileResponse.safeParse({ billing: "paused", extra: 1 }).success,
+      ).toBe(false);
     });
 
     it("suspend and unsuspend bodies are strict, take a ticket and a passkey, and name no organisation", () => {

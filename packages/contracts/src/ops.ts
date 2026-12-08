@@ -212,16 +212,41 @@ export const opsCommunityCreateResponse = z.strictObject({
 
 export type OpsCommunityCreateResponse = z.infer<typeof opsCommunityCreateResponse>;
 
+// The four reasons the database checks list; a test in the API pins that they match.
+export const SUSPENSION_REASON_KEYS = ["non_payment", "client_request", "abuse", "other"] as const;
+
 export const opsOrganisationGetBody = z.strictObject({ organisationId: uuid });
 
-export const opsOrganisationDetailCommunitySchema = z.strictObject({
-  id: z.string(),
-  slug: z.string(),
-  name: z.string().nullable(),
-  typeKey: z.string(),
-  typeLabel: z.string(),
-  verticalPack: z.string(),
+export const opsOrganisationDetailCommunitySchema = z
+  .strictObject({
+    id: z.string(),
+    slug: z.string(),
+    name: z.string().nullable(),
+    typeKey: z.string(),
+    typeLabel: z.string(),
+    verticalPack: z.string(),
+    // Whether the community is suspended and why: both null, or both set. `suspendedAt` is an ISO 8601
+    // time. The console shows Suspend or Unsuspend from it.
+    suspendedAt: z.string().nullable(),
+    suspendedReason: z.enum(SUSPENSION_REASON_KEYS).nullable(),
+  })
+  .refine(
+    (community) => (community.suspendedAt === null) === (community.suspendedReason === null),
+    {
+      message: "suspendedAt and suspendedReason are set together",
+      path: ["suspendedReason"],
+    },
+  );
+
+// What the organisation's Stripe collection should be, from its communities, and what Stripe says it
+// is. `unknown` means Stripe could not be read. The whole object is null when the organisation has
+// no live self-serve subscription, so there is nothing to compare.
+export const opsBillingCollectionSchema = z.strictObject({
+  expected: z.enum(["paused", "active"]),
+  actual: z.enum(["paused", "active", "unknown"]),
 });
+
+export type OpsBillingCollection = z.infer<typeof opsBillingCollectionSchema>;
 
 export const opsOrganisationDetailResponse = z.strictObject({
   id: z.string(),
@@ -230,6 +255,7 @@ export const opsOrganisationDetailResponse = z.strictObject({
   kind: z.string(),
   region: z.string(),
   communities: z.array(opsOrganisationDetailCommunitySchema),
+  billingCollection: opsBillingCollectionSchema.nullable(),
 });
 
 export type OpsOrganisationDetailResponse = z.infer<typeof opsOrganisationDetailResponse>;
@@ -270,9 +296,7 @@ export const opsCommunityTypeCreateBody = z.strictObject({
 });
 
 // Suspend and unsuspend a community (spec D3). Both are POSTs with the ids in the body, a ticket and a
-// fresh passkey of the operator, and answer what happened to the organisation's Stripe collection. The
-// reasons are the four the database checks list; a test in the API pins that they match.
-export const SUSPENSION_REASON_KEYS = ["non_payment", "client_request", "abuse", "other"] as const;
+// fresh passkey of the operator, and answer what happened to the organisation's Stripe collection.
 
 export const opsCommunityLifecycleOptionsBody = passkeyAuthenticateOptionsBody;
 
@@ -308,3 +332,23 @@ export const opsCommunityUnsuspendResponse = z.strictObject({
 });
 
 export type OpsCommunityUnsuspendResponse = z.infer<typeof opsCommunityUnsuspendResponse>;
+
+// Reconcile billing (spec "Billing reconcile"): the operator's button for when the organisation's
+// Stripe collection does not match its communities. It uses the lifecycle options for its passkey.
+export const opsOrganisationBillingReconcileBody = z.strictObject({
+  organisationId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOrganisationBillingReconcileBody = z.infer<
+  typeof opsOrganisationBillingReconcileBody
+>;
+
+export const opsOrganisationBillingReconcileResponse = z.strictObject({
+  billing: z.enum(["paused", "resumed", "unchanged", "failed"]),
+});
+
+export type OpsOrganisationBillingReconcileResponse = z.infer<
+  typeof opsOrganisationBillingReconcileResponse
+>;

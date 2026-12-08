@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import {
   createStripeBilling,
   defaultStripeClient,
+  rejectingStripeBilling,
   WebhookSignatureInvalid,
   type StripeCallLogFields,
   type StripeClient,
@@ -280,7 +281,33 @@ describe("stripe-adapter", () => {
         trialEnd: new Date(1765000000 * 1000),
         taxRateId: "txr_test1",
         organisationIdMetadata: "12345678-1234-4234-8234-1234567890ab",
+        pauseCollection: null,
       });
+    });
+
+    it("maps pause_collection beside the status and never into it (spec setting 12)", async () => {
+      const { client, spies } = createFakeStripeClient();
+      for (const behavior of ["keep_as_draft", "void", "mark_uncollectible"]) {
+        spies.subRetrieve.mockResolvedValueOnce({
+          id: "sub_paused",
+          customer: "cus_test1",
+          status: "active",
+          items: { data: [] },
+          trial_end: null,
+          default_tax_rates: [],
+          metadata: {},
+          pause_collection: { behavior, resumes_at: null },
+        });
+      }
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+      for (const behavior of ["keep_as_draft", "void", "mark_uncollectible"]) {
+        const result = await billing.retrieveSubscription("sub_paused");
+        expect(result.status).toBe("active");
+        expect(result.pauseCollection).toBe(behavior);
+      }
     });
 
     it("handles customer object and missing optional fields", async () => {
@@ -311,6 +338,7 @@ describe("stripe-adapter", () => {
         trialEnd: null,
         taxRateId: null,
         organisationIdMetadata: null,
+        pauseCollection: null,
       });
     });
   });
@@ -525,6 +553,63 @@ describe("stripe-adapter", () => {
           idempotencyKey: "taxmove:sub_test1:settings_1",
         },
       );
+    });
+  });
+
+  describe("setPauseCollection", () => {
+    it("pauses with exactly keep_as_draft and the given idempotency key", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.subUpdate.mockResolvedValueOnce({ id: "sub_test1" });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await billing.setPauseCollection("sub_test1", "keep_as_draft", "pause:org_1:evt_1");
+
+      expect(spies.subUpdate).toHaveBeenCalledTimes(1);
+      expect(spies.subUpdate).toHaveBeenCalledWith(
+        "sub_test1",
+        { pause_collection: { behavior: "keep_as_draft" } },
+        { idempotencyKey: "pause:org_1:evt_1" },
+      );
+    });
+
+    it("resumes with an empty pause_collection and the given idempotency key", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.subUpdate.mockResolvedValueOnce({ id: "sub_test1" });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await billing.setPauseCollection("sub_test1", null, "resume:org_1:evt_2");
+
+      expect(spies.subUpdate).toHaveBeenCalledTimes(1);
+      expect(spies.subUpdate).toHaveBeenCalledWith(
+        "sub_test1",
+        { pause_collection: "" },
+        { idempotencyKey: "resume:org_1:evt_2" },
+      );
+    });
+
+    it("maps a Stripe failure to BillingUnavailable", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.subUpdate.mockRejectedValueOnce({ type: "StripeConnectionError" });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await expect(
+        billing.setPauseCollection("sub_test1", "keep_as_draft", "pause:org_1:evt_3"),
+      ).rejects.toMatchObject({ code: "STRIPE_CONNECTION" });
+    });
+
+    it("the rejecting double refuses it too", async () => {
+      await expect(
+        rejectingStripeBilling.setPauseCollection("sub_test1", null, "resume:org_1:evt_4"),
+      ).rejects.toBeInstanceOf(BillingUnavailable);
     });
   });
 
