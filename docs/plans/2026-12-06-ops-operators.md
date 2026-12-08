@@ -153,20 +153,20 @@ Branch: `feat/2026-12-06-ops-operators`. Nine tasks, one commit each, test first
 
 The implementer makes each change once, sees the named test fail, restores the source, and reports the failure in session scratch. The weakened tree is never committed.
 
-| #   | Setting                            | Test                                         | Change that must make it fail                                                          |
-| --- | ---------------------------------- | -------------------------------------------- | -------------------------------------------------------------------------------------- |
-| 1   | `platform_support` refused         | task 5 and 6 role tests                      | add `ops.operators.view` to `platform_support` in `DEFAULT_OPS_PERMISSIONS`            |
-| 2   | D1                                 | task 2 `forbidden` tests; task 5 D1 `403`    | remove the `platform_security` check in `grantOperatorAs`                              |
-| 3   | Recover needs the role             | task 5 recover by `platform_admin`           | drop `requiredRole` from the recover route's rule                                      |
-| 4   | No self action                     | task 2 and 5 `self` tests                    | remove the self comparison in `revokeOperatorAs`                                       |
-| 5   | Check order                        | task 5 wrong-assertion test                  | move the address lookup before the assertion check                                     |
-| 6   | Enrolment code                     | task 2 random-source test; task 5 log scan   | replace `crypto.getRandomValues` with `Math.random`; add the code to a `deps.log` line |
-| 7   | D5 with concurrency                | task 2 deterministic concurrent revoke test  | remove the roster lock from the `…As` functions                                        |
-| 8   | Actor and ticket on console rows   | task 1 must-fail row; task 2 row assertions  | drop `ticketReference` from `revokeInTransaction`'s event call                         |
-| 9   | No address, body filters, page cap | task 3 and 6 `@` scans; task 3 clamp         | return the decrypted address in `listOperators`; remove the clamp                      |
-| 10  | Revoke ends sessions               | task 5 `/me` after revoke                    | remove the session update from `revokeInTransaction`                                   |
-| 11  | Actor roles read under the lock    | task 2 stale-actor test                      | use roles passed in from the route instead of reading them in the transaction          |
-| 12  | Clean-up rows have no actor        | task 2 closed-window test; task 8 label test | pass `actorUserId` to the clean-up `revoked` rows                                      |
+| #   | Setting                            | Test                                                           | Change that must make it fail                                                          |
+| --- | ---------------------------------- | -------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
+| 1   | `platform_support` refused         | task 5 and 6 role tests                                        | add `ops.operators.view` to `platform_support` in `DEFAULT_OPS_PERMISSIONS`            |
+| 2   | D1                                 | task 2 `forbidden` tests; task 5 D1 `403`                      | remove the `platform_security` check in `grantOperatorAs`                              |
+| 3   | Recover needs the role             | task 5 recover by `platform_admin`                             | drop `requiredRole` from the recover route's rule                                      |
+| 4   | No self action                     | task 2 and 5 `self` tests                                      | remove the self comparison in `revokeOperatorAs`                                       |
+| 5   | Check order                        | task 5 wrong-assertion test                                    | move the address lookup before the assertion check                                     |
+| 6   | Enrolment code                     | task 2 random-source test; task 5 log scan                     | replace `crypto.getRandomValues` with `Math.random`; add the code to a `deps.log` line |
+| 7   | D5 with concurrency                | task 2 deterministic concurrent revoke test                    | remove the roster lock from the `…As` functions                                        |
+| 8   | Actor and ticket on console rows   | task 1 must-fail row; task 2 row assertions                    | drop `ticketReference` from `revokeInTransaction`'s event call                         |
+| 9   | No address, body filters, page cap | task 3 and 6 `@` scans; task 3 clamp                           | return the decrypted address in `listOperators`; remove the clamp                      |
+| 10  | Revoke ends sessions               | task 2 revoke test (sessions ended); task 5 `/me` after revoke | remove the session update from `revokeInTransaction`                                   |
+| 11  | Actor roles read under the lock    | task 2 stale-actor test                                        | use roles passed in from the route instead of reading them in the transaction          |
+| 12  | Clean-up rows have no actor        | task 2 closed-window test; task 8 label test                   | pass `actorUserId` to the clean-up `revoked` rows                                      |
 
 ## Rollback
 

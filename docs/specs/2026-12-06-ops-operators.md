@@ -154,7 +154,7 @@ No new table. No personal data: IDs, fixed action and role keys, a ticket in a f
 - **Rule 8:** the enrolment code is a credential. It is shown once, stored only as today's HMAC, never logged.
 - **Permissions:** `ops.operators.view`, `ops.operators.manage`, `ops.operators.recover` and `ops.audit.view`, declared in `modules/core/tenancy/module.manifest.ts` beside today's `ops.*` keys, and mapped in `DEFAULT_OPS_PERMISSIONS`. The new column is classified in `modules/core/identity/module.manifest.ts`.
 - **Security-relevant settings** (the plan pins each with a must-fail test):
-  1. `platform_support` gets `403` on every operator route; each permission maps to the roles above and no others.
+  1. `platform_support` gets `403` on every operator route (`/v1/ops/operators/*`); each permission maps to the roles above and no others. The audit view is not an operator route: all three roles read it (D6).
   2. D1: a `platform_admin` without `platform_security` cannot grant `platform_security`, nor revoke or recover anyone holding a live `platform_security` grant.
   3. Recover needs the `platform_security` role, not only the permission.
   4. Nobody grants, revokes or recovers themselves, whether named by ID or by their own address.
