@@ -538,7 +538,7 @@ describe(
     async function inviteToOwner(
       userId: string,
     ): Promise<{ stub: MemoryInvitationAddresses; token: string }> {
-      const stub = new MemoryInvitationAddresses();
+      const stub = new MemoryInvitationAddresses(() => now);
       const address = `rb-invite-${newId().slice(-8)}@users.example.test`;
       const created = await inRequest(() =>
         withAppTransaction(app, scopeA, (tx) =>
