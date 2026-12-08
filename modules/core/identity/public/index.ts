@@ -116,6 +116,18 @@ export {
   type VerifyOperatorEnrolmentResult,
 } from "../infrastructure/operator.js";
 export {
+  findOperatorByEmail,
+  listOperatorEvents,
+  listOperators,
+  type ListOperatorEventsInput,
+  type ListOperatorEventsResult,
+  type ListOperatorsInput,
+  type OperatorEventRow,
+  type OperatorRoleStatus,
+  type OperatorRosterRole,
+  type OperatorRosterRow,
+} from "../infrastructure/operator-read.js";
+export {
   beginFreshPasskey,
   beginSecondStepPasskey,
   beginTenantPasskeyRegistration,
