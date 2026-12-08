@@ -1,10 +1,12 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { getTableConfig, pgSchema, uuid } from "drizzle-orm/pg-core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { catalogue } from "@community-hub/policy";
 import { applyProductMigrations } from "@community-hub/db";
 import { createPlaintextDirectSql } from "@community-hub/db/plaintext";
+import { accessTables, rememberPersonKey } from "./schema.js";
 
 const DRIZZLE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -326,5 +328,59 @@ describe("access grant tables", () => {
     expect(invPolicyUsing).toBe(
       `("app"."invitations"."org_id" = current_setting('app.org_id')::uuid and "app"."invitations"."community_id" = current_setting('app.community_id')::uuid)`,
     );
+  });
+
+  it("declares organisation_members.status, custom_roles.name, custom_roles.description, CHECKs and unique index in schema and 0031", () => {
+    const app = pgSchema("app");
+    const persons = app.table("persons", {
+      orgId: uuid("org_id").notNull(),
+      id: uuid("id").notNull(),
+    });
+    rememberPersonKey({ orgId: persons.orgId, id: persons.id });
+    const tables = accessTables(app);
+
+    const omConfig = getTableConfig(tables.organisationMembers);
+    const statusCol = omConfig.columns.find((c) => c.name === "status");
+    expect(statusCol).toBeDefined();
+    expect(statusCol?.notNull).toBe(true);
+    expect(statusCol?.columnType).toBe("PgText");
+    expect(statusCol?.default).toBe("active");
+    expect(omConfig.checks.some((c) => c.name === "organisation_members_status")).toBe(true);
+
+    const crConfig = getTableConfig(tables.customRoles);
+    const nameCol = crConfig.columns.find((c) => c.name === "name");
+    const descCol = crConfig.columns.find((c) => c.name === "description");
+    expect(nameCol).toBeDefined();
+    expect(nameCol?.notNull).toBe(false);
+    expect(nameCol?.columnType).toBe("PgText");
+    expect(descCol).toBeDefined();
+    expect(descCol?.notNull).toBe(false);
+    expect(descCol?.columnType).toBe("PgText");
+    expect(crConfig.checks.some((c) => c.name === "custom_roles_name")).toBe(true);
+    expect(crConfig.checks.some((c) => c.name === "custom_roles_description")).toBe(true);
+
+    const nameIdx = crConfig.indexes.find(
+      (idx) => idx.config.name === "custom_roles_community_name_unique",
+    );
+    expect(nameIdx).toBeDefined();
+    expect(nameIdx?.config.unique).toBe(true);
+    expect(nameIdx?.config.where).toBeDefined();
+    expect(nameIdx?.config.columns).toHaveLength(3);
+
+    const files = readdirSync(DRIZZLE).filter(
+      (name) => name.startsWith("0031_") && name.endsWith(".sql"),
+    );
+    expect(files).toHaveLength(1);
+    const sql = readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
+    expect(sql).toContain(
+      'ALTER TABLE "app"."organisation_members" ADD COLUMN "status" text DEFAULT \'active\' NOT NULL',
+    );
+    expect(sql).toContain('ALTER TABLE "app"."custom_roles" ADD COLUMN "name" text');
+    expect(sql).toContain('ALTER TABLE "app"."custom_roles" ADD COLUMN "description" text');
+    expect(sql).toContain(
+      'CREATE UNIQUE INDEX "custom_roles_community_name_unique" ON "app"."custom_roles" USING btree ("org_id","community_id",lower("name")) WHERE',
+    );
+    expect(sql).toContain("GRANT UPDATE (status) ON app.organisation_members TO app;");
+    expect(sql).toContain("GRANT UPDATE (name, description) ON app.custom_roles TO app;");
   });
 });
