@@ -43,7 +43,7 @@ import {
 } from "./role-editor";
 import { customRoleName, permissionDescription, roleDescription, roleLabel } from "./role-labels";
 import { ScreenTitle } from "./screen-title";
-import { type UserRow, UsersList } from "./users-list";
+import { type RoleRef, type UserRow, UsersList } from "./users-list";
 
 type UserNameView = {
   given: string;
@@ -1352,9 +1352,24 @@ export function UsersRolesPage() {
       targetIsOwner: ownerIds.has(user.userId),
     });
     const roles = new Set<string>();
+    const roleRefs = new Map<string, RoleRef>();
     for (const grant of directory?.grants ?? []) {
       if (grant.userId === user.userId) {
-        roles.add(grantRoleText(grant, directory?.customRoles ?? []));
+        const label = grantRoleText(grant, directory?.customRoles ?? []);
+        roles.add(label);
+        if (grant.customRoleId !== null) {
+          roleRefs.set(`custom:${grant.customRoleId}`, {
+            id: `custom:${grant.customRoleId}`,
+            label,
+            builtInKey: null,
+          });
+        } else if (grant.roleKey !== null) {
+          roleRefs.set(`role:${grant.roleKey}`, {
+            id: `role:${grant.roleKey}`,
+            label,
+            builtInKey: grant.roleKey,
+          });
+        }
       }
     }
     return {
@@ -1364,6 +1379,7 @@ export function UsersRolesPage() {
       email: user.email,
       status: user.status,
       roles: [...roles],
+      roleRefs: [...roleRefs.values()],
       menu:
         allowed && user.status !== null ? (
           <MemberMenu
@@ -1529,6 +1545,10 @@ export function UsersRolesPage() {
             {users === undefined && usersMessage === undefined ? null : (
               <UsersList
                 rows={users === undefined ? null : users.users.map(userRow)}
+                customRoles={directory.customRoles.map((custom) => ({
+                  id: `custom:${custom.customRoleId}`,
+                  label: customRoleName(custom),
+                }))}
                 message={usersMessage}
                 headingRef={usersHeading}
               />

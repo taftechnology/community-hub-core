@@ -118,10 +118,16 @@ function urlKeyedFetch(handlers: {
   });
 }
 
-// The page without the Users list, so a check on the grant and link rows counts each text once.
+// The page without the Users list and its role filter (whose options repeat the role labels), so
+// a check on the grant and link rows counts each text once.
 function grantRows() {
   const copy = document.body.cloneNode(true) as HTMLElement;
   copy.querySelector('ul[aria-label="Users"]')?.remove();
+  for (const label of copy.querySelectorAll("label")) {
+    if (label.textContent === "Filter by role") {
+      copy.querySelector(`#${CSS.escape(label.htmlFor)}`)?.remove();
+    }
+  }
   return within(copy);
 }
 
