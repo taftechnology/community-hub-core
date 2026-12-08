@@ -63,7 +63,7 @@ Two modules change, `core/identity` and `core/access`, with `packages/db` (the m
 
 ## Data
 
-### `identity.session_events` (migration `0029`)
+### `identity.session_events` (migration `0030`)
 
 | Column           | Type                  | Classification | Notes                                                                                                                       |
 | ---------------- | --------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------- |
@@ -77,11 +77,11 @@ Two modules change, `core/identity` and `core/access`, with `packages/db` (the m
 - No request id: the six sign-in functions take none today, and the record is about the account, not the request (D3).
 - Index `(user_id, occurred_at)` (project owner condition, O2), for the last sign-in read.
 - No IP address, user agent, email, community or organisation id. Identity tables have no `org_id` (AGENTS.md §1 rule 2, architecture §6.3).
-- Grants: migration `0000_schemas.sql:15` gives `identity` `SELECT, INSERT, UPDATE, DELETE` on new identity tables by default, so `0029` runs `REVOKE UPDATE, DELETE, TRUNCATE ON identity.session_events FROM identity, PUBLIC` and `REVOKE ALL ON identity.session_events FROM app, platform, PUBLIC`, as `0012` and `0024` did (project owner condition, O2). `identity` keeps `SELECT, INSERT`. `app` and `platform` have no `USAGE` on the `identity` schema either.
+- Grants: migration `0000_schemas.sql:15` gives `identity` `SELECT, INSERT, UPDATE, DELETE` on new identity tables by default, so `0030` runs `REVOKE UPDATE, DELETE, TRUNCATE ON identity.session_events FROM identity, PUBLIC` and `REVOKE ALL ON identity.session_events FROM app, platform, PUBLIC`, as `0012` and `0024` did (project owner condition, O2). `identity` keeps `SELECT, INSERT`. `app` and `platform` have no `USAGE` on the `identity` schema either.
 - `modules/core/identity/module.manifest.ts` `dataClasses` and its `domain/manifest.test.ts` list every column as `internal`, in the migration task.
 - Retention: kept as `identity.operator_events` is, until audit retention is designed (O2). With no foreign key (amendment A1), erasing a user leaves that user's rows: ids, enums and times only, no personal data. The retention design decides whether erasure also removes them.
 
-### `app.user_role_communities(p_user_id uuid)` (migration `0029`)
+### `app.user_role_communities(p_user_id uuid)` (migration `0030`)
 
 - Returns `table(community_id uuid, slug text)`: the communities where `p_user_id` holds an `app.community_role_grants` row, plus every community of an organisation where it holds an `app.organisation_role_grants` row. Distinct. No organisation id, no role.
 - It reads `platform.communities` (schema-qualified) to expand an organisation grant into its communities and to return the slug. This is an `app`-schema function reading a `platform` table, as ADR 0023 point 6 allowed for `app.record_support_factor_reset`; it holds for the same reason (`migrator` owns `platform.communities`) and is part of O1.

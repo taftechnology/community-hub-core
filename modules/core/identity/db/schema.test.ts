@@ -42,9 +42,9 @@ function migration0019Sql(): string {
   return readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
 }
 
-function migration0029Sql(): string {
+function migration0030Sql(): string {
   const files = readdirSync(DRIZZLE).filter(
-    (name) => name.startsWith("0029_") && name.endsWith(".sql"),
+    (name) => name.startsWith("0030_") && name.endsWith(".sql"),
   );
   expect(files).toHaveLength(1);
   return readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
@@ -231,9 +231,9 @@ describe("identity tables", () => {
     });
   });
 
-  describe("migration 0029", () => {
+  describe("migration 0030", () => {
     it("creates identity.session_events with six columns, three checks, index and no org_id or request_id", () => {
-      const sql = migration0029Sql();
+      const sql = migration0030Sql();
 
       expect(sql).toContain('CREATE TABLE "identity"."session_events"');
       const body = createTableBody(sql, "identity", "session_events");

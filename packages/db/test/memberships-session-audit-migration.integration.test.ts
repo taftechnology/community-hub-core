@@ -69,7 +69,7 @@ function findPostgresError(error: unknown): { code?: string; constraint_name?: s
   return null;
 }
 
-describe("community memberships and tenant session audit migration 0029", () => {
+describe("community memberships and tenant session audit migration 0030", () => {
   let runtime: Runtime;
   let database: FreshDatabase;
   let sql: ReturnType<typeof createPlaintextDirectSql>;
@@ -110,12 +110,12 @@ describe("community memberships and tenant session audit migration 0029", () => 
       roleDatabaseUrl(database.url, "platform", runtime.passwords.platform),
     );
 
-    // Step 1: Apply migrations 0..28 first
-    folder = mkdtempSync(path.join(tmpdir(), "hub-db-memberships-0029-"));
+    // Step 1: Apply migrations 0..29 first
+    folder = mkdtempSync(path.join(tmpdir(), "hub-db-memberships-0030-"));
     cpSync(DRIZZLE, folder, { recursive: true });
     const journalPath = path.join(folder, "meta/_journal.json");
     const preJournal = JSON.parse(readFileSync(journalPath, "utf8")) as Journal;
-    preJournal.entries = preJournal.entries.filter((entry) => entry.idx <= 28);
+    preJournal.entries = preJournal.entries.filter((entry) => entry.idx <= 29);
     writeFileSync(journalPath, JSON.stringify(preJournal, null, 2));
 
     await applyMigrations({
@@ -187,15 +187,15 @@ describe("community memberships and tenant session audit migration 0029", () => 
 
     await sql.unsafe("reset role");
 
-    // Step 3: Apply migration 0029 from the working tree
+    // Step 3: Apply migration 0030 from the working tree
     cpSync(DRIZZLE, folder, { recursive: true });
     const fullJournal = JSON.parse(
       readFileSync(path.join(DRIZZLE, "meta/_journal.json"), "utf8"),
     ) as Journal;
-    const entry29 = fullJournal.entries.find((entry) => entry.idx === 29);
-    expect(entry29, "migration 0029 entry exists in journal").toBeDefined();
+    const entry30 = fullJournal.entries.find((entry) => entry.idx === 30);
+    expect(entry30, "migration 0030 entry exists in journal").toBeDefined();
 
-    fullJournal.entries = fullJournal.entries.filter((entry) => entry.idx <= 29);
+    fullJournal.entries = fullJournal.entries.filter((entry) => entry.idx <= 30);
     writeFileSync(journalPath, JSON.stringify(fullJournal, null, 2));
 
     migrationReport = await applyMigrations({
@@ -226,9 +226,9 @@ describe("community memberships and tenant session audit migration 0029", () => 
     }
   }, 120_000);
 
-  it("applies migration 0029 and creates session_events with six columns, no org_id or request_id, and index", async () => {
+  it("applies migration 0030 and creates session_events with six columns, no org_id or request_id, and index", async () => {
     expect(migrationReport.applied).toHaveLength(1);
-    expect(migrationReport.applied[0]).toMatch(/^0029_/);
+    expect(migrationReport.applied[0]).toMatch(/^0030_/);
 
     const cols = await sql<{ column_name: string; data_type: string; is_nullable: string }[]>`
       select column_name, data_type, is_nullable
