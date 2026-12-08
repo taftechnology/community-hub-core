@@ -46,7 +46,7 @@ describe("waitForPlan", () => {
     ]);
   });
 
-  it("reloads the admin root and sets the community again, round after round, then fails with the named reason", async () => {
+  it("reloads the admin root and waits for the community again, round after round, then fails with the named reason", async () => {
     const { page, log } = fakePage({ rejectWaitFor: (target) => target.startsWith("css(nav)") });
     const ctx = fakeContext();
     const error = await waitForPlan(
@@ -58,7 +58,10 @@ describe("waitForPlan", () => {
     expect(error).toBeInstanceOf(PlanNotAssigned);
     expect((error as Error).message).toBe("plan not assigned after checkout");
     expect(log.filter((entry) => entry === "goto").length).toBeGreaterThanOrEqual(2);
-    expect(log.some((entry) => entry.startsWith("fill "))).toBe(true);
+    expect(
+      log.filter((entry) => entry === 'waitFor role(navigation,"Admin",exact) > role(link) > first')
+        .length,
+    ).toBeGreaterThanOrEqual(2);
     expect(describeError(error, "people-family")).toBe(
       "PlanNotAssigned at people-family: plan not assigned after checkout",
     );

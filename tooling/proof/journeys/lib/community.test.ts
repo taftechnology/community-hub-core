@@ -4,29 +4,62 @@ import { setCommunity } from "./community.js";
 import { fakeContext, FAKE_SLUG } from "./fake-context.js";
 import { fakePage } from "./fake-page.js";
 
-const FORM = "css(form) > filter(has) > first";
-const FIELD = `${FORM} > label("Community",exact)`;
+const READY_LINK = 'role(navigation,"Admin",exact) > role(link) > first';
+const LOADING = 'role(status) > filter("Loading your communities…")';
+const SWITCHER = 'css([data-slot="switcher"])';
+const STATE_SCREEN = 'role(heading,"Your communities",exact)';
 
 describe("setCommunity", () => {
-  it("types the slug into the Community field and presses Set", async () => {
-    const { page, log } = fakePage();
+  it("waits until the admin has chosen the community, and types nothing", async () => {
+    const { page, log } = fakePage({ counts: { [SWITCHER]: 0, [STATE_SCREEN]: 0 } });
     await setCommunity(page, fakeContext());
-    expect(log).toEqual([
-      `waitFor ${FIELD}`,
-      `fill ${FIELD}`,
-      `click ${FORM} > role(button,"Set",exact)`,
-    ]);
+    expect(log).toEqual([`waitFor ${READY_LINK}`, `waitFor ${LOADING}`]);
   });
 
-  it("leaves a picker alone when it already shows the slug, as after an accepted invitation", async () => {
-    const { page, log } = fakePage({ values: { [FIELD]: FAKE_SLUG } });
-    await setCommunity(page, fakeContext());
-    expect(log).toEqual([`waitFor ${FIELD}`]);
+  it("stops with a clear error when a community switcher shows, without printing the slug", async () => {
+    const { page, log } = fakePage({ counts: { [SWITCHER]: 1, [STATE_SCREEN]: 0 } });
+    const failure = await setCommunity(page, fakeContext()).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(failure).toBeInstanceOf(Error);
+    expect((failure as Error).message).toMatch(/more than one community/);
+    expect((failure as Error).message).not.toContain(FAKE_SLUG);
+    expect(log.every((entry) => entry.startsWith("waitFor"))).toBe(true);
   });
 
-  it("sets it again when the picker shows another community", async () => {
-    const { page, log } = fakePage({ values: { [FIELD]: "proof-ffffffff" } });
-    await setCommunity(page, fakeContext());
-    expect(log.map((entry) => entry.split(" ")[0])).toEqual(["waitFor", "fill", "click"]);
+  it("stops with a clear error when the empty or error screen shows", async () => {
+    const { page } = fakePage({ counts: { [SWITCHER]: 0, [STATE_SCREEN]: 1 } });
+    const failure = await setCommunity(page, fakeContext()).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect((failure as Error).message).toMatch(/no community|could not be loaded/);
+    expect((failure as Error).message).not.toContain(FAKE_SLUG);
+  });
+
+  it("names the empty or error screen when the wait times out on it", async () => {
+    const { page } = fakePage({
+      counts: { [SWITCHER]: 0, [STATE_SCREEN]: 1 },
+      rejectWaitFor: (target) => target === READY_LINK,
+    });
+    const failure = await setCommunity(page, fakeContext()).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect((failure as Error).message).toMatch(/no community|could not be loaded/);
+  });
+
+  it("says the admin never chose a community when the wait times out on nothing else", async () => {
+    const { page } = fakePage({
+      counts: { [SWITCHER]: 0, [STATE_SCREEN]: 0 },
+      rejectWaitFor: (target) => target === READY_LINK,
+    });
+    const failure = await setCommunity(page, fakeContext()).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect((failure as Error).message).toMatch(/did not choose a community in time/);
+    expect((failure as Error).message).not.toContain(FAKE_SLUG);
   });
 });

@@ -26,6 +26,7 @@ import { startAsInvitee } from "./invitee.js";
 import { inviteUsers, openInvitation } from "./invite.js";
 
 const ACCEPT = 'role(button,"Accept invitation",exact)';
+const READY_LINK = 'role(navigation,"Admin",exact) > role(link) > first';
 const CONTINUE = 'role(button,"Continue",exact)';
 
 function contextWithInvitation() {
@@ -59,7 +60,7 @@ describe("startAsInvitee", () => {
   it("picks the community after accepting, never before", async () => {
     const { page, log } = inviteePage();
     await startAsInvitee(page, contextWithInvitation());
-    const set = log.findIndex((e) => e.includes('"Set"'));
+    const set = log.indexOf(`waitFor ${READY_LINK}`);
     expect(set).toBeGreaterThan(-1);
     expect(log.indexOf(`click ${ACCEPT}`)).toBeLessThan(set);
   });
@@ -68,7 +69,7 @@ describe("startAsInvitee", () => {
     const { page, log } = inviteePage();
     await startAsInvitee(page, contextWithInvitation());
     const wait = log.indexOf("waitForURL");
-    const set = log.findIndex((e) => e.includes('"Set"'));
+    const set = log.indexOf(`waitFor ${READY_LINK}`);
     expect(wait).toBeGreaterThan(log.indexOf(`click ${ACCEPT}`));
     expect(wait).toBeLessThan(set);
   });

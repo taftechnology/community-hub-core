@@ -10,7 +10,7 @@ export interface FakeOptions {
   values?: Record<string, string>;
   /** What `isVisible()` answers, by target description. Default: visible. */
   visible?: Record<string, boolean>;
-  /** What `count()` answers, by target description. Default: 1. */
+  /** What `count()` answers, by target description. Default: 1, or 0 for what a working admin does not show. */
   counts?: Record<string, number>;
   /** Makes `waitFor` reject for the targets this answers true for, as a timeout would. */
   rejectWaitFor?: (target: string) => boolean;
@@ -37,6 +37,14 @@ function describeRole(role: string, options?: LocatorOptions): string {
 function describeText(kind: string, value: string | RegExp, options?: LocatorOptions): string {
   return `${kind}(${text(value)}${options?.exact === true ? ",exact" : ""})`;
 }
+
+// Targets a normally working admin does not show: the community switcher (an identity of a proof
+// run belongs to one community) and the empty and error screen of the community list. They count 0
+// unless a test says otherwise.
+const ABSENT_BY_DEFAULT = new Set([
+  'css([data-slot="switcher"])',
+  'role(heading,"Your communities",exact)',
+]);
 
 export interface FakePage {
   page: Page;
@@ -68,7 +76,7 @@ export function fakePage(options: FakeOptions = {}): FakePage {
         }
       },
       isVisible: async () => options.visible?.[target] ?? true,
-      count: async () => options.counts?.[target] ?? 1,
+      count: async () => options.counts?.[target] ?? (ABSENT_BY_DEFAULT.has(target) ? 0 : 1),
       inputValue: async () => options.values?.[target] ?? "",
       first: () => child("first"),
       filter: (filter: LocatorOptions) =>
