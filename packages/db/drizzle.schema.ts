@@ -20,6 +20,8 @@ const platformRows = platformTables(platform);
 
 export const organisations = platformRows.organisations;
 export const communities = platformRows.communities;
+export const communityTypes = platformRows.communityTypes;
+export const communitySuspensionEvents = platformRows.communitySuspensionEvents;
 
 rememberPlatformTables({
   organisationId: organisations.id,

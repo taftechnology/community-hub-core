@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { check, index, text, unique, uuid, type PgSchema } from "drizzle-orm/pg-core";
+import { check, index, text, timestamp, unique, uuid, type PgSchema } from "drizzle-orm/pg-core";
 
 export function platformTables(platform: PgSchema) {
   const organisations = platform.table(
@@ -9,12 +9,33 @@ export function platformTables(platform: PgSchema) {
       slug: text("slug").notNull(),
       region: text("region").notNull(),
       kind: text("kind").notNull(),
+      name: text("name"),
     },
     (t) => [
       unique("organisations_slug_unique").on(t.slug),
       check("organisations_region_au", sql`${t.region} = 'au'`),
       check("organisations_kind", sql`${t.kind} in ('implicit', 'explicit')`),
       check("organisations_slug_label", sql`${t.slug} ~ '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'`),
+      check(
+        "organisations_name_length",
+        sql`${t.name} is null or char_length(${t.name}) between 1 and 120`,
+      ),
+    ],
+  );
+
+  // Add-only: the platform role can insert and read types, never change or remove one.
+  const communityTypes = platform.table(
+    "community_types",
+    {
+      key: text("key").primaryKey(),
+      label: text("label").notNull(),
+      defaultVerticalPack: text("default_vertical_pack").notNull(),
+      createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+    },
+    (t) => [
+      check("community_types_key", sql`${t.key} ~ '^[a-z][a-z0-9-]{1,31}$'`),
+      check("community_types_label", sql`char_length(${t.label}) between 1 and 60`),
+      check("community_types_pack", sql`${t.defaultVerticalPack} in ('faith-church')`),
     ],
   );
 
@@ -27,14 +48,59 @@ export function platformTables(platform: PgSchema) {
         .references(() => organisations.id),
       slug: text("slug").notNull(),
       region: text("region").notNull(),
+      name: text("name"),
+      typeKey: text("type_key")
+        .notNull()
+        .default("church")
+        .references(() => communityTypes.key),
+      verticalPack: text("vertical_pack").notNull().default("faith-church"),
+      suspendedAt: timestamp("suspended_at", { withTimezone: true }),
+      suspendedReason: text("suspended_reason"),
     },
     (t) => [
       unique("communities_slug_unique").on(t.slug),
       index("communities_organisation_id_idx").on(t.organisationId),
       check("communities_region_au", sql`${t.region} = 'au'`),
       check("communities_slug_label", sql`${t.slug} ~ '^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$'`),
+      check(
+        "communities_name_length",
+        sql`${t.name} is null or char_length(${t.name}) between 1 and 120`,
+      ),
+      check("communities_vertical_pack", sql`${t.verticalPack} in ('faith-church')`),
+      check(
+        "communities_suspended_reason",
+        sql`${t.suspendedReason} is null or ${t.suspendedReason} in ('non_payment', 'client_request', 'abuse', 'other')`,
+      ),
+      check(
+        "communities_suspended_pair",
+        sql`(${t.suspendedAt} is null) = (${t.suspendedReason} is null)`,
+      ),
     ],
   );
 
-  return { organisations, communities };
+  // Append-only history of suspend and unsuspend. operator_user_id has no foreign key because
+  // platform must not reference identity.
+  const communitySuspensionEvents = platform.table(
+    "community_suspension_events",
+    {
+      id: uuid("id").primaryKey(),
+      communityId: uuid("community_id")
+        .notNull()
+        .references(() => communities.id),
+      action: text("action").notNull(),
+      reason: text("reason"),
+      operatorUserId: uuid("operator_user_id").notNull(),
+      occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    },
+    (t) => [
+      index("community_suspension_events_community_id_idx").on(t.communityId, t.occurredAt),
+      check("community_suspension_events_action", sql`${t.action} in ('suspend', 'unsuspend')`),
+      check(
+        "community_suspension_events_reason",
+        sql`(${t.reason} is not null) = (${t.action} = 'suspend') and (${t.reason} is null or ${t.reason} in ('non_payment', 'client_request', 'abuse', 'other'))`,
+      ),
+    ],
+  );
+
+  return { organisations, communities, communityTypes, communitySuspensionEvents };
 }

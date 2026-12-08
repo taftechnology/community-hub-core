@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import tenancyModule from "../module.manifest.js";
 
 describe("core.tenancy manifest", () => {
-  it("declares the eight internal columns and nothing else", () => {
+  it("declares every column with its class and nothing else", () => {
     expect(tenancyModule).toEqual({
       key: "core.tenancy",
       version: 1,
@@ -25,6 +25,22 @@ describe("core.tenancy manifest", () => {
         "communities.organisation_id": "internal",
         "communities.slug": "internal",
         "communities.region": "internal",
+        "organisations.name": "internal",
+        "communities.name": "public",
+        "communities.type_key": "public",
+        "communities.vertical_pack": "internal",
+        "communities.suspended_at": "internal",
+        "communities.suspended_reason": "internal",
+        "community_types.key": "public",
+        "community_types.label": "public",
+        "community_types.default_vertical_pack": "internal",
+        "community_types.created_at": "internal",
+        "community_suspension_events.id": "internal",
+        "community_suspension_events.community_id": "internal",
+        "community_suspension_events.action": "internal",
+        "community_suspension_events.reason": "internal",
+        "community_suspension_events.operator_user_id": "internal",
+        "community_suspension_events.occurred_at": "internal",
       },
     });
   });
