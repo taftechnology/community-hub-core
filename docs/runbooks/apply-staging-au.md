@@ -1599,7 +1599,11 @@ Spec `docs/specs/2026-12-07-admin-deep-links.md`. Staging stays parked: the admi
 3. Hold the admin hostname in a shell variable, `ADMIN`, and never echo it. Then run `curl -s -o /dev/null -w '%{http_code}\n' "https://${ADMIN}/contacts"` (expect 200) and `curl -s -o /dev/null -w '%{http_code}\n' "https://${ADMIN}/assets/missing.js"` (expect 403).
 4. In a browser with the viewport emulated at 1280 and at 375 wide, load `/contacts` and `/sign-in` signed in, and `/sign-in` after signing out. Each shows the app, and the console has no policy violation.
 
-Results: recorded at the apply.
+Results, 2026-12-08: applied at SHA `70fc9383` by the owner's assistant in the owner's terminal (owner instruction 2026-12-08), profile ch-admin, completed 07:58Z. The plan was `1 to add, 1 to change, 0 to destroy`, and the only distribution attribute changed was `default_cache_behavior.function_association`. The plan file was deleted, and the follow-up plan showed no changes (exit 0). Staging stayed parked.
+
+- Status checks: `/contacts`, `/contacts/`, `/sign-in`, `/settings/users` and `/groups/abc?billing=success` answered 200 `text/html`. `/assets/missing.js` and `/favicon.svg` answered 403 `application/xml`. `/` answered 200. Deep paths carry the CSP, HSTS and `nosniff` headers.
+- Browser, headless Chromium at 1280 and 375 wide: `/contacts` showed the shell with its "Sign in required" state, and `/sign-in` showed the sign-in screen. There were no console errors and no policy violations.
+- Signed-in loads need the API, which is parked. The harness's direct `/contacts` step in `people-contacts` covers them at the next milestone proof.
 
 ## Stripe billing
 
