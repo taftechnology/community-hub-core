@@ -43,7 +43,7 @@ Two modules change, `core/identity` and `core/access`, with `packages/db` (the m
 ### Signing in and the community
 
 - After a full tenant session starts (passkey sign-in, second step, or first factor set-up), the admin calls `POST /v1/access/communities/list` before it renders any community screen.
-- **No community.** The page shows: "Your account is not part of any community yet. Ask your community's administrator to invite you." with a Sign out button. No nav items, and no community route is called.
+- **No community.** The page shows: "Your account is not part of any community yet. Ask your community's administrator to invite you." with a Sign out button. No nav items, and no community route is called. A person with no community who holds an invitation sees the screen that accepts it, still with no nav items; accepting reloads the list.
 - **One community.** It is selected. No switcher is shown.
 - **Several.** The last community chosen on this device (the existing `sessionStorage` key `community-hub.community`, now holding the community id) is selected if it is still in the list; otherwise the first in the list. A value stored before this chunk (a slug) is not an id in the list, so the first is chosen. `CommunitySwitcher` is shown at the top of the sidebar (and in the phone drawer).
 - **A role with no permissions.** A user whose only role in a community carries no permissions (`member`, `finance`, or a custom role with none) still has that community listed, as `holdsAnyGrant` already treats them (D2). The admin shows what it shows such a user today: the Dashboard and no other nav item.

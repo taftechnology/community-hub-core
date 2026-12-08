@@ -117,7 +117,20 @@ export type CreateSessionNonTenantInput = {
   recoveryUntil?: Date | null;
 };
 
+// Non-tenant sessions only. A tenant session is a sign-in and has a `signed_in` row (ADR 0026), which
+// only `createSessionInTransaction` writes, in the transaction that inserts the session.
 export async function createSession(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  input: CreateSessionNonTenantInput,
+): Promise<SessionTokens> {
+  return await createSessionWithoutRecord(sql, kms, keyArn, input);
+}
+
+// Internal helper, for test fixtures only; not exported from public/. It inserts any kind of session
+// and writes no `signed_in` row, so no sign-in path may call it: they use `createSessionInTransaction`.
+export async function createSessionWithoutRecord(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,

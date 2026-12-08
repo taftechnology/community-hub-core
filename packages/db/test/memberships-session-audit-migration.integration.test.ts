@@ -669,6 +669,62 @@ describe("community memberships and tenant session audit migration 0030", () => 
     }
   });
 
+  // Pin 37 (Amendment A4). community_role_grants has no foreign key from (community_id, org_id) to
+  // platform.communities, so the only thing that keeps a grant row from naming a community of
+  // another organisation is the same-organisation join in the function.
+  it("b2 pin 37: a community grant whose org_id is not its community's organisation returns no community", async () => {
+    const userX = newId();
+    const grantId = newId();
+    try {
+      await sql.begin(async (tx) => {
+        await tx.unsafe("set local role migrator");
+        await tx`
+          insert into identity.users (id, region, email, email_bidx)
+          values (${userX}, 'au', ${bytes32()}, ${bytes32()})
+        `;
+        await tx`select set_config('app.org_id', ${orgB}, true)`;
+        await tx`select set_config('app.community_id', ${commA1}, true)`;
+        await tx`
+          insert into app.organisation_members (org_id, user_id, source, created_at)
+          values (${orgB}, ${userX}, 'provision', '2026-12-06T00:00:00.000Z'::timestamptz)
+        `;
+        // The grant says organisation B, and names community A1, which belongs to organisation A.
+        await tx`
+          insert into app.community_role_grants (id, org_id, community_id, user_id, role_key)
+          values (${grantId}, ${orgB}, ${commA1}, ${userX}, 'staff')
+        `;
+      });
+
+      // The row is there: the same read, with the organisation check taken out, would find it.
+      const [stored] = await sql<{ org_id: string; community_org: string }[]>`
+        select crg.org_id::text, c.organisation_id::text as community_org
+        from app.community_role_grants crg
+        join platform.communities c on c.id = crg.community_id
+        where crg.id = ${grantId}
+      `;
+      expect(stored).toEqual({ org_id: orgB, community_org: orgA });
+
+      const rows = await withUnscopedAppTransaction(
+        appSql,
+        (tx) => tx<{ community_id: string; slug: string }[]>`
+          select community_id::text, slug
+          from app.user_role_communities(${userX})
+          order by slug, community_id
+        `,
+      );
+      expect(rows).toEqual([]);
+    } finally {
+      await sql.begin(async (tx) => {
+        await tx.unsafe("set local role migrator");
+        await tx`select set_config('app.org_id', ${orgB}, true)`;
+        await tx`select set_config('app.community_id', ${commA1}, true)`;
+        await tx`delete from app.community_role_grants where id = ${grantId}`;
+        await tx`delete from app.organisation_members where org_id = ${orgB} and user_id = ${userX}`;
+        await tx`delete from identity.users where id = ${userX}`;
+      });
+    }
+  });
+
   // Pin 12
   it("b2 pin 12: app.user_role_communities refuses null p_user_id", async () => {
     await expect(

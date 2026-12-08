@@ -444,6 +444,12 @@ describe("POST /v1/access/communities/list integration", () => {
     expect(await response.text()).toBe("");
   });
 
+  it("answers 404 with an empty body on the auth hostname, which the gate lets through", async () => {
+    const response = await post(AUTH_HOSTNAME, ROUTE, {}, userV.bearer);
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
+  });
+
   it("still answers 200 while V's organisation is billing read-only", async () => {
     await platform`
       insert into platform.billing_accounts (organisation_id, mode, stripe_customer_id, stripe_subscription_id, stripe_status)

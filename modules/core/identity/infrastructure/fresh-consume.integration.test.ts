@@ -31,7 +31,7 @@ import {
 import { insertIdentityUser } from "./identity-user.js";
 import { consumeFreshFactorInTx } from "./second-factor.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
-import { createSession, sessionAccessHash } from "./session.js";
+import { createSession, createSessionWithoutRecord, sessionAccessHash } from "./session.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const ADMIN_RP_ID = "admin.example.test";
@@ -382,7 +382,7 @@ describe("consumeFreshFactor", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "fc-pin1@example.test",
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -415,7 +415,7 @@ describe("consumeFreshFactor", () => {
       expect(row?.fresh_factor_at).toBeNull();
 
       // Exact five-minute boundary is still valid and consumed once
-      const atBoundary = await createSession(sql, kms, KEY_ARN, {
+      const atBoundary = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -479,7 +479,7 @@ describe("consumeFreshFactor", () => {
       const { userId } = await insertIdentityUser(sql1, kms, KEY_ARN, {
         email: "fc-pin2@example.test",
       });
-      const session = await createSession(sql1, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql1, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -550,7 +550,7 @@ describe("consumeFreshFactor", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "fc-pin2b@example.test",
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -611,7 +611,7 @@ describe("consumeFreshFactor", () => {
         email: "fc-pin3@example.test",
       });
 
-      const recovery = await createSession(sql, kms, KEY_ARN, {
+      const recovery = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -642,7 +642,7 @@ describe("consumeFreshFactor", () => {
       ).resolves.toEqual({ outcome: "recovery" });
 
       // Even if a recovery session row carried a fresh timestamp, recovery is answered first
-      const recoveryWithFresh = await createSession(sql, kms, KEY_ARN, {
+      const recoveryWithFresh = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -740,7 +740,7 @@ describe("consumeFreshFactor", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "fc-pin5@example.test",
       });
-      const revoked = await createSession(sql, kms, KEY_ARN, {
+      const revoked = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -778,7 +778,7 @@ describe("consumeFreshFactor", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "fc-pin6@example.test",
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -821,7 +821,7 @@ describe("consumeFreshFactor", () => {
         accessExpiresAt: Date;
         freshFactorAt: Date;
       }> {
-        const created = await createSession(sql, kms, KEY_ARN, {
+        const created = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
           userId,
           now,
           kind: "tenant",
@@ -892,7 +892,7 @@ describe("consumeFreshFactor", () => {
       });
 
       // Control: a tenant session with a factor and a fresh check is consumed.
-      const control = await createSession(sql, kms, KEY_ARN, {
+      const control = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -911,7 +911,7 @@ describe("consumeFreshFactor", () => {
 
       // A tenant row with no factor is what an image from before the second factor left behind.
       // The service no longer mints one, so the test clears the factor of a fresh session.
-      const factorless = await createSession(sql, kms, KEY_ARN, {
+      const factorless = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1149,7 +1149,7 @@ describe("consumeFreshFactor", () => {
     const t2 = new Date(t1.getTime() + 30_000);
     await withSql(async (sql) => {
       const enrolled = await enrolTotpForFcTest(sql, kms, "fc-recovery-pin3@example.test", now);
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: enrolled.userId,
         now: t1,
         kind: "tenant",
@@ -1189,7 +1189,7 @@ describe("consumeFreshFactor", () => {
           ${crypto.getRandomValues(new Uint8Array(32))}, 0, ${ADMIN_RP_ID}, true, ${now}
         )
       `;
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: enrolled.userId,
         now: t1,
         kind: "tenant",
@@ -1222,7 +1222,7 @@ describe("consumeFreshFactor", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "fc-recovery-pin5@example.test",
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1270,7 +1270,7 @@ describe("consumeFreshFactor", () => {
       const client = clientDataBytes("webauthn.get", opts.options.challenge, ADMIN_ORIGIN);
       const signature = await pk.key.sign(concatBytes([authData, await sha256Bytes(client)]));
 
-      const backupSession = await createSession(sql, kms, KEY_ARN, {
+      const backupSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -1300,7 +1300,7 @@ describe("consumeFreshFactor", () => {
     const t2 = new Date(t1.getTime() + 30_000);
     await withSql(async (sql) => {
       const enrolled = await enrolTotpForFcTest(sql, kms, "fc-recovery-pin49@example.test", now);
-      const backupSession = await createSession(sql, kms, KEY_ARN, {
+      const backupSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: enrolled.userId,
         now: t1,
         kind: "tenant",
@@ -1328,7 +1328,7 @@ describe("consumeFreshFactor", () => {
         email: "fc-recovery-pin50@example.test",
       });
       await registerPasskeyForFcTest(sql, kms, userId, now);
-      const backupSession = await createSession(sql, kms, KEY_ARN, {
+      const backupSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",

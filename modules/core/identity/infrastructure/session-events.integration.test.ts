@@ -38,7 +38,11 @@ import {
 } from "./operator.js";
 import { finishPasskeyAuthentication } from "./passkey.js";
 import { recordSessionEvent } from "./session-events.js";
-import { createSession, createSessionInTransaction } from "./session.js";
+import {
+  createSession,
+  createSessionWithoutRecord,
+  createSessionInTransaction,
+} from "./session.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const ADMIN_RP_ID = "admin.example.test";
@@ -603,7 +607,7 @@ describe("session_events: sign-out and refresh reuse", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "b2-pin21@example.test",
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t0,
         kind: "tenant",
@@ -687,7 +691,7 @@ describe("session_events: sign-out and refresh reuse", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "b2-rotate@example.test",
       });
-      const s1 = await createSession(sql, kms, KEY_ARN, {
+      const s1 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t0,
         kind: "tenant",
@@ -715,7 +719,7 @@ describe("session_events: sign-out and refresh reuse", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "b2-tenant-reuse@example.test",
       });
-      const s1 = await createSession(sql, kms, KEY_ARN, {
+      const s1 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t0,
         kind: "tenant",
@@ -823,7 +827,7 @@ describe("session_events: sign-out and refresh reuse", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "b2-pin22a@example.test",
       });
-      const s1 = await createSession(sql, kms, KEY_ARN, {
+      const s1 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t0,
         kind: "tenant",

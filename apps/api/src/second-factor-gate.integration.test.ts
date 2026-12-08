@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   createSession,
+  createSessionWithoutRecord,
   sessionAccessHash,
 } from "../../../modules/core/identity/infrastructure/session.js";
 import type { Role } from "./checkout.js";
@@ -785,7 +786,7 @@ describe("second-factor route gate", () => {
 
     // A tenant row with no factor is what an image from before the second factor left behind. The
     // service no longer mints one, so the test clears the factor of a normal session.
-    const factorless = await createSession(identitySql, localKms, KEY_ARN, {
+    const factorless = await createSessionWithoutRecord(identitySql, localKms, KEY_ARN, {
       userId: pre!.userId,
       now,
       kind: "tenant",

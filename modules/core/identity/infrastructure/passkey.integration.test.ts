@@ -17,7 +17,7 @@ import { deriveIdentityEmailKeys } from "./email-lookup.js";
 import { insertIdentityUser } from "./identity-user.js";
 import { finishPasskeyAuthentication } from "./passkey.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
-import { createSession, sessionAccessHash } from "./session.js";
+import { createSession, createSessionWithoutRecord, sessionAccessHash } from "./session.js";
 import { writeSetupCodeTx } from "./setup-code.js";
 import {
   beginFreshPasskey,
@@ -2496,7 +2496,7 @@ describe("passkeys", () => {
       ).resolves.toEqual({ outcome: "refused" });
 
       // 3. Fresh check
-      const admin = await createSession(sql, kms, KEY_ARN, {
+      const admin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2594,7 +2594,7 @@ describe("passkeys", () => {
       ).resolves.toEqual({ outcome: "refused" });
 
       // 3. Fresh check
-      const admin = await createSession(sql, kms, KEY_ARN, {
+      const admin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2871,7 +2871,7 @@ describe("passkeys", () => {
       await registerTenantPasskey(sql, kms, KEY_ARN, userA, now);
       const passkeyB = await registerTenantPasskey(sql, kms, KEY_ARN, userB, now);
 
-      const adminA = await createSession(sql, kms, KEY_ARN, {
+      const adminA = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: userA,
         now,
         kind: "tenant",
@@ -3012,7 +3012,7 @@ describe("passkeys", () => {
       ).resolves.toEqual({ outcome: "refused" });
 
       // 4. Fresh check from auth host origin refused
-      const admin = await createSession(sql, kms, KEY_ARN, {
+      const admin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -3212,7 +3212,7 @@ describe("passkeys", () => {
         });
         const totp = await enrolTotp(sql, kms, KEY_ARN, userId, now);
         const notice = new MemoryNotice();
-        const freshAdmin = await createSession(sql, kms, KEY_ARN, {
+        const freshAdmin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
           userId,
           now: t1,
           kind: "tenant",
@@ -3324,7 +3324,7 @@ describe("passkeys", () => {
         });
         await enrolTotp(sql, kms, KEY_ARN, userId, now);
         const notice = new MemoryNotice();
-        const freshAdmin = await createSession(sql, kms, KEY_ARN, {
+        const freshAdmin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
           userId,
           now: t1,
           kind: "tenant",
@@ -3761,7 +3761,7 @@ describe("passkeys", () => {
       ]);
 
       // Adding a second passkey from a fresh tenant session excludes the existing one, writes no backup codes, and keeps other sessions
-      const freshAdmin = await createSession(sql, kms, KEY_ARN, {
+      const freshAdmin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -4008,7 +4008,7 @@ describe("passkeys", () => {
         }),
       ).resolves.toEqual({ outcome: "refused" });
 
-      const recovery = await createSession(sql, kms, KEY_ARN, {
+      const recovery = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -4067,7 +4067,7 @@ describe("passkeys", () => {
       expect(made.outcome).toBe("made");
 
       // 6th wrong fresh passkey answer on an admin session returns limited and keeps the session active
-      const admin2 = await createSession(sql, kms, KEY_ARN, {
+      const admin2 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",

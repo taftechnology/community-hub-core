@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { StrictMode } from "react";
 import { afterEach, beforeEach } from "vitest";
@@ -500,6 +500,71 @@ describe("the accept screen", () => {
 
     expect(await screen.findByText(SENTENCE.generic)).toBeTruthy();
     expect(screen.getByRole("button", { name: SENTENCE.heading })).toBeTruthy();
+  });
+});
+
+describe("no community, invitation held", () => {
+  const EMPTY_TEXT =
+    "Your account is not part of any community yet. Ask your community's administrator to invite you.";
+
+  function navLinks(): string[] {
+    const nav = screen.getByRole("navigation", { name: "Admin" });
+    return within(nav)
+      .queryAllByRole("link")
+      .map((link) => link.textContent ?? "");
+  }
+
+  function communityCalls(calls: Call[]): Call[] {
+    return calls.filter(
+      (call) =>
+        call.url.endsWith("/v1/access/capabilities") || call.url.endsWith("/v1/billing/status"),
+    );
+  }
+
+  it("b2 pin 35: the sidebar has no nav items while the accept screen shows", async () => {
+    const calls = installFetch({ accept: () => json({ communitySlug: "parish" }) });
+    await mountAccept();
+    await listMock.settled();
+
+    expect(navLinks()).toEqual([]);
+    expect(screen.getByRole("button", { name: SENTENCE.heading })).toBeTruthy();
+    expect(communityCalls(calls)).toEqual([]);
+  });
+
+  it("another path shows the no-community message and calls no community route", async () => {
+    const calls = installFetch({ accept: () => json({ communitySlug: "parish" }) });
+    await mountAccept();
+    await listMock.settled();
+
+    await act(async () => {
+      await router.navigate("/settings/users");
+    });
+    await listMock.settled();
+
+    expect(screen.getByText(EMPTY_TEXT)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: SENTENCE.heading })).toBeNull();
+    expect(navLinks()).toEqual([]);
+    expect(communityCalls(calls)).toEqual([]);
+    expect(acceptCalls(calls)).toEqual([]);
+  });
+
+  it("an answer with a list that stays empty is still shown, with no nav items", async () => {
+    installFetch({
+      accept: () => json({ communitySlug: "parish" }),
+      capabilities: () => json({ error: "forbidden" }, 403),
+      listed: [],
+    });
+    await mountAccept();
+    await listMock.settled();
+
+    await clickAccept();
+    await screen.findByText(SENTENCE.accepted);
+    await listMock.settled();
+
+    expect(getInviteToken()).toBeUndefined();
+    expect(screen.getByText(SENTENCE.accepted)).toBeTruthy();
+    expect(screen.queryByText(EMPTY_TEXT)).toBeNull();
+    expect(navLinks()).toEqual([]);
   });
 });
 

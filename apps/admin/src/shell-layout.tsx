@@ -34,10 +34,12 @@ function ShellLayoutInner() {
   const { items: allItems, footer: allFooter } = useSidebarItems();
   const { status, label, communities } = useCommunity();
   // Until there is a community to work in, the sidebar has no items and the content area says why.
-  // A person with no community who holds an invitation still reaches the screen that accepts it.
-  const holdsInvitation = status === "empty" && getInviteToken() !== undefined;
-  const waiting =
-    (status === "loading" || status === "empty" || status === "error") && !holdsInvitation;
+  const waiting = status === "loading" || status === "empty" || status === "error";
+  // A person with no community who arrived holding an invitation still reaches the screen that
+  // accepts it, and only that screen, on the first path. Decided once, at load: the token is
+  // cleared after the final answer, and the accept screen must keep showing that answer.
+  const [arrivedWithInvitation] = useState(() => getInviteToken() !== undefined);
+  const showAccept = status === "empty" && arrivedWithInvitation && location.pathname === "/";
   const items = waiting ? [] : allItems;
   const footer = waiting ? [] : allFooter;
   const activeId = findActiveId(items, footer, location.pathname);
@@ -144,11 +146,12 @@ function ShellLayoutInner() {
 
   return (
     <AppShell sidebar={sidebar} topBar={topBar} drawer={drawer}>
-      {waiting ? (
+      {waiting && !showAccept ? (
         <CommunityStateScreen />
       ) : (
         <>
-          <BillingBanner />
+          {/* The accept screen stays mounted when its own answer fills the list. */}
+          {showAccept ? null : <BillingBanner />}
           <Outlet />
         </>
       )}

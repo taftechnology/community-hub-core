@@ -38,6 +38,7 @@ import {
 import { beginPasskeyRegistration } from "./passkey.js";
 import {
   createSession,
+  createSessionWithoutRecord,
   createSessionInTransaction,
   readSession,
   readSessionWithKind,
@@ -3758,7 +3759,7 @@ describe("startOperatorEnrolment and verifyOperatorEnrolment", () => {
         const opSession = await signInOperator(op, now);
 
         // 1. Create a tenant session for the operator
-        const tenantSession = await createSession(identitySql, kms, KEY_ARN, {
+        const tenantSession = await createSessionWithoutRecord(identitySql, kms, KEY_ARN, {
           userId: op.userId,
           now,
           kind: "tenant",
@@ -4190,7 +4191,7 @@ describe("startOperatorEnrolment and verifyOperatorEnrolment", () => {
       const user = await insertIdentityUser(identitySql, kms, KEY_ARN, {
         email: `pin5b-tenant-${newId()}@example.test`,
       });
-      const tenantSession = await createSession(identitySql, kms, KEY_ARN, {
+      const tenantSession = await createSessionWithoutRecord(identitySql, kms, KEY_ARN, {
         userId: user.userId,
         now,
         kind: "tenant",

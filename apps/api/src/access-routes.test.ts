@@ -1360,6 +1360,34 @@ describe("access routes", () => {
     });
   });
 
+  describe("POST /v1/access/communities/list", () => {
+    it("b2 pin 36: on the auth hostname, which the gate lets through, it answers 404 and reads no session and no list", async () => {
+      let checkouts = 0;
+      const bound: AccessDeps = {
+        ...deps(),
+        checkout: (_role, run) => {
+          checkouts += 1;
+          return run({} as never);
+        },
+      };
+
+      const res = await withRequest(
+        { requestId: REQUEST_ID },
+        async () =>
+          await route("/v1/access/communities/list", bound).handle(
+            request("/v1/access/communities/list", AUTH_HOSTNAME, {}, `Bearer ${TOKEN}`),
+          ),
+      );
+
+      expect(res.status).toBe(404);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.text()).toBe("");
+      expect(checkouts).toBe(0);
+      expect(identity.readSession).not.toHaveBeenCalled();
+      expect(db.withAppTransaction).not.toHaveBeenCalled();
+    });
+  });
+
   describe("POST /v1/access/users/list", () => {
     async function callUsersList(
       body: unknown,

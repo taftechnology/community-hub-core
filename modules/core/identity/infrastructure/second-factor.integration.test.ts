@@ -35,7 +35,12 @@ import { deriveIdentityEmailKeys } from "./email-lookup.js";
 import { insertIdentityUser } from "./identity-user.js";
 import { hasSecondFactor } from "./second-factor.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
-import { createSession, sessionAccessHash, type SessionTokens } from "./session.js";
+import {
+  createSession,
+  createSessionWithoutRecord,
+  sessionAccessHash,
+  type SessionTokens,
+} from "./session.js";
 import { writeSetupCodeTx } from "./setup-code.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
@@ -937,7 +942,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         now,
         adminRpId: ADMIN_RP_ID,
       });
-      const freshTenant = await createSession(sql, kms, KEY_ARN, {
+      const freshTenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: enrolled.tokens.userId,
         now,
         kind: "tenant",
@@ -1045,7 +1050,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
       expect(hasFactor).toBe(false);
 
       // A tenant session (for a hypothetical check) does not list unconfirmed TOTP
-      const tenantView = await createSession(sql, kms, KEY_ARN, {
+      const tenantView = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1261,7 +1266,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         adminRpId: ADMIN_RP_ID,
       });
       const userId = enrolled.tokens.userId;
-      const freshTenant = await createSession(sql, kms, KEY_ARN, {
+      const freshTenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1628,7 +1633,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
       });
       const userId = enrolled.tokens.userId;
 
-      const freshTenant = await createSession(sql, kms, KEY_ARN, {
+      const freshTenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1923,7 +1928,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
       });
       const userId = enrolled.tokens.userId;
 
-      const currentTenant = await createSession(sql, kms, KEY_ARN, {
+      const currentTenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -2137,7 +2142,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
       ).resolves.toEqual({ outcome: "confirmed" });
 
       // Fresh tenant session expires after 5 minutes
-      const freshSession = await createSession(sql, kms, KEY_ARN, {
+      const freshSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -2159,7 +2164,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         kind: "operator",
         absoluteExpiresAt: new Date(t1.getTime() + HOUR_MS),
       });
-      const tenantSession = await createSession(sql, kms, KEY_ARN, {
+      const tenantSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -2272,7 +2277,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         email: "passkey-adds-totp@example.test",
       });
       await insertCountingPasskey(sql, userId, ADMIN_RP_ID, now);
-      const freshTenant = await createSession(sql, kms, KEY_ARN, {
+      const freshTenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2452,7 +2457,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
       });
       const userId = enrolled.tokens.userId;
 
-      const admin1 = await createSession(sql, kms, KEY_ARN, {
+      const admin1 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -2470,7 +2475,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         ).resolves.toEqual({ outcome: "refused" });
       }
 
-      const admin2 = await createSession(sql, kms, KEY_ARN, {
+      const admin2 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t2,
         kind: "tenant",
@@ -2488,7 +2493,7 @@ describe("second-factor service: TOTP, backup codes, second step, limits", () =>
         ).resolves.toEqual({ outcome: "refused" });
       }
 
-      const admin3 = await createSession(sql, kms, KEY_ARN, {
+      const admin3 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t3,
         kind: "tenant",
