@@ -7,6 +7,7 @@ import {
   Input,
   Panel,
   Select,
+  Textarea,
 } from "@community-hub/ui";
 import { type FormEvent, Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -18,7 +19,19 @@ import { directoryOrigins, readAccessToken } from "./directory";
 import { FreshCheck, useFreshCheckCalls } from "./fresh-check";
 import { CommunityEpochContext, ContactPicker, InvitationsSection } from "./invitations";
 import { usePeopleAccess } from "./people-access";
-import { permissionDescription, roleDescription, roleLabel } from "./role-labels";
+import {
+  type EditableRole,
+  holdsEveryPermission,
+  readErrorCode,
+  ROLE_TEXT,
+  RoleEditDialog,
+  type RoleEditState,
+  type RoleFieldErrors,
+  type RoleValues,
+  roleUpdated,
+  validateRoleFields,
+} from "./role-editor";
+import { customRoleName, permissionDescription, roleDescription, roleLabel } from "./role-labels";
 import { ScreenTitle } from "./screen-title";
 
 type UserNameView = {
@@ -54,11 +67,7 @@ type GrantView = {
   customRoleKey: string | null;
 };
 
-type CustomRoleView = {
-  customRoleId: string;
-  key: string;
-  permissions: string[];
-};
+type CustomRoleView = EditableRole;
 
 type BuiltInView = {
   roleKey: string;
@@ -117,6 +126,8 @@ function readCustomRole(value: unknown): CustomRoleView | undefined {
   return {
     customRoleId: value.customRoleId,
     key: value.key,
+    name: textOrNull(value.name),
+    description: textOrNull(value.description),
     permissions: readStrings(value.permissions),
   };
 }
@@ -349,9 +360,20 @@ function UserSelect({
   );
 }
 
-function grantLine(grant: GrantView): string {
-  const role = roleLabel(grant.roleKey ?? grant.customRoleKey ?? "");
-  return `${grant.userId} ${role}`.trim();
+// What a grant's role is called: a custom role by its name (its key when it has none), a built-in
+// role by its label.
+function grantRoleText(grant: GrantView, customRoles: readonly CustomRoleView[]): string {
+  if (grant.customRoleId !== null) {
+    const custom = customRoles.find((item) => item.customRoleId === grant.customRoleId);
+    if (custom !== undefined) {
+      return customRoleName(custom);
+    }
+  }
+  return roleLabel(grant.roleKey ?? grant.customRoleKey ?? "");
+}
+
+function grantLine(grant: GrantView, customRoles: readonly CustomRoleView[]): string {
+  return `${grant.userId} ${grantRoleText(grant, customRoles)}`.trim();
 }
 
 // Reset two-factor (staff two-factor recovery): the words of the confirmation and of every answer.
@@ -500,10 +522,21 @@ export function UsersRolesPage() {
   const [linkPersonId, setLinkPersonId] = useState<string | null>(null);
   const [role, setRole] = useState("");
   const [customKey, setCustomKey] = useState("");
+  const [customName, setCustomName] = useState("");
+  const [customDescription, setCustomDescription] = useState("");
+  const [createErrors, setCreateErrors] = useState<RoleFieldErrors>({});
+  const [createNotice, setCreateNotice] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [edit, setEdit] = useState<RoleEditState | null>(null);
+  const [roleMessage, setRoleMessage] = useState<ResetMessage | undefined>(undefined);
+  const editButtons = useRef(new Map<string, HTMLButtonElement>());
+  const editFocusBack = useRef<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const origins = directoryOrigins();
   const generation = useRef(0);
   const epoch = useRef(0);
+  // The generation of the role write that is on its way, so one write is sent at a time.
+  const busy = useRef<number | null>(null);
   const seenCommunity = useRef({ slug, version });
   if (seenCommunity.current.slug !== slug || seenCommunity.current.version !== version) {
     seenCommunity.current = { slug, version };
@@ -539,6 +572,18 @@ export function UsersRolesPage() {
       element.focus();
     }
   }, [reset, issue, resetMessage]);
+
+  // When the edit dialog has closed, focus goes back to the role's Edit button.
+  useLayoutEffect(() => {
+    if (edit !== null || editFocusBack.current === null) {
+      return;
+    }
+    const element = editButtons.current.get(editFocusBack.current);
+    editFocusBack.current = null;
+    if (element?.isConnected) {
+      element.focus();
+    }
+  }, [edit]);
 
   function show(outcome: Notice | "signed-out"): void {
     if (outcome === "signed-out") {
@@ -652,6 +697,12 @@ export function UsersRolesPage() {
     setReset(null);
     setIssue(null);
     setResetMessage(undefined);
+    setEdit(null);
+    setRoleMessage(undefined);
+    setCreateErrors({});
+    setCreateNotice(null);
+    setCreating(false);
+    editFocusBack.current = null;
     focusBack.current = null;
     setDirectory(undefined);
     setNotice(undefined);
@@ -682,6 +733,190 @@ export function UsersRolesPage() {
       return;
     }
     await load(slug, isCurrent);
+  }
+
+  // Creates a custom role. A refusal that names a field shows under that field. An answer that
+  // arrives after the community changed is dropped, after the write and after its body is read.
+  async function createRole(): Promise<void> {
+    const mine = generation.current;
+    if (busy.current === mine) {
+      return;
+    }
+    const errors = validateRoleFields({
+      key: customKey,
+      name: customName,
+      description: customDescription,
+    });
+    setCreateErrors(errors);
+    setCreateNotice(null);
+    if (Object.keys(errors).length > 0) {
+      return;
+    }
+    const isCurrent = () => generation.current === mine;
+    busy.current = mine;
+    setCreating(true);
+    try {
+      const response = await post("/v1/access/custom-roles", {
+        communitySlug: slug,
+        key: customKey,
+        name: customName.trim(),
+        description: customDescription.trim(),
+        permissions: [...selected],
+      });
+      if (!isCurrent()) {
+        return;
+      }
+      if (response === "unavailable") {
+        setCreateNotice(ROLE_TEXT.network);
+        return;
+      }
+      if (response.status === 200) {
+        setCustomKey("");
+        setCustomName("");
+        setCustomDescription("");
+        setSelected(new Set());
+        await load(slug, isCurrent);
+        return;
+      }
+      if (response.status === 401) {
+        show("signed-out");
+        return;
+      }
+      if (response.status === 402) {
+        setReadOnlyBlocked(true);
+        setNotice(undefined);
+        void refresh();
+        return;
+      }
+      if (response.status === 403) {
+        show("forbidden");
+        return;
+      }
+      if (response.status === 400 || response.status === 409) {
+        const code = await readErrorCode(response);
+        if (!isCurrent()) {
+          return;
+        }
+        if (response.status === 409 && code === "duplicate_name") {
+          setCreateErrors({ name: ROLE_TEXT.duplicateName });
+        } else if (response.status === 409) {
+          show("conflict");
+        } else if (code === "invalid_name") {
+          setCreateErrors({ name: ROLE_TEXT.invalidName });
+        } else if (code === "invalid_description") {
+          setCreateErrors({ description: ROLE_TEXT.invalidDescription });
+        } else {
+          setCreateNotice(ROLE_TEXT.createFailed);
+        }
+        return;
+      }
+      setCreateNotice(ROLE_TEXT.server);
+    } finally {
+      if (busy.current === mine) {
+        busy.current = null;
+      }
+      if (isCurrent()) {
+        setCreating(false);
+      }
+    }
+  }
+
+  function openEdit(role: CustomRoleView): void {
+    if (edit !== null) {
+      return;
+    }
+    setRoleMessage(undefined);
+    setEdit({ role, saving: false, errors: {}, notice: null });
+  }
+
+  function closeEdit(): void {
+    if (edit === null || edit.saving) {
+      return;
+    }
+    editFocusBack.current = edit.role.customRoleId;
+    setEdit(null);
+  }
+
+  // Saves the open role. The dialog keeps what the person typed when the service refuses. An answer
+  // that arrives after the community changed is dropped, after the write and after its body is read.
+  async function saveEdit(values: RoleValues): Promise<void> {
+    const mine = generation.current;
+    if (edit === null || edit.saving || busy.current === mine) {
+      return;
+    }
+    const role = edit.role;
+    const isCurrent = () => generation.current === mine;
+    const fail = (errors: RoleFieldErrors, text: string | null): void => {
+      setEdit({ role, saving: false, errors, notice: text });
+    };
+    busy.current = mine;
+    setEdit({ role, saving: true, errors: {}, notice: null });
+    try {
+      const response = await post("/v1/access/custom-roles/update", {
+        communitySlug: slug,
+        customRoleId: role.customRoleId,
+        name: values.name,
+        description: values.description,
+        permissions: values.permissions,
+      });
+      if (!isCurrent()) {
+        return;
+      }
+      if (response === "unavailable") {
+        fail({}, ROLE_TEXT.network);
+        return;
+      }
+      if (response.status === 200) {
+        editFocusBack.current = role.customRoleId;
+        setEdit(null);
+        setRoleMessage({ kind: "done", text: roleUpdated(values.name) });
+        await load(slug, isCurrent);
+        return;
+      }
+      if (response.status === 401) {
+        setEdit(null);
+        show("signed-out");
+        return;
+      }
+      if (response.status === 402) {
+        setEdit(null);
+        setReadOnlyBlocked(true);
+        setNotice(undefined);
+        void refresh();
+        return;
+      }
+      if (response.status === 404) {
+        setEdit(null);
+        setRoleMessage({ kind: "error", text: ROLE_TEXT.gone });
+        await load(slug, isCurrent);
+        return;
+      }
+      if (response.status === 403) {
+        fail({}, ROLE_TEXT.forbidden);
+        return;
+      }
+      if (response.status === 400 || response.status === 409) {
+        const code = await readErrorCode(response);
+        if (!isCurrent()) {
+          return;
+        }
+        if (response.status === 409 && code === "duplicate_name") {
+          fail({ name: ROLE_TEXT.duplicateName }, null);
+        } else if (response.status === 400 && code === "invalid_name") {
+          fail({ name: ROLE_TEXT.invalidName }, null);
+        } else if (response.status === 400 && code === "invalid_description") {
+          fail({ description: ROLE_TEXT.invalidDescription }, null);
+        } else {
+          fail({}, ROLE_TEXT.invalid);
+        }
+        return;
+      }
+      fail({}, ROLE_TEXT.server);
+    } finally {
+      if (busy.current === mine) {
+        busy.current = null;
+      }
+    }
   }
 
   // Asks the service to reset one person's two-factor. A `403 fresh_required` opens the check once;
@@ -960,6 +1195,7 @@ export function UsersRolesPage() {
     ? linkUserId
     : (selectableUsers[0]?.userId ?? "");
   const canPickContact = directory?.permissions.includes("people.view") ?? false;
+  const typedCustom = directory?.customRoles.find((item) => item.key === role);
 
   return (
     <CommunityEpochContext.Provider value={epoch}>
@@ -975,6 +1211,13 @@ export function UsersRolesPage() {
         {notice === "conflict" ? <p>That change was rejected</p> : null}
         {notice === "unavailable" ? <p>Directory unavailable</p> : null}
         {usersMessage ? <p role="status">{usersMessage}</p> : null}
+        {roleMessage === undefined ? null : roleMessage.kind === "done" ? (
+          <Alert live="polite">{roleMessage.text}</Alert>
+        ) : (
+          <Alert variant="destructive" live="polite">
+            {roleMessage.text}
+          </Alert>
+        )}
         {resetMessage === undefined ? null : resetMessage.kind === "done" ? (
           <Alert live="polite">{resetMessage.text}</Alert>
         ) : (
@@ -1020,6 +1263,17 @@ export function UsersRolesPage() {
           pending={reset?.phase === "sending"}
           onConfirm={confirmReset}
         />
+        {edit === null ? null : (
+          <RoleEditDialog
+            edit={edit}
+            catalogue={directory?.catalogue ?? []}
+            held={permissions}
+            onSave={(values) => {
+              void saveEdit(values);
+            }}
+            onClose={closeEdit}
+          />
+        )}
         <InvitationsSection
           permissions={directory?.permissions ?? []}
           hideWrites={hideWrites}
@@ -1037,7 +1291,7 @@ export function UsersRolesPage() {
                 <ul>
                   {directory.grants.map((grant) => {
                     const user = usersById.get(grant.userId);
-                    const roleText = roleLabel(grant.roleKey ?? grant.customRoleKey ?? "");
+                    const roleText = grantRoleText(grant, directory.customRoles);
                     return (
                       <li key={grant.grantId} className="flex flex-wrap items-center gap-2">
                         {user ? (
@@ -1046,7 +1300,7 @@ export function UsersRolesPage() {
                             <span>{roleText}</span>
                           </>
                         ) : (
-                          <span>{grantLine(grant)}</span>
+                          <span>{grantLine(grant, directory.customRoles)}</span>
                         )}
                         {mayReset && grant.userId !== callerId ? (
                           ownerIds.has(grant.userId) && !callerIsOwner ? (
@@ -1125,9 +1379,35 @@ export function UsersRolesPage() {
                 <ul>
                   {directory.customRoles.map((customRole) => (
                     <li key={customRole.customRoleId} className="flex flex-wrap items-center gap-2">
-                      <span>
-                        {customRole.key} {customRole.permissions.join(" ")}
+                      <span>{customRoleName(customRole)}</span>
+                      {customRole.name === null ? null : (
+                        <span className="text-sm text-muted-foreground">{customRole.key}</span>
+                      )}
+                      <span className="basis-full text-sm text-muted-foreground">
+                        {customRole.description ?? ROLE_TEXT.noDescription}
                       </span>
+                      <span>{customRole.permissions.join(" ")}</span>
+                      {canManageRoles &&
+                      !hideWrites &&
+                      holdsEveryPermission(permissions, customRole) ? (
+                        <Button
+                          type="button"
+                          disabled={edit !== null}
+                          focusableWhenDisabled
+                          ref={(element) => {
+                            if (element === null) {
+                              editButtons.current.delete(customRole.customRoleId);
+                            } else {
+                              editButtons.current.set(customRole.customRoleId, element);
+                            }
+                          }}
+                          onClick={() => {
+                            openEdit(customRole);
+                          }}
+                        >
+                          {ROLE_TEXT.edit}
+                        </Button>
+                      ) : null}
                       {canManageRoles && !hideWrites ? (
                         <Button
                           type="button"
@@ -1189,18 +1469,46 @@ export function UsersRolesPage() {
                   className="grid gap-4"
                   onSubmit={(event: FormEvent<HTMLFormElement>) => {
                     event.preventDefault();
-                    void mutate("/v1/access/custom-roles", {
-                      communitySlug: slug,
-                      key: customKey,
-                      permissions: [...selected],
-                    });
+                    void createRole();
                   }}
                 >
-                  <Field label="Custom role key">
+                  {createNotice === null ? null : (
+                    <Alert variant="destructive" live="polite">
+                      {createNotice}
+                    </Alert>
+                  )}
+                  <Field
+                    label="Custom role key"
+                    {...(createErrors.key === undefined ? {} : { error: createErrors.key })}
+                  >
                     <Input
                       value={customKey}
                       onChange={(event) => {
                         setCustomKey(event.target.value);
+                      }}
+                    />
+                  </Field>
+                  <Field
+                    label="Name"
+                    {...(createErrors.name === undefined ? {} : { error: createErrors.name })}
+                  >
+                    <Input
+                      value={customName}
+                      onChange={(event) => {
+                        setCustomName(event.target.value);
+                      }}
+                    />
+                  </Field>
+                  <Field
+                    label="Description"
+                    {...(createErrors.description === undefined
+                      ? {}
+                      : { error: createErrors.description })}
+                  >
+                    <Textarea
+                      value={customDescription}
+                      onChange={(event) => {
+                        setCustomDescription(event.target.value);
                       }}
                     />
                   </Field>
@@ -1230,7 +1538,7 @@ export function UsersRolesPage() {
                       </Fragment>
                     );
                   })}
-                  <Button className="justify-self-start" type="submit">
+                  <Button className="justify-self-start" type="submit" disabled={creating}>
                     Create custom role
                   </Button>
                 </form>
@@ -1259,7 +1567,12 @@ export function UsersRolesPage() {
                   }}
                 >
                   <UserSelect rows={userRows} value={grantSelectId} onChange={setGrantUserId} />
-                  <Field label="Role">
+                  <Field
+                    label="Role"
+                    {...(typedCustom?.name == null
+                      ? {}
+                      : { help: `Custom role: ${typedCustom.name}` })}
+                  >
                     <Input
                       value={role}
                       onChange={(event) => {

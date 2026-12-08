@@ -3733,3 +3733,752 @@ describe("Last sign-in column (b2)", () => {
     }
   });
 });
+
+describe("Custom role name, description and edit (b2b task 6)", () => {
+  const ROLE_A = "00000000-0000-4000-8000-0000000000a1";
+  const ROLE_B = "00000000-0000-4000-8000-0000000000a2";
+  const ROLE_C = "00000000-0000-4000-8000-0000000000a3";
+  const GRANT_ID = "00000000-0000-4000-8000-0000000000b1";
+  const OTHER_USER = "00000000-0000-4000-8000-0000000000b2";
+  const MANAGER = ["access.users.view", "access.roles.view", "access.roles.manage"];
+  const CATALOGUE = [
+    "access.users.view",
+    "access.roles.view",
+    "access.roles.manage",
+    "access.users.manage",
+  ];
+  const DUPLICATE = "A role with this name already exists in this community.";
+  const GONE = "This role no longer exists.";
+  const FORBIDDEN = "You cannot give or take away a permission you do not hold.";
+
+  type Role = {
+    customRoleId: string;
+    key: string;
+    name: string | null;
+    description: string | null;
+    permissions: string[];
+  };
+
+  function startingRoles(): Role[] {
+    return [
+      {
+        customRoleId: ROLE_A,
+        key: "ministry_leader",
+        name: "Ministry Leader",
+        description: "Leads a ministry team",
+        permissions: ["access.users.view"],
+      },
+      // Made before roles had names.
+      {
+        customRoleId: ROLE_B,
+        key: "usher",
+        name: null,
+        description: null,
+        permissions: ["access.users.view", "access.roles.manage"],
+      },
+    ];
+  }
+
+  type Call = { path: string; body: Record<string, unknown> };
+  type Answer = Response | Promise<Response>;
+
+  type Setup = {
+    permissions?: string[];
+    roles?: Role[];
+    grants?: unknown[];
+    invitations?: unknown[];
+    create?: (call: Call) => Answer;
+    update?: (call: Call) => Answer;
+    communities?: string[];
+  };
+
+  function json(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  // An answer whose body is read later: its status is known now, `json()` settles when told to.
+  function slowBody(status: number): { response: Response; release: (body: unknown) => void } {
+    let release!: (body: unknown) => void;
+    const body = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    const response = {
+      status,
+      ok: status >= 200 && status < 300,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: () => body,
+    } as unknown as Response;
+    return { response, release };
+  }
+
+  function deferred() {
+    let resolve!: (value: Response) => void;
+    const promise = new Promise<Response>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  async function open(setup: Setup = {}, strict = false) {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    const roles = setup.roles ?? startingRoles();
+    const permissions = setup.permissions ?? [...MANAGER, "access.users.manage"];
+    const calls: Call[] = [];
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const path = String(input).replace(/^https?:\/\/[^/]+/, "");
+      const body = (typeof init?.body === "string" ? JSON.parse(init.body) : {}) as Record<
+        string,
+        unknown
+      >;
+      calls.push({ path, body });
+      if (path === "/v1/access/capabilities") {
+        return Promise.resolve(
+          json(200, {
+            userId: USER,
+            permissions: {
+              "people.view": true,
+              "people.manage": true,
+              "people.restricted.read": false,
+              "people.delete": false,
+              "service_times.manage": false,
+            },
+            entitlements: {
+              "people.directory": true,
+              "people.households": true,
+              "module.engagement": false,
+            },
+            roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+          }),
+        );
+      }
+      if (path === "/v1/billing/status") {
+        return Promise.resolve(billingStatusResponse("ok"));
+      }
+      if (path === "/v1/access/grants/list") {
+        return Promise.resolve(
+          json(200, {
+            grants: setup.grants ?? [],
+            customRoles: roles,
+            catalogue: CATALOGUE,
+            builtIn: [],
+            userLinks: [],
+            permissions,
+          }),
+        );
+      }
+      if (path === "/v1/access/users/list") {
+        return Promise.resolve(
+          json(
+            200,
+            usersListResponse(
+              [
+                defaultUserDetail,
+                { ...defaultUserDetail, userId: OTHER_USER, email: "second@users.example.test" },
+              ],
+              false,
+            ),
+          ),
+        );
+      }
+      if (path === "/v1/access/invitations/list") {
+        return Promise.resolve(json(200, { invitations: setup.invitations ?? [] }));
+      }
+      if (path === "/v1/access/custom-roles") {
+        return Promise.resolve(setup.create?.({ path, body }) ?? json(200, {}));
+      }
+      if (path === "/v1/access/custom-roles/update") {
+        return Promise.resolve(setup.update?.({ path, body }) ?? json(200, {}));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    installCommunitiesList(setup.communities ?? ["parish"]);
+    await router.navigate("/settings/users");
+    render(
+      strict ? (
+        <StrictMode>
+          <TestShell />
+        </StrictMode>
+      ) : (
+        <TestShell />
+      ),
+    );
+    await communitiesLoaded();
+    await screen.findAllByText(/^(usher|Ministry Leader)$/);
+    return { calls, roles };
+  }
+
+  function count(calls: Call[], path: string, slug?: string): number {
+    return calls.filter(
+      (call) => call.path === path && (slug === undefined || call.body.communitySlug === slug),
+    ).length;
+  }
+
+  function roleRow(text: string): HTMLElement {
+    const row = Array.from(document.querySelectorAll("li")).find((item) =>
+      item.textContent?.includes(text),
+    );
+    if (row === undefined) {
+      throw new Error(`no row with ${text}`);
+    }
+    return row;
+  }
+
+  async function openEditDialog(text = "Ministry Leader"): Promise<HTMLElement> {
+    fireEvent.click(within(roleRow(text)).getByRole("button", { name: "Edit" }));
+    return screen.findByRole("dialog");
+  }
+
+  async function closed(): Promise<void> {
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  }
+
+  function fill(dialog: HTMLElement, label: string, value: string): void {
+    fireEvent.change(within(dialog).getByRole("textbox", { name: label }), {
+      target: { value },
+    });
+  }
+
+  function save(dialog: HTMLElement): void {
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save role" }));
+  }
+
+  function fillCreate(key: string, name: string, description: string): void {
+    fireEvent.change(screen.getByRole("textbox", { name: "Custom role key" }), {
+      target: { value: key },
+    });
+    fireEvent.change(screen.getByRole("textbox", { name: "Name" }), { target: { value: name } });
+    fireEvent.change(screen.getByRole("textbox", { name: "Description" }), {
+      target: { value: description },
+    });
+  }
+
+  // ---- create
+
+  it("the create form asks for a Name and a Description beside the key and sends all three", async () => {
+    const { calls } = await open();
+    fillCreate("greeter", "  Greeter  ", "  Welcomes people at the door  ");
+    fireEvent.click(screen.getByRole("checkbox", { name: "access.users.view" }));
+    fireEvent.click(screen.getByRole("button", { name: "Create custom role" }));
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list")).toBe(2);
+    });
+    const sent = calls.filter((call) => call.path === "/v1/access/custom-roles");
+    expect(sent).toEqual([
+      {
+        path: "/v1/access/custom-roles",
+        body: {
+          communitySlug: "parish",
+          key: "greeter",
+          name: "Greeter",
+          description: "Welcomes people at the door",
+          permissions: ["access.users.view"],
+        },
+      },
+    ]);
+    // The form is empty again once the role is made.
+    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe("");
+  });
+
+  it("creating without a key, a name or a description sends nothing and says what is missing", async () => {
+    const { calls } = await open();
+    fireEvent.click(screen.getByRole("button", { name: "Create custom role" }));
+    expect(await screen.findByText("Enter a key.")).toBeTruthy();
+    expect(screen.getByText("Enter a name.")).toBeTruthy();
+    expect(screen.getByText("Enter a description.")).toBeTruthy();
+    expect(count(calls, "/v1/access/custom-roles")).toBe(0);
+    fillCreate("greeter", "x".repeat(101), "y".repeat(501));
+    fireEvent.click(screen.getByRole("button", { name: "Create custom role" }));
+    expect(await screen.findByText("Use 100 characters or fewer for the name.")).toBeTruthy();
+    expect(screen.getByText("Use 500 characters or fewer for the description.")).toBeTruthy();
+    expect(count(calls, "/v1/access/custom-roles")).toBe(0);
+  });
+
+  it("409 duplicate_name shows under Name and keeps the input; other refusals have their own words", async () => {
+    const answers: Response[] = [
+      json(409, { error: "duplicate_name" }),
+      json(409, { error: "limit_reached" }),
+      json(400, { error: "invalid_description" }),
+      json(400, { error: "invalid_name" }),
+      json(500, { error: "boom" }),
+    ];
+    const { calls } = await open({
+      create: () => answers.shift() ?? json(500, {}),
+    });
+    fillCreate("greeter", "Greeter", "Welcomes people");
+    const submit = () => {
+      fireEvent.click(screen.getByRole("button", { name: "Create custom role" }));
+    };
+    submit();
+    expect(await screen.findByText(DUPLICATE)).toBeTruthy();
+    const name = screen.getByRole("textbox", { name: "Name" });
+    expect((name as HTMLInputElement).value).toBe("Greeter");
+    expect(name.getAttribute("aria-invalid")).toBe("true");
+
+    submit();
+    expect(await screen.findByText("That change was rejected")).toBeTruthy();
+    expect(screen.queryByText(DUPLICATE)).toBeNull();
+
+    submit();
+    expect(await screen.findByText("Enter a description of 1 to 500 characters.")).toBeTruthy();
+
+    submit();
+    expect(await screen.findByText("Enter a name of 1 to 100 characters.")).toBeTruthy();
+
+    submit();
+    expect(await screen.findByText("Something went wrong. Try again in a minute.")).toBeTruthy();
+    expect(count(calls, "/v1/access/custom-roles")).toBe(5);
+    // No refusal reloaded the list.
+    expect(count(calls, "/v1/access/grants/list")).toBe(1);
+  });
+
+  // ---- list
+
+  it("shows each custom role by name with its key and description, or its key and No description", async () => {
+    await open();
+    const named = roleRow("Ministry Leader");
+    expect(within(named).getByText("Ministry Leader")).toBeTruthy();
+    const key = within(named).getByText("ministry_leader");
+    expect(key.className).toContain("text-muted-foreground");
+    expect(within(named).getByText("Leads a ministry team")).toBeTruthy();
+
+    const legacy = roleRow("usher");
+    expect(within(legacy).getAllByText("usher")).toHaveLength(1);
+    const none = within(legacy).getByText("No description");
+    expect(none.className).toContain("text-muted-foreground");
+  });
+
+  it("shows the role's name in the grant list, the invitation form, the pending invitations and beside the grant form's role", async () => {
+    await open({
+      grants: [
+        {
+          grantId: GRANT_ID,
+          scope: "community",
+          userId: USER,
+          roleKey: null,
+          customRoleId: ROLE_A,
+          customRoleKey: "ministry_leader",
+        },
+        {
+          grantId: "00000000-0000-4000-8000-0000000000b3",
+          scope: "community",
+          userId: OTHER_USER,
+          roleKey: null,
+          customRoleId: ROLE_B,
+          customRoleKey: "usher",
+        },
+      ],
+      invitations: [
+        {
+          id: "00000000-0000-4000-8000-0000000000d1",
+          email: "pending@users.example.test",
+          roleKey: null,
+          customRoleId: ROLE_A,
+          linksContact: false,
+          expiresAt: "2026-12-30T00:00:00.000Z",
+        },
+      ],
+    });
+    // The grant list: the name, and the key where there is no name.
+    const grantRows = Array.from(document.querySelectorAll("li")).filter((item) =>
+      item.textContent?.includes(USER),
+    );
+    expect(grantRows.some((row) => within(row).queryByText("Ministry Leader") !== null)).toBe(true);
+    expect(document.body.textContent).not.toContain(`${USER} ministry_leader`);
+    const usher = Array.from(document.querySelectorAll("li")).filter((item) =>
+      item.textContent?.includes(OTHER_USER),
+    );
+    expect(usher.some((row) => within(row).queryByText("usher") !== null)).toBe(true);
+
+    // The invitation form's Role keeps its name and its two built-in styles of option.
+    const select = screen.getByRole("combobox", { name: "Role" }) as HTMLSelectElement;
+    const labels = Array.from(select.options).map((option) => option.textContent);
+    expect(labels).toContain("Ministry Leader");
+    expect(labels).toContain("usher");
+    expect(labels).not.toContain("ministry_leader");
+
+    // The pending invitation names the role.
+    const pending = roleRow("pending@users.example.test");
+    expect(within(pending).getByText("Ministry Leader")).toBeTruthy();
+
+    // The grant form is still a text field for the key, and names the role it has found.
+    const field = screen.getByRole("textbox", { name: "Role" });
+    fireEvent.change(field, { target: { value: "ministry_leader" } });
+    expect(screen.getByText("Custom role: Ministry Leader")).toBeTruthy();
+    fireEvent.change(field, { target: { value: "usher" } });
+    expect(screen.queryByText(/^Custom role:/)).toBeNull();
+  });
+
+  // ---- Edit visibility
+
+  it("b2b pin 30: Edit is drawn only for a holder of access.roles.manage who holds every permission of the role", async () => {
+    const roles: Role[] = [
+      ...startingRoles(),
+      {
+        customRoleId: ROLE_C,
+        key: "treasurer",
+        name: "Treasurer",
+        description: "Keeps the books",
+        permissions: ["access.users.manage"],
+      },
+    ];
+    await open({ roles, permissions: MANAGER });
+    expect(within(roleRow("Ministry Leader")).getByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(within(roleRow("usher")).getByRole("button", { name: "Edit" })).toBeTruthy();
+    expect(within(roleRow("Treasurer")).queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
+    // Delete is still there for every role.
+    expect(screen.getAllByRole("button", { name: "Delete custom role" })).toHaveLength(3);
+  });
+
+  it("draws no Edit without access.roles.manage", async () => {
+    await open({ permissions: ["access.users.view", "access.roles.view"] });
+    expect(screen.queryByRole("button", { name: "Edit" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Delete custom role" })).toBeNull();
+  });
+
+  // ---- the dialog
+
+  it("opens filled in, with the switches of permissions the caller does not hold disabled and noted", async () => {
+    await open({ permissions: [...MANAGER] });
+    const dialog = await openEditDialog();
+    expect(within(dialog).getByText("Edit role")).toBeTruthy();
+    expect((within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
+      "Ministry Leader",
+    );
+    expect(
+      (within(dialog).getByRole("textbox", { name: "Description" }) as HTMLTextAreaElement).value,
+    ).toBe("Leads a ministry team");
+    const held = within(dialog).getByRole("switch", { name: "access.users.view" });
+    expect((held as HTMLInputElement).checked).toBe(true);
+    expect((held as HTMLInputElement).disabled).toBe(false);
+    const notHeld = within(dialog).getByRole("switch", {
+      name: "access.users.manage",
+    }) as HTMLInputElement;
+    expect(notHeld.checked).toBe(false);
+    expect(notHeld.disabled).toBe(true);
+    expect(within(dialog).getAllByText("You do not hold this permission.")).toHaveLength(1);
+    const noteId = notHeld.getAttribute("aria-describedby") ?? "";
+    expect(document.getElementById(noteId)?.textContent).toBe("You do not hold this permission.");
+  });
+
+  it("Save sends the name, description and permissions once, closes, says Role <name> updated. and reloads", async () => {
+    const roles = startingRoles();
+    const { calls } = await open({
+      roles,
+      update: ({ body }) => {
+        const role = roles.find((item) => item.customRoleId === body.customRoleId);
+        if (role !== undefined) {
+          role.name = String(body.name);
+          role.description = String(body.description);
+          role.permissions = body.permissions as string[];
+        }
+        return json(200, {});
+      },
+    });
+    const dialog = await openEditDialog();
+    fill(dialog, "Name", "  Team Leader ");
+    fill(dialog, "Description", " Leads a team ");
+    fireEvent.click(within(dialog).getByRole("switch", { name: "access.roles.view" }));
+    save(dialog);
+    expect(await screen.findByText("Role Team Leader updated.")).toBeTruthy();
+    await closed();
+    expect(calls.filter((call) => call.path === "/v1/access/custom-roles/update")).toEqual([
+      {
+        path: "/v1/access/custom-roles/update",
+        body: {
+          communitySlug: "parish",
+          customRoleId: ROLE_A,
+          name: "Team Leader",
+          description: "Leads a team",
+          permissions: ["access.users.view", "access.roles.view"],
+        },
+      },
+    ]);
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list")).toBe(2);
+    });
+    expect(within(roleRow("Team Leader")).getByText("Leads a team")).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(
+        within(roleRow("Team Leader")).getByRole("button", { name: "Edit" }),
+      );
+    });
+  });
+
+  it("a role with no name opens with empty fields and is not saved until both are filled and a permission is on", async () => {
+    const { calls } = await open();
+    const dialog = await openEditDialog("usher");
+    expect((within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
+      "",
+    );
+    save(dialog);
+    expect(await within(dialog).findByText("Enter a name.")).toBeTruthy();
+    expect(within(dialog).getByText("Enter a description.")).toBeTruthy();
+    fill(dialog, "Name", "Usher");
+    fill(dialog, "Description", "Seats people");
+    fireEvent.click(within(dialog).getByRole("switch", { name: "access.users.view" }));
+    fireEvent.click(within(dialog).getByRole("switch", { name: "access.roles.manage" }));
+    save(dialog);
+    expect(await within(dialog).findByText("Choose at least one permission.")).toBeTruthy();
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(0);
+  });
+
+  it("409 duplicate_name shows under Name, keeps the dialog and its input and does not reload", async () => {
+    const { calls } = await open({ update: () => json(409, { error: "duplicate_name" }) });
+    const dialog = await openEditDialog();
+    fill(dialog, "Name", "Usher");
+    save(dialog);
+    expect(await within(dialog).findByText(DUPLICATE)).toBeTruthy();
+    expect((within(dialog).getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
+      "Usher",
+    );
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
+    expect(count(calls, "/v1/access/grants/list")).toBe(1);
+    expect(screen.queryByText(/updated\.$/)).toBeNull();
+  });
+
+  it("404 says the role no longer exists and reloads", async () => {
+    const roles = startingRoles();
+    const { calls } = await open({
+      roles,
+      update: () => {
+        roles.splice(0, 1);
+        return json(404, { error: "not_found" });
+      },
+    });
+    const dialog = await openEditDialog();
+    save(dialog);
+    expect(await screen.findByText(GONE)).toBeTruthy();
+    await closed();
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list")).toBe(2);
+    });
+    await waitFor(() => {
+      expect(screen.queryByText("Ministry Leader")).toBeNull();
+    });
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
+  });
+
+  it("403 shows the permission message in the dialog and keeps it open without reloading", async () => {
+    const { calls } = await open({ update: () => json(403, { error: "forbidden" }) });
+    const dialog = await openEditDialog();
+    save(dialog);
+    expect(await within(dialog).findByText(FORBIDDEN)).toBeTruthy();
+    expect(count(calls, "/v1/access/grants/list")).toBe(1);
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
+  });
+
+  it("answers to 400, 500 and a lost connection stay in the dialog; Save can be pressed again", async () => {
+    const answers: (Response | "network")[] = [
+      json(400, { error: "invalid_name" }),
+      json(400, { error: "invalid_description" }),
+      json(400, {}),
+      json(500, { error: "boom" }),
+      "network",
+    ];
+    const { calls } = await open({
+      update: () => {
+        const next = answers.shift();
+        return next === "network" || next === undefined
+          ? (Promise.reject(new TypeError("network")) as unknown as Response)
+          : next;
+      },
+    });
+    const dialog = await openEditDialog();
+    save(dialog);
+    expect(await within(dialog).findByText("Enter a name of 1 to 100 characters.")).toBeTruthy();
+    save(dialog);
+    expect(
+      await within(dialog).findByText("Enter a description of 1 to 500 characters."),
+    ).toBeTruthy();
+    save(dialog);
+    expect(
+      await within(dialog).findByText(
+        "Check the name, description and permissions, then try again.",
+      ),
+    ).toBeTruthy();
+    save(dialog);
+    expect(
+      await within(dialog).findByText("Something went wrong. Try again in a minute."),
+    ).toBeTruthy();
+    save(dialog);
+    expect(
+      await within(dialog).findByText(
+        "Couldn't save the role. Check your connection and try again.",
+      ),
+    ).toBeTruthy();
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(5);
+    expect(count(calls, "/v1/access/grants/list")).toBe(1);
+  });
+
+  it("Escape and Cancel close the dialog without a request and return focus to Edit", async () => {
+    const { calls } = await open();
+    const edit = within(roleRow("Ministry Leader")).getByRole("button", { name: "Edit" });
+    let dialog = await openEditDialog();
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await closed();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(edit);
+    });
+    dialog = await openEditDialog();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await closed();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(edit);
+    });
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(0);
+    expect(count(calls, "/v1/access/grants/list")).toBe(1);
+  });
+
+  it("passes axe with the edit dialog open", async () => {
+    await open({ permissions: [...MANAGER] });
+    await openEditDialog();
+    const results = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(resultIds(results, "violations")).toEqual([]);
+  });
+
+  it("renders and saves once under StrictMode", async () => {
+    const { calls } = await open({}, true);
+    expect(screen.getAllByRole("button", { name: "Edit" })).toHaveLength(2);
+    const dialog = await openEditDialog();
+    save(dialog);
+    expect(await screen.findByText("Role Ministry Leader updated.")).toBeTruthy();
+    await closed();
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
+  });
+
+  // ---- stale answers: each guard has its own test
+
+  it("b2b pin 30g1: a save that is answered after the community changed does nothing", async () => {
+    const answer = deferred();
+    const { calls } = await open({
+      communities: ["parish", "cathedral"],
+      update: () => answer.promise,
+    });
+    const dialog = await openEditDialog();
+    save(dialog);
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
+    chooseCommunity("cathedral");
+    await screen.findAllByRole("button", { name: "Edit" });
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list", "cathedral")).toBe(1);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await act(async () => {
+      answer.resolve(json(200, {}));
+      await answer.promise;
+    });
+    expect(screen.queryByText(/updated\.$/)).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(count(calls, "/v1/access/grants/list")).toBe(2);
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
+  });
+
+  it("b2b pin 30g2: a refusal whose body is read after the community changed does not reopen the dialog", async () => {
+    const slow = slowBody(409);
+    const { calls } = await open({
+      communities: ["parish", "cathedral"],
+      update: () => slow.response,
+    });
+    const dialog = await openEditDialog();
+    save(dialog);
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
+    });
+    chooseCommunity("cathedral");
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list", "cathedral")).toBe(1);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await act(async () => {
+      slow.release({ error: "duplicate_name" });
+      await Promise.resolve();
+    });
+    await act(async () => {});
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByText(DUPLICATE)).toBeNull();
+    expect(count(calls, "/v1/access/grants/list")).toBe(2);
+  });
+
+  it("b2b pin 30g3: a create that is answered after the community changed neither reloads nor clears the form", async () => {
+    const answer = deferred();
+    const { calls } = await open({
+      communities: ["parish", "cathedral"],
+      create: () => answer.promise,
+    });
+    fillCreate("greeter", "Greeter", "Welcomes people");
+    fireEvent.click(screen.getByRole("button", { name: "Create custom role" }));
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/custom-roles")).toBe(1);
+    });
+    chooseCommunity("cathedral");
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list", "cathedral")).toBe(1);
+    });
+    await screen.findByRole("textbox", { name: "Custom role key" });
+    await act(async () => {
+      answer.resolve(json(200, {}));
+      await answer.promise;
+    });
+    expect(count(calls, "/v1/access/grants/list")).toBe(2);
+    expect((screen.getByRole("textbox", { name: "Name" }) as HTMLInputElement).value).toBe(
+      "Greeter",
+    );
+    expect(count(calls, "/v1/access/custom-roles")).toBe(1);
+  });
+
+  it("b2b pin 30g4: a create refusal whose body is read after the community changed shows nothing", async () => {
+    const slow = slowBody(409);
+    const { calls } = await open({
+      communities: ["parish", "cathedral"],
+      create: () => slow.response,
+    });
+    fillCreate("greeter", "Greeter", "Welcomes people");
+    fireEvent.click(screen.getByRole("button", { name: "Create custom role" }));
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/custom-roles")).toBe(1);
+    });
+    chooseCommunity("cathedral");
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list", "cathedral")).toBe(1);
+    });
+    await screen.findByRole("textbox", { name: "Custom role key" });
+    await act(async () => {
+      slow.release({ error: "duplicate_name" });
+      await Promise.resolve();
+    });
+    await act(async () => {});
+    expect(screen.queryByText(DUPLICATE)).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Name" }).getAttribute("aria-invalid")).toBeNull();
+    expect(count(calls, "/v1/access/grants/list")).toBe(2);
+  });
+
+  it("a second Save while one is pending sends nothing", async () => {
+    const answer = deferred();
+    const { calls } = await open({ update: () => answer.promise });
+    const dialog = await openEditDialog();
+    save(dialog);
+    save(dialog);
+    fireEvent.submit(
+      within(dialog).getByRole("textbox", { name: "Name" }).closest("form") as Element,
+    );
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
+    await act(async () => {
+      answer.resolve(json(200, {}));
+      await answer.promise;
+    });
+    expect(await screen.findByText("Role Ministry Leader updated.")).toBeTruthy();
+    expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
+  });
+});
