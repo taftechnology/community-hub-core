@@ -29,7 +29,7 @@ The project owner decided D1 to D7 on 2026-12-06. This ADR records D1, D2 and D4
 
 - The owner no longer runs a terminal procedure for a routine grant or revoke. The runbook opens with "Use the ops console first".
 - **A second identity.** Self refusal compares user IDs, so an operator can grant a second address they control, and a `platform_admin` can make it `platform_admin`. D1 stops it reaching `platform_security`. Accepted until two-person rules are built.
-- **Probing which addresses are operators.** Find needs `ops.operators.view` (two roles) but no fresh passkey, and answers only a user ID or "no operator". Accepted: the list already shows how many operators there are, and no address is echoed.
+- **Probing which addresses are operators.** Find needs `ops.operators.view` (two roles) but no fresh passkey, and answers only a user ID or "no operator". Accepted: the list already shows how many operators there are, and no address is echoed. Its timing can tell an address that has an account but no grant from an unknown one, because the first runs one more query; both answer the same `404`. Accepted for the same reason.
 - **A lost answer loses the code.** If the grant answer is lost, the code cannot be shown again: revoke and grant again.
 - **Rollback.** Revert the pull request. The migration is additive and old code ignores the column. Console grants are ordinary grants and stay valid.
 
