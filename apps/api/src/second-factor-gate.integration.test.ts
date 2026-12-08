@@ -218,6 +218,13 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/second-factor/reset",
   "POST /v1/ops/second-factor/setup-code/options",
   "POST /v1/ops/second-factor/setup-code",
+  "POST /v1/ops/organisations/get",
+  "POST /v1/ops/community-types/list",
+  "POST /v1/ops/communities/create/options",
+  "POST /v1/ops/communities/create",
+  "POST /v1/ops/organisations/update",
+  "POST /v1/ops/communities/update",
+  "POST /v1/ops/community-types/create",
   "GET /v1/ops/me",
   "GET /v1/ops/directory",
 ]);

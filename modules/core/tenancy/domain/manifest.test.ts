@@ -13,6 +13,10 @@ describe("core.tenancy manifest", () => {
       ports: [],
       permissions: [
         "ops.directory.view",
+        "ops.communities.view",
+        "ops.communities.create",
+        "ops.communities.edit",
+        "ops.community_types.manage",
         "ops.second_factor.reset",
         "ops.second_factor.setup_code",
       ],

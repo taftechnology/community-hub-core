@@ -1365,9 +1365,16 @@ describe("ops flow integration", () => {
         organisations: Array<{
           id: string;
           slug: string;
+          name: string | null;
           kind: string;
           region: string;
-          communities: Array<{ id: string; slug: string }>;
+          communities: Array<{
+            id: string;
+            slug: string;
+            name: string | null;
+            typeKey: string;
+            typeLabel: string;
+          }>;
         }>;
         truncated: boolean;
       };
@@ -1375,14 +1382,20 @@ describe("ops flow integration", () => {
       expect(foundOrg).toBeDefined();
       const org = foundOrg!;
       expect(Object.keys(org).sort()).toEqual(
-        ["communities", "id", "kind", "region", "slug"].sort(),
+        ["communities", "id", "kind", "name", "region", "slug"].sort(),
       );
+      expect(org.name).toBeNull();
       expect(org.slug).toBe(testOrgSlug);
       expect(org.kind).toBe("explicit");
       expect(org.region).toBe("au");
       expect(org.communities).toHaveLength(1);
       const comm = org.communities[0]!;
-      expect(Object.keys(comm).sort()).toEqual(["id", "slug"].sort());
+      expect(Object.keys(comm).sort()).toEqual(
+        ["id", "name", "slug", "typeKey", "typeLabel"].sort(),
+      );
+      expect(comm.name).toBeNull();
+      expect(comm.typeKey).toBe("church");
+      expect(comm.typeLabel).toBe("Parish / church");
       expect(comm.id).toBe(testCommId);
       expect(comm.slug).toBe(testCommSlug);
     } finally {

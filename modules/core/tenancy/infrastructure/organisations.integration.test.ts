@@ -6,7 +6,12 @@ import { beforeAll, describe, expect, it } from "vitest";
 import { applyProductMigrations, newId } from "@community-hub/db";
 import { createPlaintextDirectSql, createPlaintextPlatformSql } from "@community-hub/db/plaintext";
 
-import { getOrganisation, resolveOrCreateCommunity, updateOrganisation } from "../public/index.js";
+import {
+  findCommunityOrganisationId,
+  getOrganisation,
+  resolveOrCreateCommunity,
+  updateOrganisation,
+} from "../public/index.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -67,6 +72,25 @@ describe("organisations", () => {
         ],
       });
       expect(await getOrganisation(sql, newId())).toBeNull();
+    } finally {
+      await sql.end({ timeout: 1 });
+    }
+  });
+
+  it("finds the organisation a community belongs to, and nothing for a missing or malformed id", async () => {
+    const sql = createPlaintextPlatformSql(platformUrl(loadRuntime()));
+    try {
+      const slug = `fco-${newId().replaceAll("-", "").slice(-10)}`;
+      const created = await resolveOrCreateCommunity(sql, {
+        organisation: { new: { id: newId(), name: "Find Org", slug, several: false } },
+        community: { id: newId(), name: "Find Com", slug: `${slug}-c`, typeKey: "church" },
+      });
+      if (!created.ok) throw new Error("create failed");
+      expect(await findCommunityOrganisationId(sql, created.communityId)).toBe(
+        created.organisationId,
+      );
+      expect(await findCommunityOrganisationId(sql, newId())).toBeNull();
+      expect(await findCommunityOrganisationId(sql, "not-a-uuid")).toBeNull();
     } finally {
       await sql.end({ timeout: 1 });
     }

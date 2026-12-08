@@ -8,12 +8,22 @@ import {
   enrolmentVerifyBody,
   expiresInResponse,
   opsActivatedResponse,
+  opsCommunityCreateBody,
+  opsCommunityCreateOptionsBody,
+  opsCommunityCreateResponse,
+  opsCommunityTypeCreateBody,
+  opsCommunityTypesListBody,
+  opsCommunityTypesListResponse,
+  opsCommunityUpdateBody,
   opsDirectoryResponse,
   opsEnrolmentStartBody,
   opsEnrolmentStatusResponse,
   opsEnrolmentVerifyBody,
   opsExpiresInResponse,
   opsMeResponse,
+  opsOrganisationDetailResponse,
+  opsOrganisationGetBody,
+  opsOrganisationUpdateBody,
   opsPasskeyAuthenticateOptionsBody,
   opsPasskeyAuthenticateOptionsResponse,
   opsPasskeyAuthenticateVerifyBody,
@@ -230,9 +240,22 @@ describe("ops response schemas", () => {
           slug: "acme",
           kind: "charity",
           region: "ap-southeast-2",
+          name: "Acme",
           communities: [
-            { id: "comm-1", slug: "parish-a" },
-            { id: "comm-2", slug: "parish-b" },
+            {
+              id: "comm-1",
+              slug: "parish-a",
+              name: "Parish A",
+              typeKey: "church",
+              typeLabel: "Parish / church",
+            },
+            {
+              id: "comm-2",
+              slug: "parish-b",
+              name: null,
+              typeKey: "church",
+              typeLabel: "Parish / church",
+            },
           ],
         },
       ],
@@ -267,6 +290,7 @@ describe("ops response schemas", () => {
           {
             id: "org-1",
             slug: "acme",
+            name: null,
             kind: "charity",
             communities: [],
           },
@@ -281,9 +305,19 @@ describe("ops response schemas", () => {
           {
             id: "org-1",
             slug: "acme",
+            name: null,
             kind: "charity",
             region: "ap-southeast-2",
-            communities: [{ id: "comm-1", slug: "parish-a", extra: 1 }],
+            communities: [
+              {
+                id: "comm-1",
+                slug: "parish-a",
+                name: null,
+                typeKey: "church",
+                typeLabel: "Church",
+                extra: 1,
+              },
+            ],
           },
         ],
         truncated: false,
@@ -296,6 +330,7 @@ describe("ops response schemas", () => {
           {
             id: "org-1",
             slug: "acme",
+            name: null,
             kind: "charity",
             region: "ap-southeast-2",
             communities: [{ id: "comm-1" }],
@@ -563,5 +598,162 @@ describe("ops support set-up code schemas", () => {
         extra: 1,
       }).success,
     ).toBe(false);
+  });
+
+  describe("the community routes", () => {
+    const ORG = "11111111-1111-4111-8111-111111111111";
+    const COMMUNITY = "22222222-2222-4222-8222-222222222222";
+    const assertion = {
+      credentialId: "AQ",
+      clientDataJSON: "AQ",
+      authenticatorData: "AQ",
+      signature: "AQ",
+    };
+    const newOrganisation = {
+      organisation: {
+        new: { name: "Diocese of Example", slug: "example-diocese", several: false },
+      },
+      community: { name: "St Mary", slug: "st-mary", typeKey: "church" },
+      ownerEmail: "owner@example.test",
+      ticketReference: "SUP-1234",
+      assertion,
+    };
+
+    it("the empty-body options schema refuses any key", () => {
+      expect(opsCommunityCreateOptionsBody.safeParse({}).success).toBe(true);
+      expect(opsCommunityCreateOptionsBody.safeParse({ extra: 1 }).success).toBe(false);
+      expect(opsCommunityTypesListBody.safeParse({}).success).toBe(true);
+      expect(opsCommunityTypesListBody.safeParse({ extra: 1 }).success).toBe(false);
+    });
+
+    it("create needs an owner address for a new organisation and refuses one for an existing one", () => {
+      expect(opsCommunityCreateBody.safeParse(newOrganisation).success).toBe(true);
+      const noOwner: Record<string, unknown> = { ...newOrganisation };
+      delete noOwner.ownerEmail;
+      expect(opsCommunityCreateBody.safeParse(noOwner).success).toBe(false);
+
+      const existing = {
+        ...noOwner,
+        organisation: { existingId: ORG },
+      };
+      expect(opsCommunityCreateBody.safeParse(existing).success).toBe(true);
+      expect(
+        opsCommunityCreateBody.safeParse({ ...existing, ownerEmail: "owner@example.test" }).success,
+      ).toBe(false);
+    });
+
+    it("create is strict at every level and needs a ticket and an assertion", () => {
+      expect(opsCommunityCreateBody.safeParse({ ...newOrganisation, extra: 1 }).success).toBe(
+        false,
+      );
+      expect(
+        opsCommunityCreateBody.safeParse({
+          ...newOrganisation,
+          organisation: { new: { ...newOrganisation.organisation.new, extra: 1 } },
+        }).success,
+      ).toBe(false);
+      expect(
+        opsCommunityCreateBody.safeParse({
+          ...newOrganisation,
+          community: { ...newOrganisation.community, extra: 1 },
+        }).success,
+      ).toBe(false);
+      expect(
+        opsCommunityCreateBody.safeParse({ ...newOrganisation, ticketReference: "no" }).success,
+      ).toBe(false);
+      const noAssertion: Record<string, unknown> = { ...newOrganisation };
+      delete noAssertion.assertion;
+      expect(opsCommunityCreateBody.safeParse(noAssertion).success).toBe(false);
+      // Both a new and an existing organisation at once is not allowed.
+      expect(
+        opsCommunityCreateBody.safeParse({
+          ...newOrganisation,
+          organisation: { ...newOrganisation.organisation, existingId: ORG },
+        }).success,
+      ).toBe(false);
+      expect(
+        opsCommunityCreateBody.safeParse({ ...newOrganisation, organisation: { existingId: "x" } })
+          .success,
+      ).toBe(false);
+    });
+
+    it("the create answer holds ids and the owner state only", () => {
+      const answer = { organisationId: ORG, communityId: COMMUNITY, owner: "marked" };
+      expect(opsCommunityCreateResponse.safeParse(answer).success).toBe(true);
+      expect(opsCommunityCreateResponse.safeParse({ ...answer, owner: "none" }).success).toBe(true);
+      expect(opsCommunityCreateResponse.safeParse({ ...answer, owner: "other" }).success).toBe(
+        false,
+      );
+      expect(
+        opsCommunityCreateResponse.safeParse({ ...answer, ownerEmail: "owner@example.test" })
+          .success,
+      ).toBe(false);
+    });
+
+    it("update bodies are strict and an update names something to change", () => {
+      expect(
+        opsOrganisationUpdateBody.safeParse({ organisationId: ORG, name: "New" }).success,
+      ).toBe(true);
+      expect(
+        opsOrganisationUpdateBody.safeParse({ organisationId: ORG, name: "New", extra: 1 }).success,
+      ).toBe(false);
+      expect(
+        opsOrganisationUpdateBody.safeParse({ organisationId: "x", name: "New" }).success,
+      ).toBe(false);
+      expect(opsCommunityUpdateBody.safeParse({ communityId: COMMUNITY, name: "N" }).success).toBe(
+        true,
+      );
+      expect(
+        opsCommunityUpdateBody.safeParse({
+          communityId: COMMUNITY,
+          typeKey: "church",
+          verticalPack: "faith-church",
+        }).success,
+      ).toBe(true);
+      expect(opsCommunityUpdateBody.safeParse({ communityId: COMMUNITY }).success).toBe(false);
+      expect(
+        opsCommunityUpdateBody.safeParse({ communityId: COMMUNITY, name: "N", extra: 1 }).success,
+      ).toBe(false);
+    });
+
+    it("the type bodies and answers are strict", () => {
+      const body = { key: "church", label: "Parish / church", defaultVerticalPack: "faith-church" };
+      expect(opsCommunityTypeCreateBody.safeParse(body).success).toBe(true);
+      expect(opsCommunityTypeCreateBody.safeParse({ ...body, extra: 1 }).success).toBe(false);
+      expect(opsCommunityTypeCreateBody.safeParse({ key: "church" }).success).toBe(false);
+      const row = { ...body, communityCount: 2 };
+      expect(opsCommunityTypesListResponse.safeParse([row]).success).toBe(true);
+      expect(opsCommunityTypesListResponse.safeParse([{ ...row, extra: 1 }]).success).toBe(false);
+      expect(opsCommunityTypesListResponse.safeParse({ types: [row] }).success).toBe(false);
+    });
+
+    it("the organisation get body and detail answer are strict", () => {
+      expect(opsOrganisationGetBody.safeParse({ organisationId: ORG }).success).toBe(true);
+      expect(opsOrganisationGetBody.safeParse({ organisationId: "x" }).success).toBe(false);
+      expect(opsOrganisationGetBody.safeParse({ organisationId: ORG, extra: 1 }).success).toBe(
+        false,
+      );
+      const detail = {
+        id: ORG,
+        slug: "example-diocese",
+        name: null,
+        kind: "implicit",
+        region: "au",
+        communities: [
+          {
+            id: COMMUNITY,
+            slug: "st-mary",
+            name: "St Mary",
+            typeKey: "church",
+            typeLabel: "Parish / church",
+            verticalPack: "faith-church",
+          },
+        ],
+      };
+      expect(opsOrganisationDetailResponse.safeParse(detail).success).toBe(true);
+      expect(opsOrganisationDetailResponse.safeParse({ ...detail, owner: "x" }).success).toBe(
+        false,
+      );
+    });
   });
 });

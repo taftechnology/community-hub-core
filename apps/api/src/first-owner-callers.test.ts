@@ -5,8 +5,9 @@ import ts from "typescript";
 import { describe, expect, it } from "vitest";
 
 // The first-owner step marks the new owner for a set-up code (ADR 0024 points 8 and 10) and takes
-// the organisation's first owner grant. Only provision-owner (and, from task 6, the ops create
-// route) may reach it: this test pins the importers and the call sites, not only the imports.
+// the organisation's first owner grant. Only provision-owner and the ops create route may reach it,
+// and the route only inside its new-organisation branch: this test pins the importers and the call
+// sites, not only the imports.
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const SKIP_DIRS = new Set(["node_modules", "dist", "build", "coverage", ".turbo"]);
@@ -14,6 +15,8 @@ const PRODUCTION_ROOTS = ["apps", "modules", "packages"];
 
 const FIRST_OWNER_FILE = "apps/api/src/first-owner.ts";
 const PROVISION_OWNER_FILE = "apps/api/src/provision-owner.ts";
+const OPS_COMMUNITY_ROUTES_FILE = "apps/api/src/ops-community-routes.ts";
+const CREATE_ROUTE = "/v1/ops/communities/create";
 const BOOTSTRAP = "bootstrapFirstOwner";
 // A module specifier naming first-owner, by relative path or by any alias ending in it.
 const FIRST_OWNER_SPECIFIER = /(^|\/)first-owner(\.js|\.ts)?$/;
@@ -93,6 +96,25 @@ function enclosingRoute(node: ts.Node): string | undefined {
   return undefined;
 }
 
+// True when the node sits in the `then` branch of an `if ("new" in <...>organisation)`. An else
+// branch, the code after the if, or any other condition does not count.
+function inNewOrganisationBranch(node: ts.Node): boolean {
+  for (
+    let child = node, parent = node.parent;
+    parent !== undefined;
+    child = parent, parent = parent.parent
+  ) {
+    if (
+      ts.isIfStatement(parent) &&
+      parent.thenStatement === child &&
+      /^"new"\s+in\s+[\w.]*organisation$/.test(parent.expression.getText())
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** Files that import, dynamically import or re-export first-owner, other than first-owner itself. */
 function importers(files: SourceFile[]): string[] {
   return files
@@ -106,8 +128,10 @@ function importers(files: SourceFile[]): string[] {
 }
 
 /** Every call of bootstrapFirstOwner outside first-owner itself, with the route it sits in. */
-function callSites(files: SourceFile[]): { file: string; route: string | undefined }[] {
-  const sites: { file: string; route: string | undefined }[] = [];
+type CallSite = { file: string; route: string | undefined; newBranch: boolean };
+
+function callSites(files: SourceFile[]): CallSite[] {
+  const sites: CallSite[] = [];
   for (const { rel, text } of files) {
     if (rel === FIRST_OWNER_FILE || !text.includes(BOOTSTRAP)) {
       continue;
@@ -117,7 +141,11 @@ function callSites(files: SourceFile[]): { file: string; route: string | undefin
     const visit = (node: ts.Node): void => {
       if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
         if (node.expression.text === BOOTSTRAP) {
-          sites.push({ file: rel, route: enclosingRoute(node) });
+          sites.push({
+            file: rel,
+            route: enclosingRoute(node),
+            newBranch: inNewOrganisationBranch(node),
+          });
         }
       }
       ts.forEachChild(node, visit);
@@ -128,22 +156,27 @@ function callSites(files: SourceFile[]): { file: string; route: string | undefin
 }
 
 describe("the first-owner step has fixed callers", () => {
-  it("is imported only by provision-owner", () => {
+  it("is imported only by provision-owner and the ops create route", () => {
     const files = productionSources();
-    // The scan did read the step and its caller.
+    // The scan did read the step and its callers.
     expect(files.map(({ rel }) => rel)).toContain(FIRST_OWNER_FILE);
     expect(files.map(({ rel }) => rel)).toContain(PROVISION_OWNER_FILE);
-    expect(importers(files)).toEqual([PROVISION_OWNER_FILE]);
+    expect(files.map(({ rel }) => rel)).toContain(OPS_COMMUNITY_ROUTES_FILE);
+    expect(importers(files)).toEqual([OPS_COMMUNITY_ROUTES_FILE, PROVISION_OWNER_FILE]);
   });
 
-  it("is called only by provision-owner, outside any route", () => {
+  it("is called by provision-owner outside any route, and by the create route alone, in its new-organisation branch", () => {
     expect(callSites(productionSources())).toEqual([
-      { file: PROVISION_OWNER_FILE, route: undefined },
+      { file: OPS_COMMUNITY_ROUTES_FILE, route: CREATE_ROUTE, newBranch: true },
+      { file: PROVISION_OWNER_FILE, route: undefined, newBranch: false },
     ]);
   });
 
   describe("the scan catches the ways round it", () => {
-    const base: SourceFile[] = [{ rel: PROVISION_OWNER_FILE, text: `import "./first-owner.js";` }];
+    const base: SourceFile[] = [
+      { rel: PROVISION_OWNER_FILE, text: `import "./first-owner.js";` },
+      { rel: OPS_COMMUNITY_ROUTES_FILE, text: `import "./first-owner.js";` },
+    ];
     const cases: Record<string, string> = {
       "a static import": `import { bootstrapFirstOwner } from "./first-owner.js";`,
       "a dynamic import": `const m = await import("./first-owner.js");`,
@@ -154,15 +187,43 @@ describe("the first-owner step has fixed callers", () => {
     for (const [name, text] of Object.entries(cases)) {
       it(`flags ${name} from a third file`, () => {
         const files = [...base, { rel: "apps/api/src/third.ts", text }];
-        expect(importers(files)).toEqual([PROVISION_OWNER_FILE, "apps/api/src/third.ts"]);
+        expect(importers(files)).toEqual([
+          OPS_COMMUNITY_ROUTES_FILE,
+          PROVISION_OWNER_FILE,
+          "apps/api/src/third.ts",
+        ]);
       });
     }
 
     it("flags a call in a route", () => {
       const route = `export const routes = [{ pattern: "/v1/ops/x", handle: async () => { await bootstrapFirstOwner(d, i); } }];`;
       expect(callSites([{ rel: "apps/api/src/ops-routes.ts", text: route }])).toEqual([
-        { file: "apps/api/src/ops-routes.ts", route: "/v1/ops/x" },
+        { file: "apps/api/src/ops-routes.ts", route: "/v1/ops/x", newBranch: false },
       ]);
+    });
+
+    it("tells the new-organisation branch from an else branch, a call after the if, and another condition", () => {
+      const routeWith = (body: string): string =>
+        `export const routes = [{ pattern: "${CREATE_ROUTE}", handle: async (body) => { ${body} } }];`;
+      const siteFor = (body: string): CallSite[] =>
+        callSites([{ rel: OPS_COMMUNITY_ROUTES_FILE, text: routeWith(body) }]);
+      const call = "await bootstrapFirstOwner(d, i);";
+
+      expect(siteFor(`if ("new" in body.organisation) { ${call} }`)).toEqual([
+        { file: OPS_COMMUNITY_ROUTES_FILE, route: CREATE_ROUTE, newBranch: true },
+      ]);
+      for (const text of [
+        `if ("new" in body.organisation) { a(); } else { ${call} }`,
+        `if ("new" in body.organisation) { a(); } ${call}`,
+        `${call}`,
+        `if ("existingId" in body.organisation) { ${call} }`,
+        `if (other) { ${call} }`,
+        `if (!("new" in body.organisation)) { ${call} }`,
+      ]) {
+        expect(siteFor(text), text).toEqual([
+          { file: OPS_COMMUNITY_ROUTES_FILE, route: CREATE_ROUTE, newBranch: false },
+        ]);
+      }
     });
   });
 });

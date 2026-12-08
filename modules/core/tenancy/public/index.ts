@@ -1,3 +1,10 @@
+import { defineAuditAction, defineAuditPurpose } from "@community-hub/kernel/module";
+
+// Written at an organisation's own scope when an operator adds a community to it, so its owners see
+// it (spec D6). Three segments each: the audit table's check allows no more.
+defineAuditAction("tenancy.community.added");
+defineAuditPurpose("tenancy.community.added");
+
 export { ImplicitOrganisationError } from "../domain/error.js";
 export {
   createImplicitOrganisation,
@@ -21,6 +28,7 @@ export {
   type UpdateCommunityResult,
 } from "../infrastructure/community-writes.js";
 export {
+  findCommunityOrganisationId,
   getOrganisation,
   updateOrganisation,
   type OrganisationDetail,

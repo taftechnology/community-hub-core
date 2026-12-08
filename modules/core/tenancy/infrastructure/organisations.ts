@@ -108,3 +108,17 @@ export async function updateOrganisation(
     return rows.length === 0 ? { ok: false, error: "not_found" } : { ok: true };
   });
 }
+
+// The organisation a community belongs to, for an operator event that names both. Platform data only.
+export async function findCommunityOrganisationId(
+  db: PlatformDb,
+  communityId: string,
+): Promise<string | null> {
+  if (!isUuid(communityId)) {
+    return null;
+  }
+  const rows = await db<{ organisation_id: string }[]>`
+    select organisation_id from platform.communities where id = ${communityId}::uuid
+  `;
+  return rows[0]?.organisation_id ?? null;
+}

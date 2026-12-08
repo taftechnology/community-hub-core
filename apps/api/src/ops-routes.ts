@@ -45,6 +45,7 @@ import { listDirectory } from "@community-hub/tenancy";
 import { adminRpIdFrom } from "./auth-routes.js";
 import type { Checkout } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
+import { opsCommunityRoutes } from "./ops-community-routes.js";
 import {
   clearCookie,
   clearSessionCookies,
@@ -72,12 +73,31 @@ type OpsSql = Parameters<typeof startOperatorEnrolment>[0];
 // `identity`). Only the support reset route uses it (pin 40).
 type AppSql = Parameters<typeof withUnscopedAppTransaction>[0];
 
+// `ops.directory.view` and `ops.communities.view` are the same check for the same three roles. The
+// directory route keeps asking for the first; only the new read routes ask for the second. The three
+// community writes belong to `platform_admin` alone, and `platform_admin` still holds neither the
+// reset nor the set-up code, so the operator who marks a first owner is never the one who issues
+// the code (spec "Rules touched", separation of duties).
 export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map([
-  ["platform_admin", ["ops.directory.view"]],
-  ["platform_support", ["ops.directory.view"]],
+  [
+    "platform_admin",
+    [
+      "ops.directory.view",
+      "ops.communities.view",
+      "ops.communities.create",
+      "ops.communities.edit",
+      "ops.community_types.manage",
+    ],
+  ],
+  ["platform_support", ["ops.directory.view", "ops.communities.view"]],
   [
     "platform_security",
-    ["ops.directory.view", "ops.second_factor.reset", "ops.second_factor.setup_code"],
+    [
+      "ops.directory.view",
+      "ops.communities.view",
+      "ops.second_factor.reset",
+      "ops.second_factor.setup_code",
+    ],
   ],
 ]);
 
@@ -758,5 +778,29 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         }
       },
     },
+    // Read on use, like the guard: the deps may resolve lazily.
+    ...opsCommunityRoutes(
+      {
+        get checkout() {
+          return deps.checkout;
+        },
+        get appCheckout() {
+          return deps.appCheckout;
+        },
+        get kms() {
+          return deps.kms;
+        },
+        get keyArn() {
+          return deps.keyArn;
+        },
+        get now() {
+          return deps.now;
+        },
+        get log() {
+          return deps.log;
+        },
+      },
+      guard,
+    ),
   ];
 }
