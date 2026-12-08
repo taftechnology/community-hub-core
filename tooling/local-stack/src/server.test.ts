@@ -1,0 +1,331 @@
+import { createHmac } from "node:crypto";
+import { request as httpsRequest } from "node:https";
+
+import { bootstrapOwner } from "@community-hub/access";
+import { setMode } from "@community-hub/billing";
+import { withAppTransaction, newId } from "@community-hub/db";
+import { assignPlan } from "@community-hub/entitlements";
+import { withRequest } from "@community-hub/kernel";
+import {
+  isProofInboxDomain,
+  SEED_CATALOGUE_ITEMS,
+  TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS,
+} from "@community-hub/api/local-seams";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { createRehearsalCerts, hasOpenssl, type RehearsalCerts } from "./certs.js";
+import { dockerAvailable, startPostgres, type LocalPostgres } from "./compose.js";
+import { LocalStackError } from "./errors.js";
+import { signWebhook } from "./stripe-fake.js";
+import { seedBilling, STARTER_PLAN } from "./seed.js";
+import { buildLocalEnv, startLocalStack, type LocalStack } from "./server.js";
+
+// Not 54329 (the rehearsal's own) and not 54339 (compose.test.ts), so a test never meets a rehearsal.
+const POSTGRES_PORT = 54349;
+
+const passwords = { app: "a", identity: "b", platform: "c" };
+
+describe("the stack refuses names that are not .localhost", () => {
+  it.each([
+    { api: "api.example.com" },
+    { auth: "auth.au.example.test" },
+    { webhooks: "webhooks.localhost.evil.io" },
+    { ops: "localhost" },
+    { admin: "admin.example.org" },
+    { checkout: "checkout.stripe.com" },
+  ])("buildLocalEnv refuses %j", (hostnames) => {
+    expect(() =>
+      buildLocalEnv({ hostnames, postgresPort: POSTGRES_PORT, database: "hub", passwords }),
+    ).toThrowError(expect.objectContaining({ name: "LocalStackError", code: "hostname" }));
+  });
+
+  it("startLocalStack refuses before it touches Docker, a port or a certificate", async () => {
+    const attempt = startLocalStack({
+      certs: {} as RehearsalCerts,
+      postgres: { port: POSTGRES_PORT, user: "hub", password: "x", database: "hub" },
+      hostnames: { api: "api.example.com" },
+      proxyPort: 0,
+    });
+    await expect(attempt).rejects.toBeInstanceOf(LocalStackError);
+    await expect(attempt).rejects.toMatchObject({ code: "hostname" });
+  });
+
+  it("builds a staging environment on .localhost names with the proof inbox domain", () => {
+    const { env } = buildLocalEnv({
+      postgresPort: POSTGRES_PORT,
+      database: "hub",
+      passwords,
+    });
+    expect(env).toMatchObject({
+      COMMUNITY_HUB_ENVIRONMENT: "staging",
+      PROOF_INBOX_DOMAIN: "inbox.proof.localhost",
+      API_HOSTNAME: "api.localhost",
+      ADMIN_ORIGIN: "https://admin.localhost",
+      PGHOST: "localhost",
+    });
+    expect(env.BILLING_SECRET_ARN).toMatch(/:000000000000:secret:.+-billing-[A-Za-z0-9]{6}$/);
+  });
+
+  it("gives a proof inbox domain that the API's own validator accepts", () => {
+    const { env } = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
+    const domain = env.PROOF_INBOX_DOMAIN;
+    expect(domain).toBeDefined();
+    expect(isProofInboxDomain(domain ?? "")).toBe(true);
+    // A bare `inbox.localhost` has too few labels for the staging contract.
+    expect(isProofInboxDomain("inbox.localhost")).toBe(false);
+    // The proxy and the resolver rules still serve only `.localhost` names.
+    expect(domain?.endsWith(".localhost")).toBe(true);
+  });
+});
+
+const BASE32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+function totp(secret: string, at: Date): string {
+  let bits = 0;
+  let acc = 0;
+  const key: number[] = [];
+  for (const ch of secret.replace(/=+$/u, "").toUpperCase()) {
+    acc = (acc << 5) | BASE32.indexOf(ch);
+    bits += 5;
+    if (bits >= 8) {
+      bits -= 8;
+      key.push((acc >>> bits) & 0xff);
+    }
+  }
+  const msg = Buffer.alloc(8);
+  msg.writeBigUInt64BE(BigInt(Math.floor(at.getTime() / 30_000)));
+  const mac = createHmac("sha1", Buffer.from(key)).update(msg).digest();
+  const offset = (mac[mac.length - 1] ?? 0) & 0x0f;
+  const bin = mac.readUInt32BE(offset) & 0x7fffffff;
+  return String(bin % 1_000_000).padStart(6, "0");
+}
+
+const docker = dockerAvailable();
+if (!docker) {
+  console.warn("docker is not running: skipping the local stack test.");
+}
+
+describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
+  let certs: RehearsalCerts;
+  let pg: LocalPostgres;
+  let stack: LocalStack;
+
+  beforeAll(async () => {
+    certs = createRehearsalCerts();
+    pg = await startPostgres({ certs, port: POSTGRES_PORT });
+    stack = await startLocalStack({ certs, postgres: pg, proxyPort: 0 });
+  });
+
+  afterAll(async () => {
+    await stack?.stop();
+    await pg?.stop();
+    certs?.dispose();
+  });
+
+  function via(
+    name: string,
+    method: "GET" | "POST",
+    path: string,
+    options: {
+      body?: unknown;
+      raw?: string;
+      token?: string;
+      headers?: Record<string, string>;
+    } = {},
+  ): Promise<{ status: number; text: string; location?: string | undefined }> {
+    const payload =
+      options.raw ?? (options.body === undefined ? undefined : JSON.stringify(options.body));
+    return new Promise((resolve, reject) => {
+      const req = httpsRequest(
+        {
+          host: "127.0.0.1",
+          port: stack.proxy.port,
+          method,
+          path,
+          servername: name,
+          ca: certs.caCertPem,
+          headers: {
+            host: name,
+            ...(payload === undefined
+              ? {}
+              : {
+                  "content-type": "application/json",
+                  "content-length": Buffer.byteLength(payload),
+                }),
+            ...(options.token === undefined ? {} : { authorization: `Bearer ${options.token}` }),
+            ...options.headers,
+          },
+        },
+        (res) => {
+          const chunks: Buffer[] = [];
+          res.on("data", (chunk: Buffer) => chunks.push(chunk));
+          res.on("end", () =>
+            resolve({
+              status: res.statusCode ?? 0,
+              text: Buffer.concat(chunks).toString("utf8"),
+              location: res.headers.location,
+            }),
+          );
+        },
+      );
+      req.on("error", reject);
+      req.end(payload);
+    });
+  }
+
+  it("listens on loopback only, through the proxy", () => {
+    expect(stack.api.host).toBe("127.0.0.1");
+    expect(stack.proxy.host).toBe("127.0.0.1");
+    expect(stack.env.COMMUNITY_HUB_ENVIRONMENT).toBe("staging");
+  });
+
+  it("sends a sign-in code to the sink, not to anyone", async () => {
+    const email = `code-${newId().slice(0, 8)}@example.test`;
+    const started = await via("auth.localhost", "POST", "/v1/auth/email-otp/start", {
+      body: { email },
+    });
+    expect(started.status).toBe(204);
+    expect(stack.sink.newestCode(email)).toMatch(/^[0-9]{8}$/);
+  });
+
+  it("takes a fake checkout from seed to an active subscription the status route reports", async () => {
+    await seedBilling(stack.platform, stack.stripe.port);
+
+    const orgId = newId();
+    const communityId = newId();
+    const slug = `local-${orgId.slice(0, 8)}`;
+    await stack.platform.begin(async (tx) => {
+      await tx`insert into platform.organisations (id, slug, region, kind) values (${orgId}, ${slug}, 'au', 'implicit')`;
+      await tx`insert into platform.communities (id, organisation_id, slug, region) values (${communityId}, ${orgId}, ${slug}, 'au')`;
+    });
+    await assignPlan(stack.platform, {
+      organisationId: orgId,
+      planKey: STARTER_PLAN.key,
+      now: new Date(),
+    });
+    await setMode(stack.platform, orgId, "self_serve");
+
+    // Sign in as the owner over the real routes, with the code from the sink.
+    const email = `owner-${orgId.slice(0, 8)}@example.test`;
+    expect(
+      (await via("auth.localhost", "POST", "/v1/auth/email-otp/start", { body: { email } })).status,
+    ).toBe(204);
+    const verified = await via("auth.localhost", "POST", "/v1/auth/email-otp/verify", {
+      body: { email, code: stack.sink.newestCode(email) },
+    });
+    expect(verified.status).toBe(200);
+    const pre = JSON.parse(verified.text) as { accessToken: string; secondFactor: string };
+    expect(pre.secondFactor).toBe("setup");
+    const setup = await via("auth.localhost", "POST", "/v1/auth/second-factor/totp/start", {
+      body: {},
+      token: pre.accessToken,
+    });
+    expect(setup.status).toBe(200);
+    const enrolled = await via("auth.localhost", "POST", "/v1/auth/second-factor/totp/confirm", {
+      body: { code: totp((JSON.parse(setup.text) as { secret: string }).secret, new Date()) },
+      token: pre.accessToken,
+    });
+    expect(enrolled.status).toBe(200);
+    const session = JSON.parse(enrolled.text) as { userId: string; accessToken: string };
+
+    const app = stack.openSql("app");
+    await withRequest({ requestId: newId() }, () =>
+      withAppTransaction(app, { orgId, communityId }, (tx) =>
+        bootstrapOwner(tx, {
+          now: new Date(),
+          userId: session.userId,
+          actorUserId: session.userId,
+        }),
+      ),
+    );
+
+    const status = (token: string) =>
+      via("api.localhost", "POST", "/v1/billing/status", {
+        body: { communitySlug: slug },
+        token,
+      });
+    expect(JSON.parse((await status(session.accessToken)).text)).toMatchObject({ state: "none" });
+
+    const created = await via("api.localhost", "POST", "/v1/billing/checkout", {
+      body: { communitySlug: slug, planKey: STARTER_PLAN.key },
+      token: session.accessToken,
+    });
+    expect(created.status).toBe(200);
+    const { url } = JSON.parse(created.text) as { url: string };
+    expect(url).toMatch(/^https:\/\/checkout\.localhost\/pay\/cs_test_local_[0-9a-f]{16}$/);
+
+    const pagePath = new URL(url).pathname;
+    const page = await via("checkout.localhost", "GET", pagePath);
+    expect(page.status).toBe(200);
+    expect(page.text).toContain("Pay");
+    const paid = await via("checkout.localhost", "POST", pagePath);
+    expect(paid.status).toBe(303);
+    expect(paid.location).toBe("https://admin.localhost/?billing=done");
+
+    const after = JSON.parse((await status(session.accessToken)).text) as Record<string, unknown>;
+    expect(after).toMatchObject({
+      state: "ok",
+      planKey: STARTER_PLAN.key,
+      quantity: 1,
+      canManage: true,
+    });
+    const [account] = await stack.platform<{ stripe_status: string }[]>`
+      select stripe_status from platform.billing_accounts where organisation_id = ${orgId}
+    `;
+    expect(account?.stripe_status).toBe("active");
+  });
+
+  it("seeds exactly the catalogue billing-admin seeds, with its amounts", async () => {
+    const prices: { lookupKey: string; unitAmount: number }[] = [];
+    const port = {
+      ...stack.stripe.port,
+      ensurePrice: (input: Parameters<typeof stack.stripe.port.ensurePrice>[0]) => {
+        prices.push({ lookupKey: input.lookupKey, unitAmount: input.unitAmount });
+        return stack.stripe.port.ensurePrice(input);
+      },
+    };
+    await seedBilling(stack.platform, port);
+    expect(prices).toEqual(
+      SEED_CATALOGUE_ITEMS.map((item) => ({
+        lookupKey: item.key,
+        unitAmount: TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS[item.key],
+      })),
+    );
+  });
+
+  describe("the webhook route", () => {
+    const event = JSON.stringify({
+      id: "evt_local_forged",
+      type: "checkout.session.completed",
+      data: {
+        object: {
+          id: "cs_forged",
+          client_reference_id: "33333333-3333-4333-8333-333333333333",
+          customer: "cus_forged",
+          subscription: "sub_forged",
+        },
+      },
+    });
+    const post = (signature: string | undefined) =>
+      via("webhooks.localhost", "POST", "/v1/stripe/webhook", {
+        raw: event,
+        headers: signature === undefined ? {} : { "stripe-signature": signature },
+      });
+
+    it("refuses an event signed with another secret", async () => {
+      const wrong = signWebhook("whsec_not_the_one", Buffer.from(event), new Date());
+      expect((await post(wrong)).status).toBe(400);
+    });
+
+    it("refuses a malformed signature and a missing one", async () => {
+      expect((await post("t=1,v1=00")).status).toBe(400);
+      expect((await post(undefined)).status).toBe(400);
+    });
+
+    it("recorded nothing for the refused events", async () => {
+      const rows = await stack.platform<{ n: number }[]>`
+        select count(*)::int as n from platform.billing_stripe_events where event_id = 'evt_local_forged'
+      `;
+      expect(rows[0]?.n).toBe(0);
+    });
+  });
+});

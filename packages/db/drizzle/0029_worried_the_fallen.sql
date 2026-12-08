@@ -1,0 +1,2 @@
+ALTER TABLE "identity"."second_factor_events" DROP CONSTRAINT "second_factor_events_event";--> statement-breakpoint
+ALTER TABLE "identity"."second_factor_events" ADD CONSTRAINT "second_factor_events_event" CHECK ("identity"."second_factor_events"."event" in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_accepted', 'setup_code_issued_by_support', 'setup_code_issued_by_provision'));

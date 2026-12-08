@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -22,11 +22,16 @@ const ACCOUNT = "123456789012";
 const SCREEN_A = `https://admin.${ZONE}/people?tab=1#x`;
 const SCREEN_B = `https://admin.${ZONE}/people/0a1b2c3d-1111-2222-3333-444455556666/edit`;
 
+const tempFolders: string[] = [];
+
 beforeEach(() => {
   setKnownValues({ zone: ZONE, accountId: ACCOUNT, communitySlug: SLUG });
 });
 afterEach(() => {
   clearKnownValues();
+  for (const folder of tempFolders.splice(0)) {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 describe("safePath", () => {
@@ -140,6 +145,7 @@ describe("collector", () => {
 describe("the kept report", () => {
   it("never holds a hostname, query string, id segment or address, whatever the page sent", () => {
     const base = mkdtempSync(join(tmpdir(), "proof-diagnostics-test-"));
+    tempFolders.push(base);
     const out = createOut({
       stdout: { write: () => undefined },
       stderr: { write: () => undefined },

@@ -19,12 +19,17 @@ export interface JourneyResult {
 
 export interface Report {
   run: string;
+  /** Set for a run that names its target (a local rehearsal). */
+  target?: "staging" | "local";
   journeys: JourneyResult[];
 }
 
 export interface Evidence {
   dir: string;
   writeReport(report: Report): void;
+  /** Says that every journey finished, so the folder may be deleted at exit unless --keep. */
+  markClean(): void;
+  isClean(): boolean;
   cleanup(): void;
 }
 
@@ -44,6 +49,7 @@ export function reportMarkdown(report: Report): string {
   return [
     `# Proof report: ${report.run}`,
     "",
+    ...(report.target === undefined ? [] : [`target: ${report.target}`, ""]),
     "| Journey | Result | Time | Checks |",
     "| --- | --- | --- | --- |",
     ...rows,
@@ -76,7 +82,7 @@ function realPathOfNearest(path: string): string {
  * True when the path is the repository or anywhere under it, after symlinks are resolved and, on
  * macOS and Windows, with case ignored. Evidence must never land in git.
  */
-function isInsideRepository(path: string): boolean {
+export function isInsideRepository(path: string): boolean {
   const fold = (value: string): string =>
     process.platform === "darwin" || process.platform === "win32" ? value.toLowerCase() : value;
   const from = relative(fold(realPathOfNearest(REPO_ROOT)), fold(realPathOfNearest(path)));
@@ -87,25 +93,52 @@ function isInsideRepository(path: string): boolean {
  * The folder for one run: mode 0700, inside PROOF_OUT or the temp folder, named for the run. Only
  * that folder is ever deleted. Reports are written through the output filter and the run's `Out`.
  */
+/** Where a run's evidence folder is: PROOF_OUT or the temp folder, then `ch-proof-<run>`. */
+export function evidenceDirFor(runId: string, env: NodeJS.ProcessEnv): string {
+  const configured = env.PROOF_OUT;
+  const base = configured !== undefined && configured !== "" ? configured : tmpdir();
+  return join(base, `ch-proof-${runId}`);
+}
+
 export function createEvidence(options: {
   runId: string;
   keep: boolean;
   env: NodeJS.ProcessEnv;
   out: Out;
+  /** A folder an earlier run kept, reused by a resume. It must be a `ch-proof-` folder. */
+  existingDir?: string;
 }): Evidence {
   if (!/^[A-Za-z0-9][A-Za-z0-9-]*$/.test(options.runId)) {
     throw new Error("run id must be a plain name");
   }
-  const configured = options.env.PROOF_OUT;
-  const base = configured !== undefined && configured !== "" ? configured : tmpdir();
-  if (isInsideRepository(base)) {
-    throw new Error("PROOF_OUT must be outside the repository");
+  let dir: string;
+  if (options.existingDir !== undefined) {
+    dir = resolve(options.existingDir);
+    if (!basename(dir).startsWith("ch-proof-")) {
+      throw new Error("the folder is not a proof folder");
+    }
+    if (isInsideRepository(dir)) {
+      throw new Error("the proof folder must be outside the repository");
+    }
+  } else {
+    const configured = options.env.PROOF_OUT;
+    const base = configured !== undefined && configured !== "" ? configured : tmpdir();
+    if (isInsideRepository(base)) {
+      throw new Error("PROOF_OUT must be outside the repository");
+    }
+    dir = join(base, `ch-proof-${options.runId}`);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    chmodSync(dir, 0o700);
   }
-  const dir = join(base, `ch-proof-${options.runId}`);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  chmodSync(dir, 0o700);
+  let clean = false;
   return {
     dir,
+    markClean() {
+      clean = true;
+    },
+    isClean() {
+      return clean;
+    },
     writeReport(report) {
       // Both texts are checked before either file is written.
       const json = options.out.json(report);
@@ -121,27 +154,89 @@ export function createEvidence(options: {
   };
 }
 
+/** The longest an async cleanup may take once a signal arrives. Then the process exits anyway. */
+export const CLEANUP_CAP_MS = 15_000;
+
 /** The part of `process` the cleanup uses, so a test can give it a fake. */
 export interface ExitSource {
-  once(event: "exit" | "SIGINT" | "SIGTERM", listener: () => void): unknown;
+  once(event: "exit" | "SIGINT" | "SIGTERM" | "SIGHUP", listener: () => void): unknown;
   exit(code: number): unknown;
+  off?(event: "SIGINT" | "SIGTERM" | "SIGHUP", listener: () => void): unknown;
 }
 
 /**
- * Deletes the run's folder when the process exits or is stopped with Ctrl-C or a terminate
- * signal, unless the run was started with --keep. A signal exits 130 or 143, the shell's codes.
+ * On Ctrl-C, a terminate signal or a hang-up (a closed terminal), runs the cleanup and then exits 130,
+ * 143 or 129, the shell's codes.
+ * A cleanup that returns a promise is awaited first, for at most `capMs`, and a cleanup that
+ * fails does not stop the exit. When the cap wins, `onCapped` is called once before the exit, so
+ * the caller can say the cleanup was not confirmed. A synchronous cleanup exits at once. Returns a function that takes
+ * the listeners off again.
  */
-export function cleanupAtExit(evidence: Evidence, proc: ExitSource = process): void {
-  proc.once("exit", () => {
-    evidence.cleanup();
-  });
+export function runAtSignal(
+  proc: ExitSource,
+  cleanup: () => void | Promise<void>,
+  capMs: number = CLEANUP_CAP_MS,
+  onCapped?: () => void,
+): () => void {
+  const added: { signal: "SIGINT" | "SIGTERM" | "SIGHUP"; listener: () => void }[] = [];
   for (const [signal, code] of [
     ["SIGINT", 130],
     ["SIGTERM", 143],
+    ["SIGHUP", 129],
   ] as const) {
-    proc.once(signal, () => {
-      evidence.cleanup();
-      proc.exit(code);
-    });
+    const listener = (): void => {
+      let pending: void | Promise<void>;
+      try {
+        pending = cleanup();
+      } catch {
+        pending = undefined;
+      }
+      if (!(pending instanceof Promise)) {
+        proc.exit(code);
+        return;
+      }
+      let timer: NodeJS.Timeout | undefined;
+      const cap = new Promise<"capped">((resolve) => {
+        timer = setTimeout(() => {
+          resolve("capped");
+        }, capMs);
+      });
+      void Promise.race([pending.then(() => "done" as const).catch(() => "done" as const), cap])
+        .then((winner) => {
+          if (winner === "capped") {
+            try {
+              onCapped?.();
+            } catch {
+              // A failed notice does not stop the exit.
+            }
+          }
+        })
+        .finally(() => {
+          clearTimeout(timer);
+          proc.exit(code);
+        });
+    };
+    proc.once(signal, listener);
+    added.push({ signal, listener });
   }
+  return () => {
+    for (const { signal, listener } of added) {
+      proc.off?.(signal, listener);
+    }
+  };
+}
+
+/**
+ * The folder is deleted at exit only after a run in which every journey finished (`markClean`),
+ * and not with --keep. A failed run keeps it, and so does a run stopped with Ctrl-C or a
+ * terminate signal, because a resume needs the saved state in it. A signal exits 130 or 143, the
+ * shell's codes.
+ */
+export function cleanupAtExit(evidence: Evidence, proc: ExitSource = process): void {
+  proc.once("exit", () => {
+    if (evidence.isClean()) {
+      evidence.cleanup();
+    }
+  });
+  runAtSignal(proc, () => undefined);
 }

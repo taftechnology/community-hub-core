@@ -319,3 +319,14 @@ variable "files" {
   default     = null
   description = "Optional file storage settings for the service: the private bucket, the public bucket, the public base URL and the CDN distribution id. When null, the four FILES_* environment entries are left out."
 }
+
+variable "proof_inbox_domain" {
+  type        = string
+  default     = null
+  description = "Staging only: the proof harness inbox domain (inbox.<zone>). Sets PROOF_INBOX_DOMAIN on the task so provision-owner may issue a proof set-up code. Must be null in prod."
+
+  validation {
+    condition     = var.proof_inbox_domain == null || (var.environment == "staging" && can(regex("^inbox\\.[a-z0-9-]+(\\.[a-z0-9-]+)+$", var.proof_inbox_domain)))
+    error_message = "proof_inbox_domain is null, or inbox.<lower-case zone> on staging only."
+  }
+}

@@ -59,6 +59,7 @@ import { invitationRoutes, type InvitationRouteDeps } from "./invitation-routes.
 import { loadOpsStatic, StaticRejected } from "./ops-static.js";
 import { DEFAULT_OPS_PERMISSIONS, opsRoutes, type OpsDeps } from "./ops-routes.js";
 import { secretsManagerReader } from "./secrets.js";
+import type { SecretReader } from "./checkout.js";
 import { startServer } from "./server.js";
 
 let current: Server | undefined;
@@ -164,11 +165,22 @@ export type BillingDeps = {
   readonly guardLog: (message: string, fields: BillingLogFields) => void;
 };
 
-export function bindServices(
-  env: ServiceEnv,
-  pem: string,
-  logger: Logger = bootLogger,
-): {
+/**
+ * Ports a different composition root may supply instead of the AWS adapters. A port that is not
+ * given is built exactly as it is in production. The production entry point passes none.
+ */
+export type ServiceOverrides = {
+  readonly kms?: KmsPort;
+  readonly otpMail?: OtpMail;
+  readonly secondFactorNotice?: SecondFactorNotice;
+  readonly invitationMail?: InvitationMail;
+  readonly stripeBilling?: StripeBilling;
+  readonly objectStore?: ObjectStore;
+  readonly publicFileCdn?: PublicFileCdn;
+  readonly readSecret?: SecretReader;
+};
+
+export type BoundServices = {
   auth: AuthDeps;
   access: AccessDeps;
   people: PeopleDeps;
@@ -183,12 +195,21 @@ export function bindServices(
   billing: BillingDeps;
   ops: OpsDeps;
   invitations: InvitationRouteDeps;
-} {
-  const readSecret = secretsManagerReader(
-    new SecretsManagerClient({ region: env.AWS_REGION }) as Parameters<
-      typeof secretsManagerReader
-    >[0],
-  );
+};
+
+export function bindServices(
+  env: ServiceEnv,
+  pem: string,
+  logger: Logger = bootLogger,
+  overrides?: ServiceOverrides,
+): BoundServices {
+  const readSecret =
+    overrides?.readSecret ??
+    secretsManagerReader(
+      new SecretsManagerClient({ region: env.AWS_REGION }) as Parameters<
+        typeof secretsManagerReader
+      >[0],
+    );
   const checkout = createCheckout({
     passwords: {
       app: env.PGPASSWORD_APP,
@@ -212,16 +233,18 @@ export function bindServices(
   const shared = {
     checkout,
     get kms() {
-      kms ??= createAwsKmsPort({
-        client: new KMSClient({ region: env.AWS_REGION, maxAttempts: 1 }) as Parameters<
-          typeof createAwsKmsPort
-        >[0]["client"],
-        keyArn: env.ENVELOPE_KEY_ARN,
-        // The adapter reports only an operation, a key kind and an outcome, each a fixed value.
-        info: (fields) => {
-          logger.info("kms", fields);
-        },
-      });
+      kms ??=
+        overrides?.kms ??
+        createAwsKmsPort({
+          client: new KMSClient({ region: env.AWS_REGION, maxAttempts: 1 }) as Parameters<
+            typeof createAwsKmsPort
+          >[0]["client"],
+          keyArn: env.ENVELOPE_KEY_ARN,
+          // The adapter reports only an operation, a key kind and an outcome, each a fixed value.
+          info: (fields) => {
+            logger.info("kms", fields);
+          },
+        });
       return kms;
     },
     keyArn: env.ENVELOPE_KEY_ARN,
@@ -230,7 +253,8 @@ export function bindServices(
   };
   let sesClient: SESv2Client | undefined;
   const mail: OtpMail =
-    env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+    overrides?.otpMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
       ? createSesOtpMail({
           client: () => {
             sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
@@ -242,10 +266,11 @@ export function bindServices(
             logger.info("mail", fields);
           },
         })
-      : rejectingOtpMail;
+      : rejectingOtpMail);
 
   const notice: SecondFactorNotice =
-    env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+    overrides?.secondFactorNotice ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
       ? createSesSecondFactorNotice({
           client: () => {
             sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
@@ -257,10 +282,11 @@ export function bindServices(
             logger.info("mail", fields);
           },
         })
-      : rejectingSecondFactorNotice;
+      : rejectingSecondFactorNotice);
 
   const invitationMail: InvitationMail =
-    env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+    overrides?.invitationMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
       ? createSesInvitationMail({
           client: () => {
             sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
@@ -272,7 +298,7 @@ export function bindServices(
             logger.info("mail", fields);
           },
         })
-      : rejectingInvitationMail;
+      : rejectingInvitationMail);
 
   // The files clients are built on first use. Without the four files variables there are none.
   let filesStore: ObjectStore | undefined;
@@ -293,16 +319,20 @@ export function bindServices(
     filesEnv === undefined
       ? undefined
       : (sql: Parameters<typeof createFilesService>[0]["sql"]): FilesService => {
-          filesStore ??= createS3ObjectStore({
-            client: createS3Client(),
-            bucket: filesEnv.bucket,
-            publicBucket: filesEnv.publicBucket,
-            log: filesLog,
-          });
-          filesCdn ??= createCloudFrontCdn({
-            client: createCloudFrontClient(),
-            distributionId: filesEnv.distributionId,
-          });
+          filesStore ??=
+            overrides?.objectStore ??
+            createS3ObjectStore({
+              client: createS3Client(),
+              bucket: filesEnv.bucket,
+              publicBucket: filesEnv.publicBucket,
+              log: filesLog,
+            });
+          filesCdn ??=
+            overrides?.publicFileCdn ??
+            createCloudFrontCdn({
+              client: createCloudFrontClient(),
+              distributionId: filesEnv.distributionId,
+            });
           return createFilesService({
             sql,
             store: filesStore,
@@ -361,12 +391,14 @@ export function bindServices(
       if (billingSecretInstance === undefined) {
         return rejectingStripeBilling;
       }
-      billingPort ??= createStripeBilling({
-        secret: billingSecretInstance,
-        info: (fields) => {
-          logger.info("stripe", fields);
-        },
-      });
+      billingPort ??=
+        overrides?.stripeBilling ??
+        createStripeBilling({
+          secret: billingSecretInstance,
+          info: (fields) => {
+            logger.info("stripe", fields);
+          },
+        });
       return billingPort;
     },
     now: shared.now,
@@ -565,9 +597,10 @@ export function bindServices(
   };
 }
 
-export function productionRoutes(env: ServiceEnv, pem: string): readonly GateRoute[] {
-  const bound = bindServices(env, pem);
-  const staticRoutes = env.OPS_STATIC_DIR !== undefined ? loadOpsStatic(env.OPS_STATIC_DIR) : [];
+export function buildRoutes(
+  bound: BoundServices,
+  staticRoutes: readonly GateRoute[],
+): readonly GateRoute[] {
   return [
     healthRoute,
     ...authRoutes(bound.auth),
@@ -588,6 +621,12 @@ export function productionRoutes(env: ServiceEnv, pem: string): readonly GateRou
     ...opsRoutes(bound.ops),
     ...staticRoutes,
   ];
+}
+
+export function productionRoutes(env: ServiceEnv, pem: string): readonly GateRoute[] {
+  const bound = bindServices(env, pem);
+  const staticRoutes = env.OPS_STATIC_DIR !== undefined ? loadOpsStatic(env.OPS_STATIC_DIR) : [];
+  return buildRoutes(bound, staticRoutes);
 }
 
 const entry = process.argv[1];

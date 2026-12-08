@@ -1374,6 +1374,8 @@ Production data is never copied to non-production environments.
 
 Milestone proofs run with `tooling/proof` against the staging hostname (AGENTS.md §6). Synthetic identities receive mail on a staging-only SES inbox.
 
+Before a staging proof, `pnpm proof rehearse` runs every journey against a local stack (`tooling/local-stack`) on the developer's machine. The stack has Postgres with TLS under a CA made for each rehearsal, an in-memory KMS, a mail sink, a fake Stripe Checkout and a loopback proxy, all on `.localhost` names only, and it refuses any other name. The rehearsal finds harness bugs early. It is not a proof: the staging run is. `pnpm proof go` runs the staging proof with one command and no typed values, and `pnpm proof go --resume <journey> --out <folder>` continues a failed or interrupted run from its saved synthetic state. The staging-only set-up code path that makes this possible is refused outside staging, in the service's environment reader, in Terraform and in `provision-owner`.
+
 ---
 
 ## 24. Migrating from self-hosted Laravel

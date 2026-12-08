@@ -141,7 +141,10 @@ describe(
   "barrier tests for the admin second-factor reset (spec test 13)",
   { timeout: 60_000 },
   () => {
-    const now = new Date("2026-11-30T12:00:00Z");
+    // The in-memory invitation addresses (MemoryInvitationAddresses) judge expiry against the real
+    // clock, as the identity SQL does, so a fixed date goes stale once the invitation's seven days
+    // have passed. Every step here takes this same `now`, taken from the real clock to the minute.
+    const now = new Date(Math.floor(Date.now() / 60_000) * 60_000);
     let identity: ReturnType<typeof createPlaintextIdentitySql>;
     let platform: ReturnType<typeof createPlaintextPlatformSql>;
     let app: ReturnType<typeof createPlaintextAppSql>;
@@ -535,7 +538,7 @@ describe(
     async function inviteToOwner(
       userId: string,
     ): Promise<{ stub: MemoryInvitationAddresses; token: string }> {
-      const stub = new MemoryInvitationAddresses();
+      const stub = new MemoryInvitationAddresses(() => now);
       const address = `rb-invite-${newId().slice(-8)}@users.example.test`;
       const created = await inRequest(() =>
         withAppTransaction(app, scopeA, (tx) =>

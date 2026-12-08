@@ -54,7 +54,8 @@ export type SecondFactorEvent =
   | "reset_by_support"
   | "setup_code_issued"
   | "setup_code_accepted"
-  | "setup_code_issued_by_support";
+  | "setup_code_issued_by_support"
+  | "setup_code_issued_by_provision";
 
 // Internal helper; not exported from public/.
 export type SessionRow = {

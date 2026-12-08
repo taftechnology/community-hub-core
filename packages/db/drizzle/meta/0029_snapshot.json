@@ -1,5 +1,5 @@
 {
-  "id": "1fee5356-d9a5-47b5-a897-0f68b3dcc956",
+  "id": "8afcc49f-026d-41a0-95d1-e15da2757348",
   "prevId": "67d5235e-494a-45bd-906d-2acd1fda48d3",
   "version": "7",
   "dialect": "postgresql",
@@ -4933,7 +4933,7 @@
       "checkConstraints": {
         "second_factor_events_event": {
           "name": "second_factor_events_event",
-          "value": "\"identity\".\"second_factor_events\".\"event\" in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_accepted', 'setup_code_issued_by_support')"
+          "value": "\"identity\".\"second_factor_events\".\"event\" in ('totp_enrolled', 'totp_removed', 'passkey_enrolled', 'passkey_removed', 'backup_codes_generated', 'backup_code_used', 'verify_failed', 'reset_by_admin', 'reset_by_support', 'setup_code_issued', 'setup_code_accepted', 'setup_code_issued_by_support', 'setup_code_issued_by_provision')"
         },
         "second_factor_events_actor_user_id": {
           "name": "second_factor_events_actor_user_id",
@@ -5020,90 +5020,6 @@
         }
       },
       "isRLSEnabled": true
-    },
-    "identity.session_events": {
-      "name": "session_events",
-      "schema": "identity",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "user_id": {
-          "name": "user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "action": {
-          "name": "action",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "method": {
-          "name": "method",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refresh_family": {
-          "name": "refresh_family",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "occurred_at": {
-          "name": "occurred_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "session_events_user_id_occurred_at_idx": {
-          "name": "session_events_user_id_occurred_at_idx",
-          "columns": [
-            {
-              "expression": "user_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "occurred_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "session_events_action": {
-          "name": "session_events_action",
-          "value": "\"identity\".\"session_events\".\"action\" in ('signed_in', 'signed_out', 'family_revoked')"
-        },
-        "session_events_method": {
-          "name": "session_events_method",
-          "value": "\"identity\".\"session_events\".\"method\" is null or \"identity\".\"session_events\".\"method\" in ('passkey', 'totp', 'backup_code', 'factor_setup')"
-        },
-        "session_events_method_action": {
-          "name": "session_events_method_action",
-          "value": "(\"identity\".\"session_events\".\"method\" is not null) = (\"identity\".\"session_events\".\"action\" = 'signed_in')"
-        }
-      },
-      "isRLSEnabled": false
     },
     "identity.setup_codes": {
       "name": "setup_codes",

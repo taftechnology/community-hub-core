@@ -1,14 +1,21 @@
+import { spawn } from "node:child_process";
 import { createInterface } from "node:readline";
 import { Writable } from "node:stream";
-import { pathToFileURL } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { realPreflightDeps } from "./aws.js";
+import { realGoAws, realPreflightDeps } from "./aws.js";
 import { registerSecretValue, setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
+import { goCommand, type GoDeps } from "./go.js";
+import type { Cleanup, RehearsalStack, RehearseDeps } from "./rehearse.js";
 import { JOURNEYS } from "../journeys/index.js";
-import { parseCommunitySlug, parseRunArgs, runLive } from "./live.js";
+import { parseCommunitySlug, parseGoArgs, parseRunArgs, runLive } from "./live.js";
 import { reportFromKeptRun } from "./report.js";
 import { PreflightFailure, preflight, type PreflightDeps, type ProofInputs } from "./preflight.js";
+import { LOCAL_ZONE } from "./local-names.js";
+import { launchBrowser, stagingTarget, type ProofTarget } from "./target.js";
+import { loadState, planResume } from "./state.js";
+import { readZones } from "./zones.js";
 
 export interface BrowserHandle {
   close(): Promise<void>;
@@ -126,9 +133,170 @@ export async function readSetupCode(
   return code;
 }
 
-async function launchChromium(): Promise<BrowserHandle> {
+/** Staging unless a target is given: no extra arguments, as before. */
+export async function launchChromium(target: ProofTarget = stagingTarget): Promise<BrowserHandle> {
   const { chromium } = await import("@playwright/test");
-  return chromium.launch();
+  return launchBrowser(target, chromium);
+}
+
+/**
+ * The rehearsal's browser. Playwright's own signal handlers would exit the process before the
+ * stack is down, so they are off: the rehearsal closes the browser itself, then the stack.
+ */
+async function launchRehearsalChromium(target: ProofTarget): Promise<BrowserHandle> {
+  const { chromium } = await import("@playwright/test");
+  return launchBrowser(target, {
+    launch: (options) =>
+      chromium.launch({
+        ...options,
+        handleSIGINT: false,
+        handleSIGTERM: false,
+        handleSIGHUP: false,
+      }),
+  });
+}
+
+/** The real answers for `go`: AWS in ap-southeast-2, a real browser, the real journeys. */
+function realGoDeps(): GoDeps {
+  return {
+    aws: realGoAws(),
+    zones: readZones(),
+    preflightDeps: (inboxBucket, account, confirmClear) =>
+      realPreflightDeps(inboxBucket, account, confirmClear),
+    clock: {
+      now: () => Date.now(),
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    },
+    proc: process,
+    launchBrowser: launchChromium,
+    runJourneys: (run) =>
+      runLive({
+        inputs: run.inputs,
+        browser: run.browser,
+        journeys: JOURNEYS,
+        ownerEmail: run.ownerEmail,
+        communitySlug: run.communitySlug,
+        setupCode: run.setupCode,
+        organisationSlug: run.organisationSlug,
+        saveState: true,
+        ...(run.resume === undefined ? {} : { resume: run.resume }),
+        only: run.only,
+        keep: run.keep,
+        out: run.out,
+        pause: run.pause,
+      }),
+  };
+}
+
+/** The real answers for `rehearse`: the local stack, a real browser, the real journeys. */
+export function realRehearseDeps(
+  startRealStack: (cleanup: Cleanup, out: Out) => Promise<RehearsalStack>,
+): RehearseDeps {
+  return {
+    startStack: (cleanup, out) => {
+      // The API logs one JSON line per request with `console.log`. Those lines hold request ids,
+      // and the harness prints only through its filter, so they are dropped for as long as the
+      // stack runs. The harness itself prints through `out`, never `console.log`.
+      const originalLog = console.log;
+      console.log = () => undefined;
+      cleanup.add(() => {
+        console.log = originalLog;
+      });
+      return startRealStack(cleanup, out);
+    },
+    launchBrowser: launchRehearsalChromium,
+    runJourneys: (run) =>
+      runLive({
+        target: run.target,
+        inputs: run.inputs,
+        browser: run.browser,
+        journeys: JOURNEYS,
+        ownerEmail: run.ownerEmail,
+        communitySlug: run.communitySlug,
+        setupCode: run.setupCode,
+        organisationSlug: run.organisationSlug,
+        saveState: true,
+        ...(run.resume === undefined ? {} : { resume: run.resume }),
+        only: run.only,
+        keep: run.keep,
+        out: run.out,
+        pause: run.pause,
+        exitSource: run.exitSource,
+      }),
+    loadResume: (dir, from) => {
+      let state;
+      try {
+        state = loadState(dir, { zone: LOCAL_ZONE, target: "local" });
+      } catch {
+        return undefined;
+      }
+      // Only a run that reached the journey has anything to resume from.
+      if (!state.journeys.some((record) => record.name === from)) {
+        return undefined;
+      }
+      return { state, plan: planResume(state, JOURNEYS, from), from, dir };
+    },
+    env: process.env,
+    proc: process,
+  };
+}
+
+const REPO_ROOT = fileURLToPath(new URL("../../../", import.meta.url));
+
+/** The workspace build `rehearse` runs first: the packages it imports, through turbo (cached). */
+export const REHEARSE_BUILD_ARGS = [
+  "exec",
+  "turbo",
+  "run",
+  "build",
+  "--filter=@community-hub/proof...",
+];
+
+/** What `rehearse` needs from outside: the build, and the modules that need the build. */
+export interface RehearseEntry {
+  /** True when the workspace built. Prints nothing. */
+  build(): Promise<boolean>;
+  /** Loads the rehearsal's modules, which import built packages, and returns the command. */
+  load(): Promise<
+    (options: { only?: string | undefined; keep: boolean }, out: Out) => Promise<number>
+  >;
+}
+
+const realRehearseEntry: RehearseEntry = {
+  build: () =>
+    new Promise<boolean>((resolve) => {
+      const child = spawn("pnpm", REHEARSE_BUILD_ARGS, { cwd: REPO_ROOT, stdio: "ignore" });
+      child.once("error", () => resolve(false));
+      child.once("close", (code) => resolve(code === 0));
+    }),
+  load: async () => {
+    // Dynamic, so that no other command needs a built workspace.
+    const [{ rehearseCommand }, { startRealStack }] = await Promise.all([
+      import("./rehearse.js"),
+      import("./rehearse-stack.js"),
+    ]);
+    return (options, out) => rehearseCommand(options, realRehearseDeps(startRealStack), out);
+  },
+};
+
+/** Builds what the rehearsal runs, then runs it. Either step failing is the one word `build`. */
+export async function runRehearse(
+  options: { only?: string | undefined; keep: boolean },
+  out: Out,
+  entry: RehearseEntry = realRehearseEntry,
+): Promise<number> {
+  if (!(await entry.build())) {
+    out.log("build");
+    return 1;
+  }
+  let run;
+  try {
+    run = await entry.load();
+  } catch {
+    out.log("build");
+    return 1;
+  }
+  return run(options, out);
 }
 
 export async function main(argv: readonly string[]): Promise<number> {
@@ -137,10 +305,14 @@ export async function main(argv: readonly string[]): Promise<number> {
   if (
     command !== "preflight" &&
     command !== "run" &&
+    command !== "go" &&
+    command !== "rehearse" &&
     command !== "report" &&
     command !== "selftest"
   ) {
-    out.log("usage: pnpm proof preflight | selftest | run [--only name] [--keep] | report");
+    out.log(
+      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--keep] | go --resume name --out folder [--keep] | rehearse [--only name] [--keep] | report",
+    );
     return 2;
   }
   try {
@@ -151,6 +323,12 @@ export async function main(argv: readonly string[]): Promise<number> {
     if (command === "report") {
       reportFromKeptRun(process.env, out);
       return 0;
+    }
+    if (command === "rehearse") {
+      return await runRehearse(parseRunArgs(rest), out);
+    }
+    if (command === "go") {
+      return await goCommand(parseGoArgs(rest), realGoDeps(), out);
     }
     const inputs = await loadInputs();
     const confirmClear = async (count: number): Promise<boolean> =>

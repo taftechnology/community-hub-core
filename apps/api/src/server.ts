@@ -95,6 +95,7 @@ export function startServer(options: {
   acceptForMs?: number;
   forceCloseMs?: number;
   requestTimeoutMs?: number;
+  host?: string;
 }): Server {
   const gate = createGate({
     hostnames: {
@@ -186,7 +187,7 @@ export function startServer(options: {
   server.requestTimeout = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
   server.keepAliveTimeout = KEEP_ALIVE_TIMEOUT_MS;
   server.headersTimeout = HEADERS_TIMEOUT_MS;
-  server.listen(options.env.PORT, "0.0.0.0");
+  server.listen(options.env.PORT, options.host ?? "0.0.0.0");
 
   const signals = options.signals ?? process;
   const exit = options.exit ?? ((code: number) => process.exit(code));

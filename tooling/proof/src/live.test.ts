@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   InvalidCommunitySlug,
   parseCommunitySlug,
+  parseGoArgs,
   parseRunArgs,
   planInvitees,
   runIdFromOwner,
@@ -113,5 +114,33 @@ describe("parseCommunitySlug", () => {
         expect((error as Error).message).not.toContain(bad === "" ? "\u0000" : bad);
       }
     }
+  });
+});
+
+describe("parseGoArgs", () => {
+  it("reads --resume with --out, besides the run flags", () => {
+    expect(parseGoArgs(["--resume", "people-family", "--out", "/some/folder", "--keep"])).toEqual({
+      only: undefined,
+      keep: true,
+      resume: "people-family",
+      out: "/some/folder",
+    });
+    expect(parseGoArgs([])).toEqual({
+      only: undefined,
+      keep: false,
+      resume: undefined,
+      out: undefined,
+    });
+  });
+
+  it("refuses --resume without --out, --out without --resume, and a missing value", () => {
+    expect(() => parseGoArgs(["--resume", "people-family"])).toThrow(/--out/);
+    expect(() => parseGoArgs(["--out", "/x"])).toThrow(/--resume/);
+    expect(() => parseGoArgs(["--resume"])).toThrow();
+    expect(() => parseGoArgs(["--resume", "a", "--out"])).toThrow();
+  });
+
+  it("is not accepted by the run command's own parser", () => {
+    expect(() => parseRunArgs(["--resume", "people-family"])).toThrow();
   });
 });

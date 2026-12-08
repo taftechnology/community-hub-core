@@ -67,3 +67,10 @@ b49533d36f44dc85b63ee4ed4a467dccaa4052df:.gitleaksignore:generic-api-key:62
 # RFC 6238 appendix B SHA-1 test vector (base32 of the ASCII string 12345678901234567890) in the
 # staging proof harness TOTP test (PR #107). A published test value, not a key. Exact fingerprint only.
 0c0e6ce31b80e64aa2dcb79bd1e66aa89077da6c:tooling/proof/src/totp.test.ts:generic-api-key:6
+
+# Proof-run automation (A13, pushed branch feat/2026-12-07-proof-run-automation): synthetic base64
+# passkey fixtures and a made-up invitation token in the harness state and secret-store tests.
+# CI checks out every branch, so these fail any pull request's scan. Exact fingerprints only.
+f8dc2324d3ccedb864ec0f6323a88f4946291a81:tooling/proof/src/secrets.test.ts:generic-api-key:88
+f8dc2324d3ccedb864ec0f6323a88f4946291a81:tooling/proof/src/state.test.ts:generic-api-key:39
+f8dc2324d3ccedb864ec0f6323a88f4946291a81:tooling/proof/src/state.test.ts:generic-api-key:44
