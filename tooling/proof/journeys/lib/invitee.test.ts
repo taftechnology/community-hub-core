@@ -33,9 +33,19 @@ function contextWithInvitation() {
   return ctx;
 }
 
+/** A page that moves to Users & Roles when Accept is clicked, as the admin does once it is answered. */
+function inviteePage() {
+  const fake: { setUrl?: (url: string) => void } = {};
+  const result = fakePage({
+    onClick: { [ACCEPT]: () => fake.setUrl?.("https://admin.example.test/settings/users") },
+  });
+  fake.setUrl = result.setUrl;
+  return result;
+}
+
 describe("startAsInvitee", () => {
   it("accepts only after the two-step set-up is finished, as the admin shows the button last", async () => {
-    const { page, log } = fakePage();
+    const { page, log } = inviteePage();
     await startAsInvitee(page, contextWithInvitation());
     const accept = log.indexOf(`click ${ACCEPT}`);
     expect(accept).toBeGreaterThan(-1);
@@ -46,11 +56,20 @@ describe("startAsInvitee", () => {
   });
 
   it("picks the community after accepting, never before", async () => {
-    const { page, log } = fakePage();
+    const { page, log } = inviteePage();
     await startAsInvitee(page, contextWithInvitation());
     const set = log.findIndex((e) => e.includes('"Set"'));
     expect(set).toBeGreaterThan(-1);
     expect(log.indexOf(`click ${ACCEPT}`)).toBeLessThan(set);
+  });
+
+  it("does not pick the community until the page reaches the screen shown after accepting", async () => {
+    const { page, log } = inviteePage();
+    await startAsInvitee(page, contextWithInvitation());
+    const wait = log.indexOf("waitForURL");
+    const set = log.findIndex((e) => e.includes('"Set"'));
+    expect(wait).toBeGreaterThan(log.indexOf(`click ${ACCEPT}`));
+    expect(wait).toBeLessThan(set);
   });
 });
 

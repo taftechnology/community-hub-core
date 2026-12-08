@@ -27,6 +27,9 @@ export async function startAsInvitee(page: Page, ctx: JourneyContext): Promise<v
   await signInWithEmailCode(page, ctx);
   await setUpAuthenticator(page, ctx);
   await acceptInvitation(page);
+  // The admin moves to Users & Roles once the accept request has been answered. Picking the
+  // community earlier makes its providers ask for access before this person is a member.
+  await page.waitForURL((url) => url.pathname === "/settings/users", { timeout: 30_000 });
   await setCommunity(page, ctx);
 }
 
