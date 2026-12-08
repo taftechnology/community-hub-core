@@ -298,7 +298,7 @@ describe("Community list call", () => {
     expect(text("status")).toBe("ready");
   });
 
-  it("b2 pin 29a: a list answer that arrives after a newer one is ignored", async () => {
+  it("b2 pin 29a: a failed answer that arrives after a newer answer does not raise the error state", async () => {
     otherRoutes();
     const list = installCommunitiesList([CATHEDRAL]);
     const first = controlled<Response>();
@@ -308,15 +308,19 @@ describe("Community list call", () => {
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     await act(async () => {});
     expect(text("slug")).toBe("cathedral");
+    expect(text("status")).toBe("ready");
 
+    // The first call now fails (a 500 with a JSON body that looks like a list). Only the check right
+    // after the call itself stops it: there is no body to read, and no later check is reached.
     await act(async () => {
-      first.resolve(json(200, { communities: [MARY] }));
+      first.resolve(json(500, { communities: [MARY] }));
     });
     await list.settled();
 
     expect(list.calls).toHaveLength(2);
-    expect(text("slug")).toBe("cathedral");
     expect(text("status")).toBe("ready");
+    expect(text("slug")).toBe("cathedral");
+    expect(signOut).not.toHaveBeenCalled();
   });
 
   it("b2 pin 29b: a list body that is read after a newer answer is ignored", async () => {
