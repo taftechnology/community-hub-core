@@ -3,8 +3,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  opsAuditEventsResponse,
   opsOperatorErrorResponse,
+  opsOperatorFindResponse,
   opsOperatorGrantResponse,
+  opsOperatorsListResponse,
   opsOperatorRecoverResponse,
   opsPasskeyAuthenticateOptionsResponse,
 } from "@community-hub/contracts/ops";
@@ -45,6 +48,9 @@ const GRANT = "/v1/ops/operators/grant";
 const REVOKE = "/v1/ops/operators/revoke";
 const RECOVER = "/v1/ops/operators/recover";
 const WRITES = [GRANT, REVOKE, RECOVER] as const;
+const LIST = "/v1/ops/operators/list";
+const FIND = "/v1/ops/operators/find";
+const AUDIT = "/v1/ops/audit/events";
 
 const RUNTIME = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -795,6 +801,203 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
       const last = await recover(security, sole.userId, ["platform_admin"]);
       expect(last.status).toBe(409);
       expect(JSON.parse(last.text)).toEqual({ error: "last_holder" });
+    });
+  });
+
+  describe("read routes (list, find, audit events)", () => {
+    it("platform_support gets an empty 403 on list and find, and 200 on audit events", async () => {
+      const support = await seedOperator("support", ["platform_support"]);
+      for (const pattern of [LIST, FIND]) {
+        const answer = await post(pattern, support.token, { email: "someone@people.example.test" });
+        expect(answer.status).toBe(403);
+        expect(answer.text).toBe("");
+      }
+      const audit = await post(AUDIT, support.token, {});
+      expect(audit.status).toBe(200);
+      opsAuditEventsResponse.parse(JSON.parse(audit.text));
+    });
+
+    it("a bad Origin gets 403 and no cookie gets 401, on every read route", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      for (const pattern of [LIST, FIND, AUDIT]) {
+        const foreign = await send(routes, "POST", pattern, {
+          token: admin.token,
+          body: {},
+          origin: "https://evil.example.test",
+        });
+        expect(foreign.status).toBe(403);
+        const missing = await send(routes, "POST", pattern, {
+          token: admin.token,
+          body: {},
+          origin: null,
+        });
+        expect(missing.status).toBe(403);
+        expect((await post(pattern, null, {})).status).toBe(401);
+      }
+    });
+
+    it("list answers the roster by IDs, marks your own row, and holds no address", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const pending = await seedOperator("pending", ["platform_support"], { activated: false });
+      const answer = await post(LIST, admin.token, {});
+      expect(answer.status).toBe(200);
+      expect(answer.cacheControl).toBe("no-store");
+      expect(answer.text).not.toContain("@");
+      const body = opsOperatorsListResponse.parse(JSON.parse(answer.text));
+      expect(body.operators.map((row) => row.userId).sort()).toEqual(
+        [admin.userId, pending.userId].sort(),
+      );
+      const mine = body.operators.find((row) => row.userId === admin.userId);
+      expect(mine?.isYou).toBe(true);
+      expect(mine?.roles).toEqual([
+        { roleKey: "platform_admin", status: "active", enrolmentExpiresAt: null },
+      ]);
+      const other = body.operators.find((row) => row.userId === pending.userId);
+      expect(other?.isYou).toBe(false);
+      expect(other?.roles[0]?.status).toBe("pending");
+      expect(other?.roles[0]?.enrolmentExpiresAt).toBe(
+        new Date(baseNow.getTime() + 12 * 3_600_000).toISOString(),
+      );
+      expect(other?.passkeyCount).toBe(1);
+      // A body with a stray key is refused by the contract.
+      expect((await post(LIST, admin.token, { extra: 1 })).status).toBe(400);
+    });
+
+    it("find answers the ID of an operator, and the same empty 404 for an unknown address and a non-operator", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const target = await seedOperator("target", ["platform_support"]);
+      const person = await seedUser("person");
+      const unknownEmail = `unknown-${newId().slice(-8)}@people.example.test`;
+      secrets.push(person.email, unknownEmail);
+
+      const found = await post(FIND, admin.token, { email: await emailOf(target.userId) });
+      expect(found.status).toBe(200);
+      expect(found.cacheControl).toBe("no-store");
+      expect(found.text).not.toContain("@");
+      expect(opsOperatorFindResponse.parse(JSON.parse(found.text))).toEqual({
+        userId: target.userId,
+      });
+
+      const nonOperator = await post(FIND, admin.token, { email: person.email });
+      const unknown = await post(FIND, admin.token, { email: unknownEmail });
+      for (const answer of [nonOperator, unknown]) {
+        expect(answer.status).toBe(404);
+        expect(answer.text).toBe("");
+        expect(answer.cacheControl).toBe("no-store");
+      }
+      // The lookup made no user for the unknown address.
+      expect(await findUserByEmail(identity, kms, KEY_ARN, { email: unknownEmail })).toBeNull();
+      // A revoked operator is a non-operator.
+      const revoked = await revoke(admin, target.userId);
+      expect(revoked.status).toBe(204);
+      const after = await post(FIND, admin.token, { email: await emailOf(target.userId) });
+      expect(after.status).toBe(404);
+      expect(after.text).toBe("");
+    });
+
+    it("find with a malformed body gets an empty 400", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      for (const body of [{}, { email: "" }, { email: "a@b.example.test", more: 1 }]) {
+        const answer = await post(FIND, admin.token, body);
+        expect(answer.status).toBe(400);
+        expect(answer.text).toBe("");
+      }
+    });
+
+    it("audit events hide routine sign-ins by default, show them on request, and page by cursor", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const email = `audited-${newId().slice(-8)}@people.example.test`;
+      secrets.push(email);
+      const granted = await grant(admin, email, ["platform_support"]);
+      expect(granted.status).toBe(200);
+      const target = (JSON.parse(granted.text) as { userId: string }).userId;
+      remember(granted);
+      await direct`
+        insert into identity.operator_events (id, user_id, action, occurred_at)
+        values (${newId()}, ${admin.userId}, 'signed_in', ${new Date(baseNow.getTime() - 1000)})
+      `;
+
+      const quiet = await post(AUDIT, admin.token, { subjectId: admin.userId });
+      expect(quiet.status).toBe(200);
+      expect(quiet.cacheControl).toBe("no-store");
+      expect(quiet.text).not.toContain("@");
+      const quietBody = opsAuditEventsResponse.parse(JSON.parse(quiet.text));
+      expect(quietBody.events.map((e) => e.action)).toEqual(["granted"]);
+      expect(quietBody.events[0]?.actorUserId).toBe(admin.userId);
+      // A grant is recorded against the user who got the role; the admin is the actor.
+      expect(quietBody.events[0]?.userId).toBe(target);
+      expect(quietBody.events[0]?.ticketReference).toBe(ticket);
+      expect(quietBody.nextCursor).toBeNull();
+
+      const loud = await post(AUDIT, admin.token, {
+        subjectId: admin.userId,
+        includeRoutine: true,
+      });
+      const loudBody = opsAuditEventsResponse.parse(JSON.parse(loud.text));
+      expect(loudBody.events.map((e) => e.action).sort()).toEqual(["granted", "signed_in"]);
+
+      const first = opsAuditEventsResponse.parse(
+        JSON.parse((await post(AUDIT, admin.token, { includeRoutine: true, limit: 1 })).text),
+      );
+      expect(first.events).toHaveLength(1);
+      expect(first.nextCursor).not.toBeNull();
+      const second = opsAuditEventsResponse.parse(
+        JSON.parse(
+          (
+            await post(AUDIT, admin.token, {
+              includeRoutine: true,
+              limit: 1,
+              cursor: first.nextCursor,
+            })
+          ).text,
+        ),
+      );
+      expect(second.events).toHaveLength(1);
+      expect(second.events[0]?.id).not.toBe(first.events[0]?.id);
+    });
+
+    it("audit events refuses limit 500 and a bad cursor with an empty 400", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      for (const body of [
+        { limit: 500 },
+        { limit: 0 },
+        { cursor: "not-a-cursor" },
+        { subjectId: "x" },
+      ]) {
+        const answer = await post(AUDIT, admin.token, body);
+        expect(answer.status).toBe(400);
+        expect(answer.text).toBe("");
+        expect(answer.cacheControl).toBe("no-store");
+      }
+    });
+
+    it("a failed read answers an empty 503 and logs a fixed word only", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const address = `leaky-${newId().slice(-8)}@people.example.test`;
+      secrets.push(address);
+      // The session read passes; the next database call fails with the address in its message.
+      let calls = 0;
+      const failing = opsRoutes({
+        ...depsWith(),
+        checkout: async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> => {
+          calls += 1;
+          if (calls % 2 === 0) {
+            throw new Error(`forced read failure for ${address}`);
+          }
+          return checkout(role, run);
+        },
+      });
+      for (const [pattern, body, word] of [
+        [LIST, {}, "ops_operator_list_failed"],
+        [FIND, { email: address }, "ops_operator_find_failed"],
+        [AUDIT, {}, "ops_audit_events_failed"],
+      ] as const) {
+        logged = [];
+        const answer = await post(pattern, admin.token, body, failing);
+        expect(answer.status).toBe(503);
+        expect(answer.text).toBe("");
+        expect(logged).toEqual([word]);
+      }
     });
   });
 

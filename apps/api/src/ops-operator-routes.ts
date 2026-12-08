@@ -1,15 +1,23 @@
 import {
+  opsAuditEventsBody,
+  opsOperatorFindBody,
   opsOperatorGrantBody,
   opsOperatorRecoverBody,
   opsOperatorRevokeBody,
+  opsOperatorsListBody,
   opsOperatorsOptionsBody,
+  type OpsAuditEventsResponse,
   type OpsOperatorGrantResponse,
+  type OpsOperatorsListResponse,
   type OpsOperatorRecoverResponse,
 } from "@community-hub/contracts/ops";
 import {
   checkEmailFormat,
   grantOperatorAs,
+  findOperatorByEmail,
   IdentityError,
+  listOperatorEvents,
+  listOperators,
   recoverOperatorAs,
   revokeOperatorAs,
   type startOperatorEnrolment,
@@ -45,6 +53,11 @@ export const OPERATORS_VIEW = "ops.operators.view";
 export const OPERATORS_MANAGE = "ops.operators.manage";
 export const OPERATORS_RECOVER = "ops.operators.recover";
 export const AUDIT_VIEW = "ops.audit.view";
+
+const viewRule: OpsRule = { permission: OPERATORS_VIEW };
+const auditRule: OpsRule = { permission: AUDIT_VIEW };
+// When the body does not say, the audit list hides routine sign-ins and sign-outs and returns 50.
+const DEFAULT_AUDIT_LIMIT = 50;
 
 const manageRule: OpsRule = { permission: OPERATORS_MANAGE };
 // Recovery needs the platform_security role as well as the permission (spec setting 3).
@@ -265,6 +278,132 @@ export function opsOperatorRoutes(deps: OpsOperatorDeps, guard: OpsGuardDeps): G
             return refused;
           }
           deps.log(`ops_operator_recover_failed:${stage}`);
+          return empty(503);
+        }
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/operators/list",
+      surface: "ops",
+      billing: "exempt",
+      handle: async (request) => {
+        const operator = await requireOperator(guard, request, viewRule);
+        if (operator instanceof Response) {
+          return operator;
+        }
+        if ((await readJson(request, opsOperatorsListBody)) === undefined) {
+          return empty(400);
+        }
+        try {
+          const rows = await deps.checkout("identity", (sql) =>
+            listOperators(sql, {
+              viewerUserId: operator.userId,
+              opsRpId: opsRpId(),
+              now: deps.now(),
+            }),
+          );
+          const body: OpsOperatorsListResponse = {
+            operators: rows.map((row) => ({
+              userId: row.userId,
+              roles: row.roles.map((role) => ({
+                roleKey: role.roleKey,
+                status: role.status,
+                enrolmentExpiresAt: role.enrolmentExpiresAt?.toISOString() ?? null,
+              })),
+              passkeyCount: row.passkeyCount,
+              lastSignedInAt: row.lastSignedInAt?.toISOString() ?? null,
+              grantedAt: row.grantedAt.toISOString(),
+              isYou: row.isYou,
+            })),
+          };
+          return jsonResponse(200, body);
+        } catch {
+          deps.log("ops_operator_list_failed");
+          return empty(503);
+        }
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/operators/find",
+      surface: "ops",
+      billing: "exempt",
+      handle: async (request) => {
+        const operator = await requireOperator(guard, request, viewRule);
+        if (operator instanceof Response) {
+          return operator;
+        }
+        const body = await readJson(request, opsOperatorFindBody);
+        if (body === undefined) {
+          return empty(400);
+        }
+        const address = checkEmailFormat(body.email);
+        if (!address.ok) {
+          return empty(400);
+        }
+        try {
+          const found = await deps.checkout("identity", (sql) =>
+            findOperatorByEmail(sql, deps.kms, deps.keyArn, { email: address.email }),
+          );
+          // An unknown address and a user with no live grant look the same, and nothing echoes the address.
+          if (found === null) {
+            return empty(404);
+          }
+          return jsonResponse(200, { userId: found.userId });
+        } catch {
+          deps.log("ops_operator_find_failed");
+          return empty(503);
+        }
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/audit/events",
+      surface: "ops",
+      billing: "exempt",
+      handle: async (request) => {
+        const operator = await requireOperator(guard, request, auditRule);
+        if (operator instanceof Response) {
+          return operator;
+        }
+        const body = await readJson(request, opsAuditEventsBody);
+        if (body === undefined) {
+          return empty(400);
+        }
+        try {
+          const page = await deps.checkout("identity", (sql) =>
+            listOperatorEvents(sql, {
+              subjectId: body.subjectId,
+              includeRoutine: body.includeRoutine ?? false,
+              cursor: body.cursor,
+              limit: body.limit ?? DEFAULT_AUDIT_LIMIT,
+              now: deps.now(),
+            }),
+          );
+          const answer: OpsAuditEventsResponse = {
+            events: page.items.map((event) => ({
+              id: event.id,
+              userId: event.userId,
+              actorUserId: event.actorUserId,
+              targetUserId: event.targetUserId,
+              targetOrganisationId: event.targetOrganisationId,
+              targetCommunityId: event.targetCommunityId,
+              action: event.action,
+              roleKey: event.roleKey,
+              ticketReference: event.ticketReference,
+              requestId: event.requestId,
+              occurredAt: event.occurredAt.toISOString(),
+            })),
+            nextCursor: page.nextCursor,
+          };
+          return jsonResponse(200, answer);
+        } catch (error) {
+          // A cursor that does not decode is a bad request, not a failure.
+          if (error instanceof IdentityError && error.code === "invalid_input") {
+            return empty(400);
+          }
+          deps.log("ops_audit_events_failed");
           return empty(503);
         }
       },
