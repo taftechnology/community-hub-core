@@ -620,6 +620,8 @@ describe("links, bootstrap, and grants", () => {
       const custom = await createCustomRole(tx, {
         now: NOW,
         key: "desk",
+        name: "Desk",
+        description: "Desk role",
         permissions: ["access.roles.manage"],
         actorUserId: owner,
       });
@@ -847,6 +849,8 @@ describe("links, bootstrap, and grants", () => {
       const viewers = await createCustomRole(tx, {
         now: NOW,
         key: "viewers",
+        name: "Viewers",
+        description: "Viewers role",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
@@ -876,6 +880,8 @@ describe("links, bootstrap, and grants", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "desk",
+          name: "Desk Coordinator",
+          description: "Desk attempt",
           permissions: ["access.users.view"],
           actorUserId: coordinator,
         }),
@@ -906,12 +912,16 @@ describe("links, bootstrap, and grants", () => {
       const desk = await createCustomRole(tx, {
         now: NOW,
         key: "desk",
+        name: "Desk",
+        description: "Desk role",
         permissions: ["access.roles.manage"],
         actorUserId: owner,
       });
       const viewers = await createCustomRole(tx, {
         now: NOW,
         key: "viewers",
+        name: "Viewers",
+        description: "Viewers role",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
@@ -950,6 +960,8 @@ describe("links, bootstrap, and grants", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "readers",
+          name: "Readers",
+          description: "Readers role",
           permissions: ["access.users.view"],
           actorUserId: holder,
         }),
@@ -970,6 +982,8 @@ describe("links, bootstrap, and grants", () => {
       const everything = await createCustomRole(tx, {
         now: NOW,
         key: "everything",
+        name: "Everything",
+        description: "All catalogue permissions",
         permissions: [...catalogue()],
         actorUserId: owner,
       });
@@ -1117,6 +1131,8 @@ describe("links, bootstrap, and grants", () => {
       const desk = await createCustomRole(tx, {
         now: NOW,
         key: "desk",
+        name: "Desk",
+        description: "Desk role",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
@@ -1219,6 +1235,8 @@ describe("links, bootstrap, and grants", () => {
               const role = await createCustomRole(tx, {
                 now: NOW,
                 key: "choir_lead",
+                name: "Choir Lead",
+                description: "Choir lead role",
                 permissions: ["access.users.view"],
                 actorUserId: ownerA,
               });
@@ -1472,6 +1490,8 @@ describe("links, bootstrap, and grants", () => {
           const customRole = await createCustomRole(tx, {
             now: NOW,
             key: "custom_mgr",
+            name: "Custom Manager",
+            description: "Groups manager custom role",
             permissions: ["groups.manage"],
             actorUserId: ownerA,
           });

@@ -395,6 +395,8 @@ describe("restricted read for an actor", () => {
       const createdRole = await createCustomRole(tx, {
         now: NOW,
         key: "contact_viewer",
+        name: "Contact Viewer",
+        description: "Can view contacts",
         permissions: ["people.view"],
         actorUserId: owner,
       });
@@ -581,6 +583,8 @@ describe("restricted read for an actor", () => {
         const createdRole = await createCustomRole(tx1, {
           now: NOW,
           key: "contact_viewer",
+          name: "Contact Viewer",
+          description: "Can view contacts",
           permissions: ["people.view"],
           actorUserId: owner,
         });

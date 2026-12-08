@@ -560,6 +560,8 @@ describe("invitations repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "revoke_target_role",
+          name: "Revoke Target Role",
+          description: "Target role for revoke test",
           permissions: ["access.users.view"],
           actorUserId: owner,
         }),
@@ -801,6 +803,8 @@ describe("invitations repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "inviter_admin",
+          name: "Inviter Admin",
+          description: "Inviter admin role",
           permissions: ["access.roles.manage", "access.users.manage", "access.users.view"],
           actorUserId: owner,
         }),
@@ -867,6 +871,8 @@ describe("invitations repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "inviter_custom",
+          name: "Inviter Custom",
+          description: "Inviter custom role",
           permissions: ["access.roles.manage", "access.users.manage", "access.users.view"],
           actorUserId: owner,
         }),
@@ -894,6 +900,8 @@ describe("invitations repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "target_with_restricted",
+          name: "Target With Restricted",
+          description: "Target role with restricted read",
           permissions: ["people.restricted.read"],
           actorUserId: owner,
         }),
@@ -943,6 +951,8 @@ describe("invitations repository integration (pins & behaviour)", () => {
         const everything = await createCustomRole(tx, {
           now: NOW,
           key: "everything",
+          name: "Everything",
+          description: "All catalogue permissions",
           permissions: [...catalogue()],
           actorUserId: owner,
         });
@@ -1119,6 +1129,8 @@ describe("invitations repository integration (pins & behaviour)", () => {
         const everything = await createCustomRole(tx, {
           now: NOW,
           key: "everything",
+          name: "Everything",
+          description: "All catalogue permissions",
           permissions: [...catalogue()],
           actorUserId: owner,
         });
@@ -1592,6 +1604,8 @@ describe("invitations repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "comm2_role",
+          name: "Comm2 Role",
+          description: "Community 2 role",
           permissions: ["access.users.view"],
           actorUserId: owner,
         }),
@@ -1690,6 +1704,8 @@ describe("invitations repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "users_manage_only",
+          name: "Users Manage Only",
+          description: "Manage and view users",
           permissions: ["access.users.manage", "access.users.view"],
           actorUserId: owner,
         }),
@@ -1732,6 +1748,8 @@ describe("invitations repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "users_roles_manage",
+          name: "Users Roles Manage",
+          description: "Manage users and roles",
           permissions: ["access.users.manage", "access.roles.manage"],
           actorUserId: owner,
         }),
@@ -1774,6 +1792,8 @@ describe("invitations repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "users_view_only",
+          name: "Users View Only",
+          description: "View users only",
           permissions: ["access.users.view"],
           actorUserId: owner,
         }),
@@ -2170,6 +2190,8 @@ describe("denial purposes", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "roles_manage_only",
+          name: "Roles Manage Only",
+          description: "Manage roles only",
           permissions: ["access.roles.manage"],
           actorUserId: owner,
         }),
@@ -2227,6 +2249,8 @@ describe("denial purposes", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "users_manage_only",
+          name: "Users Manage Only",
+          description: "Manage users only",
           permissions: ["access.users.manage"],
           actorUserId: owner,
         }),
@@ -2284,6 +2308,8 @@ describe("denial purposes", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "users_manage_only",
+          name: "Users Manage Only",
+          description: "Manage users only",
           permissions: ["access.users.manage"],
           actorUserId: owner,
         }),
@@ -2341,6 +2367,8 @@ describe("denial purposes", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "roles_view_only",
+          name: "Roles View Only",
+          description: "View roles only",
           permissions: ["access.roles.view"],
           actorUserId: owner,
         }),
@@ -2395,6 +2423,8 @@ describe("denial purposes", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "users_view_only",
+          name: "Users View Only",
+          description: "View users only",
           permissions: ["access.users.view"],
           actorUserId: owner,
         }),
@@ -2638,6 +2668,8 @@ describe("denial purposes", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "users_and_roles_manage",
+          name: "Users And Roles Manage",
+          description: "Manage users and roles",
           permissions: ["access.users.manage", "access.roles.manage"],
           actorUserId: owner,
         }),
@@ -2695,6 +2727,8 @@ describe("denial purposes", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "target_higher_role",
+          name: "Target Higher Role",
+          description: "Target role with view",
           permissions: ["access.users.manage", "access.roles.manage", "access.roles.view"],
           actorUserId: owner,
         }),
@@ -2704,6 +2738,8 @@ describe("denial purposes", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "inviter_role",
+          name: "Inviter Role",
+          description: "Inviter role",
           permissions: ["access.users.manage", "access.roles.manage"],
           actorUserId: owner,
         }),

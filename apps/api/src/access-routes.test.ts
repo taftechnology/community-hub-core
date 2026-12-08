@@ -38,6 +38,7 @@ const access = vi.hoisted(() => {
     grantRole: vi.fn(),
     revokeRole: vi.fn(),
     createCustomRole: vi.fn(),
+    updateCustomRole: vi.fn(),
     deleteCustomRole: vi.fn(),
     linkUser: vi.fn(),
     unlinkUser: vi.fn(),
@@ -83,6 +84,7 @@ vi.mock("@community-hub/access", () => ({
   grantRole: access.grantRole,
   revokeRole: access.revokeRole,
   createCustomRole: access.createCustomRole,
+  updateCustomRole: access.updateCustomRole,
   deleteCustomRole: access.deleteCustomRole,
   linkUser: access.linkUser,
   unlinkUser: access.unlinkUser,
@@ -129,7 +131,12 @@ const REQUEST_ID = "66666666-6666-4666-8666-666666666666";
 
 let grantsVisible = true;
 let directoryMode: "owner" | "billing" = "owner";
-let customRoles: { custom_role_id: string; key: string }[] = [];
+let customRoles: {
+  custom_role_id: string;
+  key: string;
+  name?: string | null;
+  description?: string | null;
+}[] = [];
 let customRolePermissions: { custom_role_id: string; permission: string }[] = [];
 let userLinks: { user_id: string; person_id: string }[] = [];
 let customOrgGrants: { grant_id: string; user_id: string; role_key: string }[] | undefined;
@@ -149,7 +156,7 @@ let invitationOnlyMember: string | undefined;
 function fakeTx(strings: TemplateStringsArray): unknown[] {
   const text = strings.join(" ");
   if (text.includes("from app.custom_roles")) {
-    return customRoles;
+    return customRoles.map((role) => ({ name: null, description: null, ...role }));
   }
   if (text.includes("from app.custom_role_permissions")) {
     return customRolePermissions;
@@ -269,6 +276,9 @@ describe("access routes", () => {
     directoryMode = "owner";
     identity.readSession.mockReset();
     tenancy.findCommunityBySlug.mockReset();
+    access.createCustomRole.mockReset();
+    access.updateCustomRole.mockReset();
+    access.deleteCustomRole.mockReset();
     access.grantRole.mockReset();
     access.linkUser.mockReset();
     access.unlinkUser.mockReset();
@@ -313,7 +323,7 @@ describe("access routes", () => {
     identity.readUserEmails.mockResolvedValue(new Map());
   });
 
-  it("registers twelve tenant posts", () => {
+  it("registers thirteen tenant posts", () => {
     const routes = accessRoutes(deps());
     expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
       "POST /v1/access/grants/list",
@@ -323,6 +333,7 @@ describe("access routes", () => {
       "POST /v1/access/grants",
       "POST /v1/access/grants/revoke",
       "POST /v1/access/custom-roles",
+      "POST /v1/access/custom-roles/update",
       "POST /v1/access/custom-roles/delete",
       "POST /v1/access/user-links",
       "POST /v1/access/user-links/delete",
@@ -544,6 +555,8 @@ describe("access routes", () => {
         {
           communitySlug: "parish",
           key: "groups_exporter",
+          name: "  Groups Exporter  ",
+          description: "  Exports group rosters  ",
           permissions: ["groups.export"],
         },
         `Bearer ${TOKEN}`,
@@ -555,6 +568,8 @@ describe("access routes", () => {
       expect.anything(),
       expect.objectContaining({
         key: "groups_exporter",
+        name: "Groups Exporter",
+        description: "Exports group rosters",
         permissions: ["groups.export"],
         actorUserId: USER,
       }),
@@ -569,6 +584,8 @@ describe("access routes", () => {
         {
           communitySlug: "parish",
           key: "unknown_perm",
+          name: "Unknown Perm",
+          description: "Unknown permission test",
           permissions: ["groups.unknown"],
         },
         `Bearer ${TOKEN}`,
@@ -576,6 +593,205 @@ describe("access routes", () => {
     );
     expect(unknown.status).toBe(400);
     expect(await unknown.text()).toBe("");
+  });
+
+  it("refuses create without name or description (400) and maps duplicate_name to 409 json", async () => {
+    const missingName = await route("/v1/access/custom-roles").handle(
+      request(
+        "/v1/access/custom-roles",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          key: "no_name",
+          description: "Has description only",
+          permissions: ["groups.export"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(missingName.status).toBe(400);
+    expect(access.createCustomRole).not.toHaveBeenCalled();
+
+    const missingDesc = await route("/v1/access/custom-roles").handle(
+      request(
+        "/v1/access/custom-roles",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          key: "no_desc",
+          name: "Has Name",
+          permissions: ["groups.export"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(missingDesc.status).toBe(400);
+    expect(access.createCustomRole).not.toHaveBeenCalled();
+
+    access.createCustomRole.mockRejectedValueOnce(new access.AccessError("duplicate_name"));
+    const dup = await route("/v1/access/custom-roles").handle(
+      request(
+        "/v1/access/custom-roles",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          key: "dup_name",
+          name: "Leaders",
+          description: "Duplicate name",
+          permissions: ["groups.export"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(dup.status).toBe(409);
+    expect(await dup.json()).toEqual({ error: "duplicate_name" });
+  });
+
+  it("updates a custom role, rejects extra body fields (400), and maps errors", async () => {
+    const customRoleId = "00000000-0000-4000-8000-000000000089";
+    access.updateCustomRole.mockResolvedValueOnce(undefined);
+
+    const updated = await route("/v1/access/custom-roles/update").handle(
+      request(
+        "/v1/access/custom-roles/update",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          customRoleId,
+          name: "  Choir Lead  ",
+          description: "  Updated description  ",
+          permissions: ["people.view"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toEqual({});
+    expect(access.updateCustomRole).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        customRoleId,
+        name: "Choir Lead",
+        description: "Updated description",
+        permissions: ["people.view"],
+        actorUserId: USER,
+      }),
+    );
+
+    access.updateCustomRole.mockReset();
+    const extra = await route("/v1/access/custom-roles/update").handle(
+      request(
+        "/v1/access/custom-roles/update",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          customRoleId,
+          name: "Choir Lead",
+          description: "Updated",
+          permissions: ["people.view"],
+          extra: true,
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(extra.status).toBe(400);
+    expect(access.updateCustomRole).not.toHaveBeenCalled();
+
+    for (const [code, status] of [
+      ["invalid_name", 400],
+      ["invalid_description", 400],
+      ["invalid_permission", 400],
+      ["forbidden", 403],
+      ["not_found", 404],
+    ] as const) {
+      access.updateCustomRole.mockRejectedValueOnce(new access.AccessError(code));
+      const res = await route("/v1/access/custom-roles/update").handle(
+        request(
+          "/v1/access/custom-roles/update",
+          API_HOSTNAME,
+          {
+            communitySlug: "parish",
+            customRoleId,
+            name: "Choir Lead",
+            description: "Updated",
+            permissions: ["people.view"],
+          },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(res.status, code).toBe(status);
+      expect(await res.text(), code).toBe("");
+    }
+
+    access.updateCustomRole.mockRejectedValueOnce(new access.AccessError("duplicate_name"));
+    const dup = await route("/v1/access/custom-roles/update").handle(
+      request(
+        "/v1/access/custom-roles/update",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          customRoleId,
+          name: "Choir Lead",
+          description: "Updated",
+          permissions: ["people.view"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(dup.status).toBe(409);
+    expect(await dup.json()).toEqual({ error: "duplicate_name" });
+  });
+
+  it("returns name and description in grants/list customRoles (including null for legacy rows)", async () => {
+    const legacyId = "00000000-0000-4000-8000-000000000091";
+    const namedId = "00000000-0000-4000-8000-000000000092";
+    customRoles = [
+      { custom_role_id: legacyId, key: "legacy_role", name: null, description: null },
+      {
+        custom_role_id: namedId,
+        key: "named_role",
+        name: "Named Role",
+        description: "Has description",
+      },
+    ];
+    customRolePermissions = [
+      { custom_role_id: legacyId, permission: "people.view" },
+      { custom_role_id: namedId, permission: "groups.manage" },
+    ];
+    const listed = await route("/v1/access/grants/list").handle(
+      request(
+        "/v1/access/grants/list",
+        API_HOSTNAME,
+        { communitySlug: "parish" },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(listed.status).toBe(200);
+    const body = (await listed.json()) as {
+      customRoles: Array<{
+        customRoleId: string;
+        key: string;
+        name: string | null;
+        description: string | null;
+        permissions: string[];
+      }>;
+    };
+    expect(body.customRoles).toEqual([
+      {
+        customRoleId: legacyId,
+        key: "legacy_role",
+        name: null,
+        description: null,
+        permissions: ["people.view"],
+      },
+      {
+        customRoleId: namedId,
+        key: "named_role",
+        name: "Named Role",
+        description: "Has description",
+        permissions: ["groups.manage"],
+      },
+    ]);
   });
 
   it("maps a forbidden grant to an empty 403 and takes the actor from the session", async () => {
@@ -594,6 +810,9 @@ describe("access routes", () => {
       expect.anything(),
       expect.objectContaining({ actorUserId: USER, userId: subject }),
     );
+    access.createCustomRole.mockReset();
+    access.updateCustomRole.mockReset();
+    access.deleteCustomRole.mockReset();
     access.grantRole.mockReset();
     access.grantRole.mockRejectedValue(new access.AccessError("forbidden"));
     const refused = await route("/v1/access/grants").handle(
@@ -606,6 +825,9 @@ describe("access routes", () => {
     );
     expect(refused.status).toBe(403);
     expect(await refused.text()).toBe("");
+    access.createCustomRole.mockReset();
+    access.updateCustomRole.mockReset();
+    access.deleteCustomRole.mockReset();
     access.grantRole.mockReset();
     const planted = await route("/v1/access/grants").handle(
       request(
@@ -621,6 +843,9 @@ describe("access routes", () => {
 
   it("maps not_member to 422 with json error on POST /v1/access/grants and /v1/access/user-links", async () => {
     const subject = "00000000-0000-4000-8000-000000000030";
+    access.createCustomRole.mockReset();
+    access.updateCustomRole.mockReset();
+    access.deleteCustomRole.mockReset();
     access.grantRole.mockReset();
     access.grantRole.mockRejectedValue(new access.AccessError("not_member"));
     const grantRes = await route("/v1/access/grants").handle(
@@ -681,6 +906,9 @@ describe("access routes", () => {
     expect([...child.headers.entries()]).toEqual([...missing.headers.entries()]);
 
     // A role grant to a user who is already linked to a child is another case, and stays a 409.
+    access.createCustomRole.mockReset();
+    access.updateCustomRole.mockReset();
+    access.deleteCustomRole.mockReset();
     access.grantRole.mockReset();
     access.grantRole.mockRejectedValue(new access.AccessError("minor_forbidden"));
     const grant = await route("/v1/access/grants").handle(

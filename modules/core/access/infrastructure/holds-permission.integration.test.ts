@@ -245,6 +245,8 @@ describe("holdsPermission", () => {
           const customRole = await createCustomRole(tx, {
             now: NOW,
             key: "custom_hp",
+            name: "Custom Holds Permission",
+            description: "Custom role for holdsPermission test",
             permissions: ["entitlements.manage"],
             actorUserId: ownerA,
           });

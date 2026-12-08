@@ -307,6 +307,8 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
         const roleManage = await createCustomRole(tx, {
           now,
           key: `manage_only_${newId().slice(-8)}`,
+          name: `Manage Only ${newId().slice(-8)}`,
+          description: "People manage only",
           permissions: ["people.manage"],
           actorUserId: uAll.userId,
         });
@@ -322,6 +324,8 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
         const roleRestricted = await createCustomRole(tx, {
           now,
           key: `restricted_only_${newId().slice(-8)}`,
+          name: `Restricted Only ${newId().slice(-8)}`,
+          description: "Restricted read only",
           permissions: ["people.restricted.read"],
           actorUserId: uAll.userId,
         });
@@ -337,6 +341,8 @@ describe("life event routes integration tests (Pins 6, 7, 8, 9, 11, 14)", () => 
         const roleView = await createCustomRole(tx, {
           now,
           key: `view_only_${newId().slice(-8)}`,
+          name: `View Only ${newId().slice(-8)}`,
+          description: "People view only",
           permissions: ["people.view"],
           actorUserId: uAll.userId,
         });

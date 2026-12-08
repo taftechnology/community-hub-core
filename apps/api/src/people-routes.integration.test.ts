@@ -313,6 +313,8 @@ describe("people routes real-database integration (finding 3)", () => {
         const role = await createCustomRole(tx, {
           now,
           key: "people_viewer",
+          name: "People Viewer",
+          description: "Can view people",
           permissions: ["people.view"],
           actorUserId: ownerASession.userId,
         });
@@ -333,6 +335,8 @@ describe("people routes real-database integration (finding 3)", () => {
         const role = await createCustomRole(tx, {
           now,
           key: "people_manager",
+          name: "People Manager",
+          description: "Can manage people",
           permissions: ["people.manage"],
           actorUserId: ownerASession.userId,
         });
@@ -355,6 +359,8 @@ describe("people routes real-database integration (finding 3)", () => {
         const role = await createCustomRole(tx, {
           now,
           key: "people_safeguarder",
+          name: "People Safeguarder",
+          description: "Can read restricted people",
           permissions: ["people.restricted.read"],
           actorUserId: ownerASession.userId,
         });
@@ -1180,6 +1186,8 @@ describe("people routes real-database integration (finding 3)", () => {
       const role = await createCustomRole(tx, {
         now,
         key: "every_people_permission",
+        name: "Every People Permission",
+        description: "All people permissions",
         permissions: ["people.view", "people.manage", "people.restricted.read", "people.delete"],
         actorUserId: org.ownerUserId,
       });
@@ -1799,6 +1807,8 @@ describe("people routes real-database integration (finding 3)", () => {
           const role = await createCustomRole(tx, {
             now,
             key: "t3_viewer",
+            name: "T3 Viewer",
+            description: "View people",
             permissions: ["people.view"],
             actorUserId: org.ownerSession.userId,
           });
@@ -2169,6 +2179,8 @@ describe("people routes real-database integration (finding 3)", () => {
           const role = await createCustomRole(tx, {
             now,
             key: "t3_view_only_create",
+            name: "T3 View Only Create",
+            description: "View people for create test",
             permissions: ["people.view"],
             actorUserId: org.ownerSession.userId,
           });
@@ -2214,6 +2226,8 @@ describe("people routes real-database integration (finding 3)", () => {
           const role = await createCustomRole(tx, {
             now,
             key: "t3_view_only_update",
+            name: "T3 View Only Update",
+            description: "View people for update test",
             permissions: ["people.view"],
             actorUserId: org.ownerSession.userId,
           });

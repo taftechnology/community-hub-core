@@ -11,6 +11,7 @@ import {
   revokeGrantBody,
   secondFactorResetRequest,
   unlinkUserBody,
+  updateCustomRoleBody,
   CAPABILITIES_ALLOW_LIST,
   type CapabilitiesResponse,
 } from "@community-hub/contracts/access";
@@ -31,6 +32,7 @@ import {
   revokeRole,
   targetInOtherOrganisation,
   unlinkUser,
+  updateCustomRole,
 } from "@community-hub/access";
 import {
   appendAuditEvent,
@@ -89,6 +91,7 @@ const CONFLICT = new Set([
   "already_bootstrapped",
   "duplicate_grant",
   "duplicate_role",
+  "duplicate_name",
   "duplicate_link",
   "last_owner",
   "limit_reached",
@@ -111,6 +114,8 @@ type GrantView = {
 type CustomRoleView = {
   customRoleId: string;
   key: string;
+  name: string | null;
+  description: string | null;
   permissions: string[];
 };
 
@@ -265,12 +270,17 @@ function statusFor(error: AccessError, route?: "grants" | "user-links"): Respons
   if (error.code === "minor_forbidden" && route === "user-links") {
     return empty(404);
   }
+  if (error.code === "duplicate_name") {
+    return noStore(Response.json({ error: "duplicate_name" }, { status: 409 }));
+  }
   if (CONFLICT.has(error.code)) {
     return empty(409);
   }
   if (
     error.code === "invalid_id" ||
     error.code === "invalid_role" ||
+    error.code === "invalid_name" ||
+    error.code === "invalid_description" ||
     error.code === "invalid_permission"
   ) {
     return empty(400);
@@ -328,8 +338,15 @@ async function loadDirectory(tx: AppTransaction): Promise<Directory> {
     where g.org_id = current_setting('app.org_id')::uuid
       and g.community_id = current_setting('app.community_id')::uuid
   `;
-  const roles = await tx<{ custom_role_id: string; key: string }[]>`
-    select id::text as custom_role_id, key
+  const roles = await tx<
+    {
+      custom_role_id: string;
+      key: string;
+      name: string | null;
+      description: string | null;
+    }[]
+  >`
+    select id::text as custom_role_id, key, name, description
     from app.custom_roles
     where org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
@@ -373,6 +390,8 @@ async function loadDirectory(tx: AppTransaction): Promise<Directory> {
     customRoles: roles.map((role) => ({
       customRoleId: role.custom_role_id,
       key: role.key,
+      name: role.name,
+      description: role.description,
       permissions: permissions
         .filter((row) => row.custom_role_id === role.custom_role_id)
         .map((row) => row.permission),
@@ -1341,11 +1360,51 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           createCustomRole(tx, {
             now: deps.now(),
             key: body.key,
+            name: body.name,
+            description: body.description,
             permissions: body.permissions,
             actorUserId: actor.userId,
           }),
         );
         return finish(outcome, (value) => Response.json(value));
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/access/custom-roles/update",
+      surface: "tenant",
+      billing: "write",
+      handle: async (request, context) => {
+        const hidden = foreignHost(request);
+        if (hidden !== undefined) {
+          return hidden;
+        }
+        const body = await parse(request, updateCustomRoleBody);
+        if (body === undefined) {
+          return empty(400);
+        }
+        const actor = await sessionUser(request);
+        if (actor instanceof Response) {
+          return actor;
+        }
+        const scope = await communityScope(body.communitySlug, context, actor.userId);
+        if (scope === null) {
+          return empty(403);
+        }
+        if (scope instanceof Response) {
+          return scope;
+        }
+        const outcome = await transact(scope, (tx) =>
+          updateCustomRole(tx, {
+            now: deps.now(),
+            customRoleId: body.customRoleId,
+            name: body.name,
+            description: body.description,
+            permissions: body.permissions,
+            actorUserId: actor.userId,
+          }),
+        );
+        return finish(outcome, () => noStore(Response.json({})));
       },
     },
     {

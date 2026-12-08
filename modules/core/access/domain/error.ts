@@ -1,6 +1,8 @@
 export type AccessErrorCode =
   | "invalid_id"
   | "invalid_role"
+  | "invalid_name"
+  | "invalid_description"
   | "invalid_permission"
   | "not_found"
   | "forbidden"
@@ -8,6 +10,7 @@ export type AccessErrorCode =
   | "duplicate_link"
   | "duplicate_grant"
   | "duplicate_role"
+  | "duplicate_name"
   | "already_bootstrapped"
   | "last_owner"
   | "limit_reached"

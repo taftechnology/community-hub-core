@@ -185,6 +185,8 @@ describe("organisation lock on role writers (pins 21 to 23)", () => {
           const custom = await createCustomRole(tx, {
             now: NOW,
             key: "desk_lock_21",
+            name: "Desk Lock 21",
+            description: "Lock test custom role",
             permissions: ["access.users.view"],
             actorUserId: owner,
           });

@@ -26,7 +26,9 @@ import {
   grantRole,
   revokeInvitation,
   revokeRole,
+  updateCustomRole,
 } from "../public/index.js";
+import { lockOrganisation } from "./membership.js";
 import { MemoryInvitationAddresses } from "./testing.js";
 
 type Runtime = {
@@ -103,6 +105,8 @@ describe("custom roles", () => {
       const created = await createCustomRole(tx, {
         now: NOW,
         key: "choir_lead",
+        name: "Choir Lead",
+        description: "Leads the parish choir",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
@@ -134,6 +138,8 @@ describe("custom roles", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "choir_lead",
+          name: "Choir Lead Duplicate Key",
+          description: "Duplicate key test",
           permissions: ["access.users.view"],
           actorUserId: owner,
         }),
@@ -144,6 +150,8 @@ describe("custom roles", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "refund_desk",
+          name: "Refund Desk",
+          description: "Invalid permission test",
           permissions: ["giving.refund"],
           actorUserId: owner,
         }),
@@ -154,6 +162,8 @@ describe("custom roles", () => {
         await createCustomRole(tx, {
           now: NOW,
           key: `custom_${String(index).padStart(2, "0")}`,
+          name: `Custom Role ${index}`,
+          description: `Custom role ${index} description`,
           permissions: ["access.users.view"],
           actorUserId: owner,
         });
@@ -162,6 +172,8 @@ describe("custom roles", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "custom_21",
+          name: "Custom Role 21",
+          description: "Over capacity role",
           permissions: ["access.users.view"],
           actorUserId: owner,
         }),
@@ -224,12 +236,16 @@ describe("custom roles", () => {
       const choir = await createCustomRole(tx, {
         now: NOW,
         key: "choir_lead",
+        name: "Choir Lead",
+        description: "Leads the choir",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
       const desk = await createCustomRole(tx, {
         now: NOW,
         key: "desk_clerk",
+        name: "Desk Clerk",
+        description: "Manages front desk",
         permissions: ["access.roles.manage", "access.users.view"],
         actorUserId: owner,
       });
@@ -286,6 +302,8 @@ describe("custom roles", () => {
           const role = await createCustomRole(tx, {
             now: NOW,
             key: "contacts_lead",
+            name: "Contacts Lead",
+            description: "Manages contacts",
             permissions: ["people.view", "people.manage"],
             actorUserId: owner,
           });
@@ -338,6 +356,8 @@ describe("custom roles", () => {
       const roleA = await createCustomRole(tx, {
         now: NOW,
         key: "role_pending_unexpired",
+        name: "Pending Unexpired",
+        description: "Pending unexpired invitation role",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
@@ -364,6 +384,8 @@ describe("custom roles", () => {
       const roleB = await createCustomRole(tx, {
         now: NOW,
         key: "role_pending_expired",
+        name: "Pending Expired",
+        description: "Pending expired invitation role",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
@@ -422,6 +444,8 @@ describe("custom roles", () => {
       const roleC = await createCustomRole(tx, {
         now: NOW,
         key: "role_revoked",
+        name: "Revoked Invitation Role",
+        description: "Role with revoked invitation",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
@@ -490,6 +514,8 @@ describe("custom roles", () => {
           const roleA = await createCustomRole(tx, {
             now: NOW,
             key: "role_del_first",
+            name: "Role Delete First",
+            description: "Concurrency delete first",
             permissions: ["access.users.view"],
             actorUserId: owner,
           });
@@ -587,6 +613,8 @@ describe("custom roles", () => {
           const roleB = await createCustomRole(tx, {
             now: NOW,
             key: "role_create_first",
+            name: "Role Create First",
+            description: "Concurrency create first",
             permissions: ["access.users.view"],
             actorUserId: owner,
           });
@@ -718,6 +746,8 @@ describe("custom roles", () => {
           const role = await createCustomRole(tx, {
             now: NOW,
             key: "pin53_role",
+            name: "Pin 53 Role",
+            description: "Pin 53 lock test role",
             permissions: ["access.users.view"],
             actorUserId: owner,
           });
@@ -781,4 +811,615 @@ describe("custom roles", () => {
       await runnerApp.end({ timeout: 1 });
     }
   }, 10_000);
+
+  it("createCustomRole stores trimmed name and description and rejects duplicate name in same community only", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const orgA = newId();
+    const commA1 = newId();
+    const commA2 = newId();
+    const orgB = newId();
+    const commB1 = newId();
+
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${orgA}, 'cr-name-a', 'au', 'implicit'), (${orgB}, 'cr-name-b', 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${commA1}, ${orgA}, 'cr-name-a1', 'au'),
+            (${commA2}, ${orgA}, 'cr-name-a2', 'au'),
+            (${commB1}, ${orgB}, 'cr-name-b1', 'au')
+        `;
+      });
+
+      const ownerA = newId();
+      const ownerB = newId();
+      await withRequest({ requestId: REQUEST_ID }, async () => {
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerA, actorUserId: ownerA });
+          const created = await createCustomRole(tx, {
+            now: NOW,
+            key: "leaders_a1",
+            name: "  Leaders  ",
+            description: "  Parish leadership team  ",
+            permissions: ["access.users.view"],
+            actorUserId: ownerA,
+          });
+          const rows = await tx<{ name: string | null; description: string | null }[]>`
+            select name, description
+            from app.custom_roles
+            where id = ${created.customRoleId}::uuid
+          `;
+          expect(rows).toEqual([{ name: "Leaders", description: "Parish leadership team" }]);
+
+          await expect(
+            createCustomRole(tx, {
+              now: NOW,
+              key: "leaders_dup",
+              name: "leaders",
+              description: "Duplicate name differing only by case",
+              permissions: ["access.users.view"],
+              actorUserId: ownerA,
+            }),
+          ).rejects.toMatchObject({ code: "duplicate_name" });
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA2 }, async (tx) => {
+          const sameNameOtherComm = await createCustomRole(tx, {
+            now: NOW,
+            key: "leaders_a2",
+            name: "Leaders",
+            description: "Same name in A2 is allowed",
+            permissions: ["access.users.view"],
+            actorUserId: ownerA,
+          });
+          expect(sameNameOtherComm.customRoleId).toBeTruthy();
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerB, actorUserId: ownerB });
+          const sameNameOtherOrg = await createCustomRole(tx, {
+            now: NOW,
+            key: "leaders_b1",
+            name: "Leaders",
+            description: "Same name in B1 is allowed",
+            permissions: ["access.users.view"],
+            actorUserId: ownerB,
+          });
+          expect(sameNameOtherOrg.customRoleId).toBeTruthy();
+        });
+      });
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("b2b pin 29: updateCustomRole replaces name, description, and permissions in one transaction and writes audit row with customRoleId only", async () => {
+    await withParish("cr-update-basic", async (tx) => {
+      const owner = newId();
+      await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+      const created = await createCustomRole(tx, {
+        now: NOW,
+        key: "parish_helpers",
+        name: "Parish Helpers",
+        description: "Initial description",
+        permissions: ["people.view", "bulletins.manage"],
+        actorUserId: owner,
+      });
+      const other = await createCustomRole(tx, {
+        now: NOW,
+        key: "parish_leaders",
+        name: "leaders",
+        description: "Other role in same community",
+        permissions: ["people.view"],
+        actorUserId: owner,
+      });
+
+      await updateCustomRole(tx, {
+        now: NOW,
+        customRoleId: created.customRoleId,
+        name: "  Choir Coordinators  ",
+        description: "  Updated choir and group coordination  ",
+        permissions: ["groups.manage", "groups.export"],
+        actorUserId: owner,
+      });
+
+      const roleRows = await tx<{ key: string; name: string | null; description: string | null }[]>`
+        select key, name, description
+        from app.custom_roles
+        where id = ${created.customRoleId}::uuid
+      `;
+      expect(roleRows).toEqual([
+        {
+          key: "parish_helpers",
+          name: "Choir Coordinators",
+          description: "Updated choir and group coordination",
+        },
+      ]);
+
+      const permRows = await tx<{ permission: string }[]>`
+        select permission
+        from app.custom_role_permissions
+        where custom_role_id = ${created.customRoleId}::uuid
+        order by permission
+      `;
+      expect(permRows).toEqual([{ permission: "groups.export" }, { permission: "groups.manage" }]);
+
+      const audits = await tx<{ target_ids: string[] }[]>`
+        select target_ids::text[] as target_ids
+        from app.audit_events
+        where action = 'access.custom_role.updated'
+          and purpose = 'access.custom_role.updated'
+          and ${created.customRoleId}::uuid = any(target_ids)
+      `;
+      expect(audits).toEqual([{ target_ids: [created.customRoleId] }]);
+      expect(JSON.stringify(audits)).not.toContain("Choir Coordinators");
+      expect(JSON.stringify(audits)).not.toContain("parish_helpers");
+      expect(JSON.stringify(audits)).not.toContain("Updated choir");
+
+      // Keeping own name (recased) succeeds
+      await updateCustomRole(tx, {
+        now: NOW,
+        customRoleId: created.customRoleId,
+        name: "choir coordinators",
+        description: "Second update keeping own name",
+        permissions: ["groups.manage"],
+        actorUserId: owner,
+      });
+
+      // Colliding with another role's name (case-insensitive) fails with duplicate_name and rolls back
+      await expect(
+        updateCustomRole(tx, {
+          now: NOW,
+          customRoleId: created.customRoleId,
+          name: "Leaders",
+          description: "Should roll back",
+          permissions: ["people.view"],
+          actorUserId: owner,
+        }),
+      ).rejects.toMatchObject({ code: "duplicate_name" });
+
+      const afterDup = await tx<{ name: string | null; description: string | null }[]>`
+        select name, description
+        from app.custom_roles
+        where id = ${created.customRoleId}::uuid
+      `;
+      expect(afterDup).toEqual([
+        { name: "choir coordinators", description: "Second update keeping own name" },
+      ]);
+      const permsAfterDup = await tx<{ permission: string }[]>`
+        select permission
+        from app.custom_role_permissions
+        where custom_role_id = ${created.customRoleId}::uuid
+      `;
+      expect(permsAfterDup).toEqual([{ permission: "groups.manage" }]);
+      expect(other.customRoleId).toBeTruthy();
+    });
+  });
+
+  it("updateCustomRole takes lockOrganisation before loadActor so concurrent deactivation/revocation is seen", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const holderApp = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const runnerApp = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+
+    const orgId = newId();
+    const communityId = newId();
+    const scope = { orgId, communityId };
+    const owner = newId();
+    const editor = newId();
+    let releaseLockResolve: () => void = () => undefined;
+    let holderPromise: Promise<void> = Promise.resolve();
+    let updatePromise: Promise<void> = Promise.resolve();
+
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${orgId}, 'cr-update-lock', 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values (${communityId}, ${orgId}, 'cr-update-lock', 'au')
+        `;
+      });
+
+      let targetRoleId = "";
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, scope, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+          await addMember(tx, editor);
+          const managerRole = await createCustomRole(tx, {
+            now: NOW,
+            key: "role_mgr_lock",
+            name: "Role Manager Lock",
+            description: "Can manage roles",
+            permissions: ["access.roles.manage", "people.view"],
+            actorUserId: owner,
+          });
+          await grantRole(tx, {
+            now: NOW,
+            userId: editor,
+            roleKey: null,
+            customRoleId: managerRole.customRoleId,
+            actorUserId: owner,
+          });
+          const targetRole = await createCustomRole(tx, {
+            now: NOW,
+            key: "target_lock_role",
+            name: "Target Lock Role",
+            description: "Initial target",
+            permissions: ["people.view"],
+            actorUserId: owner,
+          });
+          targetRoleId = targetRole.customRoleId;
+        }),
+      );
+
+      let lockHeldResolve!: () => void;
+      const lockHeld = new Promise<void>((r) => {
+        lockHeldResolve = r;
+      });
+      const releaseLock = new Promise<void>((r) => {
+        releaseLockResolve = r;
+      });
+
+      holderPromise = withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(holderApp, scope, async (tx) => {
+          await lockOrganisation(tx);
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = ${editor}::uuid
+          `;
+          lockHeldResolve();
+          await releaseLock;
+        }),
+      );
+
+      await lockHeld;
+
+      let writerPid: number | undefined;
+      let settled = false;
+      updatePromise = withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(runnerApp, scope, async (tx) => {
+          const pidRows = await tx<{ pid: number }[]>`select pg_backend_pid() as pid`;
+          writerPid = pidRows[0]?.pid;
+          await updateCustomRole(tx, {
+            now: NOW,
+            customRoleId: targetRoleId,
+            name: "Should Be Refused",
+            description: "Actor deactivated while lock held",
+            permissions: ["people.view"],
+            actorUserId: editor,
+          });
+        }),
+      ).finally(() => {
+        settled = true;
+      });
+      updatePromise.catch(() => undefined);
+
+      let waited = false;
+      const deadline = Date.now() + 5_000;
+      while (!settled && Date.now() < deadline) {
+        if (writerPid !== undefined) {
+          const rows = await direct<{ waiting: boolean }[]>`
+            select (wait_event_type = 'Lock' and wait_event = 'advisory') as waiting
+            from pg_stat_activity
+            where pid = ${writerPid}
+          `;
+          if (rows[0]?.waiting === true) {
+            waited = true;
+            break;
+          }
+        }
+        await new Promise((r) => setTimeout(r, 15));
+      }
+
+      expect(waited).toBe(true);
+      expect(settled).toBe(false);
+
+      releaseLockResolve();
+      await holderPromise;
+
+      await expect(updatePromise).rejects.toMatchObject({ code: "forbidden" });
+    } finally {
+      releaseLockResolve();
+      await Promise.allSettled([holderPromise, updatePromise]);
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+      await holderApp.end({ timeout: 1 });
+      await runnerApp.end({ timeout: 1 });
+      await direct.end({ timeout: 1 });
+    }
+  }, 15_000);
+
+  it("b2b pin 17: updateCustomRole refuses adding a permission the editor does not hold", async () => {
+    await withParish("cr-pin-17", async (tx) => {
+      const owner = newId();
+      const editor = newId();
+      await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+      await addMember(tx, editor);
+
+      const editorRole = await createCustomRole(tx, {
+        now: NOW,
+        key: "editor_role_17",
+        name: "Editor Role",
+        description: "Has roles.manage and people.view, not people.restricted.read",
+        permissions: ["access.roles.manage", "people.view"],
+        actorUserId: owner,
+      });
+      await grantRole(tx, {
+        now: NOW,
+        userId: editor,
+        roleKey: null,
+        customRoleId: editorRole.customRoleId,
+        actorUserId: owner,
+      });
+
+      const targetRole = await createCustomRole(tx, {
+        now: NOW,
+        key: "target_role_17",
+        name: "Target Role",
+        description: "Holds people.view only",
+        permissions: ["people.view"],
+        actorUserId: owner,
+      });
+
+      await expect(
+        updateCustomRole(tx, {
+          now: NOW,
+          customRoleId: targetRole.customRoleId,
+          name: "Target Role",
+          description: "Attempts to add people.restricted.read",
+          permissions: ["people.view", "people.restricted.read"],
+          actorUserId: editor,
+        }),
+      ).rejects.toMatchObject({ code: "forbidden" });
+
+      const denials = await tx<{ action: string }[]>`
+        select action
+        from app.audit_events
+        where action = 'access.permission.denied'
+          and actor_id = ${editor}::uuid
+      `;
+      expect(denials).toHaveLength(1);
+    });
+  });
+
+  it("b2b pin 18: updateCustomRole refuses removing a permission the editor does not hold", async () => {
+    await withParish("cr-pin-18", async (tx) => {
+      const owner = newId();
+      const editor = newId();
+      await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+      await addMember(tx, editor);
+
+      const editorRole = await createCustomRole(tx, {
+        now: NOW,
+        key: "editor_role_18",
+        name: "Editor Role",
+        description: "Has roles.manage and people.view, not people.restricted.read",
+        permissions: ["access.roles.manage", "people.view"],
+        actorUserId: owner,
+      });
+      await grantRole(tx, {
+        now: NOW,
+        userId: editor,
+        roleKey: null,
+        customRoleId: editorRole.customRoleId,
+        actorUserId: owner,
+      });
+
+      const targetRole = await createCustomRole(tx, {
+        now: NOW,
+        key: "target_role_18",
+        name: "Target Role",
+        description: "Holds people.view and people.restricted.read",
+        permissions: ["people.view", "people.restricted.read"],
+        actorUserId: owner,
+      });
+
+      await expect(
+        updateCustomRole(tx, {
+          now: NOW,
+          customRoleId: targetRole.customRoleId,
+          name: "Target Role",
+          description: "Attempts to drop people.restricted.read",
+          permissions: ["people.view"],
+          actorUserId: editor,
+        }),
+      ).rejects.toMatchObject({ code: "forbidden" });
+    });
+  });
+
+  it("updateCustomRole allows adding and removing people.restricted.read when actor holds it, refuses without access.roles.manage or deactivated, and enforces community and org tenancy", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const orgA = newId();
+    const commA1 = newId();
+    const commA2 = newId();
+    const orgB = newId();
+    const commB1 = newId();
+
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${orgA}, 'cr-d1-a', 'au', 'implicit'), (${orgB}, 'cr-d1-b', 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${commA1}, ${orgA}, 'cr-d1-a1', 'au'),
+            (${commA2}, ${orgA}, 'cr-d1-a2', 'au'),
+            (${commB1}, ${orgB}, 'cr-d1-b1', 'au')
+        `;
+      });
+
+      const ownerA = newId();
+      const editorA = newId();
+      const noManageUser = newId();
+      const ownerB = newId();
+      let roleA2Id = "";
+      let roleB1Id = "";
+
+      await withRequest({ requestId: REQUEST_ID }, async () => {
+        await withAppTransaction(app, { orgId: orgA, communityId: commA2 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerA, actorUserId: ownerA });
+          const roleA2 = await createCustomRole(tx, {
+            now: NOW,
+            key: "a2_role",
+            name: "A2 Role",
+            description: "In A2",
+            permissions: ["people.view"],
+            actorUserId: ownerA,
+          });
+          roleA2Id = roleA2.customRoleId;
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerB, actorUserId: ownerB });
+          const roleB1 = await createCustomRole(tx, {
+            now: NOW,
+            key: "b1_role",
+            name: "B1 Role",
+            description: "In B1",
+            permissions: ["people.view"],
+            actorUserId: ownerB,
+          });
+          roleB1Id = roleB1.customRoleId;
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await addMember(tx, editorA);
+          await addMember(tx, noManageUser);
+
+          const fullEditor = await createCustomRole(tx, {
+            now: NOW,
+            key: "full_editor",
+            name: "Full Editor",
+            description: "Holds roles.manage, people.view, people.restricted.read",
+            permissions: ["access.roles.manage", "people.view", "people.restricted.read"],
+            actorUserId: ownerA,
+          });
+          await grantRole(tx, {
+            now: NOW,
+            userId: editorA,
+            roleKey: null,
+            customRoleId: fullEditor.customRoleId,
+            actorUserId: ownerA,
+          });
+          await grantRole(tx, {
+            now: NOW,
+            userId: noManageUser,
+            roleKey: "staff",
+            customRoleId: null,
+            actorUserId: ownerA,
+          });
+
+          const targetRole = await createCustomRole(tx, {
+            now: NOW,
+            key: "d1_target",
+            name: "D1 Target",
+            description: "Starts with people.view",
+            permissions: ["people.view"],
+            actorUserId: ownerA,
+          });
+
+          // Without access.roles.manage -> forbidden + denial row
+          await expect(
+            updateCustomRole(tx, {
+              now: NOW,
+              customRoleId: targetRole.customRoleId,
+              name: "D1 Target",
+              description: "No manage perm",
+              permissions: ["people.view"],
+              actorUserId: noManageUser,
+            }),
+          ).rejects.toMatchObject({ code: "forbidden" });
+
+          const denials = await tx<{ purpose: string }[]>`
+            select purpose
+            from app.audit_events
+            where action = 'access.permission.denied'
+              and actor_id = ${noManageUser}::uuid
+          `;
+          expect(denials).toEqual([{ purpose: "access.custom_role.updated" }]);
+
+          // Add people.restricted.read succeeds
+          await updateCustomRole(tx, {
+            now: NOW,
+            customRoleId: targetRole.customRoleId,
+            name: "D1 Target",
+            description: "Added restricted",
+            permissions: ["people.view", "people.restricted.read"],
+            actorUserId: editorA,
+          });
+          // Remove people.restricted.read succeeds
+          await updateCustomRole(tx, {
+            now: NOW,
+            customRoleId: targetRole.customRoleId,
+            name: "D1 Target",
+            description: "Removed restricted",
+            permissions: ["people.view"],
+            actorUserId: editorA,
+          });
+
+          // Tenancy: role from A2 and role from B1 -> not_found
+          await expect(
+            updateCustomRole(tx, {
+              now: NOW,
+              customRoleId: roleA2Id,
+              name: "Cross Community",
+              description: "Should not be found in A1",
+              permissions: ["people.view"],
+              actorUserId: ownerA,
+            }),
+          ).rejects.toMatchObject({ code: "not_found" });
+
+          await expect(
+            updateCustomRole(tx, {
+              now: NOW,
+              customRoleId: roleB1Id,
+              name: "Cross Org",
+              description: "Should not be found in A1",
+              permissions: ["people.view"],
+              actorUserId: ownerA,
+            }),
+          ).rejects.toMatchObject({ code: "not_found" });
+
+          // Deactivated holder of access.roles.manage -> forbidden
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = ${editorA}::uuid
+          `;
+          await expect(
+            updateCustomRole(tx, {
+              now: NOW,
+              customRoleId: targetRole.customRoleId,
+              name: "D1 Target",
+              description: "Deactivated actor",
+              permissions: ["people.view"],
+              actorUserId: editorA,
+            }),
+          ).rejects.toMatchObject({ code: "forbidden" });
+        });
+      });
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
 });

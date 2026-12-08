@@ -1334,6 +1334,8 @@ describe("users list integration", () => {
       {
         communitySlug: tenant.slug,
         key: roleKey,
+        name: `Role ${roleKey}`,
+        description: "Role viewer test role",
         permissions: ["access.roles.view"],
       },
       owner.bearer,

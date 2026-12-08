@@ -100,13 +100,42 @@ export const revokeGrantBody = z
   })
   .strict();
 
+const roleName = z.string().trim().min(1).max(100);
+const roleDescription = z.string().trim().min(1).max(500);
+
 export const createCustomRoleBody = z
   .object({
     communitySlug: slug,
     key: z.string(),
+    name: roleName,
+    description: roleDescription,
     permissions: z.array(z.string()),
   })
   .strict();
+
+export const updateCustomRoleBody = z
+  .object({
+    communitySlug: slug,
+    customRoleId: uuid,
+    name: roleName,
+    description: roleDescription,
+    permissions: z.array(z.string()),
+  })
+  .strict();
+
+export type UpdateCustomRoleBody = z.infer<typeof updateCustomRoleBody>;
+
+export const customRoleView = z
+  .object({
+    customRoleId: uuid,
+    key: z.string(),
+    name: z.string().nullable(),
+    description: z.string().nullable(),
+    permissions: z.array(z.string()),
+  })
+  .strict();
+
+export type CustomRoleView = z.infer<typeof customRoleView>;
 
 export const deleteCustomRoleBody = z
   .object({

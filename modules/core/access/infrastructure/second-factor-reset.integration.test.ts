@@ -190,6 +190,8 @@ async function seedAllPermsCustomUser(
   const role = await createCustomRole(tx, {
     now: NOW,
     key,
+    name: `All Perms ${key}`,
+    description: "All catalogue permissions for reset test",
     permissions: [...CATALOGUE_PERMISSIONS],
     actorUserId: ownerId,
   });

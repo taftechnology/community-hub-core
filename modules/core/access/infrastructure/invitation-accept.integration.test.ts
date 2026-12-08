@@ -279,6 +279,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "inviter_role_23d",
+          name: "Inviter Role 23d",
+          description: "Inviter role for pin 23d",
           permissions: ["access.roles.manage", "access.users.manage", "access.users.view"],
           actorUserId: owner,
         }),
@@ -397,6 +399,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "target_custom_23e",
+          name: "Target Custom 23e",
+          description: "Target role for pin 23e",
           permissions: ["access.users.view"],
           actorUserId: owner,
         }),
@@ -471,6 +475,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "inviter_full_26ii",
+          name: "Inviter Full 26ii",
+          description: "Inviter full role for pin 26ii",
           permissions: allPerms,
           actorUserId: owner,
         }),
@@ -568,6 +574,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "everything",
+          name: "Everything 145",
+          description: "All permissions for pin 145",
           permissions: [...catalogue()],
           actorUserId: owner,
         }),
@@ -679,6 +687,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "target_role_26b",
+          name: "Target Role 26b",
+          description: "Target role for pin 26b",
           permissions: ["access.users.view"],
           actorUserId: owner,
         }),
@@ -689,6 +699,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "inviter_role_26b",
+          name: "Inviter Role 26b",
+          description: "Inviter role for pin 26b",
           permissions: ["access.roles.manage", "access.users.manage", "access.users.view"],
           actorUserId: owner,
         }),
@@ -1333,6 +1345,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "inviter_users_role_35a",
+          name: "Inviter Users Role 35a",
+          description: "Users manage role for 35a",
           permissions: ["access.users.manage", "access.users.view"],
           actorUserId: owner,
         }),
@@ -1341,6 +1355,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "inviter_roles_role_35a",
+          name: "Inviter Roles Role 35a",
+          description: "Roles manage role for 35a",
           permissions: ["access.roles.manage"],
           actorUserId: owner,
         }),
@@ -2655,6 +2671,8 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "everything_pin24",
+          name: "Everything Pin 24",
+          description: "All permissions for pin 24",
           permissions: [...catalogue()],
           actorUserId: ownerA,
         }),

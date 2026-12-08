@@ -757,6 +757,8 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
           createCustomRole(tx, {
             now,
             key: `all_perms_${newId().slice(-6).replaceAll("-", "")}`,
+            name: `All Perms ${newId().slice(-6)}`,
+            description: "All catalogue permissions",
             permissions: [...catalogue()],
             actorUserId: ownerA.userId,
           }),
@@ -802,6 +804,8 @@ describe("the admin second-factor reset route (POST /v1/access/second-factor/res
           createCustomRole(tx, {
             now,
             key: `revoker_${newId().slice(-6).replaceAll("-", "")}`,
+            name: `Revoker ${newId().slice(-6)}`,
+            description: "All catalogue permissions for revoker",
             permissions: [...catalogue()],
             actorUserId: ownerA.userId,
           }),

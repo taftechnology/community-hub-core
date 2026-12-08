@@ -27,6 +27,7 @@ import {
   revokeGrantBody,
   secondFactorResetRequest,
   unlinkUserBody,
+  updateCustomRoleBody,
 } from "@community-hub/contracts/access";
 import {
   addAdultBody,
@@ -946,7 +947,21 @@ const ROUTES: Record<string, RouteSpec> = {
     nonAdmin: () => [
       call("a permission that does not exist", {
         key: "sweep_role",
+        name: "Sweep Role",
+        description: "Sweep test role",
         permissions: ["no.such.permission"],
+      }),
+    ],
+  },
+  "POST /v1/access/custom-roles/update": {
+    file: ACCESS_FILE,
+    schema: updateCustomRoleBody,
+    nonAdmin: () => [
+      call("a role that does not exist", {
+        customRoleId: newId(),
+        name: "Sweep Update",
+        description: "Sweep update description",
+        permissions: ["people.view"],
       }),
     ],
   },
@@ -1481,6 +1496,8 @@ describe("the route sweep (pins 79, 80)", () => {
         const viewRole = await createCustomRole(tx, {
           now,
           key: "sweep_view_only",
+          name: "Sweep View Only",
+          description: "Sweep view role",
           permissions: ["people.view"],
           actorUserId: admin.userId,
         });
@@ -1496,6 +1513,8 @@ describe("the route sweep (pins 79, 80)", () => {
         const restrictedRole = await createCustomRole(tx, {
           now,
           key: "sweep_restricted",
+          name: "Sweep Restricted",
+          description: "Sweep restricted role",
           permissions: ["people.restricted.read"],
           actorUserId: admin.userId,
         });
@@ -1503,6 +1522,8 @@ describe("the route sweep (pins 79, 80)", () => {
         const allRole = await createCustomRole(tx, {
           now,
           key: "sweep_all_perms",
+          name: "Sweep All Perms",
+          description: "Sweep all permissions role",
           permissions: [...catalogue()],
           actorUserId: admin.userId,
         });

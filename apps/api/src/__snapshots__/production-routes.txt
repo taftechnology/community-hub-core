@@ -27,6 +27,7 @@ POST /v1/access/capabilities tenant read
 POST /v1/access/grants tenant write
 POST /v1/access/grants/revoke tenant write
 POST /v1/access/custom-roles tenant write
+POST /v1/access/custom-roles/update tenant write
 POST /v1/access/custom-roles/delete tenant write
 POST /v1/access/user-links tenant write
 POST /v1/access/user-links/delete tenant write

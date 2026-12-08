@@ -83,4 +83,13 @@ describe("audit registration", () => {
     expect(isAuditAction("access.setup_code.issued")).toBe(true);
     expect(isAuditPurpose("access.setup_code.issue")).toBe(true);
   });
+
+  it("registers custom_role.updated action and purpose and new role error codes", () => {
+    expect(isAuditAction("access.custom_role.updated")).toBe(true);
+    expect(isAuditPurpose("access.custom_role.updated")).toBe(true);
+    const codes: AccessErrorCode[] = ["invalid_name", "invalid_description", "duplicate_name"];
+    for (const code of codes) {
+      expect(new AccessError(code).code).toBe(code);
+    }
+  });
 });

@@ -12,6 +12,7 @@ import {
   createCustomRoleBody,
   createInvitationBody,
   createInvitationResponse,
+  customRoleView,
   deleteCustomRoleBody,
   grantBody,
   invitationActionBody,
@@ -28,6 +29,7 @@ import {
   revokeGrantBody,
   secondFactorResetRequest,
   unlinkUserBody,
+  updateCustomRoleBody,
 } from "./access.js";
 
 const USER = "00000000-0000-4000-8000-000000000002";
@@ -57,6 +59,8 @@ describe("access bodies", () => {
       createCustomRoleBody.safeParse({
         communitySlug: "ada",
         key: "choir_lead",
+        name: "Choir Lead",
+        description: "Leads the parish choir",
         permissions: ["access.users.view"],
       }).success,
     ).toBe(true);
@@ -1222,6 +1226,186 @@ describe("community memberships contracts", () => {
     );
     expect(
       listCommunitiesResponse.safeParse({ communities: [{ ...item, label: null }] }).success,
+    ).toBe(false);
+  });
+});
+
+describe("custom role schemas (Task 3)", () => {
+  it("createCustomRoleBody requires and trims name (1..100) and description (1..500)", () => {
+    const ok = createCustomRoleBody.safeParse({
+      communitySlug: "ada",
+      key: "choir_lead",
+      name: "  Choir Lead  ",
+      description: "  Leads choir practice  ",
+      permissions: ["access.users.view"],
+    });
+    expect(ok.success).toBe(true);
+    if (ok.success) {
+      expect(ok.data.name).toBe("Choir Lead");
+      expect(ok.data.description).toBe("Leads choir practice");
+    }
+
+    expect(
+      createCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        key: "choir_lead",
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      createCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        key: "choir_lead",
+        name: "   ",
+        description: "Valid description",
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      createCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        key: "choir_lead",
+        name: "a".repeat(101),
+        description: "Valid description",
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      createCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        key: "choir_lead",
+        name: "Choir Lead",
+        description: "   ",
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      createCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        key: "choir_lead",
+        name: "Choir Lead",
+        description: "a".repeat(501),
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      createCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        key: "choir_lead",
+        name: "Choir Lead",
+        description: "Leads choir",
+        permissions: ["access.users.view"],
+        extra: true,
+      }).success,
+    ).toBe(false);
+  });
+
+  it("updateCustomRoleBody validates strict shape, uuid, trimmed name and description", () => {
+    const ok = updateCustomRoleBody.safeParse({
+      communitySlug: "ada",
+      customRoleId: CUSTOM,
+      name: "  Choir Director  ",
+      description: "  Directs choir and liturgy music  ",
+      permissions: ["access.users.view"],
+    });
+    expect(ok.success).toBe(true);
+    if (ok.success) {
+      expect(ok.data.name).toBe("Choir Director");
+      expect(ok.data.description).toBe("Directs choir and liturgy music");
+    }
+
+    expect(
+      updateCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        customRoleId: "not-a-uuid",
+        name: "Choir Director",
+        description: "Directs choir",
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      updateCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        customRoleId: CUSTOM,
+        name: "",
+        description: "Directs choir",
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      updateCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        customRoleId: CUSTOM,
+        name: "a".repeat(101),
+        description: "Directs choir",
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      updateCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        customRoleId: CUSTOM,
+        name: "Choir Director",
+        description: "",
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      updateCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        customRoleId: CUSTOM,
+        name: "Choir Director",
+        description: "a".repeat(501),
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      updateCustomRoleBody.safeParse({
+        communitySlug: "ada",
+        customRoleId: CUSTOM,
+        name: "Choir Director",
+        description: "Directs choir",
+        permissions: ["access.users.view"],
+        extra: "forbidden",
+      }).success,
+    ).toBe(false);
+  });
+
+  it("customRoleView carries nullable name and description", () => {
+    expect(
+      customRoleView.safeParse({
+        customRoleId: CUSTOM,
+        key: "choir_lead",
+        name: "Choir Lead",
+        description: "Leads the choir",
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(true);
+    expect(
+      customRoleView.safeParse({
+        customRoleId: CUSTOM,
+        key: "legacy_role",
+        name: null,
+        description: null,
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(true);
+    expect(
+      customRoleView.safeParse({
+        customRoleId: CUSTOM,
+        key: "legacy_role",
+        permissions: ["access.users.view"],
+      }).success,
+    ).toBe(false);
+    expect(
+      customRoleView.safeParse({
+        customRoleId: CUSTOM,
+        key: "legacy_role",
+        name: null,
+        description: null,
+        permissions: ["access.users.view"],
+        extra: true,
+      }).success,
     ).toBe(false);
   });
 });

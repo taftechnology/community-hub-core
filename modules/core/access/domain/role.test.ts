@@ -7,6 +7,8 @@ import {
   CATALOGUE_PERMISSIONS,
   parseCustomRoleKey,
   parsePermissionList,
+  parseRoleDescription,
+  parseRoleName,
 } from "./role.js";
 
 describe("custom role keys", () => {
@@ -73,6 +75,40 @@ describe("custom role capacity", () => {
     } catch (error) {
       expect(error).toBeInstanceOf(AccessError);
       expect(error).toMatchObject({ code: "limit_reached" });
+    }
+  });
+});
+
+describe("custom role name and description", () => {
+  it("trims and accepts valid role names (1..100) and rejects empty or >100 as invalid_name", () => {
+    expect(parseRoleName("  Choir Lead  ")).toBe("Choir Lead");
+    expect(parseRoleName("A")).toBe("A");
+    expect(parseRoleName("a".repeat(100))).toBe("a".repeat(100));
+
+    for (const bad of ["", "   ", "\t\n", "a".repeat(101)]) {
+      expect(() => parseRoleName(bad), bad).toThrow(AccessError);
+      try {
+        parseRoleName(bad);
+      } catch (error) {
+        expect(error, bad).toBeInstanceOf(AccessError);
+        expect(error, bad).toMatchObject({ code: "invalid_name" });
+      }
+    }
+  });
+
+  it("trims and accepts valid role descriptions (1..500) and rejects empty or >500 as invalid_description", () => {
+    expect(parseRoleDescription("  Leads the choir  ")).toBe("Leads the choir");
+    expect(parseRoleDescription("X")).toBe("X");
+    expect(parseRoleDescription("a".repeat(500))).toBe("a".repeat(500));
+
+    for (const bad of ["", "   ", "\t\n", "a".repeat(501)]) {
+      expect(() => parseRoleDescription(bad), bad).toThrow(AccessError);
+      try {
+        parseRoleDescription(bad);
+      } catch (error) {
+        expect(error, bad).toBeInstanceOf(AccessError);
+        expect(error, bad).toMatchObject({ code: "invalid_description" });
+      }
     }
   });
 });

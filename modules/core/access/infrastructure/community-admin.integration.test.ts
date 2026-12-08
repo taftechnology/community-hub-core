@@ -165,6 +165,8 @@ describe("isCommunityAdmin", () => {
       const role = await createCustomRole(tx, {
         now: NOW,
         key: "all_perms",
+        name: "All Perms",
+        description: "All catalogue permissions",
         permissions: [...CATALOGUE_PERMISSIONS],
         actorUserId: owner,
       });

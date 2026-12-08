@@ -65,6 +65,22 @@ export function parseCustomRoleKey(key: string): string {
   return key;
 }
 
+export function parseRoleName(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length < 1 || trimmed.length > 100) {
+    throw new AccessError("invalid_name");
+  }
+  return trimmed;
+}
+
+export function parseRoleDescription(value: string): string {
+  const trimmed = value.trim();
+  if (trimmed.length < 1 || trimmed.length > 500) {
+    throw new AccessError("invalid_description");
+  }
+  return trimmed;
+}
+
 export function parsePermissionList(permissions: readonly string[]): string[] {
   if (permissions.length === 0) {
     throw new AccessError("invalid_permission");

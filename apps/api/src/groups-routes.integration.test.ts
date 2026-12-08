@@ -364,6 +364,8 @@ describe("group routes real-database integration", () => {
         const role = await createCustomRole(tx, {
           now: NOW,
           key,
+          name: `Role ${key}`,
+          description: "Groups routes test role",
           permissions,
           actorUserId: a.owner.userId,
         });

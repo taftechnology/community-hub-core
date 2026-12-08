@@ -971,6 +971,8 @@ describe("the admin set-up code issue route (POST /v1/access/users/setup-code) a
           createCustomRole(tx, {
             now: currentNow,
             key: `all_perms_sc_${newId().slice(-6).replaceAll("-", "")}`,
+            name: `All Perms SC ${newId().slice(-6)}`,
+            description: "All catalogue permissions for setup code test",
             permissions: [...catalogue()],
             actorUserId: ownerA.userId,
           }),

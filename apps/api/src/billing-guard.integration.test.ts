@@ -640,9 +640,55 @@ describe("billing guard against a real database", () => {
             body: {
               communitySlug: setup.slug,
               key,
+              name: `Role ${counter}`,
+              description: `Role ${counter} description`,
               permissions: ["access.roles.view"],
             },
             count: () => countCustomRoles(setup),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/access/custom-roles/update",
+      {
+        path: "/v1/access/custom-roles/update",
+        prepare: async (setup) => {
+          counter += 1;
+          const key = `cru_${counter}_${newId().replaceAll("-", "").slice(0, 8)}`;
+          const role = await withRequest({ requestId: REQUEST_ID }, () =>
+            withAppTransaction(app, { orgId: setup.orgId, communityId: setup.communityId }, (tx) =>
+              createCustomRole(tx, {
+                now: setup.now,
+                key,
+                name: `Update Target ${counter}`,
+                description: `Update target ${counter} description`,
+                permissions: ["access.roles.view"],
+                actorUserId: setup.ownerUserId,
+              }),
+            ),
+          );
+          return {
+            body: {
+              communitySlug: setup.slug,
+              customRoleId: role.customRoleId,
+              name: `Updated Role ${counter}`,
+              description: `Updated description ${counter}`,
+              permissions: ["access.roles.view", "people.view"],
+            },
+            count: () =>
+              withAppTransaction(
+                app,
+                { orgId: setup.orgId, communityId: setup.communityId },
+                async (tx) => {
+                  const rows = await tx<{ n: number }[]>`
+                  select count(*)::int as n
+                  from app.custom_role_permissions
+                  where custom_role_id = ${role.customRoleId}::uuid
+                `;
+                  return rows[0]?.n ?? 0;
+                },
+              ),
           };
         },
       },
@@ -659,6 +705,8 @@ describe("billing guard against a real database", () => {
               createCustomRole(tx, {
                 now: setup.now,
                 key,
+                name: `Delete Target ${counter}`,
+                description: `Delete target ${counter} description`,
                 permissions: ["access.roles.view"],
                 actorUserId: setup.ownerUserId,
               }),
