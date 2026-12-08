@@ -21,6 +21,14 @@
         "$TURBO_ROOT$/modules/features/*/db/schema.ts"
       ]
     },
+    "@community-hub/ui#test": {
+      "dependsOn": ["^build"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/admin/src/**",
+        "$TURBO_ROOT$/apps/ops/src/**"
+      ]
+    },
     "@community-hub/tenancy#test": {
       "dependsOn": ["^build", "@community-hub/db#test"]
     },

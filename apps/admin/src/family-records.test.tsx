@@ -25,6 +25,34 @@ function resultIds(
   return results[bucket].map((entry) => entry.id);
 }
 
+// WCAG 2.5.3 Label in Name. The rule is experimental in axe-core, so it is
+// switched on by name. It measures text on a canvas to ignore icon ligatures;
+// jsdom has no canvas, so a minimal 2D context stands in (every glyph the same
+// width and shape, which means no text is mistaken for an icon).
+async function labelInNameViolations(container: HTMLElement): Promise<string[]> {
+  const context = {
+    canvas: {},
+    font: "",
+    textAlign: "",
+    textBaseline: "",
+    measureText: (text: string) => ({ width: 10 * text.length }),
+    fillText: () => undefined,
+    clearRect: () => undefined,
+    getImageData: () => ({ data: new Uint8ClampedArray([255, 255, 255, 255]) }),
+  };
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
+  try {
+    const results = await axe.run(container, {
+      runOnly: { type: "rule", values: ["label-content-name-mismatch"] },
+    });
+    expect(resultIds(results, "incomplete")).toEqual([]);
+    expect(resultIds(results, "passes").length).toBeGreaterThan(0);
+    return results.violations.flatMap((violation) => violation.nodes.map((node) => node.html));
+  } finally {
+    spy.mockRestore();
+  }
+}
+
 type CapabilitiesInput =
   | {
       directoryEnabled?: boolean;
@@ -2074,7 +2102,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     fireEvent.click(viewBtn);
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Move Arthur Clarke|Move adult/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Move adult/i })).toBeNull();
   });
 
   it("hides 'Move adult' button when caller lacks people.restricted.read (Pin 21)", async () => {
@@ -2096,7 +2124,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     fireEvent.click(viewBtn);
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Move Arthur Clarke|Move adult/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Move adult/i })).toBeNull();
   });
 
   it("shows 'Move adult' button when caller has both people.manage and people.restricted.read (Pin 21)", async () => {
@@ -2124,7 +2152,36 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    expect(await screen.findByRole("button", { name: "Move Arthur Clarke" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Move adult Arthur Clarke" })).toBeTruthy();
+  });
+
+  it("names the Move adult button so its accessible name starts with its visible text (WCAG 2.5.3)", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    mockApi({
+      access: { householdsEnabled: true, canView: true, canManage: true, canReadMinors: true },
+      listResult: {
+        items: [
+          {
+            householdId: sampleDetail.householdId,
+            version: 1,
+            label: sampleDetail.label,
+            adultCount: 1,
+          },
+        ],
+        nextCursor: null,
+      },
+      detailResult: sampleDetail,
+    });
+
+    const container = await showFamilyRecords();
+    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
+      target: { value: SLUG },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
+    await screen.findAllByRole("button", { name: /Arthur Clarke/ });
+
+    expect(await labelInNameViolations(container)).toEqual([]);
   });
 
   it("hides 'Add adult' when caller lacks people.manage", async () => {
@@ -2340,7 +2397,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       body: { communitySlug: SLUG, kind: "adults", search: "Asimov" },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Add Isaac Asimov to household" }));
+    expect(await labelInNameViolations(document.body)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to household Isaac Asimov" }));
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
     expect(await screen.findByText("Isaac")).toBeTruthy();
@@ -2395,7 +2454,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText("Isaac")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add Isaac Asimov to household" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add to household Isaac Asimov" }));
     expect(
       await screen.findByText(
         "This change could not be applied. The adult may have guardian links, or they changed. Search again to see the latest.",
@@ -2947,7 +3006,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Rename household" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Move Arthur Clarke|Move adult/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Move adult/i })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add minor" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Link guardian" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Unlink/i })).toBeNull();
@@ -2985,7 +3044,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Rename household" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Move Arthur Clarke" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Move adult Arthur Clarke" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add minor" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Link guardian" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Unlink Arthur Clarke from Child 1" })).toBeNull();
@@ -3252,7 +3311,7 @@ describe("Family Records Actions - Form submissions & success flows", () => {
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
@@ -3789,7 +3848,7 @@ describe("Family Records Actions - Error status handling & copy", () => {
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     fireEvent.click(screen.getByRole("button", { name: "Save move" }));
@@ -3833,7 +3892,7 @@ describe("Family Records Actions - Error status handling & copy", () => {
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     fireEvent.click(screen.getByRole("button", { name: "Save move" }));
@@ -4076,7 +4135,7 @@ describe("Family Records Actions - Error status handling & copy", () => {
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     fireEvent.click(screen.getByRole("button", { name: "Save move" }));
@@ -4315,7 +4374,7 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
@@ -4376,7 +4435,7 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     const select = await screen.findByRole("combobox", { name: "Target household" });
@@ -4422,7 +4481,7 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
@@ -4459,7 +4518,7 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
@@ -5470,7 +5529,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Move Arthur Clarke" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Move adult Arthur Clarke" }));
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
 
@@ -5516,7 +5575,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Move Arthur Clarke" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Move adult Arthur Clarke" }));
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
 
@@ -5863,7 +5922,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
     expect(within(table).getByText("Eleanor")).toBeTruthy();
     expect(within(table).getByText("Vance")).toBeTruthy();
     expect(
-      within(table).getByRole("button", { name: "Add Eleanor Vance to household" }),
+      within(table).getByRole("button", { name: "Add to household Eleanor Vance" }),
     ).toBeTruthy();
   });
 
@@ -5937,7 +5996,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     // 4. Move adult view
-    fireEvent.click(await screen.findByRole("button", { name: "Move Arthur Clarke" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Move adult Arthur Clarke" }));
     const moveAdultHeading = await screen.findByRole("heading", {
       name: "Move Adult",
       level: 2,

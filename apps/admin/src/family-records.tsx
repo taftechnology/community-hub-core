@@ -2029,7 +2029,7 @@ export function FamilyRecordsPage() {
           type="button"
           size="sm"
           disabled={submitting}
-          aria-label={`Add ${adult.givenName} ${adult.familyName} to household`}
+          aria-label={`Add to household ${adult.givenName} ${adult.familyName}`}
           onClick={() => void handleAddAdultToHousehold(adult)}
         >
           Add to household
@@ -2449,7 +2449,7 @@ export function FamilyRecordsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                aria-label={`Move ${adult.givenName} ${adult.familyName}`}
+                aria-label={`Move adult ${adult.givenName} ${adult.familyName}`}
                 onClick={() => openMoveAdult(adult)}
               >
                 Move adult
