@@ -255,10 +255,14 @@ export function createWatch(allow: Allow): Watch {
 // ---- navigation -------------------------------------------------------------------------------
 
 /**
- * Opens the admin at its root. A deep link answers 403 on reload, so nothing else is opened, and a
- * `#invite=` fragment is set in-page by the invitation journey, not here.
+ * Opens the admin at its root. A deep link answers 403 on reload, so nothing else is opened. The
+ * optional `fragment` (such as an invitation's `#invite=...`) is added to that one navigation. It
+ * must be empty or start with `#`, so it can never become a path or a query.
  */
 export async function openAdminRoot(page: Page, adminUrl: string, fragment = ""): Promise<void> {
+  if (fragment !== "" && !fragment.startsWith("#")) {
+    throw new Error("the fragment must start with #");
+  }
   const url = new URL(adminUrl);
   if (url.pathname !== "/" || url.search !== "" || url.hash !== "") {
     throw new Error("the admin is opened at its root only");
