@@ -421,9 +421,13 @@ describe("console operator writes", () => {
 
       expect(res.userId).toBe(stale.userId);
       const events = await eventsFor(stale.userId);
-      expect(events.map((e) => e.action)).toEqual(["revoked", "granted"]);
-      expect(events[0]).toMatchObject({ actor_user_id: null, ticket_reference: null });
-      expect(events[1]).toMatchObject({
+      // Written in one transaction at one instant, so the order among them is not fixed.
+      expect(events.map((e) => e.action).sort()).toEqual(["granted", "revoked"]);
+      expect(events.find((e) => e.action === "revoked")).toMatchObject({
+        actor_user_id: null,
+        ticket_reference: null,
+      });
+      expect(events.find((e) => e.action === "granted")).toMatchObject({
         actor_user_id: actor.userId,
         ticket_reference: TICKET,
       });
@@ -726,11 +730,12 @@ describe("console operator writes", () => {
       `;
       expect(live?.n).toBe(0);
       const events = await eventsFor(target.userId);
-      expect(events.map((e) => e.action)).toEqual([
-        "revoked",
+      // Written in one transaction at one instant, so the order among them is not fixed.
+      expect(events.map((e) => e.action).sort()).toEqual([
+        "granted",
+        "granted",
         "recovery_regrant",
-        "granted",
-        "granted",
+        "revoked",
       ]);
       for (const event of events) {
         expect(event.actor_user_id).toBe(actor.userId);
