@@ -59,6 +59,8 @@ Use it when the organisation page shows a **Stripe collection** line where expec
 
 A `409` on suspend or unsuspend means the community is already in that state. It is checked before anything is written, so nothing changed. Reload the page and read the state.
 
+If another operator acted between the check and the write, the answer is also `409`, but the operator event stays and records your attempt, and nothing else changed. A `409` from the check before the event writes nothing.
+
 ## If the audit row fails
 
 If the answer says the organisation's own audit log could not be written, the suspension stands. The operator event and the suspension history are the record. Tell the project owner by ticket reference.

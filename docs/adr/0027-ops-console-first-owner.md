@@ -46,6 +46,14 @@ The project owner decided D2 to D4 and D6 to D8 on 2026-12-06. The chunk owner d
 - **No new subprocessor or AWS resource.** Stripe is called from the regional service, as before.
 - **Rollback.** Revert the merge. Migration `0031` adds tables and columns only. Old code ignores them. A revert also removes the write guard, so a suspended community becomes writable again; its Stripe collection stays as it was, so check Stripe by hand.
 
+## Accepted residual risks
+
+- **Resumed create can confirm an owner.** A `platform_admin` who sends a create form that exactly matches an existing organisation learns from 200 versus 409 whether an address is its owner. It is accepted because a retry after a lost answer must succeed, every attempt needs a fresh passkey and a ticket, and every attempt writes an operator event.
+- **An event can name IDs never created.** When two identical creates race, the loser's `community_create` event carries IDs that were never created. The event records an attempt.
+- **A write can land just after a suspension.** The suspension check and the write are separate transactions, so a write that passed the check just before a suspension still lands. The same window exists for billing read-only.
+- **The passkey assertion is not bound to the action.** A challenge is bound to the operator, not the route. A follow-up should store the permission on the challenge and check it at verify. This applies to all ops routes, including the support routes on `main`.
+- **Checkout and the portal stay open while suspended**, so a client suspended for non-payment can pay (spec).
+
 ## Alternatives considered
 
 - **Invite the first owner by email.** Rejected (D2): it needs an operator invitation path, and invitees are not gated by a set-up code (ADR 0024 O3).

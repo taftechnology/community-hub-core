@@ -45,7 +45,7 @@ The answer `owner_unavailable` means the address already has a second factor, or
 
 1. Do not guess other addresses.
 2. Ask a `platform_security` operator to check the address, using [`ops-second-factor-reset.md`](ops-second-factor-reset.md). They tell you only whether it can be used.
-3. Send the form again with a usable address. The organisation and community resume, because the retry matches them by slug and ignores the address.
+3. Send the form again with a usable address. The organisation and community resume, because the retry matches them by slug and ignores the address. A resumed create must match the organisation's kind. If someone added a second community in the meantime, the organisation is now "several communities": tick that box when you send the form again, or the answer is `slug_taken`.
 4. If the address has a second factor and the client still wants it, a `platform_security` operator clears it first, under the identity check in that runbook.
 
 ## If the answer is `incomplete`
