@@ -2,6 +2,24 @@
 
 This runbook describes how the human owner grants platform roles to an operator, revokes operator access, and recovers an operator who has lost passkeys.
 
+## Use the ops console first
+
+Grant, revoke and recover are on the ops console's **Operators** page ([ADR 0028](../adr/0028-operators-in-the-ops-console.md)). Use it for every routine case:
+
+- **Grant.** A `platform_admin` or `platform_security` operator enters the address, the roles and a ticket reference, then confirms with their own passkey. Only a `platform_security` operator can grant `platform_security`. The page shows the enrolment code once. Give it to the new operator by a private channel other than email: in person, by phone, or through a password manager share. It works for 24 hours.
+- **A lost code.** If the page was closed or the answer was lost before the code was copied, the code cannot be shown again. Revoke the operator and grant again.
+- **Revoke.** From the operator's row, with a ticket reference and your passkey. Their sessions end and their ops passkeys are deleted.
+- **Recover.** A `platform_security` operator, from the row, with the roles and a ticket reference. The operator's old passkeys are deleted and a new code is shown once.
+- **The audit view.** The **Audit** page shows every operator event. A console action shows its operator as the actor. A row with no actor ("Not from the console") came from this one-off, from before the console, or from the clean-up of a closed enrolment window.
+
+Use the one-off below only when the console refuses or cannot be used:
+
+- **Self-recovery:** you are the operator who lost their passkeys (the console refuses an action on yourself).
+- **A sole `platform_admin`:** recovering or revoking the last active `platform_admin`, or the last active `platform_security`, is refused by the console (`last_holder`).
+- **Lock-out:** no `platform_security` operator can sign in.
+
+The one-off and the console take the same roster lock, so they never race each other. The one-off's rows have no actor.
+
 ## Purpose and safety
 
 The human owner alone runs this tool. An agent does not. This command runs as a one-off override of the service task definition (`/app/ops-operator.js`), not the `db_ops` task definition; it adds no HTTP route and requires no change to IAM roles.

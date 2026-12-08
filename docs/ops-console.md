@@ -13,7 +13,8 @@ The Community Hub **ops console** is the SaaS admin surface. SaaS operators sign
 | Operator cookies          | `apps/api/src/ops-cookies.ts`                      | `__Host-ops_at` / `__Host-ops_rt`, Origin check                                                                                                                                                            |
 | Static bundle             | `apps/api/src/ops-static.ts`                       | Serves `apps/ops` when `OPS_STATIC_DIR` is set                                                                                                                                                             |
 | First tenant bootstrap    | `apps/api/src/provision-owner.ts`                  | One-off: creates an organisation, community and owner user, and marks a new owner for a set-up code (`docs/runbooks/apply-staging-au.md`, **Provision the first owner**)                                   |
-| Operator administration   | `apps/api/src/ops-operator.ts`                     | One-off: grant, revoke, recover operators (`docs/runbooks/ops-operator.md`)                                                                                                                                |
+| Operator administration   | `apps/api/src/ops-operator.ts`                     | One-off: grant, revoke, recover operators, for self-recovery, a sole `platform_admin` and lock-out (`docs/runbooks/ops-operator.md`)                                                                       |
+| Operators and audit view  | `apps/ops`, `apps/api/src/ops-operator-routes.ts`  | List, find by email, grant, revoke and recover operators; the operator audit view (`docs/runbooks/ops-operator.md`, area 2)                                                                                |
 | Stripe plan / price setup | `apps/api/src/billing-admin.ts`                    | One-off: Stripe products, prices, tax rate, billing mode (`docs/runbooks/apply-staging-au.md`, **Stripe billing**)                                                                                         |
 | Communities               | `apps/ops`, `apps/api/src/ops-community-routes.ts` | Create a community and its first owner, edit names, types and packs, add types, suspend and unsuspend, reconcile billing (`docs/runbooks/onboard-client.md`, `docs/runbooks/suspend-community.md`, area 1) |
 | Second-factor reset       | `apps/ops`, `apps/api/src/ops-routes.ts`           | A screen and two routes for `platform_security`: reset a person's tenant second factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)                                                               |
@@ -96,37 +97,24 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 
 ### 2. Operators and the operator audit view
 
-**What operators can do (target).** Grant, revoke and recover operators and their platform roles from the console; register the operator audit **view** (search and read operator event records — ids only).
+**Status: built (`ops-operators`).** Spec `docs/specs/2026-12-06-ops-operators.md`, ADR [0028](adr/0028-operators-in-the-ops-console.md).
 
-**What it replaces.** `ops-operator` one-off (`apps/api/src/ops-operator.ts`, `docs/runbooks/ops-operator.md`).
+**What operators can do.** `platform_admin` and `platform_security` see the **Operators** page: every user with a live grant, by user ID, with roles, statuses, passkey counts and dates, and **Find by email**, which never echoes the address. They grant and revoke operators with a ticket reference and their own passkey. Anything that involves `platform_security` needs an actor who holds it. A `platform_security` operator recovers another operator. Nobody acts on themselves, and no console action leaves no active `platform_security` or `platform_admin` holder. The API generates the enrolment code and shows it once. All three roles see the **Audit** page: operator events, newest first, the last 30 days without routine sign-ins by default, filtered by an ID, with **Load more**. Runbook: [`ops-operator.md`](runbooks/ops-operator.md).
 
-**Data.** `identity` operator users, grants, passkeys, operator event records (existing identity module). No `app` reads.
+**Routes.** `POST /v1/ops/operators/list`, `/find`, `/options`, `/grant`, `/revoke`, `/recover`, and `POST /v1/ops/audit/events`.
 
-**Routes (Proposed).**
+**Permissions.**
 
-- `POST /v1/ops/operators/grant`
-- `POST /v1/ops/operators/revoke`
-- `POST /v1/ops/operators/recover`
-- `GET /v1/ops/operators` — list operator ids and role keys
-- `GET /v1/ops/audit/events` — operator audit view (cursor by id or time; filters by action and target id)
+| Key                     | Role holders                                              |
+| ----------------------- | --------------------------------------------------------- |
+| `ops.operators.view`    | `platform_admin`, `platform_security`                     |
+| `ops.operators.manage`  | `platform_admin`, `platform_security` (plus D1's rule)    |
+| `ops.operators.recover` | `platform_security` (the role is also required)           |
+| `ops.audit.view`        | `platform_admin`, `platform_support`, `platform_security` |
 
-**Permissions (Proposed).**
+**Data.** `identity.operator_events.actor_user_id` (migration `0032`), with the ticket and actor checks, and an index for the audit view's paging. No `app` reads.
 
-| Key                    | **Proposed** role holders                                 |
-| ---------------------- | --------------------------------------------------------- |
-| `ops.operators.manage` | `platform_admin`                                          |
-| `ops.operators.view`   | `platform_admin`, `platform_security`                     |
-| `ops.audit.view`       | `platform_admin`, `platform_support`, `platform_security` |
-
-**Audit.** Grant, revoke and recover are themselves audited. The audit view reads existing operator events only.
-
-**Sensitive?** Yes — authentication and operator identity.
-
-**Depends on.** Area 1 not required; can ship after current ops shell. Two-person `platform_security` recovery ([`architecture.md`](../architecture.md) §11.4) may remain owner-only until a later chunk — spec must say.
-
-**Decided.** Interim owner-only recovery is documented in [ADR 0015](adr/0015-interim-operator-recovery.md). Enrolment uses email code plus owner-issued enrolment code ([`architecture.md`](../architecture.md) §11.4).
-
-**Open for the spec.** Whether recover stays owner-only in the console or moves to two `platform_security` operators; retention and pagination for the audit view; which actions appear in the default filter.
+**Not built.** Two-person recovery (ADR 0015 still applies, review by 2027-04-30); removing one role while keeping others; exporting the audit view; action and date filters. The `ops-operator` one-off stays.
 
 ---
 
