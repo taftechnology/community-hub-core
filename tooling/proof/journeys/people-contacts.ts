@@ -65,11 +65,16 @@ export const peopleContacts: Journey = {
     await ctx.checkScreens(page);
     // The restore, and the summary the screen asks for after it, can still be in flight when the
     // last row shows. Hold them so the direct load below does not abort them.
-    const answered = ["/v1/people/restore", "/v1/people/summary"].map((path) =>
-      page.waitForResponse((response) => new URL(response.url()).pathname === path, {
-        timeout: STEP_MS,
-      }),
+    const answered = Promise.all(
+      ["/v1/people/restore", "/v1/people/summary"].map((path) =>
+        page.waitForResponse((response) => new URL(response.url()).pathname === path, {
+          timeout: STEP_MS,
+        }),
+      ),
     );
+    // If the click or the wait below throws, `answered` may reject before it is awaited. This copy
+    // handles that rejection so it is never unhandled; the `await answered` below still throws.
+    void answered.catch(() => undefined);
     await restore.click();
     await restore.waitFor({ state: "detached", timeout: STEP_MS });
 
@@ -82,7 +87,7 @@ export const peopleContacts: Journey = {
     // A page path loads the app, on every target: the local static server and the hosted
     // distribution both rewrite it to index.html. Open the screen directly: a reload keeps the
     // session, and the page must load clean.
-    await Promise.all(answered);
+    await answered;
     await openAdmin(page, ctx.adminUrl, "/contacts");
     await setCommunity(page, ctx);
     await page.getByRole("heading", { name: "All Contacts" }).waitFor({ timeout: STEP_MS });

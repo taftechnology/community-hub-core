@@ -25,12 +25,17 @@ function run(uri: string, querystring: CfRequest["querystring"] = {}): CfRequest
 }
 
 describe("spa-rewrite.js (CloudFront viewer-request function)", () => {
-  it.each(["/contacts", "/contacts/", "/settings/users", "/sign-in", "/groups/abc"])(
-    "rewrites the page path %s to /index.html",
-    (uri) => {
-      expect(run(uri).uri).toBe("/index.html");
-    },
-  );
+  it.each([
+    "/contacts",
+    "/contacts/",
+    "/settings/users",
+    "/sign-in",
+    "/groups/abc",
+    "/v1.2/contacts",
+    "/a.b/",
+  ])("rewrites the page path %s to /index.html", (uri) => {
+    expect(run(uri).uri).toBe("/index.html");
+  });
 
   it("never changes the query string", () => {
     const querystring = { billing: { value: "success" } };

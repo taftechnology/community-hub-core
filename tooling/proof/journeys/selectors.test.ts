@@ -79,6 +79,23 @@ describe("people-contacts", () => {
 
 describe("people-contacts, opened directly", () => {
   const CONTACTS_HEADING = 'role(heading,"All Contacts")';
+  it("holds the direct load until the restore and the summary have both answered", async () => {
+    const { page, log, held, release } = fakePage({ holdResponses: true });
+    const done = peopleContacts.run(page, withInvitation());
+    // Let the journey run on until it is stuck at the hold.
+    for (let i = 0; i < 50 && held() < 2; i += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 5));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(held()).toBe(2);
+    expect(page.url()).not.toBe("https://admin.example.test/contacts");
+    const gotosBefore = log.filter((entry) => entry === "goto").length;
+    release();
+    await done;
+    expect(log.filter((entry) => entry === "goto").length).toBe(gotosBefore + 1);
+    expect(page.url()).toBe("https://admin.example.test/contacts");
+  });
+
   it("loads /contacts directly, waits for its heading, then runs the screen checks", async () => {
     let checks = 0;
     const ctx = withInvitation();
