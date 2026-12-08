@@ -470,6 +470,7 @@ describe("access bodies", () => {
   });
 
   describe("listUsersResponse", () => {
+    const LAST_SIGN_IN = "2026-12-07T01:02:03.000Z";
     const fullUser = {
       userId: USER,
       personId: PERSON,
@@ -478,6 +479,7 @@ describe("access bodies", () => {
       phone: "+61491570006",
       minor: false,
       awaitingSetupCode: false,
+      lastSignedInAt: LAST_SIGN_IN,
     };
 
     it("parses valid full response", () => {
@@ -504,6 +506,7 @@ describe("access bodies", () => {
         phone: null,
         minor: false,
         awaitingSetupCode: true,
+        lastSignedInAt: null,
       };
       expect(
         listUsersResponse.safeParse({
@@ -521,6 +524,7 @@ describe("access bodies", () => {
         phone: "+61491570006",
         minor: false,
         awaitingSetupCode: false,
+        lastSignedInAt: LAST_SIGN_IN,
       };
       expect(
         listUsersResponse.safeParse({
@@ -538,6 +542,7 @@ describe("access bodies", () => {
         phone: null,
         minor: true,
         awaitingSetupCode: false,
+        lastSignedInAt: null,
       };
       expect(
         listUsersResponse.safeParse({
@@ -555,6 +560,7 @@ describe("access bodies", () => {
         phone: null,
         minor: false,
         awaitingSetupCode: false,
+        lastSignedInAt: LAST_SIGN_IN,
       };
       expect(
         listUsersResponse.safeParse({
@@ -581,6 +587,7 @@ describe("access bodies", () => {
         "phone",
         "minor",
         "awaitingSetupCode",
+        "lastSignedInAt",
       ];
       for (const key of keys) {
         const { [key]: _, ...rest } = fullUser;
@@ -709,6 +716,25 @@ describe("access bodies", () => {
           users: [{ ...fullUser, awaitingSetupCode: null }],
         }).success,
       ).toBe(false);
+    });
+
+    it("lastSignedInAt is an ISO instant or null, and nothing else", () => {
+      for (const value of [LAST_SIGN_IN, "2026-12-07T11:02:03+10:00", null]) {
+        expect(
+          listUsersResponse.safeParse({
+            phoneVisible: true,
+            users: [{ ...fullUser, lastSignedInAt: value }],
+          }).success,
+        ).toBe(true);
+      }
+      for (const value of ["", "7/12/2026", "2026-12-07", 1796000000000, true, undefined]) {
+        expect(
+          listUsersResponse.safeParse({
+            phoneVisible: true,
+            users: [{ ...fullUser, lastSignedInAt: value }],
+          }).success,
+        ).toBe(false);
+      }
     });
   });
 

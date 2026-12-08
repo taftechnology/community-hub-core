@@ -10,6 +10,7 @@ import { withRequest } from "@community-hub/kernel";
 import { bundle } from "@community-hub/policy";
 
 const identity = vi.hoisted(() => ({
+  lastSignIns: vi.fn(),
   readSession: vi.fn(),
   readSetupCodeStatus: vi.fn(),
   readUserEmails: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock("@community-hub/identity", async () => {
     await vi.importActual<typeof import("@community-hub/identity")>("@community-hub/identity");
   return {
     ...actual,
+    lastSignIns: identity.lastSignIns,
     readSession: identity.readSession,
     readSetupCodeStatus: identity.readSetupCodeStatus,
     readUserEmails: identity.readUserEmails,
@@ -281,9 +283,11 @@ describe("access routes", () => {
     customMembers = undefined;
     invitationOnlyMember = undefined;
     people.readLinkedContacts.mockReset();
+    identity.lastSignIns.mockReset();
     identity.readSetupCodeStatus.mockReset();
     identity.readUserEmails.mockReset();
     people.readLinkedContacts.mockResolvedValue(new Map());
+    identity.lastSignIns.mockResolvedValue(new Map());
     identity.readSetupCodeStatus.mockResolvedValue([]);
     identity.readUserEmails.mockResolvedValue(new Map());
   });
@@ -1588,6 +1592,7 @@ describe("access routes", () => {
           phone: null,
           minor: true,
           awaitingSetupCode: false,
+          lastSignedInAt: null,
         },
       ]);
     });
@@ -1623,6 +1628,7 @@ describe("access routes", () => {
             phone: null,
             minor: false,
             awaitingSetupCode: false,
+            lastSignedInAt: null,
           },
         ]);
       }
@@ -1677,6 +1683,7 @@ describe("access routes", () => {
           phone: null,
           minor: true,
           awaitingSetupCode: false,
+          lastSignedInAt: null,
         },
       ]);
 
@@ -1707,6 +1714,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          lastSignedInAt: null,
         },
       ]);
       expect(identity.readUserEmails).not.toHaveBeenCalled();

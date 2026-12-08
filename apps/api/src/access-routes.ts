@@ -44,6 +44,7 @@ import {
   deleteSetupCode,
   formatSetupCode,
   issueSetupCode,
+  lastSignIns,
   readSession,
   readSessionFreshness,
   readSetupCodeStatus,
@@ -1024,6 +1025,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
             }
 
             let userEmails = new Map<string, string>();
+            let signedInAt = new Map<string, Date>();
             let setupCodeStatus = new Map<string, boolean>();
             if (userIds.length > 0) {
               const identityData = await deps.checkout("identity", async (sql) => {
@@ -1031,10 +1033,13 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                   emailUserIds.length > 0
                     ? await readUserEmails(sql, deps.kms, deps.keyArn, emailUserIds)
                     : new Map<string, string>();
+                // Only for the users whose details are shown (O3): never for a hidden user.
+                const signIns = await lastSignIns(sql, emailUserIds);
                 const statuses = await readSetupCodeStatus(sql, userIds);
-                return { emails, statuses };
+                return { emails, signIns, statuses };
               });
               userEmails = identityData.emails;
+              signedInAt = identityData.signIns;
               setupCodeStatus = new Map(
                 identityData.statuses.map((row) => [
                   row.userId.toLowerCase(),
@@ -1063,6 +1068,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                     phone: null,
                     minor: false,
                     awaitingSetupCode: false,
+                    lastSignedInAt: null,
                   };
                 }
                 return {
@@ -1073,6 +1079,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                   phone: null,
                   minor: true,
                   awaitingSetupCode,
+                  lastSignedInAt: null,
                 };
               }
 
@@ -1092,6 +1099,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                 phone,
                 minor: false,
                 awaitingSetupCode,
+                lastSignedInAt: signedInAt.get(userId)?.toISOString() ?? null,
               };
             });
 
