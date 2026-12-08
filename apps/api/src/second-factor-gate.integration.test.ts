@@ -229,6 +229,10 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/communities/unsuspend",
   "POST /v1/ops/organisations/billing/reconcile",
   "POST /v1/ops/community-types/create",
+  "POST /v1/ops/operators/options",
+  "POST /v1/ops/operators/grant",
+  "POST /v1/ops/operators/revoke",
+  "POST /v1/ops/operators/recover",
   "GET /v1/ops/me",
   "GET /v1/ops/directory",
 ]);

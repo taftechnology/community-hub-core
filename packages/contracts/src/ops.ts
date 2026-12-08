@@ -451,6 +451,7 @@ export const OPERATOR_ERROR_WORDS = [
   "fresh_required",
   "self",
   "already_operator",
+  "enrolment_open",
   "last_holder",
 ] as const;
 

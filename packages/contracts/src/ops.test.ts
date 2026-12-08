@@ -1074,7 +1074,13 @@ describe("ops operator schemas", () => {
     const recover = { enrolmentCode: "ABCD", enrolmentExpiresAt: "2026-12-08T00:00:00Z" };
     expect(opsOperatorRecoverResponse.safeParse(recover).success).toBe(true);
     expect(opsOperatorRecoverResponse.safeParse({ ...recover, userId: UID }).success).toBe(false);
-    for (const error of ["fresh_required", "self", "already_operator", "last_holder"]) {
+    for (const error of [
+      "fresh_required",
+      "self",
+      "already_operator",
+      "last_holder",
+      "enrolment_open",
+    ]) {
       expect(opsOperatorErrorResponse.safeParse({ error }).success).toBe(true);
     }
     expect(opsOperatorErrorResponse.safeParse({ error: "other" }).success).toBe(false);

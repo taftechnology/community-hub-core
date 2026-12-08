@@ -122,3 +122,7 @@ POST /v1/ops/organisations/billing/reconcile ops exempt
 POST /v1/ops/organisations/update ops exempt
 POST /v1/ops/communities/update ops exempt
 POST /v1/ops/community-types/create ops exempt
+POST /v1/ops/operators/options ops exempt
+POST /v1/ops/operators/grant ops exempt
+POST /v1/ops/operators/revoke ops exempt
+POST /v1/ops/operators/recover ops exempt
