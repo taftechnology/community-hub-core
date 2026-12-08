@@ -764,7 +764,43 @@ describe("users and roles parity migration 0031", () => {
       "remove_organisation_member needs a tenant scope",
     );
 
-    // 4. Null argument
+    // 4. app.community_id set and app.org_id unset (NULL) on a fresh connection
+    const freshAppCommOnly = createPlaintextAppSql(
+      roleDatabaseUrl(database.url, "app", runtime.passwords.app),
+    );
+    try {
+      let missingOrgNullErr: unknown = null;
+      try {
+        await freshAppCommOnly.begin(async (tx) => {
+          await tx`select set_config('app.community_id', ${commA1}, true)`;
+          await tx`select app.remove_organisation_member(${userOther})`;
+        });
+      } catch (err) {
+        missingOrgNullErr = err;
+      }
+      expect(errorMessage(missingOrgNullErr)).toContain(
+        "remove_organisation_member needs a tenant scope",
+      );
+    } finally {
+      await freshAppCommOnly.end({ timeout: 1 });
+    }
+
+    // 5. app.community_id set and app.org_id set to ''
+    let missingOrgEmptyErr: unknown = null;
+    try {
+      await appSql.begin(async (tx) => {
+        await tx`select set_config('app.community_id', ${commA1}, true)`;
+        await tx`select set_config('app.org_id', '', true)`;
+        await tx`select app.remove_organisation_member(${userOther})`;
+      });
+    } catch (err) {
+      missingOrgEmptyErr = err;
+    }
+    expect(errorMessage(missingOrgEmptyErr)).toContain(
+      "remove_organisation_member needs a tenant scope",
+    );
+
+    // 6. Null argument
     let nullArgErr: unknown = null;
     try {
       await appSql.begin(async (tx) => {
