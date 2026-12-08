@@ -46,7 +46,7 @@ type CommunityContextValue = {
   refresh: () => void;
 };
 
-const CommunityContext = createContext<CommunityContextValue>({
+export const CommunityContext = createContext<CommunityContextValue>({
   slug: "",
   label: "",
   communityId: "",

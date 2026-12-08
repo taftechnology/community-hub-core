@@ -8,12 +8,29 @@ import {
   enrolmentVerifyBody,
   expiresInResponse,
   opsActivatedResponse,
+  opsCommunityCreateBody,
+  opsCommunityCreateOptionsBody,
+  opsCommunityCreateResponse,
+  opsCommunityLifecycleOptionsBody,
+  opsCommunitySuspendBody,
+  opsCommunitySuspendResponse,
+  opsCommunityUnsuspendBody,
+  opsCommunityUnsuspendResponse,
+  opsCommunityTypeCreateBody,
+  opsCommunityTypesListBody,
+  opsCommunityTypesListResponse,
+  opsCommunityUpdateBody,
   opsDirectoryResponse,
   opsEnrolmentStartBody,
   opsEnrolmentStatusResponse,
   opsEnrolmentVerifyBody,
   opsExpiresInResponse,
   opsMeResponse,
+  opsOrganisationBillingReconcileBody,
+  opsOrganisationBillingReconcileResponse,
+  opsOrganisationDetailResponse,
+  opsOrganisationGetBody,
+  opsOrganisationUpdateBody,
   opsPasskeyAuthenticateOptionsBody,
   opsPasskeyAuthenticateOptionsResponse,
   opsPasskeyAuthenticateVerifyBody,
@@ -37,6 +54,7 @@ import {
   rolesResponse,
   sessionEndBody,
   sessionRefreshBody,
+  SUSPENSION_REASON_KEYS,
 } from "./ops.js";
 
 describe("ops request schemas", () => {
@@ -230,9 +248,24 @@ describe("ops response schemas", () => {
           slug: "acme",
           kind: "charity",
           region: "ap-southeast-2",
+          name: "Acme",
           communities: [
-            { id: "comm-1", slug: "parish-a" },
-            { id: "comm-2", slug: "parish-b" },
+            {
+              id: "comm-1",
+              slug: "parish-a",
+              name: "Parish A",
+              typeKey: "church",
+              typeLabel: "Parish / church",
+              suspended: false,
+            },
+            {
+              id: "comm-2",
+              slug: "parish-b",
+              name: null,
+              typeKey: "church",
+              typeLabel: "Parish / church",
+              suspended: true,
+            },
           ],
         },
       ],
@@ -267,6 +300,7 @@ describe("ops response schemas", () => {
           {
             id: "org-1",
             slug: "acme",
+            name: null,
             kind: "charity",
             communities: [],
           },
@@ -281,9 +315,20 @@ describe("ops response schemas", () => {
           {
             id: "org-1",
             slug: "acme",
+            name: null,
             kind: "charity",
             region: "ap-southeast-2",
-            communities: [{ id: "comm-1", slug: "parish-a", extra: 1 }],
+            communities: [
+              {
+                id: "comm-1",
+                slug: "parish-a",
+                name: null,
+                typeKey: "church",
+                typeLabel: "Church",
+                suspended: false,
+                extra: 1,
+              },
+            ],
           },
         ],
         truncated: false,
@@ -296,9 +341,28 @@ describe("ops response schemas", () => {
           {
             id: "org-1",
             slug: "acme",
+            name: null,
             kind: "charity",
             region: "ap-southeast-2",
             communities: [{ id: "comm-1" }],
+          },
+        ],
+        truncated: false,
+      }).success,
+    ).toBe(false);
+    // A community without `suspended`
+    expect(
+      directoryResponse.safeParse({
+        organisations: [
+          {
+            id: "org-1",
+            slug: "acme",
+            name: null,
+            kind: "charity",
+            region: "ap-southeast-2",
+            communities: [
+              { id: "comm-1", slug: "a", name: null, typeKey: "church", typeLabel: "Church" },
+            ],
           },
         ],
         truncated: false,
@@ -563,5 +627,304 @@ describe("ops support set-up code schemas", () => {
         extra: 1,
       }).success,
     ).toBe(false);
+  });
+
+  describe("the community routes", () => {
+    const ORG = "11111111-1111-4111-8111-111111111111";
+    const COMMUNITY = "22222222-2222-4222-8222-222222222222";
+    const assertion = {
+      credentialId: "AQ",
+      clientDataJSON: "AQ",
+      authenticatorData: "AQ",
+      signature: "AQ",
+    };
+    const newOrganisation = {
+      organisation: {
+        new: { name: "Diocese of Example", slug: "example-diocese", several: false },
+      },
+      community: { name: "St Mary", slug: "st-mary", typeKey: "church" },
+      ownerEmail: "owner@example.test",
+      ticketReference: "SUP-1234",
+      assertion,
+    };
+
+    it("the empty-body options schema refuses any key", () => {
+      expect(opsCommunityCreateOptionsBody.safeParse({}).success).toBe(true);
+      expect(opsCommunityCreateOptionsBody.safeParse({ extra: 1 }).success).toBe(false);
+      expect(opsCommunityTypesListBody.safeParse({}).success).toBe(true);
+      expect(opsCommunityTypesListBody.safeParse({ extra: 1 }).success).toBe(false);
+    });
+
+    it("create needs an owner address for a new organisation and refuses one for an existing one", () => {
+      expect(opsCommunityCreateBody.safeParse(newOrganisation).success).toBe(true);
+      const noOwner: Record<string, unknown> = { ...newOrganisation };
+      delete noOwner.ownerEmail;
+      expect(opsCommunityCreateBody.safeParse(noOwner).success).toBe(false);
+
+      const existing = {
+        ...noOwner,
+        organisation: { existingId: ORG },
+      };
+      expect(opsCommunityCreateBody.safeParse(existing).success).toBe(true);
+      expect(
+        opsCommunityCreateBody.safeParse({ ...existing, ownerEmail: "owner@example.test" }).success,
+      ).toBe(false);
+    });
+
+    it("create is strict at every level and needs a ticket and an assertion", () => {
+      expect(opsCommunityCreateBody.safeParse({ ...newOrganisation, extra: 1 }).success).toBe(
+        false,
+      );
+      expect(
+        opsCommunityCreateBody.safeParse({
+          ...newOrganisation,
+          organisation: { new: { ...newOrganisation.organisation.new, extra: 1 } },
+        }).success,
+      ).toBe(false);
+      expect(
+        opsCommunityCreateBody.safeParse({
+          ...newOrganisation,
+          community: { ...newOrganisation.community, extra: 1 },
+        }).success,
+      ).toBe(false);
+      expect(
+        opsCommunityCreateBody.safeParse({ ...newOrganisation, ticketReference: "no" }).success,
+      ).toBe(false);
+      const noAssertion: Record<string, unknown> = { ...newOrganisation };
+      delete noAssertion.assertion;
+      expect(opsCommunityCreateBody.safeParse(noAssertion).success).toBe(false);
+      // Both a new and an existing organisation at once is not allowed.
+      expect(
+        opsCommunityCreateBody.safeParse({
+          ...newOrganisation,
+          organisation: { ...newOrganisation.organisation, existingId: ORG },
+        }).success,
+      ).toBe(false);
+      expect(
+        opsCommunityCreateBody.safeParse({ ...newOrganisation, organisation: { existingId: "x" } })
+          .success,
+      ).toBe(false);
+    });
+
+    it("the create answer holds ids and the owner state only", () => {
+      const answer = { organisationId: ORG, communityId: COMMUNITY, owner: "marked" };
+      expect(opsCommunityCreateResponse.safeParse(answer).success).toBe(true);
+      expect(opsCommunityCreateResponse.safeParse({ ...answer, owner: "none" }).success).toBe(true);
+      expect(opsCommunityCreateResponse.safeParse({ ...answer, owner: "other" }).success).toBe(
+        false,
+      );
+      expect(
+        opsCommunityCreateResponse.safeParse({ ...answer, ownerEmail: "owner@example.test" })
+          .success,
+      ).toBe(false);
+    });
+
+    it("update bodies are strict and an update names something to change", () => {
+      expect(
+        opsOrganisationUpdateBody.safeParse({ organisationId: ORG, name: "New" }).success,
+      ).toBe(true);
+      expect(
+        opsOrganisationUpdateBody.safeParse({ organisationId: ORG, name: "New", extra: 1 }).success,
+      ).toBe(false);
+      expect(
+        opsOrganisationUpdateBody.safeParse({ organisationId: "x", name: "New" }).success,
+      ).toBe(false);
+      expect(opsCommunityUpdateBody.safeParse({ communityId: COMMUNITY, name: "N" }).success).toBe(
+        true,
+      );
+      expect(
+        opsCommunityUpdateBody.safeParse({
+          communityId: COMMUNITY,
+          typeKey: "church",
+          verticalPack: "faith-church",
+        }).success,
+      ).toBe(true);
+      expect(opsCommunityUpdateBody.safeParse({ communityId: COMMUNITY }).success).toBe(false);
+      expect(
+        opsCommunityUpdateBody.safeParse({ communityId: COMMUNITY, name: "N", extra: 1 }).success,
+      ).toBe(false);
+    });
+
+    it("the type bodies and answers are strict", () => {
+      const body = { key: "church", label: "Parish / church", defaultVerticalPack: "faith-church" };
+      expect(opsCommunityTypeCreateBody.safeParse(body).success).toBe(true);
+      expect(opsCommunityTypeCreateBody.safeParse({ ...body, extra: 1 }).success).toBe(false);
+      expect(opsCommunityTypeCreateBody.safeParse({ key: "church" }).success).toBe(false);
+      const row = { ...body, communityCount: 2 };
+      expect(opsCommunityTypesListResponse.safeParse([row]).success).toBe(true);
+      expect(opsCommunityTypesListResponse.safeParse([{ ...row, extra: 1 }]).success).toBe(false);
+      expect(opsCommunityTypesListResponse.safeParse({ types: [row] }).success).toBe(false);
+    });
+
+    it("the organisation get body and detail answer are strict", () => {
+      expect(opsOrganisationGetBody.safeParse({ organisationId: ORG }).success).toBe(true);
+      expect(opsOrganisationGetBody.safeParse({ organisationId: "x" }).success).toBe(false);
+      expect(opsOrganisationGetBody.safeParse({ organisationId: ORG, extra: 1 }).success).toBe(
+        false,
+      );
+      const detail = {
+        id: ORG,
+        slug: "example-diocese",
+        name: null,
+        kind: "implicit",
+        region: "au",
+        communities: [
+          {
+            id: COMMUNITY,
+            slug: "st-mary",
+            name: "St Mary",
+            typeKey: "church",
+            typeLabel: "Parish / church",
+            verticalPack: "faith-church",
+            suspendedAt: null,
+            suspendedReason: null,
+          },
+        ],
+        billingCollection: null,
+      };
+      expect(opsOrganisationDetailResponse.safeParse(detail).success).toBe(true);
+      expect(opsOrganisationDetailResponse.safeParse({ ...detail, owner: "x" }).success).toBe(
+        false,
+      );
+      const [community] = detail.communities;
+      const withCommunity = (patch: Record<string, unknown>) => ({
+        ...detail,
+        communities: [{ ...community, ...patch }],
+      });
+      // Per community: whether it is suspended and why.
+      expect(
+        opsOrganisationDetailResponse.safeParse(
+          withCommunity({ suspendedAt: "2026-12-08T12:00:00.000Z", suspendedReason: "abuse" }),
+        ).success,
+      ).toBe(true);
+      expect(
+        opsOrganisationDetailResponse.safeParse(
+          withCommunity({ suspendedAt: "2026-12-08T12:00:00.000Z" }),
+        ).success,
+      ).toBe(false);
+      expect(
+        opsOrganisationDetailResponse.safeParse(withCommunity({ suspendedReason: "because" }))
+          .success,
+      ).toBe(false);
+      expect(
+        opsOrganisationDetailResponse.safeParse({
+          ...detail,
+          communities: [
+            {
+              id: COMMUNITY,
+              slug: "a",
+              name: null,
+              typeKey: "c",
+              typeLabel: "C",
+              verticalPack: "p",
+            },
+          ],
+        }).success,
+      ).toBe(false);
+      // Expected and actual collection state, null when there is no live subscription.
+      for (const actual of ["paused", "active", "unknown"]) {
+        expect(
+          opsOrganisationDetailResponse.safeParse({
+            ...detail,
+            billingCollection: { expected: "paused", actual },
+          }).success,
+        ).toBe(true);
+      }
+      expect(
+        opsOrganisationDetailResponse.safeParse({
+          ...detail,
+          billingCollection: { expected: "unknown", actual: "paused" },
+        }).success,
+      ).toBe(false);
+      expect(
+        opsOrganisationDetailResponse.safeParse({
+          ...detail,
+          billingCollection: { expected: "paused", actual: "paused", extra: 1 },
+        }).success,
+      ).toBe(false);
+      const withoutCollection: Record<string, unknown> = { ...detail };
+      delete withoutCollection.billingCollection;
+      expect(opsOrganisationDetailResponse.safeParse(withoutCollection).success).toBe(false);
+    });
+
+    it("the billing reconcile body takes an organisation, a ticket and a passkey, and the answer is strict", () => {
+      const body = { organisationId: ORG, ticketReference: "SUP-1234", assertion };
+      expect(opsOrganisationBillingReconcileBody.safeParse(body).success).toBe(true);
+      expect(opsOrganisationBillingReconcileBody.safeParse({ ...body, extra: 1 }).success).toBe(
+        false,
+      );
+      expect(
+        opsOrganisationBillingReconcileBody.safeParse({ ...body, organisationId: "x" }).success,
+      ).toBe(false);
+      for (const missing of ["organisationId", "ticketReference", "assertion"]) {
+        const without: Record<string, unknown> = { ...body };
+        delete without[missing];
+        expect(opsOrganisationBillingReconcileBody.safeParse(without).success, missing).toBe(false);
+      }
+      for (const billing of ["paused", "resumed", "unchanged", "failed"]) {
+        expect(opsOrganisationBillingReconcileResponse.safeParse({ billing }).success).toBe(true);
+      }
+      expect(opsOrganisationBillingReconcileResponse.safeParse({ billing: "maybe" }).success).toBe(
+        false,
+      );
+      expect(
+        opsOrganisationBillingReconcileResponse.safeParse({ billing: "paused", extra: 1 }).success,
+      ).toBe(false);
+    });
+
+    it("suspend and unsuspend bodies are strict, take a ticket and a passkey, and name no organisation", () => {
+      const suspend = {
+        communityId: COMMUNITY,
+        reason: "non_payment",
+        ticketReference: "SUP-1234",
+        assertion,
+      };
+      expect(opsCommunitySuspendBody.safeParse(suspend).success).toBe(true);
+      expect(opsCommunitySuspendBody.safeParse({ ...suspend, extra: 1 }).success).toBe(false);
+      expect(opsCommunitySuspendBody.safeParse({ ...suspend, reason: "because" }).success).toBe(
+        false,
+      );
+      expect(opsCommunitySuspendBody.safeParse({ ...suspend, communityId: "x" }).success).toBe(
+        false,
+      );
+      for (const missing of ["communityId", "reason", "ticketReference", "assertion"]) {
+        const without: Record<string, unknown> = { ...suspend };
+        delete without[missing];
+        expect(opsCommunitySuspendBody.safeParse(without).success, missing).toBe(false);
+      }
+      expect(opsCommunitySuspendBody.safeParse({ ...suspend, ticketReference: "no" }).success).toBe(
+        false,
+      );
+      for (const reason of SUSPENSION_REASON_KEYS) {
+        expect(opsCommunitySuspendBody.safeParse({ ...suspend, reason }).success).toBe(true);
+      }
+
+      const unsuspend = { communityId: COMMUNITY, ticketReference: "SUP-1234", assertion };
+      expect(opsCommunityUnsuspendBody.safeParse(unsuspend).success).toBe(true);
+      expect(opsCommunityUnsuspendBody.safeParse({ ...unsuspend, reason: "other" }).success).toBe(
+        false,
+      );
+      const noTicket: Record<string, unknown> = { ...unsuspend };
+      delete noTicket.ticketReference;
+      expect(opsCommunityUnsuspendBody.safeParse(noTicket).success).toBe(false);
+      expect(opsCommunityLifecycleOptionsBody.safeParse({}).success).toBe(true);
+      expect(opsCommunityLifecycleOptionsBody.safeParse({ extra: 1 }).success).toBe(false);
+    });
+
+    it("the suspend and unsuspend answers are strict", () => {
+      expect(opsCommunitySuspendResponse.safeParse({ billing: "paused" }).success).toBe(true);
+      expect(
+        opsCommunitySuspendResponse.safeParse({ billing: "failed", audit: "failed" }).success,
+      ).toBe(true);
+      expect(opsCommunitySuspendResponse.safeParse({ billing: "resumed" }).success).toBe(false);
+      expect(
+        opsCommunitySuspendResponse.safeParse({ billing: "paused", audit: "ok" }).success,
+      ).toBe(false);
+      expect(opsCommunityUnsuspendResponse.safeParse({ billing: "resumed" }).success).toBe(true);
+      expect(opsCommunityUnsuspendResponse.safeParse({ billing: "paused" }).success).toBe(false);
+      expect(
+        opsCommunityUnsuspendResponse.safeParse({ billing: "unchanged", extra: 1 }).success,
+      ).toBe(false);
+    });
   });
 });

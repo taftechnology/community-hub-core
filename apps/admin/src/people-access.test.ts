@@ -113,4 +113,11 @@ describe("people-access groups keys", () => {
     expect(refused.entitlements["groups.basic"]).toBe(false);
     expect(parseAccess({}).entitlements["groups.basic"]).toBe(false);
   });
+
+  it("defaultAccess is not suspended, and parseAccess reads suspended only when it is true", () => {
+    expect(defaultAccess.suspended).toBe(false);
+    expect(parseAccess({ suspended: true }).suspended).toBe(true);
+    expect(parseAccess({ suspended: "true" }).suspended).toBe(false);
+    expect(parseAccess({}).suspended).toBe(false);
+  });
 });

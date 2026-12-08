@@ -16,7 +16,7 @@ const SUPPORT_RESET_S3 = "runSupportResetS3";
 const MARK_FOR_SETUP_CODE_OPT = "markForSetupCode";
 const SETUP_CODE_REQUIRED_AT_COL = "setup_code_required_at";
 
-const PROVISION_OWNER_FILE = "apps/api/src/provision-owner.ts";
+const FIRST_OWNER_FILE = "apps/api/src/first-owner.ts";
 const OPS_ROUTES_FILE = "apps/api/src/ops-routes.ts";
 const SUPPORT_RESET_PATTERN = "/v1/ops/second-factor/reset";
 const IDENTITY_SETUP_CODE_FILE = "modules/core/identity/infrastructure/setup-code.ts";
@@ -269,12 +269,12 @@ function productionSources(): { rel: string; text: string }[] {
 }
 
 describe("set-up code marking route scan (pin 42)", () => {
-  it("pin 42: the mark (markUserForSetupCodeInTx, requireSetupCode, and setupCodeRequired) is reached only from provision-owner and S3, never from a route file", () => {
+  it("pin 42: the mark (markUserForSetupCodeInTx, requireSetupCode, and setupCodeRequired) is reached only from first-owner and S3, never from a route file", () => {
     const files = productionSources();
     const rels = files.map((file) => file.rel);
 
     // Confirm the scan actually inspected the relevant production files.
-    expect(rels).toContain(PROVISION_OWNER_FILE);
+    expect(rels).toContain(FIRST_OWNER_FILE);
     expect(rels).toContain(OPS_ROUTES_FILE);
     expect(rels).toContain(IDENTITY_SETUP_CODE_FILE);
     expect(rels).toContain(IDENTITY_RESET_FILE);
@@ -320,11 +320,11 @@ describe("set-up code marking route scan (pin 42)", () => {
       },
     ]);
 
-    // 3. findOrCreateUserByEmail with setupCodeRequired is called only in provision-owner.ts; never in route files.
+    // 3. findOrCreateUserByEmail with setupCodeRequired is called only in first-owner.ts; never in route files.
     expect(scan.findOrCreateWithOption).toEqual([
       {
-        file: PROVISION_OWNER_FILE,
-        fn: "runProvisionOwner",
+        file: FIRST_OWNER_FILE,
+        fn: "bootstrapFirstOwner",
         route: undefined,
         kind: "option",
       },

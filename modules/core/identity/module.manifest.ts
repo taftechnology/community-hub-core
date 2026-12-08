@@ -72,6 +72,8 @@ export default defineModule({
     "operator_events.occurred_at": "internal",
     "operator_events.target_user_id": "internal",
     "operator_events.ticket_reference": "internal",
+    "operator_events.target_organisation_id": "internal",
+    "operator_events.target_community_id": "internal",
     "invitation_emails.invitation_id": "internal",
     "invitation_emails.region": "internal",
     "invitation_emails.email": "confidential-blind",

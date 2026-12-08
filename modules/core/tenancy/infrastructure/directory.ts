@@ -3,11 +3,17 @@ import type { Sql, TransactionSql } from "postgres";
 export type DirectoryCommunity = {
   id: string;
   slug: string;
+  name: string | null;
+  typeKey: string;
+  typeLabel: string;
+  // Whether the community is suspended. The reason and time are on the organisation's detail.
+  suspended: boolean;
 };
 
 export type DirectoryOrganisation = {
   id: string;
   slug: string;
+  name: string | null;
   kind: string;
   region: string;
   communities: DirectoryCommunity[];
@@ -23,11 +29,12 @@ export async function listDirectory(platform: Sql | TransactionSql): Promise<Dir
     {
       id: string;
       slug: string;
+      name: string | null;
       kind: string;
       region: string;
     }[]
   >`
-    select id, slug, kind, region
+    select id, slug, name, kind, region
     from platform.organisations
     order by slug collate "C"
     limit 501
@@ -49,12 +56,18 @@ export async function listDirectory(platform: Sql | TransactionSql): Promise<Dir
       id: string;
       organisation_id: string;
       slug: string;
+      name: string | null;
+      type_key: string;
+      type_label: string;
+      suspended: boolean;
     }[]
   >`
-    select id, organisation_id, slug
-    from platform.communities
-    where organisation_id = any(${orgIds}::uuid[])
-    order by slug collate "C"
+    select c.id, c.organisation_id, c.slug, c.name, c.type_key, t.label as type_label,
+           c.suspended_at is not null as suspended
+    from platform.communities c
+    join platform.community_types t on t.key = c.type_key
+    where c.organisation_id = any(${orgIds}::uuid[])
+    order by c.slug collate "C"
   `;
 
   const communitiesByOrg = new Map<string, DirectoryCommunity[]>();
@@ -67,12 +80,17 @@ export async function listDirectory(platform: Sql | TransactionSql): Promise<Dir
     list.push({
       id: row.id,
       slug: row.slug,
+      name: row.name,
+      typeKey: row.type_key,
+      typeLabel: row.type_label,
+      suspended: row.suspended,
     });
   }
 
   const organisations: DirectoryOrganisation[] = orgsToReturn.map((org) => ({
     id: org.id,
     slug: org.slug,
+    name: org.name,
     kind: org.kind,
     region: org.region,
     communities: communitiesByOrg.get(org.id) ?? [],

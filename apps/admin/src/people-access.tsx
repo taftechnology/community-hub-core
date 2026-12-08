@@ -10,6 +10,7 @@ import {
 
 import { post } from "./api";
 import { useCommunity } from "./community";
+import { clearCommunitySuspended } from "./suspended-communities";
 
 export type PeopleAccess = {
   permissions: {
@@ -41,6 +42,9 @@ export type PeopleAccess = {
     orgOwner: boolean;
     orgAdmin: boolean;
   };
+  // True while support has suspended this community: it can be read, and writes are refused.
+  // Absent means not suspended, so a caller built before this fits.
+  suspended?: boolean;
 };
 
 export const defaultAccess: PeopleAccess = {
@@ -66,6 +70,7 @@ export const defaultAccess: PeopleAccess = {
     orgOwner: false,
     orgAdmin: false,
   },
+  suspended: false,
 };
 
 export type PeopleAccessContextValue = {
@@ -114,6 +119,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       orgOwner: roles.orgOwner === true,
       orgAdmin: roles.orgAdmin === true,
     },
+    suspended: value.suspended === true,
   };
 }
 
@@ -141,7 +147,11 @@ export function PeopleAccessProvider({ children }: { children: ReactNode }) {
         if (!isCurrent()) {
           return;
         }
-        setAccess(parseAccess(body));
+        const parsed = parseAccess(body);
+        if (!parsed.suspended) {
+          clearCommunitySuspended(communitySlug);
+        }
+        setAccess(parsed);
       } catch {
         if (!isCurrent()) {
           return;

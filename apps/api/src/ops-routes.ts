@@ -1,3 +1,4 @@
+import type { StripeBilling } from "@community-hub/billing";
 import {
   opsEnrolmentStartBody,
   opsEnrolmentVerifyBody,
@@ -17,7 +18,6 @@ import { withUnscopedAppTransaction } from "@community-hub/db";
 import {
   beginOperatorAuthentication,
   beginOperatorPasskeyRegistration,
-  beginPasskeyAuthentication,
   checkEmailFormat,
   endOperatorSession,
   findUserByEmail,
@@ -34,7 +34,6 @@ import {
   sendSetupCodeNotice,
   startOperatorEnrolment,
   verifyOperatorEnrolment,
-  verifyPasskeyAssertion,
   type OtpMail,
   type PasskeyRegistrationOptions,
   type SecondFactorNotice,
@@ -45,8 +44,10 @@ import { getRequestContext } from "@community-hub/kernel";
 import { listDirectory } from "@community-hub/tenancy";
 
 import { adminRpIdFrom } from "./auth-routes.js";
+import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
 import type { Checkout } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
+import { opsCommunityRoutes } from "./ops-community-routes.js";
 import {
   clearCookie,
   clearSessionCookies,
@@ -57,18 +58,49 @@ import {
   readOpsCookie,
   setSessionCookies,
 } from "./ops-cookies.js";
+import {
+  base64url,
+  bytesFrom,
+  empty,
+  handlePasskeyOptions,
+  jsonResponse,
+  requireOperator,
+  verifyAssertionAndRecheck,
+  type OpsGuardDeps,
+  type OpsRule,
+} from "./ops-guard.js";
 
 type OpsSql = Parameters<typeof startOperatorEnrolment>[0];
 // The support reset's second checkout is typed for the `app` role (the first is typed for
 // `identity`). Only the support reset route uses it (pin 40).
 type AppSql = Parameters<typeof withUnscopedAppTransaction>[0];
 
+// `ops.directory.view` and `ops.communities.view` are the same check for the same three roles. The
+// directory route keeps asking for the first; only the new read routes ask for the second. The
+// community writes (create, edit, type add, suspend and unsuspend) belong to `platform_admin` alone, and `platform_admin` still holds neither the
+// reset nor the set-up code, so the operator who marks a first owner is never the one who issues
+// the code (spec "Rules touched", separation of duties).
 export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map([
-  ["platform_admin", ["ops.directory.view"]],
-  ["platform_support", ["ops.directory.view"]],
+  [
+    "platform_admin",
+    [
+      "ops.directory.view",
+      "ops.communities.view",
+      "ops.communities.create",
+      "ops.communities.edit",
+      "ops.community_types.manage",
+      "ops.communities.lifecycle",
+    ],
+  ],
+  ["platform_support", ["ops.directory.view", "ops.communities.view"]],
   [
     "platform_security",
-    ["ops.directory.view", "ops.second_factor.reset", "ops.second_factor.setup_code"],
+    [
+      "ops.directory.view",
+      "ops.communities.view",
+      "ops.second_factor.reset",
+      "ops.second_factor.setup_code",
+    ],
   ],
 ]);
 
@@ -81,6 +113,9 @@ export const OPS_USER_LABEL = "Community Hub operator";
 export type OpsDeps = {
   checkout: Checkout<OpsSql>;
   appCheckout: Checkout<AppSql>;
+  // The Stripe port for the community billing reconcile. Without it the ops routes use the
+  // rejecting port, so a reconcile answers `failed` and never reaches Stripe (fail closed).
+  stripe?: StripeBilling | undefined;
   kms: KmsPort;
   keyArn: string;
   mail: OtpMail;
@@ -94,157 +129,41 @@ export type OpsDeps = {
   adminOrigin?: string | undefined;
 };
 
-function base64url(bytes: Uint8Array): string {
-  return Buffer.from(bytes).toString("base64url");
-}
-
-function bytesFrom(value: string): Uint8Array {
-  return new Uint8Array(Buffer.from(value, "base64url"));
-}
-
-function empty(status: number, headersInit?: Headers): Response {
-  const headers = new Headers(headersInit);
-  if (!headers.has("cache-control")) {
-    headers.set("cache-control", "no-store");
-  }
-  return new Response(null, { status, headers });
-}
-
-function jsonResponse(status: number, body: unknown, headersInit?: Headers): Response {
-  const headers = new Headers(headersInit);
-  if (!headers.has("cache-control")) {
-    headers.set("cache-control", "no-store");
-  }
-  if (!headers.has("content-type")) {
-    headers.set("content-type", "application/json");
-  }
-  return new Response(JSON.stringify(body), { status, headers });
-}
-
 export function opsRoutes(deps: OpsDeps): GateRoute[] {
   const opsRpId = deps.opsHostname.toLowerCase();
 
   // Support reset and set-up code issuance are for `platform_security` only, and need their
-  // respective permission as well.
-  function hasSecurityPermission(roles: readonly string[], permission: string): boolean {
-    const permissions = deps.permissions ?? DEFAULT_OPS_PERMISSIONS;
-    return (
-      roles.includes("platform_security") &&
-      roles.some((role) => permissions.get(role)?.includes(permission))
-    );
-  }
-
-  function mayResetSecondFactor(roles: readonly string[]): boolean {
-    return hasSecurityPermission(roles, SECOND_FACTOR_RESET_PERMISSION);
-  }
-
-  function mayIssueSetupCode(roles: readonly string[]): boolean {
-    return hasSecurityPermission(roles, SECOND_FACTOR_SETUP_CODE_PERMISSION);
-  }
-
-  type SecurityOperator = { token: string; userId: string };
-
-  async function requireSecurityOperator(
-    request: Request,
-    mayPerform: (roles: readonly string[]) => boolean,
-    checkOrigin = true,
-  ): Promise<SecurityOperator | Response> {
-    if (checkOrigin && !originAllowed(request, deps.opsHostname)) {
-      return empty(403);
-    }
-    const token = readOpsCookie(request, OPS_ACCESS_COOKIE);
-    if (token === undefined) {
-      return empty(401);
-    }
-    const session = await deps.checkout("identity", (sql) =>
-      readOperatorSession(sql, deps.kms, deps.keyArn, {
-        accessToken: token,
-        now: deps.now(),
-      }),
-    );
-    if (session === null) {
-      return empty(401);
-    }
-    if (!mayPerform(session.roles)) {
-      return empty(403);
-    }
-    return { token, userId: session.userId };
-  }
-
-  async function handleSecurityOptions(
-    request: Request,
-    mayPerform: (roles: readonly string[]) => boolean,
-    schema: { safeParse(data: unknown): { success: true; data: unknown } | { success: false } },
-  ): Promise<Response> {
-    const operator = await requireSecurityOperator(request, mayPerform);
-    if (operator instanceof Response) {
-      return operator;
-    }
-    const body = await readJson(request, schema);
-    if (body === undefined) {
-      return empty(400);
-    }
-    // The challenge belongs to this operator, so another operator's passkey cannot answer it.
-    const options = await deps.checkout("identity", (sql) =>
-      beginPasskeyAuthentication(sql, {
-        rpId: opsRpId,
-        now: deps.now(),
-        userVerification: "required",
-        challengeUserId: operator.userId,
-      }),
-    );
-    return jsonResponse(200, {
-      challenge: base64url(options.challenge),
-      rpId: options.rpId,
-      userVerification: "required",
-    });
-  }
-
-  async function verifyOperatorAssertionAndRecheck(
-    operator: SecurityOperator,
-    assertion: {
-      credentialId: string;
-      clientDataJSON: string;
-      authenticatorData: string;
-      signature: string;
+  // respective permission as well. The guard reads the permission map on every check.
+  // Every field is read on use, not here: the deps may resolve them lazily (the KMS port, the
+  // checkout), and a test may change the permission map between calls.
+  const guard: OpsGuardDeps = {
+    get checkout() {
+      return deps.checkout;
     },
-    mayPerform: (roles: readonly string[]) => boolean,
-    onStage: (stage: string) => void,
-  ): Promise<Response | null> {
-    const verified = await deps.checkout("identity", (sql) =>
-      verifyPasskeyAssertion(sql, {
-        rpId: opsRpId,
-        now: deps.now(),
-        credentialId: bytesFrom(assertion.credentialId),
-        clientDataJSON: bytesFrom(assertion.clientDataJSON),
-        authenticatorData: bytesFrom(assertion.authenticatorData),
-        signature: bytesFrom(assertion.signature),
-        acceptLegacy: false,
-        requireUvFlag: true,
-        requireUserVerified: true,
-        challengeUserId: operator.userId,
-        expectedUserId: operator.userId,
-      }),
-    );
-    if (verified === null) {
-      return jsonResponse(403, { error: "fresh_required" });
-    }
-
-    onStage("role");
-    const current = await deps.checkout("identity", (sql) =>
-      readOperatorSession(sql, deps.kms, deps.keyArn, {
-        accessToken: operator.token,
-        now: deps.now(),
-      }),
-    );
-    if (current === null) {
-      return empty(401);
-    }
-    if (!mayPerform(current.roles)) {
-      return empty(403);
-    }
-    return null;
-  }
+    get kms() {
+      return deps.kms;
+    },
+    get keyArn() {
+      return deps.keyArn;
+    },
+    get now() {
+      return deps.now;
+    },
+    get opsHostname() {
+      return deps.opsHostname;
+    },
+    get permissions() {
+      return deps.permissions ?? DEFAULT_OPS_PERMISSIONS;
+    },
+  };
+  const resetRule: OpsRule = {
+    permission: SECOND_FACTOR_RESET_PERMISSION,
+    requiredRole: "platform_security",
+  };
+  const setupCodeRule: OpsRule = {
+    permission: SECOND_FACTOR_SETUP_CODE_PERMISSION,
+    requiredRole: "platform_security",
+  };
 
   async function sendNoticeAfterCommit(
     kind: "reset_by_support" | "setup_code_issued",
@@ -645,7 +564,7 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
       surface: "ops",
       billing: "exempt",
       handle: (request) =>
-        handleSecurityOptions(request, mayResetSecondFactor, opsSecondFactorResetOptionsBody),
+        handlePasskeyOptions(guard, request, resetRule, opsSecondFactorResetOptionsBody),
     },
     {
       method: "POST",
@@ -658,7 +577,7 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
       //   5 role read again  6 address lookup, self  7 S1  8 S2  9 S3  10 notice
       // No answer or log carries the address, the ticket reference, SQL text, a host or a stack.
       handle: async (request) => {
-        const operator = await requireSecurityOperator(request, mayResetSecondFactor);
+        const operator = await requireOperator(guard, request, resetRule);
         if (operator instanceof Response) {
           return operator;
         }
@@ -673,10 +592,11 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
 
         let stage = "passkey";
         try {
-          const denied = await verifyOperatorAssertionAndRecheck(
+          const denied = await verifyAssertionAndRecheck(
+            guard,
             operator,
             body.assertion,
-            mayResetSecondFactor,
+            resetRule,
             (next) => {
               stage = next;
             },
@@ -771,7 +691,7 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
       surface: "ops",
       billing: "exempt",
       handle: (request) =>
-        handleSecurityOptions(request, mayIssueSetupCode, opsSecondFactorSetupCodeOptionsBody),
+        handlePasskeyOptions(guard, request, setupCodeRule, opsSecondFactorSetupCodeOptionsBody),
     },
     {
       method: "POST",
@@ -783,7 +703,7 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
       //   4 passkey  5 role read again  6 address lookup  7 issueSetupCodeBySupport  8 notice
       // No answer or log carries the code, address, ticket reference, SQL text, host or stack.
       handle: async (request) => {
-        const operator = await requireSecurityOperator(request, mayIssueSetupCode);
+        const operator = await requireOperator(guard, request, setupCodeRule);
         if (operator instanceof Response) {
           return operator;
         }
@@ -798,10 +718,11 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
 
         let stage = "passkey";
         try {
-          const denied = await verifyOperatorAssertionAndRecheck(
+          const denied = await verifyAssertionAndRecheck(
+            guard,
             operator,
             body.assertion,
-            mayIssueSetupCode,
+            setupCodeRule,
             (next) => {
               stage = next;
             },
@@ -863,5 +784,32 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         }
       },
     },
+    // Read on use, like the guard: the deps may resolve lazily.
+    ...opsCommunityRoutes(
+      {
+        get checkout() {
+          return deps.checkout;
+        },
+        get appCheckout() {
+          return deps.appCheckout;
+        },
+        get stripe() {
+          return deps.stripe ?? rejectingStripeBilling;
+        },
+        get kms() {
+          return deps.kms;
+        },
+        get keyArn() {
+          return deps.keyArn;
+        },
+        get now() {
+          return deps.now;
+        },
+        get log() {
+          return deps.log;
+        },
+      },
+      guard,
+    ),
   ];
 }

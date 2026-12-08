@@ -28,6 +28,7 @@ import {
   grantOperator,
   lockOperatorUser,
   readOperatorSession,
+  recordPlatformOperatorEvent,
   recoverOperator,
   refreshOperatorSession,
   revokeOperator,
@@ -4217,5 +4218,205 @@ describe("startOperatorEnrolment and verifyOperatorEnrolment", () => {
       expect(refreshed).not.toBeNull();
       expect(refreshed!.userId).toBe(user.userId);
     });
+  });
+});
+
+describe("recordPlatformOperatorEvent", () => {
+  const kms = createLocalKmsPort();
+  let identitySql: Sql;
+  let directSql: Sql;
+  let operatorUserId: string;
+  const runtime = loadRuntime();
+  const now = new Date("2026-12-08T01:00:00.000Z");
+
+  type Row = Record<string, unknown>;
+
+  async function eventsFor(userId: string): Promise<Row[]> {
+    return directSql<Row[]>`select * from identity.operator_events where user_id = ${userId}`;
+  }
+
+  beforeAll(async () => {
+    directSql = createPlaintextDirectSql(runtime.productOnlyUrl);
+    identitySql = createPlaintextIdentitySql(roleUrl(runtime, "identity"));
+    await directSql`delete from identity.operator_events`;
+    const user = await insertIdentityUser(identitySql, kms, KEY_ARN, {
+      email: `platform-event-${newId()}@example.test`,
+    });
+    operatorUserId = user.userId;
+  });
+
+  afterAll(async () => {
+    try {
+      await directSql`delete from identity.operator_events`;
+      await directSql`delete from identity.users`;
+    } finally {
+      await identitySql.end({ timeout: 1 });
+      await directSql.end({ timeout: 1 });
+    }
+  });
+
+  const cases: {
+    action: string;
+    org: boolean;
+    community: boolean;
+    ticket: boolean;
+  }[] = [
+    { action: "community_create", org: true, community: true, ticket: true },
+    { action: "organisation_update", org: true, community: false, ticket: false },
+    { action: "community_update", org: true, community: true, ticket: false },
+    { action: "community_type_create", org: false, community: false, ticket: false },
+    { action: "community_suspend", org: true, community: true, ticket: true },
+    { action: "community_unsuspend", org: true, community: true, ticket: true },
+    { action: "billing_reconcile", org: true, community: false, ticket: true },
+  ];
+
+  it.each(cases)("writes $action with its targets and nothing else", async (c) => {
+    const orgId = newId();
+    const communityId = newId();
+    const requestId = newId();
+    const eventId = await recordPlatformOperatorEvent(identitySql, {
+      operatorUserId,
+      action: c.action as never,
+      ...(c.org ? { targetOrganisationId: orgId } : {}),
+      ...(c.community ? { targetCommunityId: communityId } : {}),
+      ...(c.ticket ? { ticketReference: "OPS-1234" } : {}),
+      requestId,
+      now,
+    });
+    const [row] = await directSql<Row[]>`
+      select * from identity.operator_events where id = ${eventId}
+    `;
+    expect(row).toEqual({
+      id: eventId,
+      user_id: operatorUserId,
+      action: c.action,
+      role_key: null,
+      request_id: requestId,
+      occurred_at: now,
+      target_user_id: null,
+      ticket_reference: c.ticket ? "OPS-1234" : null,
+      target_organisation_id: c.org ? orgId : null,
+      target_community_id: c.community ? communityId : null,
+    });
+  });
+
+  it("is exported from the public entry point", () => {
+    expect(typeof requireSetupCode).toBe("function");
+    // The function must be reachable by the API through public/.
+    return import("../public/index.js").then((ns) => {
+      expect(typeof ns.recordPlatformOperatorEvent).toBe("function");
+    });
+  });
+
+  it.each(["second_factor_reset", "setup_code_issue", "granted", "signed_in", "nonsense"])(
+    "refuses %s before any write",
+    async (action) => {
+      const before = (await eventsFor(operatorUserId)).length;
+      let error: unknown;
+      try {
+        await recordPlatformOperatorEvent(identitySql, {
+          operatorUserId,
+          action: action as never,
+          // No targets and no ticket, so the action alone is what is refused.
+          requestId: newId(),
+          now,
+        });
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(IdentityError);
+      expect((error as IdentityError).code).toBe("invalid_input");
+      expect((await eventsFor(operatorUserId)).length).toBe(before);
+    },
+  );
+
+  it("refuses targets and tickets that do not match the action, before any write", async () => {
+    const before = (await eventsFor(operatorUserId)).length;
+    const base = { operatorUserId, requestId: newId(), now };
+    const bad = [
+      // missing organisation
+      { action: "organisation_update", targetCommunityId: undefined },
+      // missing community
+      { action: "community_update", targetOrganisationId: newId() },
+      // extra community on an organisation action
+      { action: "organisation_update", targetOrganisationId: newId(), targetCommunityId: newId() },
+      // type create carries no target
+      { action: "community_type_create", targetOrganisationId: newId() },
+      { action: "community_type_create", targetCommunityId: newId() },
+      // ticket required
+      {
+        action: "community_suspend",
+        targetOrganisationId: newId(),
+        targetCommunityId: newId(),
+      },
+      { action: "billing_reconcile", targetOrganisationId: newId() },
+      // ticket not allowed
+      {
+        action: "community_update",
+        targetOrganisationId: newId(),
+        targetCommunityId: newId(),
+        ticketReference: "OPS-1234",
+      },
+      // ticket malformed
+      { action: "billing_reconcile", targetOrganisationId: newId(), ticketReference: "no" },
+      { action: "billing_reconcile", targetOrganisationId: newId(), ticketReference: "has space" },
+      // ids are not uuids
+      { action: "organisation_update", targetOrganisationId: "Example Parish" },
+    ];
+    for (const input of bad) {
+      let error: unknown;
+      try {
+        await recordPlatformOperatorEvent(identitySql, { ...base, ...input } as never);
+      } catch (e) {
+        error = e;
+      }
+      expect(error, JSON.stringify(input)).toBeInstanceOf(IdentityError);
+      expect((error as IdentityError).code).toBe("invalid_input");
+    }
+    expect((await eventsFor(operatorUserId)).length).toBe(before);
+  });
+
+  it("holds IDs only: every column of a written row is an id, a fixed key, a ticket or a time", async () => {
+    const orgId = newId();
+    const communityId = newId();
+    const requestId = newId();
+    const eventId = await recordPlatformOperatorEvent(identitySql, {
+      operatorUserId,
+      action: "community_suspend",
+      targetOrganisationId: orgId,
+      targetCommunityId: communityId,
+      ticketReference: "OPS-9999",
+      requestId,
+      now,
+    });
+    const [row] = await directSql<Row[]>`
+      select * from identity.operator_events where id = ${eventId}
+    `;
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    for (const [column, value] of Object.entries(row!)) {
+      if (value === null || value instanceof Date) {
+        continue;
+      }
+      if (column === "action") {
+        expect(value).toBe("community_suspend");
+      } else if (column === "ticket_reference") {
+        expect(value).toBe("OPS-9999");
+      } else {
+        // everything else is a uuid, so no name, slug or address can be in it
+        expect(String(value), column).toMatch(uuid);
+      }
+    }
+    expect(Object.keys(row!).sort()).toEqual([
+      "action",
+      "id",
+      "occurred_at",
+      "request_id",
+      "role_key",
+      "target_community_id",
+      "target_organisation_id",
+      "target_user_id",
+      "ticket_reference",
+      "user_id",
+    ]);
   });
 });

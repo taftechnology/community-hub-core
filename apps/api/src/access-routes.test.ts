@@ -22,6 +22,7 @@ const people = vi.hoisted(() => ({
 
 const tenancy = vi.hoisted(() => ({
   findCommunityBySlug: vi.fn(),
+  isCommunitySuspended: vi.fn(async () => false),
 }));
 
 const access = vi.hoisted(() => {
@@ -249,6 +250,7 @@ describe("access routes", () => {
     directoryMode = "owner";
     identity.readSession.mockReset();
     tenancy.findCommunityBySlug.mockReset();
+    tenancy.isCommunitySuspended.mockReset();
     access.grantRole.mockReset();
     access.linkUser.mockReset();
     access.unlinkUser.mockReset();
@@ -766,6 +768,7 @@ describe("access routes", () => {
           "groups.basic": true,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
+        suspended: false,
       });
 
       // Pin 17: response key set equals the constant allow-list
@@ -797,6 +800,45 @@ describe("access routes", () => {
         { orgId: ORG, communityId: COMMUNITY },
         "groups.basic",
       );
+    });
+
+    it("answers suspended: true for a member of a suspended community, asking about that community only (spec D3)", async () => {
+      access.holdsAnyGrant.mockResolvedValueOnce(true);
+      access.holdsPermission.mockResolvedValue(true);
+      tenancy.isCommunitySuspended.mockResolvedValueOnce(true);
+
+      const res = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as CapabilitiesResponse;
+      expect(data.suspended).toBe(true);
+      expect(tenancy.isCommunitySuspended).toHaveBeenCalledWith(expect.anything(), {
+        orgId: ORG,
+        communityId: COMMUNITY,
+      });
+    });
+
+    it("answers 403, not suspended, to a non-member of a suspended community, and never reads suspension for them", async () => {
+      access.holdsAnyGrant.mockResolvedValueOnce(false);
+      tenancy.isCommunitySuspended.mockResolvedValue(true);
+
+      const res = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(res.status).toBe(403);
+      expect(await res.text()).toBe("");
+      expect(tenancy.isCommunitySuspended).not.toHaveBeenCalled();
     });
 
     it("pin 136: takes roles.communityAdmin from isCommunityAdmin, not from people.restricted.read", async () => {

@@ -48,7 +48,53 @@ export type OperatorAction =
   | "sign_in_refused"
   | "signed_out"
   | "second_factor_reset"
-  | "setup_code_issue";
+  | "setup_code_issue"
+  | PlatformOperatorAction;
+
+/**
+ * The actions an operator takes on platform records (organisations, communities, types, billing).
+ * Only these can be written through recordPlatformOperatorEvent.
+ */
+export type PlatformOperatorAction =
+  | "community_create"
+  | "organisation_update"
+  | "community_update"
+  | "community_type_create"
+  | "community_suspend"
+  | "community_unsuspend"
+  | "billing_reconcile";
+
+// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migration 0031).
+const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
+  "community_create",
+  "organisation_update",
+  "community_update",
+  "community_type_create",
+  "community_suspend",
+  "community_unsuspend",
+  "billing_reconcile",
+]);
+const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
+  "community_create",
+  "organisation_update",
+  "community_update",
+  "community_suspend",
+  "community_unsuspend",
+  "billing_reconcile",
+]);
+const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
+  "community_create",
+  "community_update",
+  "community_suspend",
+  "community_unsuspend",
+]);
+const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
+  "community_create",
+  "community_suspend",
+  "community_unsuspend",
+  "billing_reconcile",
+]);
+const TICKET_REGEX = /^[A-Za-z0-9-]{3,32}$/;
 
 /**
  * Internal to identity; exported only so identity's own tests can take the real lock and write events; never re-export from public/.
@@ -70,6 +116,8 @@ export async function appendOperatorEvent(
     requestId?: string | null | undefined;
     targetUserId?: string | null | undefined;
     ticketReference?: string | null | undefined;
+    targetOrganisationId?: string | null | undefined;
+    targetCommunityId?: string | null | undefined;
     now: Date;
   },
 ): Promise<string> {
@@ -81,15 +129,74 @@ export async function appendOperatorEvent(
       : null;
   const targetUserId = input.targetUserId ?? null;
   const ticketReference = input.ticketReference ?? null;
+  const targetOrganisationId = input.targetOrganisationId ?? null;
+  const targetCommunityId = input.targetCommunityId ?? null;
 
   await tx`
     insert into identity.operator_events (
-      id, user_id, action, role_key, request_id, target_user_id, ticket_reference, occurred_at
+      id, user_id, action, role_key, request_id, target_user_id, ticket_reference,
+      target_organisation_id, target_community_id, occurred_at
     ) values (
-      ${eventId}, ${input.userId}, ${input.action}, ${roleKey}, ${requestId}, ${targetUserId}, ${ticketReference}, ${input.now}
+      ${eventId}, ${input.userId}, ${input.action}, ${roleKey}, ${requestId}, ${targetUserId}, ${ticketReference},
+      ${targetOrganisationId}, ${targetCommunityId}, ${input.now}
     )
   `;
   return eventId;
+}
+
+export type RecordPlatformOperatorEventInput = {
+  operatorUserId: string;
+  action: PlatformOperatorAction;
+  targetOrganisationId?: string | undefined;
+  targetCommunityId?: string | undefined;
+  ticketReference?: string | undefined;
+  requestId?: string | undefined;
+  now: Date;
+};
+
+/**
+ * Writes one operator event for an action on platform records, in its own identity transaction. Returns the event id.
+ * Only the seven platform actions are accepted; any other action, or a target or ticket that does not match the action, throws IdentityError("invalid_input") before a write.
+ * The row holds IDs and the ticket only: never a name, slug or address.
+ */
+export async function recordPlatformOperatorEvent(
+  sql: Sql,
+  input: RecordPlatformOperatorEventInput,
+): Promise<string> {
+  const action: string = input.action;
+  if (!PLATFORM_ACTIONS.has(action)) {
+    throw new IdentityError("invalid_input");
+  }
+  const wantsOrganisation = ORGANISATION_TARGET_ACTIONS.has(action);
+  const wantsCommunity = COMMUNITY_TARGET_ACTIONS.has(action);
+  const wantsTicket = PLATFORM_TICKET_ACTIONS.has(action);
+  const targetOrganisationId = input.targetOrganisationId ?? null;
+  const targetCommunityId = input.targetCommunityId ?? null;
+  const ticketReference = input.ticketReference ?? null;
+
+  if (
+    !UUID_REGEX.test(input.operatorUserId) ||
+    (targetOrganisationId !== null) !== wantsOrganisation ||
+    (targetCommunityId !== null) !== wantsCommunity ||
+    (ticketReference !== null) !== wantsTicket ||
+    (targetOrganisationId !== null && !UUID_REGEX.test(targetOrganisationId)) ||
+    (targetCommunityId !== null && !UUID_REGEX.test(targetCommunityId)) ||
+    (ticketReference !== null && !TICKET_REGEX.test(ticketReference))
+  ) {
+    throw new IdentityError("invalid_input");
+  }
+
+  return sql.begin((tx) =>
+    appendOperatorEvent(tx, {
+      userId: input.operatorUserId,
+      action: input.action,
+      targetOrganisationId,
+      targetCommunityId,
+      ticketReference,
+      requestId: input.requestId,
+      now: input.now,
+    }),
+  );
 }
 
 function validateGrantInput(

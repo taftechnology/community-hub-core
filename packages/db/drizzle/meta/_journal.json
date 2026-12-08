@@ -218,6 +218,13 @@
       "when": 1796701457609,
       "tag": "0030_legal_multiple_man",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1796717194557,
+      "tag": "0031_platform_communities",
+      "breakpoints": true
     }
   ]
 }

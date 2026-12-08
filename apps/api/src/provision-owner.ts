@@ -2,22 +2,15 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { KMSClient } from "@aws-sdk/client-kms";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
-import { bootstrapOwner, findOwner } from "@community-hub/access";
 import type { KmsPort } from "@community-hub/crypto";
 import {
   createAppSql,
   createIdentitySql,
   createPlatformSql,
   newId,
-  withAppTransaction,
   type SqlTarget,
 } from "@community-hub/db";
-import {
-  findOrCreateUserByEmail,
-  findUserByEmail,
-  issueSetupCodeForProvision,
-  normaliseSetupCode,
-} from "@community-hub/identity";
+import { issueSetupCodeForProvision, normaliseSetupCode } from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import {
   createImplicitOrganisation,
@@ -25,6 +18,7 @@ import {
   findOrganisationBySlug,
 } from "@community-hub/tenancy";
 
+import { bootstrapFirstOwner } from "./first-owner.js";
 import { IMAGE_CERT_PATH, readServiceEnv, type ServiceEnv } from "./env.js";
 import { createAwsKmsPort } from "./kms/aws-kms-adapter.js";
 import { classify, PROVISION_SECRET_ARN } from "./one-off-failure.js";
@@ -130,8 +124,6 @@ function parseSecret(raw: string): "shape" | "secret" | SecretInput {
   return { organisationSlug, communitySlug, email, proof: { setupCode } };
 }
 
-type Outcome = "created" | "already_bootstrapped" | "owner" | "in_use";
-
 export async function runProvisionOwner(deps: ProvisionOwnerDeps): Promise<ProvisionOwnerResult> {
   const arn = deps.source.PROVISION_SECRET_ARN;
   if (arn === undefined || arn.length === 0 || !PROVISION_SECRET_ARN.test(arn)) {
@@ -179,50 +171,43 @@ export async function runProvisionOwner(deps: ProvisionOwnerDeps): Promise<Provi
     }
 
     const outcome = await withRequest({ requestId: newId() }, () =>
-      withAppTransaction(deps.app, scope, async (tx): Promise<Outcome> => {
-        // The existing-owner check runs before any create, so a second run naming a
-        // different email refuses rather than creating a stray identity.users row.
-        const owner = await findOwner(tx);
-        if (owner === null) {
-          const { userId, setupCode } = await findOrCreateUserByEmail(
-            deps.identity,
-            deps.kms,
-            deps.keyArn,
-            { email, setupCodeRequired: true },
-          );
-          if (setupCode === "in_use") {
-            return "in_use";
-          }
-          if (proof !== undefined) {
-            // Inside the app transaction, so a failure here rolls back before the owner grant.
-            let outcome: string;
-            try {
-              ({ outcome } = await issueSetupCodeForProvision(
-                deps.identity,
-                deps.kms,
-                deps.keyArn,
-                { userId, code: proof.setupCode, now: deps.now() },
-              ));
-            } catch {
-              throw new ProofCodeError();
-            }
-            if (outcome !== "issued") {
-              throw new ProofCodeError();
-            }
-          }
-          await bootstrapOwner(tx, { now: deps.now(), userId, actorUserId: userId });
-          return "created";
-        }
-        // Read-only lookup only — never the create path.
-        const found = await findUserByEmail(deps.identity, deps.kms, deps.keyArn, { email });
-        if (found !== null && found.userId === owner.userId) {
-          return "already_bootstrapped";
-        }
-        return "owner";
-      }),
+      bootstrapFirstOwner(
+        {
+          app: deps.app,
+          identity: deps.identity,
+          kms: deps.kms,
+          keyArn: deps.keyArn,
+          now: deps.now,
+        },
+        {
+          ...scope,
+          email,
+          ...(proof === undefined
+            ? {}
+            : {
+                // Inside the app transaction, so a failure here rolls back before the owner grant.
+                beforeGrant: async (userId: string): Promise<void> => {
+                  let result: string;
+                  try {
+                    ({ outcome: result } = await issueSetupCodeForProvision(
+                      deps.identity,
+                      deps.kms,
+                      deps.keyArn,
+                      { userId, code: proof.setupCode, now: deps.now() },
+                    ));
+                  } catch {
+                    throw new ProofCodeError();
+                  }
+                  if (result !== "issued") {
+                    throw new ProofCodeError();
+                  }
+                },
+              }),
+        },
+      ),
     );
 
-    if (outcome === "owner") {
+    if (outcome === "other_owner") {
       return failed("owner\n");
     }
     if (outcome === "in_use") {

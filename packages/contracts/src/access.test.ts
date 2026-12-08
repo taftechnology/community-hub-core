@@ -128,15 +128,26 @@ describe("access bodies", () => {
       const roles = { communityAdmin: false, orgOwner: false, orgAdmin: false };
       const userId = "00000000-0000-4000-8000-000000000002";
       expect(
-        capabilitiesResponse.safeParse({ userId, permissions, entitlements, roles }).success,
+        capabilitiesResponse.safeParse({
+          userId,
+          permissions,
+          entitlements,
+          roles,
+          suspended: false,
+        }).success,
       ).toBe(true);
       expect(CAPABILITIES_ALLOW_LIST.permissions).toContain("people.delete");
 
       const without: Record<string, boolean> = { ...permissions };
       delete without["people.delete"];
       expect(
-        capabilitiesResponse.safeParse({ userId, permissions: without, entitlements, roles })
-          .success,
+        capabilitiesResponse.safeParse({
+          userId,
+          permissions: without,
+          entitlements,
+          roles,
+          suspended: false,
+        }).success,
       ).toBe(false);
       expect(
         capabilitiesResponse.safeParse({
@@ -144,8 +155,37 @@ describe("access bodies", () => {
           permissions: { ...permissions, "people.delete": "yes" },
           entitlements,
           roles,
+          suspended: false,
         }).success,
       ).toBe(false);
+    });
+
+    it("capabilities response carries suspended as a required boolean (spec D3)", () => {
+      const base = {
+        userId: "00000000-0000-4000-8000-000000000002",
+        permissions: {
+          "people.view": true,
+          "people.manage": false,
+          "people.restricted.read": true,
+          "service_times.manage": true,
+          "people.delete": false,
+          "bulletins.manage": true,
+          "groups.manage": true,
+          "groups.export": false,
+        },
+        entitlements: {
+          "people.directory": true,
+          "people.households": false,
+          "module.engagement": true,
+          "groups.basic": true,
+        },
+        roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
+      };
+      expect(capabilitiesResponse.safeParse({ ...base, suspended: true }).success).toBe(true);
+      expect(capabilitiesResponse.safeParse({ ...base, suspended: false }).success).toBe(true);
+      expect(capabilitiesResponse.safeParse(base).success).toBe(false);
+      expect(capabilitiesResponse.safeParse({ ...base, suspended: "yes" }).success).toBe(false);
+      expect(capabilitiesResponse.safeParse({ ...base, suspended: null }).success).toBe(false);
     });
 
     it("matches the allow-list exactly and rejects unknown keys in response", () => {
@@ -168,6 +208,7 @@ describe("access bodies", () => {
           "groups.basic": true,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
+        suspended: false,
       };
 
       const parsed = capabilitiesResponse.safeParse(validResponse);
@@ -418,6 +459,7 @@ describe("access bodies", () => {
           "groups.basic": true,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
+        suspended: false,
       };
 
       expect(capabilitiesResponse.safeParse(base).success).toBe(true);

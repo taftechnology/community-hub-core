@@ -19,10 +19,18 @@ export async function sweepDeletedHouseholds(
   userId: string,
   context: RouteContext,
 ): Promise<void> {
-  const blocked = await guardWrite(deps, scope, userId, {
-    billing: "write",
-    pattern: context.pattern,
-  });
+  // A suspended community's deleted families are still purged on schedule (spec D3, setting 10).
+  // Billing read-only still stops it.
+  const blocked = await guardWrite(
+    deps,
+    scope,
+    userId,
+    {
+      billing: "write",
+      pattern: context.pattern,
+    },
+    { suspension: "ignore" },
+  );
   if (blocked !== null) {
     return;
   }

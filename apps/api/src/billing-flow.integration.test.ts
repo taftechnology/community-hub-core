@@ -127,6 +127,7 @@ describe("billing flow (two organisations)", () => {
       }),
       createTaxRate: vi.fn(),
       updateDefaultTaxRate: vi.fn(),
+      setPauseCollection: vi.fn(),
       updateQuantity: vi.fn(),
       retrieveSubscription: vi.fn(),
       subscriptionForInvoice: vi.fn(),

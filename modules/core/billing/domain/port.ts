@@ -20,6 +20,10 @@ export class BillingUnavailable extends Error {
   }
 }
 
+// What Stripe does with invoices raised while collection is paused. Community Hub only ever sets
+// keep_as_draft; the other two are read back when somebody set them in the Stripe Dashboard.
+export type PauseBehavior = "keep_as_draft" | "void" | "mark_uncollectible";
+
 export interface StripeSubscription {
   readonly id: string;
   readonly customerId: string;
@@ -30,6 +34,9 @@ export interface StripeSubscription {
   readonly trialEnd: Date | null;
   readonly taxRateId: string | null;
   readonly organisationIdMetadata: string | null;
+  // The subscription's pause_collection behaviour, kept apart from `status`: a paused collection
+  // leaves the status `active`. Absent means not paused.
+  readonly pauseCollection?: PauseBehavior | null;
 }
 
 export interface StripePrice {
@@ -128,6 +135,12 @@ export interface StripeBilling {
   createTaxRate(input: CreateTaxRateInput): Promise<StripeTaxRate>;
   updateQuantity(input: UpdateQuantityInput): Promise<void>;
   updateDefaultTaxRate(input: UpdateDefaultTaxRateInput): Promise<void>;
+  // Pauses collection with the given behaviour, or resumes it with null (`pause_collection: ""`).
+  setPauseCollection(
+    subscriptionId: string,
+    behavior: PauseBehavior | null,
+    idempotencyKey: string,
+  ): Promise<void>;
   verifyEvent(
     rawBody: Uint8Array,
     header: string,

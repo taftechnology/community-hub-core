@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { post } from "./api";
+import { isCommunitySuspendedHere, resetSuspendedCommunities } from "./suspended-communities";
 import { ACCESS_TOKEN_KEY, SIGNOUT_HANDLE_KEY } from "./directory";
 
 describe("admin api client post", () => {
@@ -85,5 +86,34 @@ describe("admin api client post", () => {
 
     const response = await post("/v1/access/grants/list", { communitySlug: "parish" });
     expect(response).toBe("unavailable");
+  });
+
+  it("a 423 community_suspended answer marks that community as suspended", async () => {
+    resetSuspendedCommunities();
+    sessionStorage.setItem(ACCESS_TOKEN_KEY, "test-token-423");
+    vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      Response.json({ error: "community_suspended" }, { status: 423 }),
+    );
+    const response = await post("/v1/people/create", { communitySlug: "parish" });
+    expect(response).not.toBe("unavailable");
+    if (response !== "unavailable") {
+      expect(response.status).toBe(423);
+      // The caller can still read the answer: the guard read a copy.
+      expect(await response.json()).toEqual({ error: "community_suspended" });
+    }
+    expect(isCommunitySuspendedHere("parish")).toBe(true);
+    expect(isCommunitySuspendedHere("other")).toBe(false);
+    resetSuspendedCommunities();
+  });
+
+  it("a 423 with another body, or a 402, does not mark a community", async () => {
+    resetSuspendedCommunities();
+    sessionStorage.setItem(ACCESS_TOKEN_KEY, "test-token-423b");
+    const spy = vi.spyOn(globalThis, "fetch");
+    spy.mockResolvedValueOnce(Response.json({ error: "locked" }, { status: 423 }));
+    await post("/v1/people/create", { communitySlug: "parish" });
+    spy.mockResolvedValueOnce(new Response(null, { status: 402 }));
+    await post("/v1/people/create", { communitySlug: "parish" });
+    expect(isCommunitySuspendedHere("parish")).toBe(false);
   });
 });

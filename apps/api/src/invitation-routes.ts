@@ -23,7 +23,6 @@ import {
 } from "@community-hub/access";
 import { IdentityError, readSession } from "@community-hub/identity";
 import { findCommunityById, findCommunityBySlug } from "@community-hub/tenancy";
-import { assertWritable, BillingReadOnly } from "@community-hub/billing";
 import {
   acceptInvitationBody,
   createInvitationBody,
@@ -35,7 +34,7 @@ import {
 import type { Checkout } from "./checkout.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
-import { guardWrite } from "./billing-guard.js";
+import { assertCommunityWritable, guardWrite, writeRefusal } from "./billing-guard.js";
 import { identityInvitationAddresses } from "./invitation-addresses.js";
 
 const DENIAL_PURPOSES = {
@@ -874,16 +873,16 @@ export function invitationRoutes(deps: InvitationRouteDeps): GateRoute[] {
             return jsonError(404, "invitation_invalid");
           }
 
+          // Billing read-only first (402), then suspension (423): nobody joins a suspended
+          // community through an invitation issued before it was suspended.
           try {
-            await deps.checkout("platform", (sql) => assertWritable(sql, parsed.orgId, deps.now()));
-          } catch (billingErr) {
-            if (
-              billingErr instanceof BillingReadOnly ||
-              (billingErr instanceof Error && billingErr.name === "BillingReadOnly")
-            ) {
-              return empty(402);
+            await assertCommunityWritable(deps, scope);
+          } catch (blocked) {
+            const refusal = writeRefusal(blocked);
+            if (refusal !== null) {
+              return refusal;
             }
-            throw billingErr;
+            throw blocked;
           }
 
           const baseAddresses = identityInvitationAddresses({

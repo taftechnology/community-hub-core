@@ -10,6 +10,7 @@ import {
   type CreatePortalSessionInput,
   type EnsurePriceInput,
   type EnsureProductInput,
+  type PauseBehavior,
   type PortalSessionResult,
   type StripeBilling,
   type StripePrice,
@@ -184,6 +185,14 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
         return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
       }
       subscriptions.set(found.id, { ...found, taxRateId: input.taxRateId });
+      return Promise.resolve();
+    },
+    setPauseCollection(subscriptionId: string, behavior: PauseBehavior | null): Promise<void> {
+      const found = subscriptions.get(subscriptionId);
+      if (found === undefined) {
+        return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
+      }
+      subscriptions.set(found.id, { ...found, pauseCollection: behavior });
       return Promise.resolve();
     },
     verifyEvent(rawBody: Uint8Array, header: string): StripeWebhookEvent {

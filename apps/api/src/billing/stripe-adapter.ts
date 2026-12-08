@@ -8,6 +8,7 @@ import {
   type CreateTaxRateInput,
   type EnsurePriceInput,
   type EnsureProductInput,
+  type PauseBehavior,
   type PortalSessionResult,
   type StripeBilling,
   type StripePrice,
@@ -192,6 +193,9 @@ export const rejectingStripeBilling: StripeBilling = {
   async updateDefaultTaxRate() {
     throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
   },
+  async setPauseCollection() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
   async verifyEvent() {
     throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
   },
@@ -308,6 +312,8 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
           trialEnd,
           taxRateId,
           organisationIdMetadata: sub.metadata?.organisation_id ?? null,
+          // Read beside the status, never into it: a paused collection leaves the status as is.
+          pauseCollection: (sub.pause_collection?.behavior as PauseBehavior | undefined) ?? null,
         };
       });
     },
@@ -384,6 +390,20 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
             default_tax_rates: [input.taxRateId],
           },
           { idempotencyKey: input.idempotencyKey },
+        );
+      });
+    },
+
+    async setPauseCollection(
+      subscriptionId: string,
+      behavior: PauseBehavior | null,
+      idempotencyKey: string,
+    ): Promise<void> {
+      return runStripeCall(async (client) => {
+        await client.subscriptions.update(
+          subscriptionId,
+          { pause_collection: behavior === null ? "" : { behavior } },
+          { idempotencyKey },
         );
       });
     },

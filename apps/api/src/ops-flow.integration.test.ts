@@ -358,6 +358,11 @@ describe("ops flow integration", () => {
     await directSql`delete from identity.passkey_credentials`;
     await directSql`delete from identity.passkey_challenges`;
     await directSql`delete from identity.otp_challenges`;
+    // Which files run before this one follows the order vitest picks, and some leave second-factor
+    // rows behind. The users go only after the rows that point at them.
+    await directSql`delete from identity.backup_codes`;
+    await directSql`delete from identity.totp_credentials`;
+    await directSql`delete from identity.setup_codes`;
     await directSql`delete from identity.users`;
     await directSql`delete from identity.identity_keys`;
 
@@ -1365,9 +1370,17 @@ describe("ops flow integration", () => {
         organisations: Array<{
           id: string;
           slug: string;
+          name: string | null;
           kind: string;
           region: string;
-          communities: Array<{ id: string; slug: string }>;
+          communities: Array<{
+            id: string;
+            slug: string;
+            name: string | null;
+            typeKey: string;
+            typeLabel: string;
+            suspended: boolean;
+          }>;
         }>;
         truncated: boolean;
       };
@@ -1375,14 +1388,21 @@ describe("ops flow integration", () => {
       expect(foundOrg).toBeDefined();
       const org = foundOrg!;
       expect(Object.keys(org).sort()).toEqual(
-        ["communities", "id", "kind", "region", "slug"].sort(),
+        ["communities", "id", "kind", "name", "region", "slug"].sort(),
       );
+      expect(org.name).toBeNull();
       expect(org.slug).toBe(testOrgSlug);
       expect(org.kind).toBe("explicit");
       expect(org.region).toBe("au");
       expect(org.communities).toHaveLength(1);
       const comm = org.communities[0]!;
-      expect(Object.keys(comm).sort()).toEqual(["id", "slug"].sort());
+      expect(Object.keys(comm).sort()).toEqual(
+        ["id", "name", "slug", "suspended", "typeKey", "typeLabel"].sort(),
+      );
+      expect(comm.name).toBeNull();
+      expect(comm.suspended).toBe(false);
+      expect(comm.typeKey).toBe("church");
+      expect(comm.typeLabel).toBe("Parish / church");
       expect(comm.id).toBe(testCommId);
       expect(comm.slug).toBe(testCommSlug);
     } finally {

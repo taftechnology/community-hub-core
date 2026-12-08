@@ -289,6 +289,28 @@ describe("billing guard against a real database", () => {
     );
   }
 
+  async function suspendCommunity(setup: OrgSetup): Promise<void> {
+    await platform`
+      update platform.communities
+      set suspended_at = now(), suspended_reason = 'other'
+      where id = ${setup.communityId}::uuid
+    `;
+  }
+
+  // A second community in the same organisation, which the first one's owner reaches through the
+  // organisation-level grant.
+  async function addSecondCommunity(
+    setup: OrgSetup,
+  ): Promise<{ communityId: string; slug: string }> {
+    const communityId = newId();
+    const slug = `${setup.slug}b`;
+    await platform`
+      insert into platform.communities (id, organisation_id, slug, region)
+      values (${communityId}::uuid, ${setup.orgId}::uuid, ${slug}, 'au')
+    `;
+    return { communityId, slug };
+  }
+
   async function countCustomRoles(setup: OrgSetup): Promise<number> {
     return withAppTransaction(
       app,
@@ -1892,8 +1914,25 @@ describe("billing guard against a real database", () => {
       expect(countAfterRo, `expected row count unchanged for ${key} in read_only state`).toBe(
         countBeforeRo,
       );
+
+      // 3. Fresh setup, billing ok, community suspended: 423 with the one error code, no change
+      // (spec D3, setting 10).
+      const setupSusp = await createFreshSetup("ok");
+      const preparedSusp = await fixture.prepare(setupSusp);
+      await suspendCommunity(setupSusp);
+      const countBeforeSusp = await preparedSusp.count();
+      const resSusp = await post(fixture.path, preparedSusp.body, setupSusp.token);
+
+      expect(resSusp.status, `expected 423 for ${key} in a suspended community`).toBe(423);
+      expect(await resSusp.json(), `expected the error code for ${key}`).toEqual({
+        error: "community_suspended",
+      });
+      expect(
+        await preparedSusp.count(),
+        `expected row count unchanged for ${key} in a suspended community`,
+      ).toBe(countBeforeSusp);
     }
-  }, 60_000);
+  }, 120_000);
 
   it("refuses both files routes with 402 and an empty body in the read_only state, before any S3 call", async () => {
     const routes = productionRoutes(envFor(PORT), pem);
@@ -2055,6 +2094,100 @@ describe("billing guard against a real database", () => {
       expect(await resBA.text()).toBe("");
     }
   }, 30_000);
+
+  it("a suspended community refuses writes only for itself: a sibling writes, reads work, a stranger still gets 403, and billing read-only wins (spec D3, setting 10)", async () => {
+    const setup = await createFreshSetup("ok");
+    const second = await addSecondCommunity(setup);
+    await suspendCommunity(setup);
+
+    // A grant holder writing into the suspended community: 423, nothing written.
+    const subject = newId();
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, { orgId: setup.orgId, communityId: setup.communityId }, (tx) =>
+        addMember(tx, subject),
+      ),
+    );
+    const grantsBefore = await countGrants(setup);
+    const refused = await post(
+      "/v1/access/grants",
+      { communitySlug: setup.slug, userId: subject, roleKey: "member" },
+      setup.token,
+    );
+    expect(refused.status).toBe(423);
+    expect(await refused.json()).toEqual({ error: "community_suspended" });
+    expect(await countGrants(setup)).toBe(grantsBefore);
+
+    // The same user writing to the organisation's other, active community succeeds.
+    const subjectTwo = newId();
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, { orgId: setup.orgId, communityId: second.communityId }, (tx) =>
+        addMember(tx, subjectTwo),
+      ),
+    );
+    const sibling = await post(
+      "/v1/access/grants",
+      { communitySlug: second.slug, userId: subjectTwo, roleKey: "member" },
+      setup.token,
+    );
+    expect(sibling.status).toBe(200);
+
+    // A read still works, and the capabilities say which community is suspended.
+    const readSuspended = await post(
+      "/v1/access/capabilities",
+      { communitySlug: setup.slug },
+      setup.token,
+    );
+    expect(readSuspended.status).toBe(200);
+    expect(((await readSuspended.json()) as { suspended: boolean }).suspended).toBe(true);
+    const readSibling = await post(
+      "/v1/access/capabilities",
+      { communitySlug: second.slug },
+      setup.token,
+    );
+    expect(readSibling.status).toBe(200);
+    expect(((await readSibling.json()) as { suspended: boolean }).suspended).toBe(false);
+
+    // A stranger gets the normal 403, never 423, and learns nothing about the suspension.
+    counter += 1;
+    const stranger = await signIn(`stranger-susp${counter}@example.test`);
+    const strangerWrite = await post(
+      "/v1/access/grants",
+      { communitySlug: setup.slug, userId: newId(), roleKey: "member" },
+      stranger.accessToken,
+    );
+    expect(strangerWrite.status).toBe(403);
+    expect(await strangerWrite.text()).toBe("");
+    const strangerRead = await post(
+      "/v1/access/capabilities",
+      { communitySlug: setup.slug },
+      stranger.accessToken,
+    );
+    expect(strangerRead.status).toBe(403);
+    expect(await strangerRead.text()).toBe("");
+
+    // Billing read-only and suspended together: 402 first.
+    const both = await createFreshSetup("read_only");
+    await suspendCommunity(both);
+    const bothWrite = await post(
+      "/v1/access/grants",
+      { communitySlug: both.slug, userId: newId(), roleKey: "member" },
+      both.token,
+    );
+    expect(bothWrite.status).toBe(402);
+    expect(await bothWrite.text()).toBe("");
+
+    // Unsuspended, the same write goes through.
+    await platform`
+      update platform.communities set suspended_at = null, suspended_reason = null
+      where id = ${setup.communityId}::uuid
+    `;
+    const resumed = await post(
+      "/v1/access/grants",
+      { communitySlug: setup.slug, userId: subject, roleKey: "member" },
+      setup.token,
+    );
+    expect(resumed.status).toBe(200);
+  }, 60_000);
 
   it("answers stranger in read_only with the same 403 and audit count as in ok without reading billing", async () => {
     counter += 1;
