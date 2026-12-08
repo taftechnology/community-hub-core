@@ -2,6 +2,7 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 import { AppSidebar, type SidebarItem } from "./app-sidebar";
+import { Drawer } from "./drawer";
 
 const FROZEN_ITEMS: SidebarItem[] = [
   { id: "dashboard", label: "Dashboard", href: "/dashboard" },
@@ -295,5 +296,127 @@ describe("AppSidebar", () => {
     expect(nav?.className).toContain("bg-sidebar");
     expect(nav?.className).toContain("text-sidebar-foreground");
     expect(nav?.className).not.toContain("dark:");
+  });
+
+  describe("community name", () => {
+    const renderLink = (item: SidebarItem, props: { className: string }) => (
+      <a href={item.href} {...props}>
+        {item.label}
+      </a>
+    );
+    const FOCUSABLE =
+      "a[href], button, input, select, textarea, [tabindex], [contenteditable='true']";
+
+    it("renders the name after the nav rows and the footer, with hidden 'Current community:' text", () => {
+      const { container } = render(
+        <AppSidebar
+          siteTitle="Community Hub"
+          items={FROZEN_ITEMS}
+          footer={FOOTER_ITEMS}
+          communityName="St Mary's Parish"
+          renderLink={renderLink}
+        />,
+      );
+
+      const slot = container.querySelector("[data-slot='community-name']");
+      expect(slot).not.toBeNull();
+      expect(slot?.textContent).toBe("Current community: St Mary's Parish");
+      expect(slot?.querySelector(".sr-only")?.textContent).toBe("Current community:");
+      expect(slot?.className).toContain("text-sidebar-muted");
+
+      const nav = container.querySelector("nav");
+      expect(nav?.lastElementChild).toBe(slot);
+      const lastRow = Array.from(
+        container.querySelectorAll("nav a, nav span[data-slot='nav-label']"),
+      ).at(-1);
+      expect(
+        lastRow !== undefined &&
+          (lastRow.compareDocumentPosition(slot as Element) & Node.DOCUMENT_POSITION_FOLLOWING) !==
+            0,
+      ).toBe(true);
+      expect(screen.getByText("St Mary's Parish", { exact: false })).toBeTruthy();
+    });
+
+    it("renders nothing when the name is absent or empty", () => {
+      const absent = render(
+        <AppSidebar
+          siteTitle="Community Hub"
+          items={FROZEN_ITEMS}
+          footer={FOOTER_ITEMS}
+          renderLink={renderLink}
+        />,
+      );
+      expect(absent.container.querySelector("[data-slot='community-name']")).toBeNull();
+      expect(screen.queryByText("Current community:")).toBeNull();
+      absent.unmount();
+
+      const empty = render(
+        <AppSidebar
+          siteTitle="Community Hub"
+          items={FROZEN_ITEMS}
+          footer={FOOTER_ITEMS}
+          communityName=""
+          renderLink={renderLink}
+        />,
+      );
+      expect(empty.container.querySelector("[data-slot='community-name']")).toBeNull();
+      expect(screen.queryByText("Current community:")).toBeNull();
+    });
+
+    it("is plain text: not focusable, no aria-label, no role, tab order unchanged", () => {
+      const without = render(
+        <AppSidebar
+          siteTitle="Community Hub"
+          items={FROZEN_ITEMS}
+          footer={FOOTER_ITEMS}
+          renderLink={renderLink}
+        />,
+      );
+      const before = Array.from(without.container.querySelectorAll(FOCUSABLE)).map(
+        (el) => el.outerHTML,
+      );
+      without.unmount();
+
+      const { container } = render(
+        <AppSidebar
+          siteTitle="Community Hub"
+          items={FROZEN_ITEMS}
+          footer={FOOTER_ITEMS}
+          communityName="St Mary's Parish"
+          renderLink={renderLink}
+        />,
+      );
+      const after = Array.from(container.querySelectorAll(FOCUSABLE)).map((el) => el.outerHTML);
+      expect(after).toEqual(before);
+
+      const slot = container.querySelector("[data-slot='community-name']");
+      expect(slot).not.toBeNull();
+      expect(slot?.querySelectorAll(FOCUSABLE)).toHaveLength(0);
+      for (const el of [slot, ...(slot?.querySelectorAll("*") ?? [])]) {
+        expect(el?.hasAttribute("tabindex")).toBe(false);
+        expect(el?.hasAttribute("aria-label")).toBe(false);
+        expect(el?.hasAttribute("aria-labelledby")).toBe(false);
+        expect(el?.hasAttribute("role")).toBe(false);
+      }
+    });
+
+    it("shows the name at the bottom of the phone drawer variant too", () => {
+      render(
+        <Drawer open onOpenChange={() => undefined} label="Menu">
+          <AppSidebar
+            siteTitle="Community Hub"
+            items={FROZEN_ITEMS}
+            footer={FOOTER_ITEMS}
+            communityName="St Mary's Parish"
+            renderLink={renderLink}
+          />
+        </Drawer>,
+      );
+
+      const dialog = screen.getByRole("dialog", { name: "Menu" });
+      const slot = dialog.querySelector("[data-slot='community-name']");
+      expect(slot?.textContent).toBe("Current community: St Mary's Parish");
+      expect(dialog.querySelector("nav")?.lastElementChild).toBe(slot);
+    });
   });
 });

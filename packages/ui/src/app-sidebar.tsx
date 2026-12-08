@@ -18,6 +18,7 @@ export interface AppSidebarProps {
   activeId?: string;
   siteTitle: string;
   switcher?: ReactNode;
+  communityName?: string;
   renderLink: (
     item: SidebarItem,
     props: { className: string; "aria-current"?: "page" | undefined },
@@ -42,6 +43,7 @@ export function AppSidebar({
   activeId,
   siteTitle,
   switcher,
+  communityName,
   renderLink,
   className,
 }: AppSidebarProps) {
@@ -144,6 +146,15 @@ export function AppSidebar({
             </div>
           ))}
         </div>
+      )}
+
+      {communityName && (
+        <p
+          data-slot="community-name"
+          className="px-4 py-3 border-t border-sidebar-border shrink-0 text-sm text-sidebar-muted break-words"
+        >
+          <span className="sr-only">Current community:</span> {communityName}
+        </p>
       )}
     </nav>
   );
