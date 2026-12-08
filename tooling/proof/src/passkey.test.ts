@@ -57,3 +57,58 @@ describe("virtual passkey", () => {
     expect(isDetached()).toBe(true);
   });
 });
+
+describe("passkey export and import", () => {
+  it("exports the credentials with WebAuthn.getCredentials", async () => {
+    const calls: { method: string; params?: unknown }[] = [];
+    const credential = {
+      credentialId: "Y3JlZA==",
+      isResidentCredential: true,
+      rpId: "admin.example.invalid",
+      privateKey: "a2V5",
+      userHandle: "dXNlcg==",
+      signCount: 1,
+    };
+    const session = {
+      send: (method: string, params?: unknown) => {
+        calls.push({ method, params });
+        if (method === "WebAuthn.addVirtualAuthenticator") {
+          return Promise.resolve({ authenticatorId: "auth-1" });
+        }
+        if (method === "WebAuthn.getCredentials") {
+          return Promise.resolve({ credentials: [credential] });
+        }
+        return Promise.resolve({});
+      },
+      detach: () => Promise.resolve(),
+    };
+    const page = {
+      context: () => ({ newCDPSession: () => Promise.resolve(session) }),
+    } as unknown as Page;
+    const passkey = await addVirtualPasskey(page);
+    expect(await passkey.export()).toEqual([credential]);
+    expect(calls.at(-1)).toEqual({
+      method: "WebAuthn.getCredentials",
+      params: { authenticatorId: "auth-1" },
+    });
+  });
+
+  it("imports saved credentials with WebAuthn.addCredential", async () => {
+    const { page, calls } = fakePage();
+    const credential = {
+      credentialId: "Y3JlZA==",
+      isResidentCredential: true,
+      rpId: "admin.example.invalid",
+      privateKey: "a2V5",
+      userHandle: "dXNlcg==",
+      signCount: 1,
+    };
+    await addVirtualPasskey(page, [credential]);
+    expect(calls.map((c) => c.method)).toEqual([
+      "WebAuthn.enable",
+      "WebAuthn.addVirtualAuthenticator",
+      "WebAuthn.addCredential",
+    ]);
+    expect(calls[2]?.params).toEqual({ authenticatorId: "auth-1", credential });
+  });
+});

@@ -8,10 +8,18 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run --config vitest.config.ts"
   },
+  "dependencies": {
+    "@community-hub/api": "workspace:*",
+    "@community-hub/billing": "workspace:*",
+    "@community-hub/local-stack": "workspace:*",
+    "@community-hub/tenancy": "workspace:*"
+  },
   "devDependencies": {
+    "@aws-sdk/client-cloudwatch-logs": "^3.758.0",
     "@aws-sdk/client-ecs": "^3.758.0",
     "@aws-sdk/client-route-53": "^3.758.0",
     "@aws-sdk/client-s3": "^3.758.0",
+    "@aws-sdk/client-secrets-manager": "^3.758.0",
     "@aws-sdk/client-ses": "^3.758.0",
     "@aws-sdk/client-sts": "^3.758.0",
     "@axe-core/playwright": "^4.10.0",

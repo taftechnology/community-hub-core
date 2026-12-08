@@ -1,0 +1,162 @@
+import { readdirSync, readFileSync } from "node:fs";
+import type { AddressInfo } from "node:net";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterEach, describe, expect, it } from "vitest";
+
+import { readServiceEnv } from "./env.js";
+import type { GateRoute } from "./gate.js";
+import { bindServices, buildRoutes, productionRoutes } from "./index.js";
+import { startServer } from "./server.js";
+
+const pem = readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), "../certs/rds-ap-southeast-2-bundle.pem"),
+  "utf8",
+);
+
+function source(): NodeJS.ProcessEnv {
+  return {
+    PORT: "18454",
+    PGPORT: "5432",
+    AWS_REGION: "ap-southeast-2",
+    NODE_ENV: "test",
+    COMMUNITY_HUB_ENVIRONMENT: "staging",
+    API_HOSTNAME: "au.api.example.test",
+    AUTH_HOSTNAME: "auth.au.example.test",
+    WEBHOOKS_HOSTNAME: "webhooks.au.example.test",
+    OPS_HOSTNAME: "ops.au.example.test",
+    PGHOST: "db.internal",
+    PGDATABASE: "communityhub",
+    PGUSER_APP: "app",
+    PGUSER_IDENTITY: "identity",
+    PGUSER_PLATFORM: "platform",
+    PGPASSWORD_APP: "pw-app",
+    PGPASSWORD_IDENTITY: "pw-identity",
+    PGPASSWORD_PLATFORM: "pw-platform",
+    ENVELOPE_KEY_ARN: `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`,
+    APP_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app",
+    IDENTITY_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity",
+    PLATFORM_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform",
+  };
+}
+
+function serviceEnv() {
+  const read = readServiceEnv(source(), pem);
+  if (!read.ok) {
+    throw new Error("test env rejected");
+  }
+  return read.env;
+}
+
+function routeLines(routes: readonly GateRoute[]): string {
+  return `${routes.map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`).join("\n")}\n`;
+}
+
+describe("production route table", () => {
+  it("is the committed list, in order", async () => {
+    await expect(routeLines(productionRoutes(serviceEnv(), pem))).toMatchFileSnapshot(
+      "./__snapshots__/production-routes.txt",
+    );
+  });
+});
+
+describe("buildRoutes", () => {
+  it("holds the production list in the same order, with the static routes last", () => {
+    const env = serviceEnv();
+    const staticRoute: GateRoute = {
+      method: "GET",
+      pattern: "/static-probe",
+      surface: "all",
+      billing: "exempt",
+      handle: () => new Response(null, { status: 204 }),
+    };
+    const built = buildRoutes(bindServices(env, pem), [staticRoute]);
+    expect(built.at(-1)).toBe(staticRoute);
+    expect(routeLines(built.slice(0, -1))).toBe(routeLines(productionRoutes(env, pem)));
+  });
+});
+
+describe("startServer host", () => {
+  const servers: Array<ReturnType<typeof startServer>> = [];
+
+  afterEach(async () => {
+    await Promise.all(
+      servers.splice(0).map(
+        (server) =>
+          new Promise<void>((resolve) => {
+            server.closeAllConnections();
+            server.close(() => resolve());
+          }),
+      ),
+    );
+  });
+
+  async function started(host?: string): Promise<AddressInfo> {
+    const env = { ...serviceEnv(), PORT: 0 };
+    const server = startServer({
+      env,
+      routes: productionRoutes(env, pem),
+      signals: { on: () => undefined },
+      ...(host === undefined ? {} : { host }),
+    });
+    servers.push(server);
+    if (!server.listening) {
+      await new Promise<void>((resolve) => server.once("listening", () => resolve()));
+    }
+    return server.address() as AddressInfo;
+  }
+
+  it("binds every interface when no host is given, as production does", async () => {
+    expect((await started()).address).toBe("0.0.0.0");
+  });
+
+  it("binds loopback when given 127.0.0.1", async () => {
+    expect((await started("127.0.0.1")).address).toBe("127.0.0.1");
+  });
+});
+
+describe("the image stays free of tooling", () => {
+  // `pnpm deploy --prod` needs the network and the whole workspace, so this pins its two inputs:
+  // the package's dependency lists and the source it compiles. Neither may reach into tooling/.
+  const apiRoot = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
+
+  it("lists no tooling package or tooling path in any dependency kind", () => {
+    const manifest = JSON.parse(readFileSync(path.join(apiRoot, "package.json"), "utf8")) as Record<
+      string,
+      unknown
+    >;
+    const kinds = [
+      "dependencies",
+      "devDependencies",
+      "peerDependencies",
+      "optionalDependencies",
+    ] as const;
+    for (const kind of kinds) {
+      const deps = (manifest[kind] ?? {}) as Record<string, string>;
+      for (const [name, range] of Object.entries(deps)) {
+        expect(name).not.toBe("@community-hub/local-stack");
+        expect(name).not.toBe("@community-hub/proof");
+        expect(`${name} ${range}`).not.toContain("tooling/");
+      }
+    }
+  });
+
+  it("imports nothing from tooling/ in any source file", () => {
+    const offenders: string[] = [];
+    const walk = (dir: string): void => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          walk(full);
+        } else if (entry.name.endsWith(".ts") && entry.name !== "route-seams.test.ts") {
+          const text = readFileSync(full, "utf8");
+          if (/from\s+["'][^"']*(tooling\/|@community-hub\/(local-stack|proof))/.test(text)) {
+            offenders.push(path.relative(apiRoot, full));
+          }
+        }
+      }
+    };
+    walk(path.join(apiRoot, "src"));
+    expect(offenders).toEqual([]);
+  });
+});

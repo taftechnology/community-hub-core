@@ -12,7 +12,12 @@ import {
   withAppTransaction,
   type SqlTarget,
 } from "@community-hub/db";
-import { findOrCreateUserByEmail, findUserByEmail } from "@community-hub/identity";
+import {
+  findOrCreateUserByEmail,
+  findUserByEmail,
+  issueSetupCodeForProvision,
+  normaliseSetupCode,
+} from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import {
   createImplicitOrganisation,
@@ -39,6 +44,10 @@ export type ProvisionOwnerDeps = {
   kms: KmsPort;
   keyArn: string;
   now: () => Date;
+  /** `COMMUNITY_HUB_ENVIRONMENT`. Only the proof path reads it. */
+  environment?: string | undefined;
+  /** `PROOF_INBOX_DOMAIN`. Only the proof path reads it. */
+  proofInboxDomain?: string | undefined;
 };
 
 export type ProvisionOwnerResult = {
@@ -47,7 +56,30 @@ export type ProvisionOwnerResult = {
   stderr: string;
 };
 
-type SecretInput = { organisationSlug: string; communitySlug: string; email: string };
+type SecretInput = {
+  organisationSlug: string;
+  communitySlug: string;
+  email: string;
+  /** The staging proof path: a set-up code chosen by the harness. */
+  proof?: { setupCode: string };
+};
+
+/** Thrown inside the app transaction so a failed proof code rolls the owner grant back. */
+class ProofCodeError extends Error {}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
+}
+
+/** True only on staging, with the inbox domain set, for exactly a proof-owner address on it. */
+function proofAllowed(deps: ProvisionOwnerDeps, email: string, setupCode: string): boolean {
+  const domain = deps.proofInboxDomain;
+  if (deps.environment !== "staging" || domain === undefined || domain.length === 0) {
+    return false;
+  }
+  const address = new RegExp(`^proof-owner-[a-z]{4,20}@${escapeRegExp(domain)}$`);
+  return address.test(email) && normaliseSetupCode(setupCode) !== null;
+}
 
 function ok(stdout: "created\n" | "already_bootstrapped\n"): ProvisionOwnerResult {
   return { exitCode: 0, stdout, stderr: "" };
@@ -83,7 +115,19 @@ function parseSecret(raw: string): "shape" | "secret" | SecretInput {
   ) {
     return "secret";
   }
-  return { organisationSlug, communitySlug, email };
+  if (!Object.hasOwn(record, "proof")) {
+    return { organisationSlug, communitySlug, email };
+  }
+  const proof = record.proof;
+  if (typeof proof !== "object" || proof === null || Array.isArray(proof)) {
+    return "shape";
+  }
+  const keys = Object.keys(proof);
+  const setupCode = (proof as Record<string, unknown>).setupCode;
+  if (keys.length !== 1 || typeof setupCode !== "string") {
+    return "shape";
+  }
+  return { organisationSlug, communitySlug, email, proof: { setupCode } };
 }
 
 type Outcome = "created" | "already_bootstrapped" | "owner" | "in_use";
@@ -106,7 +150,11 @@ export async function runProvisionOwner(deps: ProvisionOwnerDeps): Promise<Provi
   if (parsed === "secret") {
     return failed("secret\n");
   }
-  const { organisationSlug, communitySlug, email } = parsed;
+  const { organisationSlug, communitySlug, email, proof } = parsed;
+  // Before any database work: refuse the proof path wherever it must not run.
+  if (proof !== undefined && !proofAllowed(deps, email, proof.setupCode)) {
+    return failed("proof\n");
+  }
 
   try {
     const organisation = await findOrganisationBySlug(deps.platform, organisationSlug);
@@ -145,6 +193,23 @@ export async function runProvisionOwner(deps: ProvisionOwnerDeps): Promise<Provi
           if (setupCode === "in_use") {
             return "in_use";
           }
+          if (proof !== undefined) {
+            // Inside the app transaction, so a failure here rolls back before the owner grant.
+            let outcome: string;
+            try {
+              ({ outcome } = await issueSetupCodeForProvision(
+                deps.identity,
+                deps.kms,
+                deps.keyArn,
+                { userId, code: proof.setupCode, now: deps.now() },
+              ));
+            } catch {
+              throw new ProofCodeError();
+            }
+            if (outcome !== "issued") {
+              throw new ProofCodeError();
+            }
+          }
           await bootstrapOwner(tx, { now: deps.now(), userId, actorUserId: userId });
           return "created";
         }
@@ -165,6 +230,9 @@ export async function runProvisionOwner(deps: ProvisionOwnerDeps): Promise<Provi
     }
     return ok(outcome === "created" ? "created\n" : "already_bootstrapped\n");
   } catch (error) {
+    if (error instanceof ProofCodeError) {
+      return failed("proof_code\n");
+    }
     return failed(classify(error));
   }
 }
@@ -245,6 +313,8 @@ if (entry !== undefined && import.meta.url === pathToFileURL(entry).href) {
         kms,
         keyArn: env.ENVELOPE_KEY_ARN,
         now: () => new Date(),
+        environment: env.COMMUNITY_HUB_ENVIRONMENT,
+        proofInboxDomain: env.PROOF_INBOX_DOMAIN,
       });
     } finally {
       await Promise.all([

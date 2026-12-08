@@ -503,6 +503,7 @@ resource "aws_ecs_task_definition" "this" {
           { name = "PUBLIC_FILES_DISTRIBUTION_ID", value = var.files.distribution_id },
         ],
         var.billing_secret_arn == null ? [] : [{ name = "BILLING_SECRET_ARN", value = var.billing_secret_arn }],
+        var.proof_inbox_domain == null ? [] : [{ name = "PROOF_INBOX_DOMAIN", value = var.proof_inbox_domain }],
       )
       secrets = concat(
         [

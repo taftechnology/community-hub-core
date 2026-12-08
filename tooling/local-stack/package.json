@@ -1,0 +1,29 @@
+{
+  "name": "@community-hub/local-stack",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./*": "./src/*.ts"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run --config vitest.config.ts"
+  },
+  "dependencies": {
+    "@community-hub/access": "workspace:*",
+    "@community-hub/api": "workspace:*",
+    "@community-hub/billing": "workspace:*",
+    "@community-hub/crypto": "workspace:*",
+    "@community-hub/db": "workspace:*",
+    "@community-hub/entitlements": "workspace:*",
+    "@community-hub/identity": "workspace:*",
+    "@community-hub/kernel": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.10",
+    "typescript": "^5.8.2",
+    "vitest": "^4.1.11"
+  }
+}
