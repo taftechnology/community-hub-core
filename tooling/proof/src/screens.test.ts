@@ -301,6 +301,23 @@ describe("navigation", () => {
     ]);
   });
 
+  it.each(["x", "/settings", "invite=x", "?a=1"])(
+    "refuses a fragment that does not start with #: %s",
+    async (fragment) => {
+      const { page, log } = fakeNavPage();
+      await expect(openAdminRoot(page, "https://admin.example.invalid/", fragment)).rejects.toThrow(
+        "fragment",
+      );
+      expect(log).toEqual([]);
+    },
+  );
+
+  it("opens the root with a fragment that starts with #", async () => {
+    const { page, log } = fakeNavPage();
+    await openAdminRoot(page, "https://admin.example.invalid/", "#a");
+    expect(log).toEqual(["goto https://admin.example.invalid/#a"]);
+  });
+
   it.each([
     "https://admin.example.invalid/settings",
     "https://admin.example.invalid/#invite=x",

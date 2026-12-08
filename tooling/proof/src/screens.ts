@@ -59,7 +59,25 @@ export function summariseAxe(
   };
 }
 
+/** The longest the harness waits for running animations and transitions to end. */
+export const SETTLE_CAP_MS = 2_000;
+
+/**
+ * Waits until the page's CSS transitions and animations have finished, so axe measures the colours
+ * the page settles on and not a colour part-way through a light-to-dark transition. It uses the
+ * Web Animations API only: no style or stylesheet is injected, so it works under the staging CSP.
+ */
+export async function settleAnimations(page: Page): Promise<void> {
+  await page.evaluate(async (cap) => {
+    const running = document
+      .getAnimations()
+      .map((animation) => animation.finished.catch(() => undefined));
+    await Promise.race([Promise.all(running), new Promise((resolve) => setTimeout(resolve, cap))]);
+  }, SETTLE_CAP_MS);
+}
+
 export async function checkAxe(page: Page, allow: readonly string[] = []): Promise<AxeSummary> {
+  await settleAnimations(page);
   const results = await new AxeBuilder({ page })
     .withTags([...AXE_TAGS])
     .options({ rules: { "color-contrast": { enabled: true } } })
@@ -237,15 +255,19 @@ export function createWatch(allow: Allow): Watch {
 // ---- navigation -------------------------------------------------------------------------------
 
 /**
- * Opens the admin at its root. A deep link answers 403 on reload, so nothing else is opened, and a
- * `#invite=` fragment is set in-page by the invitation journey, not here.
+ * Opens the admin at its root. A deep link answers 403 on reload, so nothing else is opened. The
+ * optional `fragment` (such as an invitation's `#invite=...`) is added to that one navigation. It
+ * must be empty or start with `#`, so it can never become a path or a query.
  */
-export async function openAdminRoot(page: Page, adminUrl: string): Promise<void> {
+export async function openAdminRoot(page: Page, adminUrl: string, fragment = ""): Promise<void> {
+  if (fragment !== "" && !fragment.startsWith("#")) {
+    throw new Error("the fragment must start with #");
+  }
   const url = new URL(adminUrl);
   if (url.pathname !== "/" || url.search !== "" || url.hash !== "") {
     throw new Error("the admin is opened at its root only");
   }
-  await page.goto(`${url.origin}/`);
+  await page.goto(`${url.origin}/${fragment}`);
 }
 
 /** Moves to a screen through the nav, by its label. It refuses anything that looks like a path. */
