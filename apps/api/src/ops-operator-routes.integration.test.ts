@@ -548,13 +548,20 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
   });
 
   describe("the check order", () => {
-    it("a wrong assertion answers fresh_required for a known and an unknown address, and creates no user", async () => {
+    it("a wrong assertion answers fresh_required for a plain user, an operator, the actor's own address and an unknown address, and changes nothing", async () => {
       const admin = await seedOperator("admin", ["platform_admin"]);
+      const operator = await seedOperator("operator", ["platform_support"]);
       const known = await seedUser("known");
       const unknownEmail = `unknown-${newId().slice(-8)}@people.example.test`;
+      const addresses = [
+        known.email,
+        await emailOf(operator.userId),
+        await emailOf(admin.userId),
+        unknownEmail,
+      ];
       const before = await userCount();
 
-      for (const email of [known.email, unknownEmail]) {
+      for (const email of addresses) {
         const answer = await post(GRANT, admin.token, {
           email,
           roleKeys: ["platform_support"],
@@ -568,6 +575,11 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
       }
       expect(await userCount()).toBe(before);
       expect(await findUserByEmail(identity, kms, KEY_ARN, { email: unknownEmail })).toBeNull();
+      expect(await liveRoles(operator.userId)).toEqual([
+        { role: "platform_support", activated: true },
+      ]);
+      expect(await liveRoles(admin.userId)).toEqual([{ role: "platform_admin", activated: true }]);
+      expect(await liveRoles(known.userId)).toEqual([]);
     });
 
     it("the same wrong assertion on revoke and recover changes nothing", async () => {
