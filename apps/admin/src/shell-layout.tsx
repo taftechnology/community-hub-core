@@ -123,7 +123,9 @@ function ShellLayoutInner() {
         footer={footer}
         {...(activeId !== undefined ? { activeId } : {})}
         siteTitle="Community Hub"
-        {...(communities.length > 1 ? { switcher: <CommunityMenu /> } : {})}
+        {...(communities.length > 1
+          ? { switcher: <CommunityMenu onSwitched={() => setDrawerOpen(false)} /> }
+          : {})}
         {...(!waiting && label !== "" ? { communityName: label } : {})}
         renderLink={(item, props) => (
           <Link

@@ -12,7 +12,7 @@ import { useNavigate } from "react-router";
 
 import { post } from "./api";
 import { readAccessToken } from "./directory";
-import { ScreenTitle } from "./screen-title";
+import { ScreenTitle, useScreenTitleContext } from "./screen-title";
 import { signOut } from "./sign-out";
 
 // The browser keeps the id of the community last chosen on this device. A value written before
@@ -254,7 +254,8 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
 
 // The switcher for the sidebar and the drawer. Switching returns to the Dashboard, so no screen
 // keeps another community's rows. It shows only when the user has more than one community.
-export function CommunityMenu() {
+// onSwitched lets the drawer close, as it does after a nav link.
+export function CommunityMenu({ onSwitched }: { onSwitched?: () => void }) {
   const { communities, communityId, select } = useCommunity();
   const navigate = useNavigate();
 
@@ -267,6 +268,7 @@ export function CommunityMenu() {
           return;
         }
         select(id);
+        onSwitched?.();
         void navigate("/");
       }}
     />
@@ -277,9 +279,38 @@ export function CommunityMenu() {
 // back empty, or it could not be loaded. Null when a community is ready.
 export function CommunityStateScreen(): ReactNode {
   const { status, reload } = useCommunity();
+  const titleContext = useScreenTitleContext();
+  const retryRef = useRef<HTMLButtonElement | null>(null);
+  // Set when Try again is pressed: the button is replaced by the loading text while the call is in
+  // flight, so focus is put back (or moved on) when the answer is in.
+  const retried = useRef(false);
+
+  useEffect(() => {
+    if (!retried.current) {
+      return;
+    }
+    if (status === "error") {
+      retried.current = false;
+      retryRef.current?.focus();
+    } else if (status === "empty") {
+      retried.current = false;
+      titleContext?.titleRef.current?.focus();
+    }
+  }, [status, titleContext]);
+
+  // When the retry finds communities this screen goes away while it is still waiting for the
+  // answer: focus moves to the title, as after a route change.
+  useEffect(() => {
+    return () => {
+      if (retried.current) {
+        retried.current = false;
+        titleContext?.titleRef.current?.focus();
+      }
+    };
+  }, [titleContext]);
 
   if (status === "loading") {
-    return <p aria-live="polite">Loading your communities…</p>;
+    return <p role="status">Loading your communities…</p>;
   }
   if (status === "empty") {
     return (
@@ -300,8 +331,10 @@ export function CommunityStateScreen(): ReactNode {
         <Alert>We could not load your communities. Try again.</Alert>
         <div className="flex gap-2">
           <Button
+            ref={retryRef}
             type="button"
             onClick={() => {
+              retried.current = true;
               void reload();
             }}
           >

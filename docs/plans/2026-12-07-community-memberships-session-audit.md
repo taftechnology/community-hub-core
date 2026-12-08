@@ -137,6 +137,8 @@ Task 2 therefore also changes, in the same commit: `modules/core/identity/db/sch
 
 A2 (2026-12-08): main took migration 0029 (bc2d74b); ours is renumbered 0030 with the same SQL after merging main.
 
+A3 (2026-12-08): browser check fixes — focus after Try again (B1), status role on loading (B2), the drawer closes after a switch (B3).
+
 ## Security-relevant settings: pin and weakening
 
 Each weakening is run once in a scratch tree by the reviewer agent's pin runner, the named test must fail, and the source is restored. Never committed.

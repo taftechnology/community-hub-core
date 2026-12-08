@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -632,6 +632,128 @@ describe("Admin shell and the user's communities", () => {
     expect(list.calls).toHaveLength(2);
     expect(screen.queryByText(ERROR_TEXT)).toBeNull();
     expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
+  });
+
+  it("a3 b1: when Try again fails again, focus returns to the Try again button", async () => {
+    otherRoutes();
+    const list = installCommunitiesList([MARY]);
+    const retry = controlled<Response>();
+    list.queue.push(() => json(500, { error: "database_down" }));
+    list.queue.push(() => retry.promise);
+
+    await showShell();
+    await list.settled();
+
+    const button = screen.getByRole("button", { name: "Try again" });
+    button.focus();
+    expect(document.activeElement).toBe(button);
+    fireEvent.click(button);
+    await act(async () => {});
+    expect(screen.getByText(LOADING_TEXT)).toBeTruthy();
+
+    await act(async () => {
+      retry.resolve(json(500, { error: "database_down" }));
+    });
+    await list.settled();
+
+    expect(screen.getByText(ERROR_TEXT)).toBeTruthy();
+    expect(document.activeElement).toBe(screen.getByRole("button", { name: "Try again" }));
+  });
+
+  it("a3 b1: when Try again succeeds, focus moves to the screen title like a route change", async () => {
+    otherRoutes();
+    const list = installCommunitiesList([MARY]);
+    const retry = controlled<Response>();
+    list.queue.push(() => json(500, { error: "database_down" }));
+    list.queue.push(() => retry.promise);
+
+    const { view } = await showShell();
+    await list.settled();
+
+    const button = screen.getByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+    await act(async () => {});
+
+    await act(async () => {
+      retry.resolve(json(200, { communities: [MARY] }));
+    });
+    await list.settled();
+
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
+    const topBarTitle = view.container.querySelector("header h1");
+    expect(topBarTitle).toBeTruthy();
+    expect(document.activeElement).toBe(topBarTitle);
+  });
+
+  it("a3 b1: when Try again finds no community, focus moves to the screen title", async () => {
+    otherRoutes();
+    const list = installCommunitiesList([]);
+    const retry = controlled<Response>();
+    list.queue.push(() => json(500, { error: "database_down" }));
+    list.queue.push(() => retry.promise);
+
+    const { view } = await showShell();
+    await list.settled();
+
+    const button = screen.getByRole("button", { name: "Try again" });
+    button.focus();
+    fireEvent.click(button);
+    await act(async () => {});
+
+    await act(async () => {
+      retry.resolve(json(200, { communities: [] }));
+    });
+    await list.settled();
+
+    expect(screen.getByText(EMPTY_TEXT)).toBeTruthy();
+    expect(document.activeElement).toBe(view.container.querySelector("header h1"));
+  });
+
+  it("a3 b2: the loading text has the status role while the list call is pending", async () => {
+    otherRoutes();
+    const list = installCommunitiesList([MARY]);
+    const pending = controlled<Response>();
+    list.queue.push(() => pending.promise);
+
+    await showShell();
+
+    expect(screen.getByRole("status").textContent).toBe(LOADING_TEXT);
+
+    await act(async () => {
+      pending.resolve(json(200, { communities: [MARY] }));
+    });
+    await list.settled();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("a3 b3: choosing a community in the drawer closes the drawer and shows the Dashboard", async () => {
+    otherRoutes((path) =>
+      path === "/v1/access/capabilities" ? capabilities([]) : new Response(null, { status: 404 }),
+    );
+    const list = installCommunitiesList([MARY, CATHEDRAL]);
+
+    const { router } = await showShell();
+    await list.settled();
+    await act(async () => {
+      await router.navigate("/settings/users");
+    });
+
+    fireEvent.click(screen.getByRole("button", { name: "Open menu" }));
+    const dialog = await screen.findByRole("dialog", { name: "Menu" });
+    await act(async () => {
+      fireEvent.click(within(dialog).getByRole("button", { name: /St Mary's Parish/ }));
+    });
+    await act(async () => {
+      fireEvent.click(await screen.findByRole("menuitem", { name: "Cathedral Parish" }));
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog", { name: "Menu" })).toBeNull();
+    });
+    expect(router.state.location.pathname).toBe("/");
+    expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
+    expect(sessionStorage.getItem(COMMUNITY_KEY)).toBe(CATHEDRAL.id);
   });
 
   it("treats a non-200 answer as an error even when its JSON body looks like a list", async () => {
