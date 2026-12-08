@@ -12,7 +12,7 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 
-import { holdsAnyGrant } from "../public/index.js";
+import { bootstrapOwner, grantRole, holdsAnyGrant } from "../public/index.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -247,6 +247,98 @@ describe("holdsAnyGrant", () => {
       ).rejects.toMatchObject({
         code: "23514",
         constraint_name: "custom_role_permissions_permission",
+      });
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("b2b pin 10c: holdsAnyGrant returns false for a deactivated member in A while keeping grants in B", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const orgA = newId();
+    const commA1 = newId();
+    const commA2 = newId();
+    const orgB = newId();
+    const commB1 = newId();
+    const ownerA = newId();
+    const ownerB = newId();
+    const orgGrantMember = newId();
+    const communityGrantMember = newId();
+    const now = new Date("2026-10-12T00:00:00.000Z");
+    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values
+            (${orgA}, ${`hg-a-${prefix}`}, 'au', 'implicit'),
+            (${orgB}, ${`hg-b-${prefix}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${commA1}, ${orgA}, ${`hg-a1-${prefix}`}, 'au'),
+            (${commA2}, ${orgA}, ${`hg-a2-${prefix}`}, 'au'),
+            (${commB1}, ${orgB}, ${`hg-b1-${prefix}`}, 'au')
+        `;
+      });
+
+      await withRequest({ requestId: REQUEST_ID }, async () => {
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await bootstrapOwner(tx, { now, userId: ownerA, actorUserId: ownerA });
+          await addMember(tx, orgGrantMember);
+          await grantRole(tx, {
+            now,
+            userId: orgGrantMember,
+            roleKey: "org_billing",
+            customRoleId: null,
+            actorUserId: ownerA,
+          });
+          await addMember(tx, communityGrantMember);
+          await grantRole(tx, {
+            now,
+            userId: communityGrantMember,
+            roleKey: "member",
+            customRoleId: null,
+            actorUserId: ownerA,
+          });
+          expect(await holdsAnyGrant(tx, orgGrantMember)).toBe(true);
+          expect(await holdsAnyGrant(tx, communityGrantMember)).toBe(true);
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          await bootstrapOwner(tx, { now, userId: ownerB, actorUserId: ownerB });
+          await addMember(tx, orgGrantMember);
+          await grantRole(tx, {
+            now,
+            userId: orgGrantMember,
+            roleKey: "staff",
+            customRoleId: null,
+            actorUserId: ownerB,
+          });
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = any(${[orgGrantMember, communityGrantMember]}::uuid[])
+          `;
+          expect(await holdsAnyGrant(tx, orgGrantMember)).toBe(false);
+          expect(await holdsAnyGrant(tx, communityGrantMember)).toBe(false);
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA2 }, async (tx) => {
+          expect(await holdsAnyGrant(tx, orgGrantMember)).toBe(false);
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          expect(await holdsAnyGrant(tx, orgGrantMember)).toBe(true);
+        });
       });
     } finally {
       await platform.end({ timeout: 1 });

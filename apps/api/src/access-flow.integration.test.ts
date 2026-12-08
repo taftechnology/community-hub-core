@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bootstrapOwner } from "@community-hub/access";
+import { bootstrapOwner, grantRole } from "@community-hub/access";
 import { addMember } from "@community-hub/access/testing";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
@@ -449,6 +449,74 @@ describe("access flow", () => {
       expect(missingCap.status).toBe(403);
       expect(await missingCap.text()).toBe("");
       expect(await absentCap.text()).toBe("");
+
+      // Deactivated member in A gets 403 on capabilities and custom-roles create in A1 and A2,
+      // while keeping access in B.
+      const sharedEmail = `shared-${organisationId.slice(0, 8)}@example.com`;
+      const sharedSession = await signInWithTotp(fetch, sharedEmail, {
+        origin: `http://127.0.0.1:${PORT}`,
+        hostname: AUTH_HOSTNAME,
+        readEmailCode: () => mail.last?.code ?? "",
+        now: () => now,
+      });
+      const sharedBearer = `Bearer ${sharedSession.accessToken}`;
+      await withRequest({ requestId: REQUEST_ID }, async () => {
+        await withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
+          await addMember(tx, sharedSession.userId);
+          await grantRole(tx, {
+            now,
+            userId: sharedSession.userId,
+            roleKey: "org_admin",
+            customRoleId: null,
+            actorUserId: userId,
+          });
+        });
+        await withAppTransaction(
+          app,
+          { orgId: otherOrganisationId, communityId: otherCommunityId },
+          (tx) =>
+            bootstrapOwner(tx, {
+              now,
+              userId: sharedSession.userId,
+              actorUserId: sharedSession.userId,
+            }),
+        );
+        await withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = ${sharedSession.userId}::uuid
+          `;
+        });
+      });
+
+      for (const s of [slug, secondSlug]) {
+        const capDeact = await post(
+          API_HOSTNAME,
+          "/v1/access/capabilities",
+          { communitySlug: s },
+          sharedBearer,
+        );
+        expect(capDeact.status).toBe(403);
+        expect(await capDeact.text()).toBe("");
+
+        const roleCreateDeact = await post(
+          API_HOSTNAME,
+          "/v1/access/custom-roles",
+          { communitySlug: s, key: "deact_role", permissions: ["people.view"] },
+          sharedBearer,
+        );
+        expect(roleCreateDeact.status).toBe(403);
+      }
+
+      const capB = await post(
+        API_HOSTNAME,
+        "/v1/access/capabilities",
+        { communitySlug: otherSlug },
+        sharedBearer,
+      );
+      expect(capB.status).toBe(200);
     } finally {
       await new Promise<void>((resolve) => {
         server.closeAllConnections();

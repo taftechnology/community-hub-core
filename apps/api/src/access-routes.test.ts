@@ -143,6 +143,7 @@ let customCommunityGrants:
     }[]
   | undefined;
 let customMembers: { user_id: string }[] | undefined;
+let customMemberStatuses: { user_id: string; status: string }[] | undefined;
 let invitationOnlyMember: string | undefined;
 
 function fakeTx(strings: TemplateStringsArray): unknown[] {
@@ -155,6 +156,25 @@ function fakeTx(strings: TemplateStringsArray): unknown[] {
   }
   if (text.includes("from app.user_links")) {
     return userLinks;
+  }
+  if (text.includes("app.organisation_members") && text.includes("status")) {
+    if (customMemberStatuses !== undefined) {
+      return customMemberStatuses;
+    }
+    if (customMembers !== undefined) {
+      return customMembers.map((m) => ({ user_id: m.user_id, status: "active" }));
+    }
+    if (customOrgGrants !== undefined || customCommunityGrants !== undefined) {
+      const ids = new Set<string>();
+      for (const g of customOrgGrants ?? []) ids.add(g.user_id);
+      for (const g of customCommunityGrants ?? []) ids.add(g.user_id);
+      for (const l of userLinks) ids.add(l.user_id);
+      if (invitationOnlyMember !== undefined) {
+        ids.add(invitationOnlyMember);
+      }
+      return Array.from(ids).map((userId) => ({ user_id: userId, status: "active" }));
+    }
+    return [{ user_id: USER, status: "active" }];
   }
   if (customMembers !== undefined && text.includes("app.organisation_members")) {
     if (!text.includes("community_id")) {
@@ -281,6 +301,7 @@ describe("access routes", () => {
     customOrgGrants = undefined;
     customCommunityGrants = undefined;
     customMembers = undefined;
+    customMemberStatuses = undefined;
     invitationOnlyMember = undefined;
     people.readLinkedContacts.mockReset();
     identity.lastSignIns.mockReset();
@@ -2070,6 +2091,18 @@ describe("access routes", () => {
       const byId = new Map(body.users.map((u) => [u.userId, u.awaitingSetupCode]));
       expect(byId.get(USER)).toBe(false);
       expect(byId.get(otherUser)).toBe(true);
+    });
+
+    it("b2b pin 10f (unit): allows() ignores grants of a deactivated member or a user with no membership row", async () => {
+      customMemberStatuses = [{ user_id: USER, status: "deactivated" }];
+      const deactRes = await callUsersList({ communitySlug: "parish" });
+      expect(deactRes.status).toBe(403);
+      expect(await deactRes.text()).toBe("");
+
+      customMemberStatuses = [];
+      const noRowRes = await callUsersList({ communitySlug: "parish" });
+      expect(noRowRes.status).toBe(403);
+      expect(await noRowRes.text()).toBe("");
     });
   });
 });

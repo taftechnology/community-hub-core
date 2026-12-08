@@ -2109,4 +2109,71 @@ describe("billing guard against a real database", () => {
     expect(auditDeltaRo).toBe(auditDeltaOk);
     expect(billingSpy).not.toHaveBeenCalled();
   }, 30_000);
+
+  it("treats a deactivated member in read_only A as holding nothing (403 without reading billing) while keeping access in B", async () => {
+    const setupA = await createFreshSetup("read_only");
+    const setupB = await createFreshSetup("ok");
+    counter += 1;
+    const shared = await signIn(`deact-guard-${counter}@example.test`);
+
+    await withRequest({ requestId: REQUEST_ID }, async () => {
+      await withAppTransaction(
+        app,
+        { orgId: setupA.orgId, communityId: setupA.communityId },
+        async (tx) => {
+          await addMember(tx, shared.userId);
+          await grantRole(tx, {
+            now,
+            userId: shared.userId,
+            roleKey: "org_admin",
+            customRoleId: null,
+            actorUserId: setupA.ownerUserId,
+          });
+          await tx`
+          update app.organisation_members
+          set status = 'deactivated'
+          where org_id = current_setting('app.org_id')::uuid
+            and user_id = ${shared.userId}::uuid
+        `;
+        },
+      );
+      await withAppTransaction(
+        app,
+        { orgId: setupB.orgId, communityId: setupB.communityId },
+        async (tx) => {
+          await addMember(tx, shared.userId);
+          await grantRole(tx, {
+            now,
+            userId: shared.userId,
+            roleKey: "org_admin",
+            customRoleId: null,
+            actorUserId: setupB.ownerUserId,
+          });
+        },
+      );
+    });
+
+    billingSpy.mockClear();
+    const resA = await post(
+      "/v1/access/grants",
+      { communitySlug: setupA.slug, userId: newId(), roleKey: "member" },
+      shared.accessToken,
+    );
+    expect(resA.status).toBe(403);
+    expect(await resA.text()).toBe("");
+    expect(billingSpy).not.toHaveBeenCalled();
+
+    const targetB = newId();
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, { orgId: setupB.orgId, communityId: setupB.communityId }, (tx) =>
+        addMember(tx, targetB),
+      ),
+    );
+    const resB = await post(
+      "/v1/access/grants",
+      { communitySlug: setupB.slug, userId: targetB, roleKey: "member" },
+      shared.accessToken,
+    );
+    expect(resB.status).toBe(200);
+  }, 30_000);
 });

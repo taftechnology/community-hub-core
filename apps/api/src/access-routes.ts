@@ -118,6 +118,7 @@ type Directory = {
   grants: GrantView[];
   customRoles: CustomRoleView[];
   userLinks: { userId: string; personId: string }[];
+  memberStatuses: Map<string, string>;
 };
 
 export type AccessLog = (message: string, fields: Record<string, unknown>) => void;
@@ -278,6 +279,9 @@ function statusFor(error: AccessError, route?: "grants" | "user-links"): Respons
 }
 
 function allows(directory: Directory, actorUserId: string, permission: string): boolean {
+  if (directory.memberStatuses.get(actorUserId) !== "active") {
+    return false;
+  }
   const mine = directory.grants.filter((grant) => grant.userId === actorUserId);
   const customIds = new Set(
     mine.flatMap((grant) => (grant.customRoleId === null ? [] : [grant.customRoleId])),
@@ -342,6 +346,11 @@ async function loadDirectory(tx: AppTransaction): Promise<Directory> {
     where org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
   `;
+  const members = await tx<{ user_id: string; status: string }[]>`
+    select user_id::text as user_id, status
+    from app.organisation_members
+    where org_id = current_setting('app.org_id')::uuid
+  `;
   return {
     grants: [
       ...organisation.map((row) => ({
@@ -369,6 +378,7 @@ async function loadDirectory(tx: AppTransaction): Promise<Directory> {
         .map((row) => row.permission),
     })),
     userLinks: links.map((row) => ({ userId: row.user_id, personId: row.person_id })),
+    memberStatuses: new Map(members.map((row) => [row.user_id, row.status])),
   };
 }
 

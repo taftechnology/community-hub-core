@@ -377,4 +377,85 @@ describe("isCommunityAdmin", () => {
       expect(await isCommunityAdmin(tx, adminUser)).toBe(false);
     });
   });
+
+  it("b2b pin 10d: isCommunityAdmin returns false for a deactivated community_admin in A while staying true in B", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const orgA = newId();
+    const commA1 = newId();
+    const commA2 = newId();
+    const orgB = newId();
+    const commB1 = newId();
+    const ownerA = newId();
+    const ownerB = newId();
+    const sharedAdmin = newId();
+    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values
+            (${orgA}, ${`ca-deact-a-${prefix}`}, 'au', 'implicit'),
+            (${orgB}, ${`ca-deact-b-${prefix}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${commA1}, ${orgA}, ${`ca-deact-a1-${prefix}`}, 'au'),
+            (${commA2}, ${orgA}, ${`ca-deact-a2-${prefix}`}, 'au'),
+            (${commB1}, ${orgB}, ${`ca-deact-b1-${prefix}`}, 'au')
+        `;
+      });
+
+      await withRequest({ requestId: REQUEST_ID }, async () => {
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerA, actorUserId: ownerA });
+          await addMember(tx, sharedAdmin);
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedAdmin,
+            roleKey: "community_admin",
+            customRoleId: null,
+            actorUserId: ownerA,
+          });
+          expect(await isCommunityAdmin(tx, sharedAdmin)).toBe(true);
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerB, actorUserId: ownerB });
+          await addMember(tx, sharedAdmin);
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedAdmin,
+            roleKey: "community_admin",
+            customRoleId: null,
+            actorUserId: ownerB,
+          });
+          expect(await isCommunityAdmin(tx, sharedAdmin)).toBe(true);
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = ${sharedAdmin}::uuid
+          `;
+          expect(await isCommunityAdmin(tx, sharedAdmin)).toBe(false);
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA2 }, async (tx) => {
+          expect(await isCommunityAdmin(tx, sharedAdmin)).toBe(false);
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          expect(await isCommunityAdmin(tx, sharedAdmin)).toBe(true);
+        });
+      });
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
 });

@@ -829,4 +829,146 @@ describe("set-up code issue access service", () => {
       expect(orgBRows).toEqual([]);
     });
   });
+
+  it("b2b pin 10e: a deactivated org_owner is forbidden from resetting in A while still able to reset in B", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const orgA1: Scope = { orgId: newId(), communityId: newId() };
+    const orgA2: Scope = { orgId: orgA1.orgId, communityId: newId() };
+    const orgB1: Scope = { orgId: newId(), communityId: newId() };
+    const ownerA = newId();
+    const ownerB = newId();
+    const sharedOwner = newId();
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values
+            (${orgA1.orgId}, ${`sfr-da-${orgA1.orgId}`}, 'au', 'implicit'),
+            (${orgB1.orgId}, ${`sfr-db-${orgB1.orgId}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${orgA1.communityId}, ${orgA1.orgId}, ${`sfr-da1-${orgA1.communityId}`}, 'au'),
+            (${orgA2.communityId}, ${orgA1.orgId}, ${`sfr-da2-${orgA2.communityId}`}, 'au'),
+            (${orgB1.communityId}, ${orgB1.orgId}, ${`sfr-db1-${orgB1.communityId}`}, 'au')
+        `;
+      });
+
+      const targetA = await inScope(app, orgA1, async (tx) => {
+        await bootstrapOwner(tx, { now: NOW, userId: ownerA, actorUserId: ownerA });
+        await seedRoleMember(tx, ownerA, "org_owner", sharedOwner);
+        const { userId } = await seedRoleMember(tx, ownerA, "staff");
+        await tx`
+          update app.organisation_members
+          set status = 'deactivated'
+          where org_id = current_setting('app.org_id')::uuid
+            and user_id = ${sharedOwner}::uuid
+        `;
+        return userId;
+      });
+      const targetB = await inScope(app, orgB1, async (tx) => {
+        await bootstrapOwner(tx, { now: NOW, userId: ownerB, actorUserId: ownerB });
+        await seedRoleMember(tx, ownerB, "org_owner", sharedOwner);
+        const { userId } = await seedRoleMember(tx, ownerB, "staff");
+        return userId;
+      });
+
+      for (const scope of [orgA1, orgA2]) {
+        const { outcome, denials } = await inScope(app, scope, async (tx) => {
+          const before = await readAuditRows(tx, DENIED);
+          const outcome = await authoriseSecondFactorReset(tx, {
+            actorUserId: sharedOwner,
+            targetUserId: targetA,
+          });
+          const after = await readAuditRows(tx, DENIED);
+          return { outcome, denials: after.slice(before.length) };
+        });
+        expect(outcome).toBe("forbidden");
+        expect(denials).toHaveLength(1);
+      }
+
+      const bOutcome = await inScope(app, orgB1, (tx) =>
+        authoriseSecondFactorReset(tx, {
+          actorUserId: sharedOwner,
+          targetUserId: targetB,
+        }),
+      );
+      expect(bOutcome).toBe("ok");
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("b2b pin 15: an active org_admin still may not reset a deactivated org_owner", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const orgA1: Scope = { orgId: newId(), communityId: newId() };
+    const orgA2: Scope = { orgId: orgA1.orgId, communityId: newId() };
+    const orgB1: Scope = { orgId: newId(), communityId: newId() };
+    const ownerA = newId();
+    const ownerB = newId();
+    const sharedTargetOwner = newId();
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values
+            (${orgA1.orgId}, ${`sfr-ta-${orgA1.orgId}`}, 'au', 'implicit'),
+            (${orgB1.orgId}, ${`sfr-tb-${orgB1.orgId}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${orgA1.communityId}, ${orgA1.orgId}, ${`sfr-ta1-${orgA1.communityId}`}, 'au'),
+            (${orgA2.communityId}, ${orgA1.orgId}, ${`sfr-ta2-${orgA2.communityId}`}, 'au'),
+            (${orgB1.communityId}, ${orgB1.orgId}, ${`sfr-tb1-${orgB1.communityId}`}, 'au')
+        `;
+      });
+
+      const orgAdmin = await inScope(app, orgA1, async (tx) => {
+        await bootstrapOwner(tx, { now: NOW, userId: ownerA, actorUserId: ownerA });
+        const { userId: admin } = await seedRoleMember(tx, ownerA, "org_admin");
+        await seedRoleMember(tx, ownerA, "org_owner", sharedTargetOwner);
+        await tx`
+          update app.organisation_members
+          set status = 'deactivated'
+          where org_id = current_setting('app.org_id')::uuid
+            and user_id = ${sharedTargetOwner}::uuid
+        `;
+        return admin;
+      });
+      await inScope(app, orgB1, async (tx) => {
+        await bootstrapOwner(tx, { now: NOW, userId: ownerB, actorUserId: ownerB });
+        await seedRoleMember(tx, ownerB, "staff", sharedTargetOwner);
+      });
+
+      const { outcome, denials } = await inScope(app, orgA2, async (tx) => {
+        const before = await readAuditRows(tx, DENIED);
+        const outcome = await authoriseSecondFactorReset(tx, {
+          actorUserId: orgAdmin,
+          targetUserId: sharedTargetOwner,
+        });
+        const after = await readAuditRows(tx, DENIED);
+        return { outcome, denials: after.slice(before.length) };
+      });
+      expect(outcome).toBe("forbidden");
+      expect(denials).toEqual([
+        {
+          actor_kind: "user",
+          actor_id: orgAdmin,
+          action: DENIED,
+          purpose: RESET,
+          target_ids: [sharedTargetOwner],
+        },
+      ]);
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
 });
