@@ -59,7 +59,25 @@ export function summariseAxe(
   };
 }
 
+/** The longest the harness waits for running animations and transitions to end. */
+export const SETTLE_CAP_MS = 2_000;
+
+/**
+ * Waits until the page's CSS transitions and animations have finished, so axe measures the colours
+ * the page settles on and not a colour part-way through a light-to-dark transition. It uses the
+ * Web Animations API only: no style or stylesheet is injected, so it works under the staging CSP.
+ */
+export async function settleAnimations(page: Page): Promise<void> {
+  await page.evaluate(async (cap) => {
+    const running = document
+      .getAnimations()
+      .map((animation) => animation.finished.catch(() => undefined));
+    await Promise.race([Promise.all(running), new Promise((resolve) => setTimeout(resolve, cap))]);
+  }, SETTLE_CAP_MS);
+}
+
 export async function checkAxe(page: Page, allow: readonly string[] = []): Promise<AxeSummary> {
+  await settleAnimations(page);
   const results = await new AxeBuilder({ page })
     .withTags([...AXE_TAGS])
     .options({ rules: { "color-contrast": { enabled: true } } })
