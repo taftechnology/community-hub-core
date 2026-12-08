@@ -2173,11 +2173,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     await screen.findAllByRole("button", { name: /Arthur Clarke/ });
 
