@@ -590,8 +590,12 @@ export function Operators({ deps }: OperatorsProps) {
       header: OPERATORS_COLUMN_ACTIONS,
       srHeader: true,
       render: (row) =>
-        // Your own row has neither button: the API refuses both for yourself.
-        row.isYou || !canManage ? null : (
+        // Your own row has neither button: the API refuses both for yourself. A row that holds
+        // platform security is acted on only by a platform security operator (D1; the API enforces
+        // it too), so everyone else gets no button there. Only platform security can recover.
+        row.isYou ||
+        !canManage ||
+        (!canRecover && row.roles.some((r) => r.roleKey === "platform_security")) ? null : (
           <span className="flex flex-wrap gap-2">
             <Button
               type="button"

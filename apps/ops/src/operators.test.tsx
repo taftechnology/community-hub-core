@@ -250,6 +250,36 @@ describe("Operators screen", () => {
     expect(within(rowOf(OTHER_ID)).getByRole("button", { name: /revoke/i })).not.toBeNull();
   });
 
+  it("hides Revoke on a platform_security row from a viewer without platform_security (D1)", async () => {
+    const SECURITY_ID = "55555555-5555-4555-8555-555555555555";
+    const withSecurity = {
+      operators: [
+        ...roster.operators,
+        {
+          userId: SECURITY_ID,
+          roles: [{ roleKey: "platform_security", status: "active", enrolmentExpiresAt: null }],
+          passkeyCount: 1,
+          lastSignedInAt: null,
+          grantedAt: "2026-11-03T01:00:00.000Z",
+          isYou: false,
+        },
+      ],
+    };
+    const routes = (me: StubRoutes[string]): StubRoutes => ({
+      ...routesFor(me),
+      [`POST ${LIST_PATH}`]: { status: 200, body: withSecurity },
+    });
+
+    const admin = await openScreen(stubDeps(routes(adminMe)));
+    expect(within(rowOf(SECURITY_ID)).queryByRole("button", { name: /revoke/i })).toBeNull();
+    // Rows the admin may act on keep their button.
+    expect(within(rowOf(OTHER_ID)).getByRole("button", { name: /revoke/i })).not.toBeNull();
+    admin.unmount();
+
+    await openScreen(stubDeps(routes(securityMe)));
+    expect(within(rowOf(SECURITY_ID)).getByRole("button", { name: /revoke/i })).not.toBeNull();
+  });
+
   it("names the roles in words before the passkey step, then shows the code once", async () => {
     const deps = stubDeps(routesFor(securityMe, { [`POST ${GRANT_PATH}`]: grantOk }));
     await openScreen(deps);
