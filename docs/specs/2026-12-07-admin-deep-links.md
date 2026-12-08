@@ -96,7 +96,7 @@ Laravel also redirects a guest who opens a protected page to its login page. The
 
 ## Tasks
 
-Each task is one commit, test first. Task 2 starts only after `fix/2026-12-07-proof-harness-races` (PR 115) is merged. The branch is created from `origin/main` once that has happened, because both change `screens.ts` and the invitation helpers.
+Each task is one commit, test first. Task 2 starts only after `fix/2026-12-07-proof-harness-races` (PR 115) is merged. Both change `screens.ts` and the invitation helpers. Amended 2026-12-07: the branch was opened from `origin/main` for task 1, and `origin/main` was merged in (f3a98f0d) after PR 115 merged, before task 2 started.
 
 1. **Infra: the rewrite function.**
    - Files:
