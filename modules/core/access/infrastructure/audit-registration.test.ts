@@ -92,4 +92,13 @@ describe("audit registration", () => {
       expect(new AccessError(code).code).toBe(code);
     }
   });
+
+  it("registers member status actions and purposes and self error code", () => {
+    expect(isAuditAction("access.member.deactivated")).toBe(true);
+    expect(isAuditPurpose("access.member.deactivated")).toBe(true);
+    expect(isAuditAction("access.member.reactivated")).toBe(true);
+    expect(isAuditPurpose("access.member.reactivated")).toBe(true);
+    const code: AccessErrorCode = "self";
+    expect(new AccessError(code).code).toBe("self");
+  });
 });

@@ -24,6 +24,7 @@ import {
   listGrantsBody,
   listInvitationsBody,
   listUsersBody,
+  memberActionBody,
   revokeGrantBody,
   secondFactorResetRequest,
   unlinkUserBody,
@@ -1005,6 +1006,16 @@ const ROUTES: Record<string, RouteSpec> = {
     file: ACCESS_FILE,
     schema: issueSetupCodeRequest,
     nonAdmin: ({ memberUserId }) => [call("a member's set-up code", { userId: memberUserId })],
+  },
+  "POST /v1/access/members/deactivate": {
+    file: ACCESS_FILE,
+    schema: memberActionBody,
+    nonAdmin: ({ memberUserId }) => [call("a member's deactivation", { userId: memberUserId })],
+  },
+  "POST /v1/access/members/reactivate": {
+    file: ACCESS_FILE,
+    schema: memberActionBody,
+    nonAdmin: ({ memberUserId }) => [call("a member's reactivation", { userId: memberUserId })],
   },
 
   // --- invitation-routes.ts (checkpoint 2, L5). Invitations are access routes by path. A child

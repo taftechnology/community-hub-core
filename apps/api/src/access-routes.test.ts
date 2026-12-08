@@ -42,6 +42,7 @@ const access = vi.hoisted(() => {
     deleteCustomRole: vi.fn(),
     linkUser: vi.fn(),
     unlinkUser: vi.fn(),
+    setMemberStatus: vi.fn(),
     holdsAnyGrant: vi.fn(),
     holdsPermission: vi.fn(),
     isCommunityAdmin: vi.fn(),
@@ -88,6 +89,7 @@ vi.mock("@community-hub/access", () => ({
   deleteCustomRole: access.deleteCustomRole,
   linkUser: access.linkUser,
   unlinkUser: access.unlinkUser,
+  setMemberStatus: access.setMemberStatus,
   holdsAnyGrant: access.holdsAnyGrant,
   holdsPermission: access.holdsPermission,
   isCommunityAdmin: access.isCommunityAdmin,
@@ -282,6 +284,7 @@ describe("access routes", () => {
     access.grantRole.mockReset();
     access.linkUser.mockReset();
     access.unlinkUser.mockReset();
+    access.setMemberStatus.mockReset();
     access.holdsAnyGrant.mockReset();
     access.holdsAnyGrant.mockResolvedValue(true);
     access.holdsPermission.mockReset();
@@ -323,7 +326,7 @@ describe("access routes", () => {
     identity.readUserEmails.mockResolvedValue(new Map());
   });
 
-  it("registers thirteen tenant posts", () => {
+  it("registers fifteen tenant posts", () => {
     const routes = accessRoutes(deps());
     expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
       "POST /v1/access/grants/list",
@@ -339,6 +342,8 @@ describe("access routes", () => {
       "POST /v1/access/user-links/delete",
       "POST /v1/access/second-factor/reset",
       "POST /v1/access/users/setup-code",
+      "POST /v1/access/members/deactivate",
+      "POST /v1/access/members/reactivate",
     ]);
     expect(routes.every((item) => item.surface === "tenant")).toBe(true);
   });
@@ -1873,6 +1878,7 @@ describe("access routes", () => {
           minor: true,
           awaitingSetupCode: false,
           lastSignedInAt: null,
+          status: "active",
         },
       ]);
     });
@@ -1909,6 +1915,7 @@ describe("access routes", () => {
             minor: false,
             awaitingSetupCode: false,
             lastSignedInAt: null,
+            status: "active",
           },
         ]);
       }
@@ -1964,6 +1971,7 @@ describe("access routes", () => {
           minor: true,
           awaitingSetupCode: false,
           lastSignedInAt: null,
+          status: "active",
         },
       ]);
 
@@ -1995,6 +2003,7 @@ describe("access routes", () => {
           minor: false,
           awaitingSetupCode: false,
           lastSignedInAt: null,
+          status: "active",
         },
       ]);
       expect(identity.readUserEmails).not.toHaveBeenCalled();
@@ -2206,6 +2215,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
         {
           userId: "00000000-0000-4000-8000-000000000001",
@@ -2215,6 +2225,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
         {
           userId: "00000000-0000-4000-8000-000000000002",
@@ -2224,6 +2235,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
         {
           userId: "00000000-0000-4000-8000-000000000004",
@@ -2233,6 +2245,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
         {
           userId: "00000000-0000-4000-8000-000000000005",
@@ -2242,6 +2255,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
         {
           userId: "00000000-0000-4000-8000-000000000006",
@@ -2251,6 +2265,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
       ];
 
@@ -2331,6 +2346,89 @@ describe("access routes", () => {
       const noRowRes = await callUsersList({ communitySlug: "parish" });
       expect(noRowRes.status).toBe(403);
       expect(await noRowRes.text()).toBe("");
+    });
+
+    it("users/list sets status to null when a listed user has no membership status row", async () => {
+      const noStatusUser = "00000000-0000-4000-8000-000000000091";
+      customMembers = [{ user_id: USER }, { user_id: noStatusUser }];
+      customMemberStatuses = [{ user_id: USER, status: "active" }];
+      const res = await callUsersList({ communitySlug: "parish" });
+      expect(res.status).toBe(200);
+      const body = listUsersResponse.parse(await res.json());
+      const byId = new Map(body.users.map((u) => [u.userId, u.status]));
+      expect(byId.get(USER)).toBe("active");
+      expect(byId.get(noStatusUser)).toBeNull();
+    });
+  });
+
+  describe("POST /v1/access/members/deactivate and /reactivate", () => {
+    const TARGET = "00000000-0000-4000-8000-000000000099";
+
+    it("forwards deactivate and reactivate to setMemberStatus and maps self, not_found, forbidden", async () => {
+      access.setMemberStatus.mockResolvedValueOnce(undefined);
+      const okDeact = await route("/v1/access/members/deactivate").handle(
+        request(
+          "/v1/access/members/deactivate",
+          API_HOSTNAME,
+          { communitySlug: "parish", userId: TARGET },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(okDeact.status).toBe(200);
+      expect(okDeact.headers.get("cache-control")).toBe("no-store");
+      expect(await okDeact.json()).toEqual({});
+      expect(access.setMemberStatus).toHaveBeenCalledWith(expect.anything(), {
+        now: new Date("2026-10-11T00:00:00.000Z"),
+        userId: TARGET,
+        status: "deactivated",
+        actorUserId: USER,
+      });
+
+      access.setMemberStatus.mockResolvedValueOnce(undefined);
+      const okReact = await route("/v1/access/members/reactivate").handle(
+        request(
+          "/v1/access/members/reactivate",
+          API_HOSTNAME,
+          { communitySlug: "parish", userId: TARGET },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(okReact.status).toBe(200);
+      expect(await okReact.json()).toEqual({});
+
+      access.setMemberStatus.mockRejectedValueOnce(new access.AccessError("self"));
+      const selfRes = await route("/v1/access/members/deactivate").handle(
+        request(
+          "/v1/access/members/deactivate",
+          API_HOSTNAME,
+          { communitySlug: "parish", userId: TARGET },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(selfRes.status).toBe(422);
+      expect(await selfRes.json()).toEqual({ error: "self" });
+
+      access.setMemberStatus.mockRejectedValueOnce(new access.AccessError("not_found"));
+      const notFoundRes = await route("/v1/access/members/reactivate").handle(
+        request(
+          "/v1/access/members/reactivate",
+          API_HOSTNAME,
+          { communitySlug: "parish", userId: TARGET },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(notFoundRes.status).toBe(404);
+
+      access.setMemberStatus.mockRejectedValueOnce(new access.AccessError("forbidden"));
+      const forbidRes = await route("/v1/access/members/deactivate").handle(
+        request(
+          "/v1/access/members/deactivate",
+          API_HOSTNAME,
+          { communitySlug: "parish", userId: TARGET },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(forbidRes.status).toBe(403);
     });
   });
 });

@@ -406,6 +406,7 @@ describe("users list integration", () => {
           minor: false,
           awaitingSetupCode: false,
           lastSignedInAt: now.toISOString(),
+          status: "active",
         },
       ],
     });
@@ -580,6 +581,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: now.toISOString(),
+      status: "active",
     });
 
     // In community 2: orgUser shows with personId, name, phone and email
@@ -602,6 +604,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: now.toISOString(),
+      status: "active",
     });
   });
 
@@ -760,6 +763,7 @@ describe("users list integration", () => {
       minor: true,
       awaitingSetupCode: false,
       lastSignedInAt: null,
+      status: "active",
     });
 
     // 2. Check for staff
@@ -804,6 +808,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: null,
+      status: "active",
     });
   });
 
@@ -922,6 +927,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: null,
+      status: "active",
     });
     // An unlinked marked member keeps the real flag, so the false above is the branch, not the data.
     expect(
@@ -1149,6 +1155,7 @@ describe("users list integration", () => {
       minor: true,
       awaitingSetupCode: false,
       lastSignedInAt: null,
+      status: "active",
     });
   });
 
@@ -1479,6 +1486,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: null,
+      status: "active",
     });
   });
 
@@ -1506,6 +1514,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: now.toISOString(),
+      status: "active",
     });
   });
 

@@ -8,6 +8,7 @@ import {
   listCommunitiesBody,
   listGrantsBody,
   listUsersBody,
+  memberActionBody,
   revokeGrantBody,
   secondFactorResetRequest,
   unlinkUserBody,
@@ -30,9 +31,11 @@ import {
   recordSetupCodeIssued,
   recordSupportRequired,
   revokeRole,
+  setMemberStatus,
   targetInOtherOrganisation,
   unlinkUser,
   updateCustomRole,
+  type MemberStatus,
 } from "@community-hub/access";
 import {
   appendAuditEvent,
@@ -170,6 +173,7 @@ export type UserListItem = {
   phone: string | null;
   minor: boolean;
   awaitingSetupCode: boolean;
+  status: MemberStatus | null;
 };
 
 export function sortUsers(users: readonly UserListItem[]): UserListItem[] {
@@ -260,6 +264,9 @@ function statusFor(error: AccessError, route?: "grants" | "user-links"): Respons
   }
   if (error.code === "forbidden") {
     return empty(403);
+  }
+  if (error.code === "self") {
+    return noStore(Response.json({ error: "self" }, { status: 422 }));
   }
   if (error.code === "not_found") {
     return empty(404);
@@ -876,6 +883,36 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     }
   }
 
+  async function changeMemberStatus(
+    request: Request,
+    context: RouteContext,
+    status: MemberStatus,
+  ): Promise<Response> {
+    try {
+      const resolved = await resolveScopedTarget(request, context, memberActionBody);
+      if (resolved instanceof Response) {
+        return resolved;
+      }
+      const outcome = await transact(resolved.scope, (tx) =>
+        setMemberStatus(tx, {
+          now: deps.now(),
+          userId: resolved.targetUserId,
+          status,
+          actorUserId: resolved.actorUserId,
+        }),
+      );
+      return noStore(finish(outcome, () => Response.json({})));
+    } catch (error) {
+      deps.log("request", {
+        path: new URL(request.url).pathname,
+        status: 500,
+        requestId: getRequestContext().requestId,
+        errorClass: errorClassFor(error),
+      });
+      return noStore(empty(500));
+    }
+  }
+
   return [
     {
       method: "POST",
@@ -1083,6 +1120,9 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
               const isMinor =
                 contact?.minor === true || (personId !== null && contact === undefined);
               const awaitingSetupCode = setupCodeStatus.get(userId.toLowerCase()) ?? false;
+              const rawStatus = directory.memberStatuses.get(userId);
+              const status: MemberStatus | null =
+                rawStatus === "active" || rawStatus === "deactivated" ? rawStatus : null;
 
               if (isMinor) {
                 if (!isAdmin) {
@@ -1098,6 +1138,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                     minor: false,
                     awaitingSetupCode: false,
                     lastSignedInAt: null,
+                    status,
                   };
                 }
                 return {
@@ -1109,6 +1150,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                   minor: true,
                   awaitingSetupCode,
                   lastSignedInAt: null,
+                  status,
                 };
               }
 
@@ -1129,6 +1171,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                 minor: false,
                 awaitingSetupCode,
                 lastSignedInAt: signedInAt.get(userId)?.toISOString() ?? null,
+                status,
               };
             });
 
@@ -1534,6 +1577,20 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
       surface: "tenant",
       billing: "read",
       handle: (request, context) => issueUserSetupCode(request, context),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/access/members/deactivate",
+      surface: "tenant",
+      billing: "read",
+      handle: (request, context) => changeMemberStatus(request, context, "deactivated"),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/access/members/reactivate",
+      surface: "tenant",
+      billing: "write",
+      handle: (request, context) => changeMemberStatus(request, context, "active"),
     },
   ];
 }

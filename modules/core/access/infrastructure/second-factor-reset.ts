@@ -10,8 +10,12 @@ const SETUP_CODE_ISSUED = "access.setup_code.issued";
 
 export type AuthoriseSecondFactorResetResult = "forbidden" | "self_reset" | "not_found" | "ok";
 
-/** The purpose a denial row carries: the reset's by default, or the set-up code issue's. */
-export type SecondFactorAccessPurpose = typeof RESET | typeof SETUP_CODE_ISSUE;
+/** The purpose a denial row carries: the reset's by default, or another org-member action's. */
+export type SecondFactorAccessPurpose =
+  | typeof RESET
+  | typeof SETUP_CODE_ISSUE
+  | "access.member.deactivated"
+  | "access.member.reactivated";
 
 export type SecondFactorResetAccessInput = {
   readonly actorUserId: string;

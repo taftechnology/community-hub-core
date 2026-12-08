@@ -62,6 +62,7 @@ const userListItem = z
     // The latest recorded sign-in anywhere on the platform (ADR 0026, O3). Always null on a row
     // whose details are hidden: no time is read for those users.
     lastSignedInAt: z.string().datetime({ offset: true }).nullable(),
+    status: z.enum(["active", "deactivated"]).nullable(),
   })
   .strict();
 
@@ -255,6 +256,15 @@ export const issueSetupCodeResponse = z
   .strict();
 
 export type IssueSetupCodeResponse = z.infer<typeof issueSetupCodeResponse>;
+
+export const memberActionBody = z
+  .object({
+    communitySlug: slug,
+    userId: uuid,
+  })
+  .strict();
+
+export type MemberActionBody = z.infer<typeof memberActionBody>;
 
 export const createInvitationBody = z
   .object({

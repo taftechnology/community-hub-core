@@ -8,6 +8,7 @@ import {
   createInvitation,
   grantRole,
   linkUser,
+  setMemberStatus,
 } from "@community-hub/access";
 import { addMember } from "@community-hub/access/testing";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
@@ -799,6 +800,49 @@ describe("billing guard against a real database", () => {
               userId: unlinkUserId,
             },
             count: () => countUserLinks(setup),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/access/members/reactivate",
+      {
+        path: "/v1/access/members/reactivate",
+        prepare: async (setup) => {
+          const targetUserId = newId();
+          await withRequest({ requestId: REQUEST_ID }, () =>
+            withAppTransaction(
+              app,
+              { orgId: setup.orgId, communityId: setup.communityId },
+              async (tx) => {
+                await addMember(tx, targetUserId);
+                await setMemberStatus(tx, {
+                  now: setup.now,
+                  userId: targetUserId,
+                  status: "deactivated",
+                  actorUserId: setup.ownerUserId,
+                });
+              },
+            ),
+          );
+          return {
+            body: {
+              communitySlug: setup.slug,
+              userId: targetUserId,
+            },
+            count: () =>
+              withAppTransaction(
+                app,
+                { orgId: setup.orgId, communityId: setup.communityId },
+                async (tx) => {
+                  const rows = await tx<{ n: number }[]>`
+                    select count(*)::int as n
+                    from app.organisation_members
+                    where status = 'active'
+                  `;
+                  return rows[0]!.n;
+                },
+              ),
           };
         },
       },

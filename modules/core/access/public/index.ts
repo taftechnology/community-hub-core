@@ -56,6 +56,10 @@ defineAuditPurpose("access.second_factor.reset");
 // with the existing denied action.
 defineAuditAction("access.setup_code.issued");
 defineAuditPurpose("access.setup_code.issue");
+defineAuditAction("access.member.deactivated");
+defineAuditPurpose("access.member.deactivated");
+defineAuditAction("access.member.reactivated");
+defineAuditPurpose("access.member.reactivated");
 
 export { AccessError } from "../domain/error.js";
 export type { InvitationAddresses } from "../domain/invitation-addresses.js";
@@ -108,6 +112,11 @@ export {
 } from "../infrastructure/invitations.js";
 export { readPersonForActor } from "../infrastructure/restricted-read.js";
 export { deleteBlockers, type DeleteBlockersResult } from "../infrastructure/delete-blockers.js";
+export {
+  setMemberStatus,
+  type MemberStatus,
+  type SetMemberStatusInput,
+} from "../infrastructure/member-status.js";
 export {
   authoriseSecondFactorReset,
   recordAdminReset,

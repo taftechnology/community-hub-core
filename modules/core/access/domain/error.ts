@@ -6,6 +6,7 @@ export type AccessErrorCode =
   | "invalid_permission"
   | "not_found"
   | "forbidden"
+  | "self"
   | "minor_forbidden"
   | "duplicate_link"
   | "duplicate_grant"

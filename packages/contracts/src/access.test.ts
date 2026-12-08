@@ -26,6 +26,7 @@ import {
   listInvitationsResponse,
   listUsersBody,
   listUsersResponse,
+  memberActionBody,
   revokeGrantBody,
   secondFactorResetRequest,
   unlinkUserBody,
@@ -484,6 +485,7 @@ describe("access bodies", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: LAST_SIGN_IN,
+      status: "active",
     };
 
     it("parses valid full response", () => {
@@ -495,9 +497,21 @@ describe("access bodies", () => {
       expect(
         listUsersResponse.safeParse({
           phoneVisible: true,
-          users: [{ ...fullUser, awaitingSetupCode: true }],
+          users: [{ ...fullUser, awaitingSetupCode: true, status: "deactivated" }],
         }).success,
       ).toBe(true);
+      expect(
+        listUsersResponse.safeParse({
+          phoneVisible: true,
+          users: [{ ...fullUser, status: null }],
+        }).success,
+      ).toBe(true);
+      expect(
+        listUsersResponse.safeParse({
+          phoneVisible: true,
+          users: [{ ...fullUser, status: "suspended" }],
+        }).success,
+      ).toBe(false);
     });
 
     it("parses each null case in the spec's table", () => {
@@ -511,6 +525,7 @@ describe("access bodies", () => {
         minor: false,
         awaitingSetupCode: true,
         lastSignedInAt: null,
+        status: "active",
       };
       expect(
         listUsersResponse.safeParse({
@@ -529,6 +544,7 @@ describe("access bodies", () => {
         minor: false,
         awaitingSetupCode: false,
         lastSignedInAt: LAST_SIGN_IN,
+        status: "active",
       };
       expect(
         listUsersResponse.safeParse({
@@ -547,6 +563,7 @@ describe("access bodies", () => {
         minor: true,
         awaitingSetupCode: false,
         lastSignedInAt: null,
+        status: "deactivated",
       };
       expect(
         listUsersResponse.safeParse({
@@ -565,6 +582,7 @@ describe("access bodies", () => {
         minor: false,
         awaitingSetupCode: false,
         lastSignedInAt: LAST_SIGN_IN,
+        status: null,
       };
       expect(
         listUsersResponse.safeParse({
@@ -592,6 +610,7 @@ describe("access bodies", () => {
         "minor",
         "awaitingSetupCode",
         "lastSignedInAt",
+        "status",
       ];
       for (const key of keys) {
         const { [key]: _, ...rest } = fullUser;
@@ -1407,5 +1426,17 @@ describe("custom role schemas (Task 3)", () => {
         extra: true,
       }).success,
     ).toBe(false);
+  });
+
+  it("memberActionBody is strict with communitySlug and userId", () => {
+    expect(memberActionBody.safeParse({ communitySlug: "ada", userId: USER }).success).toBe(true);
+    expect(
+      memberActionBody.safeParse({ communitySlug: "ada", userId: USER, extra: true }).success,
+    ).toBe(false);
+    expect(memberActionBody.safeParse({ communitySlug: "", userId: USER }).success).toBe(false);
+    expect(memberActionBody.safeParse({ communitySlug: "ada", userId: "not-uuid" }).success).toBe(
+      false,
+    );
+    expect(memberActionBody.safeParse({ communitySlug: "ada" }).success).toBe(false);
   });
 });
