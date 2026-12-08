@@ -4297,6 +4297,7 @@ describe("recordPlatformOperatorEvent", () => {
       ticket_reference: c.ticket ? "OPS-1234" : null,
       target_organisation_id: c.org ? orgId : null,
       target_community_id: c.community ? communityId : null,
+      actor_user_id: null,
     });
   });
 
@@ -4408,6 +4409,7 @@ describe("recordPlatformOperatorEvent", () => {
     }
     expect(Object.keys(row!).sort()).toEqual([
       "action",
+      "actor_user_id",
       "id",
       "occurred_at",
       "request_id",
