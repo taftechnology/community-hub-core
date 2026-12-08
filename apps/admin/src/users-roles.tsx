@@ -18,6 +18,17 @@ import { useCommunity } from "./community";
 import { directoryOrigins, readAccessToken } from "./directory";
 import { FreshCheck, useFreshCheckCalls } from "./fresh-check";
 import { CommunityEpochContext, ContactPicker, InvitationsSection } from "./invitations";
+import {
+  MEMBER_TEXT,
+  type MemberKind,
+  MemberMenu,
+  type MemberMessage,
+  type MemberState,
+  type MemberStatus,
+  MemberStatusCell,
+  memberName,
+  mayUseMemberMenu,
+} from "./member-actions";
 import { usePeopleAccess } from "./people-access";
 import {
   type EditableRole,
@@ -51,6 +62,9 @@ type UserDetailView = {
   // The day of the latest recorded sign-in anywhere on the platform, as an ISO time; null when there
   // is none, and always null for a row whose details are hidden.
   lastSignedInAt: string | null;
+  // Whether the person is a member of this organisation, and whether they may use it. Null: no
+  // membership row (a link holder), or an answer without the field.
+  status: MemberStatus;
 };
 
 type UsersView = {
@@ -222,6 +236,7 @@ function readUserItem(value: unknown): UserDetailView | undefined {
     minor: value.minor,
     awaitingSetupCode: value.minor ? false : value.awaitingSetupCode === true,
     lastSignedInAt: value.minor ? null : value.lastSignedInAt,
+    status: value.status === "active" || value.status === "deactivated" ? value.status : null,
   };
 }
 
@@ -558,20 +573,48 @@ export function UsersRolesPage() {
   // Issue set-up code: the same people may issue as may reset, and the answers use the same banner.
   const [issue, setIssue] = useState<IssueState | null>(null);
   const issueButtons = useRef(new Map<string, HTMLButtonElement>());
-  const focusBack = useRef<{ kind: "reset" | "issue"; userId: string } | null>(null);
+  const focusBack = useRef<{ kind: "reset" | "issue" | "member"; userId: string } | null>(null);
+  // Deactivate, reactivate and remove: one at a time, and not while a reset or a set-up code is open.
+  const [member, setMember] = useState<MemberState | null>(null);
+  const [memberMessage, setMemberMessage] = useState<MemberMessage | undefined>(undefined);
+  const memberMenus = useRef(new Map<string, HTMLSpanElement>());
+  // The action the dialog last showed, so its words stay while it closes.
+  const shownMember = useRef<MemberState | null>(null);
+  if (member !== null) {
+    shownMember.current = member;
+  }
 
   // When the dialog or the check has closed, focus goes back to the row's action.
   useLayoutEffect(() => {
-    if (reset !== null || issue !== null || focusBack.current === null) {
+    if (reset !== null || issue !== null || member !== null || focusBack.current === null) {
       return;
     }
-    const buttons = focusBack.current.kind === "issue" ? issueButtons : resetButtons;
-    const element = buttons.current.get(focusBack.current.userId);
+    const { kind, userId } = focusBack.current;
     focusBack.current = null;
+    const element =
+      kind === "member"
+        ? memberMenus.current.get(userId)?.querySelector("button")
+        : (kind === "issue" ? issueButtons : resetButtons).current.get(userId);
     if (element?.isConnected) {
       element.focus();
     }
-  }, [reset, issue, resetMessage]);
+  }, [reset, issue, member, resetMessage, memberMessage]);
+
+  // The row menu gives focus back to its button when it closes, after the check has taken it. So
+  // once the check for a removal is on the page, focus goes to the check's heading again.
+  const checkingMember = member?.kind === "remove" && member.phase === "fresh";
+  const memberCheck = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!checkingMember) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      memberCheck.current?.querySelector<HTMLElement>("[tabindex='-1']")?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [checkingMember]);
 
   // When the edit dialog has closed, focus goes back to the role's Edit button.
   useLayoutEffect(() => {
@@ -697,6 +740,8 @@ export function UsersRolesPage() {
     setReset(null);
     setIssue(null);
     setResetMessage(undefined);
+    setMember(null);
+    setMemberMessage(undefined);
     setEdit(null);
     setRoleMessage(undefined);
     setCreateErrors({});
@@ -985,7 +1030,7 @@ export function UsersRolesPage() {
   }
 
   function askReset(userId: string): void {
-    if (reset !== null || issue !== null) {
+    if (reset !== null || issue !== null || member !== null) {
       return;
     }
     setResetMessage(undefined);
@@ -1096,7 +1141,7 @@ export function UsersRolesPage() {
   }
 
   function askIssue(userId: string): void {
-    if (reset !== null || issue !== null) {
+    if (reset !== null || issue !== null || member !== null) {
       return;
     }
     setResetMessage(undefined);
@@ -1129,6 +1174,104 @@ export function UsersRolesPage() {
     focusBack.current = { kind: "issue", userId: issue.userId };
     setResetMessage({ kind: "done", text: ISSUE_TEXT.done });
     setIssue(null);
+  }
+
+  // Deactivate, reactivate or remove one member. An answer that arrives after the community changed
+  // is dropped, after the write and after its body is read.
+  async function sendMember(kind: MemberKind, userId: string, name: string | null): Promise<void> {
+    const mine = generation.current;
+    const isCurrent = () => generation.current === mine;
+    const finish = (message: MemberMessage): void => {
+      focusBack.current = { kind: "member", userId };
+      setMemberMessage(message);
+      setMember(null);
+    };
+    const response = await post(`/v1/access/members/${kind}`, { communitySlug: slug, userId });
+    if (!isCurrent()) {
+      return;
+    }
+    if (response === "unavailable") {
+      finish({ kind: "error", text: MEMBER_TEXT.network(kind) });
+      return;
+    }
+    if (response.status === 200) {
+      finish({ kind: "done", text: MEMBER_TEXT.done(kind, name) });
+      await load(slug, isCurrent);
+      return;
+    }
+    if (response.status === 401) {
+      setMember(null);
+      show("signed-out");
+      return;
+    }
+    if (response.status === 402) {
+      setMember(null);
+      setReadOnlyBlocked(true);
+      setNotice(undefined);
+      void refresh();
+      return;
+    }
+    if (response.status === 403 || response.status === 422) {
+      const code = await readErrorCode(response);
+      if (!isCurrent()) {
+        return;
+      }
+      let text: string = MEMBER_TEXT.cannot(kind);
+      if (response.status === 422) {
+        text = code === "self" ? MEMBER_TEXT.self(kind) : text;
+      } else if (kind === "remove" && code === "fresh_required") {
+        text = MEMBER_TEXT.second;
+      } else if (kind === "remove" && code === "recovery_session") {
+        text = MEMBER_TEXT.recovery;
+      }
+      finish({ kind: "error", text });
+      return;
+    }
+    if (response.status === 404) {
+      finish({ kind: "error", text: MEMBER_TEXT.gone });
+      await load(slug, isCurrent);
+      return;
+    }
+    finish({ kind: "error", text: MEMBER_TEXT.server });
+  }
+
+  // A choice in a row's menu. Reactivate acts at once; Deactivate asks first; Remove asks for the
+  // fresh check, and then asks.
+  function startMember(kind: MemberKind, userId: string): void {
+    if (member !== null || reset !== null || issue !== null) {
+      return;
+    }
+    const found = users?.users.find((item) => item.userId === userId);
+    const name = found === undefined ? null : memberName(found);
+    setMemberMessage(undefined);
+    if (kind === "reactivate") {
+      setMember({ kind, userId, name, phase: "sending" });
+      void sendMember(kind, userId, name);
+      return;
+    }
+    setMember({ kind, userId, name, phase: kind === "remove" ? "fresh" : "confirm" });
+  }
+
+  function cancelMember(): void {
+    if (member === null || member.phase === "sending") {
+      return;
+    }
+    focusBack.current = { kind: "member", userId: member.userId };
+    setMember(null);
+  }
+
+  function confirmMember(): void {
+    if (member === null || member.phase !== "confirm") {
+      return;
+    }
+    setMember({ ...member, phase: "sending" });
+    void sendMember(member.kind, member.userId, member.name);
+  }
+
+  // The check passed. Only the check that is still on the page moves on: one that passes after the
+  // community changed finds the state gone and does nothing.
+  function memberCheckPassed(fresh: MemberState): void {
+    setMember((current) => (current === fresh ? { ...fresh, phase: "confirm" } : current));
   }
 
   function toggle(permission: string): void {
@@ -1186,6 +1329,44 @@ export function UsersRolesPage() {
   }
   const phoneVisible = users?.phoneVisible ?? false;
 
+  // The status and the row menu of one person, on their first row.
+  const callerIsOwnerOrAdmin = access.roles.orgOwner || access.roles.orgAdmin;
+  function renderMemberCell(userId: string, user: UserDetailView | undefined) {
+    if (user === undefined) {
+      return null;
+    }
+    const allowed = mayUseMemberMenu({
+      callerId,
+      callerIsOwner,
+      callerIsOwnerOrAdmin,
+      targetId: userId,
+      targetStatus: user.status,
+      targetIsOwner: ownerIds.has(userId),
+    });
+    return (
+      <>
+        <MemberStatusCell status={user.status} />
+        {allowed && user.status !== null ? (
+          <MemberMenu
+            name={memberName(user)}
+            status={user.status}
+            allowReactivate={!hideWrites}
+            onSelect={(kind) => {
+              startMember(kind, userId);
+            }}
+            register={(element) => {
+              if (element === null) {
+                memberMenus.current.delete(userId);
+              } else {
+                memberMenus.current.set(userId, element);
+              }
+            }}
+          />
+        ) : null}
+      </>
+    );
+  }
+
   const userRows = users?.users;
   const selectableUsers = userRows ?? [];
   const grantSelectId = selectableUsers.some((user) => user.userId === grantUserId)
@@ -1223,9 +1404,55 @@ export function UsersRolesPage() {
         ) : (
           <Alert variant="destructive">{resetMessage.text}</Alert>
         )}
+        {memberMessage === undefined ? null : memberMessage.kind === "done" ? (
+          <Alert live="polite">{memberMessage.text}</Alert>
+        ) : (
+          <Alert variant="destructive">{memberMessage.text}</Alert>
+        )}
         {reset?.phase === "fresh" ? (
           <ResetFreshCheck onPassed={checkPassed} onCancel={cancelReset} />
         ) : null}
+        {member?.kind === "remove" && member.phase === "fresh" ? (
+          <div ref={memberCheck}>
+            <ResetFreshCheck
+              reason={MEMBER_TEXT.freshReason}
+              onPassed={() => {
+                memberCheckPassed(member);
+              }}
+              onCancel={cancelMember}
+            />
+          </div>
+        ) : null}
+        <ConfirmDialog
+          open={
+            (member?.kind === "deactivate" || member?.kind === "remove") &&
+            (member.phase === "confirm" || member.phase === "sending")
+          }
+          onOpenChange={(next) => {
+            if (!next && member?.phase === "confirm") {
+              cancelMember();
+            }
+          }}
+          title={
+            shownMember.current?.kind === "remove"
+              ? MEMBER_TEXT.removeTitle(shownMember.current.name)
+              : MEMBER_TEXT.deactivateTitle(shownMember.current?.name ?? null)
+          }
+          description={
+            shownMember.current?.kind === "remove"
+              ? MEMBER_TEXT.removeBody
+              : MEMBER_TEXT.deactivateBody
+          }
+          confirmLabel={
+            shownMember.current?.kind === "remove"
+              ? MEMBER_TEXT.removeAction
+              : MEMBER_TEXT.deactivate
+          }
+          cancelLabel={MEMBER_TEXT.cancel}
+          tone="danger"
+          pending={member?.phase === "sending"}
+          onConfirm={confirmMember}
+        />
         {issue?.phase === "fresh" ? (
           <ResetFreshCheck
             reason={ISSUE_TEXT.freshReason}
@@ -1302,6 +1529,9 @@ export function UsersRolesPage() {
                         ) : (
                           <span>{grantLine(grant, directory.customRoles)}</span>
                         )}
+                        {firstGrantOf.get(grant.userId) === grant.grantId
+                          ? renderMemberCell(grant.userId, user)
+                          : null}
                         {mayReset && grant.userId !== callerId ? (
                           ownerIds.has(grant.userId) && !callerIsOwner ? (
                             <span className="basis-full text-sm text-muted-foreground">
@@ -1312,7 +1542,7 @@ export function UsersRolesPage() {
                               type="button"
                               variant="outline"
                               aria-label={`${RESET_TEXT.action} for ${user ? userOptionLabel(user) : "this person"}`}
-                              disabled={reset !== null || issue !== null}
+                              disabled={reset !== null || issue !== null || member !== null}
                               focusableWhenDisabled
                               ref={(element) => {
                                 if (element === null) {
@@ -1338,7 +1568,7 @@ export function UsersRolesPage() {
                             type="button"
                             variant="outline"
                             aria-label={`${ISSUE_TEXT.action} for ${userOptionLabel(user)}`}
-                            disabled={reset !== null || issue !== null}
+                            disabled={reset !== null || issue !== null || member !== null}
                             focusableWhenDisabled
                             ref={(element) => {
                               if (element === null) {
@@ -1456,6 +1686,7 @@ export function UsersRolesPage() {
                             {link.userId} {link.personId}
                           </>
                         )}
+                        {firstGrantOf.has(link.userId) ? null : renderMemberCell(link.userId, user)}
                       </li>
                     );
                   })}

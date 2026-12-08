@@ -4482,3 +4482,843 @@ describe("Custom role name, description and edit (b2b task 6)", () => {
     expect(count(calls, "/v1/access/custom-roles/update")).toBe(1);
   });
 });
+
+describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () => {
+  const CALLER = "00000000-0000-4000-8000-0000000000c1";
+  const OTHER_OWNER = "00000000-0000-4000-8000-0000000000c2";
+  const ADMIN = "00000000-0000-4000-8000-0000000000c3";
+  const STAFF = "00000000-0000-4000-8000-0000000000c4";
+  const DORMANT = "00000000-0000-4000-8000-0000000000c5";
+  const LINKED = "00000000-0000-4000-8000-0000000000c6";
+  const HIDDEN = "00000000-0000-4000-8000-0000000000c7";
+  const DEACTIVATE_BODY =
+    "They will not be able to use any community in this organisation until they are reactivated. Their roles are kept.";
+  const REMOVE_BODY =
+    "This takes away every role and link they have in every community of this organisation. Their sign-in account and their contact record stay. This cannot be undone.";
+  const SECOND = "Your check didn't go through. Try again.";
+  const RECOVERY =
+    "You signed in with a backup code. Sign in again with your app or passkey to remove someone from the organisation.";
+  const PERMISSIONS = [
+    "access.users.view",
+    "access.roles.view",
+    "access.roles.manage",
+    "access.users.manage",
+  ];
+
+  type Status = "active" | "deactivated" | null;
+  type Person = {
+    id: string;
+    given: string;
+    family: string;
+    status: Status;
+    role: string | null;
+    scope: "organisation" | "community";
+    minor?: boolean;
+  };
+  type Call = { path: string; body: Record<string, unknown> };
+  type Answer = Response | Promise<Response>;
+
+  function person(
+    id: string,
+    given: string,
+    family: string,
+    status: Status,
+    role: string | null,
+    scope: "organisation" | "community",
+    minor = false,
+  ): Person {
+    return { id, given, family, status, role, scope, minor };
+  }
+
+  function startingPeople(): Person[] {
+    return [
+      person(CALLER, "Casey", "Caller", "active", "org_owner", "organisation"),
+      person(OTHER_OWNER, "Olive", "Owner", "active", "org_owner", "organisation"),
+      person(ADMIN, "Adam", "Admin", "active", "org_admin", "organisation"),
+      person(STAFF, "Sasha", "Staff", "active", "member", "community"),
+      person(DORMANT, "Dana", "Dormant", "deactivated", "member", "community"),
+      person(LINKED, "Lee", "Linked", null, null, "community"),
+      person(HIDDEN, "Hidden", "Child", "active", "member", "community", true),
+    ];
+  }
+
+  type Setup = {
+    userId?: string | null;
+    roles?: { communityAdmin?: boolean; orgOwner?: boolean; orgAdmin?: boolean };
+    billing?: string;
+    communities?: string[];
+    deactivate?: (call: Call) => Answer;
+    reactivate?: (call: Call) => Answer;
+    remove?: (call: Call) => Answer;
+    fresh?: (call: Call) => Answer;
+  };
+
+  function json(status: number, body: unknown): Response {
+    return new Response(JSON.stringify(body), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  // An answer whose body is read later: its status is known now, `json()` settles when told to.
+  function slowBody(status: number): { response: Response; release: (body: unknown) => void } {
+    let release!: (body: unknown) => void;
+    const body = new Promise<unknown>((resolve) => {
+      release = resolve;
+    });
+    const response = {
+      status,
+      ok: status >= 200 && status < 300,
+      headers: new Headers({ "content-type": "application/json" }),
+      json: () => body,
+    } as unknown as Response;
+    return { response, release };
+  }
+
+  function deferred() {
+    let resolve!: (value: Response) => void;
+    const promise = new Promise<Response>((done) => {
+      resolve = done;
+    });
+    return { promise, resolve };
+  }
+
+  function personId(userId: string): string {
+    return `00000000-0000-4000-8000-${userId.slice(-12)}`;
+  }
+
+  function userItem(item: Person) {
+    if (item.minor === true) {
+      return {
+        userId: item.id,
+        personId: personId(item.id),
+        name: null,
+        email: null,
+        phone: null,
+        minor: true,
+        awaitingSetupCode: false,
+        lastSignedInAt: null,
+        status: item.status,
+      };
+    }
+    return {
+      userId: item.id,
+      personId: personId(item.id),
+      name: { given: item.given, family: item.family },
+      email: `${item.given.toLowerCase()}@users.example.test`,
+      phone: null,
+      minor: false,
+      awaitingSetupCode: false,
+      lastSignedInAt: null,
+      status: item.status,
+    };
+  }
+
+  async function open(setup: Setup = {}, strict = false) {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    const people = startingPeople();
+    const calls: Call[] = [];
+    const setStatus = (userId: unknown, status: Status) => {
+      const found = people.find((item) => item.id === userId);
+      if (found !== undefined) {
+        found.status = status;
+      }
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation((input, init) => {
+      const path = String(input).replace(/^https?:\/\/[^/]+/, "");
+      const body = (typeof init?.body === "string" ? JSON.parse(init.body) : {}) as Record<
+        string,
+        unknown
+      >;
+      calls.push({ path, body });
+      const call = { path, body };
+      if (path === "/v1/access/capabilities") {
+        return Promise.resolve(
+          json(200, {
+            userId: setup.userId === undefined ? CALLER : setup.userId,
+            permissions: {
+              "people.view": true,
+              "people.manage": true,
+              "people.restricted.read": false,
+              "people.delete": false,
+              "service_times.manage": false,
+            },
+            entitlements: {
+              "people.directory": true,
+              "people.households": true,
+              "module.engagement": false,
+            },
+            roles: { communityAdmin: false, orgOwner: true, orgAdmin: false, ...setup.roles },
+          }),
+        );
+      }
+      if (path === "/v1/billing/status") {
+        return Promise.resolve(billingStatusResponse(setup.billing ?? "ok"));
+      }
+      if (path === "/v1/access/grants/list") {
+        return Promise.resolve(
+          json(200, {
+            grants: people
+              .filter((item) => item.role !== null)
+              .map((item) => ({
+                grantId: `00000000-0000-4000-8000-00000000${item.id.slice(-4)}`,
+                scope: item.scope,
+                userId: item.id,
+                roleKey: item.role,
+                customRoleId: null,
+                customRoleKey: null,
+              })),
+            customRoles: [],
+            catalogue: PERMISSIONS,
+            builtIn: [],
+            userLinks: people
+              .filter((item) => item.id === LINKED)
+              .map((item) => ({ userId: item.id, personId: personId(item.id) })),
+            permissions: PERMISSIONS,
+          }),
+        );
+      }
+      if (path === "/v1/access/users/list") {
+        return Promise.resolve(json(200, usersListResponse(people.map(userItem), false)));
+      }
+      if (path === "/v1/access/invitations/list") {
+        return Promise.resolve(json(200, { invitations: [] }));
+      }
+      if (path === "/v1/access/members/deactivate") {
+        if (setup.deactivate !== undefined) {
+          return Promise.resolve(setup.deactivate(call));
+        }
+        setStatus(body.userId, "deactivated");
+        return Promise.resolve(json(200, {}));
+      }
+      if (path === "/v1/access/members/reactivate") {
+        if (setup.reactivate !== undefined) {
+          return Promise.resolve(setup.reactivate(call));
+        }
+        setStatus(body.userId, "active");
+        return Promise.resolve(json(200, {}));
+      }
+      if (path === "/v1/access/members/remove") {
+        if (setup.remove !== undefined) {
+          return Promise.resolve(setup.remove(call));
+        }
+        const at = people.findIndex((item) => item.id === body.userId);
+        if (at >= 0) {
+          people.splice(at, 1);
+        }
+        return Promise.resolve(json(200, {}));
+      }
+      if (path === "/v1/auth/second-factor") {
+        return Promise.resolve(
+          json(200, {
+            totp: { confirmedAt: "2026-03-04T05:06:07.000Z" },
+            passkeys: [],
+            backupCodesLeft: 8,
+            freshUntil: null,
+            recoveryUntil: null,
+          }),
+        );
+      }
+      if (path === "/v1/auth/second-factor/fresh") {
+        return Promise.resolve(setup.fresh?.(call) ?? new Response(null, { status: 204 }));
+      }
+      return Promise.resolve(new Response(null, { status: 404 }));
+    });
+    installCommunitiesList(setup.communities ?? ["parish"]);
+    await router.navigate("/settings/users");
+    render(
+      strict ? (
+        <StrictMode>
+          <TestShell />
+        </StrictMode>
+      ) : (
+        <TestShell />
+      ),
+    );
+    await communitiesLoaded();
+    await screen.findAllByText("Sasha Staff");
+    return { calls, people };
+  }
+
+  function count(calls: Call[], path: string, slug?: string): number {
+    return calls.filter(
+      (call) => call.path === path && (slug === undefined || call.body.communitySlug === slug),
+    ).length;
+  }
+
+  function menuButton(name: string): HTMLElement {
+    return screen.getByRole("button", { name: `Actions for ${name}` });
+  }
+
+  function menus(): string[] {
+    return screen
+      .queryAllByRole("button", { name: /^Actions for / })
+      .map((button) => button.getAttribute("aria-label") ?? "");
+  }
+
+  async function choose(name: string, item: string): Promise<HTMLElement> {
+    const button = menuButton(name);
+    fireEvent.click(button);
+    fireEvent.click(await screen.findByRole("menuitem", { name: item }));
+    return button;
+  }
+
+  async function passCheck(): Promise<void> {
+    fireEvent.change(await screen.findByLabelText("Authenticator code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+  }
+
+  // Remove: the check, then the dialog, then the request.
+  async function confirmRemove(name: string): Promise<HTMLElement> {
+    const button = await choose(name, "Remove from organisation");
+    await passCheck();
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove" }));
+    return button;
+  }
+
+  async function confirmDeactivate(name: string): Promise<HTMLElement> {
+    const button = await choose(name, "Deactivate");
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Deactivate" }));
+    return button;
+  }
+
+  function rowOf(userId: string): HTMLElement {
+    const row = Array.from(document.querySelectorAll("li")).find((item) =>
+      item.textContent?.includes(userId),
+    );
+    if (row === undefined) {
+      throw new Error(`no row for ${userId}`);
+    }
+    return row;
+  }
+
+  // The menu's popup is drawn outside the page's regions, as the design system's own test runs it:
+  // the page and the popup are checked together.
+  async function axeMenu(popup: HTMLElement): Promise<void> {
+    const results = await axe.run([document.body.firstElementChild as HTMLElement, popup], {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(resultIds(results, "violations")).toEqual([]);
+  }
+
+  async function axeClean(): Promise<void> {
+    const results = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(resultIds(results, "violations")).toEqual([]);
+  }
+
+  // ---- status
+
+  it("shows Active or Inactive with the word, and Not a member with no menu for a link holder", async () => {
+    await open();
+    expect(within(rowOf(STAFF)).getByText("Active")).toBeTruthy();
+    expect(within(rowOf(DORMANT)).getByText("Inactive")).toBeTruthy();
+    expect(within(rowOf(HIDDEN)).getByText("Active")).toBeTruthy();
+    const linked = rowOf(LINKED);
+    expect(within(linked).getByText("Not a member")).toBeTruthy();
+    expect(within(linked).queryByText("Active")).toBeNull();
+    expect(within(linked).queryByText("Inactive")).toBeNull();
+    expect(within(linked).queryByRole("button", { name: /^Actions for / })).toBeNull();
+  });
+
+  it("shows each status once for a person", async () => {
+    await open();
+    expect(screen.getAllByText("Inactive")).toHaveLength(1);
+    expect(screen.getAllByText("Not a member")).toHaveLength(1);
+    expect(screen.getAllByText("Active")).toHaveLength(5);
+  });
+
+  // ---- the row menu
+
+  it("b2b pin 31: the menu is drawn only for an owner or admin, never on their own row, never on an owner's row for an admin, never without a membership", async () => {
+    await open({ userId: ADMIN, roles: { orgOwner: false, orgAdmin: true } });
+    expect(menus()).toEqual([
+      "Actions for Sasha Staff",
+      "Actions for Dana Dormant",
+      "Actions for this user",
+    ]);
+    expect(screen.queryByRole("button", { name: "Actions for Casey Caller" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Actions for Olive Owner" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Actions for Adam Admin" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Actions for Lee Linked" })).toBeNull();
+  });
+
+  it("an owner gets the menu on another owner's row and on an admin's, never on their own row", async () => {
+    await open();
+    expect(menus()).toEqual([
+      "Actions for Olive Owner",
+      "Actions for Adam Admin",
+      "Actions for Sasha Staff",
+      "Actions for Dana Dormant",
+      "Actions for this user",
+    ]);
+    expect(screen.queryByRole("button", { name: "Actions for Casey Caller" })).toBeNull();
+  });
+
+  it("a staff caller gets no menu", async () => {
+    await open({ roles: { orgOwner: false, orgAdmin: false } });
+    expect(menus()).toEqual([]);
+  });
+
+  it("a community admin who holds no organisation role gets no menu", async () => {
+    await open({ roles: { orgOwner: false, orgAdmin: false, communityAdmin: true } });
+    expect(menus()).toEqual([]);
+  });
+
+  it("a caller whose own id is unknown gets no menu", async () => {
+    await open({ userId: null });
+    expect(menus()).toEqual([]);
+  });
+
+  it("names the menu of a person whose details are hidden 'this user'", async () => {
+    await open();
+    expect(menuButton("this user")).toBeTruthy();
+    expect(within(rowOf(HIDDEN)).getByText("Details hidden")).toBeTruthy();
+  });
+
+  it("offers Deactivate and Remove for an active member, Reactivate and Remove for an inactive one", async () => {
+    await open();
+    fireEvent.click(menuButton("Sasha Staff"));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+      "Deactivate",
+      "Remove from organisation",
+    ]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+    fireEvent.click(menuButton("Dana Dormant"));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+      "Reactivate",
+      "Remove from organisation",
+    ]);
+  });
+
+  it("while billing is read-only offers Deactivate and Remove but not Reactivate", async () => {
+    await open({ billing: "read_only" });
+    await screen.findByText("Read-only until billing is settled");
+    fireEvent.click(menuButton("Sasha Staff"));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+      "Deactivate",
+      "Remove from organisation",
+    ]);
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+    fireEvent.click(menuButton("Dana Dormant"));
+    expect((await screen.findAllByRole("menuitem")).map((item) => item.textContent)).toEqual([
+      "Remove from organisation",
+    ]);
+  });
+
+  // ---- deactivate
+
+  it("asks first with the spec's title and body, Cancel sends nothing and focus returns to the menu button", async () => {
+    const { calls } = await open();
+    const button = await choose("Sasha Staff", "Deactivate");
+    const dialog = await screen.findByRole("dialog", { name: "Deactivate Sasha Staff?" });
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    expect(within(dialog).getByText(DEACTIVATE_BODY)).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Deactivate" })).toBeTruthy();
+    expect(count(calls, "/v1/access/members/deactivate")).toBe(0);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(count(calls, "/v1/access/members/deactivate")).toBe(0);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+  });
+
+  it("names a person whose details are hidden 'this user' in the dialog", async () => {
+    await open();
+    await choose("this user", "Deactivate");
+    expect(await screen.findByRole("dialog", { name: "Deactivate this user?" })).toBeTruthy();
+  });
+
+  it("confirming sends one request, says <name> deactivated., shows Inactive and offers Reactivate, focus on the menu button", async () => {
+    const { calls } = await open();
+    const button = await confirmDeactivate("Sasha Staff");
+    expect(await screen.findByText("Sasha Staff deactivated.")).toBeTruthy();
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(calls.filter((call) => call.path === "/v1/access/members/deactivate")).toEqual([
+      { path: "/v1/access/members/deactivate", body: { communitySlug: "parish", userId: STAFF } },
+    ]);
+    await waitFor(() => {
+      expect(within(rowOf(STAFF)).getByText("Inactive")).toBeTruthy();
+    });
+    expect(count(calls, "/v1/access/grants/list")).toBe(2);
+    expect(count(calls, "/v1/access/users/list")).toBe(2);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+    fireEvent.click(button);
+    expect(await screen.findByRole("menuitem", { name: "Reactivate" })).toBeTruthy();
+  });
+
+  it("a second click on Deactivate while the request is pending sends nothing more", async () => {
+    const answer = deferred();
+    const { calls } = await open({ deactivate: () => answer.promise });
+    await choose("Sasha Staff", "Deactivate");
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: "Deactivate" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(count(calls, "/v1/access/members/deactivate")).toBe(1);
+    await act(async () => {
+      answer.resolve(json(200, {}));
+      await answer.promise;
+    });
+    expect(await screen.findByText("Sasha Staff deactivated.")).toBeTruthy();
+    expect(count(calls, "/v1/access/members/deactivate")).toBe(1);
+  });
+
+  it("deactivate answers 403 forbidden, 422 self and 500 keep the row and say why", async () => {
+    const cases: [number, unknown, string][] = [
+      [403, { error: "forbidden" }, "You can't deactivate this person."],
+      [422, { error: "self" }, "You can't deactivate yourself."],
+      [500, { error: "x" }, "Something went wrong. Try again in a minute."],
+    ];
+    for (const [status, body, message] of cases) {
+      const { calls } = await open({ deactivate: () => json(status, body) });
+      await confirmDeactivate("Sasha Staff");
+      expect((await screen.findByRole("alert")).textContent).toBe(message);
+      expect(count(calls, "/v1/access/members/deactivate")).toBe(1);
+      expect(count(calls, "/v1/access/grants/list")).toBe(1);
+      expect(within(rowOf(STAFF)).getByText("Active")).toBeTruthy();
+      cleanup();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("a lost connection says so and keeps the row", async () => {
+    const { calls } = await open({ deactivate: () => Promise.reject(new TypeError("network")) });
+    await confirmDeactivate("Sasha Staff");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't deactivate. Check your connection and try again.",
+    );
+    expect(count(calls, "/v1/access/members/deactivate")).toBe(1);
+    expect(within(rowOf(STAFF)).getByText("Active")).toBeTruthy();
+  });
+
+  it("404 says the person is no longer a member and loads the list again", async () => {
+    const { calls } = await open({ deactivate: () => json(404, {}) });
+    await confirmDeactivate("Sasha Staff");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This person is no longer a member of the organisation.",
+    );
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list")).toBe(2);
+    });
+  });
+
+  it("402 puts the page into read-only", async () => {
+    await open({ deactivate: () => json(402, {}) });
+    await confirmDeactivate("Sasha Staff");
+    expect(await screen.findByText("Read-only until billing is settled")).toBeTruthy();
+  });
+
+  // ---- reactivate
+
+  it("Reactivate acts at once: one click, one request, <name> reactivated., badge Active", async () => {
+    const { calls } = await open();
+    const button = await choose("Dana Dormant", "Reactivate");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(await screen.findByText("Dana Dormant reactivated.")).toBeTruthy();
+    expect(calls.filter((call) => call.path === "/v1/access/members/reactivate")).toEqual([
+      { path: "/v1/access/members/reactivate", body: { communitySlug: "parish", userId: DORMANT } },
+    ]);
+    await waitFor(() => {
+      expect(within(rowOf(DORMANT)).getByText("Active")).toBeTruthy();
+    });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+  });
+
+  it("a refused reactivate says why and keeps the row inactive", async () => {
+    await open({ reactivate: () => json(403, { error: "forbidden" }) });
+    await choose("Dana Dormant", "Reactivate");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "You can't reactivate this person.",
+    );
+    expect(within(rowOf(DORMANT)).getByText("Inactive")).toBeTruthy();
+  });
+
+  // ---- remove
+
+  it("b2b pin 32: Remove asks for the fresh check first, then the dialog, and sends nothing until the dialog is confirmed", async () => {
+    const { calls } = await open();
+    const button = await choose("Sasha Staff", "Remove from organisation");
+    const heading = await screen.findByRole("heading", { name: "Confirm it's you" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(count(calls, "/v1/access/members/remove")).toBe(0);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+
+    await passCheck();
+    const dialog = await screen.findByRole("dialog", {
+      name: "Remove Sasha Staff from the organisation?",
+    });
+    await waitFor(() => {
+      expect(dialog.contains(document.activeElement)).toBe(true);
+    });
+    expect(within(dialog).getByText(REMOVE_BODY)).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Confirm it's you" })).toBeNull();
+    expect(count(calls, "/v1/auth/second-factor/fresh")).toBe(1);
+    expect(count(calls, "/v1/access/members/remove")).toBe(0);
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(count(calls, "/v1/access/members/remove")).toBe(0);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+  });
+
+  it("cancelling the check sends nothing and returns focus to the menu button", async () => {
+    const { calls } = await open();
+    const button = await choose("Sasha Staff", "Remove from organisation");
+    await screen.findByRole("heading", { name: "Confirm it's you" });
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("heading", { name: "Confirm it's you" })).toBeNull();
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(count(calls, "/v1/access/members/remove")).toBe(0);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(button);
+    });
+  });
+
+  it("confirming sends one request, says <name> removed from the organisation. and drops the row", async () => {
+    const { calls } = await open();
+    await confirmRemove("Sasha Staff");
+    expect(await screen.findByText("Sasha Staff removed from the organisation.")).toBeTruthy();
+    expect(calls.filter((call) => call.path === "/v1/access/members/remove")).toEqual([
+      { path: "/v1/access/members/remove", body: { communitySlug: "parish", userId: STAFF } },
+    ]);
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Actions for Sasha Staff" })).toBeNull();
+    });
+    expect(count(calls, "/v1/access/grants/list")).toBe(2);
+    expect(count(calls, "/v1/access/users/list")).toBe(2);
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a second click on Remove while the request is pending sends nothing more", async () => {
+    const answer = deferred();
+    const { calls } = await open({ remove: () => answer.promise });
+    await choose("Sasha Staff", "Remove from organisation");
+    await passCheck();
+    const dialog = await screen.findByRole("dialog");
+    const confirm = within(dialog).getByRole("button", { name: "Remove" });
+    fireEvent.click(confirm);
+    fireEvent.click(confirm);
+    expect(count(calls, "/v1/access/members/remove")).toBe(1);
+    await act(async () => {
+      answer.resolve(json(200, {}));
+      await answer.promise;
+    });
+    expect(await screen.findByText("Sasha Staff removed from the organisation.")).toBeTruthy();
+    expect(count(calls, "/v1/access/members/remove")).toBe(1);
+  });
+
+  it("403 fresh_required says the check did not go through and the row stays", async () => {
+    const { calls } = await open({ remove: () => json(403, { error: "fresh_required" }) });
+    await confirmRemove("Sasha Staff");
+    expect((await screen.findByRole("alert")).textContent).toBe(SECOND);
+    expect(count(calls, "/v1/access/members/remove")).toBe(1);
+    expect(count(calls, "/v1/access/grants/list")).toBe(1);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(within(rowOf(STAFF)).getByText("Active")).toBeTruthy();
+  });
+
+  it("403 recovery_session tells them to sign in again with an app or passkey and the row stays", async () => {
+    const { calls } = await open({ remove: () => json(403, { error: "recovery_session" }) });
+    await confirmRemove("Sasha Staff");
+    expect((await screen.findByRole("alert")).textContent).toBe(RECOVERY);
+    expect(count(calls, "/v1/access/members/remove")).toBe(1);
+    expect(within(rowOf(STAFF)).getByText("Active")).toBeTruthy();
+  });
+
+  it("remove answers 403 forbidden, 422 self and 500 keep the row and say why", async () => {
+    const cases: [number, unknown, string][] = [
+      [403, { error: "forbidden" }, "You can't remove this person."],
+      [422, { error: "self" }, "You can't remove yourself."],
+      [500, { error: "x" }, "Something went wrong. Try again in a minute."],
+    ];
+    for (const [status, body, message] of cases) {
+      const { calls } = await open({ remove: () => json(status, body) });
+      await confirmRemove("Sasha Staff");
+      expect((await screen.findByRole("alert")).textContent).toBe(message);
+      expect(count(calls, "/v1/access/members/remove")).toBe(1);
+      expect(within(rowOf(STAFF)).getByText("Active")).toBeTruthy();
+      cleanup();
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("a lost connection on remove says so and keeps the row", async () => {
+    await open({ remove: () => Promise.reject(new TypeError("network")) });
+    await confirmRemove("Sasha Staff");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "Couldn't remove. Check your connection and try again.",
+    );
+    expect(within(rowOf(STAFF)).getByText("Active")).toBeTruthy();
+  });
+
+  it("404 on remove says the person is no longer a member and loads the list again", async () => {
+    const { calls } = await open({ remove: () => json(404, {}) });
+    await confirmRemove("Sasha Staff");
+    expect((await screen.findByRole("alert")).textContent).toBe(
+      "This person is no longer a member of the organisation.",
+    );
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list")).toBe(2);
+    });
+  });
+
+  it("a wrong code in the check keeps the check open and sends no removal", async () => {
+    const { calls } = await open({ fresh: () => new Response(null, { status: 401 }) });
+    await choose("Sasha Staff", "Remove from organisation");
+    await passCheck();
+    await screen.findByRole("alert");
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByRole("heading", { name: "Confirm it's you" })).toBeTruthy();
+    expect(count(calls, "/v1/access/members/remove")).toBe(0);
+  });
+
+  it("the Reset two-factor button stays on the row beside the new menu", async () => {
+    await open();
+    expect(
+      within(rowOf(STAFF)).getByRole("button", { name: "Reset two-factor for Sasha Staff" }),
+    ).toBeTruthy();
+  });
+
+  // ---- accessibility and StrictMode
+
+  it("passes axe with the menu open", async () => {
+    await open();
+    fireEvent.click(menuButton("Sasha Staff"));
+    await screen.findByRole("menuitem", { name: "Deactivate" });
+    await axeMenu(screen.getByRole("menu"));
+  });
+
+  it("passes axe with the Deactivate dialog open", async () => {
+    await open();
+    await choose("Sasha Staff", "Deactivate");
+    await screen.findByRole("dialog");
+    await axeClean();
+  });
+
+  it("passes axe with the check and the Remove dialog open", async () => {
+    await open();
+    await choose("Sasha Staff", "Remove from organisation");
+    await screen.findByRole("heading", { name: "Confirm it's you" });
+    await axeClean();
+    await passCheck();
+    await screen.findByRole("dialog");
+    await axeClean();
+  });
+
+  it("renders and deactivates once under StrictMode", async () => {
+    const { calls } = await open({}, true);
+    expect(menus()).toHaveLength(5);
+    await confirmDeactivate("Sasha Staff");
+    expect(await screen.findByText("Sasha Staff deactivated.")).toBeTruthy();
+    expect(count(calls, "/v1/access/members/deactivate")).toBe(1);
+  });
+
+  // ---- stale answers: each guard has its own test
+
+  it("b2b pin 31g1: an answer that arrives after the community changed does nothing", async () => {
+    const answer = deferred();
+    const { calls } = await open({
+      communities: ["parish", "cathedral"],
+      deactivate: () => answer.promise,
+    });
+    await confirmDeactivate("Sasha Staff");
+    expect(count(calls, "/v1/access/members/deactivate")).toBe(1);
+    chooseCommunity("cathedral");
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list", "cathedral")).toBe(1);
+    });
+    await screen.findAllByText("Sasha Staff");
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    await act(async () => {
+      answer.resolve(json(200, {}));
+      await answer.promise;
+    });
+    expect(screen.queryByText("Sasha Staff deactivated.")).toBeNull();
+    expect(count(calls, "/v1/access/grants/list")).toBe(2);
+    expect(count(calls, "/v1/access/users/list")).toBe(2);
+  });
+
+  it("b2b pin 31g2: a refusal whose body is read after the community changed shows nothing", async () => {
+    const slow = slowBody(403);
+    const { calls } = await open({
+      communities: ["parish", "cathedral"],
+      remove: () => slow.response,
+    });
+    await confirmRemove("Sasha Staff");
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/members/remove")).toBe(1);
+    });
+    chooseCommunity("cathedral");
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list", "cathedral")).toBe(1);
+    });
+    await screen.findAllByText("Sasha Staff");
+    await act(async () => {
+      slow.release({ error: "fresh_required" });
+      await Promise.resolve();
+    });
+    await act(async () => {});
+    expect(screen.queryByText(SECOND)).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(count(calls, "/v1/access/grants/list")).toBe(2);
+  });
+
+  it("b2b pin 31g3: a check that passes after the community changed opens no dialog", async () => {
+    const answer = deferred();
+    const { calls } = await open({
+      communities: ["parish", "cathedral"],
+      fresh: () => answer.promise,
+    });
+    await choose("Sasha Staff", "Remove from organisation");
+    await passCheck();
+    await waitFor(() => {
+      expect(count(calls, "/v1/auth/second-factor/fresh")).toBe(1);
+    });
+    chooseCommunity("cathedral");
+    await waitFor(() => {
+      expect(count(calls, "/v1/access/grants/list", "cathedral")).toBe(1);
+    });
+    await screen.findAllByText("Sasha Staff");
+    expect(screen.queryByRole("heading", { name: "Confirm it's you" })).toBeNull();
+    await act(async () => {
+      answer.resolve(new Response(null, { status: 204 }));
+      await answer.promise;
+    });
+    await act(async () => {});
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(count(calls, "/v1/access/members/remove")).toBe(0);
+  });
+});
