@@ -119,7 +119,7 @@ export function SignIn({ deps }: SignInProps) {
         </Button>
       </div>
       <div>
-        <a href="#/enrol" className="text-sm text-primary underline-offset-4 hover:underline">
+        <a href="#/enrol" className="text-sm text-primary-ink underline-offset-4 hover:underline">
           {SIGN_IN_ENROL_LINK}
         </a>
       </div>
