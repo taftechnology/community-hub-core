@@ -5,6 +5,13 @@ import { defineAuditAction, defineAuditPurpose } from "@community-hub/kernel/mod
 defineAuditAction("tenancy.community.added");
 defineAuditPurpose("tenancy.community.added");
 
+// Written at the organisation's scope when an operator suspends or unsuspends one of its
+// communities, so its owners see it (spec D3). The actor is a support operator.
+defineAuditAction("tenancy.community.suspended");
+defineAuditPurpose("tenancy.community.suspended");
+defineAuditAction("tenancy.community.unsuspended");
+defineAuditPurpose("tenancy.community.unsuspended");
+
 export { ImplicitOrganisationError } from "../domain/error.js";
 export {
   createImplicitOrganisation,
@@ -50,3 +57,17 @@ export {
   isVerticalPackKey,
 } from "../domain/community-input.js";
 export { VERTICAL_PACKS, type VerticalPack } from "../domain/packs.js";
+export {
+  findCommunityLifecycle,
+  isCommunitySuspended,
+  organisationSuspensionState,
+  suspendCommunity,
+  unsuspendCommunity,
+  type SuspendResult,
+  type UnsuspendResult,
+} from "../infrastructure/lifecycle.js";
+export {
+  isSuspensionReason,
+  SUSPENSION_REASONS,
+  type SuspensionReason,
+} from "../domain/suspension.js";

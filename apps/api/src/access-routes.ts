@@ -39,7 +39,7 @@ import {
   type AppTransaction,
 } from "@community-hub/db";
 import { bundle, catalogue, decide } from "@community-hub/policy";
-import { findCommunityBySlug } from "@community-hub/tenancy";
+import { findCommunityBySlug, isCommunitySuspended } from "@community-hub/tenancy";
 import {
   deleteSetupCode,
   formatSetupCode,
@@ -1218,12 +1218,19 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           entitlementEntries,
         ) as CapabilitiesResponse["entitlements"];
 
+        // Asked only after the caller is known to hold a grant here, so a stranger learns nothing
+        // about this community. It names the community, not the organisation.
+        const suspended = await deps.checkout("platform", (sql) =>
+          isCommunitySuspended(sql, scope),
+        );
+
         const response: CapabilitiesResponse = {
           // The caller's own id, from their session, never another person's.
           userId: actor.userId,
           permissions: perms.permissions,
           entitlements,
           roles: perms.roles,
+          suspended,
         };
 
         return Response.json(response);

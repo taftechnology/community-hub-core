@@ -20,6 +20,7 @@ import { getInviteToken } from "./invite-token";
 import { findActiveId, useSidebarItems } from "./nav";
 import { ScreenTitleProvider, useScreenTitleContext } from "./screen-title";
 import { signOut } from "./sign-out";
+import { SuspendedBanner } from "./suspended-banner";
 import { useNarrowViewport } from "./use-narrow-viewport";
 
 function ShellLayoutInner() {
@@ -152,6 +153,7 @@ function ShellLayoutInner() {
         <>
           {/* The accept screen stays mounted when its own answer fills the list. */}
           {showAccept ? null : <BillingBanner />}
+          {showAccept ? null : <SuspendedBanner />}
           <Outlet />
         </>
       )}

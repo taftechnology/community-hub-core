@@ -74,8 +74,8 @@ type OpsSql = Parameters<typeof startOperatorEnrolment>[0];
 type AppSql = Parameters<typeof withUnscopedAppTransaction>[0];
 
 // `ops.directory.view` and `ops.communities.view` are the same check for the same three roles. The
-// directory route keeps asking for the first; only the new read routes ask for the second. The three
-// community writes belong to `platform_admin` alone, and `platform_admin` still holds neither the
+// directory route keeps asking for the first; only the new read routes ask for the second. The
+// community writes (create, edit, type add, suspend and unsuspend) belong to `platform_admin` alone, and `platform_admin` still holds neither the
 // reset nor the set-up code, so the operator who marks a first owner is never the one who issues
 // the code (spec "Rules touched", separation of duties).
 export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map([
@@ -87,6 +87,7 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.communities.create",
       "ops.communities.edit",
       "ops.community_types.manage",
+      "ops.communities.lifecycle",
     ],
   ],
   ["platform_support", ["ops.directory.view", "ops.communities.view"]],

@@ -11,6 +11,11 @@ import {
   opsCommunityCreateBody,
   opsCommunityCreateOptionsBody,
   opsCommunityCreateResponse,
+  opsCommunityLifecycleOptionsBody,
+  opsCommunitySuspendBody,
+  opsCommunitySuspendResponse,
+  opsCommunityUnsuspendBody,
+  opsCommunityUnsuspendResponse,
   opsCommunityTypeCreateBody,
   opsCommunityTypesListBody,
   opsCommunityTypesListResponse,
@@ -47,6 +52,7 @@ import {
   rolesResponse,
   sessionEndBody,
   sessionRefreshBody,
+  SUSPENSION_REASON_KEYS,
 } from "./ops.js";
 
 describe("ops request schemas", () => {
@@ -754,6 +760,61 @@ describe("ops support set-up code schemas", () => {
       expect(opsOrganisationDetailResponse.safeParse({ ...detail, owner: "x" }).success).toBe(
         false,
       );
+    });
+
+    it("suspend and unsuspend bodies are strict, take a ticket and a passkey, and name no organisation", () => {
+      const suspend = {
+        communityId: COMMUNITY,
+        reason: "non_payment",
+        ticketReference: "SUP-1234",
+        assertion,
+      };
+      expect(opsCommunitySuspendBody.safeParse(suspend).success).toBe(true);
+      expect(opsCommunitySuspendBody.safeParse({ ...suspend, extra: 1 }).success).toBe(false);
+      expect(opsCommunitySuspendBody.safeParse({ ...suspend, reason: "because" }).success).toBe(
+        false,
+      );
+      expect(opsCommunitySuspendBody.safeParse({ ...suspend, communityId: "x" }).success).toBe(
+        false,
+      );
+      for (const missing of ["communityId", "reason", "ticketReference", "assertion"]) {
+        const without: Record<string, unknown> = { ...suspend };
+        delete without[missing];
+        expect(opsCommunitySuspendBody.safeParse(without).success, missing).toBe(false);
+      }
+      expect(opsCommunitySuspendBody.safeParse({ ...suspend, ticketReference: "no" }).success).toBe(
+        false,
+      );
+      for (const reason of SUSPENSION_REASON_KEYS) {
+        expect(opsCommunitySuspendBody.safeParse({ ...suspend, reason }).success).toBe(true);
+      }
+
+      const unsuspend = { communityId: COMMUNITY, ticketReference: "SUP-1234", assertion };
+      expect(opsCommunityUnsuspendBody.safeParse(unsuspend).success).toBe(true);
+      expect(opsCommunityUnsuspendBody.safeParse({ ...unsuspend, reason: "other" }).success).toBe(
+        false,
+      );
+      const noTicket: Record<string, unknown> = { ...unsuspend };
+      delete noTicket.ticketReference;
+      expect(opsCommunityUnsuspendBody.safeParse(noTicket).success).toBe(false);
+      expect(opsCommunityLifecycleOptionsBody.safeParse({}).success).toBe(true);
+      expect(opsCommunityLifecycleOptionsBody.safeParse({ extra: 1 }).success).toBe(false);
+    });
+
+    it("the suspend and unsuspend answers are strict", () => {
+      expect(opsCommunitySuspendResponse.safeParse({ billing: "paused" }).success).toBe(true);
+      expect(
+        opsCommunitySuspendResponse.safeParse({ billing: "failed", audit: "failed" }).success,
+      ).toBe(true);
+      expect(opsCommunitySuspendResponse.safeParse({ billing: "resumed" }).success).toBe(false);
+      expect(
+        opsCommunitySuspendResponse.safeParse({ billing: "paused", audit: "ok" }).success,
+      ).toBe(false);
+      expect(opsCommunityUnsuspendResponse.safeParse({ billing: "resumed" }).success).toBe(true);
+      expect(opsCommunityUnsuspendResponse.safeParse({ billing: "paused" }).success).toBe(false);
+      expect(
+        opsCommunityUnsuspendResponse.safeParse({ billing: "unchanged", extra: 1 }).success,
+      ).toBe(false);
     });
   });
 });

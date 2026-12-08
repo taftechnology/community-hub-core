@@ -13,6 +13,7 @@ export default defineModule({
     "ops.communities.create",
     "ops.communities.edit",
     "ops.community_types.manage",
+    "ops.communities.lifecycle",
     "ops.second_factor.reset",
     "ops.second_factor.setup_code",
   ],

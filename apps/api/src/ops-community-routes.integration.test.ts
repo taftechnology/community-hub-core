@@ -280,6 +280,63 @@ describe("the ops community routes (create, edit and the type list) against Post
     });
   }
 
+  async function lifecycleAssertion(operator: Operator): Promise<AssertionBody> {
+    const answer = await post("/v1/ops/communities/lifecycle/options", operator.token, {});
+    expect(answer.status).toBe(200);
+    const parsed = opsPasskeyAuthenticateOptionsResponse.parse(JSON.parse(answer.text));
+    const rows = await direct<{ id: string }[]>`
+      select id from identity.passkey_challenges
+      where challenge = ${Buffer.from(parsed.challenge, "base64url")}
+    `;
+    challengeIds.push(rows[0]?.id ?? "");
+    return assertionFor(operator.credential, parsed.challenge);
+  }
+
+  async function suspend(
+    operator: Operator,
+    communityId: string,
+    overrides: { reason?: string; ticketReference?: string | null } = {},
+  ): Promise<Answer> {
+    const assertion = await lifecycleAssertion(operator);
+    return post("/v1/ops/communities/suspend", operator.token, {
+      communityId,
+      reason: overrides.reason ?? "non_payment",
+      ...(overrides.ticketReference === null
+        ? {}
+        : { ticketReference: overrides.ticketReference ?? TICKET }),
+      assertion,
+    });
+  }
+
+  async function unsuspend(operator: Operator, communityId: string): Promise<Answer> {
+    const assertion = await lifecycleAssertion(operator);
+    return post("/v1/ops/communities/unsuspend", operator.token, {
+      communityId,
+      ticketReference: TICKET,
+      assertion,
+    });
+  }
+
+  async function suspensionOf(communityId: string): Promise<{
+    suspended_at: Date | null;
+    suspended_reason: string | null;
+  }> {
+    const rows = await direct<{ suspended_at: Date | null; suspended_reason: string | null }[]>`
+      select suspended_at, suspended_reason from platform.communities where id = ${communityId}::uuid
+    `;
+    return rows[0] ?? { suspended_at: null, suspended_reason: null };
+  }
+
+  async function suspensionHistory(
+    communityId: string,
+  ): Promise<{ action: string; reason: string | null; operator_user_id: string }[]> {
+    return direct`
+      select action, reason, operator_user_id::text as operator_user_id
+      from platform.community_suspension_events
+      where community_id = ${communityId}::uuid order by occurred_at, id
+    `;
+  }
+
   function names(label: string): { org: string; com: string } {
     const suffix = newId().replaceAll("-", "").slice(-6);
     return { org: `oc-${label}-${tag}-${suffix}-org`, com: `oc-${label}-${tag}-${suffix}-com` };
@@ -529,6 +586,11 @@ describe("the ops community routes (create, edit and the type list) against Post
       ]);
     }
     for (const orgId of orgIds) {
+      // The platform role cannot delete suspension history (append-only); the migrator can.
+      await direct`
+        delete from platform.community_suspension_events
+        where community_id in (select id from platform.communities where organisation_id = ${orgId}::uuid)
+      `;
       await platform`delete from platform.communities where organisation_id = ${orgId}::uuid`;
       await platform`delete from platform.organisations where id = ${orgId}::uuid`;
     }
@@ -1134,5 +1196,163 @@ describe("the ops community routes (create, edit and the type list) against Post
     expect(legacy?.name).toBeNull();
     expect(legacy?.communities[0]).toMatchObject({ name: null, typeKey: "church" });
     await platformRows(made.slugs);
+  });
+  describe("suspend and unsuspend (spec D3)", () => {
+    async function madeCommunity(label: string): Promise<{
+      organisationId: string;
+      communityId: string;
+      slugs: { org: string; com: string };
+    }> {
+      const made = newOrgInput(label, ownerAddress(label));
+      const created = await create(admin, made.input);
+      expect(created.status).toBe(200);
+      const body = JSON.parse(created.text) as { organisationId: string; communityId: string };
+      await platformRows(made.slugs);
+      return { ...body, slugs: made.slugs };
+    }
+
+    it("suspends and unsuspends end to end: columns, history, the organisation's audit rows and one event each", async () => {
+      const made = await madeCommunity("susp");
+      const scope = { orgId: made.organisationId, communityId: made.communityId };
+
+      const suspended = await suspend(admin, made.communityId);
+      expect(suspended.status).toBe(200);
+      expect(suspended.cacheControl).toBe("no-store");
+      expect(JSON.parse(suspended.text)).toEqual({ billing: "unchanged" });
+      const state = await suspensionOf(made.communityId);
+      expect(state.suspended_at?.toISOString()).toBe(baseNow.toISOString());
+      expect(state.suspended_reason).toBe("non_payment");
+      expect(await suspensionHistory(made.communityId)).toEqual([
+        { action: "suspend", reason: "non_payment", operator_user_id: admin.userId },
+      ]);
+      expect(
+        (await auditActions(scope)).filter((a) => a.action === "tenancy.community.suspended"),
+      ).toEqual([
+        {
+          action: "tenancy.community.suspended",
+          actor_kind: "support",
+          actor_id: admin.userId,
+          target_ids: [made.communityId],
+          purpose: "tenancy.community.suspended",
+        },
+      ]);
+      const events = (await operatorEvents("community_suspend", admin.userId)).filter(
+        (e) => e.target_community_id === made.communityId,
+      );
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({
+        target_organisation_id: made.organisationId,
+        target_community_id: made.communityId,
+        ticket_reference: TICKET,
+        request_id: REQUEST_ID,
+      });
+
+      // A second suspend is refused before it writes anything, an operator event included.
+      const again = await suspend(admin, made.communityId, { reason: "abuse" });
+      expect(again.status).toBe(409);
+      expect(JSON.parse(again.text)).toEqual({ error: "already_suspended" });
+      expect(
+        (await operatorEvents("community_suspend", admin.userId)).filter(
+          (e) => e.target_community_id === made.communityId,
+        ),
+      ).toHaveLength(1);
+      expect((await suspensionOf(made.communityId)).suspended_reason).toBe("non_payment");
+      expect(await suspensionHistory(made.communityId)).toHaveLength(1);
+
+      const resumed = await unsuspend(admin, made.communityId);
+      expect(resumed.status).toBe(200);
+      expect(JSON.parse(resumed.text)).toEqual({ billing: "unchanged" });
+      expect(await suspensionOf(made.communityId)).toEqual({
+        suspended_at: null,
+        suspended_reason: null,
+      });
+      expect((await suspensionHistory(made.communityId)).map((row) => row.action)).toEqual([
+        "suspend",
+        "unsuspend",
+      ]);
+      expect(
+        (await auditActions(scope)).filter((a) => a.action === "tenancy.community.unsuspended"),
+      ).toHaveLength(1);
+      expect(
+        (await operatorEvents("community_unsuspend", admin.userId)).filter(
+          (e) => e.target_community_id === made.communityId,
+        ),
+      ).toHaveLength(1);
+
+      const notSuspended = await unsuspend(admin, made.communityId);
+      expect(notSuspended.status).toBe(409);
+      expect(JSON.parse(notSuspended.text)).toEqual({ error: "not_suspended" });
+      expect(
+        (await operatorEvents("community_unsuspend", admin.userId)).filter(
+          (e) => e.target_community_id === made.communityId,
+        ),
+      ).toHaveLength(1);
+    });
+
+    it("a failing tenant audit write leaves the suspension in place and answers audit: failed", async () => {
+      const made = await madeCommunity("suspaudit");
+      failAppCheckouts = 1;
+      const answer = await suspend(admin, made.communityId, { reason: "client_request" });
+      expect(answer.status).toBe(200);
+      expect(JSON.parse(answer.text)).toEqual({ billing: "unchanged", audit: "failed" });
+      expect((await suspensionOf(made.communityId)).suspended_reason).toBe("client_request");
+      expect(await suspensionHistory(made.communityId)).toHaveLength(1);
+      expect(
+        (await auditActions({ orgId: made.organisationId, communityId: made.communityId })).filter(
+          (a) => a.action === "tenancy.community.suspended",
+        ),
+      ).toHaveLength(0);
+      expect(logged.join("\n")).not.toContain(SEAM_TEXT);
+    });
+
+    it("refuses support, a stale assertion and a missing ticket, and writes nothing (spec setting 9)", async () => {
+      const made = await madeCommunity("suspauth");
+
+      // Support cannot even ask for a challenge, and a suspend with one of the admin's is 403.
+      expect((await post("/v1/ops/communities/lifecycle/options", support.token, {})).status).toBe(
+        403,
+      );
+      const bySupport = await post("/v1/ops/communities/suspend", support.token, {
+        communityId: made.communityId,
+        reason: "other",
+        ticketReference: TICKET,
+        assertion: await lifecycleAssertion(admin),
+      });
+      expect(bySupport.status).toBe(403);
+
+      const stale = await post("/v1/ops/communities/suspend", admin.token, {
+        communityId: made.communityId,
+        reason: "other",
+        ticketReference: TICKET,
+        assertion: assertionFor(admin.credential, b64(new TextEncoder().encode("not-issued"))),
+      });
+      expect(stale.status).toBe(403);
+      expect(JSON.parse(stale.text)).toEqual({ error: "fresh_required" });
+
+      const noTicket = await suspend(admin, made.communityId, { ticketReference: null });
+      expect(noTicket.status).toBe(400);
+
+      expect((await suspensionOf(made.communityId)).suspended_at).toBeNull();
+      expect(await suspensionHistory(made.communityId)).toHaveLength(0);
+      expect(
+        (await operatorEvents("community_suspend", admin.userId)).filter(
+          (e) => e.target_community_id === made.communityId,
+        ),
+      ).toHaveLength(0);
+
+      const missing = await suspend(admin, newId());
+      expect(missing.status).toBe(404);
+    });
+
+    it("writes the operator event before the change: when it cannot be written, nothing is suspended (spec setting 5)", async () => {
+      const made = await madeCommunity("suspevfail");
+      await failEventsFor("community_suspend");
+      const answer = await suspend(admin, made.communityId);
+      expect(answer.status).toBe(503);
+      expect(JSON.parse(answer.text)).toEqual({ error: "unavailable" });
+      expect((await suspensionOf(made.communityId)).suspended_at).toBeNull();
+      expect(await suspensionHistory(made.communityId)).toHaveLength(0);
+      expect(answer.text).not.toContain(SEAM_TEXT);
+    });
   });
 });

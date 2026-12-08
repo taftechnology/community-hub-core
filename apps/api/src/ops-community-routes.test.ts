@@ -12,11 +12,14 @@ import { withRequest } from "@community-hub/kernel";
 import {
   createCommunityType,
   findCommunityBySlug,
+  findCommunityLifecycle,
   findCommunityOrganisationId,
   findOrganisationBySlug,
   getOrganisation,
   listCommunityTypes,
   resolveOrCreateCommunity,
+  suspendCommunity,
+  unsuspendCommunity,
   updateCommunity,
   updateOrganisation,
 } from "@community-hub/tenancy";
@@ -45,6 +48,9 @@ vi.mock("@community-hub/tenancy", async (importOriginal) => ({
   getOrganisation: vi.fn(),
   listCommunityTypes: vi.fn(),
   createCommunityType: vi.fn(),
+  findCommunityLifecycle: vi.fn(),
+  suspendCommunity: vi.fn(),
+  unsuspendCommunity: vi.fn(),
 }));
 vi.mock("@community-hub/db", async (importOriginal) => ({
   ...(await importOriginal()),
@@ -66,6 +72,9 @@ const mUpdateCommunity = vi.mocked(updateCommunity);
 const mGetOrg = vi.mocked(getOrganisation);
 const mListTypes = vi.mocked(listCommunityTypes);
 const mCreateType = vi.mocked(createCommunityType);
+const mLifecycle = vi.mocked(findCommunityLifecycle);
+const mSuspend = vi.mocked(suspendCommunity);
+const mUnsuspend = vi.mocked(unsuspendCommunity);
 const mBootstrap = vi.mocked(bootstrapFirstOwner);
 const mWithApp = vi.mocked(withAppTransaction);
 const mAudit = vi.mocked(appendAuditEvent);
@@ -216,6 +225,9 @@ beforeEach(() => {
   mCreateType.mockResolvedValue({ ok: true });
   mListTypes.mockResolvedValue([]);
   mBootstrap.mockResolvedValue("created");
+  mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: false });
+  mSuspend.mockResolvedValue({ ok: true, organisationId: ORG });
+  mUnsuspend.mockResolvedValue({ ok: true, organisationId: ORG });
   mWithApp.mockImplementation((_sql, _scope, fn) => fn({} as never));
   mAudit.mockResolvedValue({ id: "a", seq: "1" });
 });
@@ -224,7 +236,21 @@ const VIEW_ROUTES: [string, unknown][] = [
   ["/v1/ops/organisations/get", { organisationId: ORG }],
   ["/v1/ops/community-types/list", {}],
 ];
+const SUSPEND_BODY = {
+  communityId: COMMUNITY,
+  reason: "non_payment",
+  ticketReference: TICKET,
+  assertion: ASSERTION,
+};
+const UNSUSPEND_BODY = {
+  communityId: COMMUNITY,
+  ticketReference: TICKET,
+  assertion: ASSERTION,
+};
 const WRITE_ROUTES: [string, unknown][] = [
+  ["/v1/ops/communities/lifecycle/options", {}],
+  ["/v1/ops/communities/suspend", SUSPEND_BODY],
+  ["/v1/ops/communities/unsuspend", UNSUSPEND_BODY],
   ["/v1/ops/communities/create/options", {}],
   ["/v1/ops/communities/create", NEW_BODY],
   ["/v1/ops/organisations/update", { organisationId: ORG, name: "New name" }],
@@ -250,7 +276,7 @@ describe("every new route is a POST on a fixed path", () => {
 });
 
 describe("the permission map (spec setting 1)", () => {
-  it("gives the three writes only to platform_admin, and the view to the three roles", () => {
+  it("gives the four writes only to platform_admin, and the view to the three roles", () => {
     const admin = DEFAULT_OPS_PERMISSIONS.get("platform_admin") ?? [];
     const support = DEFAULT_OPS_PERMISSIONS.get("platform_support") ?? [];
     const security = DEFAULT_OPS_PERMISSIONS.get("platform_security") ?? [];
@@ -258,6 +284,7 @@ describe("the permission map (spec setting 1)", () => {
       "ops.communities.create",
       "ops.communities.edit",
       "ops.community_types.manage",
+      "ops.communities.lifecycle",
     ]) {
       expect(admin).toContain(permission);
       expect(support).not.toContain(permission);
@@ -844,5 +871,233 @@ describe("the read routes", () => {
     const answer = await call("/v1/ops/community-types/list", {});
     expect(answer.status).toBe(503);
     expect(answer.text).not.toContain("host.internal");
+  });
+});
+
+describe("suspend and unsuspend (spec D3, settings 9 and 10)", () => {
+  it("answers the options route with a challenge for the operator's own passkey", async () => {
+    const answer = await call("/v1/ops/communities/lifecycle/options", {});
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({
+      challenge: "AQID",
+      rpId: HOST,
+      userVerification: "required",
+    });
+    expect(mBegin).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ challengeUserId: OPERATOR, userVerification: "required" }),
+    );
+    expect(answer.cacheControl).toBe("no-store");
+  });
+
+  it("only platform_admin may suspend or unsuspend; support and security get 403 and nothing is written", async () => {
+    for (const role of ["platform_support", "platform_security"]) {
+      mSession.mockResolvedValue(sessionFor([role]));
+      for (const [path, body] of [
+        ["/v1/ops/communities/lifecycle/options", {}],
+        ["/v1/ops/communities/suspend", SUSPEND_BODY],
+        ["/v1/ops/communities/unsuspend", UNSUSPEND_BODY],
+      ] as const) {
+        expect((await call(path, body)).status, `${role} ${path}`).toBe(403);
+      }
+    }
+    expect(mVerify).not.toHaveBeenCalled();
+    expect(mEvent).not.toHaveBeenCalled();
+    expect(mSuspend).not.toHaveBeenCalled();
+    expect(mUnsuspend).not.toHaveBeenCalled();
+  });
+
+  for (const [path, body] of [
+    ["/v1/ops/communities/suspend", SUSPEND_BODY],
+    ["/v1/ops/communities/unsuspend", UNSUSPEND_BODY],
+  ] as const) {
+    describe(path, () => {
+      it("answers fresh_required and writes nothing without a valid assertion", async () => {
+        mVerify.mockResolvedValue(null);
+        const answer = await call(path, body);
+        expect(answer.status).toBe(403);
+        expect(JSON.parse(answer.text)).toEqual({ error: "fresh_required" });
+        expect(mLifecycle).not.toHaveBeenCalled();
+        expect(mEvent).not.toHaveBeenCalled();
+        expect(mSuspend).not.toHaveBeenCalled();
+        expect(mUnsuspend).not.toHaveBeenCalled();
+        expect(mAudit).not.toHaveBeenCalled();
+      });
+
+      it("refuses when the role was removed before the assertion, and writes nothing", async () => {
+        mSession
+          .mockResolvedValueOnce(sessionFor(["platform_admin"]))
+          .mockResolvedValueOnce(sessionFor(["platform_support"]));
+        expect((await call(path, body)).status).toBe(403);
+        expect(mEvent).not.toHaveBeenCalled();
+        expect(mSuspend).not.toHaveBeenCalled();
+        expect(mUnsuspend).not.toHaveBeenCalled();
+      });
+
+      it("needs a ticket: a missing or malformed one is 400, before the passkey", async () => {
+        const without: Record<string, unknown> = { ...body };
+        delete without.ticketReference;
+        expect((await call(path, without)).status).toBe(400);
+        expect((await call(path, { ...body, ticketReference: "no" })).status).toBe(400);
+        expect(mVerify).not.toHaveBeenCalled();
+        expect(mEvent).not.toHaveBeenCalled();
+      });
+
+      it("answers 404 for a community that does not exist, before any event", async () => {
+        mLifecycle.mockResolvedValue(null);
+        const answer = await call(path, body);
+        expect(answer.status).toBe(404);
+        expect(JSON.parse(answer.text)).toEqual({ error: "not_found" });
+        expect(mEvent).not.toHaveBeenCalled();
+      });
+
+      it("answers 503 and writes nothing when the operator event cannot be written", async () => {
+        mLifecycle.mockResolvedValue({
+          organisationId: ORG,
+          suspended: path.endsWith("/unsuspend"),
+        });
+        mEvent.mockRejectedValue(new Error("insert failed"));
+        const answer = await call(path, body);
+        expect(answer.status).toBe(503);
+        expect(mSuspend).not.toHaveBeenCalled();
+        expect(mUnsuspend).not.toHaveBeenCalled();
+        expect(mAudit).not.toHaveBeenCalled();
+      });
+    });
+  }
+
+  it("suspend: reads first, writes the event with both ids and the ticket, then the change, then the tenant audit row", async () => {
+    const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(answer.status).toBe(200);
+    expect(answer.cacheControl).toBe("no-store");
+    expect(JSON.parse(answer.text)).toEqual({ billing: "unchanged" });
+
+    expect(mEvent).toHaveBeenCalledTimes(1);
+    expect(mEvent.mock.calls[0]?.[1]).toEqual({
+      operatorUserId: OPERATOR,
+      action: "community_suspend",
+      targetOrganisationId: ORG,
+      targetCommunityId: COMMUNITY,
+      ticketReference: TICKET,
+      requestId: REQUEST_ID,
+      now: NOW,
+    });
+    expect(mSuspend).toHaveBeenCalledWith(expect.anything(), {
+      communityId: COMMUNITY,
+      reason: "non_payment",
+      operatorUserId: OPERATOR,
+      now: NOW,
+    });
+    expect(mWithApp).toHaveBeenCalledWith(
+      expect.anything(),
+      { orgId: ORG, communityId: COMMUNITY },
+      expect.any(Function),
+    );
+    expect(mAudit).toHaveBeenCalledTimes(1);
+    expect(mAudit.mock.calls[0]?.[1]).toMatchObject({
+      actorKind: "support",
+      actorId: OPERATOR,
+      action: "tenancy.community.suspended",
+      purpose: "tenancy.community.suspended",
+      targetIds: [COMMUNITY],
+    });
+    const order = [mLifecycle, mEvent, mSuspend, mAudit].map(
+      (mock) => mock.mock.invocationCallOrder[0] as number,
+    );
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it("suspend: already suspended answers 409 before any operator event or change", async () => {
+    mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: true });
+    const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(answer.status).toBe(409);
+    expect(JSON.parse(answer.text)).toEqual({ error: "already_suspended" });
+    expect(mEvent).not.toHaveBeenCalled();
+    expect(mSuspend).not.toHaveBeenCalled();
+    expect(mAudit).not.toHaveBeenCalled();
+  });
+
+  it("suspend: a lost race after the event answers 409 and writes no audit row (the event stays)", async () => {
+    mSuspend.mockResolvedValue({ ok: false, error: "already_suspended" });
+    const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(answer.status).toBe(409);
+    expect(JSON.parse(answer.text)).toEqual({ error: "already_suspended" });
+    expect(mEvent).toHaveBeenCalledTimes(1);
+    expect(mAudit).not.toHaveBeenCalled();
+  });
+
+  it("suspend: a failing tenant audit write leaves the suspension in place and answers audit: failed", async () => {
+    mAudit.mockRejectedValue(new Error("audit down at host.internal"));
+    const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "unchanged", audit: "failed" });
+    expect(mSuspend).toHaveBeenCalledTimes(1);
+    expect(logged.join("\n")).not.toContain("host.internal");
+  });
+
+  it("suspend: a failing platform write answers 503 with no detail", async () => {
+    mSuspend.mockRejectedValue(new Error("db down at host.internal"));
+    const answer = await call("/v1/ops/communities/suspend", SUSPEND_BODY);
+    expect(answer.status).toBe(503);
+    expect(answer.text).not.toContain("host.internal");
+    expect(mAudit).not.toHaveBeenCalled();
+  });
+
+  it("suspend: an unknown reason is a 400 before the passkey", async () => {
+    const answer = await call("/v1/ops/communities/suspend", {
+      ...SUSPEND_BODY,
+      reason: "because",
+    });
+    expect(answer.status).toBe(400);
+    expect(mVerify).not.toHaveBeenCalled();
+  });
+
+  it("unsuspend: reads first, writes the event, clears the suspension, writes the tenant audit row", async () => {
+    mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: true });
+    const answer = await call("/v1/ops/communities/unsuspend", UNSUSPEND_BODY);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "unchanged" });
+    expect(mEvent.mock.calls[0]?.[1]).toMatchObject({
+      action: "community_unsuspend",
+      targetOrganisationId: ORG,
+      targetCommunityId: COMMUNITY,
+      ticketReference: TICKET,
+    });
+    expect(mUnsuspend).toHaveBeenCalledWith(expect.anything(), {
+      communityId: COMMUNITY,
+      operatorUserId: OPERATOR,
+      now: NOW,
+    });
+    expect(mAudit.mock.calls[0]?.[1]).toMatchObject({
+      actorKind: "support",
+      actorId: OPERATOR,
+      action: "tenancy.community.unsuspended",
+      purpose: "tenancy.community.unsuspended",
+      targetIds: [COMMUNITY],
+    });
+  });
+
+  it("unsuspend: not suspended answers 409 before any operator event", async () => {
+    mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: false });
+    const answer = await call("/v1/ops/communities/unsuspend", UNSUSPEND_BODY);
+    expect(answer.status).toBe(409);
+    expect(JSON.parse(answer.text)).toEqual({ error: "not_suspended" });
+    expect(mEvent).not.toHaveBeenCalled();
+    expect(mUnsuspend).not.toHaveBeenCalled();
+  });
+
+  it("unsuspend: a failing tenant audit write answers audit: failed and the change stands", async () => {
+    mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: true });
+    mAudit.mockRejectedValue(new Error("audit down"));
+    const answer = await call("/v1/ops/communities/unsuspend", UNSUSPEND_BODY);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ billing: "unchanged", audit: "failed" });
+    expect(mUnsuspend).toHaveBeenCalledTimes(1);
+  });
+
+  it("the ops contract lists the same four reasons the tenancy module does", async () => {
+    const { SUSPENSION_REASONS } = await import("@community-hub/tenancy");
+    const { SUSPENSION_REASON_KEYS } = await import("@community-hub/contracts/ops");
+    expect([...SUSPENSION_REASON_KEYS]).toEqual([...SUSPENSION_REASONS]);
   });
 });

@@ -13,6 +13,10 @@ const db = vi.hoisted(() => ({
   withAppTransaction: vi.fn(),
 }));
 
+const tenancy = vi.hoisted(() => ({
+  isCommunitySuspended: vi.fn(),
+}));
+
 vi.mock("@community-hub/access", () => ({
   holdsAnyGrant: access.holdsAnyGrant,
 }));
@@ -26,6 +30,15 @@ vi.mock("@community-hub/billing", async () => {
   };
 });
 
+vi.mock("@community-hub/tenancy", async () => {
+  const actual =
+    await vi.importActual<typeof import("@community-hub/tenancy")>("@community-hub/tenancy");
+  return {
+    ...actual,
+    isCommunitySuspended: tenancy.isCommunitySuspended,
+  };
+});
+
 vi.mock("@community-hub/db", async () => {
   const actual = await vi.importActual<typeof import("@community-hub/db")>("@community-hub/db");
   return {
@@ -34,7 +47,12 @@ vi.mock("@community-hub/db", async () => {
   };
 });
 
-import { guardWrite, type BillingGuardDeps } from "./billing-guard.js";
+import {
+  assertCommunityWritable,
+  CommunitySuspended,
+  guardWrite,
+  type BillingGuardDeps,
+} from "./billing-guard.js";
 import type { Role } from "./checkout.js";
 
 const ORG = "00000000-0000-4000-8000-000000000010";
@@ -66,6 +84,8 @@ describe("billing-guard", () => {
     access.holdsAnyGrant.mockReset();
     billing.assertWritable.mockReset();
     db.withAppTransaction.mockReset();
+    tenancy.isCommunitySuspended.mockReset();
+    tenancy.isCommunitySuspended.mockResolvedValue(false);
 
     db.withAppTransaction.mockImplementation(
       async (_sql: unknown, _scope: unknown, fn: (tx: unknown) => Promise<unknown>) => fn({}),
@@ -229,5 +249,96 @@ describe("billing-guard", () => {
     expect(await res?.text()).toBe("");
     expect(logCalls).toHaveLength(1);
     expect(logCalls[0]?.message).toBe("billing_write_blocked");
+  });
+  describe("suspension (spec D3, setting 10)", () => {
+    const scope = { orgId: ORG, communityId: COMMUNITY };
+    const write = { billing: "write", pattern: "/v1/access/grants" } as const;
+
+    it("answers 423 community_suspended for a grant holder, and the check is per community", async () => {
+      tenancy.isCommunitySuspended.mockResolvedValueOnce(true);
+      const res = await guardWrite(makeDeps(), scope, USER, write);
+
+      expect(res?.status).toBe(423);
+      expect(res?.headers.get("content-type")).toContain("application/json");
+      expect(await res?.json()).toEqual({ error: "community_suspended" });
+      // The question names the community and its organisation, never the organisation alone.
+      expect(tenancy.isCommunitySuspended).toHaveBeenCalledWith(expect.anything(), scope);
+    });
+
+    it("logs the blocked write by path and organisation only", async () => {
+      tenancy.isCommunitySuspended.mockResolvedValueOnce(true);
+      await guardWrite(makeDeps(), scope, USER, write);
+
+      expect(logCalls).toEqual([
+        {
+          message: "community_write_blocked",
+          fields: { path: "/v1/access/grants", organisationId: ORG },
+        },
+      ]);
+    });
+
+    it("answers 402, not 423, when billing is read-only and the community is suspended", async () => {
+      billing.assertWritable.mockRejectedValueOnce(new BillingReadOnly("read_only"));
+      tenancy.isCommunitySuspended.mockResolvedValue(true);
+      const res = await guardWrite(makeDeps(), scope, USER, write);
+
+      expect(res?.status).toBe(402);
+      expect(await res?.text()).toBe("");
+    });
+
+    it("never reads suspension for a caller with no grant: a non-member gets the normal null, not 423", async () => {
+      access.holdsAnyGrant.mockResolvedValueOnce(false);
+      tenancy.isCommunitySuspended.mockResolvedValue(true);
+      const res = await guardWrite(makeDeps(), scope, USER, write);
+
+      expect(res).toBeNull();
+      expect(tenancy.isCommunitySuspended).not.toHaveBeenCalled();
+    });
+
+    it("never reads suspension on a read or exempt route", async () => {
+      tenancy.isCommunitySuspended.mockResolvedValue(true);
+      expect(
+        await guardWrite(makeDeps(), scope, USER, { billing: "read", pattern: "/r" }),
+      ).toBeNull();
+      expect(
+        await guardWrite(makeDeps(), scope, USER, { billing: "exempt", pattern: "/e" }),
+      ).toBeNull();
+      expect(tenancy.isCommunitySuspended).not.toHaveBeenCalled();
+    });
+
+    it("answers 503 when the suspension read fails", async () => {
+      tenancy.isCommunitySuspended.mockRejectedValueOnce(new Error("platform db outage"));
+      const res = await guardWrite(makeDeps(), scope, USER, write);
+
+      expect(res?.status).toBe(503);
+      expect(await res?.text()).toBe("");
+    });
+
+    it("lets a sweep through a suspended community with { suspension: 'ignore' }, and still honours billing", async () => {
+      tenancy.isCommunitySuspended.mockResolvedValue(true);
+      expect(await guardWrite(makeDeps(), scope, USER, write, { suspension: "ignore" })).toBeNull();
+      expect(tenancy.isCommunitySuspended).not.toHaveBeenCalled();
+
+      billing.assertWritable.mockRejectedValueOnce(new BillingReadOnly("read_only"));
+      const res = await guardWrite(makeDeps(), scope, USER, write, { suspension: "ignore" });
+      expect(res?.status).toBe(402);
+    });
+
+    it("assertCommunityWritable: billing first, then suspension, with the platform role", async () => {
+      tenancy.isCommunitySuspended.mockResolvedValue(true);
+      billing.assertWritable.mockRejectedValueOnce(new BillingReadOnly("none"));
+      await expect(assertCommunityWritable(makeDeps(), scope)).rejects.toBeInstanceOf(
+        BillingReadOnly,
+      );
+      expect(tenancy.isCommunitySuspended).not.toHaveBeenCalled();
+
+      await expect(assertCommunityWritable(makeDeps(), scope)).rejects.toBeInstanceOf(
+        CommunitySuspended,
+      );
+      await expect(
+        assertCommunityWritable(makeDeps(), scope, { suspension: "ignore" }),
+      ).resolves.toBeUndefined();
+      expect(checkoutRoles.every((role) => role === "platform")).toBe(true);
+    });
   });
 });

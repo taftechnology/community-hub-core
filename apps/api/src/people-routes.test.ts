@@ -11,6 +11,7 @@ const identity = vi.hoisted(() => ({
 
 const tenancy = vi.hoisted(() => ({
   findCommunityBySlug: vi.fn(),
+  isCommunitySuspended: vi.fn(async () => false),
 }));
 
 const access = vi.hoisted(() => ({

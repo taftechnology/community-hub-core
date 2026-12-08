@@ -1,4 +1,5 @@
 import { clearAccessToken, directoryOrigins, readAccessToken } from "./directory";
+import { markCommunitySuspended } from "./suspended-communities";
 
 export type BillingState = "invoiced" | "none" | "ok" | "retrying" | "grace" | "read_only";
 
@@ -159,6 +160,28 @@ export async function authCall(
   }
 }
 
+// A write the service refused because the community is suspended: remember which community, so the
+// banner shows. The caller still gets the whole answer: only a copy is read here.
+async function noteSuspension(response: Response, body: unknown): Promise<void> {
+  try {
+    const answer: unknown = await response.clone().json();
+    const slug =
+      typeof body === "object" && body !== null && "communitySlug" in body
+        ? (body as { communitySlug: unknown }).communitySlug
+        : undefined;
+    if (
+      typeof answer === "object" &&
+      answer !== null &&
+      (answer as { error?: unknown }).error === "community_suspended" &&
+      typeof slug === "string"
+    ) {
+      markCommunitySuspended(slug);
+    }
+  } catch {
+    // An answer that is not JSON marks nothing.
+  }
+}
+
 async function send(
   path: string,
   body: unknown,
@@ -181,6 +204,9 @@ async function send(
     });
     if (response.status === 401) {
       clearAccessToken();
+    }
+    if (response.status === 423) {
+      await noteSuspension(response, body);
     }
     return response;
   } catch {

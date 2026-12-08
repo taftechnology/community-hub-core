@@ -115,6 +115,9 @@ POST /v1/ops/organisations/get ops exempt
 POST /v1/ops/community-types/list ops exempt
 POST /v1/ops/communities/create/options ops exempt
 POST /v1/ops/communities/create ops exempt
+POST /v1/ops/communities/lifecycle/options ops exempt
+POST /v1/ops/communities/suspend ops exempt
+POST /v1/ops/communities/unsuspend ops exempt
 POST /v1/ops/organisations/update ops exempt
 POST /v1/ops/communities/update ops exempt
 POST /v1/ops/community-types/create ops exempt

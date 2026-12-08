@@ -1,12 +1,17 @@
 import {
   opsCommunityCreateBody,
   opsCommunityCreateOptionsBody,
+  opsCommunityLifecycleOptionsBody,
+  opsCommunitySuspendBody,
   opsCommunityTypeCreateBody,
   opsCommunityTypesListBody,
+  opsCommunityUnsuspendBody,
   opsCommunityUpdateBody,
   opsOrganisationGetBody,
   opsOrganisationUpdateBody,
   type OpsCommunityCreateResponse,
+  type OpsCommunitySuspendResponse,
+  type OpsCommunityUnsuspendResponse,
   type OpsOrganisationDetailResponse,
 } from "@community-hub/contracts/ops";
 import type { KmsPort } from "@community-hub/crypto";
@@ -21,11 +26,14 @@ import { getRequestContext } from "@community-hub/kernel";
 import {
   createCommunityType,
   findCommunityBySlug,
+  findCommunityLifecycle,
   findCommunityOrganisationId,
   findOrganisationBySlug,
   getOrganisation,
   listCommunityTypes,
   resolveOrCreateCommunity,
+  suspendCommunity,
+  unsuspendCommunity,
   updateCommunity,
   updateOrganisation,
 } from "@community-hub/tenancy";
@@ -60,11 +68,13 @@ export const COMMUNITIES_VIEW = "ops.communities.view";
 export const COMMUNITIES_CREATE = "ops.communities.create";
 export const COMMUNITIES_EDIT = "ops.communities.edit";
 export const COMMUNITY_TYPES_MANAGE = "ops.community_types.manage";
+export const COMMUNITIES_LIFECYCLE = "ops.communities.lifecycle";
 
 const viewRule: OpsRule = { permission: COMMUNITIES_VIEW };
 const createRule: OpsRule = { permission: COMMUNITIES_CREATE };
 const editRule: OpsRule = { permission: COMMUNITIES_EDIT };
 const typesRule: OpsRule = { permission: COMMUNITY_TYPES_MANAGE };
+const lifecycleRule: OpsRule = { permission: COMMUNITIES_LIFECYCLE };
 
 function error(status: number, code: string): Response {
   return jsonResponse(status, { error: code });
@@ -83,6 +93,13 @@ const UPDATE_STATUS = {
   type_unknown: 400,
   pack_unknown: 400,
   not_found: 404,
+} as const;
+
+const LIFECYCLE_STATUS = {
+  not_found: 404,
+  already_suspended: 409,
+  not_suspended: 409,
+  reason_invalid: 400,
 } as const;
 
 const TYPE_STATUS = {
@@ -120,6 +137,34 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
       return true;
     } catch {
       deps.log(`ops_community_event_failed:${input.action}`);
+      return false;
+    }
+  }
+
+  /**
+   * The organisation's own audit row for a suspend or unsuspend, at its scope, so its owners see it.
+   * True when written. A failure is logged by action only: the change has already committed.
+   */
+  async function writeLifecycleAudit(
+    scope: { orgId: string; communityId: string },
+    operatorUserId: string,
+    action: "tenancy.community.suspended" | "tenancy.community.unsuspended",
+  ): Promise<boolean> {
+    try {
+      await deps.appCheckout("app", (app) =>
+        withAppTransaction(app, scope, (tx) =>
+          appendAuditEvent(tx, {
+            actorKind: "support",
+            actorId: operatorUserId,
+            action,
+            purpose: action,
+            targetIds: [scope.communityId],
+          }),
+        ),
+      );
+      return true;
+    } catch {
+      deps.log(`ops_community_audit_failed:${action}`);
       return false;
     }
   }
@@ -359,6 +404,183 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
           return stage === "owner" || stage === "audit"
             ? error(500, "incomplete")
             : error(503, "unavailable");
+        }
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/communities/lifecycle/options",
+      surface: "ops",
+      billing: "exempt",
+      handle: (request) =>
+        handlePasskeyOptions(guard, request, lifecycleRule, opsCommunityLifecycleOptionsBody),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/communities/suspend",
+      surface: "ops",
+      billing: "exempt",
+      // Suspend (spec D3). The order of the checks:
+      //   1 Origin  2 session, role, permission  3 body  4 passkey  5 role read again
+      //   6 read the community (404, or 409 already_suspended before anything is written)
+      //   7 operator event  8 the change and its history row (one platform transaction)
+      //   9 the organisation's own audit row. Step 9 failing does not undo step 8: the answer
+      //   carries audit: "failed", and the operator event and history row are the record.
+      handle: async (request) => {
+        const operator = await requireOperator(guard, request, lifecycleRule);
+        if (operator instanceof Response) {
+          return operator;
+        }
+        const body = await readJson(request, opsCommunitySuspendBody);
+        if (body === undefined) {
+          return empty(400);
+        }
+        let stage = "passkey";
+        try {
+          const denied = await verifyAssertionAndRecheck(
+            guard,
+            operator,
+            body.assertion,
+            lifecycleRule,
+            (next) => {
+              stage = next;
+            },
+          );
+          if (denied !== null) {
+            return denied;
+          }
+
+          stage = "read";
+          const state = await deps.checkout("platform", (sql) =>
+            findCommunityLifecycle(sql, body.communityId),
+          );
+          if (state === null) {
+            return error(404, "not_found");
+          }
+          if (state.suspended) {
+            return error(409, "already_suspended");
+          }
+
+          stage = "event";
+          const recorded = await recordEvent({
+            operatorUserId: operator.userId,
+            action: "community_suspend",
+            targetOrganisationId: state.organisationId,
+            targetCommunityId: body.communityId,
+            ticketReference: body.ticketReference,
+          });
+          if (!recorded) {
+            return error(503, "unavailable");
+          }
+
+          stage = "platform";
+          const result = await deps.checkout("platform", (sql) =>
+            suspendCommunity(sql, {
+              communityId: body.communityId,
+              reason: body.reason,
+              operatorUserId: operator.userId,
+              now: deps.now(),
+            }),
+          );
+          if (!result.ok) {
+            // A lost race: the community was suspended after the read. The event stays.
+            return error(LIFECYCLE_STATUS[result.error], result.error);
+          }
+
+          const audit = await writeLifecycleAudit(
+            { orgId: result.organisationId, communityId: body.communityId },
+            operator.userId,
+            "tenancy.community.suspended",
+          );
+          // The billing reconcile joins here with the billing task; until then nothing changes.
+          const answer: OpsCommunitySuspendResponse = {
+            billing: "unchanged",
+            ...(audit ? {} : { audit: "failed" as const }),
+          };
+          return jsonResponse(200, answer);
+        } catch {
+          deps.log(`ops_community_suspend_failed:${stage}`);
+          return error(503, "unavailable");
+        }
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/communities/unsuspend",
+      surface: "ops",
+      billing: "exempt",
+      handle: async (request) => {
+        const operator = await requireOperator(guard, request, lifecycleRule);
+        if (operator instanceof Response) {
+          return operator;
+        }
+        const body = await readJson(request, opsCommunityUnsuspendBody);
+        if (body === undefined) {
+          return empty(400);
+        }
+        let stage = "passkey";
+        try {
+          const denied = await verifyAssertionAndRecheck(
+            guard,
+            operator,
+            body.assertion,
+            lifecycleRule,
+            (next) => {
+              stage = next;
+            },
+          );
+          if (denied !== null) {
+            return denied;
+          }
+
+          stage = "read";
+          const state = await deps.checkout("platform", (sql) =>
+            findCommunityLifecycle(sql, body.communityId),
+          );
+          if (state === null) {
+            return error(404, "not_found");
+          }
+          if (!state.suspended) {
+            return error(409, "not_suspended");
+          }
+
+          stage = "event";
+          const recorded = await recordEvent({
+            operatorUserId: operator.userId,
+            action: "community_unsuspend",
+            targetOrganisationId: state.organisationId,
+            targetCommunityId: body.communityId,
+            ticketReference: body.ticketReference,
+          });
+          if (!recorded) {
+            return error(503, "unavailable");
+          }
+
+          stage = "platform";
+          const result = await deps.checkout("platform", (sql) =>
+            unsuspendCommunity(sql, {
+              communityId: body.communityId,
+              operatorUserId: operator.userId,
+              now: deps.now(),
+            }),
+          );
+          if (!result.ok) {
+            return error(LIFECYCLE_STATUS[result.error], result.error);
+          }
+
+          const audit = await writeLifecycleAudit(
+            { orgId: result.organisationId, communityId: body.communityId },
+            operator.userId,
+            "tenancy.community.unsuspended",
+          );
+          const answer: OpsCommunityUnsuspendResponse = {
+            billing: "unchanged",
+            ...(audit ? {} : { audit: "failed" as const }),
+          };
+          return jsonResponse(200, answer);
+        } catch {
+          deps.log(`ops_community_unsuspend_failed:${stage}`);
+          return error(503, "unavailable");
         }
       },
     },

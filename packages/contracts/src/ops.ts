@@ -268,3 +268,43 @@ export const opsCommunityTypeCreateBody = z.strictObject({
   label: shortText,
   defaultVerticalPack: shortText,
 });
+
+// Suspend and unsuspend a community (spec D3). Both are POSTs with the ids in the body, a ticket and a
+// fresh passkey of the operator, and answer what happened to the organisation's Stripe collection. The
+// reasons are the four the database checks list; a test in the API pins that they match.
+export const SUSPENSION_REASON_KEYS = ["non_payment", "client_request", "abuse", "other"] as const;
+
+export const opsCommunityLifecycleOptionsBody = passkeyAuthenticateOptionsBody;
+
+export const opsCommunitySuspendBody = z.strictObject({
+  communityId: uuid,
+  reason: z.enum(SUSPENSION_REASON_KEYS),
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsCommunitySuspendBody = z.infer<typeof opsCommunitySuspendBody>;
+
+export const opsCommunityUnsuspendBody = z.strictObject({
+  communityId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsCommunityUnsuspendBody = z.infer<typeof opsCommunityUnsuspendBody>;
+
+// `audit: "failed"` means the suspension stands but its row in the organisation's own audit log could
+// not be written; the operator event and the history row are then the record.
+export const opsCommunitySuspendResponse = z.strictObject({
+  billing: z.enum(["paused", "unchanged", "failed"]),
+  audit: z.literal("failed").optional(),
+});
+
+export type OpsCommunitySuspendResponse = z.infer<typeof opsCommunitySuspendResponse>;
+
+export const opsCommunityUnsuspendResponse = z.strictObject({
+  billing: z.enum(["resumed", "unchanged", "failed"]),
+  audit: z.literal("failed").optional(),
+});
+
+export type OpsCommunityUnsuspendResponse = z.infer<typeof opsCommunityUnsuspendResponse>;
