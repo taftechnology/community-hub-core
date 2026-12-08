@@ -1379,6 +1379,7 @@ describe("ops flow integration", () => {
             name: string | null;
             typeKey: string;
             typeLabel: string;
+            suspended: boolean;
           }>;
         }>;
         truncated: boolean;
@@ -1396,9 +1397,10 @@ describe("ops flow integration", () => {
       expect(org.communities).toHaveLength(1);
       const comm = org.communities[0]!;
       expect(Object.keys(comm).sort()).toEqual(
-        ["id", "name", "slug", "typeKey", "typeLabel"].sort(),
+        ["id", "name", "slug", "suspended", "typeKey", "typeLabel"].sort(),
       );
       expect(comm.name).toBeNull();
+      expect(comm.suspended).toBe(false);
       expect(comm.typeKey).toBe("church");
       expect(comm.typeLabel).toBe("Parish / church");
       expect(comm.id).toBe(testCommId);

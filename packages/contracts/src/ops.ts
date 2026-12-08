@@ -113,6 +113,7 @@ export const directoryCommunitySchema = z.strictObject({
   name: z.string().nullable(),
   typeKey: z.string(),
   typeLabel: z.string(),
+  suspended: z.boolean(),
 });
 
 export const directoryOrganisationSchema = z.strictObject({

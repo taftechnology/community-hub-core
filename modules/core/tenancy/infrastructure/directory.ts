@@ -6,6 +6,8 @@ export type DirectoryCommunity = {
   name: string | null;
   typeKey: string;
   typeLabel: string;
+  // Whether the community is suspended. The reason and time are on the organisation's detail.
+  suspended: boolean;
 };
 
 export type DirectoryOrganisation = {
@@ -57,9 +59,11 @@ export async function listDirectory(platform: Sql | TransactionSql): Promise<Dir
       name: string | null;
       type_key: string;
       type_label: string;
+      suspended: boolean;
     }[]
   >`
-    select c.id, c.organisation_id, c.slug, c.name, c.type_key, t.label as type_label
+    select c.id, c.organisation_id, c.slug, c.name, c.type_key, t.label as type_label,
+           c.suspended_at is not null as suspended
     from platform.communities c
     join platform.community_types t on t.key = c.type_key
     where c.organisation_id = any(${orgIds}::uuid[])
@@ -79,6 +83,7 @@ export async function listDirectory(platform: Sql | TransactionSql): Promise<Dir
       name: row.name,
       typeKey: row.type_key,
       typeLabel: row.type_label,
+      suspended: row.suspended,
     });
   }
 

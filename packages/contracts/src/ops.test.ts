@@ -256,6 +256,7 @@ describe("ops response schemas", () => {
               name: "Parish A",
               typeKey: "church",
               typeLabel: "Parish / church",
+              suspended: false,
             },
             {
               id: "comm-2",
@@ -263,6 +264,7 @@ describe("ops response schemas", () => {
               name: null,
               typeKey: "church",
               typeLabel: "Parish / church",
+              suspended: true,
             },
           ],
         },
@@ -323,6 +325,7 @@ describe("ops response schemas", () => {
                 name: null,
                 typeKey: "church",
                 typeLabel: "Church",
+                suspended: false,
                 extra: 1,
               },
             ],
@@ -342,6 +345,24 @@ describe("ops response schemas", () => {
             kind: "charity",
             region: "ap-southeast-2",
             communities: [{ id: "comm-1" }],
+          },
+        ],
+        truncated: false,
+      }).success,
+    ).toBe(false);
+    // A community without `suspended`
+    expect(
+      directoryResponse.safeParse({
+        organisations: [
+          {
+            id: "org-1",
+            slug: "acme",
+            name: null,
+            kind: "charity",
+            region: "ap-southeast-2",
+            communities: [
+              { id: "comm-1", slug: "a", name: null, typeKey: "church", typeLabel: "Church" },
+            ],
           },
         ],
         truncated: false,

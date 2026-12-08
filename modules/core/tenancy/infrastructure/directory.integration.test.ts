@@ -65,6 +65,12 @@ describe("listDirectory", () => {
               (${comm3Id}, ${org2Id}, ${`${prefix}-a-1`}, 'au', null)
           `;
 
+          await tx`
+            update platform.communities
+            set suspended_at = now(), suspended_reason = 'other'
+            where id = ${comm1Id}
+          `;
+
           const result = await listDirectory(tx);
           const orgs = result.organisations.filter((o) => o.slug.startsWith(prefix));
 
@@ -94,6 +100,7 @@ describe("listDirectory", () => {
             "name",
             "typeKey",
             "typeLabel",
+            "suspended",
           ]);
 
           expect(orgs[1]?.communities).toHaveLength(2);
@@ -105,6 +112,7 @@ describe("listDirectory", () => {
             "name",
             "typeKey",
             "typeLabel",
+            "suspended",
           ]);
           expect(Object.keys(orgs[1]!.communities[1]!)).toEqual([
             "id",
@@ -112,14 +120,18 @@ describe("listDirectory", () => {
             "name",
             "typeKey",
             "typeLabel",
+            "suspended",
           ]);
           // The type label comes from the type list; a community made today has the default type.
           expect(orgs[1]?.communities[0]).toMatchObject({
             name: null,
             typeKey: "church",
             typeLabel: "Parish / church",
+            suspended: false,
           });
-          expect(orgs[1]?.communities[1]).toMatchObject({ name: "Second" });
+          // Only the community with a suspension time is marked.
+          expect(orgs[1]?.communities[1]).toMatchObject({ name: "Second", suspended: true });
+          expect(orgs[0]?.communities[0]?.suspended).toBe(false);
 
           throw sentinel;
         });
