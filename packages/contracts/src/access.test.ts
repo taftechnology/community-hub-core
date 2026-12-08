@@ -18,6 +18,8 @@ import {
   issueSetupCodeRequest,
   issueSetupCodeResponse,
   linkUserBody,
+  listCommunitiesBody,
+  listCommunitiesResponse,
   listGrantsBody,
   listInvitationsBody,
   listInvitationsResponse,
@@ -468,6 +470,7 @@ describe("access bodies", () => {
   });
 
   describe("listUsersResponse", () => {
+    const LAST_SIGN_IN = "2026-12-07T01:02:03.000Z";
     const fullUser = {
       userId: USER,
       personId: PERSON,
@@ -476,6 +479,7 @@ describe("access bodies", () => {
       phone: "+61491570006",
       minor: false,
       awaitingSetupCode: false,
+      lastSignedInAt: LAST_SIGN_IN,
     };
 
     it("parses valid full response", () => {
@@ -502,6 +506,7 @@ describe("access bodies", () => {
         phone: null,
         minor: false,
         awaitingSetupCode: true,
+        lastSignedInAt: null,
       };
       expect(
         listUsersResponse.safeParse({
@@ -519,6 +524,7 @@ describe("access bodies", () => {
         phone: "+61491570006",
         minor: false,
         awaitingSetupCode: false,
+        lastSignedInAt: LAST_SIGN_IN,
       };
       expect(
         listUsersResponse.safeParse({
@@ -536,6 +542,7 @@ describe("access bodies", () => {
         phone: null,
         minor: true,
         awaitingSetupCode: false,
+        lastSignedInAt: null,
       };
       expect(
         listUsersResponse.safeParse({
@@ -553,6 +560,7 @@ describe("access bodies", () => {
         phone: null,
         minor: false,
         awaitingSetupCode: false,
+        lastSignedInAt: LAST_SIGN_IN,
       };
       expect(
         listUsersResponse.safeParse({
@@ -579,6 +587,7 @@ describe("access bodies", () => {
         "phone",
         "minor",
         "awaitingSetupCode",
+        "lastSignedInAt",
       ];
       for (const key of keys) {
         const { [key]: _, ...rest } = fullUser;
@@ -707,6 +716,25 @@ describe("access bodies", () => {
           users: [{ ...fullUser, awaitingSetupCode: null }],
         }).success,
       ).toBe(false);
+    });
+
+    it("lastSignedInAt is an ISO instant or null, and nothing else", () => {
+      for (const value of [LAST_SIGN_IN, "2026-12-07T11:02:03+10:00", null]) {
+        expect(
+          listUsersResponse.safeParse({
+            phoneVisible: true,
+            users: [{ ...fullUser, lastSignedInAt: value }],
+          }).success,
+        ).toBe(true);
+      }
+      for (const value of ["", "7/12/2026", "2026-12-07", 1796000000000, true, undefined]) {
+        expect(
+          listUsersResponse.safeParse({
+            phoneVisible: true,
+            users: [{ ...fullUser, lastSignedInAt: value }],
+          }).success,
+        ).toBe(false);
+      }
     });
   });
 
@@ -1159,5 +1187,41 @@ describe("access bodies", () => {
       expect(issueSetupCodeResponse.safeParse({ code: 1234 }).success).toBe(false);
       expect(issueSetupCodeResponse.safeParse({ code: grouped, extra: true }).success).toBe(false);
     });
+  });
+});
+
+describe("community memberships contracts", () => {
+  const COMMUNITY = "00000000-0000-4000-8000-0000000000c1";
+
+  it("b2 pin 24: the body is strict and empty, so any field is refused", () => {
+    expect(listCommunitiesBody.safeParse({}).success).toBe(true);
+    expect(listCommunitiesBody.safeParse({ userId: USER }).success).toBe(false);
+    expect(listCommunitiesBody.safeParse({ communitySlug: "ada" }).success).toBe(false);
+    expect(listCommunitiesBody.safeParse({ extra: true }).success).toBe(false);
+    expect(listCommunitiesBody.safeParse(null).success).toBe(false);
+    expect(listCommunitiesBody.safeParse([]).success).toBe(false);
+  });
+
+  it("parses the response and refuses a missing, extra or malformed field", () => {
+    const item = { id: COMMUNITY, slug: "st-marys", label: "st-marys" };
+    expect(listCommunitiesResponse.safeParse({ communities: [item] }).success).toBe(true);
+    expect(listCommunitiesResponse.safeParse({ communities: [] }).success).toBe(true);
+    expect(listCommunitiesResponse.safeParse({}).success).toBe(false);
+    expect(listCommunitiesResponse.safeParse({ communities: [], extra: 1 }).success).toBe(false);
+    expect(
+      listCommunitiesResponse.safeParse({ communities: [{ ...item, extra: true }] }).success,
+    ).toBe(false);
+    expect(
+      listCommunitiesResponse.safeParse({ communities: [{ id: COMMUNITY, slug: "x" }] }).success,
+    ).toBe(false);
+    expect(
+      listCommunitiesResponse.safeParse({ communities: [{ ...item, id: "not-a-uuid" }] }).success,
+    ).toBe(false);
+    expect(listCommunitiesResponse.safeParse({ communities: [{ ...item, slug: 5 }] }).success).toBe(
+      false,
+    );
+    expect(
+      listCommunitiesResponse.safeParse({ communities: [{ ...item, label: null }] }).success,
+    ).toBe(false);
   });
 });

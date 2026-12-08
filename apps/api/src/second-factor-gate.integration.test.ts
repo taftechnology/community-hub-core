@@ -23,6 +23,7 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import {
   createSession,
+  createSessionWithoutRecord,
   sessionAccessHash,
 } from "../../../modules/core/identity/infrastructure/session.js";
 import type { Role } from "./checkout.js";
@@ -255,6 +256,7 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ["POST /v1/billing/plans", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/invitations/accept", { hostname: API_HOSTNAME, body: { token: "sample-token" } }],
   ["POST /v1/access/grants/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/access/communities/list", { hostname: API_HOSTNAME, body: {} }],
   ["POST /v1/access/users/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/access/capabilities", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
@@ -784,7 +786,7 @@ describe("second-factor route gate", () => {
 
     // A tenant row with no factor is what an image from before the second factor left behind. The
     // service no longer mints one, so the test clears the factor of a normal session.
-    const factorless = await createSession(identitySql, localKms, KEY_ARN, {
+    const factorless = await createSessionWithoutRecord(identitySql, localKms, KEY_ARN, {
       userId: pre!.userId,
       now,
       kind: "tenant",

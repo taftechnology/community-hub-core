@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { router, Shell } from "./shell";
+import { installCommunitiesList } from "./test-support/communities-list";
 
 const TOKEN = "test-token-123";
 const SLUG = "test-parish";
@@ -205,6 +206,7 @@ function mockApi(caps: Caps = {}, handlers: Record<string, Handler> = {}) {
     }
     return empty(404);
   });
+  installCommunitiesList([SLUG]);
   return {
     calls,
     bodies: (path: string) => calls.filter((call) => call.path === path).map((call) => call.body),

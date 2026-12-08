@@ -150,7 +150,13 @@ export function BillingStatusProvider({ children }: { children: ReactNode }) {
     const mine = ++generation.current;
     setStored(null);
     const key = `${slug ?? ""}|${version}`;
-    if (lastCommunity.current !== null && lastCommunity.current !== key) {
+    // The first community arriving (the list is still loading on a fresh page) is not a switch: the
+    // return message from Stripe stays.
+    if (
+      lastCommunity.current !== null &&
+      !lastCommunity.current.startsWith("|") &&
+      lastCommunity.current !== key
+    ) {
       setReturnMessage(null);
     }
     lastCommunity.current = key;
@@ -160,8 +166,15 @@ export function BillingStatusProvider({ children }: { children: ReactNode }) {
     void loadStatus(slug, key, () => generation.current === mine);
   }, [slug, version, loadStatus]);
 
+  // The five seconds start once there is a community to refresh: on a fresh page the list is still
+  // loading, and the first community arriving would otherwise void the timer.
+  const hasCommunity = Boolean(slug);
+
   useEffect(() => {
     if (billingParam === "done") {
+      if (!hasCommunity) {
+        return;
+      }
       const mine = generation.current;
       const timer = setTimeout(async () => {
         const currentSlug = slugRef.current;
@@ -176,11 +189,11 @@ export function BillingStatusProvider({ children }: { children: ReactNode }) {
       }, 5000);
       return () => clearTimeout(timer);
     }
-    if (billingParam === "portal" && !portalRefreshed.current) {
+    if (billingParam === "portal" && hasCommunity && !portalRefreshed.current) {
       portalRefreshed.current = true;
       void refresh();
     }
-  }, [billingParam, refresh, loadStatus]);
+  }, [billingParam, hasCommunity, refresh, loadStatus]);
 
   return (
     <BillingStatusContext.Provider value={{ status, readiness, refresh, returnMessage }}>

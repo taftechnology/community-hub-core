@@ -60,6 +60,7 @@ export const backupCodes = identityRows.backupCodes;
 export const secondFactorEvents = identityRows.secondFactorEvents;
 export const supportResetRecords = identityRows.supportResetRecords;
 export const setupCodes = identityRows.setupCodes;
+export const sessionEvents = identityRows.sessionEvents;
 
 const peopleRows = peopleTables(appNamespace, { encryptedColumn, blindIndexColumn });
 

@@ -3,7 +3,13 @@ import axe from "axe-core";
 import { StrictMode } from "react";
 import { afterEach, beforeEach } from "vitest";
 
-import { router, Shell } from "./shell";
+import { router } from "./shell";
+import {
+  chooseCommunity,
+  communitiesLoaded,
+  installCommunitiesList,
+} from "./test-support/communities-list";
+import { TestShell } from "./test-support/test-shell";
 
 const EMAIL = "ada@example.com";
 const USER = "00000000-0000-4000-8000-000000000002";
@@ -56,6 +62,7 @@ const defaultUserDetail = {
   email: "morgan.finch@example.com",
   phone: "+61491570006",
   minor: false,
+  lastSignedInAt: null,
 };
 
 function usersListResponse(users: unknown[] = [defaultUserDetail], phoneVisible = true) {
@@ -113,7 +120,7 @@ function urlKeyedFetch(handlers: {
 
 async function showUsers(): Promise<HTMLElement> {
   await router.navigate("/settings/users");
-  const view = render(<Shell />);
+  const view = render(<TestShell />);
   return view.container;
 }
 
@@ -160,6 +167,7 @@ it("renders names, emails, phones, secondary user ids and role labels when users
               email: "morgan.finch@example.com",
               phone: "+61491570006",
               minor: false,
+              lastSignedInAt: null,
             },
           ]),
         ),
@@ -167,11 +175,9 @@ it("renders names, emails, phones, secondary user ids and role labels when users
       ),
   });
 
+  installCommunitiesList(["parish"]);
   const container = await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Morgan Finch")).toBeTruthy();
   expect(screen.getByText("morgan.finch@example.com")).toBeTruthy();
@@ -215,6 +221,7 @@ it("renders 'Details hidden' and no personal data anywhere on screen for minor: 
               email: "robin.taylor@example.com",
               phone: "+61491570156",
               minor: true,
+              lastSignedInAt: null,
             },
           ]),
         ),
@@ -222,11 +229,9 @@ it("renders 'Details hidden' and no personal data anywhere on screen for minor: 
       ),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Details hidden")).toBeTruthy();
   expect(screen.getByText(USER, { exact: false })).toBeTruthy();
@@ -267,6 +272,7 @@ it("renders 'Details hidden' in both grants and userLinks for a minor user", asy
               email: "robin.taylor@example.com",
               phone: "+61491570156",
               minor: true,
+              lastSignedInAt: null,
             },
           ]),
         ),
@@ -274,11 +280,9 @@ it("renders 'Details hidden' in both grants and userLinks for a minor user", asy
       ),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findAllByText("Details hidden")).toHaveLength(2);
   expect(screen.getAllByText("Details hidden")).toHaveLength(2);
@@ -306,6 +310,7 @@ it("renders 'No contact linked' in the name slot when personId is null and not m
               email: "morgan.finch@example.com",
               phone: "+61491570006",
               minor: false,
+              lastSignedInAt: null,
             },
           ]),
         ),
@@ -313,11 +318,9 @@ it("renders 'No contact linked' in the name slot when personId is null and not m
       ),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("No contact linked")).toBeTruthy();
   expect(screen.getByText("morgan.finch@example.com")).toBeTruthy();
@@ -339,6 +342,7 @@ it("renders 'No sign-in account' in the email slot when email is null and minor:
               email: null,
               phone: "+61491570006",
               minor: false,
+              lastSignedInAt: null,
             },
           ]),
         ),
@@ -346,11 +350,9 @@ it("renders 'No sign-in account' in the email slot when email is null and minor:
       ),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("No sign-in account")).toBeTruthy();
   expect(screen.getByText("Morgan Finch")).toBeTruthy();
@@ -372,6 +374,7 @@ it("renders '—' in the phone slot when phone is missing and phoneVisible is tr
                 email: "morgan.finch@example.com",
                 phone: null,
                 minor: false,
+                lastSignedInAt: null,
               },
             ],
             true,
@@ -381,11 +384,9 @@ it("renders '—' in the phone slot when phone is missing and phoneVisible is tr
       ),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Morgan Finch")).toBeTruthy();
   expect(screen.getByText("morgan.finch@example.com")).toBeTruthy();
@@ -407,6 +408,7 @@ it("renders nothing in the phone slot when phoneVisible is false", async () => {
                 email: "morgan.finch@example.com",
                 phone: "+61491570006",
                 minor: false,
+                lastSignedInAt: null,
               },
             ],
             false,
@@ -416,11 +418,9 @@ it("renders nothing in the phone slot when phoneVisible is false", async () => {
       ),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Morgan Finch")).toBeTruthy();
   expect(screen.getByText("morgan.finch@example.com")).toBeTruthy();
@@ -438,11 +438,9 @@ it("renders screen-reader-only labels for email and phone, omitting Phone: when 
       }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Morgan Finch")).toBeTruthy();
   expect(screen.getByText("Email:", { exact: false })).toBeTruthy();
@@ -460,11 +458,9 @@ it("renders screen-reader-only labels for email and phone, omitting Phone: when 
       }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Morgan Finch")).toBeTruthy();
   expect(screen.getByText("Email:", { exact: false })).toBeTruthy();
@@ -483,11 +479,9 @@ it("keeps ids view when users state has no row for that user", async () => {
       }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   expect(screen.getAllByText("Organisation Owner", { exact: false }).length).toBeGreaterThan(0);
@@ -500,11 +494,9 @@ it("shows 'Too many users to show details' and keeps ids view on 409", async () 
     users: () => new Response(null, { status: 409 }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Too many users to show details")).toBeTruthy();
   expect(screen.getByText(USER, { exact: false })).toBeTruthy();
@@ -517,11 +509,9 @@ it("shows 'Details unavailable. Try again.' and keeps ids view on 500", async ()
     users: () => new Response(null, { status: 500 }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Details unavailable. Try again.")).toBeTruthy();
   expect(screen.getByText(USER, { exact: false })).toBeTruthy();
@@ -534,11 +524,9 @@ it("announces 'Details unavailable. Try again.' with status role after users/lis
     users: () => new Response(null, { status: 500 }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Details unavailable. Try again.")).toBeTruthy();
   expect(screen.getByRole("status").textContent).toBe("Details unavailable. Try again.");
@@ -550,11 +538,9 @@ it("shows 'Details unavailable. Try again.' on network unavailability", async ()
     users: () => Promise.reject(new TypeError("Failed to fetch")),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Details unavailable. Try again.")).toBeTruthy();
   expect(screen.getByText(USER, { exact: false })).toBeTruthy();
@@ -570,11 +556,9 @@ it("shows 'Details unavailable. Try again.' on rejected json()", async () => {
       }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Details unavailable. Try again.")).toBeTruthy();
 });
@@ -589,11 +573,9 @@ it("shows 'Details unavailable. Try again.' on malformed response body", async (
       }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Details unavailable. Try again.")).toBeTruthy();
   expect(screen.getByText(USER, { exact: false })).toBeTruthy();
@@ -609,11 +591,9 @@ it("shows 'Details unavailable. Try again.' on non-200 with JSON body (502)", as
       }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Details unavailable. Try again.")).toBeTruthy();
   expect(screen.getByText(USER, { exact: false })).toBeTruthy();
@@ -625,11 +605,9 @@ it("shows no message and does not show page notice on users/list 403", async () 
     users: () => new Response(null, { status: 403 }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   expect(screen.queryByText("You cannot manage roles")).toBeNull();
@@ -643,11 +621,9 @@ it("shows 'Sign in required' when users/list returns 401", async () => {
     users: () => new Response(null, { status: 401 }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Sign in required")).toBeTruthy();
   expect(screen.getByRole("link", { name: "Sign in" })).toBeTruthy();
@@ -671,11 +647,9 @@ it("does not call users/list when caller lacks access.users.view (exact call cou
     },
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   expect(usersCallCount).toBe(0);
@@ -733,11 +707,9 @@ it("calls users/list again after a grant change through the form", async () => {
     },
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findAllByText("Morgan Finch")).not.toHaveLength(0);
   expect(usersCalls).toBe(1);
@@ -782,17 +754,12 @@ it("regression: calls users/list exactly once for the new community when switchi
     return new Response(null, { status: 404 });
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   expect(await screen.findByText("Morgan Finch")).toBeTruthy();
 
@@ -814,16 +781,14 @@ it("renders under StrictMode without duplicate or inconsistent display", async (
   sessionStorage.setItem("community-hub.access-token", TOKEN);
   urlKeyedFetch({});
   await router.navigate("/settings/users");
+  installCommunitiesList(["parish"]);
   render(
     <StrictMode>
-      <Shell />
+      <TestShell />
     </StrictMode>,
   );
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Morgan Finch")).toBeTruthy();
   expect(screen.getByText("Organisation Owner")).toBeTruthy();
@@ -851,6 +816,7 @@ it("Pin 17(a): stale response after await post never calls json()", async () => 
           email: "alice1@example.com",
           phone: "+61491570006",
           minor: false,
+          lastSignedInAt: null,
         },
       ]),
     ),
@@ -883,6 +849,7 @@ it("Pin 17(a): stale response after await post never calls json()", async () => 
                 email: "bob2@example.com",
                 phone: "+61491570156",
                 minor: false,
+                lastSignedInAt: null,
               },
             ]),
           ),
@@ -893,21 +860,16 @@ it("Pin 17(a): stale response after await post never calls json()", async () => 
     return new Response(null, { status: 404 });
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   // Wait until parish's users/list has actually been called
   await parishUsersCalledPromise;
 
   // Switch to cathedral while parish users/list is pending
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   expect(await screen.findByText("Bob Two")).toBeTruthy();
 
@@ -965,6 +927,7 @@ it("Pin 17(b): stale response after json() never renders community 1 details", a
                 email: "bob2@example.com",
                 phone: "+61491570156",
                 minor: false,
+                lastSignedInAt: null,
               },
             ]),
           ),
@@ -975,21 +938,16 @@ it("Pin 17(b): stale response after json() never renders community 1 details", a
     return new Response(null, { status: 404 });
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   // Wait until parish's json() is called and pending
   await parishJsonCalledPromise;
 
   // Switch to cathedral while parish json() is pending
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   expect(await screen.findByText("Bob Two")).toBeTruthy();
 
@@ -1003,6 +961,7 @@ it("Pin 17(b): stale response after json() never renders community 1 details", a
         email: "alice1@example.com",
         phone: "+61491570006",
         minor: false,
+        lastSignedInAt: null,
       },
     ]),
   );
@@ -1062,6 +1021,7 @@ it("Pin 17(c): stale response whose json() rejects leaves no 'Details unavailabl
                 email: "bob2@example.com",
                 phone: "+61491570156",
                 minor: false,
+                lastSignedInAt: null,
               },
             ]),
           ),
@@ -1072,21 +1032,16 @@ it("Pin 17(c): stale response whose json() rejects leaves no 'Details unavailabl
     return new Response(null, { status: 404 });
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   // Wait until parish's json() is called and pending
   await parishJsonCalledPromise;
 
   // Switch to cathedral while parish json() is pending
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   expect(await screen.findByText("Bob Two")).toBeTruthy();
 
@@ -1130,6 +1085,7 @@ it("Pin 19: clears users state on community change while new users/list is pendi
                 email: "alice1@example.com",
                 phone: "+61491570006",
                 minor: false,
+                lastSignedInAt: null,
               },
             ]),
           ),
@@ -1143,22 +1099,17 @@ it("Pin 19: clears users state on community change while new users/list is pendi
     return new Response(null, { status: 404 });
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Alice One")).toBeTruthy();
   expect(screen.getByText("alice1@example.com")).toBeTruthy();
   expect(screen.getByText("+61491570006")).toBeTruthy();
 
   // Switch to cathedral: grants/list will resolve, but users/list is held pending
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   // Cathedral's grants list is loaded: row shows USER in ids view
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
@@ -1177,11 +1128,9 @@ it("hides custom role creation at the limit of 20", async () => {
       headers: { "content-type": "application/json" },
     }),
   );
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByText("Custom role limit reached")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Create custom role" })).toBeNull();
   expect(document.body.textContent).not.toContain(EMAIL);
@@ -1195,11 +1144,9 @@ it("shows no grants without a bootstrap control", async () => {
       headers: { "content-type": "application/json" },
     }),
   );
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByText("No role grants")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Become the owner" })).toBeNull();
 });
@@ -1219,11 +1166,9 @@ it("hides Grant, Revoke, and Delete without access.roles.manage", async () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
   });
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Revoke" })).toBeNull();
@@ -1246,11 +1191,9 @@ it("hides the create custom role form without access.roles.manage", async () => 
         { status: 200, headers: { "content-type": "application/json" } },
       ),
   });
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Create custom role" })).toBeNull();
   expect(screen.queryByRole("textbox", { name: "Custom role key" })).toBeNull();
@@ -1271,11 +1214,9 @@ it("hides Link without access.users.manage", async () => {
       { status: 200, headers: { "content-type": "application/json" } },
     ),
   );
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByRole("button", { name: "Grant" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Delete custom role" })).toBeTruthy();
@@ -1297,11 +1238,9 @@ it("hides the grant form without access.users.view", async () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
   });
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
 });
@@ -1321,11 +1260,9 @@ it("hides the grant form without access.roles.view", async () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
   });
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
 });
@@ -1345,11 +1282,9 @@ it("hides the link form without access.users.view", async () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
   });
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
@@ -1370,11 +1305,9 @@ it("hides the link form without access.roles.view", async () => {
         { status: 200, headers: { "content-type": "application/json" } },
       ),
   });
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
@@ -1383,20 +1316,16 @@ it("hides the link form without access.roles.view", async () => {
 it("shows the role errors for 403 and 409", async () => {
   sessionStorage.setItem("community-hub.access-token", TOKEN);
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 403 }));
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByText("You cannot manage roles")).toBeTruthy();
 
   cleanup();
   vi.spyOn(globalThis, "fetch").mockResolvedValue(new Response(null, { status: 409 }));
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
   expect(await screen.findByText("That change was rejected")).toBeTruthy();
 });
 
@@ -1409,6 +1338,7 @@ it("loads from the context slug with no slug field of its own", async () => {
       headers: { "content-type": "application/json" },
     }),
   );
+  installCommunitiesList(["parish"]);
   await showUsers();
   expect(within(screen.getByRole("main")).queryByRole("textbox", { name: "Community" })).toBeNull();
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
@@ -1440,19 +1370,14 @@ it("clears rows and write controls when switching to a community that answers 40
     return Promise.resolve(new Response(null, { status: 403 }));
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Grant" })).toBeTruthy();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   expect(await screen.findByText("You cannot manage roles")).toBeTruthy();
   expect(screen.queryByText(USER, { exact: false })).toBeNull();
@@ -1485,17 +1410,12 @@ it("ignores a stale response that arrives after the slug has changed", async () 
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
+  installCommunitiesList(["cathedral", "abbey"]);
   await showUsers();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "abbey" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("abbey");
 
   expect(await screen.findByText("No role grants")).toBeTruthy();
 
@@ -1533,16 +1453,14 @@ it("retries fetching when Set is pressed again with the same slug", async () => 
     return Promise.resolve(new Response(null, { status: 200 }));
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("You cannot manage roles")).toBeTruthy();
   expect(attempts).toBe(1);
 
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("parish");
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   expect(attempts).toBe(2);
@@ -1583,21 +1501,16 @@ it("ignores a write that finishes after switching to a forbidden community", asy
     return Promise.resolve(new Response(null, { status: 403 }));
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   const revokeButton = screen.getByRole("button", { name: "Revoke" });
 
   fireEvent.click(revokeButton);
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   expect(await screen.findByText("You cannot manage roles")).toBeTruthy();
 
@@ -1654,21 +1567,16 @@ it("ignores a write that finishes with 401 after switching to a forbidden commun
     return Promise.resolve(new Response(null, { status: 403 }));
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   const revokeButton = screen.getByRole("button", { name: "Revoke" });
 
   fireEvent.click(revokeButton);
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   expect(await screen.findByText("You cannot manage roles")).toBeTruthy();
 
@@ -1719,11 +1627,9 @@ it("ignores a follow-up reload that finishes after switching to a forbidden comm
     return Promise.resolve(new Response(null, { status: 200 }));
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   const revokeButton = screen.getByRole("button", { name: "Revoke" });
@@ -1734,10 +1640,7 @@ it("ignores a follow-up reload that finishes after switching to a forbidden comm
     expect(parishListCalls).toBe(2);
   });
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   expect(await screen.findByText("You cannot manage roles")).toBeTruthy();
 
@@ -1805,11 +1708,9 @@ it.each(["none", "read_only"])(
       return Promise.resolve(new Response(null, { status: 404 }));
     });
 
+    installCommunitiesList(["parish"]);
     const container = await showUsers();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: "parish" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const readOnlyAlert = (
       await screen.findByText("Read-only until billing is settled")
@@ -1868,11 +1769,9 @@ it.each(["grace", "retrying", "ok", "invoiced"])(
       return Promise.resolve(new Response(null, { status: 404 }));
     });
 
+    installCommunitiesList(["parish"]);
     await showUsers();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: "parish" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByRole("button", { name: "Grant" })).toBeTruthy();
     expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
@@ -1913,11 +1812,9 @@ it("keeps write controls visible and hides read-only alert when billing status i
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByRole("button", { name: "Grant" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Revoke" })).toBeTruthy();
@@ -1964,18 +1861,13 @@ it("hides Grant while status is loading after switching to a read_only community
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByRole("button", { name: "Grant" })).toBeTruthy();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
@@ -2024,11 +1916,9 @@ it("handles 402 on mutation by showing read-only alert, hiding write controls, a
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   const revokeButton = await screen.findByRole("button", { name: "Revoke" });
   expect(statusCalls).toBe(1);
@@ -2088,21 +1978,16 @@ it("ignores a 402 mutation response that arrives after switching community", asy
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   const revokeButton = await screen.findByRole("button", { name: "Revoke" });
   expect(statusCalls).toBe(1);
 
   fireEvent.click(revokeButton);
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   await screen.findByText(USER, { exact: false });
   expect(statusCalls).toBe(2);
@@ -2157,11 +2042,9 @@ it("resets read-only blocked state when switching community after a 402 write", 
     return Promise.resolve(new Response(null, { status: 404 }));
   });
 
+  installCommunitiesList(["parish", "cathedral"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   const revokeButton = await screen.findByRole("button", { name: "Revoke" });
   expect(screen.getByRole("button", { name: "Grant" })).toBeTruthy();
@@ -2189,10 +2072,7 @@ it("resets read-only blocked state when switching community after a 402 write", 
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
   expect(screen.queryByRole("button", { name: "Unlink" })).toBeNull();
 
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "cathedral" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity("cathedral");
 
   expect(await screen.findByRole("button", { name: "Revoke" })).toBeTruthy();
   expect(screen.getByRole("button", { name: "Grant" })).toBeTruthy();
@@ -2236,15 +2116,13 @@ it("renders Users & Roles in StrictMode cleanly", async () => {
   });
 
   await router.navigate("/settings/users");
+  installCommunitiesList(["parish"]);
   render(
     <StrictMode>
-      <Shell />
+      <TestShell />
     </StrictMode>,
   );
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText("Read-only until billing is settled")).toBeTruthy();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
@@ -2258,11 +2136,9 @@ it("hides 'Create custom role' button when custom role limit of 20 is reached, a
       headers: { "content-type": "application/json" },
     }),
   );
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByText(USER, { exact: false })).toBeTruthy();
   expect(screen.getByText("Custom role limit reached")).toBeTruthy();
@@ -2276,11 +2152,9 @@ it("hides 'Create custom role' button when custom role limit of 20 is reached, a
       headers: { "content-type": "application/json" },
     }),
   );
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByRole("button", { name: "Create custom role" })).toBeTruthy();
   expect(screen.queryByText("Custom role limit reached")).toBeNull();
@@ -2322,11 +2196,9 @@ it("gives each list item flex flex-wrap items-center gap-2 across all four lists
         },
       ),
   });
+  installCommunitiesList(["parish"]);
   const container = await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findAllByText(USER, { exact: false })).toHaveLength(2);
   const listItems = container.querySelectorAll("li");
@@ -2374,6 +2246,7 @@ it("pin 46: grant and link forms have no text input named User and the select li
                 email: "morgan.finch@example.test",
                 phone: null,
                 minor: false,
+                lastSignedInAt: null,
               },
               {
                 userId: emailed,
@@ -2382,6 +2255,7 @@ it("pin 46: grant and link forms have no text input named User and the select li
                 email: "second.user@example.test",
                 phone: null,
                 minor: false,
+                lastSignedInAt: null,
               },
               {
                 userId: bare,
@@ -2390,6 +2264,7 @@ it("pin 46: grant and link forms have no text input named User and the select li
                 email: null,
                 phone: null,
                 minor: false,
+                lastSignedInAt: null,
               },
             ],
             false,
@@ -2399,11 +2274,9 @@ it("pin 46: grant and link forms have no text input named User and the select li
       ),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findAllByRole("option", { name: "Morgan Finch" })).toHaveLength(2);
   const selects = screen.getAllByRole("combobox", { name: "User" });
@@ -2447,11 +2320,9 @@ it("shows Invite someone first and disables the user select when the users list 
       }),
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   const links = await screen.findAllByRole("link", { name: "Invite someone first" });
   expect(links).toHaveLength(2);
@@ -2493,6 +2364,7 @@ it("sends the selected user id in the grant body", async () => {
                 email: "second.user@example.test",
                 phone: null,
                 minor: false,
+                lastSignedInAt: null,
               },
             ],
             false,
@@ -2514,11 +2386,9 @@ it("sends the selected user id in the grant body", async () => {
     },
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   expect(await screen.findByRole("option", { name: "second.user@example.test" })).toBeTruthy();
   fireEvent.change(screen.getByRole("combobox", { name: "User" }), { target: { value: second } });
@@ -2560,6 +2430,7 @@ it("sends the selected user id and contact in the link body", async () => {
                 email: "second.user@example.test",
                 phone: null,
                 minor: false,
+                lastSignedInAt: null,
               },
             ],
             false,
@@ -2602,11 +2473,9 @@ it("sends the selected user id and contact in the link body", async () => {
     },
   });
 
+  installCommunitiesList(["parish"]);
   await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   const linkButton = await screen.findByRole("button", { name: "Link" });
   const form = linkButton.closest("form");
@@ -2662,11 +2531,9 @@ it("pin 95: the Community Admin role says it can view children's details, and pe
       }),
   });
 
+  installCommunitiesList(["parish"]);
   const container = await showUsers();
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: "parish" },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  await communitiesLoaded();
 
   // The role description sits with the role, and only that role has one.
   const sentence = "Can view children's details (a second-factor check for each field)";
@@ -2721,6 +2588,7 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
       email: `${given.toLowerCase()}@users.example.test`,
       phone: null,
       minor: false,
+      lastSignedInAt: null,
     };
   }
 
@@ -2840,11 +2708,9 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
       }
       return Promise.resolve(new Response(null, { status: 404 }));
     });
+    installCommunitiesList(["parish"]);
     await showUsers();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: "parish" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     await screen.findAllByText("Sasha Staff");
     return { resets, codes, consoleSpies };
   }
@@ -3232,6 +3098,7 @@ describe("Issue set-up code (staff 2FA set-up code, task 8)", () => {
       email: `${given.toLowerCase()}@users.example.test`,
       phone: null,
       minor: false,
+      lastSignedInAt: null,
       awaitingSetupCode,
     };
   }
@@ -3359,11 +3226,9 @@ describe("Issue set-up code (staff 2FA set-up code, task 8)", () => {
       }
       return Promise.resolve(new Response(null, { status: 404 }));
     });
+    installCommunitiesList(["parish"]);
     await showUsers();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: "parish" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     await screen.findAllByText("Sasha Staff");
     return { issues, codes, consoleSpies };
   }
@@ -3730,5 +3595,141 @@ describe("Issue set-up code (staff 2FA set-up code, task 8)", () => {
     });
     await screen.findByRole("dialog");
     await closeDialog();
+  });
+});
+
+describe("Last sign-in column (b2)", () => {
+  const SECOND_USER = "00000000-0000-4000-8000-000000000003";
+  const THIRD_USER = "00000000-0000-4000-8000-000000000004";
+  const originalTimeZone = process.env.TZ;
+
+  beforeEach(() => {
+    // The browser's own zone decides the day: a Sydney morning is the evening before in UTC.
+    process.env.TZ = "Australia/Sydney";
+  });
+
+  afterEach(() => {
+    if (originalTimeZone === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = originalTimeZone;
+    }
+  });
+
+  function usersAnswer(users: unknown[]) {
+    return () =>
+      new Response(JSON.stringify(usersListResponse(users)), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+  }
+
+  function grantsAnswer(grants: unknown[]) {
+    return () =>
+      new Response(JSON.stringify(directory(0, grants, ["access.users.view"])), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+  }
+
+  const secondGrant = {
+    ...ownerGrant,
+    grantId: "00000000-0000-4000-8000-000000000021",
+    userId: SECOND_USER,
+  };
+  const thirdGrant = {
+    ...ownerGrant,
+    grantId: "00000000-0000-4000-8000-000000000022",
+    userId: THIRD_USER,
+  };
+
+  it("shows the date of the last sign-in in the browser's time zone, date only, and Never for none", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    urlKeyedFetch({
+      grants: grantsAnswer([ownerGrant, secondGrant]),
+      users: usersAnswer([
+        {
+          ...defaultUserDetail,
+          // 10:30 on 7 December in Sydney, still 6 December in UTC.
+          lastSignedInAt: "2026-12-06T23:30:00.000Z",
+        },
+        {
+          ...defaultUserDetail,
+          userId: SECOND_USER,
+          name: { given: "Sam", family: "Rowe" },
+          email: "sam.rowe@example.com",
+          lastSignedInAt: null,
+        },
+      ]),
+    });
+
+    installCommunitiesList(["parish"]);
+    await showUsers();
+    await communitiesLoaded();
+
+    await screen.findByText("Morgan Finch");
+    expect(screen.getByText("Last sign-in: 07/12/2026")).toBeTruthy();
+    expect(screen.getByText("Last sign-in: Never")).toBeTruthy();
+    expect(document.body.textContent).not.toContain("06/12/2026");
+    expect(document.body.textContent).not.toContain("10:30");
+    expect(document.body.textContent).not.toContain("23:30");
+  });
+
+  it("b2 pin 28c: shows no Last sign-in and no Never on a minor row or a row with no email", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    urlKeyedFetch({
+      grants: grantsAnswer([ownerGrant, secondGrant, thirdGrant]),
+      users: usersAnswer([
+        {
+          ...defaultUserDetail,
+          minor: true,
+          lastSignedInAt: null,
+        },
+        {
+          ...defaultUserDetail,
+          userId: SECOND_USER,
+          email: null,
+          lastSignedInAt: null,
+        },
+        {
+          ...defaultUserDetail,
+          userId: THIRD_USER,
+          minor: true,
+          // Not sent by the service for a hidden user, and not shown even if it were.
+          lastSignedInAt: "2026-12-06T23:30:00.000Z",
+        },
+      ]),
+    });
+
+    installCommunitiesList(["parish"]);
+    await showUsers();
+    await communitiesLoaded();
+
+    await screen.findAllByText("Details hidden");
+    await screen.findByText("No sign-in account");
+    expect(document.body.textContent).not.toContain("Last sign-in");
+    expect(document.body.textContent).not.toContain("Never");
+    expect(document.body.textContent).not.toContain("/12/2026");
+  });
+
+  it("refuses a users list whose lastSignedInAt is missing, not a string or null, or not a date", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    const withoutField: Record<string, unknown> = { ...defaultUserDetail, lastSignedInAt: null };
+    delete withoutField.lastSignedInAt;
+    for (const row of [
+      withoutField,
+      { ...defaultUserDetail, lastSignedInAt: 12 },
+      { ...defaultUserDetail, lastSignedInAt: "yesterday" },
+    ]) {
+      urlKeyedFetch({ users: usersAnswer([row]) });
+      installCommunitiesList(["parish"]);
+      await showUsers();
+      await communitiesLoaded();
+      expect(await screen.findByText("Details unavailable. Try again.")).toBeTruthy();
+      expect(screen.queryByText("Morgan Finch")).toBeNull();
+      expect(document.body.textContent).not.toContain("Last sign-in");
+      cleanup();
+      vi.restoreAllMocks();
+    }
   });
 });

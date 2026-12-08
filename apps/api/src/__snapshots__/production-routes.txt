@@ -21,6 +21,7 @@ POST /v1/auth/second-factor/totp/remove tenant exempt
 POST /v1/auth/second-factor/passkeys/remove tenant exempt
 POST /v1/auth/second-factor/backup-codes tenant exempt
 POST /v1/access/grants/list tenant read
+POST /v1/access/communities/list tenant exempt
 POST /v1/access/users/list tenant read
 POST /v1/access/capabilities tenant read
 POST /v1/access/grants tenant write

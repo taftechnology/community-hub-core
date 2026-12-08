@@ -2,7 +2,7 @@ import { terminology } from "@community-hub/faith-church";
 import { AppSidebar, type SidebarItem } from "@community-hub/ui";
 import { Link, useLocation } from "react-router";
 
-import { CommunityPicker } from "./community";
+import { CommunityMenu, useCommunity } from "./community";
 import { labels } from "./labels";
 import { usePeopleAccess } from "./people-access";
 import { visibleLabels } from "./visible-labels";
@@ -179,6 +179,7 @@ export function AdminNav({
   onNavigate?: () => void;
 } = {}) {
   const { items, footer } = useSidebarItems();
+  const { label, communities } = useCommunity();
   const location = useLocation();
   const activeId = findActiveId(items, footer, location.pathname);
 
@@ -188,7 +189,8 @@ export function AdminNav({
       footer={footer}
       {...(activeId !== undefined ? { activeId } : {})}
       siteTitle="Community Hub"
-      switcher={<CommunityPicker />}
+      {...(communities.length > 1 ? { switcher: <CommunityMenu /> } : {})}
+      {...(label !== "" ? { communityName: label } : {})}
       renderLink={(item, props) => (
         <Link
           to={item.href!}

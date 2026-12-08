@@ -7,6 +7,11 @@ import { IdentityError } from "../domain/error.js";
 import { hmac } from "./hmac.js";
 import { ensureIdentityKey } from "./identity-key.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
+import {
+  recordSessionEvent,
+  type SessionEventMethod,
+  type SessionEventWriter,
+} from "./session-events.js";
 
 const CONTEXT = { key_kind: "identity", region: "au", key_version: "1" } as const;
 const ACCESS_MS = 15 * 60 * 1000;
@@ -112,7 +117,20 @@ export type CreateSessionNonTenantInput = {
   recoveryUntil?: Date | null;
 };
 
+// Non-tenant sessions only. A tenant session is a sign-in and has a `signed_in` row (ADR 0026), which
+// only `createSessionInTransaction` writes, in the transaction that inserts the session.
 export async function createSession(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  input: CreateSessionNonTenantInput,
+): Promise<SessionTokens> {
+  return await createSessionWithoutRecord(sql, kms, keyArn, input);
+}
+
+// Internal helper, for test fixtures only; not exported from public/. It inserts any kind of session
+// and writes no `signed_in` row, so no sign-in path may call it: they use `createSessionInTransaction`.
+export async function createSessionWithoutRecord(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
@@ -147,11 +165,18 @@ export async function createSession(
   };
 }
 
+export type CreateSessionInTransactionInput =
+  | (CreateSessionTenantInput & {
+      record?: { method: SessionEventMethod } | undefined;
+      writeSessionEvent?: SessionEventWriter | undefined;
+    })
+  | CreateSessionNonTenantInput;
+
 // Internal helper; not exported from public/.
 export async function createSessionInTransaction(
   tx: TransactionSql,
   bidx: webcrypto.CryptoKey,
-  input: CreateSessionTenantInput | CreateSessionNonTenantInput,
+  input: CreateSessionInTransactionInput,
 ): Promise<SessionTokens> {
   const { kind, accessExpiresAt, refreshExpiresAt, absoluteExpiresAt } =
     computeSessionExpiries(input);
@@ -174,6 +199,16 @@ export async function createSessionInTransaction(
     freshFactorAt: input.freshFactorAt ?? null,
     recoveryUntil: input.recoveryUntil ?? null,
   });
+  if (kind === "tenant" && "record" in input && input.record !== undefined) {
+    const write = input.writeSessionEvent ?? recordSessionEvent;
+    await write(tx, {
+      userId: input.userId,
+      action: "signed_in",
+      method: input.record.method,
+      refreshFamily,
+      occurredAt: input.now,
+    });
+  }
   return {
     userId: input.userId,
     accessToken: minted.accessToken,
@@ -384,12 +419,22 @@ export async function refreshSession(
         and refresh_expires_at > ${now}::timestamptz
     `;
     if (existing[0]?.replaced_by != null) {
-      await tx`
+      const revoked = await tx<{ kind: SessionKind; user_id: string; refresh_family: string }[]>`
         update identity.sessions
         set revoked_at = ${now}::timestamptz
         where refresh_family = ${family}
           and revoked_at is null
+        returning kind, user_id, refresh_family
       `;
+      const tenantRow = revoked.find((r) => r.kind === "tenant");
+      if (tenantRow !== undefined) {
+        await recordSessionEvent(tx, {
+          userId: tenantRow.user_id,
+          action: "family_revoked",
+          refreshFamily: tenantRow.refresh_family,
+          occurredAt: input.now,
+        });
+      }
     }
     return null;
   });
@@ -432,12 +477,22 @@ export async function endSession(
     await tx`
       select pg_advisory_xact_lock(hashtextextended('family:' || ${row.refresh_family}::text, 0))
     `;
-    await tx`
+    const revoked = await tx<{ kind: SessionKind; user_id: string; refresh_family: string }[]>`
       update identity.sessions
       set revoked_at = ${nowIso}::timestamptz
       where refresh_family = ${row.refresh_family}
         and revoked_at is null
+      returning kind, user_id, refresh_family
     `;
+    const tenantRow = revoked.find((r) => r.kind === "tenant");
+    if (tenantRow !== undefined) {
+      await recordSessionEvent(tx, {
+        userId: tenantRow.user_id,
+        action: "signed_out",
+        refreshFamily: tenantRow.refresh_family,
+        occurredAt: input.now,
+      });
+    }
   });
 }
 

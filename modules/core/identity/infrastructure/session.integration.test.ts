@@ -28,6 +28,7 @@ import { deriveIdentityEmailKeys } from "./email-lookup.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
 import {
   createSession,
+  createSessionWithoutRecord,
   createSessionInTransaction,
   endOtherSessions,
   sessionAccessHash,
@@ -130,7 +131,7 @@ describe("sessions", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "ada@example.com",
       });
-      const opened = await createSession(sql, kms, KEY_ARN, {
+      const opened = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -171,7 +172,7 @@ describe("sessions", () => {
         await readSession(sql, kms, KEY_ARN, { accessToken: rotated.accessToken, now }),
       ).toBeNull();
 
-      const expired = await createSession(sql, kms, KEY_ARN, {
+      const expired = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -199,7 +200,7 @@ describe("sessions", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "ada@example.com",
       });
-      const opened = await createSession(sql, kms, KEY_ARN, {
+      const opened = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -235,7 +236,7 @@ describe("sessions", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "ada@example.com",
       });
-      const opened = await createSession(sql, kms, KEY_ARN, {
+      const opened = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -303,7 +304,7 @@ describe("sessions", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: "ada@example.com",
       });
-      const opened = await createSession(sql, kms, KEY_ARN, {
+      const opened = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -565,7 +566,7 @@ describe("session kinds and absolute expiry", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `pin2b-${newId()}@example.test`,
       });
-      const tenantSession = await createSession(sql, kms, KEY_ARN, {
+      const tenantSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         factor: "otp_totp",
@@ -709,7 +710,11 @@ describe("session kinds and absolute expiry", () => {
         email: `expires-in-${newId()}@example.test`,
       });
 
-      const tenant = await createSession(sql, kms, KEY_ARN, { userId, now, factor: "otp_totp" });
+      const tenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        factor: "otp_totp",
+      });
       expect(tenant.expiresIn).toBe(900);
 
       const operator = await createSession(sql, kms, KEY_ARN, {
@@ -748,7 +753,7 @@ describe("session kinds and absolute expiry", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `tenant-def-${newId()}@example.test`,
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         factor: "otp_totp",
@@ -790,7 +795,7 @@ describe("session kinds and absolute expiry", () => {
         email: `rswk-${newId()}@example.test`,
       });
       const absExp = new Date(now.getTime() + 60 * 60 * 1000);
-      const tenant = await createSession(sql, kms, KEY_ARN, {
+      const tenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -883,7 +888,7 @@ describe("session kinds and absolute expiry", () => {
 
       // tenant with absoluteExpiresAt
       await expect(
-        createSession(sql, kms, KEY_ARN, {
+        createSessionWithoutRecord(sql, kms, KEY_ARN, {
           userId,
           now,
           kind: "tenant",
@@ -1148,7 +1153,7 @@ describe("session kinds and absolute expiry", () => {
       expect(refreshedNoCheck?.userId).toBe(userId);
 
       // 2. Tenant session: check receives null absoluteExpiresAt
-      const tenantSession = await createSession(sql, kms, KEY_ARN, {
+      const tenantSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1202,7 +1207,7 @@ describe("session kinds and absolute expiry", () => {
       const { bidx } = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
 
       // 1. Tenant session
-      const normalTenant = await createSession(sql, kms, KEY_ARN, {
+      const normalTenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1398,7 +1403,7 @@ describe("session kinds and absolute expiry", () => {
       expect(await sessionAccessHash(sql, kms, KEY_ARN, "not!base64url===")).toBeNull();
 
       // Valid token for created session
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1425,7 +1430,7 @@ describe("session kinds and absolute expiry", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `pin1-${newId()}@example.test`,
       });
-      const s1 = await createSession(sql, kms, KEY_ARN, {
+      const s1 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1479,7 +1484,7 @@ describe("session kinds and absolute expiry", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `pin2-${newId()}@example.test`,
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1555,13 +1560,13 @@ describe("session kinds and absolute expiry", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `pin4-${newId()}@example.test`,
       });
-      const sessionA = await createSession(sql, kms, KEY_ARN, {
+      const sessionA = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
         factor: "otp_totp",
       });
-      const sessionB = await createSession(sql, kms, KEY_ARN, {
+      const sessionB = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1614,7 +1619,7 @@ describe("session kinds and absolute expiry", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `pin5-${newId()}@example.test`,
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1726,7 +1731,7 @@ describe("session kinds and absolute expiry", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `unknown-token-${newId()}@example.test`,
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1786,7 +1791,7 @@ describe("second_factor sessions and the 2fa lock", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `sf-ref-${newId()}@example.test`,
       });
-      const tenantSession = await createSession(sql, kms, KEY_ARN, {
+      const tenantSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         factor: "otp_totp",
@@ -1916,7 +1921,7 @@ describe("second_factor sessions and the 2fa lock", () => {
       });
       const { bidx } = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
 
-      const s1 = await createSession(sql, kms, KEY_ARN, {
+      const s1 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1985,7 +1990,7 @@ describe("second_factor sessions and the 2fa lock", () => {
       });
       const { bidx } = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
 
-      const freshSession = await createSession(sql, kms, KEY_ARN, {
+      const freshSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2141,13 +2146,13 @@ describe("second_factor sessions and the 2fa lock", () => {
         email: `eos-other-${newId()}@example.test`,
       });
 
-      const currentTenant = await createSession(sql, kms, KEY_ARN, {
+      const currentTenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
         factor: "otp_totp",
       });
-      const otherTenant = await createSession(sql, kms, KEY_ARN, {
+      const otherTenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2169,7 +2174,7 @@ describe("second_factor sessions and the 2fa lock", () => {
         now,
         kind: "enrolment",
       });
-      const alreadyEnded = await createSession(sql, kms, KEY_ARN, {
+      const alreadyEnded = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2179,7 +2184,7 @@ describe("second_factor sessions and the 2fa lock", () => {
         accessToken: alreadyEnded.accessToken,
         now: priorRevoke,
       });
-      const unrelatedTenant = await createSession(sql, kms, KEY_ARN, {
+      const unrelatedTenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: otherUserId,
         now,
         kind: "tenant",
@@ -2317,7 +2322,7 @@ describe("second_factor sessions and the 2fa lock", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `lock-2fa-${newId()}@example.test`,
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2464,7 +2469,7 @@ describe("second_factor sessions and the 2fa lock", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `wait-revoked-${newId()}@example.test`,
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2543,7 +2548,7 @@ describe("second_factor sessions and the 2fa lock", () => {
     userId: string,
     now: Date,
   ): Promise<Awaited<ReturnType<typeof createSession>>> {
-    const tokens = await createSession(sql, kms, KEY_ARN, {
+    const tokens = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
       userId,
       now,
       kind: "tenant",
@@ -2565,7 +2570,7 @@ describe("second_factor sessions and the 2fa lock", () => {
       });
 
       // Positive control: a tenant session with a factor refreshes and keeps its factor.
-      const withFactor = await createSession(sql, kms, KEY_ARN, {
+      const withFactor = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2800,7 +2805,7 @@ describe("second_factor sessions and the 2fa lock", () => {
       const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
         email: `pin2-${newId()}@example.test`,
       });
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",

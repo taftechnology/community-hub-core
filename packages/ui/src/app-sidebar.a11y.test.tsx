@@ -44,5 +44,31 @@ describe("AppSidebar a11y", () => {
       });
       expect(results.violations).toEqual([]);
     });
+
+    it(`passes axe with no violations in ${theme} mode with a community name`, async () => {
+      document.documentElement.dataset.theme = theme;
+      const { container } = render(
+        <AppSidebar
+          siteTitle="Community Hub"
+          items={ITEMS}
+          footer={FOOTER}
+          activeId="dashboard"
+          communityName="St Mary's Parish"
+          renderLink={(item, props) => (
+            <a href={item.href} {...props}>
+              {item.label}
+            </a>
+          )}
+        />,
+      );
+      expect(container.querySelector("[data-slot='community-name']")).not.toBeNull();
+      const results = await axe.run(container, {
+        rules: {
+          // Opaque token pairs are validated by @community-hub/check-tokens contrast rules.
+          "color-contrast": { enabled: false },
+        },
+      });
+      expect(results.violations).toEqual([]);
+    });
   }
 });

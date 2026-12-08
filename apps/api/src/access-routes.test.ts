@@ -10,6 +10,7 @@ import { withRequest } from "@community-hub/kernel";
 import { bundle } from "@community-hub/policy";
 
 const identity = vi.hoisted(() => ({
+  lastSignIns: vi.fn(),
   readSession: vi.fn(),
   readSetupCodeStatus: vi.fn(),
   readUserEmails: vi.fn(),
@@ -64,6 +65,7 @@ vi.mock("@community-hub/identity", async () => {
     await vi.importActual<typeof import("@community-hub/identity")>("@community-hub/identity");
   return {
     ...actual,
+    lastSignIns: identity.lastSignIns,
     readSession: identity.readSession,
     readSetupCodeStatus: identity.readSetupCodeStatus,
     readUserEmails: identity.readUserEmails,
@@ -281,17 +283,20 @@ describe("access routes", () => {
     customMembers = undefined;
     invitationOnlyMember = undefined;
     people.readLinkedContacts.mockReset();
+    identity.lastSignIns.mockReset();
     identity.readSetupCodeStatus.mockReset();
     identity.readUserEmails.mockReset();
     people.readLinkedContacts.mockResolvedValue(new Map());
+    identity.lastSignIns.mockResolvedValue(new Map());
     identity.readSetupCodeStatus.mockResolvedValue([]);
     identity.readUserEmails.mockResolvedValue(new Map());
   });
 
-  it("registers eleven tenant posts", () => {
+  it("registers twelve tenant posts", () => {
     const routes = accessRoutes(deps());
     expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
       "POST /v1/access/grants/list",
+      "POST /v1/access/communities/list",
       "POST /v1/access/users/list",
       "POST /v1/access/capabilities",
       "POST /v1/access/grants",
@@ -1355,6 +1360,37 @@ describe("access routes", () => {
     });
   });
 
+  describe("POST /v1/access/communities/list", () => {
+    it("b2 pin 36: on the auth hostname, which the gate lets through, it answers 404 and reads no session and no list", async () => {
+      // A checkout that never runs the callback: it records the role and answers as the identity
+      // store (a valid session) or the app store (an empty list). Without the hostname check the
+      // route would reach it and answer 200, so the test fails on the status, not on a crash.
+      const roles: string[] = [];
+      const bound: AccessDeps = {
+        ...deps(),
+        checkout: (async (role: string) => {
+          roles.push(role);
+          return role === "identity" ? { userId: USER } : [];
+        }) as unknown as AccessDeps["checkout"],
+      };
+
+      const res = await withRequest(
+        { requestId: REQUEST_ID },
+        async () =>
+          await route("/v1/access/communities/list", bound).handle(
+            request("/v1/access/communities/list", AUTH_HOSTNAME, {}, `Bearer ${TOKEN}`),
+          ),
+      );
+
+      expect(res.status).toBe(404);
+      expect(res.headers.get("cache-control")).toBe("no-store");
+      expect(await res.text()).toBe("");
+      expect(roles).toEqual([]);
+      expect(identity.readSession).not.toHaveBeenCalled();
+      expect(db.withAppTransaction).not.toHaveBeenCalled();
+    });
+  });
+
   describe("POST /v1/access/users/list", () => {
     async function callUsersList(
       body: unknown,
@@ -1587,6 +1623,7 @@ describe("access routes", () => {
           phone: null,
           minor: true,
           awaitingSetupCode: false,
+          lastSignedInAt: null,
         },
       ]);
     });
@@ -1622,6 +1659,7 @@ describe("access routes", () => {
             phone: null,
             minor: false,
             awaitingSetupCode: false,
+            lastSignedInAt: null,
           },
         ]);
       }
@@ -1676,6 +1714,7 @@ describe("access routes", () => {
           phone: null,
           minor: true,
           awaitingSetupCode: false,
+          lastSignedInAt: null,
         },
       ]);
 
@@ -1706,6 +1745,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          lastSignedInAt: null,
         },
       ]);
       expect(identity.readUserEmails).not.toHaveBeenCalled();

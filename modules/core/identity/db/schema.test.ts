@@ -42,6 +42,14 @@ function migration0019Sql(): string {
   return readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
 }
 
+function migration0030Sql(): string {
+  const files = readdirSync(DRIZZLE).filter(
+    (name) => name.startsWith("0030_") && name.endsWith(".sql"),
+  );
+  expect(files).toHaveLength(1);
+  return readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
+}
+
 function createTableBody(sql: string, schema: string, table: string): string {
   const marker = `CREATE TABLE "${schema}"."${table}"`;
   const start = sql.indexOf(marker);
@@ -220,6 +228,59 @@ describe("identity tables", () => {
         "GRANT UPDATE (email, email_bidx, dedupe_key, expires_at, closed_at) ON identity.invitation_emails TO identity;",
       );
       expect(sql).toContain("REVOKE ALL ON identity.invitation_emails FROM app, platform;");
+    });
+  });
+
+  describe("migration 0030", () => {
+    it("creates identity.session_events with six columns, three checks, index and no org_id or request_id", () => {
+      const sql = migration0030Sql();
+
+      expect(sql).toContain('CREATE TABLE "identity"."session_events"');
+      const body = createTableBody(sql, "identity", "session_events");
+      expect(body).not.toMatch(/\borg_id\b/);
+      expect(body).not.toMatch(/\brequest_id\b/);
+
+      // Six columns and exact types
+      expect(body).toContain('"id" uuid PRIMARY KEY NOT NULL');
+      expect(body).toContain('"user_id" uuid NOT NULL');
+      expect(body).toContain('"action" text NOT NULL');
+      expect(body).toContain('"method" text,');
+      expect(body).toContain('"refresh_family" uuid NOT NULL');
+      expect(body).toContain('"occurred_at" timestamp with time zone NOT NULL');
+
+      const columnLines = body
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('"'));
+      expect(columnLines).toHaveLength(6);
+
+      // Three CHECK constraints parsed from the SQL
+      const checks = body
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('CONSTRAINT "session_events_') && line.includes("CHECK"));
+      expect(checks).toHaveLength(3);
+      expect(body).toContain(
+        `CONSTRAINT "session_events_action" CHECK ("identity"."session_events"."action" in ('signed_in', 'signed_out', 'family_revoked'))`,
+      );
+      expect(body).toContain(
+        `CONSTRAINT "session_events_method" CHECK ("identity"."session_events"."method" is null or "identity"."session_events"."method" in ('passkey', 'totp', 'backup_code', 'factor_setup'))`,
+      );
+      expect(body).toContain(
+        `CONSTRAINT "session_events_method_action" CHECK (("identity"."session_events"."method" is not null) = ("identity"."session_events"."action" = 'signed_in'))`,
+      );
+
+      // Amendment A1: no foreign key to identity.users (record outlives erased users)
+      expect(sql).not.toContain("session_events_user_id_users_id_fk");
+      expect(sql).not.toMatch(/ALTER TABLE "identity"\."session_events".*FOREIGN KEY/i);
+
+      // Index on (user_id, occurred_at)
+      expect(sql).toContain(
+        'CREATE INDEX "session_events_user_id_occurred_at_idx" ON "identity"."session_events" USING btree ("user_id","occurred_at");',
+      );
+
+      // Identity tables have no RLS
+      expect(sql).not.toMatch(/ALTER TABLE "identity"\."session_events".*ROW LEVEL SECURITY/i);
     });
   });
 });

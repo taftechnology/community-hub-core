@@ -20,6 +20,30 @@ export const listUsersBody = z
 
 export type ListUsersBody = z.infer<typeof listUsersBody>;
 
+// The communities the signed-in user holds a role in. The body is empty on purpose: the route reads
+// the user from the session, never from the request, so a body field is refused.
+export const listCommunitiesBody = z.object({}).strict();
+
+export type ListCommunitiesBody = z.infer<typeof listCommunitiesBody>;
+
+export const communityListItem = z
+  .object({
+    id: uuid,
+    slug: z.string(),
+    label: z.string(),
+  })
+  .strict();
+
+export type CommunityListItem = z.infer<typeof communityListItem>;
+
+export const listCommunitiesResponse = z
+  .object({
+    communities: z.array(communityListItem),
+  })
+  .strict();
+
+export type ListCommunitiesResponse = z.infer<typeof listCommunitiesResponse>;
+
 const userListItem = z
   .object({
     userId: uuid,
@@ -35,6 +59,9 @@ const userListItem = z
     phone: z.string().nullable(),
     minor: z.boolean(),
     awaitingSetupCode: z.boolean(),
+    // The latest recorded sign-in anywhere on the platform (ADR 0026, O3). Always null on a row
+    // whose details are hidden: no time is read for those users.
+    lastSignedInAt: z.string().datetime({ offset: true }).nullable(),
   })
   .strict();
 

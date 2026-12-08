@@ -2,7 +2,7 @@ import "./test-support/prosemirror-dom";
 
 import * as faithChurch from "@community-hub/faith-church";
 import { terminology } from "@community-hub/faith-church";
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import fs from "node:fs";
 import path from "node:path";
@@ -15,6 +15,7 @@ import { CommunityProvider, useCommunity } from "./community";
 import { PeopleAccessContext, type PeopleAccess } from "./people-access";
 import { ServiceTimesPage } from "./service-times";
 import { SERVICE_TIMES_HTML_MAX } from "./service-times-api";
+import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 
 type EditorInstance = Parameters<
   NonNullable<import("@community-hub/ui/rich-text-editor").RichTextEditorProps["onEditorReady"]>
@@ -95,6 +96,7 @@ function renderServiceTimesPage({
     { initialEntries },
   );
 
+  installCommunitiesList([communitySlug]);
   const rendered = render(
     <PeopleAccessContext.Provider value={{ access }}>
       <CommunityProvider>
@@ -293,6 +295,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/engagement/service-times"] },
     );
 
+    installCommunitiesList([DEFAULT_COMMUNITY]);
     render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -384,6 +387,7 @@ describe("ServiceTimesPage", () => {
     fetchSpy.mockResolvedValueOnce(mockResponse(200, { html: longText, version: 1 }));
 
     renderServiceTimesPage();
+    await communitiesLoaded();
 
     await waitFor(() => {
       expect(screen.queryByText("Loading...")).toBeNull();
@@ -642,7 +646,9 @@ describe("ServiceTimesPage", () => {
       initialEntries: ["/"],
     });
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
+    await communitiesLoaded();
 
     // Switch community while parish-a is loading
     fireEvent.click(screen.getByText("Switch"));
@@ -699,6 +705,7 @@ describe("ServiceTimesPage", () => {
       initialEntries: ["/"],
     });
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -735,6 +742,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/engagement/service-times"] },
     );
 
+    installCommunitiesList([DEFAULT_COMMUNITY]);
     render(
       <StrictMode>
         <PeopleAccessContext.Provider value={{ access: fullAccess }}>
@@ -926,6 +934,7 @@ describe("ServiceTimesPage", () => {
       initialEntries: ["/"],
     });
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     // Wait for Parish A to load
@@ -1048,6 +1057,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1171,6 +1181,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1318,6 +1329,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1443,6 +1455,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1553,6 +1566,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1650,6 +1664,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1773,6 +1788,226 @@ describe("ServiceTimesPage", () => {
       communitySlug: "parish-a",
       html: "<p>Parish A reloaded</p>",
       version: 3,
+    });
+  });
+
+  describe("switching community from the sidebar with Mass Times open", () => {
+    const COMMUNITY_KEY = "community-hub.community";
+    const A = { id: "00000000-0000-4000-8000-0000000000a1", slug: "parish-a", label: "Parish A" };
+    const B = { id: "00000000-0000-4000-8000-0000000000b2", slug: "parish-b", label: "Parish B" };
+
+    // The whole shell with its real switcher: a switch selects the community and goes to the
+    // Dashboard, and Mass Times may hold edits when that happens. One hidden control per case
+    // chooses a slug straight through the provider, as Mass Times did before the switcher existed.
+    async function openMassTimes() {
+      sessionStorage.setItem(COMMUNITY_KEY, A.id);
+      const gets: string[] = [];
+      fetchSpy.mockImplementation(
+        async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+          const url = String(input);
+          const body = JSON.parse(typeof init?.body === "string" ? init.body : "{}") as {
+            communitySlug?: string;
+          };
+          if (url.endsWith("/v1/access/capabilities")) {
+            return mockResponse(200, {
+              permissions: { "service_times.manage": true },
+              entitlements: { "module.engagement": true },
+              roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+            });
+          }
+          if (url.endsWith("/v1/billing/status")) {
+            return mockResponse(200, {
+              state: "ok",
+              trial_end: null,
+              grace_until: null,
+              canView: true,
+              canManage: true,
+            });
+          }
+          if (url.endsWith("/v1/engagement/service-times/get")) {
+            gets.push(body.communitySlug ?? "");
+            return mockResponse(200, { html: `<p>${body.communitySlug} saved</p>`, version: 1 });
+          }
+          return new Response(null, { status: 404 });
+        },
+      );
+      let listed = [A, B];
+      const list = installCommunitiesList(() => listed);
+      const { router, ShellProviders } = await import("./shell");
+      function HiddenControls() {
+        const { setSlug, reload } = useCommunity();
+        return (
+          <div hidden>
+            <button
+              type="button"
+              aria-label="Choose nowhere"
+              onClick={() => {
+                setSlug("nowhere");
+              }}
+            />
+            <button
+              type="button"
+              aria-label="Reload without parish A"
+              onClick={() => {
+                listed = [B];
+                void reload();
+              }}
+            />
+          </div>
+        );
+      }
+      await router.navigate("/engagement/service-times");
+      render(
+        <ShellProviders>
+          <HiddenControls />
+          <RouterProvider router={router} />
+        </ShellProviders>,
+      );
+      await list.settled();
+      await waitFor(() => {
+        expect(screen.getByText("parish-a saved")).toBeTruthy();
+      });
+      return { router, list, gets };
+    }
+
+    function makeDirty(): void {
+      act(() => {
+        captured.editor!.commands.setContent("<p>Parish A unsaved edits</p>");
+      });
+    }
+
+    function sidebarName(): string {
+      const nav = screen.getByRole("navigation", { name: "Admin" });
+      return nav.querySelector('[data-slot="community-name"]')?.textContent ?? "";
+    }
+
+    async function chooseParishB(): Promise<void> {
+      const nav = screen.getByRole("navigation", { name: "Admin" });
+      await act(async () => {
+        fireEvent.click(within(nav).getByRole("button", { name: /Parish A/ }));
+      });
+      await act(async () => {
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Parish B" }));
+      });
+    }
+
+    function dialogs(): HTMLElement[] {
+      return screen.queryAllByRole("alertdialog");
+    }
+
+    it("without unsaved edits a switch selects the new community and lands on the Dashboard, with no prompt", async () => {
+      const { router, list, gets } = await openMassTimes();
+
+      await chooseParishB();
+
+      expect(dialogs()).toHaveLength(0);
+      expect(sessionStorage.getItem(COMMUNITY_KEY)).toBe(B.id);
+      expect(router.state.location.pathname).toBe("/");
+      expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
+      expect(sidebarName()).toContain("Parish B");
+      expect(list.calls).toHaveLength(1);
+      // The screen asks for the new community once while it is still mounted, then is left.
+      expect(gets).toEqual(["parish-a", "parish-b"]);
+    });
+
+    it("b2 pin 33: with unsaved edits Cancel keeps the old community, the stored id, the screen and the edits", async () => {
+      const { router, list, gets } = await openMassTimes();
+      makeDirty();
+
+      await chooseParishB();
+      expect(dialogs()).toHaveLength(1);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Stay" }));
+      });
+
+      expect(dialogs()).toHaveLength(0);
+      expect(sessionStorage.getItem(COMMUNITY_KEY)).toBe(A.id);
+      expect(sidebarName()).toContain("Parish A");
+      expect(router.state.location.pathname).toBe("/engagement/service-times");
+      expect(screen.getByText("Parish A unsaved edits")).toBeTruthy();
+      expect(list.calls).toHaveLength(1);
+      expect(gets).toEqual(["parish-a"]);
+    });
+
+    it("b2 pin 34: with unsaved edits a switch shows exactly one confirmation", async () => {
+      await openMassTimes();
+      makeDirty();
+
+      await chooseParishB();
+
+      expect(dialogs()).toHaveLength(1);
+      expect(
+        screen.getAllByText("You have unsaved changes. Are you sure you want to leave?"),
+      ).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: "Stay" })).toHaveLength(1);
+      expect(screen.getAllByRole("button", { name: "Leave without saving" })).toHaveLength(1);
+    });
+
+    it("with unsaved edits, leaving selects the new community, stores it and lands on the Dashboard", async () => {
+      const { router, list, gets } = await openMassTimes();
+      makeDirty();
+
+      await chooseParishB();
+      expect(dialogs()).toHaveLength(1);
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Leave without saving" }));
+      });
+
+      expect(dialogs()).toHaveLength(0);
+      expect(sessionStorage.getItem(COMMUNITY_KEY)).toBe(B.id);
+      expect(router.state.location.pathname).toBe("/");
+      expect(screen.getByRole("heading", { name: "Dashboard" })).toBeTruthy();
+      expect(sidebarName()).toContain("Parish B");
+      expect(list.calls).toHaveLength(1);
+      expect(gets).toEqual(["parish-a", "parish-b"]);
+    });
+
+    it("Cancel when the old community has left the list does nothing: no selection, no Dashboard", async () => {
+      const { router, list, gets } = await openMassTimes();
+      makeDirty();
+
+      await chooseParishB();
+      expect(dialogs()).toHaveLength(1);
+      await act(async () => {
+        fireEvent.click(
+          screen.getByRole("button", { name: "Reload without parish A", hidden: true }),
+        );
+      });
+      await list.settled();
+      expect(list.calls).toHaveLength(2);
+      const stored = sessionStorage.getItem(COMMUNITY_KEY);
+      const callsBefore = fetchSpy.mock.calls.length;
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Stay" }));
+      });
+
+      // The revert chooses only from the list: Parish A is not in it, so nothing is chosen.
+      expect(sessionStorage.getItem(COMMUNITY_KEY)).toBe(stored);
+      expect(router.state.location.pathname).toBe("/engagement/service-times");
+      expect(dialogs()).toHaveLength(0);
+      expect(list.calls).toHaveLength(2);
+      expect(fetchSpy.mock.calls.length).toBe(callsBefore);
+      expect(gets).toEqual(["parish-a"]);
+    });
+
+    it("choosing a slug that is not in the list does nothing: no prompt, no route change, no call", async () => {
+      const { router, list, gets } = await openMassTimes();
+      makeDirty();
+      const calls = fetchSpy.mock.calls.length;
+
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: "Choose nowhere", hidden: true }));
+      });
+
+      expect(dialogs()).toHaveLength(0);
+      expect(sessionStorage.getItem(COMMUNITY_KEY)).toBe(A.id);
+      expect(sidebarName()).toContain("Parish A");
+      expect(router.state.location.pathname).toBe("/engagement/service-times");
+      expect(screen.getByText("Parish A unsaved edits")).toBeTruthy();
+      expect(list.calls).toHaveLength(1);
+      expect(fetchSpy.mock.calls.length).toBe(calls);
+      expect(gets).toEqual(["parish-a"]);
     });
   });
 });

@@ -82,7 +82,11 @@ export function LifeEventsPanel({
   const generation = useRef(0);
 
   const loadEvents = useCallback(async () => {
-    if (!slug || !personId) {
+    // No community yet (the list of communities is still loading): wait, and show the loading state.
+    if (!slug) {
+      return;
+    }
+    if (!personId) {
       setEvents([]);
       setChildEvents([]);
       setLoading(false);
