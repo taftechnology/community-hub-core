@@ -1,6 +1,6 @@
 # ADR 0026: Community memberships and the tenant session record
 
-- Status: accepted (2026-12-08)
+- Status: accepted (2026-12-07, Abdus Salam)
 - Date: 2026-12-08
 - Spec: docs/specs/2026-12-07-community-memberships-session-audit.md
 - Plan: docs/plans/2026-12-07-community-memberships-session-audit.md
