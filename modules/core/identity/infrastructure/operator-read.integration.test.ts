@@ -521,7 +521,15 @@ describe("operator reads", () => {
     });
 
     it("rejects a malformed cursor or subject id", async () => {
-      for (const input of [{ cursor: "not-a-cursor" }, { subjectId: "not-a-uuid" }]) {
+      const impossible = Buffer.from(
+        JSON.stringify({ t: "2026-13-01T00:00:00.000000Z", i: randomUUID() }),
+        "utf8",
+      ).toString("base64url");
+      for (const input of [
+        { cursor: "not-a-cursor" },
+        { cursor: impossible },
+        { subjectId: "not-a-uuid" },
+      ]) {
         const error: unknown = await listOperatorEvents(identity, {
           includeRoutine: true,
           limit: 10,

@@ -178,6 +178,13 @@ function encodeCursor(position: Position): string {
   return Buffer.from(JSON.stringify(position), "utf8").toString("base64url");
 }
 
+// The pattern alone accepts month 13 or 31 February, which the database cast then refuses. A real
+// date survives a round trip through Date; the microsecond digits are not part of that check.
+function isRealTimestamp(t: string): boolean {
+  const date = new Date(`${t.slice(0, 23)}Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString() === `${t.slice(0, 23)}Z`;
+}
+
 function decodeCursor(cursor: string): Position {
   try {
     const parsed: unknown = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
@@ -187,6 +194,7 @@ function decodeCursor(cursor: string): Position {
         typeof t === "string" &&
         typeof i === "string" &&
         TIMESTAMP_REGEX.test(t) &&
+        isRealTimestamp(t) &&
         UUID_REGEX.test(i)
       ) {
         return { t, i };

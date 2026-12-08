@@ -968,6 +968,13 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
         { limit: 500 },
         { limit: 0 },
         { cursor: "not-a-cursor" },
+        {
+          // A well-formed timestamp that is not a date: month 13.
+          cursor: Buffer.from(
+            JSON.stringify({ t: "2026-13-01T00:00:00.000000Z", i: newId() }),
+            "utf8",
+          ).toString("base64url"),
+        },
         { subjectId: "x" },
       ]) {
         const answer = await post(AUDIT, admin.token, body);
