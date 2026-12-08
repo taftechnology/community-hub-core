@@ -872,7 +872,30 @@ describe("access flow", () => {
         expect(res.status, foreignId).toBe(404);
       }
 
-      // Pin 16: staff without access.roles.manage -> 403 and denial row
+      // Pin 16: caller holding every permission of the edited role's current and new sets
+      // (people.view, groups.manage) but not access.roles.manage -> 403 and denial row
+      const viewerRoleRes = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles",
+        {
+          communitySlug: slugA1,
+          key: "viewer_role",
+          name: "Viewer Role",
+          description: "Holds people.view and groups.manage without access.roles.manage",
+          permissions: ["people.view", "groups.manage"],
+        },
+        ownerBearer,
+      );
+      expect(viewerRoleRes.status).toBe(200);
+      const viewerRoleId = ((await viewerRoleRes.json()) as { customRoleId: string }).customRoleId;
+      const grantViewerRes = await post(
+        API_HOSTNAME,
+        "/v1/access/grants",
+        { communitySlug: slugA1, userId: staffSession.userId, customRoleId: viewerRoleId },
+        ownerBearer,
+      );
+      expect(grantViewerRes.status).toBe(200);
+
       const denied = await post(
         API_HOSTNAME,
         "/v1/access/custom-roles/update",
@@ -881,7 +904,7 @@ describe("access flow", () => {
           customRoleId: role1Id,
           name: "Should Not Change",
           description: "No manage permission",
-          permissions: ["people.view"],
+          permissions: ["people.view", "groups.manage"],
         },
         staffBearer,
       );
@@ -896,6 +919,25 @@ describe("access flow", () => {
               and actor_id = ${staffSession.userId}::uuid
           `;
           expect(denials).toEqual([{ purpose: "access.custom_role.updated" }]);
+
+          const roleRows = await tx<{ name: string | null; description: string | null }[]>`
+            select name, description
+            from app.custom_roles
+            where id = ${role1Id}::uuid
+              and org_id = current_setting('app.org_id')::uuid
+              and community_id = current_setting('app.community_id')::uuid
+          `;
+          expect(roleRows).toEqual([{ name: "Choir Lead", description: "Leads the choir" }]);
+
+          const permRows = await tx<{ permission: string }[]>`
+            select permission
+            from app.custom_role_permissions
+            where custom_role_id = ${role1Id}::uuid
+              and org_id = current_setting('app.org_id')::uuid
+              and community_id = current_setting('app.community_id')::uuid
+            order by permission
+          `;
+          expect(permRows).toEqual([{ permission: "people.view" }]);
         }),
       );
 
