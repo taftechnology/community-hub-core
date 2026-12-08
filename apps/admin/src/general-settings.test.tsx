@@ -8,6 +8,7 @@ import type { BillingState, BillingStatus } from "./api";
 import { BillingStatusContext, BillingStatusProvider } from "./billing-status";
 import { CommunityProvider, useCommunity } from "./community";
 import { GeneralSettingsPage } from "./general-settings";
+import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 
 const TOKEN = "token-test-1";
 
@@ -47,6 +48,7 @@ function renderGeneralSettings(options: {
   } else {
     sessionStorage.removeItem("community-hub.community");
   }
+  installCommunitiesList(slug ? [slug] : []);
   return render(
     <MemoryRouter>
       <CommunityProvider>
@@ -99,11 +101,12 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
   });
 
   describe("Empty, error, and permissions", () => {
-    it("renders no billing content when no community is chosen", () => {
+    it("renders no billing content when no community is chosen", async () => {
       renderGeneralSettings({
         status: null,
         slug: null,
       });
+      await communitiesLoaded();
 
       expect(screen.getByRole("heading", { level: 1, name: "General Settings" })).toBeTruthy();
       expect(screen.queryByText("Billing status unavailable")).toBeNull();
@@ -113,16 +116,18 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
       ).toBeNull();
     });
 
-    it("renders 'Billing status unavailable' when status is null but community is chosen", () => {
+    it("renders 'Billing status unavailable' when status is null but community is chosen", async () => {
       renderGeneralSettings({
         status: null,
         slug: "parish",
       });
+      await communitiesLoaded();
+      await communitiesLoaded();
 
       expect(screen.getByText("Billing status unavailable")).toBeTruthy();
     });
 
-    it("renders 'You do not have access to billing for this organisation.' when neither canView nor canManage", () => {
+    it("renders 'You do not have access to billing for this organisation.' when neither canView nor canManage", async () => {
       renderGeneralSettings({
         status: {
           state: "ok",
@@ -132,6 +137,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: false,
         },
       });
+      await communitiesLoaded();
 
       expect(
         screen.getByText("You do not have access to billing for this organisation."),
@@ -140,7 +146,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
       expect(screen.queryByRole("button", { name: "Start subscription" })).toBeNull();
     });
 
-    it("renders 'Billing is handled by invoice.' and no actions when state is invoiced", () => {
+    it("renders 'Billing is handled by invoice.' and no actions when state is invoiced", async () => {
       renderGeneralSettings({
         status: {
           state: "invoiced",
@@ -153,6 +159,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       expect(screen.getByText("Billing is handled by invoice.")).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Manage billing" })).toBeNull();
@@ -162,7 +169,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
   });
 
   describe("canView content", () => {
-    it("renders State word inside StatusBadge with matching tone for each state", () => {
+    it("renders State word inside StatusBadge with matching tone for each state", async () => {
       const cases: Array<{
         state: BillingState;
         word: string;
@@ -186,6 +193,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
             canManage: false,
           },
         });
+        await communitiesLoaded();
 
         const badge = screen.getByText(word).closest('[data-slot="status-badge"]');
         expect(badge).not.toBeNull();
@@ -194,7 +202,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
       }
     });
 
-    it("renders state in words, plan label, quantity, current period end, trial end, and grace until", () => {
+    it("renders state in words, plan label, quantity, current period end, trial end, and grace until", async () => {
       renderGeneralSettings({
         status: {
           state: "ok",
@@ -207,6 +215,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: false,
         },
       });
+      await communitiesLoaded();
 
       expect(screen.getByText("Active")).toBeTruthy();
       expect(screen.getByText("Starter")).toBeTruthy();
@@ -223,7 +232,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
       expect(screen.queryByRole("button", { name: "Start subscription" })).toBeNull();
     });
 
-    it("renders read_only state in words and grace until date", () => {
+    it("renders read_only state in words and grace until date", async () => {
       renderGeneralSettings({
         status: {
           state: "read_only",
@@ -236,6 +245,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: false,
         },
       });
+      await communitiesLoaded();
 
       expect(screen.getByText("Read-only")).toBeTruthy();
       expect(
@@ -243,7 +253,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
       ).toBeTruthy();
     });
 
-    it("renders billing description list row labels in order", () => {
+    it("renders billing description list row labels in order", async () => {
       const { container } = renderGeneralSettings({
         status: {
           state: "ok",
@@ -256,6 +266,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: false,
         },
       });
+      await communitiesLoaded();
 
       const dl = container.querySelector("dl");
       expect(dl).not.toBeNull();
@@ -272,7 +283,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
   });
 
   describe("canManage actions and plan list", () => {
-    it("renders 'Manage billing' (Portal) button in ok, retrying, grace, and read_only", () => {
+    it("renders 'Manage billing' (Portal) button in ok, retrying, grace, and read_only", async () => {
       const states = ["ok", "retrying", "grace", "read_only"] as const;
       for (const st of states) {
         cleanup();
@@ -286,12 +297,13 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
             canManage: true,
           },
         });
+        await communitiesLoaded();
 
         expect(screen.getByRole("button", { name: "Manage billing" })).toBeTruthy();
       }
     });
 
-    it("does not render 'Manage billing' in state none", () => {
+    it("does not render 'Manage billing' in state none", async () => {
       renderGeneralSettings({
         status: {
           state: "none",
@@ -301,6 +313,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       expect(screen.queryByRole("button", { name: "Manage billing" })).toBeNull();
     });
@@ -325,6 +338,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -363,6 +377,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -384,6 +399,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -407,6 +423,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
             canManage: true,
           },
         });
+        await communitiesLoaded();
 
         await flush();
 
@@ -434,6 +451,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: false,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -454,6 +472,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: false,
         },
       });
+      await communitiesLoaded();
 
       await flush();
       expect(screen.queryByRole("button", { name: "Manage billing" })).toBeNull();
@@ -479,6 +498,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -511,6 +531,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -550,6 +571,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -613,6 +635,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
       }
 
       sessionStorage.setItem("community-hub.community", "parish");
+      installCommunitiesList(["parish"]);
       render(
         <MemoryRouter>
           <CommunityProvider>
@@ -620,6 +643,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           </CommunityProvider>
         </MemoryRouter>,
       );
+      await communitiesLoaded();
 
       await flush();
 
@@ -655,6 +679,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       const button = screen.getByRole("button", { name: "Manage billing" });
       fireEvent.click(button);
@@ -681,6 +706,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
         },
         refresh: refreshMock,
       });
+      await communitiesLoaded();
 
       const button = screen.getByRole("button", { name: "Manage billing" });
       fireEvent.click(button);
@@ -710,6 +736,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
         },
         refresh: refreshMock,
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -748,6 +775,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -774,6 +802,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -802,6 +831,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -830,6 +860,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -856,6 +887,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -881,6 +913,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -904,6 +937,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -928,6 +962,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -952,6 +987,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -974,6 +1010,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       await flush();
 
@@ -1035,6 +1072,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
         return Promise.resolve(mockResponse(200, {}));
       });
 
+      installCommunitiesList(["parish-a", "parish-b"]);
       render(
         <SwitchableContainer
           status={{
@@ -1046,6 +1084,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           }}
         />,
       );
+      await communitiesLoaded();
 
       // Plans request is pending for parish-a
       // Switch community to parish-b
@@ -1088,6 +1127,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
         return Promise.resolve(mockResponse(200, {}));
       });
 
+      installCommunitiesList(["parish-a", "parish-b"]);
       render(
         <SwitchableContainer
           status={{
@@ -1099,6 +1139,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           }}
         />,
       );
+      await communitiesLoaded();
 
       fireEvent.click(screen.getByRole("button", { name: "Switch" }));
       resolvePlansFail(mockResponse(503, { error: "unavailable" }));
@@ -1126,6 +1167,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           return Promise.resolve(mockResponse(200, {}));
         });
 
+      installCommunitiesList(["parish-a", "parish-b"]);
       render(
         <SwitchableContainer
           status={{
@@ -1137,6 +1179,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           }}
         />,
       );
+      await communitiesLoaded();
 
       await flush();
 
@@ -1175,6 +1218,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           return Promise.resolve(mockResponse(200, {}));
         });
 
+      installCommunitiesList(["parish-a", "parish-b"]);
       render(
         <SwitchableContainer
           status={{
@@ -1186,6 +1230,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           }}
         />,
       );
+      await communitiesLoaded();
 
       await flush();
 
@@ -1212,6 +1257,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
         return Promise.resolve(mockResponse(200, {}));
       });
 
+      installCommunitiesList(["parish-a", "parish-b"]);
       render(
         <SwitchableContainer
           status={{
@@ -1223,6 +1269,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           }}
         />,
       );
+      await communitiesLoaded();
 
       fireEvent.click(screen.getByRole("button", { name: "Manage billing" }));
 
@@ -1254,6 +1301,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
         return Promise.resolve(mockResponse(200, {}));
       });
 
+      installCommunitiesList(["parish-a", "parish-b"]);
       render(
         <SwitchableContainer
           status={{
@@ -1265,6 +1313,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           }}
         />,
       );
+      await communitiesLoaded();
 
       fireEvent.click(screen.getByRole("button", { name: "Manage billing" }));
       fireEvent.click(screen.getByRole("button", { name: "Switch" }));
@@ -1332,6 +1381,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
         );
       }
 
+      installCommunitiesList(["parish-a", "parish-b"]);
       render(
         <MemoryRouter>
           <CommunityProvider>
@@ -1341,6 +1391,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           </CommunityProvider>
         </MemoryRouter>,
       );
+      await communitiesLoaded();
 
       await flush();
 
@@ -1378,6 +1429,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
         return Promise.resolve(mockResponse(200, {}));
       });
 
+      installCommunitiesList(["parish-a", "parish-b"]);
       render(
         <SwitchableContainer
           status={{
@@ -1389,6 +1441,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           }}
         />,
       );
+      await communitiesLoaded();
 
       await flush();
 
@@ -1429,6 +1482,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           return Promise.resolve(mockResponse(200, {}));
         });
 
+      installCommunitiesList(["parish-a", "parish-b"]);
       render(
         <SwitchableContainer
           status={{
@@ -1440,6 +1494,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           }}
         />,
       );
+      await communitiesLoaded();
 
       await flush();
 
@@ -1478,6 +1533,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
         return Promise.resolve(mockResponse(200, {}));
       });
 
+      installCommunitiesList(["parish-a", "parish-b"]);
       render(
         <SwitchableContainer
           status={{
@@ -1489,6 +1545,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           }}
         />,
       );
+      await communitiesLoaded();
 
       fireEvent.click(screen.getByRole("button", { name: "Manage billing" }));
       await flush();
@@ -1514,6 +1571,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
         }),
       );
 
+      installCommunitiesList(["parish"]);
       render(
         <StrictMode>
           <MemoryRouter>
@@ -1538,6 +1596,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           </MemoryRouter>
         </StrictMode>,
       );
+      await communitiesLoaded();
 
       await flush();
 
@@ -1559,6 +1618,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
           canManage: true,
         },
       });
+      await communitiesLoaded();
 
       const results = await axe.run(container, {
         rules: {

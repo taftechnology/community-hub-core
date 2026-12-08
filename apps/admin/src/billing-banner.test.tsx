@@ -1,14 +1,20 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import axe from "axe-core";
-import { StrictMode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import { MemoryRouter } from "react-router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { BillingStatus } from "./api";
 import { BillingBanner } from "./billing-banner";
 import { BillingStatusContext } from "./billing-status";
-import { CommunityPicker, CommunityProvider } from "./community";
-import { router, Shell } from "./shell";
+import { CommunityProvider, useCommunity } from "./community";
+import { router } from "./shell";
+import {
+  chooseCommunity,
+  communitiesLoaded,
+  installCommunitiesList,
+} from "./test-support/communities-list";
+import { ChooseCommunityControls, TestShell } from "./test-support/test-shell";
 
 const TOKEN = "token-1";
 
@@ -86,8 +92,11 @@ describe("BillingBanner and Shell Billing Return", () => {
   it("renders no banner when no community is chosen", async () => {
     sessionStorage.removeItem("community-hub.community");
     const fetchSpy = vi.spyOn(globalThis, "fetch");
+    installCommunitiesList([]);
 
-    render(<Shell />);
+    render(<TestShell />);
+
+    await communitiesLoaded();
     expect(screen.queryByRole("status")).toBeNull();
     expect(screen.queryByRole("alert")).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
@@ -107,7 +116,9 @@ describe("BillingBanner and Shell Billing Return", () => {
       return new Response(null, { status: 404 });
     });
 
-    render(<Shell />);
+    installCommunitiesList(["parish"]);
+    render(<TestShell />);
+    await communitiesLoaded();
 
     resolveStatus(
       new Response(
@@ -147,7 +158,9 @@ describe("BillingBanner and Shell Billing Return", () => {
       return new Response(null, { status: 404 });
     });
 
-    render(<Shell />);
+    installCommunitiesList(["parish"]);
+    render(<TestShell />);
+    await communitiesLoaded();
 
     resolveStatus500(new Response("Internal Server Error", { status: 500 }));
 
@@ -173,7 +186,9 @@ describe("BillingBanner and Shell Billing Return", () => {
       return new Response(null, { status: 404 });
     });
 
-    render(<Shell />);
+    installCommunitiesList(["parish"]);
+    render(<TestShell />);
+    await communitiesLoaded();
 
     resolveStatus500(
       new Response(
@@ -544,7 +559,7 @@ describe("BillingBanner and Shell Billing Return", () => {
       }
     });
 
-    it("role='alert' again when switching from one read_only community to another", () => {
+    it("role='alert' again when switching from one read_only community to another", async () => {
       const status: BillingStatus = {
         state: "read_only",
         trial_end: null,
@@ -555,27 +570,39 @@ describe("BillingBanner and Shell Billing Return", () => {
 
       sessionStorage.setItem("community-hub.community", "parish");
 
+      // The status is the community's: there is none while the list of communities is loading.
+      function WithStatus({ children }: { children: ReactNode }) {
+        const { slug } = useCommunity();
+        return (
+          <BillingStatusContext.Provider
+            value={{
+              status: slug ? status : null,
+              readiness: slug ? "ready" : "loading",
+              refresh: vi.fn(),
+              returnMessage: null,
+            }}
+          >
+            {children}
+          </BillingStatusContext.Provider>
+        );
+      }
+
       function tree() {
         return (
           <MemoryRouter>
             <CommunityProvider>
-              <CommunityPicker />
-              <BillingStatusContext.Provider
-                value={{
-                  status,
-                  readiness: "ready",
-                  refresh: vi.fn(),
-                  returnMessage: null,
-                }}
-              >
+              <ChooseCommunityControls />
+              <WithStatus>
                 <BillingBanner />
-              </BillingStatusContext.Provider>
+              </WithStatus>
             </CommunityProvider>
           </MemoryRouter>
         );
       }
 
+      installCommunitiesList(["parish", "cathedral"]);
       const { rerender } = render(tree());
+      await communitiesLoaded();
 
       expect(screen.getByRole("alert")).toBeTruthy();
       expect(screen.queryByRole("status")).toBeNull();
@@ -585,10 +612,7 @@ describe("BillingBanner and Shell Billing Return", () => {
       expect(screen.getByRole("status")).toBeTruthy();
       expect(screen.queryByRole("alert")).toBeNull();
 
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: "cathedral" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      chooseCommunity("cathedral");
 
       expect(screen.getByRole("alert")).toBeTruthy();
       expect(screen.queryByRole("status")).toBeNull();
@@ -622,10 +646,11 @@ describe("BillingBanner and Shell Billing Return", () => {
         reload: loc.reload.bind(loc),
       });
 
+      installCommunitiesList(["parish"]);
       render(
         <MemoryRouter>
           <CommunityProvider>
-            <CommunityPicker />
+            <ChooseCommunityControls />
             <BillingStatusContext.Provider
               value={{
                 status: {
@@ -646,10 +671,7 @@ describe("BillingBanner and Shell Billing Return", () => {
         </MemoryRouter>,
       );
 
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: "parish" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       const button = screen.getByRole("button", { name: "Update card" });
       fireEvent.click(button);
@@ -697,10 +719,11 @@ describe("BillingBanner and Shell Billing Return", () => {
         reload: loc.reload.bind(loc),
       });
 
+      installCommunitiesList(["parish", "cathedral"]);
       render(
         <MemoryRouter>
           <CommunityProvider>
-            <CommunityPicker />
+            <ChooseCommunityControls />
             <BillingStatusContext.Provider
               value={{
                 status: {
@@ -721,17 +744,11 @@ describe("BillingBanner and Shell Billing Return", () => {
         </MemoryRouter>,
       );
 
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: "parish" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       fireEvent.click(screen.getByRole("button", { name: "Update card" }));
 
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: "cathedral" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      chooseCommunity("cathedral");
 
       resolvePortal(
         new Response(JSON.stringify({ url: "https://billing.stripe.example.test/session-stale" }), {
@@ -782,7 +799,9 @@ describe("BillingBanner and Shell Billing Return", () => {
         return new Response(null, { status: 404 });
       });
 
-      render(<Shell />);
+      installCommunitiesList(["parish", "cathedral"]);
+      render(<TestShell />);
+      await communitiesLoaded();
 
       // Exactly 1 status call initially for "parish"
       await vi.waitFor(() => {
@@ -803,10 +822,7 @@ describe("BillingBanner and Shell Billing Return", () => {
       expect(statusCallsAfterNav).toHaveLength(1);
 
       // Change community slug to "cathedral" -> exactly one more call
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: "cathedral" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      chooseCommunity("cathedral");
 
       await vi.waitFor(() => {
         const statusCallsAfterChange = fetchSpy.mock.calls.filter((c) =>
@@ -847,17 +863,16 @@ describe("BillingBanner and Shell Billing Return", () => {
         return new Response(null, { status: 404 });
       });
 
-      render(<Shell />);
+      installCommunitiesList(["parish", "cathedral"]);
+      render(<TestShell />);
+      await communitiesLoaded();
 
       // A answers read_only -> banner is shown
       expect(await screen.findByText("Subscription ended")).toBeTruthy();
       expect(screen.queryByRole("alert")).toBeTruthy();
 
       // Switch to B, with B's status held unresolved
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: "cathedral" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      chooseCommunity("cathedral");
 
       // Assert there is no alert or status region immediately
       expect(screen.queryByRole("alert")).toBeNull();
@@ -884,17 +899,25 @@ describe("BillingBanner and Shell Billing Return", () => {
       sessionStorage.setItem("community-hub.community", "parish");
       window.history.replaceState(null, "", "/?billing=done");
 
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-        mockStatusResponse({
+      // The status answer waits until the message has been looked at, so it is the only one shown.
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        await held;
+        return mockStatusResponse({
           state: "none",
           trial_end: null,
           grace_until: null,
           canView: true,
           canManage: true,
-        }),
-      );
+        });
+      });
 
-      render(<Shell />);
+      installCommunitiesList(["parish"]);
+      render(<TestShell />);
+      await communitiesLoaded();
 
       // Shows message in banner region
       expect(screen.getByRole("status").textContent).toContain(
@@ -902,6 +925,8 @@ describe("BillingBanner and Shell Billing Return", () => {
       );
       // Parameter removed
       expect(window.location.search).not.toContain("billing");
+      release();
+      await act(async () => {});
 
       // Initial status call count: 1
       const initialCalls = fetchSpy.mock.calls.filter((c) =>
@@ -933,22 +958,32 @@ describe("BillingBanner and Shell Billing Return", () => {
       await router.navigate("/settings/users");
       window.history.replaceState(null, "", "/settings/users?billing=done");
 
-      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
-        mockStatusResponse({
+      // The status answer waits until the message has been looked at, so it is the only one shown.
+      let release: () => void = () => {};
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async () => {
+        await held;
+        return mockStatusResponse({
           state: "none",
           trial_end: null,
           grace_until: null,
           canView: true,
           canManage: true,
-        }),
-      );
+        });
+      });
 
-      render(<Shell />);
+      installCommunitiesList(["parish"]);
+      render(<TestShell />);
+      await communitiesLoaded();
 
       expect(screen.getByRole("status").textContent).toContain(
         "Payment received, your plan will appear shortly",
       );
       expect(window.location.search).not.toContain("billing");
+      release();
+      await act(async () => {});
 
       const initialCalls = fetchSpy.mock.calls.filter((c) =>
         String(c[0]).includes("/v1/billing/status"),
@@ -979,11 +1014,13 @@ describe("BillingBanner and Shell Billing Return", () => {
         }),
       );
 
+      installCommunitiesList(["parish"]);
       render(
         <StrictMode>
-          <Shell />
+          <TestShell />
         </StrictMode>,
       );
+      await communitiesLoaded();
 
       const initialCalls = fetchSpy.mock.calls.filter((c) =>
         String(c[0]).includes("/v1/billing/status"),
@@ -1018,15 +1055,14 @@ describe("BillingBanner and Shell Billing Return", () => {
         }
         return new Response(null, { status: 404 });
       });
-      render(<Shell />);
+      installCommunitiesList(["parish", "cathedral"]);
+      render(<TestShell />);
+      await communitiesLoaded();
       await flush();
       vi.advanceTimersByTime(5000);
       await flush();
       expect(parishCalls).toBe(2);
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: "cathedral" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      chooseCommunity("cathedral");
       await flush();
       release(mockStatusResponse(readOnlyEnded));
       await act(async () => {
@@ -1058,7 +1094,9 @@ describe("BillingBanner and Shell Billing Return", () => {
         return new Response(null, { status: 404 });
       });
 
-      render(<Shell />);
+      installCommunitiesList(["parish"]);
+      render(<TestShell />);
+      await communitiesLoaded();
       await flush();
       expect(screen.getByText("Payment received, your plan will appear shortly")).toBeTruthy();
       expect(parishCalls).toBe(1);
@@ -1084,11 +1122,13 @@ describe("BillingBanner and Shell Billing Return", () => {
 
       vi.spyOn(globalThis, "fetch").mockImplementation(async () => mockStatusResponse(none));
 
+      installCommunitiesList(["parish"]);
       render(
         <StrictMode>
-          <Shell />
+          <TestShell />
         </StrictMode>,
       );
+      await communitiesLoaded();
       await flush();
 
       expect(screen.getByText("Payment received, your plan will appear shortly")).toBeTruthy();
@@ -1098,7 +1138,9 @@ describe("BillingBanner and Shell Billing Return", () => {
       sessionStorage.setItem("community-hub.community", "parish");
       window.history.replaceState(null, "", "/?billing=cancelled");
 
-      const { unmount } = render(<Shell />);
+      installCommunitiesList(["parish"]);
+      const { unmount } = render(<TestShell />);
+      await communitiesLoaded();
       expect(screen.getByRole("status").textContent).toContain("Checkout was cancelled");
       expect(window.location.search).not.toContain("billing");
       unmount();
@@ -1107,7 +1149,9 @@ describe("BillingBanner and Shell Billing Return", () => {
       await router.navigate("/settings/users");
       window.history.replaceState(null, "", "/settings/users?billing=cancelled");
 
-      render(<Shell />);
+      render(<TestShell />);
+
+      await communitiesLoaded();
       expect(screen.getByRole("status").textContent).toContain("Checkout was cancelled");
       expect(window.location.search).not.toContain("billing");
     });
@@ -1126,7 +1170,9 @@ describe("BillingBanner and Shell Billing Return", () => {
         }),
       );
 
-      render(<Shell />);
+      installCommunitiesList(["parish"]);
+      render(<TestShell />);
+      await communitiesLoaded();
 
       // Both messages are shown
       expect(await screen.findByText("Checkout was cancelled")).toBeTruthy();
@@ -1143,11 +1189,13 @@ describe("BillingBanner and Shell Billing Return", () => {
 
       vi.spyOn(globalThis, "fetch").mockImplementation(async () => mockStatusResponse(none));
 
+      installCommunitiesList(["parish"]);
       render(
         <StrictMode>
-          <Shell />
+          <TestShell />
         </StrictMode>,
       );
+      await communitiesLoaded();
       await flush();
 
       expect(screen.getByText("Checkout was cancelled")).toBeTruthy();
@@ -1167,7 +1215,9 @@ describe("BillingBanner and Shell Billing Return", () => {
         }),
       );
 
-      const { unmount } = render(<Shell />);
+      installCommunitiesList(["parish"]);
+      const { unmount } = render(<TestShell />);
+      await communitiesLoaded();
       expect(window.location.search).not.toContain("billing");
 
       // Initial mount loads slug + portal triggers immediate refresh (exactly 2 status calls)
@@ -1184,7 +1234,9 @@ describe("BillingBanner and Shell Billing Return", () => {
       await router.navigate("/settings/users");
       window.history.replaceState(null, "", "/settings/users?billing=portal");
 
-      render(<Shell />);
+      render(<TestShell />);
+
+      await communitiesLoaded();
       expect(window.location.search).not.toContain("billing");
       await vi.waitFor(() => {
         const calls = fetchSpy.mock.calls.filter((c) =>
@@ -1228,14 +1280,13 @@ describe("BillingBanner and Shell Billing Return", () => {
         return new Response(null, { status: 404 });
       });
 
-      render(<Shell />);
+      installCommunitiesList(["parish", "cathedral"]);
+      render(<TestShell />);
+      await communitiesLoaded();
 
       expect(await screen.findByText("Subscription ended")).toBeTruthy();
 
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: "cathedral" },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      chooseCommunity("cathedral");
 
       await vi.waitFor(() => {
         expect(screen.queryByRole("alert")).toBeNull();
@@ -1265,7 +1316,9 @@ describe("BillingBanner and Shell Billing Return", () => {
       sessionStorage.setItem("community-hub.community", "parish");
       window.history.replaceState(null, "", '/?billing=<script>alert("xss")</script>');
 
-      const { container } = render(<Shell />);
+      installCommunitiesList(["parish"]);
+      const { container } = render(<TestShell />);
+      await communitiesLoaded();
       expect(window.location.search).not.toContain("billing");
       expect(container.innerHTML).not.toContain("<script>");
       expect(container.innerHTML).not.toContain("alert");

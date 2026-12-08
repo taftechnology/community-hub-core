@@ -17,7 +17,7 @@ import { deriveIdentityEmailKeys } from "./email-lookup.js";
 import { insertIdentityUser } from "./identity-user.js";
 import { finishPasskeyAuthentication } from "./passkey.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
-import { createSession, sessionAccessHash } from "./session.js";
+import { createSession, createSessionWithoutRecord, sessionAccessHash } from "./session.js";
 import { writeSetupCodeTx } from "./setup-code.js";
 import {
   beginFreshPasskey,
@@ -2496,7 +2496,7 @@ describe("passkeys", () => {
       ).resolves.toEqual({ outcome: "refused" });
 
       // 3. Fresh check
-      const admin = await createSession(sql, kms, KEY_ARN, {
+      const admin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2594,7 +2594,7 @@ describe("passkeys", () => {
       ).resolves.toEqual({ outcome: "refused" });
 
       // 3. Fresh check
-      const admin = await createSession(sql, kms, KEY_ARN, {
+      const admin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2871,7 +2871,7 @@ describe("passkeys", () => {
       await registerTenantPasskey(sql, kms, KEY_ARN, userA, now);
       const passkeyB = await registerTenantPasskey(sql, kms, KEY_ARN, userB, now);
 
-      const adminA = await createSession(sql, kms, KEY_ARN, {
+      const adminA = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: userA,
         now,
         kind: "tenant",
@@ -3012,7 +3012,7 @@ describe("passkeys", () => {
       ).resolves.toEqual({ outcome: "refused" });
 
       // 4. Fresh check from auth host origin refused
-      const admin = await createSession(sql, kms, KEY_ARN, {
+      const admin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -3212,7 +3212,7 @@ describe("passkeys", () => {
         });
         const totp = await enrolTotp(sql, kms, KEY_ARN, userId, now);
         const notice = new MemoryNotice();
-        const freshAdmin = await createSession(sql, kms, KEY_ARN, {
+        const freshAdmin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
           userId,
           now: t1,
           kind: "tenant",
@@ -3324,7 +3324,7 @@ describe("passkeys", () => {
         });
         await enrolTotp(sql, kms, KEY_ARN, userId, now);
         const notice = new MemoryNotice();
-        const freshAdmin = await createSession(sql, kms, KEY_ARN, {
+        const freshAdmin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
           userId,
           now: t1,
           kind: "tenant",
@@ -3761,7 +3761,7 @@ describe("passkeys", () => {
       ]);
 
       // Adding a second passkey from a fresh tenant session excludes the existing one, writes no backup codes, and keeps other sessions
-      const freshAdmin = await createSession(sql, kms, KEY_ARN, {
+      const freshAdmin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -4008,7 +4008,7 @@ describe("passkeys", () => {
         }),
       ).resolves.toEqual({ outcome: "refused" });
 
-      const recovery = await createSession(sql, kms, KEY_ARN, {
+      const recovery = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -4067,7 +4067,7 @@ describe("passkeys", () => {
       expect(made.outcome).toBe("made");
 
       // 6th wrong fresh passkey answer on an admin session returns limited and keeps the session active
-      const admin2 = await createSession(sql, kms, KEY_ARN, {
+      const admin2 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -4575,6 +4575,189 @@ describe("passkeys", () => {
         select setup_code_required_at from identity.users where id = ${userId}
       `;
       expect(userRow?.setup_code_required_at).toBeNull();
+    });
+  });
+
+  // Pin 15a
+  it("b2 pin 15a: finishPasskeyAuthentication writes one signed_in row with method passkey and the session refresh_family", async () => {
+    const now = new Date("2026-12-07T01:00:00.000Z");
+    const t1 = new Date("2026-12-07T01:05:00.000Z");
+    const kms = createLocalKmsPort();
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-pin15a@example.test",
+      });
+      const enrolled = await registerTenantPasskey(sql, kms, KEY_ARN, userId, now);
+
+      const options = await beginPasskeyAuthentication(sql, {
+        rpId: ADMIN_RP_ID,
+        now: t1,
+        userVerification: "required",
+      });
+      const authData = authenticatorData({ rpId: ADMIN_RP_ID, signCount: 1, flags: 0x05 });
+      const client = clientData("webauthn.get", options.challenge, ADMIN_ORIGIN);
+      const sig = await enrolled.key.sign(concat([authData, await sha256(client)]));
+
+      const signedIn = await signInWithPasskey(sql, kms, KEY_ARN, {
+        adminRpId: ADMIN_RP_ID,
+        now: t1,
+        credentialId: enrolled.credentialId,
+        clientDataJSON: client,
+        authenticatorData: authData,
+        signature: sig,
+      });
+      expect(signedIn.outcome).toBe("signed_in");
+      if (signedIn.outcome !== "signed_in") {
+        throw new Error("expected signed_in");
+      }
+
+      const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, signedIn.tokens.accessToken);
+      const [sessionRow] = await sql<{ refresh_family: string }[]>`
+        select refresh_family::text
+        from identity.sessions
+        where access_hash = ${accessHash}
+      `;
+      expect(sessionRow).toBeDefined();
+
+      const events = await sql<
+        {
+          user_id: string;
+          action: string;
+          method: string | null;
+          refresh_family: string;
+          occurred_at: Date;
+        }[]
+      >`
+        select user_id::text, action, method, refresh_family::text, occurred_at
+        from identity.session_events
+        where user_id = ${userId} and occurred_at = ${t1.toISOString()}::timestamptz
+      `;
+      expect(events).toEqual([
+        {
+          user_id: userId,
+          action: "signed_in",
+          method: "passkey",
+          refresh_family: sessionRow!.refresh_family,
+          occurred_at: t1,
+        },
+      ]);
+    });
+  });
+
+  // Pin 15e
+  it("b2 pin 15e: finishTenantPasskeyRegistration writes one signed_in row with method factor_setup and the session refresh_family", async () => {
+    const now = new Date("2026-12-07T02:00:00.000Z");
+    const kms = createLocalKmsPort();
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-pin15e@example.test",
+      });
+      const enrolled = await registerTenantPasskey(sql, kms, KEY_ARN, userId, now);
+
+      const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, enrolled.tokens.accessToken);
+      const [sessionRow] = await sql<{ refresh_family: string }[]>`
+        select refresh_family::text
+        from identity.sessions
+        where access_hash = ${accessHash}
+      `;
+      expect(sessionRow).toBeDefined();
+
+      const events = await sql<
+        {
+          user_id: string;
+          action: string;
+          method: string | null;
+          refresh_family: string;
+          occurred_at: Date;
+        }[]
+      >`
+        select user_id::text, action, method, refresh_family::text, occurred_at
+        from identity.session_events
+        where user_id = ${userId}
+      `;
+      expect(events).toEqual([
+        {
+          user_id: userId,
+          action: "signed_in",
+          method: "factor_setup",
+          refresh_family: sessionRow!.refresh_family,
+          occurred_at: now,
+        },
+      ]);
+    });
+  });
+
+  // Pin 15f
+  it("b2 pin 15f: verifySecondStepPasskey writes one signed_in row with method passkey and the session refresh_family", async () => {
+    const now = new Date("2026-12-07T03:00:00.000Z");
+    const t1 = new Date("2026-12-07T03:05:00.000Z");
+    const kms = createLocalKmsPort();
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-pin15f@example.test",
+      });
+      const enrolled = await registerTenantPasskey(sql, kms, KEY_ARN, userId, now);
+      const step = await startSecondStep(sql, kms, userId, t1);
+      const verified = await answerSecondStep(sql, kms, step, enrolled, t1, enrolled.key);
+      expect(verified.outcome).toBe("verified");
+      if (verified.outcome !== "verified") {
+        throw new Error("expected verified");
+      }
+
+      const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, verified.tokens.accessToken);
+      const [sessionRow] = await sql<{ refresh_family: string }[]>`
+        select refresh_family::text
+        from identity.sessions
+        where access_hash = ${accessHash}
+      `;
+      expect(sessionRow).toBeDefined();
+
+      const events = await sql<
+        {
+          user_id: string;
+          action: string;
+          method: string | null;
+          refresh_family: string;
+          occurred_at: Date;
+        }[]
+      >`
+        select user_id::text, action, method, refresh_family::text, occurred_at
+        from identity.session_events
+        where user_id = ${userId} and occurred_at = ${t1.toISOString()}::timestamptz
+      `;
+      expect(events).toEqual([
+        {
+          user_id: userId,
+          action: "signed_in",
+          method: "passkey",
+          refresh_family: sessionRow!.refresh_family,
+          occurred_at: t1,
+        },
+      ]);
+    });
+  });
+
+  it("refused passkey second step writes no signed_in row", async () => {
+    const now = new Date("2026-12-07T03:30:00.000Z");
+    const t1 = new Date("2026-12-07T03:35:00.000Z");
+    const kms = createLocalKmsPort();
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "b2-refused-pk@example.test",
+      });
+      const enrolled = await registerTenantPasskey(sql, kms, KEY_ARN, userId, now);
+      const step = await startSecondStep(sql, kms, userId, t1);
+      const wrongKey = await signer();
+      await expect(answerSecondStep(sql, kms, step, enrolled, t1, wrongKey)).resolves.toEqual({
+        outcome: "refused",
+      });
+
+      const eventsAtT1 = await sql<{ id: string }[]>`
+        select id::text
+        from identity.session_events
+        where user_id = ${userId} and occurred_at = ${t1.toISOString()}::timestamptz
+      `;
+      expect(eventsAtT1).toHaveLength(0);
     });
   });
 });

@@ -604,6 +604,7 @@ async function confirmTotpSetupTx(
         kind: "tenant",
         factor: "otp_totp",
         freshFactorAt: null,
+        record: { method: "factor_setup" },
       });
       return { outcome: "confirmed", backupCodes, tokens };
     }
@@ -768,6 +769,7 @@ export async function verifySecondStep(
         factor: "otp_totp",
         freshFactorAt: input.now,
         recoveryUntil: null,
+        record: { method: "totp" },
       });
       return { outcome: "verified", tokens };
     }
@@ -780,6 +782,7 @@ export async function verifySecondStep(
       factor: "otp_backup_code",
       freshFactorAt: null,
       recoveryUntil,
+      record: { method: "backup_code" },
     });
     return { outcome: "verified", tokens, backupCodesLeft };
   });
@@ -1562,6 +1565,7 @@ export async function finishTenantPasskeyRegistration(
             kind: "tenant",
             factor: "otp_passkey",
             freshFactorAt: null,
+            record: { method: "factor_setup" },
           });
           firstFactorOutput = { backupCodes, tokens };
           return;
@@ -1695,6 +1699,7 @@ export async function verifySecondStepPasskey(
       factor: "otp_passkey",
       freshFactorAt: input.now,
       recoveryUntil: null,
+      record: { method: "passkey" },
     });
     return { outcome: "verified", tokens };
   });

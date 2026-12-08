@@ -26,6 +26,7 @@ import { deriveIdentityEmailKeys } from "../../../modules/core/identity/infrastr
 import { insertIdentityUser } from "../../../modules/core/identity/infrastructure/identity-user.js";
 import {
   createSession,
+  createSessionWithoutRecord,
   sessionAccessHash,
 } from "../../../modules/core/identity/infrastructure/session.js";
 import { writeSetupCodeTx } from "../../../modules/core/identity/infrastructure/setup-code.js";
@@ -536,7 +537,7 @@ describe("set-up code HTTP entry route, verify flag, and setup gates (ER)", () =
       expect(res.status).toBe(401);
       expect(await res.text()).toBe("");
     }
-    const tenantSession = await createSession(identitySql, h.kms, KEY_ARN, {
+    const tenantSession = await createSessionWithoutRecord(identitySql, h.kms, KEY_ARN, {
       userId,
       now: h.now(),
       kind: "tenant",

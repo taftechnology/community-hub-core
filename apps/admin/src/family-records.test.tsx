@@ -7,7 +7,13 @@ import { BillingStatusProvider } from "./billing-status";
 import { CommunityProvider } from "./community";
 import { FamilyRecordsPage, MinorsSection } from "./family-records";
 import { type PeopleAccess, PeopleAccessContext } from "./people-access";
-import { router, Shell } from "./shell";
+import { router } from "./shell";
+import {
+  chooseCommunity,
+  communitiesLoaded,
+  installCommunitiesList,
+} from "./test-support/communities-list";
+import { TestShell } from "./test-support/test-shell";
 
 const SLUG = "test-community";
 const TOKEN = "synthetic.access.token";
@@ -17,6 +23,34 @@ function resultIds(
   bucket: "passes" | "violations" | "incomplete" | "inapplicable",
 ): string[] {
   return results[bucket].map((entry) => entry.id);
+}
+
+// WCAG 2.5.3 Label in Name. The rule is experimental in axe-core, so it is
+// switched on by name. It measures text on a canvas to ignore icon ligatures;
+// jsdom has no canvas, so a minimal 2D context stands in (every glyph the same
+// width and shape, which means no text is mistaken for an icon).
+async function labelInNameViolations(container: HTMLElement): Promise<string[]> {
+  const context = {
+    canvas: {},
+    font: "",
+    textAlign: "",
+    textBaseline: "",
+    measureText: (text: string) => ({ width: 10 * text.length }),
+    fillText: () => undefined,
+    clearRect: () => undefined,
+    getImageData: () => ({ data: new Uint8ClampedArray([255, 255, 255, 255]) }),
+  };
+  const spy = vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(context as never);
+  try {
+    const results = await axe.run(container, {
+      runOnly: { type: "rule", values: ["label-content-name-mismatch"] },
+    });
+    expect(resultIds(results, "incomplete")).toEqual([]);
+    expect(resultIds(results, "passes").length).toBeGreaterThan(0);
+    return results.violations.flatMap((violation) => violation.nodes.map((node) => node.html));
+  } finally {
+    spy.mockRestore();
+  }
 }
 
 type CapabilitiesInput =
@@ -291,7 +325,7 @@ function mockApi({
 
 async function showFamilyRecords(): Promise<HTMLElement> {
   await router.navigate("/family-records");
-  const view = render(<Shell />);
+  const view = render(<TestShell />);
   return view.container;
 }
 
@@ -313,11 +347,9 @@ describe("Admin Nav Family Records item (Pin 21)", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ access: { householdsEnabled: false, canView: true, canReadMinors: true } });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await act(async () => {});
     const nav = screen.getByRole("navigation", { name: "Admin" });
@@ -331,11 +363,9 @@ describe("Admin Nav Family Records item (Pin 21)", () => {
       access: { householdsEnabled: true, canView: false, canManage: true, canReadMinors: false },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await act(async () => {});
     const nav = screen.getByRole("navigation", { name: "Admin" });
@@ -349,11 +379,9 @@ describe("Admin Nav Family Records item (Pin 21)", () => {
       access: { householdsEnabled: true, canView: false, canManage: false, canReadMinors: true },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await act(async () => {});
     const nav = screen.getByRole("navigation", { name: "Admin" });
@@ -365,11 +393,9 @@ describe("Admin Nav Family Records item (Pin 21)", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ access: { householdsEnabled: true, canView: true, canReadMinors: false } });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const nav = screen.getByRole("navigation", { name: "Admin" });
     const link = await within(nav).findByRole("link", { name: "Family Records" });
@@ -421,11 +447,9 @@ describe("Authentication & capabilities gating for Family Records page", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await waitFor(() => expect(accessCalls).toBeGreaterThanOrEqual(1));
     await act(async () => {
@@ -474,11 +498,9 @@ describe("Authentication & capabilities gating for Family Records page", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await waitFor(() => expect(accessCalls).toBeGreaterThanOrEqual(1));
     await act(async () => {
@@ -500,11 +522,9 @@ describe("Family Records list view", () => {
       listResult: { items: [], nextCursor: null },
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("No households yet")).toBeTruthy();
     const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
@@ -524,11 +544,9 @@ describe("Family Records list view", () => {
       listResult: { items: [householdItem], nextCursor: null },
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Smith Household")).toBeTruthy();
     expect(screen.getByText("2")).toBeTruthy();
@@ -551,11 +569,9 @@ describe("Family Records list view", () => {
       listResult: { items: [householdItem], nextCursor: null },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("—")).toBeTruthy();
     expect(screen.getByText("1")).toBeTruthy();
@@ -575,11 +591,9 @@ describe("Family Records list view", () => {
       listResult: { items: [householdItem], nextCursor: null },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const noneEl = await screen.findByText("None");
     expect(noneEl).toBeTruthy();
@@ -601,11 +615,9 @@ describe("Family Records list view", () => {
       listResult: { items: [householdItem], nextCursor: null },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await screen.findByText("—");
     const restricted = document.querySelector('[data-slot="restricted-value"]');
@@ -655,11 +667,9 @@ describe("Family Records list view", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       // Pending state
       await waitFor(() => {
@@ -705,11 +715,9 @@ describe("Family Records list view", () => {
         access: { householdsEnabled: true, canView: true, canReadMinors: false },
         listResult: { items: [], nextCursor: null },
       });
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("No households yet")).toBeTruthy();
       const emptyNotice = screen.getByText(HIDDEN_NOTICE);
@@ -726,11 +734,9 @@ describe("Family Records list view", () => {
         access: { householdsEnabled: true, canView: true, canReadMinors: false },
         listResult: 500,
       });
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Failed to load households")).toBeTruthy();
       const errorNotice = screen.getByText(HIDDEN_NOTICE);
@@ -776,11 +782,9 @@ describe("Family Records list view", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       await waitFor(() => {
         expect(resolveList).toBeDefined();
@@ -816,11 +820,9 @@ describe("Family Records list view", () => {
         access: { householdsEnabled: true, canView: true, canReadMinors: true },
         listResult: { items: [], nextCursor: null },
       });
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("No households yet")).toBeTruthy();
       expect(screen.queryByText(HIDDEN_NOTICE)).toBeNull();
@@ -832,11 +834,9 @@ describe("Family Records list view", () => {
         access: { householdsEnabled: true, canView: true, canReadMinors: true },
         listResult: 500,
       });
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Failed to load households")).toBeTruthy();
       expect(screen.queryByText(HIDDEN_NOTICE)).toBeNull();
@@ -847,11 +847,9 @@ describe("Family Records list view", () => {
       mockApi({
         access: { householdsEnabled: false, canView: true, canReadMinors: false },
       });
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Not allowed")).toBeTruthy();
       expect(screen.queryByText(HIDDEN_NOTICE)).toBeNull();
@@ -873,11 +871,9 @@ describe("Family Records list view", () => {
       listResult: { items: [householdItem], nextCursor: null },
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("—")).toBeTruthy();
     const html = container.innerHTML;
@@ -924,11 +920,9 @@ describe("Family Records list view", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const skeleton = await waitFor(() => {
       const el = document.querySelector('[data-slot="skeleton"]');
@@ -964,11 +958,9 @@ describe("Family Records list view", () => {
       listResult: { items: [householdItem], nextCursor: null },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Vance Household")).toBeTruthy();
     const cells = Array.from(document.querySelectorAll("table[aria-label='Households'] tbody td"));
@@ -1040,11 +1032,9 @@ describe("Family Records list view", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Household Alpha")).toBeTruthy();
     expect(recordedBodies[0]?.limit).toBe(25);
@@ -1085,11 +1075,9 @@ describe("Family Records list view", () => {
           : res;
       });
 
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Failed to load households")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
@@ -1146,11 +1134,9 @@ describe("Family Records list view", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Failed to load households")).toBeTruthy();
     const retryBtn = screen.getByRole("button", { name: "Retry" });
@@ -1211,11 +1197,9 @@ describe("Family Records detail view", () => {
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -1247,11 +1231,9 @@ describe("Family Records detail view", () => {
       detailResult: 404,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Unknown" });
     fireEvent.click(viewBtn);
@@ -1315,11 +1297,9 @@ describe("Family Records detail view", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -1360,11 +1340,9 @@ describe("Family Records detail view", () => {
           : res;
       });
 
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
       fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
 
       expect(await screen.findByText("Failed to load household")).toBeTruthy();
@@ -1392,11 +1370,9 @@ describe("Family Records detail view", () => {
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -1427,11 +1403,9 @@ describe("Family Records detail view", () => {
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -1472,11 +1446,9 @@ describe("Family Records detail view", () => {
       detailResult: unrestrictedDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View household" });
     fireEvent.click(viewBtn);
@@ -1504,11 +1476,9 @@ describe("Family Records detail view", () => {
       detailResult: sampleDetail, // contains minors!
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View household" });
     fireEvent.click(viewBtn);
@@ -1627,17 +1597,14 @@ describe("Family Records detail view", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showFamilyRecords();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     fireEvent.click(await screen.findByRole("button", { name: "View Stale Household" }));
     expect(await screen.findByText("Loading household details...")).toBeTruthy();
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
     expect(await screen.findByRole("button", { name: "View Fresh Household" })).toBeTruthy();
 
     resolveStaleRead?.(
@@ -1707,11 +1674,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       onPost: (path) => postCalls.push(path),
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -1733,6 +1698,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       onPost: (path) => postCalls.push(path),
     });
 
+    installCommunitiesList([SLUG]);
     render(
       <CommunityProvider>
         <MinorsSection
@@ -1773,6 +1739,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       onPost: (path) => postCalls.push(path),
     });
 
+    installCommunitiesList([SLUG]);
     render(
       <CommunityProvider>
         <MinorsSection
@@ -1854,11 +1821,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       onPost: (path, body) => postCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -1931,11 +1896,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       lifeEventsListResult: { items: [sampleEvent] },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -1993,11 +1956,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       lifeEventsListResult: { items: [sampleEvent] },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtnReadOnly = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtnReadOnly);
@@ -2017,11 +1978,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       listResult: { items: [], nextCursor: null },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("No households yet")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Create household" })).toBeNull();
@@ -2034,11 +1993,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       listResult: { items: [], nextCursor: null },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByRole("button", { name: "Create household" })).toBeTruthy();
   });
@@ -2061,11 +2018,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -2087,11 +2042,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: { ...sampleDetail, label: "Clarke" },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke" });
     fireEvent.click(viewBtn);
@@ -2113,11 +2066,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: { ...sampleDetail, label: "Clarke" },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke" });
     fireEvent.click(viewBtn);
@@ -2143,17 +2094,15 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Move Arthur Clarke|Move adult/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Move adult/i })).toBeNull();
   });
 
   it("hides 'Move adult' button when caller lacks people.restricted.read (Pin 21)", async () => {
@@ -2167,17 +2116,15 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: { ...sampleDetail, label: null, minors: undefined, guardians: [] },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View household" });
     fireEvent.click(viewBtn);
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /Move Arthur Clarke|Move adult/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Move adult/i })).toBeNull();
   });
 
   it("shows 'Move adult' button when caller has both people.manage and people.restricted.read (Pin 21)", async () => {
@@ -2198,16 +2145,43 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    expect(await screen.findByRole("button", { name: "Move Arthur Clarke" })).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Move adult Arthur Clarke" })).toBeTruthy();
+  });
+
+  it("names the Move adult button so its accessible name starts with its visible text (WCAG 2.5.3)", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    mockApi({
+      access: { householdsEnabled: true, canView: true, canManage: true, canReadMinors: true },
+      listResult: {
+        items: [
+          {
+            householdId: sampleDetail.householdId,
+            version: 1,
+            label: sampleDetail.label,
+            adultCount: 1,
+          },
+        ],
+        nextCursor: null,
+      },
+      detailResult: sampleDetail,
+    });
+
+    const container = await showFamilyRecords();
+    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
+      target: { value: SLUG },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
+    await screen.findAllByRole("button", { name: /Arthur Clarke/ });
+
+    expect(await labelInNameViolations(container)).toEqual([]);
   });
 
   it("hides 'Add adult' when caller lacks people.manage", async () => {
@@ -2228,11 +2202,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add adult" })).toBeNull();
@@ -2256,11 +2228,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: { ...sampleDetail, minors: undefined, guardians: [] },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add adult" })).toBeNull();
@@ -2290,11 +2260,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add adult" })).toBeNull();
@@ -2324,11 +2292,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: emptyHousehold,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     expect(await screen.findByText("No adult members")).toBeTruthy();
     expect(await screen.findByRole("button", { name: "Add adult" })).toBeTruthy();
@@ -2409,11 +2375,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       return originalImpl(info, init);
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add adult" }));
 
@@ -2433,7 +2397,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       body: { communitySlug: SLUG, kind: "adults", search: "Asimov" },
     });
 
-    fireEvent.click(screen.getByRole("button", { name: "Add Isaac Asimov to household" }));
+    expect(await labelInNameViolations(document.body)).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: "Add to household Isaac Asimov" }));
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
     expect(await screen.findByText("Isaac")).toBeTruthy();
@@ -2477,11 +2443,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       moveAdultResult: 409,
     });
 
+    installCommunitiesList([SLUG, "other-community"]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add adult" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Search adults" }), {
@@ -2490,7 +2454,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     fireEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByText("Isaac")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add Isaac Asimov to household" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add to household Isaac Asimov" }));
     expect(
       await screen.findByText(
         "This change could not be applied. The adult may have guardian links, or they changed. Search again to see the latest.",
@@ -2498,10 +2462,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
     ).toBeTruthy();
     expect(screen.queryByText("Isaac")).toBeNull();
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: "other-community" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    chooseCommunity("other-community");
     expect(screen.queryByRole("heading", { name: "Add Adult" })).toBeNull();
     expect(screen.queryByRole("textbox", { name: "Search adults" })).toBeNull();
   });
@@ -2525,11 +2486,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       peopleListResult: { items: [], nextCursor: null },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add adult" }));
     fireEvent.change(screen.getByRole("textbox", { name: "Search adults" }), {
@@ -2560,11 +2519,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       onPost: (path, body) => recordedCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add adult" }));
 
@@ -2609,11 +2566,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -2633,11 +2588,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: { ...sampleDetail, label: null, minors: undefined, guardians: [] },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View household" });
     fireEvent.click(viewBtn);
@@ -2664,11 +2617,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -2694,11 +2645,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -2718,11 +2667,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: { ...sampleDetail, label: null, minors: undefined, guardians: [] },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View household" });
     fireEvent.click(viewBtn);
@@ -2748,11 +2695,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -2778,11 +2723,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -2802,11 +2745,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: { ...sampleDetail, label: null, minors: undefined, guardians: [] },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View household" });
     fireEvent.click(viewBtn);
@@ -2832,11 +2773,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -2881,11 +2820,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
 
     expect(
@@ -3055,11 +2992,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: { ...sampleDetail, label: null, minors: undefined, guardians: [] },
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     // List view has no Create household
     expect(await screen.findByRole("heading", { name: "Family Records", level: 1 })).toBeTruthy();
@@ -3071,7 +3006,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Rename household" })).toBeNull();
-    expect(screen.queryByRole("button", { name: /Move Arthur Clarke|Move adult/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Move adult/i })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add minor" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Link guardian" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Unlink/i })).toBeNull();
@@ -3096,11 +3031,9 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const alerts = await screen.findAllByText("Read-only until billing is settled");
     expect(alerts.length).toBeGreaterThanOrEqual(1);
@@ -3111,7 +3044,7 @@ describe("Family Records Actions - Capabilities & Controls Gating (Pin 21)", () 
 
     expect(await screen.findByRole("heading", { name: "Household Details" })).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Rename household" })).toBeNull();
-    expect(screen.queryByRole("button", { name: "Move Arthur Clarke" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Move adult Arthur Clarke" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Add minor" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Link guardian" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Unlink Arthur Clarke from Child 1" })).toBeNull();
@@ -3217,11 +3150,9 @@ describe("Family Records Actions - Form submissions & success flows", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const createBtn = await screen.findByRole("button", { name: "Create household" });
     fireEvent.click(createBtn);
@@ -3313,11 +3244,9 @@ describe("Family Records Actions - Form submissions & success flows", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -3375,16 +3304,14 @@ describe("Family Records Actions - Form submissions & success flows", () => {
       onPost: (path, body) => recordedCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
@@ -3431,11 +3358,9 @@ describe("Family Records Actions - Form submissions & success flows", () => {
       onPost: (path, body) => recordedCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -3496,11 +3421,9 @@ describe("Family Records Actions - Form submissions & success flows", () => {
       onPost: (path, body) => recordedCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -3600,11 +3523,9 @@ describe("Family Records Actions - Form submissions & success flows", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -3677,11 +3598,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       createResult: 400,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const createBtn = await screen.findByRole("button", { name: "Create household" });
     fireEvent.click(createBtn);
@@ -3700,11 +3619,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       createResult: 402,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const createBtn = await screen.findByRole("button", { name: "Create household" });
     fireEvent.click(createBtn);
@@ -3722,11 +3639,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       createResult: 403,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const createBtn = await screen.findByRole("button", { name: "Create household" });
     fireEvent.click(createBtn);
@@ -3755,11 +3670,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       renameResult: 404,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -3833,11 +3746,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -3930,16 +3841,14 @@ describe("Family Records Actions - Error status handling & copy", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     fireEvent.click(screen.getByRole("button", { name: "Save move" }));
@@ -3976,16 +3885,14 @@ describe("Family Records Actions - Error status handling & copy", () => {
       moveAdultResult: 409,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     fireEvent.click(screen.getByRole("button", { name: "Save move" }));
@@ -4017,11 +3924,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       linkGuardianResult: 409,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4059,11 +3964,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       unlinkGuardianResult: 409,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4098,11 +4001,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       addMinorResult: 409,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4138,11 +4039,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       onPost: (path, body) => recordedCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4187,11 +4086,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       onPost: (path, body) => recordedCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4231,16 +4128,14 @@ describe("Family Records Actions - Error status handling & copy", () => {
       moveAdultResult: 402,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     fireEvent.click(screen.getByRole("button", { name: "Save move" }));
@@ -4268,11 +4163,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       addMinorResult: 402,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4308,11 +4201,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       linkGuardianResult: 402,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4345,11 +4236,9 @@ describe("Family Records Actions - Error status handling & copy", () => {
       unlinkGuardianResult: 402,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4400,11 +4289,9 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
       access: { householdsEnabled: true, canView: true, canManage: true, canReadMinors: true },
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const createBtn = await screen.findByRole("button", { name: "Create household" });
     fireEvent.click(createBtn);
@@ -4433,11 +4320,9 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
       renameResult: 409,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4482,16 +4367,14 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
@@ -4545,16 +4428,14 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
       onPost: (path, body) => recordedCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     const select = await screen.findByRole("combobox", { name: "Target household" });
@@ -4593,16 +4474,14 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
@@ -4632,16 +4511,14 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
       moveAdultResult: 409,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
 
-    const moveBtn = await screen.findByRole("button", { name: "Move Arthur Clarke" });
+    const moveBtn = await screen.findByRole("button", { name: "Move adult Arthur Clarke" });
     fireEvent.click(moveBtn);
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
@@ -4673,11 +4550,9 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4708,11 +4583,9 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4743,11 +4616,9 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4783,11 +4654,9 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
       addMinorResult: 400,
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
     fireEvent.click(viewBtn);
@@ -4867,11 +4736,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
         detailResult: { ...sampleDetail, label: null },
       });
 
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       const viewBtn = await screen.findByRole("button", { name: "View household" });
       fireEvent.click(viewBtn);
@@ -4899,11 +4766,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
         detailResult: { ...sampleDetail, label: null },
       });
 
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       const viewBtn = await screen.findByRole("button", { name: "View household" });
       fireEvent.click(viewBtn);
@@ -4966,11 +4831,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       const viewBtn = await screen.findByRole("button", { name: "View household" });
       fireEvent.click(viewBtn);
@@ -5025,11 +4888,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
         },
         detailResult: 404,
       });
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
       fireEvent.click(await screen.findByRole("button", { name: "View household" }));
       expect(await screen.findByText("Household not found")).toBeTruthy();
       const notFoundNotice = screen.getByText(HIDDEN_NOTICE);
@@ -5057,11 +4918,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
         },
         detailResult: 500,
       });
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
       fireEvent.click(await screen.findByRole("button", { name: "View household" }));
       expect(await screen.findByText("Failed to load household")).toBeTruthy();
       const errorNotice = screen.getByText(HIDDEN_NOTICE);
@@ -5123,11 +4982,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       const viewBtn = await screen.findByRole("button", { name: "View Clarke Family" });
       fireEvent.click(viewBtn);
@@ -5167,11 +5024,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
         },
         detailResult: 404,
       });
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
       fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
       expect(await screen.findByText("Household not found")).toBeTruthy();
       expect(screen.queryByText(HIDDEN_NOTICE)).toBeNull();
@@ -5194,11 +5049,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
         },
         detailResult: 500,
       });
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
       fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
       expect(await screen.findByText("Failed to load household")).toBeTruthy();
       expect(screen.queryByText(HIDDEN_NOTICE)).toBeNull();
@@ -5209,11 +5062,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
       mockApi({
         access: { householdsEnabled: false, canView: true, canReadMinors: false },
       });
+      installCommunitiesList([SLUG]);
       await showFamilyRecords();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
       expect(await screen.findByText("Not allowed")).toBeTruthy();
       expect(screen.queryByText(HIDDEN_NOTICE)).toBeNull();
     });
@@ -5263,11 +5114,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
       detailResult: detailWithMinor,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const viewBtn = await screen.findByRole("button", { name: "View household" });
     fireEvent.click(viewBtn);
@@ -5303,11 +5152,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
 
@@ -5347,11 +5194,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
 
@@ -5460,11 +5305,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
 
@@ -5511,11 +5354,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
       },
       detailResult: 404,
     });
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
 
     expect(await screen.findByText("Household not found")).toBeTruthy();
@@ -5539,11 +5380,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
       },
       detailResult: 500,
     });
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
 
     expect(await screen.findByText("Failed to load household")).toBeTruthy();
@@ -5568,11 +5407,9 @@ describe("Family Details restyle & security pins (Task 9)", () => {
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
 
@@ -5678,6 +5515,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const { unmount } = render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -5691,7 +5529,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Move Arthur Clarke" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Move adult Arthur Clarke" }));
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
 
@@ -5723,6 +5561,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -5736,7 +5575,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
     );
 
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Move Arthur Clarke" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Move adult Arthur Clarke" }));
 
     expect(await screen.findByRole("heading", { name: "Move Adult" })).toBeTruthy();
 
@@ -5772,6 +5611,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       onPost: (path, body) => postCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     const { rerender } = render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -5835,6 +5675,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       onPost: (path, body) => postCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     const { rerender } = render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -5896,6 +5737,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     const { unmount } = render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -5999,6 +5841,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -6079,7 +5922,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
     expect(within(table).getByText("Eleanor")).toBeTruthy();
     expect(within(table).getByText("Vance")).toBeTruthy();
     expect(
-      within(table).getByRole("button", { name: "Add Eleanor Vance to household" }),
+      within(table).getByRole("button", { name: "Add to household Eleanor Vance" }),
     ).toBeTruthy();
   });
 
@@ -6103,6 +5946,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       detailResult: sampleDetail,
     });
 
+    installCommunitiesList([SLUG]);
     render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -6114,6 +5958,8 @@ describe("Family forms restyle & security pins (Task 10)", () => {
         </CommunityProvider>
       </PeopleAccessContext.Provider>,
     );
+
+    await communitiesLoaded();
 
     // 1. Create view
     fireEvent.click(await screen.findByRole("button", { name: "Create household" }));
@@ -6150,7 +5996,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
 
     // 4. Move adult view
-    fireEvent.click(await screen.findByRole("button", { name: "Move Arthur Clarke" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Move adult Arthur Clarke" }));
     const moveAdultHeading = await screen.findByRole("heading", {
       name: "Move Adult",
       level: 2,
@@ -6207,6 +6053,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
         onPost: (path, body) => postCalls.push({ path, body }),
       });
 
+      installCommunitiesList([SLUG]);
       render(
         <PeopleAccessContext.Provider value={{ access: fullAccess }}>
           <CommunityProvider>
@@ -6303,6 +6150,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       onPost: (path, body) => postCalls.push({ path, body }),
     });
 
+    installCommunitiesList([SLUG]);
     render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -6401,6 +6249,7 @@ describe("Family forms restyle & security pins (Task 10)", () => {
       },
     });
 
+    installCommunitiesList([SLUG]);
     render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -6529,11 +6378,9 @@ describe("Family Records - Create new adult", () => {
       onPost: (path, body) => calls.push({ path, body }),
       ...options,
     });
+    installCommunitiesList([SLUG, "other-community"]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add adult" }));
     expect(await screen.findByRole("heading", { name: "Add Adult" })).toBeTruthy();
@@ -6581,6 +6428,7 @@ describe("Family Records - Create new adult", () => {
       );
     }
 
+    installCommunitiesList([SLUG]);
     const { rerender } = render(tree(fullAccess));
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add adult" }));
@@ -6861,16 +6709,10 @@ describe("Family Records - Create new adult", () => {
     fillNames();
     fireEvent.change(screen.getByLabelText("Email"), { target: { value: "bea@example.test" } });
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: "other-community" },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    chooseCommunity("other-community");
     expect(screen.queryByRole("heading", { name: "New adult in this household" })).toBeNull();
 
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    chooseCommunity(SLUG);
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     fireEvent.click(await screen.findByRole("button", { name: "Add adult" }));
     fireEvent.click(await screen.findByRole("button", { name: "Create new adult" }));
@@ -7156,11 +6998,9 @@ describe("Family Records status, delete and restore (Task 8)", () => {
   async function openScreen(options: Options = {}) {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     const calls = mockFamilyApi(options);
+    installCommunitiesList([SLUG, OTHER_SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     await screen.findByRole("table", { name: "Households" });
     return { calls, container };
   }
@@ -7216,10 +7056,7 @@ describe("Family Records status, delete and restore (Task 8)", () => {
 
   async function switchCommunity() {
     // An open Delete dialog is modal and hides the picker from the accessibility tree.
-    fireEvent.change(screen.getByRole("textbox", { name: "Community", hidden: true }), {
-      target: { value: OTHER_SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set", hidden: true }));
+    chooseCommunity(OTHER_SLUG);
     await screen.findByRole("table", { name: "Households" });
     await flushPending();
   }
@@ -7359,6 +7196,7 @@ describe("Family Records status, delete and restore (Task 8)", () => {
         );
       }
 
+      installCommunitiesList([SLUG]);
       const view = render(tree(full));
       await screen.findByRole("table", { name: "Households" });
       await showDeleted();
@@ -8357,6 +8195,7 @@ describe("Family Records status, delete and restore (Task 8)", () => {
       sessionStorage.setItem("community-hub.community", SLUG);
       const calls = mockFamilyApi();
       for (const lost of ["people.delete", "people.restricted.read"]) {
+        installCommunitiesList([SLUG]);
         const view = render(accessTree(FULL_ACCESS));
         await screen.findByRole("table", { name: "Households" });
         await openDetail("Clarke Family");
@@ -8414,6 +8253,7 @@ describe("Family Records status, delete and restore (Task 8)", () => {
               });
         },
       });
+      installCommunitiesList([SLUG]);
       const view = render(accessTree(FULL_ACCESS));
       await screen.findByRole("table", { name: "Households" });
       await openDetail("Clarke Family");
@@ -8536,6 +8376,7 @@ describe("Family Records status, delete and restore (Task 8)", () => {
           return hold ? reload.promise : defaultList(body);
         },
       });
+      installCommunitiesList([SLUG]);
       const view = render(accessTree(FULL_ACCESS));
       await screen.findByRole("table", { name: "Households" });
       await showDeleted();
@@ -8770,11 +8611,9 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
 
   async function openFamily(): Promise<HTMLElement> {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
+    installCommunitiesList([SLUG]);
     const container = await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     await screen.findByRole("heading", { name: "Household Details" });
     return container;
@@ -9189,11 +9028,9 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
       createResult: json(422, { code: "label_contains_child_name" }),
     });
     sessionStorage.setItem("community-hub.access-token", TOKEN);
+    installCommunitiesList([SLUG]);
     await showFamilyRecords();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     // Create.
     fireEvent.click(await screen.findByRole("button", { name: "Create household" }));
@@ -9306,6 +9143,7 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
       return new Response(null, { status: 404 });
     });
     sessionStorage.setItem("community-hub.community", SLUG);
+    installCommunitiesList([SLUG]);
     render(
       <CommunityProvider>
         <MinorsSection

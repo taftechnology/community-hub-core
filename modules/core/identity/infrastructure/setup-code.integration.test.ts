@@ -31,7 +31,12 @@ import { deriveIdentityEmailKeys } from "./email-lookup.js";
 import { hmac } from "./hmac.js";
 import { insertIdentityUser } from "./identity-user.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
-import { createSession, sessionAccessHash, type SessionTokens } from "./session.js";
+import {
+  createSession,
+  createSessionWithoutRecord,
+  sessionAccessHash,
+  type SessionTokens,
+} from "./session.js";
 import { writeSetupCodeTx } from "./setup-code.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
@@ -279,7 +284,7 @@ describe("requireSetupCode and readSetupCodeStatus", () => {
         now,
         kind: "second_factor",
       });
-      const tenant = await createSession(sql, kms, KEY_ARN, {
+      const tenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1346,7 +1351,7 @@ describe("writeSetupCodeTx and enterSetupCode", () => {
       await requireSetupCode(sql, { userId, now });
       const code = await seedCode(sql, userId, issuer.userId, now);
 
-      const tenant = await createSession(sql, kms, KEY_ARN, {
+      const tenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1464,7 +1469,7 @@ describe("issueSetupCode, deleteSetupCode, issueSetupCodeBySupport and sendSetup
       freshFactorAt?: Date | null;
     },
   ): Promise<SessionTokens> {
-    return createSession(sql, kms, KEY_ARN, {
+    return createSessionWithoutRecord(sql, kms, KEY_ARN, {
       userId,
       now,
       kind: "tenant",

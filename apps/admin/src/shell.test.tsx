@@ -131,7 +131,7 @@ describe("Shell and ShellLayout", () => {
     expect(labels[1]).toBe("Enquiries");
   });
 
-  it("with no entitlements, the navigation named Admin lists links in order and contains slug controls", () => {
+  it("with no entitlements, the navigation named Admin lists links in order and contains no slug controls", () => {
     const { container } = render(<Shell />);
 
     const nav = screen.getByRole("navigation", { name: "Admin" });
@@ -160,9 +160,9 @@ describe("Shell and ShellLayout", () => {
     expect(within(nav).getByText("Settings").tagName).not.toBe("A");
     expect(within(nav).queryByRole("link", { name: "Settings" })).toBeNull();
 
-    // The slug textbox and Set button are inside the Admin navigation
-    expect(within(nav).getByRole("textbox", { name: "Community" })).toBeTruthy();
-    expect(within(nav).getByRole("button", { name: "Set" })).toBeTruthy();
+    // The community is chosen from the user's list, not typed: no textbox and no Set button
+    expect(within(nav).queryByRole("textbox", { name: "Community" })).toBeNull();
+    expect(within(nav).queryByRole("button", { name: "Set" })).toBeNull();
 
     // Exactly one h1 on /, and it is inside the top bar
     const headings = screen.getAllByRole("heading", { level: 1 });
@@ -729,7 +729,7 @@ describe("Shell and ShellLayout", () => {
     expect(screen.queryByRole("menuitemcheckbox", { name: "Dark mode" })).toBeNull();
   });
 
-  it("renders no search, notifications or Website button in the shell or Account menu, and the only textbox is Community", async () => {
+  it("renders no search, notifications or Website button in the shell or Account menu, and no textbox at all", async () => {
     sessionStorage.setItem("community-hub.signout-handle", "fake-handle-no-extras");
     const fullAccess: PeopleAccess = {
       permissions: {
@@ -768,9 +768,7 @@ describe("Shell and ShellLayout", () => {
     };
 
     assertNoExcluded();
-    const textboxesBefore = screen.getAllByRole("textbox");
-    expect(textboxesBefore).toHaveLength(1);
-    expect(textboxesBefore[0]).toBe(screen.getByRole("textbox", { name: "Community" }));
+    expect(screen.queryAllByRole("textbox")).toHaveLength(0);
 
     const accountBtn = screen.getByRole("button", { name: "Account" });
     await act(async () => {
@@ -779,8 +777,6 @@ describe("Shell and ShellLayout", () => {
     await screen.findByRole("menu");
 
     assertNoExcluded();
-    const textboxesAfter = screen.getAllByRole("textbox");
-    expect(textboxesAfter).toHaveLength(1);
-    expect(textboxesAfter[0]).toBe(screen.getByRole("textbox", { name: "Community" }));
+    expect(screen.queryAllByRole("textbox")).toHaveLength(0);
   });
 });

@@ -337,7 +337,7 @@ export function ServiceTimesPage() {
       )}
 
       {savedMessage && (
-        <div role="status" aria-live="polite" className="text-sm font-medium text-primary">
+        <div role="status" aria-live="polite" className="text-sm font-medium text-primary-ink">
           {savedMessage}
         </div>
       )}

@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { FRESH_TEXT, FreshCheck, type FreshOutcome } from "./fresh-check";
 import { router, Shell } from "./shell";
+import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 
 // Which screens render the shared "Confirm it's you" panel, and what the panel does. The wrapper
 // below renders the real panel and notes each time a screen asks for it, so a screen that drew its
@@ -254,7 +255,9 @@ describe("the panel is one component", () => {
     sessionStorage.setItem(ACCESS_KEY, TOKEN);
     sessionStorage.setItem(HANDLE_KEY, TOKEN);
     await router.navigate("/settings/security");
+    installCommunitiesList([SLUG]);
     render(<Shell />);
+    await communitiesLoaded();
     const makeCodes = await screen.findByRole("button", { name: "Make new backup codes" });
     await act(async () => {
       fireEvent.click(makeCodes);
@@ -271,11 +274,9 @@ describe("the panel is one component", () => {
     // The View of a child asks for it too, with the same panel one level down the page.
     sessionStorage.setItem(ACCESS_KEY, TOKEN);
     await router.navigate("/family-records");
+    installCommunitiesList([SLUG]);
     render(<Shell />);
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     fireEvent.click(await screen.findByRole("button", { name: "View Clarke Family" }));
     fireEvent.click(await screen.findByRole("button", { name: "View name for Child 1" }));
     const heading = await screen.findByRole("heading", { name: "Confirm it's you", level: 4 });

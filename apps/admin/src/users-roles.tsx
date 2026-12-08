@@ -35,6 +35,9 @@ type UserDetailView = {
   minor: boolean;
   // Marked for a set-up code and no factor yet. An answer without the field means not waiting.
   awaitingSetupCode: boolean;
+  // The day of the latest recorded sign-in anywhere on the platform, as an ISO time; null when there
+  // is none, and always null for a row whose details are hidden.
+  lastSignedInAt: string | null;
 };
 
 type UsersView = {
@@ -191,6 +194,14 @@ function readUserItem(value: unknown): UserDetailView | undefined {
   if (name === undefined) {
     return undefined;
   }
+  if (value.lastSignedInAt !== null) {
+    if (
+      typeof value.lastSignedInAt !== "string" ||
+      Number.isNaN(Date.parse(value.lastSignedInAt))
+    ) {
+      return undefined;
+    }
+  }
   return {
     userId: value.userId,
     personId: value.personId,
@@ -199,6 +210,7 @@ function readUserItem(value: unknown): UserDetailView | undefined {
     phone: value.minor ? null : value.phone,
     minor: value.minor,
     awaitingSetupCode: value.minor ? false : value.awaitingSetupCode === true,
+    lastSignedInAt: value.minor ? null : value.lastSignedInAt,
   };
 }
 
@@ -220,6 +232,24 @@ function readUsers(value: unknown): UsersView | undefined {
   };
 }
 
+// The date of the user's latest sign-in in the browser's time zone, "Never" when there is none. A row
+// whose details are hidden (a minor, or no sign-in account) shows nothing: there it would read as
+// "Never" for a person who may have signed in.
+function lastSignInLine(user: UserDetailView): string | null {
+  if (user.minor || user.email === null) {
+    return null;
+  }
+  if (user.lastSignedInAt === null) {
+    return "Last sign-in: Never";
+  }
+  const date = new Date(user.lastSignedInAt).toLocaleDateString("en-AU", {
+    day: "numeric",
+    month: "numeric",
+    year: "numeric",
+  });
+  return `Last sign-in: ${date}`;
+}
+
 function renderUserDetails(
   userId: string,
   user: UserDetailView | undefined,
@@ -237,6 +267,7 @@ function renderUserDetails(
       </>
     );
   }
+  const lastSignIn = lastSignInLine(user);
   const nameText = user.name
     ? `${user.name.given} ${user.name.family}`
     : user.personId === null
@@ -258,6 +289,7 @@ function renderUserDetails(
           {phoneText}
         </span>
       ) : null}
+      {lastSignIn !== null ? <span>{lastSignIn}</span> : null}
       {showAwaiting && user.awaitingSetupCode ? (
         <span className="text-sm font-medium text-foreground">{ISSUE_TEXT.awaiting}</span>
       ) : null}

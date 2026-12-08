@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, type Mock } from "vitest";
 
 import { router, Shell } from "./shell";
+import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 
 // Everything below is synthetic. Tokens, the TOTP keys and the backup codes are built at run time,
 // so no key-shaped or code-shaped literal is committed.
@@ -182,6 +183,8 @@ const REGISTER_OPTIONS = "POST /v1/auth/passkey/register/options";
 const REGISTER_VERIFY = "POST /v1/auth/passkey/register/verify";
 
 // Every call the page makes, answered by the handler keyed "METHOD /path". An unknown route is a 404.
+const SHELL_PATHS = ["/v1/access/capabilities", "/v1/billing/status"];
+
 function installFetch(handlers: Record<string, Handler>): Call[] {
   const calls: Call[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -194,10 +197,15 @@ function installFetch(handlers: Record<string, Handler>): Call[] {
       headers: new Headers(init?.headers),
       body: typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined,
     };
-    calls.push(call);
+    // The shell itself asks for the capabilities and the billing status of the chosen community.
+    // They are not the Security page's calls, which these tests list.
+    if (!SHELL_PATHS.includes(call.path)) {
+      calls.push(call);
+    }
     const handler = handlers[`${call.method} ${call.path}`];
     return handler === undefined ? status(404) : handler(call);
   });
+  installCommunitiesList(["parish"]);
   return calls;
 }
 
@@ -291,6 +299,7 @@ async function showSecurity(token: string | null = TOKEN): Promise<void> {
   }
   await router.navigate("/settings/security");
   view = render(<Shell />).container;
+  await communitiesLoaded();
 }
 
 async function click(element: HTMLElement): Promise<void> {
@@ -1911,6 +1920,7 @@ describe("Settings → Security: the navigation", () => {
     sessionStorage.setItem(ACCESS_KEY, TOKEN);
     await router.navigate("/");
     view = render(<Shell />).container;
+    await communitiesLoaded();
 
     const nav = screen.getByRole("navigation", { name: "Admin" });
     const link = within(nav).getByRole("link", { name: "Security" });

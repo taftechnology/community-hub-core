@@ -19,6 +19,7 @@ vi.mock("../../src/capture.js", () => ({
   ) => act(),
 }));
 
+import { refusedKinds } from "../../src/filter.js";
 import { fakeContext } from "./fake-context.js";
 import { fakePage } from "./fake-page.js";
 import { startAsInvitee } from "./invitee.js";
@@ -33,9 +34,19 @@ function contextWithInvitation() {
   return ctx;
 }
 
+/** A page that moves to Users & Roles when Accept is clicked, as the admin does once it is answered. */
+function inviteePage() {
+  const fake: { setUrl?: (url: string) => void } = {};
+  const result = fakePage({
+    onClick: { [ACCEPT]: () => fake.setUrl?.("https://admin.example.test/settings/users") },
+  });
+  fake.setUrl = result.setUrl;
+  return result;
+}
+
 describe("startAsInvitee", () => {
   it("accepts only after the two-step set-up is finished, as the admin shows the button last", async () => {
-    const { page, log } = fakePage();
+    const { page, log } = inviteePage();
     await startAsInvitee(page, contextWithInvitation());
     const accept = log.indexOf(`click ${ACCEPT}`);
     expect(accept).toBeGreaterThan(-1);
@@ -46,11 +57,20 @@ describe("startAsInvitee", () => {
   });
 
   it("picks the community after accepting, never before", async () => {
-    const { page, log } = fakePage();
+    const { page, log } = inviteePage();
     await startAsInvitee(page, contextWithInvitation());
     const set = log.findIndex((e) => e.includes('"Set"'));
     expect(set).toBeGreaterThan(-1);
     expect(log.indexOf(`click ${ACCEPT}`)).toBeLessThan(set);
+  });
+
+  it("does not pick the community until the page reaches the screen shown after accepting", async () => {
+    const { page, log } = inviteePage();
+    await startAsInvitee(page, contextWithInvitation());
+    const wait = log.indexOf("waitForURL");
+    const set = log.findIndex((e) => e.includes('"Set"'));
+    expect(wait).toBeGreaterThan(log.indexOf(`click ${ACCEPT}`));
+    expect(wait).toBeLessThan(set);
   });
 });
 
@@ -69,10 +89,18 @@ describe("startAsInvitee on a resume", () => {
 });
 
 describe("openInvitation", () => {
-  it("sets the fragment, then reloads in a separate call so the load has finished before the next step", async () => {
+  it("opens the admin root with the fragment in one navigation, with no reload that could abort the shell's import", async () => {
     const { page, log } = fakePage();
     await openInvitation(page, contextWithInvitation());
-    expect(log).toEqual(["goto", "evaluate", "reload"]);
+    expect(log).toEqual(["goto"]);
+    expect(page.url()).toBe("https://admin.example.test/#invite=abc-DEF_123");
+  });
+
+  it("keeps the invitation token out of output", async () => {
+    const ctx = contextWithInvitation();
+    await openInvitation(fakePage().page, ctx);
+    expect(refusedKinds("#invite=abc-DEF_123").length).toBeGreaterThan(0);
+    expect(refusedKinds("abc-DEF_123").length).toBeGreaterThan(0);
   });
 
   it("refuses an invitation that is not the product's own fragment", async () => {

@@ -1,10 +1,15 @@
-import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { StrictMode } from "react";
 import { afterEach, beforeEach } from "vitest";
 
 import { clearInviteToken, getInviteToken, setInviteToken } from "./invite-token";
 import { router, Shell } from "./shell";
+import {
+  type CommunitiesListMock,
+  type CommunityInput,
+  installCommunitiesList,
+} from "./test-support/communities-list";
 
 // Built at run time, so no token-shaped literal is committed.
 const INVITE = "v1." + "A".repeat(107);
@@ -54,7 +59,12 @@ function deferred<T>() {
 type FetchOptions = {
   accept: () => Response | Promise<Response>;
   capabilities?: () => Response;
+  // What the list holds once the invitation is accepted. Default: the invited community alone.
+  listed?: readonly CommunityInput[];
 };
+
+// The double for the list route that the last installFetch put in place.
+let listMock: CommunitiesListMock;
 
 function installFetch(options: FetchOptions): Call[] {
   const calls: Call[] = [];
@@ -105,6 +115,10 @@ function installFetch(options: FetchOptions): Call[] {
     }
     return new Response(null, { status: 404 });
   });
+  // A person who holds an invitation has no community yet. Once it is accepted, the list asked for
+  // has the invited community in it. A person who signs in with no invitation has one already.
+  const accepted = options.listed ?? ["parish"];
+  listMock = installCommunitiesList(() => (getInviteToken() === undefined ? accepted : []));
   return calls;
 }
 
@@ -336,6 +350,52 @@ describe("the accept screen", () => {
     }
   });
 
+  it("200 asks for the list exactly once more and selects the invited community, not the first listed", async () => {
+    const other = { id: "id-other", slug: "other", label: "Other Parish" };
+    const invited = { id: "id-parish", slug: "parish", label: "Invited Parish" };
+    installFetch({
+      accept: () => json({ communitySlug: "parish" }),
+      listed: [other, invited],
+    });
+    await mountAccept();
+    await listMock.settled();
+    expect(listMock.calls).toHaveLength(1);
+
+    await clickAccept();
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/settings/users");
+    });
+    await listMock.settled();
+
+    expect(listMock.calls).toHaveLength(2);
+    expect(sessionStorage.getItem("community-hub.community")).toBe(invited.id);
+    const nav = screen.getByRole("navigation", { name: "Admin" });
+    expect(nav.querySelector('[data-slot="community-name"]')?.textContent).toContain(
+      "Invited Parish",
+    );
+  });
+
+  it("200 then a failed list reload shows the error state with Try again and Sign out", async () => {
+    installFetch({ accept: () => json({ communitySlug: "parish" }) });
+    await mountAccept();
+    await listMock.settled();
+    listMock.queue.push(() => json({ error: "database_down" }, 500));
+
+    await clickAccept();
+    expect(await screen.findByText("We could not load your communities. Try again.")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Sign out" })).toBeTruthy();
+    expect(listMock.calls).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
+    await listMock.settled();
+
+    expect(listMock.calls).toHaveLength(3);
+    expect(screen.queryByText("We could not load your communities. Try again.")).toBeNull();
+    const nav = screen.getByRole("navigation", { name: "Admin" });
+    expect(nav.querySelector('[data-slot="community-name"]')?.textContent).toContain("parish");
+  });
+
   it("200 then capabilities 403 shows that the invitation was accepted", async () => {
     installFetch({
       accept: () => json({ communitySlug: "parish" }),
@@ -440,6 +500,71 @@ describe("the accept screen", () => {
 
     expect(await screen.findByText(SENTENCE.generic)).toBeTruthy();
     expect(screen.getByRole("button", { name: SENTENCE.heading })).toBeTruthy();
+  });
+});
+
+describe("no community, invitation held", () => {
+  const EMPTY_TEXT =
+    "Your account is not part of any community yet. Ask your community's administrator to invite you.";
+
+  function navLinks(): string[] {
+    const nav = screen.getByRole("navigation", { name: "Admin" });
+    return within(nav)
+      .queryAllByRole("link")
+      .map((link) => link.textContent ?? "");
+  }
+
+  function communityCalls(calls: Call[]): Call[] {
+    return calls.filter(
+      (call) =>
+        call.url.endsWith("/v1/access/capabilities") || call.url.endsWith("/v1/billing/status"),
+    );
+  }
+
+  it("b2 pin 35: the sidebar has no nav items while the accept screen shows", async () => {
+    const calls = installFetch({ accept: () => json({ communitySlug: "parish" }) });
+    await mountAccept();
+    await listMock.settled();
+
+    expect(navLinks()).toEqual([]);
+    expect(screen.getByRole("button", { name: SENTENCE.heading })).toBeTruthy();
+    expect(communityCalls(calls)).toEqual([]);
+  });
+
+  it("another path shows the no-community message and calls no community route", async () => {
+    const calls = installFetch({ accept: () => json({ communitySlug: "parish" }) });
+    await mountAccept();
+    await listMock.settled();
+
+    await act(async () => {
+      await router.navigate("/settings/users");
+    });
+    await listMock.settled();
+
+    expect(screen.getByText(EMPTY_TEXT)).toBeTruthy();
+    expect(screen.queryByRole("button", { name: SENTENCE.heading })).toBeNull();
+    expect(navLinks()).toEqual([]);
+    expect(communityCalls(calls)).toEqual([]);
+    expect(acceptCalls(calls)).toEqual([]);
+  });
+
+  it("an answer with a list that stays empty is still shown, with no nav items", async () => {
+    installFetch({
+      accept: () => json({ communitySlug: "parish" }),
+      capabilities: () => json({ error: "forbidden" }, 403),
+      listed: [],
+    });
+    await mountAccept();
+    await listMock.settled();
+
+    await clickAccept();
+    await screen.findByText(SENTENCE.accepted);
+    await listMock.settled();
+
+    expect(getInviteToken()).toBeUndefined();
+    expect(screen.getByText(SENTENCE.accepted)).toBeTruthy();
+    expect(screen.queryByText(EMPTY_TEXT)).toBeNull();
+    expect(navLinks()).toEqual([]);
   });
 });
 

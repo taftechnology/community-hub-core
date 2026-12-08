@@ -168,6 +168,8 @@ describe("users list integration", () => {
   const app = createPlaintextAppSql(roleUrl(runtime, "app"));
   const kms = createLocalKmsPort();
   const mail = new MemoryMail();
+  const captured: string[] = [];
+  const spies: { mockRestore(): void }[] = [];
   let server: Server;
 
   const checkout = async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> => {
@@ -181,6 +183,18 @@ describe("users list integration", () => {
   };
 
   beforeAll(async () => {
+    // Every line the gate and the routes log is kept, and none is printed.
+    for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+      spies.push(
+        vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+          captured.push(args.map((arg) => String(arg)).join(" "));
+        }),
+      );
+    }
+    const logFn = (message: string, fields?: unknown): void => {
+      captured.push(JSON.stringify({ message, fields }));
+    };
+
     await cleanIdentity(identity);
     server = startServer({
       env: envFor(PORT),
@@ -193,7 +207,7 @@ describe("users list integration", () => {
           notice: rejectingSecondFactorNotice,
           now: () => now,
           authHostname: AUTH_HOSTNAME,
-          log: () => undefined,
+          log: logFn,
         }),
         ...secondFactorRoutes({
           checkout,
@@ -203,7 +217,7 @@ describe("users list integration", () => {
           notice: rejectingSecondFactorNotice,
           now: () => now,
           authHostname: AUTH_HOSTNAME,
-          log: () => undefined,
+          log: logFn,
         }),
         ...accessRoutes({
           checkout,
@@ -211,8 +225,8 @@ describe("users list integration", () => {
           keyArn: KEY_ARN,
           now: () => now,
           apiHostname: API_HOSTNAME,
-          log: () => undefined,
-          guardLog: () => undefined,
+          log: logFn,
+          guardLog: logFn,
         }),
       ],
     });
@@ -228,6 +242,9 @@ describe("users list integration", () => {
   });
 
   afterAll(async () => {
+    for (const spy of spies) {
+      spy.mockRestore();
+    }
     await new Promise<void>((resolve) => {
       server.closeAllConnections?.();
       server.close(() => resolve());
@@ -388,6 +405,7 @@ describe("users list integration", () => {
           phone: "61491570006",
           minor: false,
           awaitingSetupCode: false,
+          lastSignedInAt: now.toISOString(),
         },
       ],
     });
@@ -561,6 +579,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      lastSignedInAt: now.toISOString(),
     });
 
     // In community 2: orgUser shows with personId, name, phone and email
@@ -582,6 +601,7 @@ describe("users list integration", () => {
       phone: "61491570156",
       minor: false,
       awaitingSetupCode: false,
+      lastSignedInAt: now.toISOString(),
     });
   });
 
@@ -739,6 +759,7 @@ describe("users list integration", () => {
       phone: null,
       minor: true,
       awaitingSetupCode: false,
+      lastSignedInAt: null,
     });
 
     // 2. Check for staff
@@ -782,6 +803,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      lastSignedInAt: null,
     });
   });
 
@@ -899,6 +921,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      lastSignedInAt: null,
     });
     // An unlinked marked member keeps the real flag, so the false above is the branch, not the data.
     expect(
@@ -1125,6 +1148,7 @@ describe("users list integration", () => {
       phone: null,
       minor: true,
       awaitingSetupCode: false,
+      lastSignedInAt: null,
     });
   });
 
@@ -1452,6 +1476,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      lastSignedInAt: null,
     });
   });
 
@@ -1478,6 +1503,7 @@ describe("users list integration", () => {
       phone: null,
       minor: false,
       awaitingSetupCode: false,
+      lastSignedInAt: now.toISOString(),
     });
   });
 
@@ -1728,5 +1754,268 @@ describe("users list integration", () => {
         expect.objectContaining({ userId: invitee.userId, email: inviteeEmail }),
       ]),
     );
+  });
+
+  // Last sign-in (Task 5). The sign-in helper records a row at the injected clock, so a test that
+  // needs a known history clears the user's rows first and writes its own, with the migrator
+  // connection: the identity role may append to `identity.session_events` but never delete.
+  type SignInEvent = { action: "signed_in" | "signed_out" | "family_revoked"; at: string };
+
+  async function setSessionEvents(userId: string, events: readonly SignInEvent[]): Promise<void> {
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    try {
+      await direct`delete from identity.session_events where user_id = ${userId}`;
+      for (const event of events) {
+        await direct`
+          insert into identity.session_events (id, user_id, action, method, refresh_family, occurred_at)
+          values (
+            ${newId()}, ${userId}, ${event.action},
+            ${event.action === "signed_in" ? "totp" : null}, ${newId()}, ${event.at}::timestamptz
+          )
+        `;
+      }
+    } finally {
+      await direct.end({ timeout: 1 });
+    }
+  }
+
+  async function grantRoleTo(
+    tenant: { slug: string },
+    owner: { bearer: string },
+    userId: string,
+    roleKey: string,
+  ): Promise<void> {
+    const res = await post(
+      API_HOSTNAME,
+      "/v1/access/grants",
+      { communitySlug: tenant.slug, userId, roleKey },
+      owner.bearer,
+    );
+    expect(res.status).toBe(200);
+  }
+
+  async function listUsersAs(
+    tenant: { slug: string },
+    caller: { bearer: string },
+  ): Promise<ListUsersResponse> {
+    const res = await post(
+      API_HOSTNAME,
+      "/v1/access/users/list",
+      { communitySlug: tenant.slug },
+      caller.bearer,
+    );
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as ListUsersResponse;
+    expect(listUsersResponse.safeParse(body).success).toBe(true);
+    return body;
+  }
+
+  it("b2 task 5: a visible user gets the latest signed_in time, a user with none gets null, and a later signed_out changes nothing", async () => {
+    const tenant = await createTenant();
+    const owner = await setupOwner(tenant);
+
+    const signedIn = await createSession(uniqueEmail("signedin"));
+    await makeMember(tenant, signedIn.userId);
+    await grantRoleTo(tenant, owner, signedIn.userId, "member");
+    // Newest first in the insert order, so the answer is the maximum, not the last row written.
+    await setSessionEvents(signedIn.userId, [
+      { action: "signed_in", at: "2026-08-20T03:04:05.678Z" },
+      { action: "signed_in", at: "2026-08-02T10:00:00.000Z" },
+      { action: "signed_out", at: "2026-08-21T09:00:00.000Z" },
+      { action: "family_revoked", at: "2026-08-22T09:00:00.000Z" },
+    ]);
+
+    const neverSignedIn = await createSession(uniqueEmail("never"));
+    await makeMember(tenant, neverSignedIn.userId);
+    await grantRoleTo(tenant, owner, neverSignedIn.userId, "member");
+    await setSessionEvents(neverSignedIn.userId, []);
+
+    const onlySignedOut = await createSession(uniqueEmail("outonly"));
+    await makeMember(tenant, onlySignedOut.userId);
+    await grantRoleTo(tenant, owner, onlySignedOut.userId, "member");
+    await setSessionEvents(onlySignedOut.userId, [
+      { action: "signed_out", at: "2026-08-23T09:00:00.000Z" },
+    ]);
+
+    const body = await listUsersAs(tenant, owner);
+    const byId = new Map(body.users.map((user) => [user.userId, user]));
+    expect(byId.get(signedIn.userId)?.lastSignedInAt).toBe("2026-08-20T03:04:05.678Z");
+    expect(byId.get(neverSignedIn.userId)?.lastSignedInAt).toBeNull();
+    expect(byId.get(onlySignedOut.userId)?.lastSignedInAt).toBeNull();
+    // Every item carries the key.
+    for (const user of body.users) {
+      expect(user).toHaveProperty("lastSignedInAt");
+    }
+  });
+
+  async function hiddenUsersFixture() {
+    const tenant = await createTenant();
+    const owner = await setupOwner(tenant);
+    const community2 = await createCommunity(tenant.organisationId);
+
+    let minorPersonId = "";
+    let otherCommunityPersonId = "";
+    await withRequest({ requestId: REQUEST_ID }, async () => {
+      await withAppTransaction(
+        app,
+        { orgId: tenant.organisationId, communityId: tenant.communityId },
+        async (tx) => {
+          const household = await createHousehold(tx, kms, KEY_ARN, {
+            now,
+            label: "Household Task 5",
+            actorUserId: owner.userId,
+          });
+          const minor = await createPerson(tx, kms, KEY_ARN, {
+            now,
+            declaredAdult: false,
+            householdId: household.householdId,
+            dateOfBirth: "2015-05-05",
+            givenName: "ChildGiven",
+            familyName: "ChildFamily",
+            email: null,
+            phone: null,
+            actorUserId: owner.userId,
+          });
+          minorPersonId = minor.personId;
+        },
+      );
+      // A person in the other community: a link to it cannot be read from this one.
+      await withAppTransaction(
+        app,
+        { orgId: tenant.organisationId, communityId: community2.communityId },
+        async (tx) => {
+          const person = await createPerson(tx, kms, KEY_ARN, {
+            now,
+            declaredAdult: true,
+            householdId: null,
+            dateOfBirth: null,
+            givenName: "ElsewhereGiven",
+            familyName: "ElsewhereFamily",
+            email: null,
+            phone: null,
+            actorUserId: owner.userId,
+          });
+          otherCommunityPersonId = person.personId;
+        },
+      );
+    });
+
+    const minorLinked = await createSession(uniqueEmail("minorlinked"));
+    const unreadableLinked = await createSession(uniqueEmail("unreadable"));
+    const visible = await createSession(uniqueEmail("visible"));
+    const admin = await createSession(uniqueEmail("admin"));
+    const staff = await createSession(uniqueEmail("staff"));
+    for (const user of [minorLinked, unreadableLinked, visible, admin, staff]) {
+      await makeMember(tenant, user.userId);
+    }
+    await grantRoleTo(tenant, owner, minorLinked.userId, "member");
+    await grantRoleTo(tenant, owner, unreadableLinked.userId, "member");
+    await grantRoleTo(tenant, owner, visible.userId, "member");
+    await grantRoleTo(tenant, owner, admin.userId, "community_admin");
+    await grantRoleTo(tenant, owner, staff.userId, "staff");
+
+    // linkUser refuses a child, so the links are written with the migrator connection.
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    try {
+      await direct`
+        insert into app.user_links (id, org_id, community_id, user_id, person_id)
+        values
+          (${newId()}, ${tenant.organisationId}, ${tenant.communityId}, ${minorLinked.userId}, ${minorPersonId}),
+          (${newId()}, ${tenant.organisationId}, ${tenant.communityId}, ${unreadableLinked.userId}, ${otherCommunityPersonId})
+      `;
+    } finally {
+      await direct.end({ timeout: 1 });
+    }
+
+    // Each one has a recorded sign-in, so a leak shows as a time on a hidden row.
+    await setSessionEvents(minorLinked.userId, [
+      { action: "signed_in", at: "2026-07-01T01:02:03.000Z" },
+    ]);
+    await setSessionEvents(unreadableLinked.userId, [
+      { action: "signed_in", at: "2026-07-02T01:02:03.000Z" },
+    ]);
+    await setSessionEvents(visible.userId, [
+      { action: "signed_in", at: "2026-07-03T01:02:03.000Z" },
+    ]);
+    await setSessionEvents(admin.userId, [{ action: "signed_in", at: "2026-07-04T01:02:03.000Z" }]);
+    await setSessionEvents(staff.userId, [{ action: "signed_in", at: "2026-07-05T01:02:03.000Z" }]);
+
+    return { tenant, owner, minorLinked, unreadableLinked, visible, admin, staff };
+  }
+
+  it("b2 pin 28: a minor-linked user and an unreadable-link user, each with a recorded sign-in, get lastSignedInAt null for an admin and a non-admin caller", async () => {
+    const fixture = await hiddenUsersFixture();
+
+    for (const caller of [fixture.admin, fixture.staff]) {
+      const body = await listUsersAs(fixture.tenant, caller);
+      const byId = new Map(body.users.map((user) => [user.userId, user]));
+      for (const hidden of [fixture.minorLinked, fixture.unreadableLinked]) {
+        const row = byId.get(hidden.userId);
+        expect(row).toBeDefined();
+        expect(row?.lastSignedInAt).toBeNull();
+        expect(row?.email).toBeNull();
+      }
+      // A user whose details are shown keeps the time.
+      expect(byId.get(fixture.visible.userId)?.lastSignedInAt).toBe("2026-07-03T01:02:03.000Z");
+      expect(byId.get(fixture.admin.userId)?.lastSignedInAt).toBe("2026-07-04T01:02:03.000Z");
+      expect(byId.get(fixture.staff.userId)?.lastSignedInAt).toBe("2026-07-05T01:02:03.000Z");
+    }
+  });
+
+  it("b2 task 5: the identity read receives exactly the users whose email is read, never a hidden one", async () => {
+    const fixture = await hiddenUsersFixture();
+
+    const signIns = vi.spyOn(identityApi, "lastSignIns");
+    const emails = vi.spyOn(identityApi, "readUserEmails");
+    signIns.mockClear();
+    emails.mockClear();
+    try {
+      for (const caller of [fixture.admin, fixture.staff]) {
+        signIns.mockClear();
+        emails.mockClear();
+        const body = await listUsersAs(fixture.tenant, caller);
+        // The fixture holds hidden users, and both are in the list.
+        const listed = body.users.map((user) => user.userId);
+        expect(listed).toContain(fixture.minorLinked.userId);
+        expect(listed).toContain(fixture.unreadableLinked.userId);
+
+        expect(signIns).toHaveBeenCalledTimes(1);
+        expect(emails).toHaveBeenCalledTimes(1);
+        const readForSignIns = [...(signIns.mock.calls[0]![1] as readonly string[])].sort();
+        const readForEmails = [...(emails.mock.calls[0]![3] as readonly string[])].sort();
+        expect(readForSignIns).toEqual(readForEmails);
+        expect(readForSignIns).not.toContain(fixture.minorLinked.userId);
+        expect(readForSignIns).not.toContain(fixture.unreadableLinked.userId);
+        expect(readForSignIns).toContain(fixture.visible.userId);
+      }
+    } finally {
+      signIns.mockRestore();
+      emails.mockRestore();
+    }
+  });
+
+  it("b2 pin 27b: no captured log line carries a sign-in time", async () => {
+    const tenant = await createTenant();
+    const owner = await setupOwner(tenant);
+    const member = await createSession(uniqueEmail("logged"));
+    await makeMember(tenant, member.userId);
+    await grantRoleTo(tenant, owner, member.userId, "member");
+    await setSessionEvents(member.userId, [
+      { action: "signed_in", at: "2026-09-03T04:05:06.789Z" },
+    ]);
+
+    const body = await listUsersAs(tenant, owner);
+    expect(body.users.find((user) => user.userId === member.userId)?.lastSignedInAt).toBe(
+      "2026-09-03T04:05:06.789Z",
+    );
+    // Also an answer that is not a 200, so a line on any path is in the capture.
+    await post(API_HOSTNAME, "/v1/access/users/list", { communitySlug: tenant.slug });
+
+    // The capture works: the gate logs each request.
+    expect(captured.length).toBeGreaterThan(0);
+    const leaks = captured.filter(
+      (line) => line.includes("2026-09-03") || line.includes("04:05:06") || line.includes("789Z"),
+    );
+    expect(leaks).toEqual([]);
   });
 });

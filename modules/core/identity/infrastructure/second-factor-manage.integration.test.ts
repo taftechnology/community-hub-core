@@ -37,7 +37,12 @@ import {
 } from "../public/index.js";
 import { insertIdentityUser } from "./identity-user.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
-import { createSession, sessionAccessHash, type SessionTokens } from "./session.js";
+import {
+  createSession,
+  createSessionWithoutRecord,
+  sessionAccessHash,
+  type SessionTokens,
+} from "./session.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const ADMIN_RP_ID = "admin.example.test";
@@ -359,7 +364,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const notice = new MemoryNotice();
 
       // Admin session with fresh_factor_at = null (e.g. first setup or after refresh)
-      const stale = await createSession(sql, kms, KEY_ARN, {
+      const stale = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -436,7 +441,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const pkId = await insertCountingPasskey(sql, userId, ADMIN_RP_ID, now);
       const notice = new MemoryNotice();
 
-      const freshSession = await createSession(sql, kms, KEY_ARN, {
+      const freshSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -829,7 +834,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
           (${newId()}, ${totpUserId}, ${crypto.getRandomValues(new Uint8Array(32))}, ${crypto.getRandomValues(new Uint8Array(32))}, 0, ${ADMIN_RP_ID}, false, ${now}),
           (${newId()}, ${totpUserId}, ${crypto.getRandomValues(new Uint8Array(32))}, ${crypto.getRandomValues(new Uint8Array(32))}, 0, ${null}, true, ${now})
       `;
-      const freshTotp = await createSession(sql, kms, KEY_ARN, {
+      const freshTotp = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: totpUserId,
         now,
         kind: "tenant",
@@ -863,7 +868,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       );
       await sql`delete from identity.totp_credentials where user_id = ${pkUserId}`;
       const pkId = await insertCountingPasskey(sql, pkUserId, ADMIN_RP_ID, now);
-      const freshPk = await createSession(sql, kms, KEY_ARN, {
+      const freshPk = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: pkUserId,
         now,
         kind: "tenant",
@@ -901,7 +906,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const userId = enrolled.tokens.userId;
       const pkId = await insertCountingPasskey(sql, userId, ADMIN_RP_ID, now);
       // Remove TOTP from a fresh session so only the counting passkey + backup codes remain
-      const fresh = await createSession(sql, kms, KEY_ARN, {
+      const fresh = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -971,7 +976,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const userId = enrolled.tokens.userId;
       const notice = new MemoryNotice();
 
-      const current = await createSession(sql, kms, KEY_ARN, {
+      const current = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -1068,7 +1073,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const userId = enrolled.tokens.userId;
       const notice = new MemoryNotice();
 
-      const current = await createSession(sql, kms, KEY_ARN, {
+      const current = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -1154,7 +1159,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const pk2 = await insertCountingPasskey(sql, userId, ADMIN_RP_ID, now);
       const notice = new MemoryNotice();
 
-      const current = await createSession(sql, kms, KEY_ARN, {
+      const current = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -1224,7 +1229,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       ).toEqual({ userId, kind: "enrolment" });
 
       // Remove passkey also ends other admin sessions and preserves operator/enrolment
-      const other2 = await createSession(sql, kms, KEY_ARN, {
+      const other2 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -1435,7 +1440,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const userId = enrolled.tokens.userId;
       const notice = new MemoryNotice();
 
-      const fresh = await createSession(sql, kms, KEY_ARN, {
+      const fresh = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -1511,7 +1516,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       await insertCountingPasskey(sql, userId, ADMIN_RP_ID, now);
       const notice = new MemoryNotice();
 
-      const fresh = await createSession(sql, kms, KEY_ARN, {
+      const fresh = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1576,7 +1581,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const pk1 = await insertCountingPasskey(sql, userId, ADMIN_RP_ID, now);
       const pk2 = await insertCountingPasskey(sql, userId, ADMIN_RP_ID, now);
       const notice = new MemoryNotice();
-      const fresh = await createSession(sql, kms, KEY_ARN, {
+      const fresh = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1682,7 +1687,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       });
       const raceUserId = enrolled2.tokens.userId;
       const racePk = await insertCountingPasskey(sql, raceUserId, ADMIN_RP_ID, now);
-      const raceFresh = await createSession(sql, kms, KEY_ARN, {
+      const raceFresh = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: raceUserId,
         now,
         kind: "tenant",
@@ -1731,7 +1736,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       });
       const rpk1 = await insertCountingPasskey(sql, pkOnlyUser, ADMIN_RP_ID, now);
       const rpk2 = await insertCountingPasskey(sql, pkOnlyUser, ADMIN_RP_ID, now);
-      const pkFresh = await createSession(sql, kms, KEY_ARN, {
+      const pkFresh = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: pkOnlyUser,
         now,
         kind: "tenant",
@@ -1787,14 +1792,14 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const notice = new MemoryNotice();
       const logCalls: SecondFactorNoticeLogFields[] = [];
 
-      const stale = await createSession(sql, kms, KEY_ARN, {
+      const stale = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
         factor: "otp_totp",
         freshFactorAt: null,
       });
-      const fresh = await createSession(sql, kms, KEY_ARN, {
+      const fresh = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1886,7 +1891,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       };
 
       // Confirm TOTP setup still succeeds when notice fails
-      const freshForConfirm = await createSession(sql, kms, KEY_ARN, {
+      const freshForConfirm = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -1979,7 +1984,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       });
       const userId = enrolled.tokens.userId;
       const pkId = await insertCountingPasskey(sql, userId, ADMIN_RP_ID, now);
-      const fresh = await createSession(sql, kms, KEY_ARN, {
+      const fresh = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2062,7 +2067,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const rightCode = totpCode(enrolled.key, stepAt(t1));
       const wrongCode = rightCode === "000000" ? "111111" : "000000";
 
-      const admin = await createSession(sql, kms, KEY_ARN, {
+      const admin = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -2137,13 +2142,13 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       const rightCode = totpCode(enrolled.key, stepAt(t1));
       const wrongCode = rightCode === "000000" ? "111111" : "000000";
 
-      const admin1 = await createSession(sql, kms, KEY_ARN, {
+      const admin1 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
         factor: "otp_totp",
       });
-      const admin2 = await createSession(sql, kms, KEY_ARN, {
+      const admin2 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -2172,7 +2177,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
 
       // Within the hour, a third admin session and a pre-2FA session are both limited even with the right code
       const t3 = new Date(t1.getTime() + 59 * 60 * 1000);
-      const admin3 = await createSession(sql, kms, KEY_ARN, {
+      const admin3 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t3,
         kind: "tenant",
@@ -2202,7 +2207,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
 
       // Once the first 5 failures are at least 1 hour old, fresh check succeeds
       const t4 = new Date(t1.getTime() + HOUR_MS);
-      const admin4 = await createSession(sql, kms, KEY_ARN, {
+      const admin4 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t4,
         kind: "tenant",
@@ -2236,7 +2241,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
           (${newId()}, ${userId}, ${crypto.getRandomValues(new Uint8Array(32))}, ${crypto.getRandomValues(new Uint8Array(32))}, 0, ${"ops.example.test"}, true, ${now})
       `;
 
-      const session = await createSession(sql, kms, KEY_ARN, {
+      const session = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2282,7 +2287,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
         )
       `;
 
-      const freshB = await createSession(sql, kms, KEY_ARN, {
+      const freshB = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: enrolledB.tokens.userId,
         now,
         kind: "tenant",
@@ -2382,7 +2387,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
 
       // A tenant row with no factor is what an image from before the second factor left behind.
       // The service no longer mints one, so the test clears the factor of a fresh session.
-      const factorless = await createSession(sql, kms, KEY_ARN, {
+      const factorless = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -2529,7 +2534,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
           (${nullRpPk}, ${userId}, ${crypto.getRandomValues(new Uint8Array(32))}, ${crypto.getRandomValues(new Uint8Array(32))}, 0, ${null}, true, ${now})
       `;
 
-      const fresh = await createSession(sql, kms, KEY_ARN, {
+      const fresh = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now,
         kind: "tenant",
@@ -2625,7 +2630,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       ).resolves.toEqual({ outcome: "fresh" });
 
       // Same step cannot be replayed on a second admin session
-      const admin2 = await createSession(sql, kms, KEY_ARN, {
+      const admin2 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId,
         now: t1,
         kind: "tenant",
@@ -2726,7 +2731,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       await sql`delete from identity.totp_credentials where user_id = ${twoPkUser}`;
       const rpk1 = await insertCountingPasskey(sql, twoPkUser, ADMIN_RP_ID, now);
       const rpk2 = await insertCountingPasskey(sql, twoPkUser, ADMIN_RP_ID, now);
-      const recSession = await createSession(sql, kms, KEY_ARN, {
+      const recSession = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: twoPkUser,
         now: t1,
         kind: "tenant",

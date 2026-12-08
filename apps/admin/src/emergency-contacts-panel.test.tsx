@@ -16,7 +16,13 @@ import {
 } from "./emergency-contacts-panel";
 import { FamilyRecordsPage } from "./family-records";
 import { type PeopleAccess, PeopleAccessContext } from "./people-access";
-import { router, Shell } from "./shell";
+import { router } from "./shell";
+import {
+  chooseCommunity,
+  communitiesLoaded,
+  installCommunitiesList,
+} from "./test-support/communities-list";
+import { TestShell } from "./test-support/test-shell";
 
 const SLUG = "test-community";
 const OTHER_SLUG = "other-parish";
@@ -239,11 +245,9 @@ async function openScreen(options: Options = {}) {
   sessionStorage.setItem("community-hub.access-token", TOKEN);
   const server = mockServer(options);
   await router.navigate("/family-records");
-  const view = render(<Shell />);
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: SLUG },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  installCommunitiesList([SLUG, OTHER_SLUG]);
+  const view = render(<TestShell />);
+  await communitiesLoaded();
   await screen.findByRole("table", { name: "Households" });
   return { ...server, container: view.container };
 }
@@ -275,10 +279,7 @@ async function openFamilyWithPanel(name = "Clarke Family") {
 }
 
 async function switchCommunity() {
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: OTHER_SLUG },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
+  chooseCommunity(OTHER_SLUG);
   await screen.findByRole("table", { name: "Households" });
   await flushPending();
 }
@@ -1638,6 +1639,7 @@ describe("Emergency contacts panel", () => {
         sessionStorage.setItem("community-hub.community", SLUG);
         const answer = deferred();
         const { calls } = mockServer({ save: () => answer.promise });
+        installCommunitiesList([SLUG]);
         const view = render(page(full));
         await openFamilyWithPanel();
         await showLoaded();

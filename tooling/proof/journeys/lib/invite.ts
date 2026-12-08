@@ -40,20 +40,18 @@ export function isInviteFragment(value: string): boolean {
 }
 
 /**
- * Opens the admin at its root and sets the invitation fragment in the page, then reloads so the
- * admin reads it. The root path is the only one that survives a reload. The reload is a separate
- * Playwright call, so the page has finished loading again before the next step starts.
+ * Opens the admin at its root with the invitation fragment, in one navigation. A reload after
+ * setting the fragment landed milliseconds after the app started its dynamic import of the shell
+ * and aborted that request. The app reads the fragment on load and removes it from the address
+ * bar itself. Call it on a fresh page: from the root with no fragment, a fragment-only navigation
+ * would not load the app again.
  */
 export async function openInvitation(page: Page, ctx: JourneyContext): Promise<void> {
   const fragment = ctx.store.getSecret(ctx.email, "inviteLink");
   if (fragment === undefined || !isInviteFragment(fragment)) {
     throw new Error("this identity has no usable invitation");
   }
-  await openAdminRoot(page, ctx.adminUrl);
-  await page.evaluate((hash) => {
-    window.location.hash = hash;
-  }, fragment);
-  await page.reload({ waitUntil: "domcontentloaded" });
+  await openAdminRoot(page, ctx.adminUrl, fragment);
 }
 
 export async function acceptInvitation(page: Page): Promise<void> {

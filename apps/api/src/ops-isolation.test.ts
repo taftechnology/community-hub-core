@@ -136,13 +136,22 @@ describe("the ops surface and people records (pin 82)", () => {
   });
 });
 
-// The unscoped `app` transaction and the support reset's record function (spec "Support reset",
-// step S2). Both are the one door a support operator's reset opens into tenant data, so exactly one
-// place in production source may use each: the support reset route's handler. Any other use, a
-// second route, an alias, or a name built in a string, is a new door and this check refuses it.
+// The unscoped `app` transaction and the two functions it opens a door to. Each is the one door into
+// tenant data from a place that has no organisation in scope, so exactly the places named below may
+// use it in production source. Any other use, another route, an alias, or a name built in a string,
+// is a new door and this check refuses it.
+//
+// - The support reset's record function (spec "Support reset", step S2): the support reset route's
+//   handler only.
+// - The memberships function `app.user_role_communities` (ADR 0026): `listUserCommunities`, called
+//   from the memberships route's handler only. That route is the second place that opens
+//   `withUnscopedAppTransaction`, which loosens this check by exactly that one route.
 const UNSCOPED_HELPER = "withUnscopedAppTransaction";
 const RECORD_FUNCTION = "record_support_factor_reset";
 const SUPPORT_RESET_PATTERN = "/v1/ops/second-factor/reset";
+const MEMBERSHIPS_READER = "listUserCommunities";
+const MEMBERSHIPS_FUNCTION = "user_role_communities";
+const MEMBERSHIPS_PATTERN = "/v1/access/communities/list";
 const PRODUCTION_ROOTS = ["apps", "modules", "packages"];
 
 type Use = { file: string; route: string | undefined };
@@ -166,14 +175,15 @@ function enclosingRoute(node: ts.Node): string | undefined {
   return undefined;
 }
 
-// Every place the helper is named other than a re-export or its own declaration, and every call.
-function helperUses(relPath: string, text: string): { names: Use[]; calls: Use[] } {
+// Every place the identifier `name` is used other than a re-export or its own declaration, and every
+// call of it.
+function helperUses(relPath: string, text: string, name: string): { names: Use[]; calls: Use[] } {
   const kind = relPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const source = ts.createSourceFile(relPath, text, ts.ScriptTarget.Latest, true, kind);
   const names: Use[] = [];
   const calls: Use[] = [];
   const visit = (node: ts.Node): void => {
-    if (ts.isIdentifier(node) && node.text === UNSCOPED_HELPER) {
+    if (ts.isIdentifier(node) && node.text === name) {
       const parent = node.parent;
       const declaration = ts.isFunctionDeclaration(parent) && parent.name === node;
       if (!declaration && !ts.isExportSpecifier(parent)) {
@@ -182,7 +192,7 @@ function helperUses(relPath: string, text: string): { names: Use[]; calls: Use[]
           calls.push({ file: relPath, route: enclosingRoute(node) });
         }
       }
-    } else if (ts.isStringLiteralLike(node) && node.text.includes(UNSCOPED_HELPER)) {
+    } else if (ts.isStringLiteralLike(node) && node.text.includes(name)) {
       names.push({ file: relPath, route: enclosingRoute(node) });
     }
     ts.forEachChild(node, visit);
@@ -191,8 +201,8 @@ function helperUses(relPath: string, text: string): { names: Use[]; calls: Use[]
   return { names, calls };
 }
 
-// Every string or template that names the record function (SQL text is a template or a string).
-function recordFunctionUses(relPath: string, text: string): Use[] {
+// Every string or template that names the SQL function `name` (SQL text is a template or a string).
+function recordFunctionUses(relPath: string, text: string, name: string): Use[] {
   const kind = relPath.endsWith(".tsx") ? ts.ScriptKind.TSX : ts.ScriptKind.TS;
   const source = ts.createSourceFile(relPath, text, ts.ScriptTarget.Latest, true, kind);
   const found: Use[] = [];
@@ -202,7 +212,7 @@ function recordFunctionUses(relPath: string, text: string): Use[] {
         ts.isTemplateHead(node) ||
         ts.isTemplateMiddle(node) ||
         ts.isTemplateTail(node)) &&
-      node.text.includes(RECORD_FUNCTION)
+      node.text.includes(name)
     ) {
       found.push({ file: relPath, route: enclosingRoute(node) });
     }
@@ -212,29 +222,66 @@ function recordFunctionUses(relPath: string, text: string): Use[] {
   return found;
 }
 
-function productionSource(): { rel: string; text: string }[] {
+// The production files that name any of `names`.
+function productionSource(names: readonly string[]): { rel: string; text: string }[] {
   return PRODUCTION_ROOTS.flatMap((root) => sourceFiles(path.join(REPO_ROOT, root)))
     .map((file) => ({ rel: relative(file), text: readFileSync(file, "utf8") }))
-    .filter(({ text }) => text.includes(UNSCOPED_HELPER) || text.includes(RECORD_FUNCTION));
+    .filter(({ text }) => names.some((name) => text.includes(name)));
 }
 
+const SEARCHED = [UNSCOPED_HELPER, RECORD_FUNCTION, MEMBERSHIPS_READER, MEMBERSHIPS_FUNCTION];
+
 describe("the unscoped app transaction and the record function (pin 40)", () => {
-  it("pin 40: only the support reset route's handler uses withUnscopedAppTransaction and record_support_factor_reset", () => {
-    const files = productionSource();
+  it("pin 40: only the support reset and memberships routes' handlers use withUnscopedAppTransaction, and only the support reset uses record_support_factor_reset", () => {
+    const files = productionSource(SEARCHED);
     // The scan did read the files that name them.
     expect(files.map((file) => file.rel)).toContain("apps/api/src/ops-routes.ts");
+    expect(files.map((file) => file.rel)).toContain("apps/api/src/access-routes.ts");
     expect(files.map((file) => file.rel)).toContain("packages/db/src/app-transaction.ts");
 
-    const helper = files.flatMap(({ rel, text }) => helperUses(rel, text).names);
-    const helperCalls = files.flatMap(({ rel, text }) => helperUses(rel, text).calls);
-    const record = files.flatMap(({ rel, text }) => recordFunctionUses(rel, text));
+    const helper = files.flatMap(({ rel, text }) => helperUses(rel, text, UNSCOPED_HELPER).names);
+    const helperCalls = files.flatMap(
+      ({ rel, text }) => helperUses(rel, text, UNSCOPED_HELPER).calls,
+    );
+    const record = files.flatMap(({ rel, text }) => recordFunctionUses(rel, text, RECORD_FUNCTION));
 
-    // The helper is named in two places of one file: its import and its one call.
-    expect([...new Set(helper.map((use) => use.file))]).toEqual(["apps/api/src/ops-routes.ts"]);
-    expect(helperCalls).toEqual([
+    // The helper is named in two files, each by its import and its one call.
+    expect([...new Set(helper.map((use) => use.file))].sort()).toEqual([
+      "apps/api/src/access-routes.ts",
+      "apps/api/src/ops-routes.ts",
+    ]);
+    expect([...helperCalls].sort((a, b) => a.file.localeCompare(b.file))).toEqual([
+      { file: "apps/api/src/access-routes.ts", route: MEMBERSHIPS_PATTERN },
       { file: "apps/api/src/ops-routes.ts", route: SUPPORT_RESET_PATTERN },
     ]);
     expect(record).toEqual([{ file: "apps/api/src/ops-routes.ts", route: SUPPORT_RESET_PATTERN }]);
+  });
+
+  it("b2 pin 26: only the memberships route's handler calls listUserCommunities, and only its module names user_role_communities", () => {
+    const files = productionSource(SEARCHED);
+    expect(files.map((file) => file.rel)).toContain("apps/api/src/access-routes.ts");
+    expect(files.map((file) => file.rel)).toContain(
+      "modules/core/access/infrastructure/user-communities.ts",
+    );
+
+    const reader = files.flatMap(({ rel, text }) => helperUses(rel, text, MEMBERSHIPS_READER));
+    const sql = files.flatMap(({ rel, text }) =>
+      recordFunctionUses(rel, text, MEMBERSHIPS_FUNCTION),
+    );
+
+    // One call, in the memberships route's handler. The reader is named in that file twice: its
+    // import and its one call. Its declaration and its re-exports are not counted.
+    expect(reader.flatMap((use) => use.calls)).toEqual([
+      { file: "apps/api/src/access-routes.ts", route: MEMBERSHIPS_PATTERN },
+    ]);
+    expect([...new Set(reader.flatMap((use) => use.names).map((use) => use.file))]).toEqual([
+      "apps/api/src/access-routes.ts",
+    ]);
+    // The SQL function is named once, in the module file that runs it. That file has no route
+    // object (the route's handler passes the transaction in), so its route is `undefined`.
+    expect(sql).toEqual([
+      { file: "modules/core/access/infrastructure/user-communities.ts", route: undefined },
+    ]);
   });
 
   describe("the check itself (must-fail fixtures)", () => {
@@ -246,6 +293,7 @@ describe("the unscoped app transaction and the record function (pin 40)", () => 
       const other = helperUses(
         "apps/api/src/ops-routes.ts",
         route("/v1/ops/directory", `await ${UNSCOPED_HELPER}(sql, async () => 1);`),
+        UNSCOPED_HELPER,
       );
       expect(other.calls).toEqual([
         { file: "apps/api/src/ops-routes.ts", route: "/v1/ops/directory" },
@@ -254,12 +302,35 @@ describe("the unscoped app transaction and the record function (pin 40)", () => 
       const aliased = helperUses(
         "apps/api/src/other.ts",
         `import { ${UNSCOPED_HELPER} as run } from "@community-hub/db"; const f = ${UNSCOPED_HELPER}; f();`,
+        UNSCOPED_HELPER,
       );
       expect(aliased.names.length).toBeGreaterThanOrEqual(2);
       expect(aliased.names.every((use) => use.file === "apps/api/src/other.ts")).toBe(true);
 
-      const named = helperUses("apps/api/src/other.ts", `db["${UNSCOPED_HELPER}"](sql, fn);`);
+      const named = helperUses(
+        "apps/api/src/other.ts",
+        `db["${UNSCOPED_HELPER}"](sql, fn);`,
+        UNSCOPED_HELPER,
+      );
       expect(named.names).toHaveLength(1);
+    });
+
+    it("finds the memberships reader called from another route, and its SQL name in a string", () => {
+      const other = helperUses(
+        "apps/api/src/access-routes.ts",
+        route("/v1/access/users/list", `await ${MEMBERSHIPS_READER}(sql, userId);`),
+        MEMBERSHIPS_READER,
+      );
+      expect(other.calls).toEqual([
+        { file: "apps/api/src/access-routes.ts", route: "/v1/access/users/list" },
+      ]);
+      expect(
+        recordFunctionUses(
+          "apps/api/src/other.ts",
+          "await tx`select * from app.user_role_communities(${id}::uuid)`;",
+          MEMBERSHIPS_FUNCTION,
+        ),
+      ).toEqual([{ file: "apps/api/src/other.ts", route: undefined }]);
     });
 
     it("finds the record function in a template, a tagged template or a string", () => {
@@ -269,7 +340,10 @@ describe("the unscoped app transaction and the record function (pin 40)", () => 
         'const sql = "select app.record_support_factor_reset(1, 2, 3)";',
         "const sql = `select app.${'x'} record_support_factor_reset`; const t = `a ${1} record_support_factor_reset`;",
       ]) {
-        expect(recordFunctionUses("apps/api/src/other.ts", text).length, text).toBeGreaterThan(0);
+        expect(
+          recordFunctionUses("apps/api/src/other.ts", text, RECORD_FUNCTION).length,
+          text,
+        ).toBeGreaterThan(0);
       }
     });
 
@@ -279,8 +353,8 @@ describe("the unscoped app transaction and the record function (pin 40)", () => 
         export { ${UNSCOPED_HELPER} } from "./app-transaction.js";
         export async function ${UNSCOPED_HELPER}() { return 1; }
       `;
-      expect(helperUses("packages/db/src/index.ts", text).names).toEqual([]);
-      expect(recordFunctionUses("packages/db/src/index.ts", text)).toEqual([]);
+      expect(helperUses("packages/db/src/index.ts", text, UNSCOPED_HELPER).names).toEqual([]);
+      expect(recordFunctionUses("packages/db/src/index.ts", text, RECORD_FUNCTION)).toEqual([]);
     });
   });
 });

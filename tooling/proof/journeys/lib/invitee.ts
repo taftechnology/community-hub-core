@@ -11,6 +11,8 @@ import {
   signInWithEmailCode,
 } from "./sign-in.js";
 
+const STEP_TIMEOUT_MS = 30_000;
+
 /**
  * An invitee's first visit, in the order the admin enforces: open the invitation, sign in with an
  * email code, set up two-step sign-in, and only then accept (the "Accept invitation" button is on
@@ -27,6 +29,9 @@ export async function startAsInvitee(page: Page, ctx: JourneyContext): Promise<v
   await signInWithEmailCode(page, ctx);
   await setUpAuthenticator(page, ctx);
   await acceptInvitation(page);
+  // The admin moves to Users & Roles once the accept request has been answered. Picking the
+  // community earlier makes its providers ask for access before this person is a member.
+  await page.waitForURL((url) => url.pathname === "/settings/users", { timeout: STEP_TIMEOUT_MS });
   await setCommunity(page, ctx);
 }
 
@@ -39,6 +44,8 @@ export async function signInAsOwner(page: Page, ctx: JourneyContext): Promise<vo
   await openSignIn(page);
   await signInWithEmailCode(page, ctx);
   await secondFactorWithAuthenticator(page, ctx);
-  await page.getByRole("button", { name: "Account", exact: true }).waitFor({ timeout: 30_000 });
+  await page
+    .getByRole("button", { name: "Account", exact: true })
+    .waitFor({ timeout: STEP_TIMEOUT_MS });
   await setCommunity(page, ctx);
 }

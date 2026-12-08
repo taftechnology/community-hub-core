@@ -338,6 +338,33 @@ export function identityTables(identity: PgSchema) {
     ],
   );
 
+  const sessionEvents = identity.table(
+    "session_events",
+    {
+      id: uuid("id").primaryKey(),
+      userId: uuid("user_id").notNull(),
+      action: text("action").notNull(),
+      method: text("method"),
+      refreshFamily: uuid("refresh_family").notNull(),
+      occurredAt: tz("occurred_at").notNull(),
+    },
+    (t) => [
+      check(
+        "session_events_action",
+        sql`${t.action} in ('signed_in', 'signed_out', 'family_revoked')`,
+      ),
+      check(
+        "session_events_method",
+        sql`${t.method} is null or ${t.method} in ('passkey', 'totp', 'backup_code', 'factor_setup')`,
+      ),
+      check(
+        "session_events_method_action",
+        sql`(${t.method} is not null) = (${t.action} = 'signed_in')`,
+      ),
+      index("session_events_user_id_occurred_at_idx").on(t.userId, t.occurredAt),
+    ],
+  );
+
   return {
     users,
     identityKeys,
@@ -353,5 +380,6 @@ export function identityTables(identity: PgSchema) {
     secondFactorEvents,
     supportResetRecords,
     setupCodes,
+    sessionEvents,
   };
 }

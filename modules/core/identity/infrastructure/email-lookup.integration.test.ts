@@ -10,7 +10,7 @@ import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { findOrCreateUserByEmail, findUserByEmail, readSessionWithKind } from "../public/index.js";
 import { deriveIdentityEmailKeys, insertIdentityUserWithKeys } from "./email-lookup.js";
 import { insertIdentityUser } from "./identity-user.js";
-import { createSession } from "./session.js";
+import { createSession, createSessionWithoutRecord } from "./session.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 
@@ -295,7 +295,7 @@ describe("findOrCreateUserByEmail with setupCodeRequired", () => {
           ${now}
         )
       `;
-      const tenant = await createSession(sql, kms, KEY_ARN, {
+      const tenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
         userId: existing.userId,
         now,
         kind: "tenant",

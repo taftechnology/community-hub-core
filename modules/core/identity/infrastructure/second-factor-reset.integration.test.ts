@@ -51,7 +51,7 @@ import { deriveIdentityEmailKeys, emailBlindIndex } from "./email-lookup.js";
 import { insertIdentityUser } from "./identity-user.js";
 import { lockOperatorUser } from "./operator.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
-import { createSession, type SessionTokens } from "./session.js";
+import { createSession, createSessionWithoutRecord, type SessionTokens } from "./session.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const ADMIN_RP_ID = "admin.example.test";
@@ -675,7 +675,7 @@ describe("identity second-factor reset (SR)", () => {
         ).resolves.toEqual({ fresh: false, recovery: true });
 
         // Backup-code factor with recovery_until = null and recent fresh_factor_at -> still recovery and not fresh.
-        const handBackup = await createSession(sql, kms, KEY_ARN, {
+        const handBackup = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
           userId: enrolled.userId,
           now: afterSf,
           kind: "tenant",
@@ -1045,7 +1045,7 @@ describe("identity second-factor reset (SR)", () => {
         ).resolves.toEqual({ outcome: "recovery_session" });
 
         // Also backup-code factor with recovery_until = null and recent fresh_factor_at.
-        const handBackup = await createSession(sql, kms, KEY_ARN, {
+        const handBackup = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
           userId: resetter.userId,
           now: signInTime,
           kind: "tenant",

@@ -5,6 +5,7 @@ import {
   grantBody,
   issueSetupCodeRequest,
   linkUserBody,
+  listCommunitiesBody,
   listGrantsBody,
   listUsersBody,
   revokeGrantBody,
@@ -23,6 +24,7 @@ import {
   holdsPermission,
   isCommunityAdmin,
   linkUser,
+  listUserCommunities,
   recordAdminReset,
   recordSetupCodeIssued,
   recordSupportRequired,
@@ -30,13 +32,19 @@ import {
   targetInOtherOrganisation,
   unlinkUser,
 } from "@community-hub/access";
-import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import {
+  appendAuditEvent,
+  withAppTransaction,
+  withUnscopedAppTransaction,
+  type AppTransaction,
+} from "@community-hub/db";
 import { bundle, catalogue, decide } from "@community-hub/policy";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 import {
   deleteSetupCode,
   formatSetupCode,
   issueSetupCode,
+  lastSignIns,
   readSession,
   readSessionFreshness,
   readSetupCodeStatus,
@@ -879,6 +887,35 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
       },
     },
     {
+      // The communities the signed-in user holds a role in. It names no community, so there is no
+      // organisation to check billing for and nothing is written (`billing: "exempt"`). The user is
+      // the session's, never the request's, and the body is strict and empty (pin 19). This is the
+      // one handler that calls `listUserCommunities` and the second that opens the unscoped
+      // transaction (pins 26 and 40); it answers `no-store` on every path (pin 28a), and logs nothing.
+      method: "POST",
+      pattern: "/v1/access/communities/list",
+      surface: "tenant",
+      billing: "exempt",
+      handle: async (request) => {
+        const hidden = foreignHost(request);
+        if (hidden !== undefined) {
+          return noStore(hidden);
+        }
+        const actor = await sessionUser(request);
+        if (actor instanceof Response) {
+          return noStore(actor);
+        }
+        const body = await parse(request, listCommunitiesBody);
+        if (body === undefined) {
+          return noStore(empty(400));
+        }
+        const communities = await deps.checkout("app", (sql) =>
+          withUnscopedAppTransaction(sql, (tx) => listUserCommunities(tx, actor.userId)),
+        );
+        return noStore(Response.json({ communities }, { status: 200 }));
+      },
+    },
+    {
       method: "POST",
       pattern: "/v1/access/users/list",
       surface: "tenant",
@@ -988,6 +1025,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
             }
 
             let userEmails = new Map<string, string>();
+            let signedInAt = new Map<string, Date>();
             let setupCodeStatus = new Map<string, boolean>();
             if (userIds.length > 0) {
               const identityData = await deps.checkout("identity", async (sql) => {
@@ -995,10 +1033,13 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                   emailUserIds.length > 0
                     ? await readUserEmails(sql, deps.kms, deps.keyArn, emailUserIds)
                     : new Map<string, string>();
+                // Only for the users whose details are shown (O3): never for a hidden user.
+                const signIns = await lastSignIns(sql, emailUserIds);
                 const statuses = await readSetupCodeStatus(sql, userIds);
-                return { emails, statuses };
+                return { emails, signIns, statuses };
               });
               userEmails = identityData.emails;
+              signedInAt = identityData.signIns;
               setupCodeStatus = new Map(
                 identityData.statuses.map((row) => [
                   row.userId.toLowerCase(),
@@ -1027,6 +1068,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                     phone: null,
                     minor: false,
                     awaitingSetupCode: false,
+                    lastSignedInAt: null,
                   };
                 }
                 return {
@@ -1037,6 +1079,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                   phone: null,
                   minor: true,
                   awaitingSetupCode,
+                  lastSignedInAt: null,
                 };
               }
 
@@ -1056,6 +1099,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                 phone,
                 minor: false,
                 awaitingSetupCode,
+                lastSignedInAt: signedInAt.get(userId)?.toISOString() ?? null,
               };
             });
 

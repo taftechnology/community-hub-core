@@ -24,7 +24,10 @@ export function AppShell({ sidebar, topBar, drawer, children, className }: AppSh
         <div data-slot="top-bar" className="shrink-0 print:hidden">
           {topBar}
         </div>
-        <main className="flex-1 min-h-0 overflow-auto p-(--ch-space-4) lg:p-(--ch-space-6) flex flex-col gap-(--ch-space-4)">
+        <main
+          tabIndex={0}
+          className="flex-1 min-h-0 overflow-auto outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring p-(--ch-space-4) lg:p-(--ch-space-6) flex flex-col gap-(--ch-space-4)"
+        >
           {children}
         </main>
       </div>
