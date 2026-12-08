@@ -1,7 +1,25 @@
+import { readFileSync } from "node:fs";
+
 import { describe, expect, it } from "vitest";
 
 import {
   activatedResponse,
+  OPERATOR_ACTION_LABELS,
+  OPERATOR_ROLE_KEYS,
+  operatorActionLabel,
+  opsAuditEventsBody,
+  opsAuditEventsResponse,
+  opsOperatorErrorResponse,
+  opsOperatorFindBody,
+  opsOperatorFindResponse,
+  opsOperatorGrantBody,
+  opsOperatorGrantResponse,
+  opsOperatorRecoverBody,
+  opsOperatorRecoverResponse,
+  opsOperatorRevokeBody,
+  opsOperatorsListBody,
+  opsOperatorsListResponse,
+  opsOperatorsOptionsBody,
   directoryResponse,
   enrolmentStartBody,
   enrolmentStatusResponse,
@@ -926,5 +944,222 @@ describe("ops support set-up code schemas", () => {
         opsCommunityUnsuspendResponse.safeParse({ billing: "unchanged", extra: 1 }).success,
       ).toBe(false);
     });
+  });
+});
+
+const UID = "11111111-1111-4111-8111-111111111111";
+const UID2 = "22222222-2222-4222-8222-222222222222";
+const assertion = {
+  credentialId: "c",
+  clientDataJSON: "d",
+  authenticatorData: "a",
+  signature: "s",
+};
+const grantBody = {
+  email: "someone@example.test",
+  roleKeys: ["platform_support"],
+  ticketReference: "TICKET-123",
+  assertion,
+};
+
+describe("ops operator schemas", () => {
+  it("accepts a well-formed grant, revoke and recover and refuses extra keys", () => {
+    expect(opsOperatorGrantBody.safeParse(grantBody).success).toBe(true);
+    expect(opsOperatorGrantBody.safeParse({ ...grantBody, extra: 1 }).success).toBe(false);
+    const revoke = { userId: UID, ticketReference: "TICKET-123", assertion };
+    expect(opsOperatorRevokeBody.safeParse(revoke).success).toBe(true);
+    expect(opsOperatorRevokeBody.safeParse({ ...revoke, email: "a@b.test" }).success).toBe(false);
+    const recover = { ...revoke, roleKeys: ["platform_admin", "platform_security"] };
+    expect(opsOperatorRecoverBody.safeParse(recover).success).toBe(true);
+    expect(opsOperatorRecoverBody.safeParse({ ...recover, email: "a@b.test" }).success).toBe(false);
+  });
+
+  it("requires a ticket in the fixed format on every write", () => {
+    const bad = ["", "ab", "has space", "semi;colon", "a".repeat(33), "tick\u00e9", "a/b"];
+    for (const ticketReference of bad) {
+      expect(opsOperatorGrantBody.safeParse({ ...grantBody, ticketReference }).success).toBe(false);
+      expect(
+        opsOperatorRevokeBody.safeParse({ userId: UID, ticketReference, assertion }).success,
+      ).toBe(false);
+      expect(
+        opsOperatorRecoverBody.safeParse({
+          userId: UID,
+          roleKeys: ["platform_admin"],
+          ticketReference,
+          assertion,
+        }).success,
+      ).toBe(false);
+    }
+    for (const ticketReference of ["abc", "ABC-123-def", "a".repeat(32)]) {
+      expect(opsOperatorGrantBody.safeParse({ ...grantBody, ticketReference }).success).toBe(true);
+    }
+  });
+
+  it("requires roleKeys to be non-empty, unique and known", () => {
+    const withRoles = (roleKeys: unknown) =>
+      opsOperatorGrantBody.safeParse({ ...grantBody, roleKeys });
+    expect(withRoles([]).success).toBe(false);
+    expect(withRoles(["platform_admin", "platform_admin"]).success).toBe(false);
+    expect(withRoles(["owner"]).success).toBe(false);
+    expect(withRoles(["platform_admin", "platform_support", "platform_security"]).success).toBe(
+      true,
+    );
+    expect(OPERATOR_ROLE_KEYS).toEqual(["platform_admin", "platform_support", "platform_security"]);
+    const recover = (roleKeys: unknown) =>
+      opsOperatorRecoverBody.safeParse({
+        userId: UID,
+        roleKeys,
+        ticketReference: "TICKET-123",
+        assertion,
+      }).success;
+    expect(recover([])).toBe(false);
+    expect(recover(["platform_security", "platform_security"])).toBe(false);
+  });
+
+  it("accepts an email only on grant and find requests", () => {
+    expect(opsOperatorFindBody.safeParse({ email: "a@b.test" }).success).toBe(true);
+    expect(opsOperatorFindBody.safeParse({ email: "" }).success).toBe(false);
+    expect(opsOperatorFindBody.safeParse({ email: "a".repeat(255) }).success).toBe(false);
+    expect(opsOperatorFindBody.safeParse({}).success).toBe(false);
+    expect(opsOperatorsListBody.safeParse({ email: "a@b.test" }).success).toBe(false);
+    expect(opsOperatorsOptionsBody.safeParse({ email: "a@b.test" }).success).toBe(false);
+    expect(opsAuditEventsBody.safeParse({ email: "a@b.test" }).success).toBe(false);
+    expect(opsOperatorsListBody.safeParse({}).success).toBe(true);
+    expect(opsOperatorsOptionsBody.safeParse({}).success).toBe(true);
+  });
+
+  it("bounds the audit limit to 1..100 and checks the other filters", () => {
+    expect(opsAuditEventsBody.safeParse({}).success).toBe(true);
+    expect(opsAuditEventsBody.safeParse({ limit: 1 }).success).toBe(true);
+    expect(opsAuditEventsBody.safeParse({ limit: 100 }).success).toBe(true);
+    expect(opsAuditEventsBody.safeParse({ limit: 101 }).success).toBe(false);
+    expect(opsAuditEventsBody.safeParse({ limit: 500 }).success).toBe(false);
+    expect(opsAuditEventsBody.safeParse({ limit: 0 }).success).toBe(false);
+    expect(opsAuditEventsBody.safeParse({ limit: 1.5 }).success).toBe(false);
+    expect(opsAuditEventsBody.safeParse({ subjectId: "not-a-uuid" }).success).toBe(false);
+    expect(
+      opsAuditEventsBody.safeParse({ subjectId: UID, includeRoutine: true, cursor: "abc" }).success,
+    ).toBe(true);
+    expect(opsAuditEventsBody.safeParse({ cursor: "" }).success).toBe(false);
+  });
+
+  it("answers with strict shapes", () => {
+    const row = {
+      userId: UID,
+      roles: [
+        {
+          roleKey: "platform_admin",
+          status: "pending",
+          enrolmentExpiresAt: "2026-12-08T00:00:00.000Z",
+        },
+      ],
+      passkeyCount: 0,
+      lastSignedInAt: null,
+      grantedAt: "2026-12-07T00:00:00.000Z",
+      isYou: false,
+    };
+    expect(opsOperatorsListResponse.safeParse({ operators: [row] }).success).toBe(true);
+    expect(opsOperatorsListResponse.safeParse({ operators: [{ ...row, extra: 1 }] }).success).toBe(
+      false,
+    );
+    expect(opsOperatorFindResponse.safeParse({ userId: UID }).success).toBe(true);
+    expect(opsOperatorFindResponse.safeParse({ userId: UID, extra: 1 }).success).toBe(false);
+    const grant = {
+      userId: UID,
+      enrolmentCode: "ABCD",
+      enrolmentExpiresAt: "2026-12-08T00:00:00Z",
+    };
+    expect(opsOperatorGrantResponse.safeParse(grant).success).toBe(true);
+    expect(opsOperatorGrantResponse.safeParse({ ...grant, extra: 1 }).success).toBe(false);
+    const recover = { enrolmentCode: "ABCD", enrolmentExpiresAt: "2026-12-08T00:00:00Z" };
+    expect(opsOperatorRecoverResponse.safeParse(recover).success).toBe(true);
+    expect(opsOperatorRecoverResponse.safeParse({ ...recover, userId: UID }).success).toBe(false);
+    for (const error of [
+      "fresh_required",
+      "self",
+      "already_operator",
+      "last_holder",
+      "enrolment_open",
+    ]) {
+      expect(opsOperatorErrorResponse.safeParse({ error }).success).toBe(true);
+    }
+    expect(opsOperatorErrorResponse.safeParse({ error: "other" }).success).toBe(false);
+    const event = {
+      id: "1",
+      userId: UID,
+      actorUserId: UID2,
+      targetUserId: null,
+      targetOrganisationId: null,
+      targetCommunityId: null,
+      action: "granted",
+      roleKey: "platform_admin",
+      ticketReference: "TICKET-123",
+      requestId: null,
+      occurredAt: "2026-12-07T00:00:00.000Z",
+    };
+    expect(opsAuditEventsResponse.safeParse({ events: [event], nextCursor: null }).success).toBe(
+      true,
+    );
+    expect(
+      opsAuditEventsResponse.safeParse({ events: [{ ...event, extra: 1 }], nextCursor: null })
+        .success,
+    ).toBe(false);
+    expect(opsAuditEventsResponse.safeParse({ events: [] }).success).toBe(false);
+  });
+
+  it("no response schema has an email key, at any depth", () => {
+    const responses = {
+      opsOperatorsListResponse,
+      opsOperatorFindResponse,
+      opsOperatorGrantResponse,
+      opsOperatorRecoverResponse,
+      opsOperatorErrorResponse,
+      opsAuditEventsResponse,
+    };
+    // Walk a zod 4 schema's definition and collect every object key.
+    const keysOf = (schema: unknown, seen = new Set<unknown>()): string[] => {
+      if (typeof schema !== "object" || schema === null || seen.has(schema)) return [];
+      seen.add(schema);
+      const def = (schema as { _zod?: { def?: Record<string, unknown> } })._zod?.def;
+      if (def === undefined) return [];
+      const keys: string[] = [];
+      const shape = def.shape as Record<string, unknown> | undefined;
+      if (shape !== undefined) {
+        for (const [key, child] of Object.entries(shape)) {
+          keys.push(key, ...keysOf(child, seen));
+        }
+      }
+      for (const field of ["element", "innerType", "in", "out", "left", "right"]) {
+        keys.push(...keysOf(def[field], seen));
+      }
+      for (const option of (def.options as unknown[] | undefined) ?? []) {
+        keys.push(...keysOf(option, seen));
+      }
+      return keys;
+    };
+    expect(keysOf(opsOperatorsListResponse)).toContain("enrolmentExpiresAt"); // the walk sees nested keys
+    for (const [name, schema] of Object.entries(responses)) {
+      const keys = keysOf(schema).map((key) => key.toLowerCase());
+      expect(
+        keys.filter((key) => key.includes("email")),
+        name,
+      ).toEqual([]);
+    }
+  });
+
+  it("labels every action the database allows", () => {
+    const source = readFileSync(
+      new URL("../../../modules/core/identity/db/schema.ts", import.meta.url),
+      "utf8",
+    );
+    const check = /"operator_events_action",\s*sql`[^`]*?in \(([^)]*)\)`/.exec(source);
+    expect(check).not.toBeNull();
+    const actions = [...check![1]!.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]!);
+    expect(actions.length).toBeGreaterThanOrEqual(18);
+    for (const action of actions) {
+      expect(Object.keys(OPERATOR_ACTION_LABELS), action).toContain(action);
+      expect(operatorActionLabel(action)).not.toBe(action);
+    }
+    expect(operatorActionLabel("a_future_action")).toBe("a_future_action");
   });
 });

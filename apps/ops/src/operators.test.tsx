@@ -1,0 +1,501 @@
+import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import axe from "axe-core";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import {
+  OPERATORS_ALREADY_OPERATOR_MESSAGE,
+  OPERATORS_CODE_HIDE_LABEL,
+  OPERATORS_CODE_INSTRUCTION,
+  OPERATORS_ENROLMENT_OPEN_MESSAGE,
+  OPERATORS_FIND_BUTTON_LABEL,
+  OPERATORS_FIND_LABEL,
+  OPERATORS_FIND_NONE_MESSAGE,
+  OPERATORS_FORBIDDEN_MESSAGE,
+  OPERATORS_GRANT_BUTTON_LABEL,
+  OPERATORS_GRANT_DIALOG_CONFIRM_LABEL,
+  OPERATORS_GRANT_DIALOG_TITLE,
+  OPERATORS_GRANT_EMAIL_LABEL,
+  OPERATORS_HEADING,
+  OPERATORS_LAST_HOLDER_MESSAGE,
+  OPERATORS_LOST_MESSAGE,
+  OPERATORS_PASSKEY_CANCELLED_MESSAGE,
+  OPERATORS_RECOVER_DIALOG_CONFIRM_LABEL,
+  OPERATORS_RECOVER_SUBMIT_LABEL,
+  OPERATORS_REVOKE_DIALOG_CONFIRM_LABEL,
+  OPERATORS_REVOKE_DIALOG_DESCRIPTION,
+  OPERATORS_REVOKE_DIALOG_TITLE,
+  OPERATORS_REVOKE_SUBMIT_LABEL,
+  OPERATORS_SELF_MESSAGE,
+  OPERATORS_STATUS_ACTIVE,
+  OPERATORS_STATUS_CLOSED,
+  OPERATORS_STATUS_WAITING,
+  OPERATORS_TICKET_LABEL,
+  OPERATORS_YOU_LABEL,
+  RESET_PASSKEY_FAILED_MESSAGE,
+} from "./messages.js";
+import { renderAt, stored, stubDeps, watchStorage, type StubRoutes } from "./test-support.js";
+
+const LIST_PATH = "/v1/ops/operators/list";
+const FIND_PATH = "/v1/ops/operators/find";
+const OPTIONS_PATH = "/v1/ops/operators/options";
+const GRANT_PATH = "/v1/ops/operators/grant";
+const REVOKE_PATH = "/v1/ops/operators/revoke";
+const RECOVER_PATH = "/v1/ops/operators/recover";
+
+const ME_ID = "11111111-1111-4111-8111-111111111111";
+const OTHER_ID = "22222222-2222-4222-8222-222222222222";
+const WAITING_ID = "33333333-3333-4333-8333-333333333333";
+const CLOSED_ID = "44444444-4444-4444-8444-444444444444";
+const ADDRESS = "new.operator@parish.example.test";
+const TICKET = "SUP-1234";
+const CODE = "7Q4M-ZK2R-9XTD";
+
+const sampleOptions = {
+  challenge: "dGVzdC1jaGFsbGVuZ2U",
+  rpId: "ops.example.test",
+  userVerification: "required",
+};
+
+const roster = {
+  operators: [
+    {
+      userId: ME_ID,
+      roles: [{ roleKey: "platform_security", status: "active", enrolmentExpiresAt: null }],
+      passkeyCount: 2,
+      lastSignedInAt: "2026-12-01T01:00:00.000Z",
+      grantedAt: "2026-11-01T01:00:00.000Z",
+      isYou: true,
+    },
+    {
+      userId: OTHER_ID,
+      roles: [
+        { roleKey: "platform_admin", status: "active", enrolmentExpiresAt: null },
+        {
+          roleKey: "platform_support",
+          status: "pending",
+          enrolmentExpiresAt: "2026-12-10T01:00:00.000Z",
+        },
+      ],
+      passkeyCount: 2,
+      lastSignedInAt: null,
+      grantedAt: "2026-11-02T01:00:00.000Z",
+      isYou: false,
+    },
+    {
+      userId: WAITING_ID,
+      roles: [
+        {
+          roleKey: "platform_support",
+          status: "pending",
+          enrolmentExpiresAt: "2026-12-10T01:00:00.000Z",
+        },
+      ],
+      passkeyCount: 0,
+      lastSignedInAt: null,
+      grantedAt: "2026-12-08T01:00:00.000Z",
+      isYou: false,
+    },
+    {
+      userId: CLOSED_ID,
+      roles: [
+        {
+          roleKey: "platform_support",
+          status: "window_closed",
+          enrolmentExpiresAt: "2026-11-20T01:00:00.000Z",
+        },
+      ],
+      passkeyCount: 0,
+      lastSignedInAt: null,
+      grantedAt: "2026-11-19T01:00:00.000Z",
+      isYou: false,
+    },
+  ],
+};
+
+const securityMe = { status: 200, body: { roles: ["platform_security"] } };
+const adminMe = { status: 200, body: { roles: ["platform_admin"] } };
+const supportMe = { status: 200, body: { roles: ["platform_support"] } };
+
+function routesFor(me: StubRoutes[string], extra: StubRoutes = {}): StubRoutes {
+  return {
+    "GET /v1/ops/me": me,
+    [`POST ${LIST_PATH}`]: { status: 200, body: roster },
+    [`POST ${OPTIONS_PATH}`]: { status: 200, body: sampleOptions },
+    ...extra,
+  };
+}
+
+async function openScreen(deps: ReturnType<typeof stubDeps>) {
+  const view = renderAt("#/operators", deps);
+  await screen.findByRole("heading", { level: 1, name: OPERATORS_HEADING });
+  await screen.findByRole("table");
+  return view;
+}
+
+function callsTo(deps: ReturnType<typeof stubDeps>, path: string) {
+  return deps.calls.filter((c) => c.path === path);
+}
+
+function rowOf(id: string): HTMLElement {
+  return screen.getByText(id.slice(0, 8)).closest("[role=row]") as HTMLElement;
+}
+
+function fillGrant(email: string, ticket: string, roles: string[]) {
+  fireEvent.change(screen.getByLabelText(OPERATORS_GRANT_EMAIL_LABEL), {
+    target: { value: email },
+  });
+  const form = screen.getByRole("form", { name: "Grant operator" });
+  fireEvent.change(within(form).getByLabelText(OPERATORS_TICKET_LABEL), {
+    target: { value: ticket },
+  });
+  for (const role of roles) {
+    fireEvent.click(within(form).getByRole("checkbox", { name: role }));
+  }
+}
+
+async function submitGrant() {
+  const form = screen.getByRole("form", { name: "Grant operator" });
+  fireEvent.click(within(form).getByRole("button", { name: OPERATORS_GRANT_BUTTON_LABEL }));
+  return await screen.findByRole("dialog", { name: OPERATORS_GRANT_DIALOG_TITLE });
+}
+
+const grantOk = {
+  status: 200,
+  body: { userId: WAITING_ID, enrolmentCode: CODE, enrolmentExpiresAt: "2026-12-09T01:00:00.000Z" },
+};
+
+async function runGrant(deps: ReturnType<typeof stubDeps>, roles = ["Platform support"]) {
+  await openScreen(deps);
+  fillGrant(ADDRESS, TICKET, roles);
+  const dialog = await submitGrant();
+  fireEvent.click(
+    within(dialog).getByRole("button", { name: OPERATORS_GRANT_DIALOG_CONFIRM_LABEL }),
+  );
+}
+
+describe("Operators screen", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  it("hides the link and redirects platform_support to the directory", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": supportMe,
+      "GET /v1/ops/directory": { status: 200, body: { organisations: [], truncated: false } },
+    });
+    renderAt("#/operators", deps);
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    expect(screen.queryByRole("link", { name: OPERATORS_HEADING })).toBeNull();
+    expect(callsTo(deps, LIST_PATH)).toHaveLength(0);
+  });
+
+  it("shows the link to platform_admin and platform_security", async () => {
+    for (const me of [adminMe, securityMe]) {
+      const deps = stubDeps({
+        "GET /v1/ops/me": me,
+        "GET /v1/ops/directory": { status: 200, body: { organisations: [], truncated: false } },
+      });
+      const view = renderAt("#/", deps);
+      const link = await screen.findByRole("link", { name: OPERATORS_HEADING });
+      expect(link.getAttribute("href")).toBe("#/operators");
+      view.unmount();
+    }
+  });
+
+  it("renders statuses and You, with no Revoke or Recover on your own row", async () => {
+    await openScreen(stubDeps(routesFor(securityMe)));
+    const mine = rowOf(ME_ID);
+    expect(within(mine).getByText(OPERATORS_YOU_LABEL)).not.toBeNull();
+    expect(within(mine).queryByRole("button", { name: /revoke/i })).toBeNull();
+    expect(within(mine).queryByRole("button", { name: /recover/i })).toBeNull();
+
+    const other = rowOf(OTHER_ID);
+    expect(within(other).getByText(OPERATORS_STATUS_ACTIVE)).not.toBeNull();
+    expect(within(other).getByText(new RegExp(OPERATORS_STATUS_WAITING))).not.toBeNull();
+    expect(within(other).getByText("Never")).not.toBeNull();
+    expect(within(rowOf(CLOSED_ID)).getByText(OPERATORS_STATUS_CLOSED)).not.toBeNull();
+    expect(within(other).getByRole("button", { name: /revoke/i })).not.toBeNull();
+    // The full ID is on hover and in a copy button.
+    expect(within(other).getByTitle(OTHER_ID)).not.toBeNull();
+    expect(within(other).getByRole("button", { name: /copy id/i })).not.toBeNull();
+  });
+
+  it("hides the empty actions cell of your own row on narrow screens", async () => {
+    await openScreen(stubDeps(routesFor(securityMe)));
+    const cells = within(rowOf(ME_ID)).getAllByRole("cell");
+    expect(cells[cells.length - 1]!.className).toContain("max-sm:hidden");
+    const otherCells = within(rowOf(OTHER_ID)).getAllByRole("cell");
+    expect(otherCells[otherCells.length - 1]!.className).not.toContain("max-sm:hidden");
+  });
+
+  it("moves focus into the revoke and recover forms when they open", async () => {
+    await openScreen(stubDeps(routesFor(securityMe)));
+    fireEvent.click(within(rowOf(OTHER_ID)).getByRole("button", { name: /revoke/i }));
+    const revokeForm = await screen.findByRole("form", { name: "Revoke operator access" });
+    expect(revokeForm.contains(document.activeElement)).toBe(true);
+
+    fireEvent.click(within(rowOf(WAITING_ID)).getByRole("button", { name: /recover/i }));
+    const recoverForm = await screen.findByRole("form", { name: "Recover operator" });
+    expect(recoverForm.contains(document.activeElement)).toBe(true);
+  });
+
+  it("shows Recover to platform_security and not to platform_admin", async () => {
+    const security = await openScreen(stubDeps(routesFor(securityMe)));
+    expect(within(rowOf(OTHER_ID)).getByRole("button", { name: /recover/i })).not.toBeNull();
+    security.unmount();
+
+    await openScreen(stubDeps(routesFor(adminMe)));
+    expect(screen.queryByRole("button", { name: /recover/i })).toBeNull();
+    expect(within(rowOf(OTHER_ID)).getByRole("button", { name: /revoke/i })).not.toBeNull();
+  });
+
+  it("hides Revoke on a platform_security row from a viewer without platform_security (D1)", async () => {
+    const SECURITY_ID = "55555555-5555-4555-8555-555555555555";
+    const withSecurity = {
+      operators: [
+        ...roster.operators,
+        {
+          userId: SECURITY_ID,
+          roles: [{ roleKey: "platform_security", status: "active", enrolmentExpiresAt: null }],
+          passkeyCount: 1,
+          lastSignedInAt: null,
+          grantedAt: "2026-11-03T01:00:00.000Z",
+          isYou: false,
+        },
+      ],
+    };
+    const routes = (me: StubRoutes[string]): StubRoutes => ({
+      ...routesFor(me),
+      [`POST ${LIST_PATH}`]: { status: 200, body: withSecurity },
+    });
+
+    const admin = await openScreen(stubDeps(routes(adminMe)));
+    expect(within(rowOf(SECURITY_ID)).queryByRole("button", { name: /revoke/i })).toBeNull();
+    // Rows the admin may act on keep their button.
+    expect(within(rowOf(OTHER_ID)).getByRole("button", { name: /revoke/i })).not.toBeNull();
+    admin.unmount();
+
+    await openScreen(stubDeps(routes(securityMe)));
+    expect(within(rowOf(SECURITY_ID)).getByRole("button", { name: /revoke/i })).not.toBeNull();
+  });
+
+  it("names the roles in words before the passkey step, then shows the code once", async () => {
+    const deps = stubDeps(routesFor(securityMe, { [`POST ${GRANT_PATH}`]: grantOk }));
+    await openScreen(deps);
+    fillGrant(ADDRESS, TICKET, ["Platform admin", "Platform support"]);
+    const dialog = await submitGrant();
+    expect(dialog.textContent).toContain("Platform admin and Platform support");
+    // Nothing has gone to the passkey step yet.
+    expect(callsTo(deps, OPTIONS_PATH)).toHaveLength(0);
+    expect(callsTo(deps, GRANT_PATH)).toHaveLength(0);
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: OPERATORS_GRANT_DIALOG_CONFIRM_LABEL }),
+    );
+    const codeText = await screen.findByText(CODE);
+    expect(codeText.className).toContain("break-all");
+    expect(screen.getByText(OPERATORS_CODE_INSTRUCTION)).not.toBeNull();
+    const sent = callsTo(deps, GRANT_PATH)[0]!.body as Record<string, unknown>;
+    expect(sent.email).toBe(ADDRESS);
+    expect(sent.roleKeys).toEqual(["platform_admin", "platform_support"]);
+    expect(sent.ticketReference).toBe(TICKET);
+    expect(sent.assertion).toBeDefined();
+    expect((screen.getByLabelText(OPERATORS_GRANT_EMAIL_LABEL) as HTMLInputElement).value).toBe("");
+    // The table is read again.
+    await waitFor(() => expect(callsTo(deps, LIST_PATH).length).toBeGreaterThan(1));
+
+    fireEvent.click(screen.getByRole("button", { name: OPERATORS_CODE_HIDE_LABEL }));
+    expect(screen.queryByText(CODE)).toBeNull();
+  });
+
+  it("clears the code when the operator leaves the page, and never stores it", async () => {
+    const watcher = watchStorage();
+    const deps = stubDeps(routesFor(securityMe, { [`POST ${GRANT_PATH}`]: grantOk }));
+    const view = await openScreen(deps);
+    fillGrant(ADDRESS, TICKET, ["Platform support"]);
+    const dialog = await submitGrant();
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: OPERATORS_GRANT_DIALOG_CONFIRM_LABEL }),
+    );
+    await screen.findByText(CODE);
+
+    expect(stored()).toEqual({ local: 0, session: 0 });
+    expect(JSON.stringify(watcher.calls)).not.toContain(CODE);
+    expect(window.location.href).not.toContain(CODE);
+    expect(document.title).not.toContain(CODE);
+    watcher.restore();
+
+    view.unmount();
+    await openScreen(stubDeps(routesFor(securityMe)));
+    expect(screen.queryByText(CODE)).toBeNull();
+    expect(document.body.textContent).not.toContain(CODE);
+  });
+
+  it("finds by email, marks the match and clears the field after every answer", async () => {
+    const deps = stubDeps(
+      routesFor(securityMe, {
+        [`POST ${FIND_PATH}`]: [{ status: 200, body: { userId: OTHER_ID } }, { status: 404 }],
+      }),
+    );
+    await openScreen(deps);
+    const field = screen.getByLabelText(OPERATORS_FIND_LABEL) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: ADDRESS } });
+    fireEvent.click(screen.getByRole("button", { name: OPERATORS_FIND_BUTTON_LABEL }));
+    await waitFor(() => expect(within(rowOf(OTHER_ID)).getByText("Match")).not.toBeNull());
+    expect(field.value).toBe("");
+    expect(callsTo(deps, FIND_PATH)[0]!.url).not.toContain("@");
+    expect(callsTo(deps, FIND_PATH)[0]!.body).toEqual({ email: ADDRESS });
+
+    fireEvent.change(field, { target: { value: ADDRESS } });
+    fireEvent.click(screen.getByRole("button", { name: OPERATORS_FIND_BUTTON_LABEL }));
+    await screen.findByText(OPERATORS_FIND_NONE_MESSAGE);
+    expect(field.value).toBe("");
+    expect(screen.queryByText("Match")).toBeNull();
+    expect(window.location.href).not.toContain("@");
+    expect(document.body.textContent).not.toContain(ADDRESS);
+  });
+
+  it("clears the find field when the lookup fails", async () => {
+    const deps = stubDeps(routesFor(securityMe, { [`POST ${FIND_PATH}`]: { status: 503 } }));
+    await openScreen(deps);
+    const field = screen.getByLabelText(OPERATORS_FIND_LABEL) as HTMLInputElement;
+    fireEvent.change(field, { target: { value: ADDRESS } });
+    fireEvent.click(screen.getByRole("button", { name: OPERATORS_FIND_BUTTON_LABEL }));
+    await waitFor(() => expect(callsTo(deps, FIND_PATH)).toHaveLength(1));
+    await waitFor(() => expect(field.value).toBe(""));
+  });
+
+  it("revokes from a row after naming what happens, with the ticket and the passkey", async () => {
+    const deps = stubDeps(routesFor(securityMe, { [`POST ${REVOKE_PATH}`]: { status: 204 } }));
+    await openScreen(deps);
+    fireEvent.click(within(rowOf(OTHER_ID)).getByRole("button", { name: /revoke/i }));
+    const form = screen.getByRole("form", { name: /revoke operator access/i });
+    fireEvent.change(within(form).getByLabelText(OPERATORS_TICKET_LABEL), {
+      target: { value: TICKET },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: OPERATORS_REVOKE_SUBMIT_LABEL }));
+    const dialog = await screen.findByRole("dialog", { name: OPERATORS_REVOKE_DIALOG_TITLE });
+    expect(dialog.textContent).toContain(OPERATORS_REVOKE_DIALOG_DESCRIPTION);
+    expect(callsTo(deps, OPTIONS_PATH)).toHaveLength(0);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: OPERATORS_REVOKE_DIALOG_CONFIRM_LABEL }),
+    );
+    await waitFor(() => expect(callsTo(deps, REVOKE_PATH)).toHaveLength(1));
+    const sent = callsTo(deps, REVOKE_PATH)[0]!.body as Record<string, unknown>;
+    expect(sent.userId).toBe(OTHER_ID);
+    expect(sent.ticketReference).toBe(TICKET);
+    expect(sent.assertion).toBeDefined();
+    await waitFor(() => expect(callsTo(deps, LIST_PATH).length).toBeGreaterThan(1));
+  });
+
+  it("recovers with the current roles pre-selected and shows the new code", async () => {
+    const deps = stubDeps(
+      routesFor(securityMe, {
+        [`POST ${RECOVER_PATH}`]: {
+          status: 200,
+          body: { enrolmentCode: CODE, enrolmentExpiresAt: "2026-12-09T01:00:00.000Z" },
+        },
+      }),
+    );
+    await openScreen(deps);
+    fireEvent.click(within(rowOf(OTHER_ID)).getByRole("button", { name: /recover/i }));
+    const form = screen.getByRole("form", { name: /recover operator/i });
+    const admin = within(form).getByRole("checkbox", {
+      name: "Platform admin",
+    }) as HTMLInputElement;
+    const support = within(form).getByRole("checkbox", {
+      name: "Platform support",
+    }) as HTMLInputElement;
+    const security = within(form).getByRole("checkbox", {
+      name: "Platform security",
+    }) as HTMLInputElement;
+    expect([admin.checked, support.checked, security.checked]).toEqual([true, true, false]);
+    fireEvent.change(within(form).getByLabelText(OPERATORS_TICKET_LABEL), {
+      target: { value: TICKET },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: OPERATORS_RECOVER_SUBMIT_LABEL }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Platform admin and Platform support");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: OPERATORS_RECOVER_DIALOG_CONFIRM_LABEL }),
+    );
+    await screen.findByText(CODE);
+    const sent = callsTo(deps, RECOVER_PATH)[0]!.body as Record<string, unknown>;
+    expect(sent.userId).toBe(OTHER_ID);
+    expect(sent.roleKeys).toEqual(["platform_admin", "platform_support"]);
+  });
+
+  it("shows Nothing was changed. when the passkey prompt is cancelled", async () => {
+    const deps = stubDeps(routesFor(securityMe, { [`POST ${GRANT_PATH}`]: grantOk }));
+    deps.credentials.get.mockRejectedValueOnce(new Error("cancelled"));
+    await runGrant(deps);
+    await screen.findByText(OPERATORS_PASSKEY_CANCELLED_MESSAGE);
+    expect(OPERATORS_PASSKEY_CANCELLED_MESSAGE).toContain("Nothing was changed.");
+    expect(callsTo(deps, GRANT_PATH)).toHaveLength(0);
+    expect(screen.queryByText(CODE)).toBeNull();
+    expect((screen.getByLabelText(OPERATORS_GRANT_EMAIL_LABEL) as HTMLInputElement).value).toBe("");
+  });
+
+  const errorCases: Array<[string, { status: number; body?: unknown }, string]> = [
+    ["self", { status: 403, body: { error: "self" } }, OPERATORS_SELF_MESSAGE],
+    [
+      "already_operator",
+      { status: 409, body: { error: "already_operator" } },
+      OPERATORS_ALREADY_OPERATOR_MESSAGE,
+    ],
+    [
+      "enrolment_open",
+      { status: 409, body: { error: "enrolment_open" } },
+      OPERATORS_ENROLMENT_OPEN_MESSAGE,
+    ],
+    ["last_holder", { status: 409, body: { error: "last_holder" } }, OPERATORS_LAST_HOLDER_MESSAGE],
+    [
+      "fresh_required",
+      { status: 403, body: { error: "fresh_required" } },
+      RESET_PASSKEY_FAILED_MESSAGE,
+    ],
+    ["bare 403", { status: 403 }, OPERATORS_FORBIDDEN_MESSAGE],
+  ];
+
+  for (const [name, answer, message] of errorCases) {
+    it(`maps ${name} to its sentence`, async () => {
+      const deps = stubDeps(routesFor(securityMe, { [`POST ${GRANT_PATH}`]: answer }));
+      await runGrant(deps);
+      await screen.findByText(message);
+      expect(screen.queryByText(CODE)).toBeNull();
+    });
+  }
+
+  it("says the result is unknown when the grant answer is lost", async () => {
+    const deps = stubDeps(
+      routesFor(securityMe, {
+        [`POST ${GRANT_PATH}`]: () => {
+          throw new TypeError("network");
+        },
+      }),
+    );
+    await runGrant(deps);
+    await screen.findByText(OPERATORS_LOST_MESSAGE);
+  });
+
+  it("passes axe on the table, the grant dialog and the code panel", async () => {
+    const options = { rules: { "color-contrast": { enabled: false } } };
+    const deps = stubDeps(routesFor(securityMe, { [`POST ${GRANT_PATH}`]: grantOk }));
+    const { container } = await openScreen(deps);
+    let results = await axe.run(container, options);
+    expect(results.violations).toEqual([]);
+
+    fillGrant(ADDRESS, TICKET, ["Platform support"]);
+    const dialog = await submitGrant();
+    results = await axe.run(document.body, options);
+    expect(results.violations).toEqual([]);
+
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: OPERATORS_GRANT_DIALOG_CONFIRM_LABEL }),
+    );
+    await screen.findByText(CODE);
+    results = await axe.run(document.body, options);
+    expect(results.violations).toEqual([]);
+  });
+});

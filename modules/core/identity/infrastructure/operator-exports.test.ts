@@ -7,5 +7,8 @@ describe("operator-exports", () => {
     const exports = Object.keys(ns);
     expect(exports).not.toContain("lockOperatorUser");
     expect(exports).not.toContain("appendOperatorEvent");
+    expect(exports).not.toContain("lockOperatorRoster");
+    expect(exports).not.toContain("revokeInTransaction");
+    expect(exports).not.toContain("newOperatorEnrolmentCode");
   });
 });

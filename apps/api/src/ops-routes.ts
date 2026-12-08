@@ -48,6 +48,7 @@ import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
 import type { Checkout } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
 import { opsCommunityRoutes } from "./ops-community-routes.js";
+import { opsOperatorRoutes } from "./ops-operator-routes.js";
 import {
   clearCookie,
   clearSessionCookies,
@@ -90,9 +91,12 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.communities.edit",
       "ops.community_types.manage",
       "ops.communities.lifecycle",
+      "ops.operators.view",
+      "ops.operators.manage",
+      "ops.audit.view",
     ],
   ],
-  ["platform_support", ["ops.directory.view", "ops.communities.view"]],
+  ["platform_support", ["ops.directory.view", "ops.communities.view", "ops.audit.view"]],
   [
     "platform_security",
     [
@@ -100,6 +104,10 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.communities.view",
       "ops.second_factor.reset",
       "ops.second_factor.setup_code",
+      "ops.operators.view",
+      "ops.operators.manage",
+      "ops.operators.recover",
+      "ops.audit.view",
     ],
   ],
 ]);
@@ -804,6 +812,29 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get now() {
           return deps.now;
+        },
+        get log() {
+          return deps.log;
+        },
+      },
+      guard,
+    ),
+    ...opsOperatorRoutes(
+      {
+        get checkout() {
+          return deps.checkout;
+        },
+        get kms() {
+          return deps.kms;
+        },
+        get keyArn() {
+          return deps.keyArn;
+        },
+        get now() {
+          return deps.now;
+        },
+        get opsHostname() {
+          return deps.opsHostname;
         },
         get log() {
           return deps.log;

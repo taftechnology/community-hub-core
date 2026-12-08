@@ -20,6 +20,10 @@ describe("core.tenancy manifest", () => {
         "ops.communities.lifecycle",
         "ops.second_factor.reset",
         "ops.second_factor.setup_code",
+        "ops.operators.view",
+        "ops.operators.manage",
+        "ops.operators.recover",
+        "ops.audit.view",
       ],
       dataClasses: {
         "organisations.id": "internal",
