@@ -21,6 +21,14 @@ export const NO_COMMUNITY_CAPS: CommunityCaps = {
   lifecycle: false,
 };
 
+// What the operator may do with other operators, read from `GET /v1/ops/me`. The API enforces each
+// again on every request: this only decides which controls are shown.
+export type OperatorCaps = {
+  view: boolean;
+  manage: boolean;
+  recover: boolean;
+};
+
 export type AuthContextValue = {
   status: AuthStatus;
   message?: string | undefined;
@@ -35,6 +43,8 @@ export type AuthContextValue = {
   canIssueSetupCode?: boolean | undefined;
   // What it grants for communities. Undefined until it has been read; nothing is shown until then.
   communityCaps?: CommunityCaps | undefined;
+  // What it grants for operators. Undefined until it has been read; nothing is shown until then.
+  operatorCaps?: OperatorCaps | undefined;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);

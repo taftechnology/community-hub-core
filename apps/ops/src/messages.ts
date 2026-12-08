@@ -118,6 +118,86 @@ export const SETUP_NOT_REQUIRED_MESSAGE =
 export const SETUP_SELF_MESSAGE =
   "That is your own account. Ask another platform_security operator to issue the code.";
 
+// The Operators screen (spec "ops-operators")
+export const OPERATORS_HEADING = "Operators";
+export const OPERATORS_INTRO_MESSAGE =
+  "Everyone who can sign in here. Addresses are never shown: find a person by address, or use the ID.";
+export const OPERATORS_TABLE_LABEL = "Operators";
+export const OPERATORS_COLUMN_OPERATOR = "Operator";
+export const OPERATORS_COLUMN_ROLES = "Roles";
+export const OPERATORS_COLUMN_PASSKEYS = "Passkeys";
+export const OPERATORS_COLUMN_LAST_SIGNED_IN = "Last signed in";
+export const OPERATORS_COLUMN_GRANTED = "Granted";
+export const OPERATORS_COLUMN_ACTIONS = "Actions";
+export const OPERATORS_YOU_LABEL = "You";
+export const OPERATORS_NEVER_SIGNED_IN = "Never";
+export const OPERATORS_MATCH_LABEL = "Match";
+export const OPERATORS_LOADING_MESSAGE = "Loading operators.";
+export const OPERATORS_COPY_LABEL = "Copy ID";
+export const OPERATORS_COPIED_MESSAGE = "ID copied.";
+export const OPERATORS_ROLE_NAMES: Readonly<Record<string, string>> = {
+  platform_admin: "Platform admin",
+  platform_support: "Platform support",
+  platform_security: "Platform security",
+};
+export const OPERATORS_STATUS_ACTIVE = "Active";
+export const OPERATORS_STATUS_WAITING = "Waiting for enrolment";
+export const OPERATORS_STATUS_CLOSED = "Enrolment window closed";
+export const OPERATORS_FIND_HEADING = "Find by email";
+export const OPERATORS_FIND_LABEL = "Email address of the operator";
+export const OPERATORS_FIND_BUTTON_LABEL = "Find";
+export const OPERATORS_FIND_FOUND_MESSAGE = "Found. The matching row is marked.";
+export const OPERATORS_FIND_NONE_MESSAGE = "No operator has this address.";
+export const OPERATORS_GRANT_HEADING = "Grant operator";
+export const OPERATORS_GRANT_EMAIL_LABEL = "Email address of the new operator";
+export const OPERATORS_ROLES_LEGEND = "Roles";
+export const OPERATORS_TICKET_LABEL = "Ticket reference";
+export const OPERATORS_TICKET_HINT = "3 to 32 letters, digits or dashes";
+export const OPERATORS_GRANT_BUTTON_LABEL = "Grant operator";
+export const OPERATORS_ROLES_REQUIRED_MESSAGE = "Choose at least one role.";
+export const OPERATORS_GRANT_DIALOG_TITLE = "Grant operator access?";
+export const OPERATORS_GRANT_DIALOG_CONFIRM_LABEL = "Grant and check my passkey";
+export const OPERATORS_DIALOG_CANCEL_LABEL = "Cancel";
+export const OPERATORS_REVOKE_BUTTON_LABEL = "Revoke";
+export const OPERATORS_REVOKE_HEADING = "Revoke operator access";
+export const OPERATORS_REVOKE_SUBMIT_LABEL = "Revoke access";
+export const OPERATORS_REVOKE_DIALOG_TITLE = "Revoke this operator's access?";
+export const OPERATORS_REVOKE_DIALOG_DESCRIPTION =
+  "Their roles end now. They are signed out of the ops console and their ops passkeys are deleted. You confirm with your own passkey next.";
+export const OPERATORS_REVOKE_DIALOG_CONFIRM_LABEL = "Revoke and check my passkey";
+export const OPERATORS_REVOKE_DONE_MESSAGE = "Done. Their access has ended.";
+export const OPERATORS_RECOVER_BUTTON_LABEL = "Recover";
+export const OPERATORS_RECOVER_HEADING = "Recover operator";
+export const OPERATORS_RECOVER_SUBMIT_LABEL = "Recover operator";
+export const OPERATORS_RECOVER_DIALOG_TITLE = "Recover this operator?";
+export const OPERATORS_RECOVER_DIALOG_CONFIRM_LABEL = "Recover and check my passkey";
+export const OPERATORS_ACTION_CANCEL_LABEL = "Cancel";
+export const OPERATORS_CODE_HEADING = "Enrolment code";
+export const OPERATORS_CODE_INSTRUCTION =
+  "Give this code to the new operator by a private channel other than email: in person, by phone, or through a password manager share. It is shown once and works for 24 hours.";
+export const OPERATORS_CODE_COPY_LABEL = "Copy code";
+export const OPERATORS_CODE_COPIED_MESSAGE = "Code copied.";
+export const OPERATORS_CODE_HIDE_LABEL = "Done, hide the code";
+export const OPERATORS_PASSKEY_CANCELLED_MESSAGE = "Passkey check cancelled. Nothing was changed.";
+export const OPERATORS_ADDRESS_INVALID_MESSAGE = "Enter the person's email address.";
+export const OPERATORS_BAD_REQUEST_MESSAGE =
+  "Check the ticket reference and the address, and try again.";
+export const OPERATORS_FORBIDDEN_MESSAGE =
+  "Your role does not allow this. Platform security access is given and removed only by a platform security operator.";
+export const OPERATORS_SELF_MESSAGE = "That is your own account. Ask another operator to do this.";
+export const OPERATORS_ALREADY_OPERATOR_MESSAGE =
+  "This person already has that role. Choose another role, or recover with new roles.";
+export const OPERATORS_ENROLMENT_OPEN_MESSAGE =
+  "This person has an enrolment in progress. Let them finish it, or revoke and grant again.";
+export const OPERATORS_LAST_HOLDER_MESSAGE =
+  "This would leave the console without an active platform admin or platform security operator. Nothing was changed.";
+export const OPERATORS_NOT_FOUND_MESSAGE =
+  "That person is no longer an operator. Nothing was changed.";
+export const OPERATORS_FAILED_MESSAGE =
+  "Something went wrong. Check the table before trying again.";
+export const OPERATORS_LOST_MESSAGE =
+  "We couldn't confirm the result. Check the table, and the runbook, before trying again.";
+
 // U14
 export const SIGN_OUT_BUTTON_LABEL = "Sign out";
 export const SIGN_OUT_NETWORK_ERROR_MESSAGE =
