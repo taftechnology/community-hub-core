@@ -144,6 +144,15 @@ export function BillingStatusProvider({ children }: { children: ReactNode }) {
     await loadStatus(currentSlug, reqKey, () => generation.current === mine);
   }, [loadStatus]);
 
+  // Unmounting ends every request still open: each `isCurrent` compares against `generation`, so
+  // an answer that arrives after the provider is gone sets no state. In StrictMode the effects run
+  // again right after this cleanup and take a fresh generation.
+  useEffect(() => {
+    return () => {
+      generation.current += 1;
+    };
+  }, []);
+
   const lastCommunity = useRef<string | null>(null);
 
   useEffect(() => {
