@@ -45,6 +45,40 @@ describe("the rehearsal's static server", () => {
     expect(await res.text()).toBe("<p>index</p>");
   });
 
+  it.each([
+    "/",
+    "/contacts",
+    "/contacts/",
+    "/settings/users",
+    "/sign-in",
+    "/contacts?billing=ok",
+    "/v1.2/contacts",
+    "/a.b/",
+  ])("answers index.html for the page path %s, as the CDN's rewrite does", async (path) => {
+    const res = await fetch(`${server.url}${path}`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("<p>index</p>");
+  });
+
+  it.each([
+    "/assets/missing.js",
+    "/assets/missing",
+    "/assets/",
+    "/missing.svg",
+    "/file%2Ejs",
+    "/file%2eJS",
+  ])("answers 404, never index.html, for the missing file %s", async (path) => {
+    const res = await fetch(`${server.url}${path}`);
+    expect(res.status).toBe(404);
+    expect(await res.text()).not.toBe("<p>index</p>");
+  });
+
+  it("serves index.html by its own name", async () => {
+    const res = await fetch(`${server.url}/index.html`);
+    expect(res.status).toBe(200);
+    expect(await res.text()).toBe("<p>index</p>");
+  });
+
   it("listens on loopback", () => {
     expect(server.url.startsWith("http://127.0.0.1:")).toBe(true);
   });

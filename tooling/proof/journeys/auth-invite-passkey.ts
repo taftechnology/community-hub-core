@@ -1,6 +1,5 @@
 import { addVirtualPasskey } from "../src/passkey.js";
 import type { Journey } from "../src/journey.js";
-import { SIGN_OUT_403 } from "./lib/sign-out-403.js";
 import { openSettingsScreen } from "./lib/sign-in.js";
 import { startAsInvitee } from "./lib/invitee.js";
 import {
@@ -18,7 +17,7 @@ export const authInvitePasskey: Journey = {
   role: "staff",
   // Accept, sign in, sign in with the passkey.
   emailCodeBudget: 3,
-  allow: { console: [SIGN_OUT_403.console], requests: [SIGN_OUT_403.request] },
+  allow: { console: [], requests: [] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
     // A resume brings the passkey saved by the run it resumes.
@@ -36,7 +35,7 @@ export const authInvitePasskey: Journey = {
         .waitFor({ timeout: 30_000 });
       await ctx.checkScreens(page);
 
-      await signOut(page, ctx);
+      await signOut(page);
       await signInWithEmailCode(page, ctx);
       await secondFactorWithPasskey(page);
       await page.getByRole("button", { name: "Account", exact: true }).waitFor({ timeout: 30_000 });

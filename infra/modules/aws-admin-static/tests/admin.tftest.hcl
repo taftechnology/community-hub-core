@@ -8,6 +8,12 @@ mock_provider "aws" {
     }
   }
 
+  mock_resource "aws_cloudfront_function" {
+    defaults = {
+      arn = "arn:aws:cloudfront::123456789012:function/mock-spa"
+    }
+  }
+
   mock_resource "aws_cloudfront_origin_access_control" {
     defaults = {
       id = "E123MOCKOAC"
@@ -110,7 +116,12 @@ run "happy" {
       aws_cloudfront_distribution.admin.default_cache_behavior[0].viewer_protocol_policy == "redirect-to-https" &&
       aws_cloudfront_distribution.admin.default_cache_behavior[0].compress &&
       aws_cloudfront_distribution.admin.default_cache_behavior[0].response_headers_policy_id == aws_cloudfront_response_headers_policy.admin.id &&
-      length(aws_cloudfront_distribution.admin.default_cache_behavior[0].function_association) == 0 &&
+      length(aws_cloudfront_distribution.admin.default_cache_behavior[0].function_association) == 1 &&
+      one(aws_cloudfront_distribution.admin.default_cache_behavior[0].function_association).event_type == "viewer-request" &&
+      one(aws_cloudfront_distribution.admin.default_cache_behavior[0].function_association).function_arn == "arn:aws:cloudfront::123456789012:function/mock-spa" &&
+      aws_cloudfront_function.admin_spa.runtime == "cloudfront-js-2.0" &&
+      aws_cloudfront_function.admin_spa.publish == true &&
+      aws_cloudfront_function.admin_spa.code == file("${path.module}/spa-rewrite.js") &&
       length(aws_cloudfront_distribution.admin.default_cache_behavior[0].lambda_function_association) == 0 &&
       length(aws_cloudfront_distribution.admin.ordered_cache_behavior) == 0 &&
       aws_cloudfront_distribution.admin.viewer_certificate[0].minimum_protocol_version == "TLSv1.2_2021" &&
