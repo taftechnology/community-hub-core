@@ -25,7 +25,6 @@ import {
   type MemberMessage,
   type MemberState,
   type MemberStatus,
-  MemberStatusCell,
   memberName,
   mayUseMemberMenu,
 } from "./member-actions";
@@ -44,6 +43,7 @@ import {
 } from "./role-editor";
 import { customRoleName, permissionDescription, roleDescription, roleLabel } from "./role-labels";
 import { ScreenTitle } from "./screen-title";
+import { type UserRow, UsersList } from "./users-list";
 
 type UserNameView = {
   given: string;
@@ -573,7 +573,11 @@ export function UsersRolesPage() {
   // Issue set-up code: the same people may issue as may reset, and the answers use the same banner.
   const [issue, setIssue] = useState<IssueState | null>(null);
   const issueButtons = useRef(new Map<string, HTMLButtonElement>());
-  const focusBack = useRef<{ kind: "reset" | "issue" | "member"; userId: string } | null>(null);
+  const focusBack = useRef<
+    { kind: "reset" | "issue" | "member"; userId: string } | { kind: "heading" } | null
+  >(null);
+  // The heading of the users list: focus goes here when the row an action was on is gone.
+  const usersHeading = useRef<HTMLHeadingElement>(null);
   // Deactivate, reactivate and remove: one at a time, and not while a reset or a set-up code is open.
   const [member, setMember] = useState<MemberState | null>(null);
   const [memberMessage, setMemberMessage] = useState<MemberMessage | undefined>(undefined);
@@ -589,12 +593,16 @@ export function UsersRolesPage() {
     if (reset !== null || issue !== null || member !== null || focusBack.current === null) {
       return;
     }
-    const { kind, userId } = focusBack.current;
+    const back = focusBack.current;
     focusBack.current = null;
-    const element =
-      kind === "member"
-        ? memberMenus.current.get(userId)?.querySelector("button")
-        : (kind === "issue" ? issueButtons : resetButtons).current.get(userId);
+    let element: HTMLElement | null | undefined;
+    if (back.kind === "heading") {
+      element = usersHeading.current;
+    } else if (back.kind === "member") {
+      element = memberMenus.current.get(back.userId)?.querySelector("button");
+    } else {
+      element = (back.kind === "issue" ? issueButtons : resetButtons).current.get(back.userId);
+    }
     if (element?.isConnected) {
       element.focus();
     }
@@ -1181,8 +1189,9 @@ export function UsersRolesPage() {
   async function sendMember(kind: MemberKind, userId: string, name: string | null): Promise<void> {
     const mine = generation.current;
     const isCurrent = () => generation.current === mine;
-    const finish = (message: MemberMessage): void => {
-      focusBack.current = { kind: "member", userId };
+    // Focus goes back to the row's menu button, or to the Users heading where the row is gone.
+    const finish = (message: MemberMessage, rowGone = false): void => {
+      focusBack.current = rowGone ? { kind: "heading" } : { kind: "member", userId };
       setMemberMessage(message);
       setMember(null);
     };
@@ -1195,7 +1204,7 @@ export function UsersRolesPage() {
       return;
     }
     if (response.status === 200) {
-      finish({ kind: "done", text: MEMBER_TEXT.done(kind, name) });
+      finish({ kind: "done", text: MEMBER_TEXT.done(kind, name) }, kind === "remove");
       await load(slug, isCurrent);
       return;
     }
@@ -1205,6 +1214,7 @@ export function UsersRolesPage() {
       return;
     }
     if (response.status === 402) {
+      focusBack.current = { kind: "member", userId };
       setMember(null);
       setReadOnlyBlocked(true);
       setNotice(undefined);
@@ -1228,7 +1238,7 @@ export function UsersRolesPage() {
       return;
     }
     if (response.status === 404) {
-      finish({ kind: "error", text: MEMBER_TEXT.gone });
+      finish({ kind: "error", text: MEMBER_TEXT.gone }, true);
       await load(slug, isCurrent);
       return;
     }
@@ -1329,42 +1339,50 @@ export function UsersRolesPage() {
   }
   const phoneVisible = users?.phoneVisible ?? false;
 
-  // The status and the row menu of one person, on their first row.
+  // The users list: one row for each user the list answered with, in its order. The status and the
+  // row menu sit here, on the user's own row.
   const callerIsOwnerOrAdmin = access.roles.orgOwner || access.roles.orgAdmin;
-  function renderMemberCell(userId: string, user: UserDetailView | undefined) {
-    if (user === undefined) {
-      return null;
-    }
+  function userRow(user: UserDetailView): UserRow {
     const allowed = mayUseMemberMenu({
       callerId,
       callerIsOwner,
       callerIsOwnerOrAdmin,
-      targetId: userId,
+      targetId: user.userId,
       targetStatus: user.status,
-      targetIsOwner: ownerIds.has(userId),
+      targetIsOwner: ownerIds.has(user.userId),
     });
-    return (
-      <>
-        <MemberStatusCell status={user.status} />
-        {allowed && user.status !== null ? (
+    const roles = new Set<string>();
+    for (const grant of directory?.grants ?? []) {
+      if (grant.userId === user.userId) {
+        roles.add(grantRoleText(grant, directory?.customRoles ?? []));
+      }
+    }
+    return {
+      userId: user.userId,
+      hidden: user.minor,
+      name: user.name === null ? null : `${user.name.given} ${user.name.family}`.trim() || null,
+      email: user.email,
+      status: user.status,
+      roles: [...roles],
+      menu:
+        allowed && user.status !== null ? (
           <MemberMenu
             name={memberName(user)}
             status={user.status}
             allowReactivate={!hideWrites}
             onSelect={(kind) => {
-              startMember(kind, userId);
+              startMember(kind, user.userId);
             }}
             register={(element) => {
               if (element === null) {
-                memberMenus.current.delete(userId);
+                memberMenus.current.delete(user.userId);
               } else {
-                memberMenus.current.set(userId, element);
+                memberMenus.current.set(user.userId, element);
               }
             }}
           />
-        ) : null}
-      </>
-    );
+        ) : null,
+    };
   }
 
   const userRows = users?.users;
@@ -1391,7 +1409,6 @@ export function UsersRolesPage() {
         {notice === "forbidden" ? <p>You cannot manage roles</p> : null}
         {notice === "conflict" ? <p>That change was rejected</p> : null}
         {notice === "unavailable" ? <p>Directory unavailable</p> : null}
-        {usersMessage ? <p role="status">{usersMessage}</p> : null}
         {roleMessage === undefined ? null : roleMessage.kind === "done" ? (
           <Alert live="polite">{roleMessage.text}</Alert>
         ) : (
@@ -1509,6 +1526,13 @@ export function UsersRolesPage() {
         />
         {directory === undefined ? null : (
           <>
+            {users === undefined && usersMessage === undefined ? null : (
+              <UsersList
+                rows={users === undefined ? null : users.users.map(userRow)}
+                message={usersMessage}
+                headingRef={usersHeading}
+              />
+            )}
             {directory.grants.length === 0 ? (
               <Panel>
                 <p>No role grants</p>
@@ -1529,9 +1553,6 @@ export function UsersRolesPage() {
                         ) : (
                           <span>{grantLine(grant, directory.customRoles)}</span>
                         )}
-                        {firstGrantOf.get(grant.userId) === grant.grantId
-                          ? renderMemberCell(grant.userId, user)
-                          : null}
                         {mayReset && grant.userId !== callerId ? (
                           ownerIds.has(grant.userId) && !callerIsOwner ? (
                             <span className="basis-full text-sm text-muted-foreground">
@@ -1686,7 +1707,6 @@ export function UsersRolesPage() {
                             {link.userId} {link.personId}
                           </>
                         )}
-                        {firstGrantOf.has(link.userId) ? null : renderMemberCell(link.userId, user)}
                       </li>
                     );
                   })}
