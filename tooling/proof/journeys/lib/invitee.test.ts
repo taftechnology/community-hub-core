@@ -19,6 +19,7 @@ vi.mock("../../src/capture.js", () => ({
   ) => act(),
 }));
 
+import { refusedKinds } from "../../src/filter.js";
 import { fakeContext } from "./fake-context.js";
 import { fakePage } from "./fake-page.js";
 import { startAsInvitee } from "./invitee.js";
@@ -88,10 +89,18 @@ describe("startAsInvitee on a resume", () => {
 });
 
 describe("openInvitation", () => {
-  it("sets the fragment, then reloads in a separate call so the load has finished before the next step", async () => {
+  it("opens the admin root with the fragment in one navigation, with no reload that could abort the shell's import", async () => {
     const { page, log } = fakePage();
     await openInvitation(page, contextWithInvitation());
-    expect(log).toEqual(["goto", "evaluate", "reload"]);
+    expect(log).toEqual(["goto"]);
+    expect(page.url()).toBe("https://admin.example.test/#invite=abc-DEF_123");
+  });
+
+  it("keeps the invitation token out of output", async () => {
+    const ctx = contextWithInvitation();
+    await openInvitation(fakePage().page, ctx);
+    expect(refusedKinds("#invite=abc-DEF_123").length).toBeGreaterThan(0);
+    expect(refusedKinds("abc-DEF_123").length).toBeGreaterThan(0);
   });
 
   it("refuses an invitation that is not the product's own fragment", async () => {

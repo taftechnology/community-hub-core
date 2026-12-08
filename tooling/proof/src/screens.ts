@@ -258,12 +258,12 @@ export function createWatch(allow: Allow): Watch {
  * Opens the admin at its root. A deep link answers 403 on reload, so nothing else is opened, and a
  * `#invite=` fragment is set in-page by the invitation journey, not here.
  */
-export async function openAdminRoot(page: Page, adminUrl: string): Promise<void> {
+export async function openAdminRoot(page: Page, adminUrl: string, fragment = ""): Promise<void> {
   const url = new URL(adminUrl);
   if (url.pathname !== "/" || url.search !== "" || url.hash !== "") {
     throw new Error("the admin is opened at its root only");
   }
-  await page.goto(`${url.origin}/`);
+  await page.goto(`${url.origin}/${fragment}`);
 }
 
 /** Moves to a screen through the nav, by its label. It refuses anything that looks like a path. */
