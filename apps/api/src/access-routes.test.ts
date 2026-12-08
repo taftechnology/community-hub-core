@@ -1362,13 +1362,16 @@ describe("access routes", () => {
 
   describe("POST /v1/access/communities/list", () => {
     it("b2 pin 36: on the auth hostname, which the gate lets through, it answers 404 and reads no session and no list", async () => {
-      let checkouts = 0;
+      // A checkout that never runs the callback: it records the role and answers as the identity
+      // store (a valid session) or the app store (an empty list). Without the hostname check the
+      // route would reach it and answer 200, so the test fails on the status, not on a crash.
+      const roles: string[] = [];
       const bound: AccessDeps = {
         ...deps(),
-        checkout: (_role, run) => {
-          checkouts += 1;
-          return run({} as never);
-        },
+        checkout: (async (role: string) => {
+          roles.push(role);
+          return role === "identity" ? { userId: USER } : [];
+        }) as unknown as AccessDeps["checkout"],
       };
 
       const res = await withRequest(
@@ -1382,7 +1385,7 @@ describe("access routes", () => {
       expect(res.status).toBe(404);
       expect(res.headers.get("cache-control")).toBe("no-store");
       expect(await res.text()).toBe("");
-      expect(checkouts).toBe(0);
+      expect(roles).toEqual([]);
       expect(identity.readSession).not.toHaveBeenCalled();
       expect(db.withAppTransaction).not.toHaveBeenCalled();
     });
