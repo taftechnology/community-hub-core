@@ -60,6 +60,8 @@ defineAuditAction("access.member.deactivated");
 defineAuditPurpose("access.member.deactivated");
 defineAuditAction("access.member.reactivated");
 defineAuditPurpose("access.member.reactivated");
+defineAuditAction("access.member.removed");
+defineAuditPurpose("access.member.removed");
 
 export { AccessError } from "../domain/error.js";
 export type { InvitationAddresses } from "../domain/invitation-addresses.js";
@@ -117,6 +119,11 @@ export {
   type MemberStatus,
   type SetMemberStatusInput,
 } from "../infrastructure/member-status.js";
+export {
+  authoriseMemberRemoval,
+  removeMember,
+  type MemberRemovalInput,
+} from "../infrastructure/member-removal.js";
 export {
   authoriseSecondFactorReset,
   recordAdminReset,

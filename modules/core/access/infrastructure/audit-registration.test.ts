@@ -101,4 +101,9 @@ describe("audit registration", () => {
     const code: AccessErrorCode = "self";
     expect(new AccessError(code).code).toBe("self");
   });
+
+  it("registers the member removal action and purpose", () => {
+    expect(isAuditAction("access.member.removed")).toBe(true);
+    expect(isAuditPurpose("access.member.removed")).toBe(true);
+  });
 });

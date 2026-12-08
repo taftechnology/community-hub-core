@@ -10,8 +10,10 @@ import { withRequest } from "@community-hub/kernel";
 import { bundle } from "@community-hub/policy";
 
 const identity = vi.hoisted(() => ({
+  consumeFreshFactor: vi.fn(),
   lastSignIns: vi.fn(),
   readSession: vi.fn(),
+  readSessionFreshness: vi.fn(),
   readSetupCodeStatus: vi.fn(),
   readUserEmails: vi.fn(),
 }));
@@ -43,6 +45,8 @@ const access = vi.hoisted(() => {
     linkUser: vi.fn(),
     unlinkUser: vi.fn(),
     setMemberStatus: vi.fn(),
+    authoriseMemberRemoval: vi.fn(),
+    removeMember: vi.fn(),
     holdsAnyGrant: vi.fn(),
     holdsPermission: vi.fn(),
     isCommunityAdmin: vi.fn(),
@@ -67,8 +71,10 @@ vi.mock("@community-hub/identity", async () => {
     await vi.importActual<typeof import("@community-hub/identity")>("@community-hub/identity");
   return {
     ...actual,
+    consumeFreshFactor: identity.consumeFreshFactor,
     lastSignIns: identity.lastSignIns,
     readSession: identity.readSession,
+    readSessionFreshness: identity.readSessionFreshness,
     readSetupCodeStatus: identity.readSetupCodeStatus,
     readUserEmails: identity.readUserEmails,
   };
@@ -90,6 +96,8 @@ vi.mock("@community-hub/access", () => ({
   linkUser: access.linkUser,
   unlinkUser: access.unlinkUser,
   setMemberStatus: access.setMemberStatus,
+  authoriseMemberRemoval: access.authoriseMemberRemoval,
+  removeMember: access.removeMember,
   holdsAnyGrant: access.holdsAnyGrant,
   holdsPermission: access.holdsPermission,
   isCommunityAdmin: access.isCommunityAdmin,
@@ -285,6 +293,10 @@ describe("access routes", () => {
     access.linkUser.mockReset();
     access.unlinkUser.mockReset();
     access.setMemberStatus.mockReset();
+    access.authoriseMemberRemoval.mockReset();
+    access.removeMember.mockReset();
+    identity.consumeFreshFactor.mockReset();
+    identity.readSessionFreshness.mockReset();
     access.holdsAnyGrant.mockReset();
     access.holdsAnyGrant.mockResolvedValue(true);
     access.holdsPermission.mockReset();
@@ -326,7 +338,7 @@ describe("access routes", () => {
     identity.readUserEmails.mockResolvedValue(new Map());
   });
 
-  it("registers fifteen tenant posts", () => {
+  it("registers sixteen tenant posts", () => {
     const routes = accessRoutes(deps());
     expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
       "POST /v1/access/grants/list",
@@ -344,6 +356,7 @@ describe("access routes", () => {
       "POST /v1/access/users/setup-code",
       "POST /v1/access/members/deactivate",
       "POST /v1/access/members/reactivate",
+      "POST /v1/access/members/remove",
     ]);
     expect(routes.every((item) => item.surface === "tenant")).toBe(true);
   });
@@ -2429,6 +2442,137 @@ describe("access routes", () => {
         ),
       );
       expect(forbidRes.status).toBe(403);
+    });
+  });
+
+  describe("POST /v1/access/members/remove", () => {
+    const TARGET = "00000000-0000-4000-8000-000000000099";
+    const PATH = "/v1/access/members/remove";
+    let events: string[];
+
+    function call(): Promise<Response> {
+      return Promise.resolve(
+        route(PATH).handle(
+          request(
+            PATH,
+            API_HOSTNAME,
+            { communitySlug: "parish", userId: TARGET },
+            `Bearer ${TOKEN}`,
+          ),
+        ),
+      );
+    }
+
+    beforeEach(() => {
+      events = [];
+      access.authoriseMemberRemoval.mockImplementation(() => {
+        events.push("authorise");
+        return Promise.resolve();
+      });
+      access.removeMember.mockImplementation(() => {
+        events.push("remove");
+        return Promise.resolve();
+      });
+      identity.readSessionFreshness.mockImplementation(() => {
+        events.push("read");
+        return Promise.resolve({ fresh: true, recovery: false });
+      });
+      identity.consumeFreshFactor.mockImplementation(() => {
+        events.push("spend");
+        return Promise.resolve({ outcome: "consumed" });
+      });
+    });
+
+    it("is a billing read tenant route", () => {
+      const found = route(PATH);
+      expect(found.surface).toBe("tenant");
+      expect(found.billing).toBe("read");
+    });
+
+    it("authorises, reads freshness, spends the factor, then authorises again and removes", async () => {
+      const response = await call();
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({});
+      expect(events).toEqual(["authorise", "read", "spend", "authorise", "remove"]);
+      expect(access.removeMember).toHaveBeenCalledWith(expect.anything(), {
+        actorUserId: USER,
+        userId: TARGET,
+      });
+    });
+
+    it("returns a refused authorisation before freshness is read or anything is spent", async () => {
+      for (const [code, status] of [
+        ["forbidden", 403],
+        ["self", 422],
+        ["not_found", 404],
+      ] as const) {
+        events.length = 0;
+        access.authoriseMemberRemoval.mockImplementationOnce(() => {
+          events.push("authorise");
+          return Promise.reject(new access.AccessError(code));
+        });
+        const response = await call();
+        expect(response.status).toBe(status);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(events).toEqual(["authorise"]);
+      }
+    });
+
+    it("refuses on freshness before spending and removes nothing", async () => {
+      identity.readSessionFreshness.mockResolvedValueOnce({ fresh: false, recovery: false });
+      const stale = await call();
+      expect(stale.status).toBe(403);
+      expect(await stale.json()).toEqual({ error: "fresh_required" });
+
+      identity.readSessionFreshness.mockResolvedValueOnce({ fresh: false, recovery: true });
+      const recovery = await call();
+      expect(recovery.status).toBe(403);
+      expect(await recovery.json()).toEqual({ error: "recovery_session" });
+
+      expect(identity.consumeFreshFactor).not.toHaveBeenCalled();
+      expect(access.removeMember).not.toHaveBeenCalled();
+    });
+
+    it("answers the spend's own not_fresh or recovery outcome and removes nothing", async () => {
+      identity.consumeFreshFactor.mockResolvedValueOnce({ outcome: "not_fresh" });
+      const stale = await call();
+      expect(stale.status).toBe(403);
+      expect(await stale.json()).toEqual({ error: "fresh_required" });
+
+      identity.consumeFreshFactor.mockResolvedValueOnce({ outcome: "recovery" });
+      const recovery = await call();
+      expect(recovery.status).toBe(403);
+      expect(await recovery.json()).toEqual({ error: "recovery_session" });
+
+      expect(access.removeMember).not.toHaveBeenCalled();
+    });
+
+    it("answers 500 with no body when the removal raises after the spend, and logs the error class only", async () => {
+      const logged: { message: string; fields: Record<string, unknown> }[] = [];
+      access.removeMember.mockRejectedValueOnce(new Error("forced failure"));
+
+      const response = await withRequest({ requestId: REQUEST_ID }, async () =>
+        route(
+          PATH,
+          deps((message, fields) => logged.push({ message, fields })),
+        ).handle(
+          request(
+            PATH,
+            API_HOSTNAME,
+            { communitySlug: "parish", userId: TARGET },
+            `Bearer ${TOKEN}`,
+          ),
+        ),
+      );
+
+      expect(response.status).toBe(500);
+      expect(await response.text()).toBe("");
+      expect(events).toContain("spend");
+      expect(logged).toHaveLength(1);
+      expect(logged[0]?.fields).toMatchObject({ status: 500, errorClass: "Error" });
+      expect(JSON.stringify(logged)).not.toContain("forced failure");
     });
   });
 });

@@ -46,8 +46,7 @@ describe("remove_organisation_member single-caller scan", () => {
 
     expect(hits.some((rel) => MIGRATION_PATTERN.test(rel))).toBe(true);
     expect(hits).toContain(MIGRATION_TEST);
-    if (existsSync(path.join(REPO_ROOT, REMOVAL_MODULE))) {
-      expect(hits).toContain(REMOVAL_MODULE);
-    }
+    expect(existsSync(path.join(REPO_ROOT, REMOVAL_MODULE))).toBe(true);
+    expect(hits).toContain(REMOVAL_MODULE);
   });
 });

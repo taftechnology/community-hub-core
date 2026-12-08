@@ -15,7 +15,8 @@ export type SecondFactorAccessPurpose =
   | typeof RESET
   | typeof SETUP_CODE_ISSUE
   | "access.member.deactivated"
-  | "access.member.reactivated";
+  | "access.member.reactivated"
+  | "access.member.removed";
 
 export type SecondFactorResetAccessInput = {
   readonly actorUserId: string;

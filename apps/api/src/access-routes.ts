@@ -18,6 +18,7 @@ import {
 } from "@community-hub/contracts/access";
 import {
   AccessError,
+  authoriseMemberRemoval,
   authoriseSecondFactorReset,
   createCustomRole,
   deleteCustomRole,
@@ -30,6 +31,7 @@ import {
   recordAdminReset,
   recordSetupCodeIssued,
   recordSupportRequired,
+  removeMember,
   revokeRole,
   setMemberStatus,
   targetInOtherOrganisation,
@@ -46,6 +48,7 @@ import {
 import { bundle, catalogue, decide } from "@community-hub/policy";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 import {
+  consumeFreshFactor,
   deleteSetupCode,
   formatSetupCode,
   issueSetupCode,
@@ -913,6 +916,72 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     }
   }
 
+  // Remove a member from the organisation (spec "Remove from organisation", D2 and D3). Every
+  // answer carries Cache-Control: no-store, and none echoes the user id or personal data.
+  //
+  //   1. session (401), body (400), community (403)
+  //   2. transaction A (`app`, tenant scope) authorises (D2) under the organisation lock; a
+  //      refusal (403, 422 self, 404) returns here, its denial row committed, before anything is
+  //      read from identity or spent
+  //   3. the caller's fresh check is read: 403 fresh_required or recovery_session
+  //   4. the fresh factor is spent in its own identity transaction, which commits on its own; a
+  //      not_fresh or recovery outcome returns the matching 403 and nothing is removed
+  //   5. transaction B authorises again under the lock (a role may have changed since A), removes
+  //      the member and writes the audit row. A failure here rolls B back: nothing is removed
+  //      and the factor stays spent, so the caller checks again
+  async function removeFromOrganisation(
+    request: Request,
+    context: RouteContext,
+  ): Promise<Response> {
+    try {
+      const resolved = await resolveScopedTarget(request, context, memberActionBody);
+      if (resolved instanceof Response) {
+        return resolved;
+      }
+      const input = { actorUserId: resolved.actorUserId, userId: resolved.targetUserId };
+
+      const refused = await transact(resolved.scope, (tx) => authoriseMemberRemoval(tx, input));
+      if (refused instanceof AccessError) {
+        return noStore(finish(refused, () => Response.json({})));
+      }
+
+      const freshnessRefusal = await readFreshnessRefusal(resolved.token);
+      if (freshnessRefusal !== null) {
+        return freshnessRefusal;
+      }
+
+      const spent = await deps.checkout("identity", (sql) =>
+        consumeFreshFactor({
+          sql,
+          kms: deps.kms,
+          keyArn: deps.keyArn,
+          accessToken: resolved.token,
+          now: deps.now(),
+        }),
+      );
+      if (spent.outcome === "recovery") {
+        return errorBody(403, "recovery_session");
+      }
+      if (spent.outcome === "not_fresh") {
+        return errorBody(403, "fresh_required");
+      }
+
+      const outcome = await transact(resolved.scope, async (tx) => {
+        await authoriseMemberRemoval(tx, input);
+        await removeMember(tx, input);
+      });
+      return noStore(finish(outcome, () => Response.json({})));
+    } catch (error) {
+      deps.log("request", {
+        path: new URL(request.url).pathname,
+        status: 500,
+        requestId: getRequestContext().requestId,
+        errorClass: errorClassFor(error),
+      });
+      return noStore(empty(500));
+    }
+  }
+
   return [
     {
       method: "POST",
@@ -1591,6 +1660,13 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
       surface: "tenant",
       billing: "write",
       handle: (request, context) => changeMemberStatus(request, context, "active"),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/access/members/remove",
+      surface: "tenant",
+      billing: "read",
+      handle: (request, context) => removeFromOrganisation(request, context),
     },
   ];
 }

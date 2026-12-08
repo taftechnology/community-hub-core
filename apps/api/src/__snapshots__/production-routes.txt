@@ -35,6 +35,7 @@ POST /v1/access/second-factor/reset tenant read
 POST /v1/access/users/setup-code tenant read
 POST /v1/access/members/deactivate tenant read
 POST /v1/access/members/reactivate tenant write
+POST /v1/access/members/remove tenant read
 POST /v1/access/invitations/create tenant write
 POST /v1/access/invitations/list tenant read
 POST /v1/access/invitations/resend tenant write
