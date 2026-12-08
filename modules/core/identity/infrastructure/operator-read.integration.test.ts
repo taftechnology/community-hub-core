@@ -61,6 +61,7 @@ describe("operator reads", () => {
     await direct`delete from identity.sessions`;
     await direct`delete from identity.passkey_credentials`;
     await direct`delete from identity.otp_challenges`;
+    await direct`delete from identity.identity_keys`;
     await direct`delete from identity.users`;
   }
 
