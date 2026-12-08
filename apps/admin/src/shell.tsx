@@ -1,5 +1,5 @@
 import { Button, Logo } from "@community-hub/ui";
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 
 import { AcceptInvitation } from "./accept-invitation";
@@ -101,14 +101,21 @@ export const router = createBrowserRouter([
   },
 ]);
 
-export function Shell() {
+// The providers every screen reads. Split from `Shell` so a test can place a control beside the router.
+export function ShellProviders({ children }: { children: ReactNode }) {
   return (
     <CommunityProvider>
       <BillingStatusProvider>
-        <PeopleAccessProvider>
-          <RouterProvider router={router} />
-        </PeopleAccessProvider>
+        <PeopleAccessProvider>{children}</PeopleAccessProvider>
       </BillingStatusProvider>
     </CommunityProvider>
+  );
+}
+
+export function Shell() {
+  return (
+    <ShellProviders>
+      <RouterProvider router={router} />
+    </ShellProviders>
   );
 }

@@ -5,6 +5,7 @@ import { afterEach, beforeEach } from "vitest";
 
 import { clearInviteToken, getInviteToken, setInviteToken } from "./invite-token";
 import { router, Shell } from "./shell";
+import { installCommunitiesList } from "./test-support/communities-list";
 
 // Built at run time, so no token-shaped literal is committed.
 const INVITE = "v1." + "A".repeat(107);
@@ -105,6 +106,9 @@ function installFetch(options: FetchOptions): Call[] {
     }
     return new Response(null, { status: 404 });
   });
+  // A person who holds an invitation has no community yet. Once it is accepted, the list asked for
+  // has the invited community in it. A person who signs in with no invitation has one already.
+  installCommunitiesList(() => (getInviteToken() === undefined ? ["parish"] : []));
   return calls;
 }
 

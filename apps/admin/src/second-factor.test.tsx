@@ -5,6 +5,7 @@ import { afterEach, beforeEach, type Mock } from "vitest";
 
 import { clearInviteToken, getInviteToken, setInviteToken } from "./invite-token";
 import { router, Shell } from "./shell";
+import { installCommunitiesList } from "./test-support/communities-list";
 
 // Everything below is synthetic. Tokens, the TOTP key and the backup codes are built at run time,
 // so no key-shaped or code-shaped literal is committed.
@@ -152,6 +153,7 @@ function installFetch(handlers: Record<string, Handler>): Call[] {
     const handler = handlers[path];
     return handler === undefined ? new Response(null, { status: 404 }) : handler(call);
   });
+  installCommunitiesList(["parish"]);
   return calls;
 }
 

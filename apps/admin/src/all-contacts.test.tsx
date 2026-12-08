@@ -2,8 +2,14 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { router, Shell } from "./shell";
+import { router } from "./shell";
 import { PERSON_SOURCES, PERSON_SOURCE_LABELS } from "./all-contacts";
+import {
+  chooseCommunity,
+  communitiesLoaded,
+  installCommunitiesList,
+} from "./test-support/communities-list";
+import { TestShell } from "./test-support/test-shell";
 
 const TOKEN = "test-token-123";
 const SLUG = "test-parish";
@@ -123,7 +129,7 @@ function childRow(n: number, family: string | null = "Clarke Family") {
 
 async function showContacts(): Promise<HTMLElement> {
   await router.navigate("/contacts");
-  const view = render(<Shell />);
+  const view = render(<TestShell />);
   return view.container;
 }
 
@@ -146,11 +152,9 @@ describe("Admin Nav Contacts item (Pin 15)", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ directoryEnabled: false, canView: true, canManage: true, canReadMinors: true });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await act(async () => {});
     expect(screen.queryByText("Contacts & Members")).toBeNull();
@@ -161,11 +165,9 @@ describe("Admin Nav Contacts item (Pin 15)", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ directoryEnabled: true, canView: false, canManage: true, canReadMinors: false });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await act(async () => {});
     expect(screen.queryByText("Contacts & Members")).toBeNull();
@@ -176,11 +178,9 @@ describe("Admin Nav Contacts item (Pin 15)", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ directoryEnabled: true, canView: false, canManage: false, canReadMinors: false });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await act(async () => {});
     expect(screen.queryByText("Contacts & Members")).toBeNull();
@@ -191,11 +191,9 @@ describe("Admin Nav Contacts item (Pin 15)", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ directoryEnabled: true, canView: true, canManage: false, canReadMinors: false });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Contacts & Members")).toBeTruthy();
     const nav = screen.getByRole("navigation", { name: "Admin" });
@@ -207,11 +205,9 @@ describe("Admin Nav Contacts item (Pin 15)", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi(403);
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await act(async () => {});
     expect(screen.queryByText("Contacts & Members")).toBeNull();
@@ -225,11 +221,9 @@ describe("Admin Nav Contacts item (Pin 15)", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi(500);
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await act(async () => {});
     expect(screen.queryByText("Contacts & Members")).toBeNull();
@@ -256,11 +250,9 @@ describe("All Contacts Screen", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ directoryEnabled: true, canView: false, canManage: false, canReadMinors: false });
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Not allowed")).toBeTruthy();
     const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
@@ -280,11 +272,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await waitFor(() => expect(accessCalls).toBeGreaterThanOrEqual(1));
     await act(async () => {});
@@ -315,11 +305,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await waitFor(() => expect(accessCalls).toBeGreaterThanOrEqual(1));
     await act(async () => {});
@@ -362,11 +350,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await waitFor(() => expect(accessCalls).toBeGreaterThanOrEqual(1));
     await act(async () => {});
@@ -409,11 +395,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await waitFor(() => expect(accessCalls).toBeGreaterThanOrEqual(1));
     await act(async () => {});
@@ -447,11 +431,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await waitFor(() => expect(accessCalls).toBeGreaterThanOrEqual(1));
     await act(async () => {});
@@ -526,11 +508,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Grace")).toBeTruthy();
     // Add contact button must NOT appear
@@ -603,11 +583,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Grace")).toBeTruthy();
     expect(await screen.findByText(/Read-only until billing is settled/i)).toBeTruthy();
@@ -639,11 +617,9 @@ describe("All Contacts Screen", () => {
       { items: [adultPerson], nextCursor: null },
     );
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Grace")).toBeTruthy();
     expect(screen.getByText("Hopper")).toBeTruthy();
@@ -732,11 +708,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await screen.findByRole("heading", { name: "All Contacts" });
     const searchInput = await screen.findByRole("textbox", { name: "Search contacts" });
@@ -910,11 +884,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("First")).toBeTruthy();
     const nextButton = screen.getByRole("button", { name: "Next page" });
@@ -949,11 +921,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await screen.findByText("No contacts yet");
     await act(async () => {});
@@ -988,11 +958,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await screen.findByText("No contacts yet");
     const tab = await screen.findByRole("button", { name: "Minors" });
@@ -1025,11 +993,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     fireEvent.click(await screen.findByRole("button", { name: "Minors" }));
     await waitFor(() => expect(screen.queryByRole("button", { name: "Minors" })).toBeNull());
@@ -1062,11 +1028,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await screen.findByText("No contacts yet");
     await act(async () => {});
@@ -1106,11 +1070,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await screen.findByText("No contacts yet");
     await act(async () => {});
@@ -1150,11 +1112,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const group = await screen.findByRole("group", { name: "Contact types" });
     const adultsBtn = within(group).getByRole("button", { name: "Adults" });
@@ -1205,18 +1165,16 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const minorsBtn = await screen.findByRole("button", { name: "Minors" });
     fireEvent.click(minorsBtn);
     expect(await screen.findByText("Child 1")).toBeTruthy();
 
     // Setting the same community again asks everything again.
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    chooseCommunity(SLUG);
     await act(async () => {});
     expect(await screen.findByText("Child 1")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Minors" }).getAttribute("aria-pressed")).toBe(
@@ -1266,11 +1224,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const group = await screen.findByRole("group", { name: "Contact types" });
     const adultsBtn = within(group).getByRole("button", { name: "Adults" });
@@ -1303,11 +1259,9 @@ describe("All Contacts Screen", () => {
       { items: [], nextCursor: null },
     );
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("No contacts yet")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add contact" })).toBeNull();
@@ -1323,11 +1277,9 @@ describe("All Contacts Screen", () => {
       { items: [], nextCursor: null },
     );
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("No contacts yet")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Add contact" })).toBeTruthy();
@@ -1340,11 +1292,9 @@ describe("All Contacts Screen", () => {
       { items: [], nextCursor: null },
     );
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     await screen.findByRole("heading", { name: "All Contacts" });
     const searchInput = await screen.findByRole("textbox", { name: "Search contacts" });
@@ -1396,11 +1346,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const errorAlert = await screen.findByRole("alert");
     expect(within(errorAlert).getByText("Failed to load contacts")).toBeTruthy();
@@ -1419,11 +1367,9 @@ describe("All Contacts Screen", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ directoryEnabled: true, canView: true, canManage: true, canReadMinors: false }, 402);
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(
       await screen.findByText(/Read-only until billing is settled|Payment required/i),
@@ -1446,11 +1392,9 @@ describe("All Contacts Screen", () => {
       { directoryEnabled: true, canView: true, canManage: false, canReadMinors: false },
       { items: [samplePerson], nextCursor: null },
     );
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Grace")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Add contact" })).toBeNull();
@@ -1477,11 +1421,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const searchInput = await screen.findByRole("textbox", { name: "Search contacts" });
     fireEvent.change(searchInput, { target: { value: "some-search" } });
@@ -1558,13 +1500,11 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
 
     // Set community A
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     expect(await screen.findByText("AliceFromA")).toBeTruthy();
 
@@ -1573,8 +1513,7 @@ describe("All Contacts Screen", () => {
     fireEvent.click(minorsTab);
 
     // Switch community to B
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     expect(await screen.findByText("BobFromB")).toBeTruthy();
     expect(screen.queryByText("AliceFromA")).toBeNull();
@@ -1640,11 +1579,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     expect(await screen.findByText("AliceFromA")).toBeTruthy();
 
@@ -1700,16 +1637,13 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     expect(await screen.findByText("AliceFromA")).toBeTruthy();
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     expect(
       await screen.findByText(/Read-only until billing is settled|Payment required/i),
@@ -1750,16 +1684,13 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     expect(await screen.findByText("AliceFromA")).toBeTruthy();
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     // Items from community-a must immediately be cleared while community-b's list is loading
     expect(screen.queryByText("AliceFromA")).toBeNull();
@@ -1797,11 +1728,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     const group = await screen.findByRole("group", { name: "Contact types" });
     const adultsBtn = within(group).getByRole("button", { name: "Adults" });
@@ -1810,8 +1739,7 @@ describe("All Contacts Screen", () => {
     fireEvent.click(minorsBtn);
     expect(minorsBtn.getAttribute("aria-pressed")).toBe("true");
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     await waitFor(() => expect(recordedKinds.length).toBeGreaterThanOrEqual(1));
     expect(adultsBtn.getAttribute("aria-pressed")).toBe("true");
@@ -1825,11 +1753,9 @@ describe("All Contacts Screen", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ directoryEnabled: true, canView: true, canManage: true, canReadMinors: true });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     const searchInput = (await screen.findByRole("textbox", {
       name: "Search contacts",
@@ -1837,8 +1763,7 @@ describe("All Contacts Screen", () => {
     fireEvent.change(searchInput, { target: { value: "draft-search-text" } });
     expect(searchInput.value).toBe("draft-search-text");
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     const newSearchInput = (await screen.findByRole("textbox", {
       name: "Search contacts",
@@ -1873,18 +1798,15 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     const searchInput = await screen.findByRole("textbox", { name: "Search contacts" });
     fireEvent.change(searchInput, { target: { value: "active-search" } });
     fireEvent.submit(searchInput.closest("form")!);
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     expect(await screen.findByText("No contacts yet")).toBeTruthy();
     expect(screen.queryByText("No contacts match")).toBeNull();
@@ -1933,17 +1855,14 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     const nextBtn = await screen.findByRole("button", { name: "Next page" });
     fireEvent.click(nextBtn);
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     await waitFor(() => expect(callsB.length).toBeGreaterThanOrEqual(2));
     for (const call of callsB) {
@@ -1955,19 +1874,16 @@ describe("All Contacts Screen", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ directoryEnabled: true, canView: true, canManage: true, canReadMinors: true });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     const addBtn = await screen.findByRole("button", { name: "Add contact" });
     fireEvent.click(addBtn);
 
     expect(screen.getByRole("heading", { name: "Add Contact" })).toBeTruthy();
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     await waitFor(() => expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull());
     expect(screen.getByRole("heading", { name: "All Contacts" })).toBeTruthy();
@@ -1977,11 +1893,9 @@ describe("All Contacts Screen", () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     mockApi({ directoryEnabled: true, canView: true, canManage: true, canReadMinors: true });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     const addBtn = await screen.findByRole("button", { name: "Add contact" });
     fireEvent.click(addBtn);
@@ -1990,8 +1904,7 @@ describe("All Contacts Screen", () => {
     fireEvent.change(givenNameInput, { target: { value: "DraftNewPerson" } });
     expect(givenNameInput.value).toBe("DraftNewPerson");
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     const addBtnB = await screen.findByRole("button", { name: "Add contact" });
     fireEvent.click(addBtnB);
@@ -2053,11 +1966,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     const viewAlice = await screen.findByRole("button", { name: "View AliceFromA Smith" });
     fireEvent.click(viewAlice);
@@ -2069,8 +1980,7 @@ describe("All Contacts Screen", () => {
     fireEvent.change(givenNameInput, { target: { value: "ModifiedAliceDraft" } });
     expect(givenNameInput.value).toBe("ModifiedAliceDraft");
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     const viewBob = await screen.findByRole("button", { name: "View BobFromB Jones" });
     fireEvent.click(viewBob);
@@ -2167,11 +2077,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     fireEvent.click(await screen.findByRole("button", { name: "View StaleGiven StaleFamily" }));
     fireEvent.click(await screen.findByRole("button", { name: "Edit contact" }));
@@ -2182,8 +2090,7 @@ describe("All Contacts Screen", () => {
     expect(await screen.findByRole("button", { name: "Reload" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     expect(await screen.findByRole("button", { name: "View FreshGiven FreshFamily" })).toBeTruthy();
 
@@ -2262,18 +2169,15 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     expect(
       await screen.findByText(/Read-only until billing is settled|Payment required/i),
     ).toBeTruthy();
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     await waitFor(() =>
       expect(screen.queryByText(/Read-only until billing is settled|Payment required/i)).toBeNull(),
@@ -2302,17 +2206,14 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     expect(await screen.findByRole("alert")).toBeTruthy();
     expect(screen.getByText("Failed to load contacts")).toBeTruthy();
 
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     await waitFor(() => expect(screen.queryByRole("alert")).toBeNull());
     expect(screen.queryByText("Failed to load contacts")).toBeNull();
@@ -2342,11 +2243,9 @@ describe("All Contacts Screen", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList(["community-a", "community-b"]);
     await showContacts();
-    const communityInput = screen.getByRole("textbox", { name: "Community" });
-    const setButton = screen.getByRole("button", { name: "Set" });
-    fireEvent.change(communityInput, { target: { value: "community-a" } });
-    fireEvent.click(setButton);
+    await communitiesLoaded();
 
     const addBtn = await screen.findByRole("button", { name: "Add contact" });
     fireEvent.click(addBtn);
@@ -2358,8 +2257,7 @@ describe("All Contacts Screen", () => {
     fireEvent.submit(givenNameInput.closest("form")!);
 
     // While submit is in flight in community-a, switch to community-b
-    fireEvent.change(communityInput, { target: { value: "community-b" } });
-    fireEvent.click(setButton);
+    chooseCommunity("community-b");
 
     const addBtnB = await screen.findByRole("button", { name: "Add contact" });
     fireEvent.click(addBtnB);
@@ -2424,11 +2322,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     const viewButton = screen.getByRole("button", { name: /^View/ });
@@ -2467,11 +2363,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -2505,11 +2399,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const addButton = await screen.findByRole("button", { name: "Add contact" });
     fireEvent.click(addButton);
@@ -2573,11 +2465,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -2639,11 +2529,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -2727,11 +2615,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -2798,11 +2684,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -2868,11 +2752,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -2912,11 +2794,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -2945,11 +2825,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const minorsTab = await screen.findByRole("button", { name: "Minors" });
     fireEvent.click(minorsTab);
@@ -2985,11 +2863,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const addButton = await screen.findByRole("button", { name: "Add contact" });
     fireEvent.click(addButton);
@@ -3050,11 +2926,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -3088,11 +2962,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       { items: [adultPerson], nextCursor: null },
     );
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     expect(screen.getByRole("button", { name: "View Ada Lovelace" })).toBeTruthy();
@@ -3106,11 +2978,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       { items: [adultPerson], nextCursor: null },
     );
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByRole("table", { name: "Contacts" })).toBeTruthy();
   });
@@ -3138,11 +3008,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const addButton = await screen.findByRole("button", { name: "Add contact" });
     fireEvent.click(addButton);
@@ -3193,11 +3061,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -3241,11 +3107,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const addButton = await screen.findByRole("button", { name: "Add contact" });
     fireEvent.click(addButton);
@@ -3285,11 +3149,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     const addButton = await screen.findByRole("button", { name: "Add contact" });
     addButton.focus();
@@ -3325,11 +3187,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     const viewButton = screen.getByRole("button", { name: /^View/ });
@@ -3366,11 +3226,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -3412,11 +3270,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       return new Response(null, { status: 404 });
     });
 
+    installCommunitiesList([SLUG]);
     await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
 
     expect(await screen.findByText("Ada")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: /^View/ }));
@@ -3477,11 +3333,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Mira")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Add contact" })).toBeTruthy();
@@ -3547,11 +3401,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Mira")).toBeTruthy();
       expect(screen.getByText("Owen")).toBeTruthy();
@@ -3634,6 +3486,7 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
 
       expect(await screen.findByText("Mira")).toBeTruthy();
@@ -3691,11 +3544,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       // While list request is pending, skeleton is shown with aria-hidden="true" and no text
       const skeleton = await waitFor(() => {
@@ -3770,11 +3621,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         { items: [adultPerson], nextCursor: null },
       );
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       const table = await screen.findByRole("table", { name: "Contacts" });
       const cells = table.querySelectorAll("td");
@@ -3856,11 +3705,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Doran")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Add contact" })).toBeTruthy();
@@ -3929,11 +3776,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Lyle")).toBeTruthy();
       expect(screen.getByRole("button", { name: "Add contact" })).toBeTruthy();
@@ -4054,11 +3899,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       // Case 1: isMinor is false -> exactly one avatar shows with aria-hidden="true"
       expect(await screen.findByText("Doran")).toBeTruthy();
@@ -4139,11 +3982,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Bram")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "View Bram Calder" }));
@@ -4197,11 +4038,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Elora")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "View Elora Quinn" }));
@@ -4258,11 +4097,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Thane")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "View Thane Rennick" }));
@@ -4338,11 +4175,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Kaelen")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "View Kaelen Vex" }));
@@ -4440,11 +4275,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Tamsin")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "View Tamsin Drake" }));
@@ -4469,11 +4302,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
       sessionStorage.setItem("community-hub.access-token", TOKEN);
       mockApi({ directoryEnabled: true, canView: true, canManage: true, canReadMinors: true });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       const group = await screen.findByRole("group", { name: "Contact types" });
       expect(group.className).toContain("flex");
@@ -4541,11 +4372,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         return new Response(null, { status: 404 });
       });
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       expect(await screen.findByText("Mira")).toBeTruthy();
       fireEvent.click(screen.getByRole("button", { name: "View Mira Tolland" }));
@@ -4573,11 +4402,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
         { items: [adultPerson], nextCursor: null },
       );
 
+      installCommunitiesList([SLUG]);
       await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
 
       const table = await screen.findByRole("table", { name: "Contacts" });
       const buttons = table.querySelectorAll("button");
@@ -4745,11 +4572,9 @@ describe("Detail, Add, and Edit Contact (Task 10)", () => {
 
     async function openAllContactsPage() {
       sessionStorage.setItem("community-hub.access-token", TOKEN);
+      installCommunitiesList([SLUG]);
       const container = await showContacts();
-      fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-        target: { value: SLUG },
-      });
-      fireEvent.click(screen.getByRole("button", { name: "Set" }));
+      await communitiesLoaded();
       await screen.findByRole("heading", { name: "All Contacts" });
       return container;
     }
@@ -6327,11 +6152,9 @@ describe("Contact delete on All Contacts (Task 9)", () => {
   async function openScreen(options: Options = {}) {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     const calls = mockDeleteApi(options);
+    installCommunitiesList([SLUG, OTHER_SLUG]);
     const container = await showContacts();
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
     await screen.findByRole("table", { name: "Contacts" });
     return { calls, container };
   }
@@ -6782,6 +6605,7 @@ describe("Contact delete on All Contacts (Task 9)", () => {
 
   it("a restore answered 409 asks for a reload and keeps the row", async () => {
     const { calls } = await openScreen({ restore: () => emptyResponse(409) });
+    installCommunitiesList([OTHER_SLUG]);
     await showDeleted();
     fireEvent.click(screen.getByRole("button", { name: "Restore Ada Lovelace" }));
     expect(await screen.findByText(MSG_CHANGED)).toBeTruthy();
@@ -6812,12 +6636,9 @@ describe("Contact delete on All Contacts (Task 9)", () => {
   }
 
   async function switchCommunity(calls: Call[]) {
-    // An open Delete dialog is modal and hides the picker from the accessibility tree, so the
-    // picker is found with hidden: true.
-    fireEvent.change(screen.getByRole("textbox", { name: "Community", hidden: true }), {
-      target: { value: OTHER_SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set", hidden: true }));
+    // An open Delete dialog is modal and hides the rest of the page from the accessibility tree; the
+    // control that chooses the community is hidden anyway, so it is found with hidden: true.
+    chooseCommunity(OTHER_SLUG);
     await screen.findByRole("table", { name: "Contacts" });
     const inOther = (path: string) =>
       callsTo(calls, path).filter((call) => call.body?.communitySlug === OTHER_SLUG).length;
@@ -7009,6 +6830,7 @@ describe("Contact delete on All Contacts (Task 9)", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
 
+    installCommunitiesList([SLUG]);
     await showDeleted();
     for (const theme of ["light", "dark"] as const) {
       document.documentElement.dataset.theme = theme;
@@ -7196,6 +7018,7 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       }
       return new Response(null, { status: 404 });
     });
+    installCommunitiesList([SLUG]);
     return calls;
   }
 
@@ -7204,10 +7027,7 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
   }
 
   async function setCommunity() {
-    fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-      target: { value: SLUG },
-    });
-    fireEvent.click(screen.getByRole("button", { name: "Set" }));
+    await communitiesLoaded();
   }
 
   async function resetScreen() {
@@ -7234,7 +7054,7 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     const calls = mockApi(options);
     await router.navigate(`/contacts?person=${id}`);
-    const view = render(<Shell />);
+    const view = render(<TestShell />);
     await setCommunity();
     return { calls, container: view.container };
   }

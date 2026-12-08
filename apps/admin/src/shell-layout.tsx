@@ -14,8 +14,9 @@ import { useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 
 import { BillingBanner } from "./billing-banner";
-import { CommunityPicker } from "./community";
+import { CommunityMenu, CommunityStateScreen, useCommunity } from "./community";
 import { readSignOutHandle } from "./directory";
+import { getInviteToken } from "./invite-token";
 import { findActiveId, useSidebarItems } from "./nav";
 import { ScreenTitleProvider, useScreenTitleContext } from "./screen-title";
 import { signOut } from "./sign-out";
@@ -30,7 +31,15 @@ function ShellLayoutInner() {
   const [theme, setTheme] = useState<Theme>(initialTheme);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const location = useLocation();
-  const { items, footer } = useSidebarItems();
+  const { items: allItems, footer: allFooter } = useSidebarItems();
+  const { status, label, communities } = useCommunity();
+  // Until there is a community to work in, the sidebar has no items and the content area says why.
+  // A person with no community who holds an invitation still reaches the screen that accepts it.
+  const holdsInvitation = status === "empty" && getInviteToken() !== undefined;
+  const waiting =
+    (status === "loading" || status === "empty" || status === "error") && !holdsInvitation;
+  const items = waiting ? [] : allItems;
+  const footer = waiting ? [] : allFooter;
   const activeId = findActiveId(items, footer, location.pathname);
   const signedIn = readSignOutHandle() !== null;
   const isNarrow = useNarrowViewport();
@@ -66,7 +75,8 @@ function ShellLayoutInner() {
       footer={footer}
       {...(activeId !== undefined ? { activeId } : {})}
       siteTitle="Community Hub"
-      switcher={<CommunityPicker />}
+      {...(communities.length > 1 ? { switcher: <CommunityMenu /> } : {})}
+      {...(!waiting && label !== "" ? { communityName: label } : {})}
       renderLink={(item, props) => (
         <Link to={item.href!} {...props}>
           {item.label}
@@ -113,7 +123,8 @@ function ShellLayoutInner() {
         footer={footer}
         {...(activeId !== undefined ? { activeId } : {})}
         siteTitle="Community Hub"
-        switcher={<CommunityPicker />}
+        {...(communities.length > 1 ? { switcher: <CommunityMenu /> } : {})}
+        {...(!waiting && label !== "" ? { communityName: label } : {})}
         renderLink={(item, props) => (
           <Link
             to={item.href!}
@@ -131,8 +142,14 @@ function ShellLayoutInner() {
 
   return (
     <AppShell sidebar={sidebar} topBar={topBar} drawer={drawer}>
-      <BillingBanner />
-      <Outlet />
+      {waiting ? (
+        <CommunityStateScreen />
+      ) : (
+        <>
+          <BillingBanner />
+          <Outlet />
+        </>
+      )}
     </AppShell>
   );
 }

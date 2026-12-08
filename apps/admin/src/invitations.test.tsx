@@ -3,7 +3,13 @@ import axe from "axe-core";
 import { StrictMode } from "react";
 import { afterEach, beforeEach } from "vitest";
 
-import { router, Shell } from "./shell";
+import { router } from "./shell";
+import {
+  chooseCommunity,
+  communitiesLoaded,
+  installCommunitiesList,
+} from "./test-support/communities-list";
+import { TestShell } from "./test-support/test-shell";
 
 const TOKEN = "token-1";
 const GUEST = "guest@example.test";
@@ -145,6 +151,7 @@ const defaultUsers = [
     email: "morgan.finch@example.test",
     phone: null,
     minor: false,
+    lastSignedInAt: null,
   },
 ];
 
@@ -275,7 +282,7 @@ async function runStale(options: {
   await mount();
   await options.arm();
   await hold.ready;
-  setCommunity("cathedral");
+  chooseCommunity("cathedral");
   expect(await screen.findByText(CATHEDRAL_EMAIL)).toBeTruthy();
   await act(async () => {});
   expect(await screen.findByText(CATHEDRAL_EMAIL)).toBeTruthy();
@@ -330,26 +337,20 @@ function start(options: {
   return { calls };
 }
 
-function setCommunity(slug: string) {
-  fireEvent.change(screen.getByRole("textbox", { name: "Community" }), {
-    target: { value: slug },
-  });
-  fireEvent.click(screen.getByRole("button", { name: "Set" }));
-}
-
 async function mount(strict = false) {
   sessionStorage.setItem("community-hub.access-token", TOKEN);
   await router.navigate("/settings/users");
+  installCommunitiesList(["parish", "cathedral"]);
   if (strict) {
     render(
       <StrictMode>
-        <Shell />
+        <TestShell />
       </StrictMode>,
     );
   } else {
-    render(<Shell />);
+    render(<TestShell />);
   }
-  setCommunity("parish");
+  await communitiesLoaded();
 }
 
 function invitePanel(): HTMLElement {

@@ -6,6 +6,7 @@ import { BillingStatusContext } from "../billing-status";
 import { CommunityProvider } from "../community";
 import { PeopleAccessContext, type PeopleAccess } from "../people-access";
 import { BulletinsPage } from "../bulletins";
+import { installCommunitiesList } from "./communities-list";
 
 export const SLUG = "parish-test";
 
@@ -138,6 +139,7 @@ export function renderBulletins(access: PeopleAccess = manageAccess): RenderResu
     ],
     { initialEntries: ["/engagement/bulletins"] },
   );
+  installCommunitiesList([SLUG]);
   const rendered = render(
     <PeopleAccessContext.Provider value={{ access }}>
       <CommunityProvider>

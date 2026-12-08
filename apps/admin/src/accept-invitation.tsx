@@ -73,7 +73,7 @@ async function readOutcome(response: Response): Promise<Outcome> {
 
 export function AcceptInvitation() {
   const navigate = useNavigate();
-  const { setSlug } = useCommunity();
+  const { reload } = useCommunity();
   const [phase, setPhase] = useState<Phase>("idle");
   const inFlight = useRef(false);
   const signingOut = useRef(false);
@@ -133,7 +133,7 @@ export function AcceptInvitation() {
         setPhase(outcome.kind);
         return;
       }
-      setSlug(outcome.communitySlug);
+      await reload(outcome.communitySlug);
       const capabilities = await post("/v1/access/capabilities", {
         communitySlug: outcome.communitySlug,
       });

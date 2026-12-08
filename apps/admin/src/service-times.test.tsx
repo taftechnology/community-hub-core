@@ -15,6 +15,7 @@ import { CommunityProvider, useCommunity } from "./community";
 import { PeopleAccessContext, type PeopleAccess } from "./people-access";
 import { ServiceTimesPage } from "./service-times";
 import { SERVICE_TIMES_HTML_MAX } from "./service-times-api";
+import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 
 type EditorInstance = Parameters<
   NonNullable<import("@community-hub/ui/rich-text-editor").RichTextEditorProps["onEditorReady"]>
@@ -95,6 +96,7 @@ function renderServiceTimesPage({
     { initialEntries },
   );
 
+  installCommunitiesList([communitySlug]);
   const rendered = render(
     <PeopleAccessContext.Provider value={{ access }}>
       <CommunityProvider>
@@ -293,6 +295,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/engagement/service-times"] },
     );
 
+    installCommunitiesList([DEFAULT_COMMUNITY]);
     render(
       <PeopleAccessContext.Provider value={{ access: fullAccess }}>
         <CommunityProvider>
@@ -384,6 +387,7 @@ describe("ServiceTimesPage", () => {
     fetchSpy.mockResolvedValueOnce(mockResponse(200, { html: longText, version: 1 }));
 
     renderServiceTimesPage();
+    await communitiesLoaded();
 
     await waitFor(() => {
       expect(screen.queryByText("Loading...")).toBeNull();
@@ -642,7 +646,9 @@ describe("ServiceTimesPage", () => {
       initialEntries: ["/"],
     });
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
+    await communitiesLoaded();
 
     // Switch community while parish-a is loading
     fireEvent.click(screen.getByText("Switch"));
@@ -699,6 +705,7 @@ describe("ServiceTimesPage", () => {
       initialEntries: ["/"],
     });
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -735,6 +742,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/engagement/service-times"] },
     );
 
+    installCommunitiesList([DEFAULT_COMMUNITY]);
     render(
       <StrictMode>
         <PeopleAccessContext.Provider value={{ access: fullAccess }}>
@@ -926,6 +934,7 @@ describe("ServiceTimesPage", () => {
       initialEntries: ["/"],
     });
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     // Wait for Parish A to load
@@ -1048,6 +1057,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1171,6 +1181,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1318,6 +1329,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1443,6 +1455,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1553,6 +1566,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {
@@ -1650,6 +1664,7 @@ describe("ServiceTimesPage", () => {
       { initialEntries: ["/"] },
     );
 
+    installCommunitiesList(["parish-a", "parish-b", "parish-c"]);
     render(<RouterProvider router={router} />);
 
     await waitFor(() => {

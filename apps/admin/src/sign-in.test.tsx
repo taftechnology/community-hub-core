@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { afterEach, beforeEach, type Mock } from "vitest";
 
 import { router, Shell } from "./shell";
+import { installCommunitiesList } from "./test-support/communities-list";
 
 const EMAIL = "ada@example.com";
 const CODE = "123456";
@@ -146,6 +147,7 @@ it("stores the access token only and opens Users and Roles", async () => {
     throw new Error(`unexpected ${url}`);
   });
 
+  installCommunitiesList(["parish"]);
   await showSignIn();
   fireEvent.change(screen.getByRole("textbox", { name: "Email" }), { target: { value: EMAIL } });
   fireEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -291,6 +293,7 @@ it("fetches billing status again after sign-in with remembered community", async
     throw new Error(`unexpected ${url}`);
   });
 
+  installCommunitiesList(["parish"]);
   await showSignIn();
 
   // Initial billing status call completed and 401 cleared the expired token
@@ -334,6 +337,7 @@ it("Pin 11a: after sign-in verify, sessionStorage has the handle and localStorag
     throw new Error(`unexpected ${url}`);
   });
 
+  installCommunitiesList(["parish"]);
   await showSignIn();
   fireEvent.change(screen.getByRole("textbox", { name: "Email" }), { target: { value: EMAIL } });
   fireEvent.click(screen.getByRole("button", { name: "Send code" }));
@@ -526,6 +530,7 @@ it("signs in with a passkey and opens Users and Roles", async () => {
     throw new Error(`unexpected ${url}`);
   });
 
+  installCommunitiesList(["parish"]);
   await showSignIn();
   await act(async () => {
     fireEvent.click(screen.getByRole("button", { name: "Sign in with a passkey" }));

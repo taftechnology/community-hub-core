@@ -7,6 +7,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { bulletinsCsv } from "./bulletins-csv";
+import { communitiesLoaded } from "./test-support/communities-list";
 import {
   cleanup,
   DELETE,
@@ -122,6 +123,7 @@ describe("Bulletins list", () => {
     let release: (r: Response) => void = () => {};
     installApi({ [LIST]: () => new Promise<Response>((resolve) => (release = resolve)) });
     renderBulletins();
+    await communitiesLoaded();
     expect(screen.getByText("Loading...")).toBeTruthy();
     await act(async () => {
       release(json(200, listBody([])));

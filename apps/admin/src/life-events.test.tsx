@@ -6,6 +6,7 @@ import type { LifeEvent, LifeEventType } from "./api";
 import { ChildViewProvider } from "./child-view";
 import { CommunityProvider, useCommunity } from "./community";
 import { LifeEventsPanel } from "./life-events";
+import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 
 function resultIds(
   results: axe.AxeResults,
@@ -39,6 +40,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     } = {},
   ) {
     sessionStorage.setItem("community-hub.community", props.slug ?? SLUG);
+    installCommunitiesList([props.slug ?? SLUG]);
     return render(
       <CommunityProvider>
         <LifeEventsPanel
@@ -517,11 +519,13 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     }
 
     sessionStorage.setItem("community-hub.community", "comm-one");
+    installCommunitiesList(["comm-one", "comm-two"]);
     render(
       <CommunityProvider>
         <Switcher />
       </CommunityProvider>,
     );
+    await communitiesLoaded();
 
     fireEvent.click(screen.getByRole("button", { name: "Switch to comm-two" }));
 
@@ -716,6 +720,7 @@ describe("LifeEventsPanel unit and accessibility tests", () => {
     });
 
     const { container } = renderPanel();
+    await communitiesLoaded();
 
     const skeleton = container.querySelector('[data-slot="skeleton"]');
     expect(skeleton).not.toBeNull();
@@ -897,6 +902,7 @@ describe("LifeEventsPanel for a child (ADR 0017)", () => {
         child
       />
     );
+    installCommunitiesList([SLUG]);
     return render(
       <CommunityProvider>
         {props.withProvider === false ? panel : <ChildViewProvider>{panel}</ChildViewProvider>}
