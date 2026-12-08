@@ -2,7 +2,7 @@ import type { Page } from "@playwright/test";
 
 import { readMessage } from "../../src/inbox.js";
 import type { JourneyContext } from "../../src/journey.js";
-import { openAdminRoot } from "../../src/screens.js";
+import { openAdmin } from "../../src/screens.js";
 import { openSettingsScreen } from "./sign-in.js";
 
 const ROLE_LABELS = { staff: "Staff", community_admin: "Community Admin" } as const;
@@ -51,7 +51,7 @@ export async function openInvitation(page: Page, ctx: JourneyContext): Promise<v
   if (fragment === undefined || !isInviteFragment(fragment)) {
     throw new Error("this identity has no usable invitation");
   }
-  await openAdminRoot(page, ctx.adminUrl, fragment);
+  await openAdmin(page, ctx.adminUrl, "/", fragment);
 }
 
 export async function acceptInvitation(page: Page): Promise<void> {

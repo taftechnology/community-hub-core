@@ -3,7 +3,7 @@ import type { Page } from "@playwright/test";
 import { captureBackupCodes, captureTotpStart } from "../../src/capture.js";
 import { readMessage } from "../../src/inbox.js";
 import type { JourneyContext } from "../../src/journey.js";
-import { goToScreen, openAdminRoot } from "../../src/screens.js";
+import { goToScreen } from "../../src/screens.js";
 
 // Steps shared by the sign-in journeys. Every value read (email code, TOTP code, backup code) goes
 // from the inbox, the store or the clock straight into a field. Nothing is returned for printing.
@@ -113,16 +113,16 @@ export async function secondFactorWithBackupCode(page: Page, ctx: JourneyContext
 }
 
 /**
- * Signs out, then comes back to the sign-in form by the admin root. The admin ends a session by
- * loading `/sign-in` afresh (apps/admin/src/sign-out.ts), which a hosted admin with no rewrite
- * answers 403, so the form is reached from the root, as every other sign-in is.
+ * Signs out. The admin ends a session by loading `/sign-in` afresh (apps/admin/src/sign-out.ts).
+ * The hosted admin answers that path with the app, as it does every page path, so the step waits
+ * for the address and then for the sign-in form, and the next step signs in on it. It opens
+ * nothing itself: a second navigation here would hide a `/sign-in` that fails to load.
  */
-export async function signOut(page: Page, ctx: JourneyContext): Promise<void> {
+export async function signOut(page: Page): Promise<void> {
   await page.getByRole("button", { name: "Account", exact: true }).click();
   await page.getByRole("menuitem", { name: "Sign out", exact: true }).click();
   await page.waitForURL((url) => url.pathname === "/sign-in", { timeout: STEP_TIMEOUT_MS });
-  await openAdminRoot(page, ctx.adminUrl);
-  await openSignIn(page);
+  await page.getByLabel("Email", { exact: true }).waitFor({ timeout: STEP_TIMEOUT_MS });
 }
 
 /** Settings screens sit under a collapsible "Settings" group in the nav. */
@@ -133,5 +133,3 @@ export async function openSettingsScreen(page: Page, label: string): Promise<voi
   }
   await goToScreen(page, label);
 }
-
-export { openAdminRoot };

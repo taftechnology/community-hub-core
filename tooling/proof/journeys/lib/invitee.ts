@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import type { JourneyContext } from "../../src/journey.js";
-import { openAdminRoot } from "../../src/screens.js";
+import { openAdmin } from "../../src/screens.js";
 import { setCommunity } from "./community.js";
 import { acceptInvitation, openInvitation } from "./invite.js";
 import {
@@ -40,7 +40,7 @@ export async function startAsInvitee(page: Page, ctx: JourneyContext): Promise<v
  * authenticator code. Uses one email-code start, which the journey declares.
  */
 export async function signInAsOwner(page: Page, ctx: JourneyContext): Promise<void> {
-  await openAdminRoot(page, ctx.adminUrl);
+  await openAdmin(page, ctx.adminUrl);
   await openSignIn(page);
   await signInWithEmailCode(page, ctx);
   await secondFactorWithAuthenticator(page, ctx);

@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 
-import { FAKE_ADMIN_URL, fakeContext } from "./fake-context.js";
 import { fakePage } from "./fake-page.js";
 import { openSignIn, signOut } from "./sign-in.js";
 
@@ -16,7 +15,7 @@ describe("openSignIn", () => {
 });
 
 describe("signOut", () => {
-  it("waits for the admin's own load of /sign-in, comes back by the root, and opens the form", async () => {
+  it("waits for the admin's own load of /sign-in and then for the sign-in form, with no second navigation", async () => {
     const { page, log, setUrl } = fakePage({
       onClick: {
         'role(menuitem,"Sign out",exact)': () => {
@@ -24,21 +23,25 @@ describe("signOut", () => {
         },
       },
     });
-    await signOut(page, fakeContext());
+    await signOut(page);
     expect(log).toEqual([
       'click role(button,"Account",exact)',
       'click role(menuitem,"Sign out",exact)',
       "waitForURL",
-      "goto",
-      `click ${SIGN_IN_LINK}`,
       `waitFor ${EMAIL_FIELD}`,
     ]);
+    expect(log).not.toContain("goto");
   });
 
-  it("opens only the admin root, never the path it left by", async () => {
-    const { page, setUrl } = fakePage();
-    setUrl("https://admin.example.test/sign-in");
-    await signOut(page, fakeContext());
-    expect(page.url()).toBe(FAKE_ADMIN_URL);
+  it("ends on the page the admin loaded, not on one it opened", async () => {
+    const { page, setUrl } = fakePage({
+      onClick: {
+        'role(menuitem,"Sign out",exact)': () => {
+          setUrl("https://admin.example.test/sign-in");
+        },
+      },
+    });
+    await signOut(page);
+    expect(page.url()).toBe("https://admin.example.test/sign-in");
   });
 });

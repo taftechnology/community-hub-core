@@ -7,7 +7,7 @@ import {
 } from "./lib/sign-in.js";
 import { setCommunity } from "./lib/community.js";
 import { inviteUsers } from "./lib/invite.js";
-import { openAdminRoot } from "../src/screens.js";
+import { openAdmin } from "../src/screens.js";
 
 /** Journey 1: the owner signs in with the set-up code, sets up TOTP, and invites every later user. */
 export const authOwner: Journey = {
@@ -19,7 +19,7 @@ export const authOwner: Journey = {
   allow: { console: [], requests: [] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
-    await openAdminRoot(page, ctx.adminUrl);
+    await openAdmin(page, ctx.adminUrl);
     await openSignIn(page);
     await signInWithEmailCode(page, ctx);
     await enterSetupCode(page, ctx);

@@ -13,7 +13,7 @@ import {
   checkNoSidewaysScroll,
   contextOptions,
   failureScreenshot,
-  openAdminRoot,
+  openAdmin,
 } from "./screens.js";
 
 // `pnpm proof selftest`: runs screens.ts in a real Chromium against pages served from this
@@ -80,7 +80,7 @@ export async function selftest(out: Out): Promise<boolean> {
   try {
     const context = await browser.newContext(contextOptions("dark"));
     const page = await context.newPage();
-    await openAdminRoot(page, origin);
+    await openAdmin(page, origin);
     const clean = await checkAxe(page);
     const cleanScroll = await checkNoSidewaysScroll(page);
     await page.goto(`${origin}/missing-label`);

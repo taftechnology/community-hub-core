@@ -4,8 +4,11 @@ import type { AddressInfo } from "node:net";
 import { extname, join, normalize, resolve, sep } from "node:path";
 
 // A small static server for the rehearsal's admin build. It serves one folder on 127.0.0.1 and
-// falls back to index.html for any path that is not a file, as the admin's single-page routing
-// needs. It has no dependency and never serves anything outside the folder.
+// follows the same four rules as the hosted admin's CloudFront function
+// (infra/modules/aws-admin-static/spa-rewrite.js), so the rehearsal mirrors staging: a page path
+// answers index.html, and a missing file (an asset, or any name with a dot) answers 404. The rules
+// are written out here, not imported, because that file is a CloudFront script with no modules.
+// The server has no dependency and never serves anything outside the folder.
 
 const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -49,18 +52,31 @@ export function fileFor(root: string, urlPath: string): string | undefined {
   return existsSync(candidate) && statSync(candidate).isFile() ? candidate : undefined;
 }
 
+/**
+ * The path the hosted admin looks up for a request, by the CloudFront function's rules, applied to
+ * the path as sent (not decoded) and in order: `/` is `index.html` (the distribution's default root
+ * object); a path under `/assets/` is looked up as it is; a last segment holding `.` or `%2e` in
+ * any letter case is looked up as it is; anything else is `/index.html`. The query is ignored.
+ */
+export function lookupPath(rawUrl: string): string {
+  const uri = rawUrl.split("?")[0] ?? "";
+  if (uri === "/") {
+    return "/index.html";
+  }
+  if (uri.startsWith("/assets/")) {
+    return uri;
+  }
+  const last = uri.slice(uri.lastIndexOf("/") + 1);
+  if (last.includes(".") || last.toLowerCase().includes("%2e")) {
+    return uri;
+  }
+  return "/index.html";
+}
+
 export async function serveStatic(root: string): Promise<StaticServer> {
-  const index = join(resolve(root), "index.html");
   const server: Server = createServer((req, res) => {
-    const target = fileFor(root, req.url ?? "/");
-    const escaped =
-      target === undefined && /(^|[/\\])\.\.([/\\]|$)/.test(decodeURIComponentSafe(req.url ?? "/"));
-    if (escaped) {
-      res.writeHead(404).end();
-      return;
-    }
-    const file = target ?? index;
-    if (!existsSync(file)) {
+    const file = fileFor(root, lookupPath(req.url ?? "/"));
+    if (file === undefined) {
       res.writeHead(404).end();
       return;
     }
@@ -87,12 +103,4 @@ export async function serveStatic(root: string): Promise<StaticServer> {
         server.closeAllConnections();
       }),
   };
-}
-
-function decodeURIComponentSafe(text: string): string {
-  try {
-    return decodeURIComponent(text);
-  } catch {
-    return text;
-  }
 }
