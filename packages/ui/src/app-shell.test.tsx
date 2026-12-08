@@ -56,4 +56,17 @@ describe("AppShell", () => {
     expect(main?.className).toContain("lg:p-(--ch-space-6)");
     expect(main?.className).toContain("overflow-auto");
   });
+
+  it("makes the scrollable main area keyboard focusable with a visible focus ring (WCAG 2.1.1)", () => {
+    const { container } = render(
+      <AppShell sidebar={<div>Sidebar</div>} topBar={<div>TopBar</div>}>
+        <div>Content</div>
+      </AppShell>,
+    );
+
+    const main = container.querySelector("main");
+    expect(main?.getAttribute("tabindex")).toBe("0");
+    expect(main?.className).toContain("focus-visible:outline-2");
+    expect(main?.className).toContain("focus-visible:outline-ring");
+  });
 });
