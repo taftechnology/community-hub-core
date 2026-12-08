@@ -103,6 +103,10 @@ export function fakePage(options: FakeOptions = {}): FakePage {
     reload: async () => void log.push("reload"),
     route: async (pattern: string) => void log.push(`route ${pattern}`),
     evaluate: async () => void log.push("evaluate"),
+    waitForResponse: async () => {
+      log.push("waitForResponse");
+      return {};
+    },
     waitForLoadState: async () => void log.push("waitForLoadState"),
     waitForURL: async (matches: (url: URL) => boolean) => {
       log.push("waitForURL");

@@ -77,6 +77,27 @@ describe("people-contacts", () => {
   });
 });
 
+describe("people-contacts, opened directly", () => {
+  const CONTACTS_HEADING = 'role(heading,"All Contacts")';
+  it("loads /contacts directly, waits for its heading, then runs the screen checks", async () => {
+    let checks = 0;
+    const ctx = withInvitation();
+    ctx.checkScreens = async () => {
+      checks += 1;
+    };
+    const { page, log } = fakePage();
+    await peopleContacts.run(page, ctx);
+    expect(page.url()).toBe("https://admin.example.test/contacts");
+    const last = log.lastIndexOf("goto");
+    // The restore and the summary it triggers can still be in flight when the last row shows. They
+    // are awaited before the direct load, or the navigation aborts them as failed requests.
+    expect(log.slice(0, last).filter((entry) => entry === "waitForResponse")).toHaveLength(2);
+    expect(log.slice(last + 1).some((entry) => entry === `waitFor ${CONTACTS_HEADING}`)).toBe(true);
+    // Two checks in the journey as it stood, and one for the direct load.
+    expect(checks).toBe(3);
+  });
+});
+
 describe("billing", () => {
   it("accepts the State row or the invoice sentence, since a community with no billing account is on invoice", async () => {
     const { page, log } = fakePage();

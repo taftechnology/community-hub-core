@@ -1,7 +1,7 @@
 import type { Page } from "@playwright/test";
 
 import type { JourneyContext } from "../../src/journey.js";
-import { openAdminRoot } from "../../src/screens.js";
+import { openAdmin } from "../../src/screens.js";
 import { setCommunity } from "./community.js";
 import { openSettingsScreen } from "./sign-in.js";
 
@@ -52,7 +52,7 @@ async function reloadUntil(
       throw failure();
     }
     // The token and the community slug are in session storage, so a reload keeps both.
-    await openAdminRoot(page, ctx.adminUrl);
+    await openAdmin(page, ctx.adminUrl);
     await setCommunity(page, ctx);
     await afterReload();
   }

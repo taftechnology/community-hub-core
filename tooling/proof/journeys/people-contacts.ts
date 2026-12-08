@@ -1,6 +1,8 @@
 import type { Page } from "@playwright/test";
 
 import type { Journey } from "../src/journey.js";
+import { openAdmin } from "../src/screens.js";
+import { setCommunity } from "./lib/community.js";
 import { startAsInvitee } from "./lib/invitee.js";
 import { openNavScreen } from "./lib/nav.js";
 import { waitForPlan } from "./lib/plan.js";
@@ -61,6 +63,13 @@ export const peopleContacts: Journey = {
     const restore = page.getByRole("button", { name: `Restore ${full}`, exact: true });
     await restore.waitFor({ timeout: STEP_MS });
     await ctx.checkScreens(page);
+    // The restore, and the summary the screen asks for after it, can still be in flight when the
+    // last row shows. Hold them so the direct load below does not abort them.
+    const answered = ["/v1/people/restore", "/v1/people/summary"].map((path) =>
+      page.waitForResponse((response) => new URL(response.url()).pathname === path, {
+        timeout: STEP_MS,
+      }),
+    );
     await restore.click();
     await restore.waitFor({ state: "detached", timeout: STEP_MS });
 
@@ -69,5 +78,14 @@ export const peopleContacts: Journey = {
     await page
       .getByRole("button", { name: `View ${full}`, exact: true })
       .waitFor({ timeout: STEP_MS });
+
+    // A page path loads the app, on every target: the local static server and the hosted
+    // distribution both rewrite it to index.html. Open the screen directly: a reload keeps the
+    // session, and the page must load clean.
+    await Promise.all(answered);
+    await openAdmin(page, ctx.adminUrl, "/contacts");
+    await setCommunity(page, ctx);
+    await page.getByRole("heading", { name: "All Contacts" }).waitFor({ timeout: STEP_MS });
+    await ctx.checkScreens(page);
   },
 };
