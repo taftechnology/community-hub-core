@@ -582,6 +582,13 @@ async function readLiveGrants(
   return grants;
 }
 
+// Only platform_admin and platform_security manage the roster; platform_support does not.
+function assertCanManage(actorRoles: ReadonlySet<PlatformRoleKey>): void {
+  if (!actorRoles.has("platform_admin") && !actorRoles.has("platform_security")) {
+    throw new IdentityError("forbidden");
+  }
+}
+
 // D1: anything that involves platform_security needs an actor who holds it.
 function assertD1(actorRoles: ReadonlySet<PlatformRoleKey>, involvesSecurity: boolean): void {
   if (involvesSecurity && !actorRoles.has("platform_security")) {
@@ -646,9 +653,7 @@ export async function grantOperatorAs(
     throw new IdentityError("self");
   }
   const earlyRoles = await readActiveRoles(sql, input.actorUserId);
-  if (earlyRoles.size === 0) {
-    throw new IdentityError("forbidden");
-  }
+  assertCanManage(earlyRoles);
   assertD1(earlyRoles, requestsSecurity);
 
   const targetUserId =
@@ -660,9 +665,7 @@ export async function grantOperatorAs(
   await sql.begin(async (tx) => {
     await lockOperatorRoster(tx);
     const actorRoles = await readActiveRoles(tx, input.actorUserId);
-    if (actorRoles.size === 0) {
-      throw new IdentityError("forbidden");
-    }
+    assertCanManage(actorRoles);
     if (targetUserId === input.actorUserId) {
       throw new IdentityError("self");
     }
@@ -713,9 +716,7 @@ export async function revokeOperatorAs(sql: Sql, rawInput: RevokeOperatorAsInput
   await sql.begin(async (tx) => {
     await lockOperatorRoster(tx);
     const actorRoles = await readActiveRoles(tx, input.actorUserId);
-    if (actorRoles.size === 0) {
-      throw new IdentityError("forbidden");
-    }
+    assertCanManage(actorRoles);
     if (input.targetUserId === input.actorUserId) {
       throw new IdentityError("self");
     }

@@ -474,6 +474,16 @@ describe("console operator writes", () => {
       );
     });
 
+    it("refuses forbidden when the actor holds only platform_support", async () => {
+      const actor = await seedOperator("support", ["platform_support"]);
+      const before = await userCount();
+      await expectIdentityError(
+        grantAs(actor, `new-${randomUUID().slice(0, 8)}@example.test`, ["platform_support"]),
+        "forbidden",
+      );
+      expect(await userCount()).toBe(before);
+    });
+
     it("refuses a ticket outside the format", async () => {
       const actor = await seedOperator("actor", ["platform_admin"]);
       await expectIdentityError(
@@ -586,6 +596,13 @@ describe("console operator writes", () => {
       const actor = await seedOperator("actor", ["platform_admin"]);
       await seedOperator("other-sec", ["platform_security"]);
       const target = await seedOperator("target", ["platform_security"], { passkeys: 2 });
+      await expectIdentityError(revokeAs(actor, target), "forbidden");
+      expect(await opsPasskeyCount(target.userId)).toBe(2);
+    });
+
+    it("refuses forbidden when the actor holds only platform_support", async () => {
+      const actor = await seedOperator("support", ["platform_support"]);
+      const target = await seedOperator("target", ["platform_support"], { passkeys: 2 });
       await expectIdentityError(revokeAs(actor, target), "forbidden");
       expect(await opsPasskeyCount(target.userId)).toBe(2);
     });
