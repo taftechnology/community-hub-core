@@ -398,3 +398,28 @@ export function unsuspendDialogDescription(community: string, withStripe: boolea
     ? `${base} Stripe collection resumes. Invoices raised while it was suspended stay as drafts in Stripe: finalise or delete them in the Stripe Dashboard.`
     : base;
 }
+
+// The Audit page (spec "ops-operators")
+export const AUDIT_HEADING = "Audit";
+export const AUDIT_INTRO_MESSAGE =
+  "What operators did, newest first. It shows the last 30 days; Load more goes further back. IDs only, never addresses.";
+export const AUDIT_TABLE_LABEL = "Operator events";
+export const AUDIT_COLUMN_WHEN = "When";
+export const AUDIT_COLUMN_ACTION = "Action";
+export const AUDIT_COLUMN_ACTOR = "Actor";
+export const AUDIT_COLUMN_SUBJECT = "Subject";
+export const AUDIT_COLUMN_ROLE = "Role";
+export const AUDIT_COLUMN_TICKET = "Ticket";
+export const AUDIT_COLUMN_REQUEST = "Request";
+export const AUDIT_NOT_FROM_CONSOLE = "Not from the console";
+export const AUDIT_NONE = "None";
+export const AUDIT_FILTER_FORM_LABEL = "Filter the audit";
+export const AUDIT_FILTER_ID_LABEL = "Operator or person ID";
+export const AUDIT_FILTER_ID_HINT = "Matches the actor, the subject and the target.";
+export const AUDIT_FILTER_ID_INVALID_MESSAGE =
+  "Enter a full ID, for example from the Operators page.";
+export const AUDIT_ROUTINE_LABEL = "Include routine sign-ins and sign-outs";
+export const AUDIT_APPLY_LABEL = "Apply filters";
+export const AUDIT_LOAD_MORE_LABEL = "Load more";
+export const AUDIT_LOADING_MESSAGE = "Loading events.";
+export const AUDIT_EMPTY_MESSAGE = "No events match these filters.";

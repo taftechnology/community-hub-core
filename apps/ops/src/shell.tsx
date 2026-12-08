@@ -13,6 +13,7 @@ import {
 } from "./auth-state.js";
 import type { OpsDeps } from "./deps.js";
 import {
+  AUDIT_HEADING,
   CHECKING_SESSION_MESSAGE,
   COMMUNITY_TYPES_HEADING,
   GENERIC_ERROR_MESSAGE,
@@ -36,6 +37,7 @@ import { NewCommunity } from "./new-community.js";
 import { Organisation } from "./organisation.js";
 import { CommunityTypes } from "./community-types.js";
 import { Operators } from "./operators.js";
+import { Audit } from "./audit.js";
 
 function DirectoryRoute() {
   const { status } = useAuthState();
@@ -91,6 +93,7 @@ function communityCapsFrom(body: unknown): CommunityCaps {
 // Seeing, granting and revoking operators belong to `platform_admin` and `platform_security`;
 // recovering one belongs to `platform_security` alone.
 const SECURITY_ROLE = "platform_security";
+const SUPPORT_ROLE = "platform_support";
 
 function operatorCapsFrom(body: unknown): OperatorCaps {
   const either = (permission: string) =>
@@ -99,10 +102,16 @@ function operatorCapsFrom(body: unknown): OperatorCaps {
     view: either("ops.operators.view"),
     manage: either("ops.operators.manage"),
     recover: grants(body, SECURITY_ROLE, "ops.operators.recover"),
+    audit: either("ops.audit.view") || grants(body, SUPPORT_ROLE, "ops.audit.view"),
   };
 }
 
-const NO_OPERATOR_CAPS: OperatorCaps = { view: false, manage: false, recover: false };
+const NO_OPERATOR_CAPS: OperatorCaps = {
+  view: false,
+  manage: false,
+  recover: false,
+  audit: false,
+};
 
 function NewCommunityRoute({ deps }: { deps: OpsDeps }) {
   const { status, communityCaps } = useAuthState();
@@ -190,6 +199,23 @@ function OperatorsRoute({ deps }: { deps: OpsDeps }) {
   }
 
   return <Operators deps={deps} />;
+}
+
+function AuditRoute() {
+  const { status, operatorCaps } = useAuthState();
+
+  if (status === "signed-out") {
+    return <Navigate to="/sign-in" replace />;
+  }
+  // An operator without the permission never sees the page; they land on the directory.
+  if (operatorCaps === undefined) {
+    return null;
+  }
+  if (!operatorCaps.audit) {
+    return <Navigate to="/" replace />;
+  }
+
+  return <Audit />;
 }
 
 function SignInRoute({ deps }: { deps: OpsDeps }) {
@@ -373,6 +399,11 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
                   {OPERATORS_HEADING}
                 </a>
               )}
+              {operatorCaps?.audit === true && (
+                <a href="#/audit" className="text-sm font-medium text-foreground hover:underline">
+                  {AUDIT_HEADING}
+                </a>
+              )}
               {canResetSecondFactor === true && (
                 <a
                   href="#/second-factor-reset"
@@ -453,6 +484,10 @@ export function createOpsRouter(deps: OpsDeps) {
         {
           path: "/operators",
           element: <OperatorsRoute deps={deps} />,
+        },
+        {
+          path: "/audit",
+          element: <AuditRoute />,
         },
         {
           path: "/second-factor-reset",

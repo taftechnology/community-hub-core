@@ -27,6 +27,8 @@ export type OperatorCaps = {
   view: boolean;
   manage: boolean;
   recover: boolean;
+  // Reading the operator audit record. All three platform roles may.
+  audit: boolean;
 };
 
 export type AuthContextValue = {
