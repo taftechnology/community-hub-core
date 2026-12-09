@@ -15,7 +15,7 @@ import {
   maskSelectors,
   statusInMessage,
   newScreenContext,
-  openAdminRoot,
+  openAdmin,
   summariseAxe,
   textMaskPatterns,
 } from "./screens.js";
@@ -291,30 +291,62 @@ describe("navigation", () => {
     },
   );
 
-  it("opens the admin at its root only", async () => {
+  it("opens the admin at its root by default", async () => {
     const { page, log } = fakeNavPage();
-    await openAdminRoot(page, "https://admin.example.invalid");
-    await openAdminRoot(page, "https://admin.example.invalid/");
+    await openAdmin(page, "https://admin.example.invalid");
+    await openAdmin(page, "https://admin.example.invalid/");
     expect(log).toEqual([
       "goto https://admin.example.invalid/",
       "goto https://admin.example.invalid/",
     ]);
   });
 
+  it.each(["/contacts", "/contacts/", "/settings/users", "/groups/abc", "/sign-in"])(
+    "opens the page path %s on the admin's own origin",
+    async (path) => {
+      const { page, log } = fakeNavPage();
+      await openAdmin(page, "https://admin.example.invalid/", path);
+      expect(log).toEqual([`goto https://admin.example.invalid${path}`]);
+    },
+  );
+
+  it("opens a page path together with a fragment", async () => {
+    const { page, log } = fakeNavPage();
+    await openAdmin(page, "https://admin.example.invalid/", "/contacts", "#a");
+    expect(log).toEqual(["goto https://admin.example.invalid/contacts#a"]);
+  });
+
+  it.each([
+    "contacts",
+    "",
+    "//other.example.invalid/x",
+    "https://other.example.invalid/x",
+    "/../x",
+    "/a/../b",
+    "/..",
+    "/a?b=1",
+    "/a#b",
+    "/a\\b",
+  ])("refuses the path %j", async (path) => {
+    const { page, log } = fakeNavPage();
+    await expect(openAdmin(page, "https://admin.example.invalid/", path)).rejects.toThrow("path");
+    expect(log).toEqual([]);
+  });
+
   it.each(["x", "/settings", "invite=x", "?a=1"])(
     "refuses a fragment that does not start with #: %s",
     async (fragment) => {
       const { page, log } = fakeNavPage();
-      await expect(openAdminRoot(page, "https://admin.example.invalid/", fragment)).rejects.toThrow(
-        "fragment",
-      );
+      await expect(
+        openAdmin(page, "https://admin.example.invalid/", "/", fragment),
+      ).rejects.toThrow("fragment");
       expect(log).toEqual([]);
     },
   );
 
   it("opens the root with a fragment that starts with #", async () => {
     const { page, log } = fakeNavPage();
-    await openAdminRoot(page, "https://admin.example.invalid/", "#a");
+    await openAdmin(page, "https://admin.example.invalid/", "/", "#a");
     expect(log).toEqual(["goto https://admin.example.invalid/#a"]);
   });
 
@@ -322,9 +354,9 @@ describe("navigation", () => {
     "https://admin.example.invalid/settings",
     "https://admin.example.invalid/#invite=x",
     "https://admin.example.invalid/?a=1",
-  ])("refuses to open %s", async (url) => {
+  ])("refuses an admin address that already holds a path, query or fragment: %s", async (url) => {
     const { page, log } = fakeNavPage();
-    await expect(openAdminRoot(page, url)).rejects.toThrow();
+    await expect(openAdmin(page, url)).rejects.toThrow();
     expect(log).toEqual([]);
   });
 });

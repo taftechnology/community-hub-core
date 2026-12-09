@@ -7,12 +7,22 @@ import {
   DIRECTORY_COLUMN_KIND,
   DIRECTORY_COLUMN_ORGANISATION,
   DIRECTORY_COLUMN_REGION,
+  DIRECTORY_COLUMN_STATUS,
+  DIRECTORY_COLUMN_TYPE,
   DIRECTORY_EMPTY_MESSAGE,
   DIRECTORY_FORBIDDEN_MESSAGE,
   DIRECTORY_LOAD_ERROR_MESSAGE,
   DIRECTORY_LOADING_MESSAGE,
+  DIRECTORY_NEW_COMMUNITY_LABEL,
+  DIRECTORY_NO_MATCH_MESSAGE,
+  DIRECTORY_NO_NAME_MESSAGE,
+  DIRECTORY_STATUS_FILTER_LABEL,
+  DIRECTORY_SUSPENDED_LABEL,
   DIRECTORY_TABLE_CAPTION,
   DIRECTORY_TRUNCATED_MESSAGE,
+  DIRECTORY_TYPE_FILTER_LABEL,
+  KIND_SEVERAL_LABEL,
+  KIND_SINGLE_LABEL,
   SESSION_ENDED_MESSAGE,
   TRY_AGAIN_BUTTON_LABEL,
 } from "./messages.js";
@@ -33,17 +43,33 @@ const sampleDirectory = {
     {
       id: org1Id,
       slug: "org-alpha",
-      kind: "parish",
+      name: "Alpha Parish Group",
+      kind: "explicit",
       region: "ap-southeast-2",
       communities: [
-        { id: comm1Id, slug: "community-one" },
-        { id: comm2Id, slug: "community-two" },
+        {
+          id: comm1Id,
+          slug: "community-one",
+          name: "St Mary",
+          typeKey: "church",
+          typeLabel: "Parish / church",
+          suspended: false,
+        },
+        {
+          id: comm2Id,
+          slug: "community-two",
+          name: null,
+          typeKey: "school",
+          typeLabel: "School",
+          suspended: true,
+        },
       ],
     },
     {
       id: org2Id,
       slug: "org-beta",
-      kind: "diocese",
+      name: null,
+      kind: "implicit",
       region: "ap-southeast-2",
       communities: [],
     },
@@ -51,12 +77,21 @@ const sampleDirectory = {
   truncated: false,
 };
 
+const adminMe = {
+  status: 200,
+  body: { roles: ["platform_admin"] },
+};
+const supportMe = {
+  status: 200,
+  body: { roles: ["platform_support"] },
+};
+
 describe("Directory screen", () => {
   afterEach(() => {
     history.replaceState(null, "", "#/");
   });
 
-  it("renders two organisations with communities in server order and no id in DOM", async () => {
+  it("renders names, kind in words, type and status, one row per community, and no community id", async () => {
     const deps = stubDeps({
       "GET /v1/ops/me": signedInMe,
       "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
@@ -66,42 +101,111 @@ describe("Directory screen", () => {
 
     await screen.findByRole("heading", { level: 1, name: "Directory" });
     const table = await screen.findByRole("table");
-    expect(table).not.toBeNull();
     expect(within(table).getByText(DIRECTORY_TABLE_CAPTION)).not.toBeNull();
-    expect(
-      within(table).getByRole("columnheader", { name: DIRECTORY_COLUMN_ORGANISATION }),
-    ).not.toBeNull();
-    expect(within(table).getByRole("columnheader", { name: DIRECTORY_COLUMN_KIND })).not.toBeNull();
-    expect(
-      within(table).getByRole("columnheader", { name: DIRECTORY_COLUMN_REGION }),
-    ).not.toBeNull();
-    expect(
-      within(table).getByRole("columnheader", { name: DIRECTORY_COLUMN_COMMUNITIES }),
-    ).not.toBeNull();
+    for (const name of [
+      DIRECTORY_COLUMN_ORGANISATION,
+      DIRECTORY_COLUMN_KIND,
+      DIRECTORY_COLUMN_REGION,
+      DIRECTORY_COLUMN_COMMUNITIES,
+      DIRECTORY_COLUMN_TYPE,
+      DIRECTORY_COLUMN_STATUS,
+    ]) {
+      expect(within(table).getByRole("columnheader", { name })).not.toBeNull();
+    }
 
+    // Header, two communities of org-alpha, and org-beta with none.
     const rows = within(table).getAllByRole("row");
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
 
-    // Row 1: org-alpha
-    expect(within(rows[1]!).getByText("org-alpha")).not.toBeNull();
-    expect(within(rows[1]!).getByText("parish")).not.toBeNull();
+    // Row 1: org-alpha, first community. Named, so its slug is shown beneath.
+    expect(within(rows[1]!).getByRole("link", { name: "Alpha Parish Group" })).not.toBeNull();
+    expect(within(rows[1]!).getByText(KIND_SEVERAL_LABEL)).not.toBeNull();
     expect(within(rows[1]!).getByText("ap-southeast-2")).not.toBeNull();
-    const commListItems = within(rows[1]!).getAllByRole("listitem");
-    expect(commListItems).toHaveLength(2);
-    expect(commListItems[0]!.textContent).toBe("community-one");
-    expect(commListItems[1]!.textContent).toBe("community-two");
+    expect(within(rows[1]!).getByText("St Mary")).not.toBeNull();
+    expect(within(rows[1]!).getByText("community-one")).not.toBeNull();
+    expect(within(rows[1]!).getByText("Parish / church")).not.toBeNull();
+    expect(within(rows[1]!).queryByText(DIRECTORY_SUSPENDED_LABEL)).toBeNull();
 
-    // Row 2: org-beta
-    expect(within(rows[2]!).getByText("org-beta")).not.toBeNull();
-    expect(within(rows[2]!).getByText("diocese")).not.toBeNull();
-    expect(within(rows[2]!).getByText("ap-southeast-2")).not.toBeNull();
-    expect(within(rows[2]!).queryAllByRole("listitem")).toHaveLength(0);
+    // Row 2: a community from before names existed shows its slug, "No name yet" and "Suspended".
+    // The organisation's cells repeat for screen readers only, without a second link.
+    expect(within(rows[2]!).queryByRole("link")).toBeNull();
+    expect(within(rows[2]!).getByText("community-two")).not.toBeNull();
+    expect(within(rows[2]!).getByText(DIRECTORY_NO_NAME_MESSAGE)).not.toBeNull();
+    expect(within(rows[2]!).getByText("School")).not.toBeNull();
+    expect(within(rows[2]!).getByText(DIRECTORY_SUSPENDED_LABEL)).not.toBeNull();
 
-    // No id string appears in the DOM
-    expect(document.body.innerHTML).not.toContain(org1Id);
-    expect(document.body.innerHTML).not.toContain(org2Id);
+    // Row 3: org-beta has no name and one community-less row.
+    expect(within(rows[3]!).getByRole("link", { name: "org-beta" })).not.toBeNull();
+    expect(within(rows[3]!).getByText(DIRECTORY_NO_NAME_MESSAGE)).not.toBeNull();
+    expect(within(rows[3]!).getByText(KIND_SINGLE_LABEL)).not.toBeNull();
+
+    // An organisation links by its id only; no community id is in the page at all.
+    expect(
+      within(rows[1]!).getByRole("link", { name: "Alpha Parish Group" }).getAttribute("href"),
+    ).toBe(`#/organisations/${org1Id}`);
+    expect(within(rows[3]!).getByRole("link", { name: "org-beta" }).getAttribute("href")).toBe(
+      `#/organisations/${org2Id}`,
+    );
     expect(document.body.innerHTML).not.toContain(comm1Id);
     expect(document.body.innerHTML).not.toContain(comm2Id);
+    expect(document.body.textContent).not.toContain(org1Id);
+    expect(document.body.textContent).not.toContain(org2Id);
+  });
+
+  it("filters by type and by suspended, in the browser, without another request", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    const directoryCalls = () => deps.calls.filter((c) => c.path === "/v1/ops/directory").length;
+    expect(directoryCalls()).toBe(1);
+
+    fireEvent.change(screen.getByLabelText(DIRECTORY_TYPE_FILTER_LABEL), {
+      target: { value: "school" },
+    });
+    let table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).getByText("School")).not.toBeNull();
+    expect(within(table).queryByText("St Mary")).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(DIRECTORY_TYPE_FILTER_LABEL), {
+      target: { value: "church" },
+    });
+    fireEvent.change(screen.getByLabelText(DIRECTORY_STATUS_FILTER_LABEL), {
+      target: { value: "suspended" },
+    });
+    // No suspended community is a church.
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText(DIRECTORY_NO_MATCH_MESSAGE)).not.toBeNull();
+
+    fireEvent.change(screen.getByLabelText(DIRECTORY_TYPE_FILTER_LABEL), {
+      target: { value: "" },
+    });
+    table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).getByText(DIRECTORY_SUSPENDED_LABEL)).not.toBeNull();
+    expect(directoryCalls()).toBe(1);
+  });
+
+  it("shows New community to platform_admin only", async () => {
+    const adminDeps = stubDeps({
+      "GET /v1/ops/me": adminMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    const first = renderAt("#/", adminDeps);
+    await screen.findByRole("table");
+    await screen.findByRole("button", { name: DIRECTORY_NEW_COMMUNITY_LABEL });
+    first.unmount();
+
+    const supportDeps = stubDeps({
+      "GET /v1/ops/me": supportMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", supportDeps);
+    await screen.findByRole("table");
+    expect(screen.queryByRole("button", { name: DIRECTORY_NEW_COMMUNITY_LABEL })).toBeNull();
   });
 
   it("truncated: true shows the notice", async () => {

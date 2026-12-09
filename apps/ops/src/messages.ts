@@ -118,6 +118,86 @@ export const SETUP_NOT_REQUIRED_MESSAGE =
 export const SETUP_SELF_MESSAGE =
   "That is your own account. Ask another platform_security operator to issue the code.";
 
+// The Operators screen (spec "ops-operators")
+export const OPERATORS_HEADING = "Operators";
+export const OPERATORS_INTRO_MESSAGE =
+  "Everyone who can sign in here. Addresses are never shown: find a person by address, or use the ID.";
+export const OPERATORS_TABLE_LABEL = "Operators";
+export const OPERATORS_COLUMN_OPERATOR = "Operator";
+export const OPERATORS_COLUMN_ROLES = "Roles";
+export const OPERATORS_COLUMN_PASSKEYS = "Passkeys";
+export const OPERATORS_COLUMN_LAST_SIGNED_IN = "Last signed in";
+export const OPERATORS_COLUMN_GRANTED = "Granted";
+export const OPERATORS_COLUMN_ACTIONS = "Actions";
+export const OPERATORS_YOU_LABEL = "You";
+export const OPERATORS_NEVER_SIGNED_IN = "Never";
+export const OPERATORS_MATCH_LABEL = "Match";
+export const OPERATORS_LOADING_MESSAGE = "Loading operators.";
+export const OPERATORS_COPY_LABEL = "Copy ID";
+export const OPERATORS_COPIED_MESSAGE = "ID copied.";
+export const OPERATORS_ROLE_NAMES: Readonly<Record<string, string>> = {
+  platform_admin: "Platform admin",
+  platform_support: "Platform support",
+  platform_security: "Platform security",
+};
+export const OPERATORS_STATUS_ACTIVE = "Active";
+export const OPERATORS_STATUS_WAITING = "Waiting for enrolment";
+export const OPERATORS_STATUS_CLOSED = "Enrolment window closed";
+export const OPERATORS_FIND_HEADING = "Find by email";
+export const OPERATORS_FIND_LABEL = "Email address of the operator";
+export const OPERATORS_FIND_BUTTON_LABEL = "Find";
+export const OPERATORS_FIND_FOUND_MESSAGE = "Found. The matching row is marked.";
+export const OPERATORS_FIND_NONE_MESSAGE = "No operator has this address.";
+export const OPERATORS_GRANT_HEADING = "Grant operator";
+export const OPERATORS_GRANT_EMAIL_LABEL = "Email address of the new operator";
+export const OPERATORS_ROLES_LEGEND = "Roles";
+export const OPERATORS_TICKET_LABEL = "Ticket reference";
+export const OPERATORS_TICKET_HINT = "3 to 32 letters, digits or dashes";
+export const OPERATORS_GRANT_BUTTON_LABEL = "Grant operator";
+export const OPERATORS_ROLES_REQUIRED_MESSAGE = "Choose at least one role.";
+export const OPERATORS_GRANT_DIALOG_TITLE = "Grant operator access?";
+export const OPERATORS_GRANT_DIALOG_CONFIRM_LABEL = "Grant and check my passkey";
+export const OPERATORS_DIALOG_CANCEL_LABEL = "Cancel";
+export const OPERATORS_REVOKE_BUTTON_LABEL = "Revoke";
+export const OPERATORS_REVOKE_HEADING = "Revoke operator access";
+export const OPERATORS_REVOKE_SUBMIT_LABEL = "Revoke access";
+export const OPERATORS_REVOKE_DIALOG_TITLE = "Revoke this operator's access?";
+export const OPERATORS_REVOKE_DIALOG_DESCRIPTION =
+  "Their roles end now. They are signed out of the ops console and their ops passkeys are deleted. You confirm with your own passkey next.";
+export const OPERATORS_REVOKE_DIALOG_CONFIRM_LABEL = "Revoke and check my passkey";
+export const OPERATORS_REVOKE_DONE_MESSAGE = "Done. Their access has ended.";
+export const OPERATORS_RECOVER_BUTTON_LABEL = "Recover";
+export const OPERATORS_RECOVER_HEADING = "Recover operator";
+export const OPERATORS_RECOVER_SUBMIT_LABEL = "Recover operator";
+export const OPERATORS_RECOVER_DIALOG_TITLE = "Recover this operator?";
+export const OPERATORS_RECOVER_DIALOG_CONFIRM_LABEL = "Recover and check my passkey";
+export const OPERATORS_ACTION_CANCEL_LABEL = "Cancel";
+export const OPERATORS_CODE_HEADING = "Enrolment code";
+export const OPERATORS_CODE_INSTRUCTION =
+  "Give this code to the new operator by a private channel other than email: in person, by phone, or through a password manager share. It is shown once and works for 24 hours.";
+export const OPERATORS_CODE_COPY_LABEL = "Copy code";
+export const OPERATORS_CODE_COPIED_MESSAGE = "Code copied.";
+export const OPERATORS_CODE_HIDE_LABEL = "Done, hide the code";
+export const OPERATORS_PASSKEY_CANCELLED_MESSAGE = "Passkey check cancelled. Nothing was changed.";
+export const OPERATORS_ADDRESS_INVALID_MESSAGE = "Enter the person's email address.";
+export const OPERATORS_BAD_REQUEST_MESSAGE =
+  "Check the ticket reference and the address, and try again.";
+export const OPERATORS_FORBIDDEN_MESSAGE =
+  "Your role does not allow this. Platform security access is given and removed only by a platform security operator.";
+export const OPERATORS_SELF_MESSAGE = "That is your own account. Ask another operator to do this.";
+export const OPERATORS_ALREADY_OPERATOR_MESSAGE =
+  "This person already has that role. Choose another role, or recover with new roles.";
+export const OPERATORS_ENROLMENT_OPEN_MESSAGE =
+  "This person has an enrolment in progress. Let them finish it, or revoke and grant again.";
+export const OPERATORS_LAST_HOLDER_MESSAGE =
+  "This would leave the console without an active platform admin or platform security operator. Nothing was changed.";
+export const OPERATORS_NOT_FOUND_MESSAGE =
+  "That person is no longer an operator. Nothing was changed.";
+export const OPERATORS_FAILED_MESSAGE =
+  "Something went wrong. Check the table before trying again.";
+export const OPERATORS_LOST_MESSAGE =
+  "We couldn't confirm the result. Check the table, and the runbook, before trying again.";
+
 // U14
 export const SIGN_OUT_BUTTON_LABEL = "Sign out";
 export const SIGN_OUT_NETWORK_ERROR_MESSAGE =
@@ -128,3 +208,218 @@ export const CRASH_MESSAGE = "Something went wrong. Reload the page.";
 
 // Behaviour 1
 export const CHECKING_SESSION_MESSAGE = "Checking your session…";
+
+// Communities, organisations and community types (spec "ops-communities")
+
+// The directory
+export const DIRECTORY_COLUMN_TYPE = "Type";
+export const DIRECTORY_COLUMN_STATUS = "Status";
+export const DIRECTORY_NEW_COMMUNITY_LABEL = "New community";
+export const DIRECTORY_TYPE_FILTER_LABEL = "Type";
+export const DIRECTORY_TYPE_FILTER_ALL = "All types";
+export const DIRECTORY_STATUS_FILTER_LABEL = "Status";
+export const DIRECTORY_STATUS_FILTER_ALL = "All communities";
+export const DIRECTORY_STATUS_FILTER_SUSPENDED = "Suspended only";
+export const DIRECTORY_NO_MATCH_MESSAGE = "No communities match the filters.";
+export const DIRECTORY_NO_NAME_MESSAGE = "No name yet";
+export const DIRECTORY_SUSPENDED_LABEL = "Suspended";
+export const KIND_SINGLE_LABEL = "Single community";
+export const KIND_SEVERAL_LABEL = "Several communities";
+export const SUSPENSION_REASON_LABELS: Record<string, string> = {
+  non_payment: "Non-payment",
+  client_request: "Client request",
+  abuse: "Abuse",
+  other: "Other",
+};
+
+// Fields and notices that the community screens share
+export const TICKET_LABEL = "Ticket reference";
+export const TICKET_HINT = "3 to 32 letters, digits or dashes";
+export const TICKET_INVALID_MESSAGE =
+  "Use a ticket reference of 3 to 32 letters, digits or dashes.";
+export const PASSKEY_FAILED_MESSAGE = "Your passkey check failed or took too long. Try again.";
+export const FORBIDDEN_MESSAGE = "Your role does not include this action.";
+export const UNAVAILABLE_MESSAGE = "Community Hub could not do this just now. Try again.";
+export const BAD_REQUEST_MESSAGE = "Check the form and try again.";
+export const LOST_ANSWER_MESSAGE =
+  "We couldn't confirm the result. Load the page again to see what happened before you try again.";
+export const NO_NAME_YET_HINT = "No name yet";
+export const SLUG_WARNING = "A slug cannot be changed later.";
+export const LOADING_MESSAGE = "Loading…";
+export const COMMUNITY_TYPES_LOAD_ERROR_MESSAGE = "Could not load the community types.";
+export const NO_COMMUNITY_TYPES_MESSAGE = "No community types. Add one first.";
+
+// The New community screen
+export const NEW_COMMUNITY_HEADING = "New community";
+export const NEW_COMMUNITY_ORGANISATION_LABEL = "Organisation";
+export const NEW_COMMUNITY_NEW_ORGANISATION_OPTION = "New organisation";
+export const NEW_COMMUNITY_ORGANISATIONS_ERROR_MESSAGE =
+  "Could not load the existing organisations. You can still create a new organisation.";
+export const NEW_COMMUNITY_ORG_NAME_LABEL = "Organisation name";
+export const NEW_COMMUNITY_ORG_SLUG_LABEL = "Organisation slug";
+export const NEW_COMMUNITY_SEVERAL_LABEL = "This organisation will have several communities";
+export const NEW_COMMUNITY_NAME_LABEL = "Community name";
+export const NEW_COMMUNITY_SLUG_LABEL = "Community slug";
+export const NEW_COMMUNITY_TYPE_LABEL = "Type";
+export const NEW_COMMUNITY_PACK_LABEL = "Pack (set by the type)";
+export const NEW_COMMUNITY_EMAIL_LABEL = "First owner's email address";
+export const NEW_COMMUNITY_EMAIL_HINT = "Only used to attach the owner. It is never shown again.";
+export const NEW_COMMUNITY_SUBMIT_LABEL = "Create community";
+export const NEW_COMMUNITY_CREATED_NEW_MESSAGE =
+  "Created. The owner's account needs a set-up code before they can sign in.";
+export const NEW_COMMUNITY_CREATED_EXISTING_MESSAGE = "Community created.";
+export const NEW_COMMUNITY_SETUP_LINK = "Go to the set-up code screen";
+export const NEW_COMMUNITY_SETUP_LINK_HINT = "A platform_security operator issues the code.";
+export const NEW_COMMUNITY_VIEW_ORGANISATION_LINK = "View the organisation";
+export const NEW_COMMUNITY_NAME_REQUIRED_MESSAGE = "Enter a name.";
+export const NEW_COMMUNITY_SLUG_REQUIRED_MESSAGE = "Enter a slug.";
+export const NEW_COMMUNITY_EMAIL_INVALID_MESSAGE = "Enter the owner's email address.";
+export const NEW_COMMUNITY_TYPE_REQUIRED_MESSAGE = "Choose a type.";
+export const NEW_COMMUNITY_SLUG_TAKEN_MESSAGE =
+  "That slug is already used on the platform. Choose a different one.";
+export const NEW_COMMUNITY_SLUG_INVALID_MESSAGE =
+  "A slug is at least 3 characters of lower-case letters, digits and dashes, and not a reserved word.";
+export const NEW_COMMUNITY_NAME_INVALID_MESSAGE = "A name is 1 to 120 characters.";
+export const NEW_COMMUNITY_TYPE_UNKNOWN_MESSAGE = "That type is not on the list. Choose another.";
+export const NEW_COMMUNITY_NOT_FOUND_MESSAGE = "That organisation no longer exists.";
+export const NEW_COMMUNITY_OWNER_UNAVAILABLE_MESSAGE =
+  "The organisation and community were created, but no owner could be attached to that address. Ask a platform_security operator to check the address with the runbook. Then send the form again with a usable address.";
+export const NEW_COMMUNITY_INCOMPLETE_MESSAGE =
+  "A later step failed. Send the same form again to finish it.";
+export const NEW_COMMUNITY_LOST_MESSAGE =
+  "We couldn't confirm the result. Send the same form again. A repeat is safe.";
+
+// The organisation screen
+export const ORGANISATION_NOT_FOUND_MESSAGE = "This organisation was not found.";
+export const ORGANISATION_LOAD_ERROR_MESSAGE = "Could not load this organisation.";
+export const ORGANISATION_BACK_LINK = "Back to the directory";
+export const ORGANISATION_TERM_SLUG = "Slug";
+export const ORGANISATION_TERM_KIND = "Kind";
+export const ORGANISATION_TERM_REGION = "Region";
+export const ORGANISATION_COMMUNITIES_HEADING = "Communities";
+export const ORGANISATION_EDIT_HEADING = "Edit";
+export const ORGANISATION_NAME_LABEL = "Organisation name";
+export const ORGANISATION_SAVE_LABEL = "Save organisation";
+export const COMMUNITY_NAME_LABEL = "Community name";
+export const COMMUNITY_TYPE_LABEL = "Type";
+export const COMMUNITY_PACK_LABEL = "Pack";
+export const COMMUNITY_TYPE_PACK_NOTE = "Changing the type does not change the pack.";
+export const COMMUNITY_SAVE_LABEL = "Save community";
+export const COMMUNITY_SLUG_NOTE = "The slug cannot be changed.";
+export const SAVED_MESSAGE = "Saved.";
+export const NOTHING_TO_SAVE_MESSAGE = "Nothing has changed.";
+export const NAME_INVALID_MESSAGE = "A name is 1 to 120 characters.";
+export const TYPE_UNKNOWN_MESSAGE = "That type is not on the list.";
+export const PACK_UNKNOWN_MESSAGE = "That pack is not known.";
+export const SAVE_NOT_FOUND_MESSAGE = "That record no longer exists. Load the page again.";
+
+// Suspend and unsuspend
+export const SUSPEND_BUTTON_LABEL = "Suspend";
+export const UNSUSPEND_BUTTON_LABEL = "Unsuspend";
+export const SUSPEND_REASON_LABEL = "Reason";
+export const SUSPEND_REVIEW_LABEL = "Suspend…";
+export const UNSUSPEND_REVIEW_LABEL = "Unsuspend…";
+export const LIFECYCLE_CANCEL_LABEL = "Cancel";
+export const SUSPEND_DIALOG_TITLE = "Suspend this community?";
+export const SUSPEND_DIALOG_CONFIRM_LABEL = "Suspend and check my passkey";
+export const UNSUSPEND_DIALOG_TITLE = "Unsuspend this community?";
+export const UNSUSPEND_DIALOG_CONFIRM_LABEL = "Unsuspend and check my passkey";
+export const DIALOG_CANCEL_LABEL = "Cancel";
+export const STRIPE_SUSPEND_SENTENCE =
+  "Stripe will not raise new charges while it is suspended. Invoices already open are still collected. Invoices raised while suspended are kept as drafts for you to decide on.";
+export const SUSPENDED_SINCE_LABEL = "Suspended";
+export const SUSPENDED_REASON_LABEL = "Reason";
+export const SUSPENDED_DONE_MESSAGE = "Suspended.";
+export const SUSPENDED_PAUSED_MESSAGE = "Suspended. Stripe collection is paused.";
+export const UNSUSPENDED_DONE_MESSAGE = "Unsuspended.";
+export const UNSUSPENDED_RESUMED_MESSAGE = "Unsuspended. Stripe collection has resumed.";
+export const BILLING_FAILED_NOTE =
+  "Stripe collection could not be updated. Use Reconcile billing on this page.";
+export const AUDIT_FAILED_NOTE =
+  "The organisation's own audit log was not updated. The operator record stands.";
+export const ALREADY_SUSPENDED_MESSAGE = "This community is already suspended.";
+export const NOT_SUSPENDED_MESSAGE = "This community is not suspended.";
+export const LIFECYCLE_NOT_FOUND_MESSAGE = "This community no longer exists.";
+
+// Billing collection
+export const BILLING_HEADING = "Stripe collection";
+export const BILLING_EXPECTED_LABEL = "Expected";
+export const BILLING_ACTUAL_LABEL = "Actual";
+export const BILLING_STATE_LABELS: Record<string, string> = {
+  paused: "Paused",
+  active: "Active",
+  unknown: "Could not be read",
+};
+export const BILLING_MISMATCH_MESSAGE = "Billing does not match the communities' state";
+export const RECONCILE_BUTTON_LABEL = "Reconcile billing";
+export const RECONCILE_DIALOG_TITLE = "Reconcile billing for this organisation?";
+export const RECONCILE_DIALOG_DESCRIPTION =
+  "Stripe collection is set to match the communities: paused only when every community is suspended. You confirm with your own passkey next.";
+export const RECONCILE_DIALOG_CONFIRM_LABEL = "Reconcile and check my passkey";
+export const RECONCILE_PAUSED_MESSAGE = "Done. Stripe collection is paused.";
+export const RECONCILE_RESUMED_MESSAGE = "Done. Stripe collection has resumed.";
+export const RECONCILE_UNCHANGED_MESSAGE = "Nothing needed to change.";
+export const RECONCILE_FAILED_MESSAGE =
+  "Stripe collection could not be updated. Check Stripe, then try again.";
+
+// Community types
+export const COMMUNITY_TYPES_HEADING = "Community types";
+export const COMMUNITY_TYPES_TABLE_CAPTION = "Community types";
+export const COMMUNITY_TYPES_COLUMN_KEY = "Key";
+export const COMMUNITY_TYPES_COLUMN_LABEL = "Label";
+export const COMMUNITY_TYPES_COLUMN_PACK = "Default pack";
+export const COMMUNITY_TYPES_COLUMN_COUNT = "Communities";
+export const COMMUNITY_TYPES_ADD_HEADING = "Add a type";
+export const COMMUNITY_TYPES_KEY_LABEL = "Key";
+export const COMMUNITY_TYPES_KEY_HINT =
+  "Lower-case letters, digits and dashes, starting with a letter";
+export const COMMUNITY_TYPES_LABEL_LABEL = "Label";
+export const COMMUNITY_TYPES_PACK_LABEL = "Default pack";
+export const COMMUNITY_TYPES_ADD_LABEL = "Add type";
+export const COMMUNITY_TYPES_ADDED_MESSAGE = "Type added.";
+export const COMMUNITY_TYPES_KEY_INVALID_MESSAGE =
+  "A key starts with a letter and has 2 to 32 lower-case letters, digits or dashes.";
+export const COMMUNITY_TYPES_LABEL_INVALID_MESSAGE = "A label is 1 to 60 characters.";
+export const COMMUNITY_TYPES_PACK_UNKNOWN_MESSAGE = "That pack is not known.";
+export const COMMUNITY_TYPES_KEY_TAKEN_MESSAGE = "That key is already used by another type.";
+
+// Navigation
+export const NAV_DIRECTORY_LABEL = "Directory";
+
+// What the operator sees before a suspend or unsuspend (spec "Suspend and unsuspend").
+export function suspendDialogDescription(community: string, withStripe: boolean): string {
+  const base = `Staff of ${community} will be able to sign in and look, but not change anything. Its public website and app content stay up.`;
+  return withStripe ? `${base} ${STRIPE_SUSPEND_SENTENCE}` : base;
+}
+
+export function unsuspendDialogDescription(community: string, withStripe: boolean): string {
+  const base = `Staff of ${community} will be able to make changes again.`;
+  return withStripe
+    ? `${base} Stripe collection resumes. Invoices raised while it was suspended stay as drafts in Stripe: finalise or delete them in the Stripe Dashboard.`
+    : base;
+}
+
+// The Audit page (spec "ops-operators")
+export const AUDIT_HEADING = "Audit";
+export const AUDIT_INTRO_MESSAGE =
+  "What operators did, newest first. It shows the last 30 days; Load more goes further back. IDs only, never addresses.";
+export const AUDIT_TABLE_LABEL = "Operator events";
+export const AUDIT_COLUMN_WHEN = "When";
+export const AUDIT_COLUMN_ACTION = "Action";
+export const AUDIT_COLUMN_ACTOR = "Actor";
+export const AUDIT_COLUMN_SUBJECT = "Subject";
+export const AUDIT_COLUMN_ROLE = "Role";
+export const AUDIT_COLUMN_TICKET = "Ticket";
+export const AUDIT_COLUMN_REQUEST = "Request";
+export const AUDIT_NOT_FROM_CONSOLE = "Not from the console";
+export const AUDIT_NONE = "None";
+export const AUDIT_FILTER_FORM_LABEL = "Filter the audit";
+export const AUDIT_FILTER_ID_LABEL = "Operator or person ID";
+export const AUDIT_FILTER_ID_HINT = "Matches the actor, the subject and the target.";
+export const AUDIT_FILTER_ID_INVALID_MESSAGE =
+  "Enter a full ID, for example from the Operators page.";
+export const AUDIT_ROUTINE_LABEL = "Include routine sign-ins and sign-outs";
+export const AUDIT_APPLY_LABEL = "Apply filters";
+export const AUDIT_LOAD_MORE_LABEL = "Load more";
+export const AUDIT_LOADING_MESSAGE = "Loading events.";
+export const AUDIT_EMPTY_MESSAGE = "No events match these filters.";

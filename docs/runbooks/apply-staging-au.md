@@ -194,6 +194,8 @@ The journal table records each file's `when` value, not the time it ran. The ECS
 
 ## Provision the first owner
 
+For a client, use the ops console instead: see [`onboard-client.md`](onboard-client.md). This section stays for a new environment before any operator exists, and as a fallback.
+
 The operator administration tool ([`ops-operator.md`](ops-operator.md)) shares the one fixed secret name (`${PROVISION_SECRET_NAME}`) with this provision tool; the two tools refuse each other's payloads and are never run at the same time.
 
 The organisation slug, the community slug, and the owner email reach the task only inside a short-lived Secrets Manager secret under the one fixed name `${PROVISION_SECRET_NAME}`. The task reads it once, by ARN, passed as the `PROVISION_SECRET_ARN` environment override. A human runs every step. An agent does not. This runs as a one-off override of the service task definition, not the `db_ops` task definition; it adds no HTTP route and no change to the `db_ops` task role. This section is written and reviewed in this chunk; its first live execution on `staging-au` is deferred to the email chunk's own staging run, the same way **Apply product migrations** shipped its command before a later chunk exercised it (spec Definition of done).
@@ -1589,6 +1591,21 @@ The reviewer loaded `https://admin.<zone>/` before merge. The four checks passed
 4. The console has no message and no policy violation.
 
 Also confirmed: only same-origin requests; `index.html` is `no-cache` and the assets are immutable; the script is served gzip-compressed; `/enquires` returns 403 and is not rewritten to `index.html`; the bucket's direct URL returns 403; HTTP redirects to HTTPS. The reviewer read the bucket, the distribution, the certificate, the headers policy, and the publish role back from AWS and simulated the role's policy. It allows listing the bucket, putting and deleting objects, and invalidating this distribution, and nothing else that was tried.
+
+### Admin deep links
+
+Spec `docs/specs/2026-12-07-admin-deep-links.md`. Staging stays parked: the admin module does not depend on `enable_database` or `desired_count`. The project owner runs the apply, or the owner's assistant runs it in the owner's terminal with each command approved. The applied SHA is on origin first.
+
+1. Plan. Expect 1 to add (`module.admin_static[0].aws_cloudfront_function.admin_spa`), 1 to change in place (`module.admin_static[0].aws_cloudfront_distribution.admin`, its default behaviour gains one `viewer-request` function association) and 0 to destroy. Stop on anything else.
+2. Apply the saved plan. CloudFront takes a few minutes to deploy the change.
+3. Hold the admin hostname in a shell variable, `ADMIN`, and never echo it. Then run `curl -s -o /dev/null -w '%{http_code}\n' "https://${ADMIN}/contacts"` (expect 200) and `curl -s -o /dev/null -w '%{http_code}\n' "https://${ADMIN}/assets/missing.js"` (expect 403).
+4. In a browser with the viewport emulated at 1280 and at 375 wide, load `/contacts` and `/sign-in` signed in, and `/sign-in` after signing out. Each shows the app, and the console has no policy violation.
+
+Results, 2026-12-08: applied at SHA `70fc9383` by the owner's assistant in the owner's terminal (owner instruction 2026-12-08), profile ch-admin, completed 07:58Z. The plan was `1 to add, 1 to change, 0 to destroy`, and the only distribution attribute changed was `default_cache_behavior.function_association`. The plan file was deleted, and the follow-up plan showed no changes (exit 0). Staging stayed parked.
+
+- Status checks: `/contacts`, `/contacts/`, `/sign-in`, `/settings/users` and `/groups/abc?billing=success` answered 200 `text/html`. `/assets/missing.js` and `/favicon.svg` answered 403 `application/xml`. `/` answered 200. Deep paths carry the CSP, HSTS and `nosniff` headers.
+- Browser, headless Chromium at 1280 and 375 wide: `/contacts` showed the shell with its "Sign in required" state, and `/sign-in` showed the sign-in screen. There were no console errors and no policy violations.
+- Signed-in loads need the API, which is parked. The harness's direct `/contacts` step in `people-contacts` covers them at the next milestone proof.
 
 ## Stripe billing
 

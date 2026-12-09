@@ -751,6 +751,45 @@ describe("invitations and members-only access", () => {
     expect(await counted(scope, "app.user_links", invitee.userId)).toBe(0);
   }, 60_000);
 
+  it("a token issued before a suspension answers 423 and writes nothing (spec D3, setting 10)", async () => {
+    const org = await createOrg(1);
+    const owner = await setupOwner(org);
+    const inviteeEmail = uniqueEmail("suspended");
+    const created = await invite(org, owner.bearer, inviteeEmail, { roleKey: "member" });
+    const invitee = await createSession(inviteeEmail);
+    await platform`
+      update platform.communities
+      set suspended_at = now(), suspended_reason = 'other'
+      where id = ${org.communities[0]!.communityId}::uuid
+    `;
+
+    const refused = await api("/v1/invitations/accept", { token: created.token }, invitee.bearer);
+    expect(refused.status).toBe(423);
+    expect(JSON.parse(refused.text)).toEqual({ error: "community_suspended" });
+
+    const scope = scopeOf(org);
+    const rows = await inScope(
+      scope,
+      (tx) =>
+        tx<{ status: string }[]>`
+        select status from app.invitations where id = ${created.invitationId}::uuid
+      `,
+    );
+    expect(rows).toEqual([{ status: "pending" }]);
+    expect(await counted(scope, "app.organisation_members", invitee.userId)).toBe(0);
+    expect(await counted(scope, "app.community_role_grants", invitee.userId)).toBe(0);
+    expect(await counted(scope, "app.user_links", invitee.userId)).toBe(0);
+
+    // Unsuspended again, the same token is accepted.
+    await platform`
+      update platform.communities
+      set suspended_at = null, suspended_reason = null
+      where id = ${org.communities[0]!.communityId}::uuid
+    `;
+    const accepted = await api("/v1/invitations/accept", { token: created.token }, invitee.bearer);
+    expect(accepted.status, accepted.text).toBe(200);
+  }, 60_000);
+
   it("forged and tampered tokens answer 404 invitation_invalid with no audit row", async () => {
     const orgA = await createOrg(1);
     const ownerA = await setupOwner(orgA);

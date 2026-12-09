@@ -1,0 +1,884 @@
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useNavigate } from "react-router";
+import {
+  OPERATOR_ROLE_KEYS,
+  opsOperatorGrantResponse,
+  opsOperatorRecoverResponse,
+  opsOperatorsListResponse,
+  type OpsOperatorsListResponse,
+} from "@community-hub/contracts/ops";
+import {
+  Alert,
+  Button,
+  Checkbox,
+  ConfirmDialog,
+  DataTable,
+  Field,
+  Input,
+  StatusBadge,
+  type DataTableColumn,
+  type StatusBadgeTone,
+} from "@community-hub/ui";
+
+import { OPERATOR_PATHS } from "./api.js";
+import { useAuthState } from "./auth-state.js";
+import type { OpsDeps } from "./deps.js";
+import { useFocusHeading } from "./focus.js";
+import { errorCode, looksLikeAddress, TICKET_PATTERN } from "./operator-form.js";
+import {
+  GENERIC_ERROR_MESSAGE,
+  OPERATORS_ACTION_CANCEL_LABEL,
+  OPERATORS_ADDRESS_INVALID_MESSAGE,
+  OPERATORS_ALREADY_OPERATOR_MESSAGE,
+  OPERATORS_BAD_REQUEST_MESSAGE,
+  OPERATORS_CODE_COPIED_MESSAGE,
+  OPERATORS_CODE_COPY_LABEL,
+  OPERATORS_CODE_HEADING,
+  OPERATORS_CODE_HIDE_LABEL,
+  OPERATORS_CODE_INSTRUCTION,
+  OPERATORS_COLUMN_ACTIONS,
+  OPERATORS_COLUMN_GRANTED,
+  OPERATORS_COLUMN_LAST_SIGNED_IN,
+  OPERATORS_COLUMN_OPERATOR,
+  OPERATORS_COLUMN_PASSKEYS,
+  OPERATORS_COLUMN_ROLES,
+  OPERATORS_COPIED_MESSAGE,
+  OPERATORS_COPY_LABEL,
+  OPERATORS_DIALOG_CANCEL_LABEL,
+  OPERATORS_ENROLMENT_OPEN_MESSAGE,
+  OPERATORS_FAILED_MESSAGE,
+  OPERATORS_FIND_BUTTON_LABEL,
+  OPERATORS_FIND_FOUND_MESSAGE,
+  OPERATORS_FIND_HEADING,
+  OPERATORS_FIND_LABEL,
+  OPERATORS_FIND_NONE_MESSAGE,
+  OPERATORS_FORBIDDEN_MESSAGE,
+  OPERATORS_GRANT_BUTTON_LABEL,
+  OPERATORS_GRANT_DIALOG_CONFIRM_LABEL,
+  OPERATORS_GRANT_DIALOG_TITLE,
+  OPERATORS_GRANT_EMAIL_LABEL,
+  OPERATORS_GRANT_HEADING,
+  OPERATORS_HEADING,
+  OPERATORS_INTRO_MESSAGE,
+  OPERATORS_LAST_HOLDER_MESSAGE,
+  OPERATORS_LOADING_MESSAGE,
+  OPERATORS_LOST_MESSAGE,
+  OPERATORS_MATCH_LABEL,
+  OPERATORS_NEVER_SIGNED_IN,
+  OPERATORS_NOT_FOUND_MESSAGE,
+  OPERATORS_PASSKEY_CANCELLED_MESSAGE,
+  OPERATORS_RECOVER_BUTTON_LABEL,
+  OPERATORS_RECOVER_DIALOG_CONFIRM_LABEL,
+  OPERATORS_RECOVER_DIALOG_TITLE,
+  OPERATORS_RECOVER_HEADING,
+  OPERATORS_RECOVER_SUBMIT_LABEL,
+  OPERATORS_REVOKE_BUTTON_LABEL,
+  OPERATORS_REVOKE_DIALOG_CONFIRM_LABEL,
+  OPERATORS_REVOKE_DIALOG_DESCRIPTION,
+  OPERATORS_REVOKE_DIALOG_TITLE,
+  OPERATORS_REVOKE_DONE_MESSAGE,
+  OPERATORS_REVOKE_HEADING,
+  OPERATORS_REVOKE_SUBMIT_LABEL,
+  OPERATORS_ROLE_NAMES,
+  OPERATORS_ROLES_LEGEND,
+  OPERATORS_ROLES_REQUIRED_MESSAGE,
+  OPERATORS_SELF_MESSAGE,
+  OPERATORS_STATUS_ACTIVE,
+  OPERATORS_STATUS_CLOSED,
+  OPERATORS_STATUS_WAITING,
+  OPERATORS_TABLE_LABEL,
+  OPERATORS_TICKET_HINT,
+  OPERATORS_TICKET_LABEL,
+  OPERATORS_YOU_LABEL,
+  RESET_PASSKEY_FAILED_MESSAGE,
+  RESET_TICKET_INVALID_MESSAGE,
+} from "./messages.js";
+import { runPasskeyStep } from "./passkey-step.js";
+
+type Row = OpsOperatorsListResponse["operators"][number];
+type RoleKey = (typeof OPERATOR_ROLE_KEYS)[number];
+type Kind = "grant" | "revoke" | "recover";
+
+type Notice = { id: number; text: string; tone: "success" | "error" };
+
+type Action = { kind: "revoke" | "recover"; userId: string; roles: RoleKey[] };
+
+// The code lives in this component's state and nowhere else: not in storage, the URL, the title,
+// a log or a module variable. Leaving the page unmounts the component, which is what removes it.
+type Code = { value: string };
+
+const roleName = (key: string) => OPERATORS_ROLE_NAMES[key] ?? key;
+
+// "Platform admin and Platform support", "A, B and C".
+function inWords(keys: readonly string[]): string {
+  const names = keys.map(roleName);
+  if (names.length <= 1) {
+    return names.join("");
+  }
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]!}`;
+}
+
+// Keep the roles in the contract's order, so the request does not depend on the click order.
+const ordered = (keys: readonly string[]): RoleKey[] =>
+  OPERATOR_ROLE_KEYS.filter((key) => keys.includes(key));
+
+function when(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+}
+
+function day(iso: string): string {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString();
+}
+
+const STATUS_TONE: Record<string, StatusBadgeTone> = {
+  active: "success",
+  pending: "warning",
+  window_closed: "neutral",
+};
+
+const STATUS_LABEL: Record<string, string> = {
+  active: OPERATORS_STATUS_ACTIVE,
+  pending: OPERATORS_STATUS_WAITING,
+  window_closed: OPERATORS_STATUS_CLOSED,
+};
+
+export type OperatorsProps = {
+  deps: OpsDeps;
+};
+
+export function Operators({ deps }: OperatorsProps) {
+  const { sessionClient, ended, operatorCaps } = useAuthState();
+  const navigate = useNavigate();
+  useFocusHeading();
+
+  const [roster, setRoster] = useState<Row[] | undefined>(undefined);
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [notice, setNotice] = useState<Notice | undefined>(undefined);
+  const [code, setCode] = useState<Code | undefined>(undefined);
+  const [codeCopied, setCodeCopied] = useState(false);
+
+  const [findEmail, setFindEmail] = useState("");
+  const [match, setMatch] = useState<string | undefined>(undefined);
+  const [findPending, setFindPending] = useState(false);
+
+  const [grantEmail, setGrantEmail] = useState("");
+  const [grantTicket, setGrantTicket] = useState("");
+  const [grantRoles, setGrantRoles] = useState<RoleKey[]>([]);
+
+  const [action, setAction] = useState<Action | undefined>(undefined);
+  const [actionTicket, setActionTicket] = useState("");
+
+  const [dialog, setDialog] = useState<Kind | undefined>(undefined);
+  const [pending, setPending] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | undefined>(undefined);
+
+  const noticeRef = useRef<HTMLDivElement>(null);
+  const codeRef = useRef<HTMLDivElement>(null);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const actionHeadingRef = useRef<HTMLHeadingElement>(null);
+  const counter = useRef(0);
+  const running = useRef(false);
+  const noticeId = useId();
+
+  const canManage = operatorCaps?.manage === true;
+  const canRecover = operatorCaps?.recover === true;
+  // Platform security is given only by a platform security operator, so the others never see it.
+  const grantable: readonly RoleKey[] = canRecover
+    ? OPERATOR_ROLE_KEYS
+    : OPERATOR_ROLE_KEYS.filter((key) => key !== "platform_security");
+
+  const say = (text: string, tone: Notice["tone"]) => {
+    counter.current += 1;
+    setNotice({ id: counter.current, text, tone });
+  };
+
+  useEffect(() => {
+    if (notice) {
+      noticeRef.current?.focus();
+    }
+  }, [notice]);
+
+  // The revoke and recover form opens below the page's other forms: take focus and show it.
+  const actionKey = action ? `${action.kind}:${action.userId}` : undefined;
+  useEffect(() => {
+    if (actionKey !== undefined) {
+      actionHeadingRef.current?.focus();
+      actionHeadingRef.current?.scrollIntoView?.({ block: "center" });
+    }
+  }, [actionKey]);
+
+  useEffect(() => {
+    if (code !== undefined) {
+      codeRef.current?.focus();
+    }
+  }, [code]);
+
+  const endSession = useCallback(() => {
+    setFindEmail("");
+    setGrantEmail("");
+    setCode(undefined);
+    ended();
+    void navigate("/sign-in");
+  }, [ended, navigate]);
+
+  const load = useCallback(async () => {
+    if (!sessionClient) {
+      return;
+    }
+    const res = await sessionClient.authedPost(OPERATOR_PATHS.list, {});
+    if (res.kind === "ended") {
+      endSession();
+      return;
+    }
+    const parsed =
+      res.kind === "response" && res.status === 200
+        ? opsOperatorsListResponse.safeParse(res.body)
+        : undefined;
+    if (parsed?.success) {
+      setRoster(parsed.data.operators);
+      setLoadFailed(false);
+    } else {
+      setLoadFailed(true);
+    }
+  }, [sessionClient, endSession]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const findByEmail = async (event: FormEvent) => {
+    event.preventDefault();
+    if (findPending || !sessionClient) {
+      return;
+    }
+    const address = findEmail.trim();
+    if (!looksLikeAddress(address)) {
+      say(OPERATORS_ADDRESS_INVALID_MESSAGE, "error");
+      return;
+    }
+    setFindPending(true);
+    setNotice(undefined);
+    setMatch(undefined);
+    try {
+      const res = await sessionClient.authedPost(OPERATOR_PATHS.find, { email: address });
+      if (res.kind === "ended") {
+        endSession();
+        return;
+      }
+      if (res.kind !== "response") {
+        say(GENERIC_ERROR_MESSAGE, "error");
+        return;
+      }
+      if (res.status === 200) {
+        const userId =
+          typeof res.body === "object" && res.body !== null
+            ? (res.body as { userId?: unknown }).userId
+            : undefined;
+        if (typeof userId === "string") {
+          setMatch(userId);
+          say(OPERATORS_FIND_FOUND_MESSAGE, "success");
+          return;
+        }
+        say(GENERIC_ERROR_MESSAGE, "error");
+      } else if (res.status === 404) {
+        say(OPERATORS_FIND_NONE_MESSAGE, "success");
+      } else if (res.status === 400) {
+        say(OPERATORS_ADDRESS_INVALID_MESSAGE, "error");
+      } else {
+        say(GENERIC_ERROR_MESSAGE, "error");
+      }
+    } catch {
+      say(GENERIC_ERROR_MESSAGE, "error");
+    } finally {
+      // The address leaves the page after every answer.
+      setFindEmail("");
+      setFindPending(false);
+    }
+  };
+
+  const toggle = (list: RoleKey[], key: RoleKey): RoleKey[] =>
+    list.includes(key) ? list.filter((k) => k !== key) : ordered([...list, key]);
+
+  const submitGrant = (event: FormEvent) => {
+    event.preventDefault();
+    if (pending) {
+      return;
+    }
+    if (!TICKET_PATTERN.test(grantTicket.trim())) {
+      say(RESET_TICKET_INVALID_MESSAGE, "error");
+      return;
+    }
+    if (!looksLikeAddress(grantEmail.trim())) {
+      say(OPERATORS_ADDRESS_INVALID_MESSAGE, "error");
+      return;
+    }
+    if (grantRoles.length === 0) {
+      say(OPERATORS_ROLES_REQUIRED_MESSAGE, "error");
+      return;
+    }
+    setNotice(undefined);
+    setDialog("grant");
+  };
+
+  const submitAction = (event: FormEvent) => {
+    event.preventDefault();
+    if (pending || !action) {
+      return;
+    }
+    if (!TICKET_PATTERN.test(actionTicket.trim())) {
+      say(RESET_TICKET_INVALID_MESSAGE, "error");
+      return;
+    }
+    if (action.kind === "recover" && action.roles.length === 0) {
+      say(OPERATORS_ROLES_REQUIRED_MESSAGE, "error");
+      return;
+    }
+    setNotice(undefined);
+    setDialog(action.kind);
+  };
+
+  const startAction = (kind: Action["kind"], row: Row) => {
+    setNotice(undefined);
+    setActionTicket("");
+    setAction({ kind, userId: row.userId, roles: ordered(row.roles.map((r) => r.roleKey)) });
+  };
+
+  const copy = async (text: string, done: () => void) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      done();
+    } catch {
+      // No clipboard: the value stays on the screen to read.
+    }
+  };
+
+  // One write: the operator's own passkey, then the route. `sent` marks the point after which a lost
+  // answer may still have changed something.
+  const perform = async (kind: Kind) => {
+    if (running.current || !sessionClient) {
+      return;
+    }
+    running.current = true;
+    let sent = false;
+    setPending(true);
+    setNotice(undefined);
+    setCode(undefined);
+    setCodeCopied(false);
+    const grantAddress = grantEmail.trim();
+    const grantTicketReference = grantTicket.trim();
+    const grantRoleKeys = grantRoles;
+    const target = action;
+    const targetTicket = actionTicket.trim();
+
+    try {
+      const step = await runPasskeyStep(sessionClient, deps, OPERATOR_PATHS.options);
+      if (step.kind === "ended") {
+        endSession();
+        return;
+      }
+      if (step.kind === "forbidden") {
+        setDialog(undefined);
+        say(OPERATORS_FORBIDDEN_MESSAGE, "error");
+        return;
+      }
+      if (step.kind === "failed") {
+        setDialog(undefined);
+        say(GENERIC_ERROR_MESSAGE, "error");
+        return;
+      }
+      if (step.kind === "passkey") {
+        setDialog(undefined);
+        say(OPERATORS_PASSKEY_CANCELLED_MESSAGE, "error");
+        return;
+      }
+
+      sent = true;
+      const path =
+        kind === "grant"
+          ? OPERATOR_PATHS.grant
+          : kind === "revoke"
+            ? OPERATOR_PATHS.revoke
+            : OPERATOR_PATHS.recover;
+      const body =
+        kind === "grant"
+          ? {
+              email: grantAddress,
+              roleKeys: grantRoleKeys,
+              ticketReference: grantTicketReference,
+              assertion: step.assertion,
+            }
+          : kind === "revoke"
+            ? {
+                userId: target?.userId,
+                ticketReference: targetTicket,
+                assertion: step.assertion,
+              }
+            : {
+                userId: target?.userId,
+                roleKeys: target?.roles ?? [],
+                ticketReference: targetTicket,
+                assertion: step.assertion,
+              };
+      const res = await sessionClient.authedPost(path, body);
+      setDialog(undefined);
+
+      if (res.kind === "ended") {
+        endSession();
+        return;
+      }
+      if (res.kind !== "response") {
+        // A lost response: the server may have applied it.
+        say(OPERATORS_LOST_MESSAGE, "error");
+        return;
+      }
+
+      const word = errorCode(res.body);
+      switch (res.status) {
+        case 200: {
+          if (kind === "revoke") {
+            say(OPERATORS_LOST_MESSAGE, "error");
+            return;
+          }
+          const parsed =
+            kind === "grant"
+              ? opsOperatorGrantResponse.safeParse(res.body)
+              : opsOperatorRecoverResponse.safeParse(res.body);
+          if (!parsed.success) {
+            say(OPERATORS_LOST_MESSAGE, "error");
+            return;
+          }
+          setCode({ value: parsed.data.enrolmentCode });
+          done(kind);
+          return;
+        }
+        case 204:
+          if (kind === "revoke") {
+            say(OPERATORS_REVOKE_DONE_MESSAGE, "success");
+            done(kind);
+          } else {
+            say(OPERATORS_LOST_MESSAGE, "error");
+          }
+          return;
+        case 400:
+          say(OPERATORS_BAD_REQUEST_MESSAGE, "error");
+          return;
+        case 403:
+          if (word === "fresh_required") {
+            say(RESET_PASSKEY_FAILED_MESSAGE, "error");
+          } else if (word === "self") {
+            say(OPERATORS_SELF_MESSAGE, "error");
+          } else {
+            say(OPERATORS_FORBIDDEN_MESSAGE, "error");
+          }
+          return;
+        case 404:
+          say(OPERATORS_NOT_FOUND_MESSAGE, "error");
+          return;
+        case 409:
+          if (word === "already_operator") {
+            say(OPERATORS_ALREADY_OPERATOR_MESSAGE, "error");
+          } else if (word === "enrolment_open") {
+            say(OPERATORS_ENROLMENT_OPEN_MESSAGE, "error");
+          } else if (word === "last_holder") {
+            say(OPERATORS_LAST_HOLDER_MESSAGE, "error");
+          } else {
+            say(OPERATORS_FAILED_MESSAGE, "error");
+          }
+          return;
+        default:
+          say(OPERATORS_FAILED_MESSAGE, "error");
+      }
+    } catch {
+      setDialog(undefined);
+      say(sent ? OPERATORS_LOST_MESSAGE : GENERIC_ERROR_MESSAGE, "error");
+    } finally {
+      // The address leaves the form after every outcome. The ticket stays until a success.
+      if (kind === "grant") {
+        setGrantEmail("");
+      }
+      running.current = false;
+      setPending(false);
+    }
+  };
+
+  // After a success: the forms are cleared and the table is read again.
+  const done = (kind: Kind) => {
+    if (kind === "grant") {
+      setGrantTicket("");
+      setGrantRoles([]);
+    } else {
+      setAction(undefined);
+      setActionTicket("");
+    }
+    void load();
+  };
+
+  const hideCode = () => {
+    setCode(undefined);
+    setCodeCopied(false);
+    headingRef.current?.focus();
+  };
+
+  const columns: DataTableColumn<Row>[] = [
+    {
+      key: "operator",
+      header: OPERATORS_COLUMN_OPERATOR,
+      primary: true,
+      render: (row) => (
+        <span className="flex flex-wrap items-center gap-2">
+          <span title={row.userId} className="font-mono">
+            {row.userId.slice(0, 8)}
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            aria-label={`${OPERATORS_COPY_LABEL} of ${row.userId.slice(0, 8)}`}
+            onClick={() => void copy(row.userId, () => setCopiedId(row.userId))}
+          >
+            {copiedId === row.userId ? OPERATORS_COPIED_MESSAGE : OPERATORS_COPY_LABEL}
+          </Button>
+          {row.isYou && <StatusBadge tone="neutral">{OPERATORS_YOU_LABEL}</StatusBadge>}
+          {match === row.userId && (
+            <StatusBadge tone="success">{OPERATORS_MATCH_LABEL}</StatusBadge>
+          )}
+        </span>
+      ),
+    },
+    {
+      key: "roles",
+      header: OPERATORS_COLUMN_ROLES,
+      render: (row) => (
+        <ul className="m-0 flex list-none flex-col gap-1 p-0">
+          {row.roles.map((role) => (
+            <li key={role.roleKey} className="flex flex-wrap items-center gap-2">
+              <span>{roleName(role.roleKey)}</span>
+              <StatusBadge tone={STATUS_TONE[role.status] ?? "neutral"}>
+                {STATUS_LABEL[role.status] ?? role.status}
+              </StatusBadge>
+              {role.status !== "active" && role.enrolmentExpiresAt !== null && (
+                <span className="text-[13px] text-muted-foreground">
+                  {role.status === "pending" ? "until " : "ended "}
+                  {when(role.enrolmentExpiresAt)}
+                </span>
+              )}
+            </li>
+          ))}
+        </ul>
+      ),
+    },
+    {
+      key: "passkeys",
+      header: OPERATORS_COLUMN_PASSKEYS,
+      render: (row) => row.passkeyCount,
+    },
+    {
+      key: "last",
+      header: OPERATORS_COLUMN_LAST_SIGNED_IN,
+      render: (row) =>
+        row.lastSignedInAt === null ? OPERATORS_NEVER_SIGNED_IN : when(row.lastSignedInAt),
+    },
+    {
+      key: "granted",
+      header: OPERATORS_COLUMN_GRANTED,
+      render: (row) => day(row.grantedAt),
+    },
+    {
+      key: "actions",
+      header: OPERATORS_COLUMN_ACTIONS,
+      srHeader: true,
+      render: (row) =>
+        // Your own row has neither button: the API refuses both for yourself. A row that holds
+        // platform security is acted on only by a platform security operator (D1; the API enforces
+        // it too), so everyone else gets no button there. Only platform security can recover.
+        row.isYou ||
+        !canManage ||
+        (!canRecover && row.roles.some((r) => r.roleKey === "platform_security")) ? null : (
+          <span className="flex flex-wrap gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={pending}
+              aria-label={`${OPERATORS_REVOKE_BUTTON_LABEL} operator ${row.userId.slice(0, 8)}`}
+              onClick={() => startAction("revoke", row)}
+            >
+              {OPERATORS_REVOKE_BUTTON_LABEL}
+            </Button>
+            {canRecover && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pending}
+                aria-label={`${OPERATORS_RECOVER_BUTTON_LABEL} operator ${row.userId.slice(0, 8)}`}
+                onClick={() => startAction("recover", row)}
+              >
+                {OPERATORS_RECOVER_BUTTON_LABEL}
+              </Button>
+            )}
+          </span>
+        ),
+    },
+  ];
+
+  const dialogRoles = dialog === "grant" ? grantRoles : (action?.roles ?? []);
+
+  return (
+    <div className="flex flex-col gap-6">
+      <h1
+        ref={headingRef}
+        tabIndex={-1}
+        className="text-2xl font-bold tracking-tight text-foreground outline-none"
+      >
+        {OPERATORS_HEADING}
+      </h1>
+      <p className="m-0 text-sm text-muted-foreground">{OPERATORS_INTRO_MESSAGE}</p>
+
+      {notice && (
+        <Alert
+          key={notice.id}
+          id={noticeId}
+          ref={noticeRef}
+          tabIndex={-1}
+          role={notice.tone === "success" ? "status" : "alert"}
+          variant={notice.tone === "success" ? "default" : "destructive"}
+          className="outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+        >
+          {notice.text}
+        </Alert>
+      )}
+
+      {code !== undefined && (
+        <section aria-labelledby="operators-code-heading" className="flex flex-col gap-2">
+          <Alert
+            ref={codeRef}
+            tabIndex={-1}
+            role="status"
+            className="outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          >
+            <p className="m-0">{OPERATORS_CODE_INSTRUCTION}</p>
+            <p id="operators-code-heading" className="m-0 mt-2 text-sm font-semibold">
+              {OPERATORS_CODE_HEADING}
+            </p>
+            <p className="m-0 font-mono text-xl font-bold tracking-widest break-all select-all">
+              {code.value}
+            </p>
+          </Alert>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => void copy(code.value, () => setCodeCopied(true))}
+            >
+              {OPERATORS_CODE_COPY_LABEL}
+            </Button>
+            <Button type="button" variant="outline" onClick={hideCode}>
+              {OPERATORS_CODE_HIDE_LABEL}
+            </Button>
+            {codeCopied && (
+              <span role="status" className="text-sm text-muted-foreground">
+                {OPERATORS_CODE_COPIED_MESSAGE}
+              </span>
+            )}
+          </div>
+        </section>
+      )}
+
+      {roster === undefined && !loadFailed && (
+        <p role="status" className="text-sm text-muted-foreground">
+          {OPERATORS_LOADING_MESSAGE}
+        </p>
+      )}
+      {loadFailed && (
+        <Alert role="alert" variant="destructive">
+          {GENERIC_ERROR_MESSAGE}
+        </Alert>
+      )}
+      {roster !== undefined && (
+        <DataTable
+          aria-label={OPERATORS_TABLE_LABEL}
+          columns={columns}
+          rows={roster}
+          rowKey={(row) => row.userId}
+        />
+      )}
+
+      <form
+        noValidate
+        aria-label={OPERATORS_FIND_HEADING}
+        onSubmit={(event) => void findByEmail(event)}
+        className="flex flex-col gap-3"
+      >
+        <h2 className="m-0 text-lg font-semibold text-foreground">{OPERATORS_FIND_HEADING}</h2>
+        <Field label={OPERATORS_FIND_LABEL}>
+          <Input
+            type="email"
+            autoComplete="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={findEmail}
+            disabled={findPending}
+            onChange={(e) => setFindEmail(e.target.value)}
+          />
+        </Field>
+        <div>
+          <Button type="submit" variant="outline" disabled={findPending}>
+            {OPERATORS_FIND_BUTTON_LABEL}
+          </Button>
+        </div>
+      </form>
+
+      {canManage && (
+        <form
+          noValidate
+          aria-label={OPERATORS_GRANT_HEADING}
+          onSubmit={submitGrant}
+          className="flex flex-col gap-3"
+        >
+          <h2 className="m-0 text-lg font-semibold text-foreground">{OPERATORS_GRANT_HEADING}</h2>
+          <Field label={OPERATORS_GRANT_EMAIL_LABEL}>
+            <Input
+              type="email"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={grantEmail}
+              disabled={pending}
+              onChange={(e) => setGrantEmail(e.target.value)}
+            />
+          </Field>
+          <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+            <legend className="mb-1 p-0 text-sm font-medium text-foreground">
+              {OPERATORS_ROLES_LEGEND}
+            </legend>
+            {grantable.map((key) => (
+              <Checkbox
+                key={key}
+                label={roleName(key)}
+                checked={grantRoles.includes(key)}
+                disabled={pending}
+                onChange={() => setGrantRoles((list) => toggle(list, key))}
+              />
+            ))}
+          </fieldset>
+          <Field label={OPERATORS_TICKET_LABEL} help={OPERATORS_TICKET_HINT}>
+            <Input
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={grantTicket}
+              disabled={pending}
+              onChange={(e) => setGrantTicket(e.target.value)}
+            />
+          </Field>
+          <div>
+            <Button type="submit" disabled={pending}>
+              {OPERATORS_GRANT_BUTTON_LABEL}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      {action && (
+        <form
+          noValidate
+          aria-label={
+            action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING
+          }
+          onSubmit={submitAction}
+          className="flex flex-col gap-3"
+        >
+          <h2
+            ref={actionHeadingRef}
+            tabIndex={-1}
+            className="m-0 text-lg font-semibold text-foreground outline-none"
+          >
+            {action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING}
+            {": "}
+            <span className="font-mono">{action.userId.slice(0, 8)}</span>
+          </h2>
+          {action.kind === "recover" && (
+            <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+              <legend className="mb-1 p-0 text-sm font-medium text-foreground">
+                {OPERATORS_ROLES_LEGEND}
+              </legend>
+              {grantable.map((key) => (
+                <Checkbox
+                  key={key}
+                  label={roleName(key)}
+                  checked={action.roles.includes(key)}
+                  disabled={pending}
+                  onChange={() => setAction({ ...action, roles: toggle(action.roles, key) })}
+                />
+              ))}
+            </fieldset>
+          )}
+          <Field label={OPERATORS_TICKET_LABEL} help={OPERATORS_TICKET_HINT}>
+            <Input
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={actionTicket}
+              disabled={pending}
+              onChange={(e) => setActionTicket(e.target.value)}
+            />
+          </Field>
+          <div className="flex flex-wrap gap-2">
+            <Button type="submit" variant="destructive" disabled={pending}>
+              {action.kind === "revoke"
+                ? OPERATORS_REVOKE_SUBMIT_LABEL
+                : OPERATORS_RECOVER_SUBMIT_LABEL}
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setAction(undefined)}
+            >
+              {OPERATORS_ACTION_CANCEL_LABEL}
+            </Button>
+          </div>
+        </form>
+      )}
+
+      <ConfirmDialog
+        open={dialog !== undefined}
+        onOpenChange={(open) => {
+          if (!open && !pending) {
+            setDialog(undefined);
+          }
+        }}
+        title={
+          dialog === "revoke"
+            ? OPERATORS_REVOKE_DIALOG_TITLE
+            : dialog === "recover"
+              ? OPERATORS_RECOVER_DIALOG_TITLE
+              : OPERATORS_GRANT_DIALOG_TITLE
+        }
+        description={
+          dialog === "revoke"
+            ? OPERATORS_REVOKE_DIALOG_DESCRIPTION
+            : dialog === "recover"
+              ? `Every current role and ops passkey of this person is removed. They get ${inWords(dialogRoles)}, waiting for enrolment with a new code. You confirm with your own passkey next.`
+              : `This person gets ${inWords(dialogRoles)} access to operations. They enrol with a code you give them. You confirm with your own passkey next.`
+        }
+        confirmLabel={
+          dialog === "revoke"
+            ? OPERATORS_REVOKE_DIALOG_CONFIRM_LABEL
+            : dialog === "recover"
+              ? OPERATORS_RECOVER_DIALOG_CONFIRM_LABEL
+              : OPERATORS_GRANT_DIALOG_CONFIRM_LABEL
+        }
+        cancelLabel={OPERATORS_DIALOG_CANCEL_LABEL}
+        tone={dialog === "grant" ? "default" : "danger"}
+        pending={pending}
+        onConfirm={() => dialog !== undefined && void perform(dialog)}
+      />
+    </div>
+  );
+}

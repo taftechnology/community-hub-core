@@ -16,6 +16,8 @@ export interface FakeOptions {
   rejectWaitFor?: (target: string) => boolean;
   /** Runs when a target is clicked, for a step that moves the page. */
   onClick?: Record<string, () => void>;
+  /** Makes `waitForResponse` answer only once `release()` is called, as a request still in flight. */
+  holdResponses?: boolean;
 }
 
 interface LocatorOptions {
@@ -51,11 +53,16 @@ export interface FakePage {
   /** Every action in order: `click <target>`, `fill <target>`, `goto`, and so on. */
   log: string[];
   setUrl(url: string): void;
+  /** How many `waitForResponse` promises are still waiting for `release()`. */
+  held(): number;
+  /** Answers every held `waitForResponse`. */
+  release(): void;
 }
 
 export function fakePage(options: FakeOptions = {}): FakePage {
   const log: string[] = [];
   let currentUrl = "about:blank";
+  const waiting: Array<() => void> = [];
 
   function locator(target: string): Record<string, unknown> {
     const child = (suffix: string) => locator(target === "" ? suffix : `${target} > ${suffix}`);
@@ -103,6 +110,13 @@ export function fakePage(options: FakeOptions = {}): FakePage {
     reload: async () => void log.push("reload"),
     route: async (pattern: string) => void log.push(`route ${pattern}`),
     evaluate: async () => void log.push("evaluate"),
+    waitForResponse: async () => {
+      log.push("waitForResponse");
+      if (options.holdResponses === true) {
+        await new Promise<void>((resolve) => waiting.push(resolve));
+      }
+      return {};
+    },
     waitForLoadState: async () => void log.push("waitForLoadState"),
     waitForURL: async (matches: (url: URL) => boolean) => {
       log.push("waitForURL");
@@ -120,6 +134,10 @@ export function fakePage(options: FakeOptions = {}): FakePage {
     log,
     setUrl(url) {
       currentUrl = url;
+    },
+    held: () => waiting.length,
+    release() {
+      for (const resolve of waiting.splice(0)) resolve();
     },
   };
 }

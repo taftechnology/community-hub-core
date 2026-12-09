@@ -77,3 +77,17 @@ export function isGenericFailure(result: ApiResult): boolean {
     result.status === 403 || result.status === 429 || (result.status >= 500 && result.status <= 599)
   );
 }
+
+// The operator routes (spec "ops-operators"). Every one is a POST with IDs in the body: no address
+// and no ID is ever put in a path or a query string.
+export const OPERATOR_PATHS = {
+  list: "/v1/ops/operators/list",
+  find: "/v1/ops/operators/find",
+  options: "/v1/ops/operators/options",
+  grant: "/v1/ops/operators/grant",
+  revoke: "/v1/ops/operators/revoke",
+  recover: "/v1/ops/operators/recover",
+} as const;
+
+// The operator event record. A POST with filters in the body, never in the URL.
+export const AUDIT_PATH = "/v1/ops/audit/events";

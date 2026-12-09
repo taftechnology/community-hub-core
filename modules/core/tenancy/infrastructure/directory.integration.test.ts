@@ -57,11 +57,18 @@ describe("listDirectory", () => {
               (${org1Id}, ${`${prefix}-b`}, 'au', 'explicit'),
               (${org2Id}, ${`${prefix}-a`}, 'au', 'implicit')
           `;
+          await tx`update platform.organisations set name = 'Org B' where id = ${org1Id}`;
           await tx`
-            insert into platform.communities (id, organisation_id, slug, region) values
-              (${comm1Id}, ${org1Id}, ${`${prefix}-b-2`}, 'au'),
-              (${comm2Id}, ${org1Id}, ${`${prefix}-b-1`}, 'au'),
-              (${comm3Id}, ${org2Id}, ${`${prefix}-a-1`}, 'au')
+            insert into platform.communities (id, organisation_id, slug, region, name) values
+              (${comm1Id}, ${org1Id}, ${`${prefix}-b-2`}, 'au', 'Second'),
+              (${comm2Id}, ${org1Id}, ${`${prefix}-b-1`}, 'au', null),
+              (${comm3Id}, ${org2Id}, ${`${prefix}-a-1`}, 'au', null)
+          `;
+
+          await tx`
+            update platform.communities
+            set suspended_at = now(), suspended_reason = 'other'
+            where id = ${comm1Id}
           `;
 
           const result = await listDirectory(tx);
@@ -72,18 +79,59 @@ describe("listDirectory", () => {
           expect(orgs[1]?.slug).toBe(`${prefix}-b`);
 
           for (const org of orgs) {
-            expect(Object.keys(org)).toEqual(["id", "slug", "kind", "region", "communities"]);
+            expect(Object.keys(org)).toEqual([
+              "id",
+              "slug",
+              "name",
+              "kind",
+              "region",
+              "communities",
+            ]);
           }
 
+          // A name of null is a community or organisation from before names existed.
+          expect(orgs[0]?.name).toBeNull();
+          expect(orgs[1]?.name).toBe("Org B");
           expect(orgs[0]?.communities).toHaveLength(1);
           expect(orgs[0]?.communities[0]?.slug).toBe(`${prefix}-a-1`);
-          expect(Object.keys(orgs[0]!.communities[0]!)).toEqual(["id", "slug"]);
+          expect(Object.keys(orgs[0]!.communities[0]!)).toEqual([
+            "id",
+            "slug",
+            "name",
+            "typeKey",
+            "typeLabel",
+            "suspended",
+          ]);
 
           expect(orgs[1]?.communities).toHaveLength(2);
           expect(orgs[1]?.communities[0]?.slug).toBe(`${prefix}-b-1`);
           expect(orgs[1]?.communities[1]?.slug).toBe(`${prefix}-b-2`);
-          expect(Object.keys(orgs[1]!.communities[0]!)).toEqual(["id", "slug"]);
-          expect(Object.keys(orgs[1]!.communities[1]!)).toEqual(["id", "slug"]);
+          expect(Object.keys(orgs[1]!.communities[0]!)).toEqual([
+            "id",
+            "slug",
+            "name",
+            "typeKey",
+            "typeLabel",
+            "suspended",
+          ]);
+          expect(Object.keys(orgs[1]!.communities[1]!)).toEqual([
+            "id",
+            "slug",
+            "name",
+            "typeKey",
+            "typeLabel",
+            "suspended",
+          ]);
+          // The type label comes from the type list; a community made today has the default type.
+          expect(orgs[1]?.communities[0]).toMatchObject({
+            name: null,
+            typeKey: "church",
+            typeLabel: "Parish / church",
+            suspended: false,
+          });
+          // Only the community with a suspension time is marked.
+          expect(orgs[1]?.communities[1]).toMatchObject({ name: "Second", suspended: true });
+          expect(orgs[0]?.communities[0]?.suspended).toBe(false);
 
           throw sentinel;
         });

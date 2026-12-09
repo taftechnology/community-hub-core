@@ -1,5 +1,4 @@
 import type { Journey } from "../src/journey.js";
-import { SIGN_OUT_403 } from "./lib/sign-out-403.js";
 import { startAsInvitee } from "./lib/invitee.js";
 import {
   openSettingsScreen,
@@ -16,12 +15,12 @@ export const authBackup: Journey = {
   role: "staff",
   // Accept, then one sign-in with the backup code.
   emailCodeBudget: 2,
-  allow: { console: [SIGN_OUT_403.console], requests: [SIGN_OUT_403.request] },
+  allow: { console: [], requests: [] },
   timeLimitMs: 14 * 60 * 1000,
   async run(page, ctx) {
     await startAsInvitee(page, ctx);
     const before = ctx.store.backupCodesLeft(ctx.email);
-    await signOut(page, ctx);
+    await signOut(page);
     await signInWithEmailCode(page, ctx);
     await secondFactorWithBackupCode(page, ctx);
     if (ctx.store.backupCodesLeft(ctx.email) !== before - 1) {

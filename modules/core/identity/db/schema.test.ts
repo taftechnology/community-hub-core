@@ -1,7 +1,9 @@
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { applyProductMigrations, newId } from "@community-hub/db";
+import { createPlaintextDirectSql, createPlaintextIdentitySql } from "@community-hub/db/plaintext";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const DRIZZLE = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
@@ -282,5 +284,142 @@ describe("identity tables", () => {
       // Identity tables have no RLS
       expect(sql).not.toMatch(/ALTER TABLE "identity"\."session_events".*ROW LEVEL SECURITY/i);
     });
+  });
+});
+
+type Runtime = {
+  productOnlyUrl: string;
+  passwords: { identity: string };
+};
+
+function loadRuntime(): Runtime {
+  return JSON.parse(
+    readFileSync(path.resolve(DRIZZLE, "../test/.runtime.json"), "utf8"),
+  ) as Runtime;
+}
+
+// action -> [needs the organisation target, needs the community target, needs a ticket]
+const PLATFORM_ACTIONS = {
+  community_create: [true, true, true],
+  organisation_update: [true, false, false],
+  community_update: [true, true, false],
+  community_type_create: [false, false, false],
+  community_suspend: [true, true, true],
+  community_unsuspend: [true, true, true],
+  billing_reconcile: [true, false, true],
+} as const;
+
+describe("operator events for platform actions in the database", () => {
+  const runtime = loadRuntime();
+  const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+  const identityPassword = encodeURIComponent(runtime.passwords.identity);
+  const identity = createPlaintextIdentitySql(
+    `postgres://identity:${identityPassword}@127.0.0.1:5432/hub_product_only`,
+  );
+
+  beforeAll(async () => {
+    await applyProductMigrations(direct);
+  });
+
+  afterAll(async () => {
+    await identity.end({ timeout: 1 });
+    await direct.end({ timeout: 1 });
+  });
+
+  async function insert(
+    action: string,
+    targets: { organisation?: string | null; community?: string | null; ticket?: string | null },
+  ): Promise<void> {
+    await identity`
+      insert into identity.operator_events (
+        id, user_id, action, role_key, request_id, occurred_at, target_user_id, ticket_reference,
+        target_organisation_id, target_community_id
+      ) values (
+        ${newId()}, ${newId()}, ${action}, null, null, now(), null, ${targets.ticket ?? null},
+        ${targets.organisation ?? null}, ${targets.community ?? null}
+      )
+    `;
+  }
+
+  for (const [action, [needsOrganisation, needsCommunity, needsTicket]] of Object.entries(
+    PLATFORM_ACTIONS,
+  )) {
+    it(`${action} is written only with exactly its targets and ticket`, async () => {
+      const good = {
+        organisation: needsOrganisation ? newId() : null,
+        community: needsCommunity ? newId() : null,
+        ticket: needsTicket ? "INC-1234" : null,
+      };
+      await insert(action, good);
+
+      if (needsOrganisation) {
+        await expect(insert(action, { ...good, organisation: null })).rejects.toMatchObject({
+          code: "23514",
+          constraint_name: "operator_events_target_organisation",
+        });
+      } else {
+        await expect(insert(action, { ...good, organisation: newId() })).rejects.toMatchObject({
+          code: "23514",
+          constraint_name: "operator_events_target_organisation",
+        });
+      }
+      if (needsCommunity) {
+        await expect(insert(action, { ...good, community: null })).rejects.toMatchObject({
+          code: "23514",
+          constraint_name: "operator_events_target_community",
+        });
+      } else {
+        await expect(insert(action, { ...good, community: newId() })).rejects.toMatchObject({
+          code: "23514",
+          constraint_name: "operator_events_target_community",
+        });
+      }
+      if (needsTicket) {
+        await expect(insert(action, { ...good, ticket: null })).rejects.toMatchObject({
+          code: "23514",
+          constraint_name: "operator_events_ticket",
+        });
+        await expect(insert(action, { ...good, ticket: "no" })).rejects.toMatchObject({
+          code: "23514",
+          constraint_name: "operator_events_ticket",
+        });
+      } else {
+        await expect(insert(action, { ...good, ticket: "INC-1234" })).rejects.toMatchObject({
+          code: "23514",
+          constraint_name: "operator_events_ticket",
+        });
+      }
+    });
+  }
+
+  it("refuses an action that is not in the list", async () => {
+    await expect(insert("community_delete", {})).rejects.toMatchObject({
+      code: "23514",
+      constraint_name: "operator_events_action",
+    });
+  });
+
+  it("refuses a target on the existing actions", async () => {
+    await expect(insert("signed_in", { organisation: newId() })).rejects.toMatchObject({
+      code: "23514",
+      constraint_name: "operator_events_target_organisation",
+    });
+    await expect(insert("signed_in", { community: newId() })).rejects.toMatchObject({
+      code: "23514",
+      constraint_name: "operator_events_target_community",
+    });
+  });
+
+  it("still writes an existing action with no new target", async () => {
+    await insert("signed_in", {});
+  });
+
+  it("has no foreign key on the two new columns", async () => {
+    const rows = await direct<{ conname: string }[]>`
+      select conname from pg_constraint
+      where conrelid = 'identity.operator_events'::regclass and contype = 'f'
+        and conname like '%target_%'
+    `;
+    expect(rows.map((row) => row.conname)).toEqual(["operator_events_target_user_id_users_id_fk"]);
   });
 });

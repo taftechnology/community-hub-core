@@ -55,6 +55,7 @@ describe("billing-admin", () => {
     createTaxRate: ReturnType<typeof vi.fn>;
     updateQuantity: ReturnType<typeof vi.fn>;
     updateDefaultTaxRate: ReturnType<typeof vi.fn>;
+    setPauseCollection: ReturnType<typeof vi.fn>;
     findPriceByLookupKey: ReturnType<typeof vi.fn>;
     ensureProduct: ReturnType<typeof vi.fn>;
     ensurePrice: ReturnType<typeof vi.fn>;
@@ -83,6 +84,7 @@ describe("billing-admin", () => {
       createTaxRate: vi.fn(async () => ({ id: "txr_test123" })),
       updateQuantity: vi.fn(async () => undefined),
       updateDefaultTaxRate: vi.fn(async () => undefined),
+      setPauseCollection: vi.fn(async () => undefined),
       findPriceByLookupKey: vi.fn(async () => null),
       ensureProduct: vi.fn(async (input) => {
         const existing = productStore.get(input.lookupKey);

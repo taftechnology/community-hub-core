@@ -5,6 +5,32 @@ import type { SessionClient } from "./session.js";
 
 export type AuthStatus = "unknown" | "checking" | "signed-in" | "signed-out" | "failed";
 
+// What the operator may do with communities, read from `GET /v1/ops/me`. The API enforces every
+// one of these again on each request: this only decides which controls are shown.
+export type CommunityCaps = {
+  create: boolean;
+  edit: boolean;
+  manageTypes: boolean;
+  lifecycle: boolean;
+};
+
+export const NO_COMMUNITY_CAPS: CommunityCaps = {
+  create: false,
+  edit: false,
+  manageTypes: false,
+  lifecycle: false,
+};
+
+// What the operator may do with other operators, read from `GET /v1/ops/me`. The API enforces each
+// again on every request: this only decides which controls are shown.
+export type OperatorCaps = {
+  view: boolean;
+  manage: boolean;
+  recover: boolean;
+  // Reading the operator audit record. All three platform roles may.
+  audit: boolean;
+};
+
 export type AuthContextValue = {
   status: AuthStatus;
   message?: string | undefined;
@@ -17,6 +43,10 @@ export type AuthContextValue = {
   canResetSecondFactor?: boolean | undefined;
   // Whether it grants issuing a set-up code. Undefined until it has been read.
   canIssueSetupCode?: boolean | undefined;
+  // What it grants for communities. Undefined until it has been read; nothing is shown until then.
+  communityCaps?: CommunityCaps | undefined;
+  // What it grants for operators. Undefined until it has been read; nothing is shown until then.
+  operatorCaps?: OperatorCaps | undefined;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);

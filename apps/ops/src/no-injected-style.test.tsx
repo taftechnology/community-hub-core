@@ -69,9 +69,19 @@ const sampleDirectory = {
     {
       id: "00000000-0000-4000-8000-000000000001",
       slug: "org-alpha",
-      kind: "parish",
+      name: "Alpha",
+      kind: "explicit",
       region: "ap-southeast-2",
-      communities: [{ id: "00000000-0000-4000-8000-000000000011", slug: "community-one" }],
+      communities: [
+        {
+          id: "00000000-0000-4000-8000-000000000011",
+          slug: "community-one",
+          name: "One",
+          typeKey: "church",
+          typeLabel: "Parish / church",
+          suspended: false,
+        },
+      ],
     },
   ],
   truncated: false,
@@ -452,6 +462,62 @@ describe("No injected styles across every screen (pin 3)", () => {
       const { unmount: unmountDirFailed } = renderAt("#/", depsDirFailed);
       await screen.findByRole("button", { name: TRY_AGAIN_BUTTON_LABEL });
       unmountDirFailed();
+
+      // State 11b: the community screens (loaded, with a suspend dialog open)
+      const communityTypes = [
+        {
+          key: "church",
+          label: "Parish / church",
+          defaultVerticalPack: "faith-church",
+          communityCount: 1,
+        },
+      ];
+      const orgId = "00000000-0000-4000-8000-000000000001";
+      const depsCommunities = stubDeps({
+        "GET /v1/ops/me": { status: 200, body: { roles: ["platform_admin"] } },
+        "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+        "POST /v1/ops/community-types/list": { status: 200, body: communityTypes },
+        "POST /v1/ops/organisations/get": {
+          status: 200,
+          body: {
+            id: orgId,
+            slug: "org-alpha",
+            name: "Alpha",
+            kind: "explicit",
+            region: "au",
+            communities: [
+              {
+                id: "00000000-0000-4000-8000-000000000011",
+                slug: "community-one",
+                name: "One",
+                typeKey: "church",
+                typeLabel: "Parish / church",
+                verticalPack: "faith-church",
+                suspendedAt: null,
+                suspendedReason: null,
+              },
+            ],
+            billingCollection: { expected: "paused", actual: "active" },
+          },
+        },
+      });
+      const { unmount: unmountNewCommunity } = renderAt("#/communities/new", depsCommunities);
+      await screen.findByRole("button", { name: "Create community" });
+      unmountNewCommunity();
+      const { unmount: unmountTypes } = renderAt("#/community-types", depsCommunities);
+      await screen.findByRole("button", { name: "Add type" });
+      unmountTypes();
+      const { unmount: unmountOrganisation } = renderAt(
+        `#/organisations/${orgId}`,
+        depsCommunities,
+      );
+      fireEvent.click(await screen.findByRole("button", { name: "Suspend One" }));
+      // The billing mismatch and the suspend form each have a ticket field. The suspend form is last.
+      const ticketFields = await screen.findAllByLabelText("Ticket reference");
+      fireEvent.change(ticketFields[ticketFields.length - 1]!, { target: { value: "SUP-1234" } });
+      fireEvent.click(screen.getByRole("button", { name: "Suspend…" }));
+      await screen.findByRole("dialog");
+      unmountOrganisation();
 
       // State 12: Error boundary after a child throws
       const containerBomb = document.createElement("div");

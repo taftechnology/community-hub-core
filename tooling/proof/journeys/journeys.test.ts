@@ -129,14 +129,7 @@ describe("the registered journeys", () => {
     }
   });
 
-  it("allow only the sign-out document's 403 and its console error, and the one View 403, by status and method", () => {
-    for (const name of ["auth-invite-passkey", "auth-backup"]) {
-      const allow = JOURNEYS.find((journey) => journey.name === name)?.allow;
-      expect(allow?.requests).toEqual([
-        { path: "/sign-in", status: 403, method: "GET", resourceType: "document" },
-      ]);
-      expect(allow?.console).toEqual([{ path: "/sign-in", status: 403 }]);
-    }
+  it("allow only the one View 403, by status and method, and the sign-out journeys allow nothing", () => {
     const family = JOURNEYS.find((journey) => journey.name === "people-family")?.allow;
     expect(family?.requests).toEqual([
       { path: "/v1/people/minors/view", status: 403, method: "POST" },
@@ -150,11 +143,7 @@ describe("the registered journeys", () => {
     expect(checkout?.console).toEqual([]);
     // No other journey allows anything.
     for (const journey of JOURNEYS) {
-      if (
-        !["auth-invite-passkey", "auth-backup", "people-family", "billing-checkout"].includes(
-          journey.name,
-        )
-      ) {
+      if (!["people-family", "billing-checkout"].includes(journey.name)) {
         expect(journey.allow).toEqual({ console: [], requests: [] });
       }
     }

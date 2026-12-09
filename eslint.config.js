@@ -105,6 +105,23 @@ export default tseslint.config(
     },
   },
   {
+    // CloudFront Functions run as a plain script: no modules, and `handler` is
+    // called by CloudFront, not by this file.
+    files: ["infra/modules/aws-admin-static/spa-rewrite.js"],
+    languageOptions: {
+      sourceType: "script",
+      parserOptions: { projectService: false },
+    },
+    rules: {
+      // These three need type information. This script has no types, tables,
+      // events or KMS ports.
+      "@community-hub/no-encrypted-column-query": "off",
+      "@community-hub/no-event-payload": "off",
+      "@community-hub/no-kms-port-outside-crypto": "off",
+      "@typescript-eslint/no-unused-vars": ["error", { varsIgnorePattern: "^handler$" }],
+    },
+  },
+  {
     files: ["**/packages/ui/scripts/**/*.mjs"],
     languageOptions: {
       globals: {

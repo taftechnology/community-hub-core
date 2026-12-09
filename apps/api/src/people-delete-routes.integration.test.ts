@@ -1369,6 +1369,34 @@ describe("contact delete routes against a real database", () => {
     expect(await auditRows(org, "people.person.purged")).toHaveLength(0);
   });
 
+  // Spec D3, setting 10: a suspension stops staff writes, never the retention purge.
+  it("a suspended community is still swept, and still not swept when billing is read-only too", async () => {
+    const org = await createOrg("suspended-sweep");
+    const aged = await agedContact(org);
+    await platform`
+      update platform.communities
+      set suspended_at = now(), suspended_reason = 'other'
+      where id = ${org.communityId}::uuid
+    `;
+
+    const res = await list(org, org.owner.accessToken);
+    expect(res.status).toBe(200);
+    expect((await stateOf(org, aged)).exists).toBe(false);
+    expect(await auditRows(org, "people.person.purged")).toHaveLength(1);
+
+    // Billing read-only still stops the sweep, suspended or not (the guard answers 402 first).
+    const readOnly = await createOrg("suspended-ro", { billing: "read_only" });
+    const keptAged = await agedContact(readOnly);
+    await platform`
+      update platform.communities
+      set suspended_at = now(), suspended_reason = 'non_payment'
+      where id = ${readOnly.communityId}::uuid
+    `;
+    const kept = await list(readOnly, readOnly.owner.accessToken);
+    expect(kept.status).toBe(200);
+    expect((await stateOf(readOnly, keptAged)).exists).toBe(true);
+  });
+
   it("a failing sweep keeps the 200 and logs the error class only", async () => {
     const org = await createOrg("pin83");
     const aged = await agedContact(org);

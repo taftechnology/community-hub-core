@@ -22,6 +22,7 @@ export const manageAccess: PeopleAccess = {
   entitlements: { "people.directory": true, "people.households": true, "module.engagement": true },
   userId: null,
   roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+  suspended: false,
 };
 
 export interface TestRow {

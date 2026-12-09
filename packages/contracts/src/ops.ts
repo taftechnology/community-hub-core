@@ -109,11 +109,17 @@ export const opsMeResponse = rolesResponse;
 export const directoryCommunitySchema = z.strictObject({
   id: z.string(),
   slug: z.string(),
+  // Null for a community created before names existed.
+  name: z.string().nullable(),
+  typeKey: z.string(),
+  typeLabel: z.string(),
+  suspended: z.boolean(),
 });
 
 export const directoryOrganisationSchema = z.strictObject({
   id: z.string(),
   slug: z.string(),
+  name: z.string().nullable(),
   kind: z.string(),
   region: z.string(),
   communities: z.array(directoryCommunitySchema),
@@ -161,3 +167,354 @@ export const opsSecondFactorSetupCodeResponse = z.strictObject({
 });
 
 export type OpsSecondFactorSetupCodeResponse = z.infer<typeof opsSecondFactorSetupCodeResponse>;
+
+// Communities, community types and the first owner (spec "ops-communities"). Every route is a POST on
+// a fixed path, with IDs in the body only. The owner's address is in the create body and nowhere else:
+// no answer here has a field for it. Names, slugs and types are checked in full by the tenancy module
+// after the passkey, so these schemas only bound their size.
+const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
+const shortText = z.string().min(1).max(200);
+
+export const opsCommunityCreateOptionsBody = passkeyAuthenticateOptionsBody;
+
+export const opsCommunityCreateBody = z
+  .strictObject({
+    organisation: z.union([
+      z.strictObject({
+        new: z.strictObject({
+          name: shortText,
+          slug: shortText,
+          several: z.boolean(),
+        }),
+      }),
+      z.strictObject({ existingId: uuid }),
+    ]),
+    community: z.strictObject({
+      name: shortText,
+      slug: shortText,
+      typeKey: shortText,
+    }),
+    ownerEmail: z.string().min(1).max(254).optional(),
+    ticketReference,
+    assertion: passkeyAuthenticateVerifyBody,
+  })
+  .refine((body) => "new" in body.organisation === (body.ownerEmail !== undefined), {
+    message: "ownerEmail is required for a new organisation and refused for an existing one",
+    path: ["ownerEmail"],
+  });
+
+export type OpsCommunityCreateBody = z.infer<typeof opsCommunityCreateBody>;
+
+export const opsCommunityCreateResponse = z.strictObject({
+  organisationId: uuid,
+  communityId: uuid,
+  owner: z.enum(["marked", "none"]),
+});
+
+export type OpsCommunityCreateResponse = z.infer<typeof opsCommunityCreateResponse>;
+
+// The four reasons the database checks list; a test in the API pins that they match.
+export const SUSPENSION_REASON_KEYS = ["non_payment", "client_request", "abuse", "other"] as const;
+
+export const opsOrganisationGetBody = z.strictObject({ organisationId: uuid });
+
+export const opsOrganisationDetailCommunitySchema = z
+  .strictObject({
+    id: z.string(),
+    slug: z.string(),
+    name: z.string().nullable(),
+    typeKey: z.string(),
+    typeLabel: z.string(),
+    verticalPack: z.string(),
+    // Whether the community is suspended and why: both null, or both set. `suspendedAt` is an ISO 8601
+    // time. The console shows Suspend or Unsuspend from it.
+    suspendedAt: z.string().nullable(),
+    suspendedReason: z.enum(SUSPENSION_REASON_KEYS).nullable(),
+  })
+  .refine(
+    (community) => (community.suspendedAt === null) === (community.suspendedReason === null),
+    {
+      message: "suspendedAt and suspendedReason are set together",
+      path: ["suspendedReason"],
+    },
+  );
+
+// What the organisation's Stripe collection should be, from its communities, and what Stripe says it
+// is. `unknown` means Stripe could not be read. The whole object is null when the organisation has
+// no live self-serve subscription, so there is nothing to compare.
+export const opsBillingCollectionSchema = z.strictObject({
+  expected: z.enum(["paused", "active"]),
+  actual: z.enum(["paused", "active", "unknown"]),
+});
+
+export type OpsBillingCollection = z.infer<typeof opsBillingCollectionSchema>;
+
+export const opsOrganisationDetailResponse = z.strictObject({
+  id: z.string(),
+  slug: z.string(),
+  name: z.string().nullable(),
+  kind: z.string(),
+  region: z.string(),
+  communities: z.array(opsOrganisationDetailCommunitySchema),
+  billingCollection: opsBillingCollectionSchema.nullable(),
+});
+
+export type OpsOrganisationDetailResponse = z.infer<typeof opsOrganisationDetailResponse>;
+
+export const opsOrganisationUpdateBody = z.strictObject({
+  organisationId: uuid,
+  name: shortText,
+});
+
+export const opsCommunityUpdateBody = z
+  .strictObject({
+    communityId: uuid,
+    name: shortText.optional(),
+    typeKey: shortText.optional(),
+    verticalPack: shortText.optional(),
+  })
+  .refine(
+    (body) =>
+      body.name !== undefined || body.typeKey !== undefined || body.verticalPack !== undefined,
+    { message: "name, typeKey or verticalPack is required" },
+  );
+
+export const opsCommunityTypesListBody = passkeyAuthenticateOptionsBody;
+
+export const opsCommunityTypeSchema = z.strictObject({
+  key: z.string(),
+  label: z.string(),
+  defaultVerticalPack: z.string(),
+  communityCount: z.number().int().nonnegative(),
+});
+
+export const opsCommunityTypesListResponse = z.array(opsCommunityTypeSchema);
+
+export const opsCommunityTypeCreateBody = z.strictObject({
+  key: shortText,
+  label: shortText,
+  defaultVerticalPack: shortText,
+});
+
+// Suspend and unsuspend a community (spec D3). Both are POSTs with the ids in the body, a ticket and a
+// fresh passkey of the operator, and answer what happened to the organisation's Stripe collection.
+
+export const opsCommunityLifecycleOptionsBody = passkeyAuthenticateOptionsBody;
+
+export const opsCommunitySuspendBody = z.strictObject({
+  communityId: uuid,
+  reason: z.enum(SUSPENSION_REASON_KEYS),
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsCommunitySuspendBody = z.infer<typeof opsCommunitySuspendBody>;
+
+export const opsCommunityUnsuspendBody = z.strictObject({
+  communityId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsCommunityUnsuspendBody = z.infer<typeof opsCommunityUnsuspendBody>;
+
+// `audit: "failed"` means the suspension stands but its row in the organisation's own audit log could
+// not be written; the operator event and the history row are then the record.
+export const opsCommunitySuspendResponse = z.strictObject({
+  billing: z.enum(["paused", "unchanged", "failed"]),
+  audit: z.literal("failed").optional(),
+});
+
+export type OpsCommunitySuspendResponse = z.infer<typeof opsCommunitySuspendResponse>;
+
+export const opsCommunityUnsuspendResponse = z.strictObject({
+  billing: z.enum(["resumed", "unchanged", "failed"]),
+  audit: z.literal("failed").optional(),
+});
+
+export type OpsCommunityUnsuspendResponse = z.infer<typeof opsCommunityUnsuspendResponse>;
+
+// Reconcile billing (spec "Billing reconcile"): the operator's button for when the organisation's
+// Stripe collection does not match its communities. It uses the lifecycle options for its passkey.
+export const opsOrganisationBillingReconcileBody = z.strictObject({
+  organisationId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOrganisationBillingReconcileBody = z.infer<
+  typeof opsOrganisationBillingReconcileBody
+>;
+
+export const opsOrganisationBillingReconcileResponse = z.strictObject({
+  billing: z.enum(["paused", "resumed", "unchanged", "failed"]),
+});
+
+export type OpsOrganisationBillingReconcileResponse = z.infer<
+  typeof opsOrganisationBillingReconcileResponse
+>;
+
+// Operators and the audit view (spec "ops-operators"). Every route is a POST on a fixed path, with
+// IDs in the body. An address appears only in the `find` and `grant` request bodies and in no answer.
+// The ticket reference is the same fixed-format id as the other console writes.
+export const OPERATOR_ROLE_KEYS = [
+  "platform_admin",
+  "platform_support",
+  "platform_security",
+] as const;
+
+const operatorRoleKey = z.enum(OPERATOR_ROLE_KEYS);
+
+// At least one role, each known, none twice.
+const operatorRoleKeys = z
+  .array(operatorRoleKey)
+  .min(1)
+  .refine((keys) => new Set(keys).size === keys.length, { message: "roleKeys must be unique" });
+
+export const opsOperatorsListBody = z.strictObject({});
+export const opsOperatorsOptionsBody = passkeyAuthenticateOptionsBody;
+
+export const opsOperatorFindBody = z.strictObject({
+  email: z.string().min(1).max(254),
+});
+
+export const opsOperatorGrantBody = z.strictObject({
+  email: z.string().min(1).max(254),
+  roleKeys: operatorRoleKeys,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOperatorGrantBody = z.infer<typeof opsOperatorGrantBody>;
+
+export const opsOperatorRevokeBody = z.strictObject({
+  userId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOperatorRevokeBody = z.infer<typeof opsOperatorRevokeBody>;
+
+export const opsOperatorRecoverBody = z.strictObject({
+  userId: uuid,
+  roleKeys: operatorRoleKeys,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOperatorRecoverBody = z.infer<typeof opsOperatorRecoverBody>;
+
+export const OPERATOR_ROLE_STATUSES = ["active", "pending", "window_closed"] as const;
+
+export const opsOperatorRosterRoleSchema = z.strictObject({
+  roleKey: operatorRoleKey,
+  status: z.enum(OPERATOR_ROLE_STATUSES),
+  // ISO 8601; null once the role is active.
+  enrolmentExpiresAt: z.string().nullable(),
+});
+
+export const opsOperatorRosterRowSchema = z.strictObject({
+  userId: uuid,
+  roles: z.array(opsOperatorRosterRoleSchema),
+  passkeyCount: z.number().int().nonnegative(),
+  lastSignedInAt: z.string().nullable(),
+  grantedAt: z.string(),
+  isYou: z.boolean(),
+});
+
+export const opsOperatorsListResponse = z.strictObject({
+  operators: z.array(opsOperatorRosterRowSchema),
+});
+
+export type OpsOperatorsListResponse = z.infer<typeof opsOperatorsListResponse>;
+
+export const opsOperatorFindResponse = z.strictObject({ userId: uuid });
+
+// The code is shown once and never stored in the clear; the window end is an ISO 8601 time.
+export const opsOperatorGrantResponse = z.strictObject({
+  userId: uuid,
+  enrolmentCode: z.string().min(1),
+  enrolmentExpiresAt: z.string(),
+});
+
+export type OpsOperatorGrantResponse = z.infer<typeof opsOperatorGrantResponse>;
+
+export const opsOperatorRecoverResponse = z.strictObject({
+  enrolmentCode: z.string().min(1),
+  enrolmentExpiresAt: z.string(),
+});
+
+export type OpsOperatorRecoverResponse = z.infer<typeof opsOperatorRecoverResponse>;
+
+// The words the console error bodies carry: `{"error": <word>}`.
+export const OPERATOR_ERROR_WORDS = [
+  "fresh_required",
+  "self",
+  "already_operator",
+  "enrolment_open",
+  "last_holder",
+] as const;
+
+export const opsOperatorErrorResponse = z.strictObject({ error: z.enum(OPERATOR_ERROR_WORDS) });
+
+export const MAX_AUDIT_EVENTS_LIMIT = 100;
+
+export const opsAuditEventsBody = z.strictObject({
+  subjectId: uuid.optional(),
+  includeRoutine: z.boolean().optional(),
+  cursor: z.string().min(1).max(200).optional(),
+  limit: z.number().int().min(1).max(MAX_AUDIT_EVENTS_LIMIT).optional(),
+});
+
+export type OpsAuditEventsBody = z.infer<typeof opsAuditEventsBody>;
+
+export const opsAuditEventSchema = z.strictObject({
+  id: z.string(),
+  userId: uuid,
+  actorUserId: uuid.nullable(),
+  targetUserId: uuid.nullable(),
+  targetOrganisationId: uuid.nullable(),
+  targetCommunityId: uuid.nullable(),
+  // A free string: a later chunk may add an action before its label is listed.
+  action: z.string().min(1),
+  roleKey: operatorRoleKey.nullable(),
+  ticketReference: z.string().nullable(),
+  requestId: z.string().nullable(),
+  occurredAt: z.string(),
+});
+
+export type OpsAuditEvent = z.infer<typeof opsAuditEventSchema>;
+
+export const opsAuditEventsResponse = z.strictObject({
+  events: z.array(opsAuditEventSchema),
+  nextCursor: z.string().nullable(),
+});
+
+export type OpsAuditEventsResponse = z.infer<typeof opsAuditEventsResponse>;
+
+// Action names in words, one list for the console. A test pins that every action the database
+// allows has a label; an action without one is shown by its key (`operatorActionLabel`).
+export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
+  granted: "Operator access granted",
+  revoked: "Operator access revoked",
+  recovery_regrant: "Operator access recovered",
+  enrolment_started: "Enrolment started",
+  passkey_registered: "Passkey registered",
+  activated: "Operator activated",
+  signed_in: "Signed in",
+  sign_in_refused: "Sign-in refused",
+  signed_out: "Signed out",
+  second_factor_reset: "Second factor reset",
+  setup_code_issue: "Set-up code issued",
+  community_create: "Community created",
+  organisation_update: "Organisation updated",
+  community_update: "Community updated",
+  community_type_create: "Community type created",
+  community_suspend: "Community suspended",
+  community_unsuspend: "Community unsuspended",
+  billing_reconcile: "Billing reconciled",
+};
+
+export function operatorActionLabel(action: string): string {
+  return Object.hasOwn(OPERATOR_ACTION_LABELS, action) ? OPERATOR_ACTION_LABELS[action]! : action;
+}

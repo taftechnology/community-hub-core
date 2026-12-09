@@ -135,6 +135,13 @@ resource "aws_acm_certificate_validation" "admin" {
   validation_record_fqdns = [aws_route53_record.validation[local.hostname].fqdn]
 }
 
+resource "aws_cloudfront_function" "admin_spa" {
+  name    = "${var.name}-admin-spa"
+  runtime = "cloudfront-js-2.0"
+  publish = true
+  code    = file("${path.module}/spa-rewrite.js")
+}
+
 resource "aws_cloudfront_distribution" "admin" {
   enabled             = true
   is_ipv6_enabled     = false
@@ -155,6 +162,11 @@ resource "aws_cloudfront_distribution" "admin" {
     allowed_methods            = ["GET", "HEAD"]
     cached_methods             = ["GET", "HEAD"]
     response_headers_policy_id = aws_cloudfront_response_headers_policy.admin.id
+
+    function_association {
+      event_type   = "viewer-request"
+      function_arn = aws_cloudfront_function.admin_spa.arn
+    }
 
     forwarded_values {
       query_string = false

@@ -226,6 +226,9 @@ export const capabilitiesResponse = z
         orgAdmin: z.boolean(),
       })
       .strict(),
+    // True while an operator has suspended this community (spec D3): staff can look but every
+    // write answers 423. The admin shows its suspended banner from this.
+    suspended: z.boolean(),
   })
   .strict();
 

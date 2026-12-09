@@ -4,7 +4,10 @@ import type { EntitlementSnapshot } from "@community-hub/entitlements-eval";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const identity = vi.hoisted(() => ({ readSession: vi.fn() }));
-const tenancy = vi.hoisted(() => ({ findCommunityBySlug: vi.fn() }));
+const tenancy = vi.hoisted(() => ({
+  findCommunityBySlug: vi.fn(),
+  isCommunitySuspended: vi.fn(async () => false),
+}));
 const access = vi.hoisted(() => ({
   holdsPermission: vi.fn(),
   holdsAnyGrant: vi.fn(),

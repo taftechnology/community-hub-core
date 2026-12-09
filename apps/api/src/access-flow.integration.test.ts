@@ -355,6 +355,7 @@ describe("access flow", () => {
           "groups.basic": false,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
+        suspended: false,
       });
 
       // Second community in the same organisation has households toggled off
@@ -393,6 +394,7 @@ describe("access flow", () => {
         // a Community Admin elsewhere in the organisation, who reaches this one by an
         // organisation role and has the permissions without the role (pin 136)
         roles: { communityAdmin: false, orgOwner: true, orgAdmin: false },
+        suspended: false,
       });
 
       // Finding 2: caller with member role grant (no people permissions) gets 200 with all permissions false
@@ -428,6 +430,7 @@ describe("access flow", () => {
           "groups.basic": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+        suspended: false,
       });
 
       // Asking for the role writes no audit row, as the admin screens do on every load

@@ -255,19 +255,34 @@ export function createWatch(allow: Allow): Watch {
 // ---- navigation -------------------------------------------------------------------------------
 
 /**
- * Opens the admin at its root. A deep link answers 403 on reload, so nothing else is opened. The
- * optional `fragment` (such as an invitation's `#invite=...`) is added to that one navigation. It
- * must be empty or start with `#`, so it can never become a path or a query.
+ * Opens an admin page by its path on the admin's own origin (default: the root). Any page path
+ * loads the app, so a screen can be opened directly. The path must start with `/` (not `//`), and
+ * must hold no `..`, backslash, query or fragment, so it can never leave the origin. The optional
+ * `fragment` (such as an invitation's `#invite=...`) is added to that one navigation. It must be
+ * empty or start with `#`, so it can never become a path or a query.
  */
-export async function openAdminRoot(page: Page, adminUrl: string, fragment = ""): Promise<void> {
+export async function openAdmin(
+  page: Page,
+  adminUrl: string,
+  path = "/",
+  fragment = "",
+): Promise<void> {
+  if (
+    !path.startsWith("/") ||
+    path.startsWith("//") ||
+    /[?#\\]/.test(path) ||
+    path.split("/").includes("..")
+  ) {
+    throw new Error("the path must start with / and hold no .., query, fragment or backslash");
+  }
   if (fragment !== "" && !fragment.startsWith("#")) {
     throw new Error("the fragment must start with #");
   }
   const url = new URL(adminUrl);
   if (url.pathname !== "/" || url.search !== "" || url.hash !== "") {
-    throw new Error("the admin is opened at its root only");
+    throw new Error("the admin address is its origin only");
   }
-  await page.goto(`${url.origin}/${fragment}`);
+  await page.goto(`${url.origin}${path}${fragment}`);
 }
 
 /** Moves to a screen through the nav, by its label. It refuses anything that looks like a path. */

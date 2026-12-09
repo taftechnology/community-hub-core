@@ -264,4 +264,17 @@ describe("DataTable", () => {
       expect(tr.className).toContain("border-border");
     }
   });
+
+  it("hides a cell with nothing in it on narrow screens only", () => {
+    const columns: DataTableColumn<PersonRow>[] = [
+      { key: "name", header: "Full Name", primary: true, render: (row) => row.name },
+      { key: "role", header: "Parish Role", render: (row) => (row.id === "1" ? null : row.role) },
+    ];
+    const { container } = render(
+      <DataTable aria-label="Members" columns={columns} rows={TEST_ROWS} rowKey={(r) => r.id} />,
+    );
+    const rows = container.querySelectorAll("tbody tr");
+    expect(rows[0]!.querySelectorAll("td")[1]!.className).toContain("max-sm:hidden");
+    expect(rows[1]!.querySelectorAll("td")[1]!.className).not.toContain("max-sm:hidden");
+  });
 });

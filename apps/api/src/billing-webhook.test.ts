@@ -6,6 +6,7 @@ import {
   type BillingEventOutcome,
   type LinkSubscriptionResult,
   type ApplySubscriptionResult,
+  type ReconcileOutcome,
   type StripeBilling,
   type StripeSubscription,
   type StripeWebhookEvent,
@@ -53,6 +54,14 @@ const billingRepo = vi.hoisted(() => ({
         now: Date,
       ) => Promise<ApplySubscriptionResult>
     >(),
+  reconcileCollection:
+    vi.fn<
+      (
+        deps: { sql: Sql; port: StripeBilling },
+        organisationId: string,
+        options: { eventId: string },
+      ) => Promise<ReconcileOutcome>
+    >(),
 }));
 
 vi.mock("@community-hub/billing", async () => {
@@ -64,6 +73,7 @@ vi.mock("@community-hub/billing", async () => {
     markOutcome: billingRepo.markOutcome,
     linkSubscription: billingRepo.linkSubscription,
     applySubscription: billingRepo.applySubscription,
+    reconcileCollection: billingRepo.reconcileCollection,
   };
 });
 
@@ -110,6 +120,7 @@ function createFakePort(overrides?: Partial<StripeBilling>): StripeBilling {
     createTaxRate: vi.fn(),
     updateQuantity: vi.fn(),
     updateDefaultTaxRate: vi.fn(),
+    setPauseCollection: vi.fn(),
     verifyEvent: vi.fn(async (): Promise<StripeWebhookEvent> => ({
       id: "evt_test1",
       type: "customer.subscription.updated",
@@ -576,6 +587,140 @@ describe("billing-webhook", () => {
         outcome: "processed",
         errorCode: "BILLING_UNKNOWN_PRICE",
       });
+    });
+  });
+
+  describe("checkout.session.completed: collection follows the communities", () => {
+    const validOrgId = "12345678-1234-4234-8234-1234567890ab";
+
+    function checkoutPort(eventId: string) {
+      return createFakePort({
+        verifyEvent: vi.fn(async () => ({
+          id: eventId,
+          type: "checkout.session.completed",
+          data: {
+            object: {
+              id: "cs_pause",
+              client_reference_id: validOrgId,
+              customer: "cus_test1",
+              subscription: "sub_test1",
+              status: "complete",
+            },
+          },
+        })),
+        retrieveSubscription: vi.fn(async (id: string) => ({
+          id,
+          customerId: "cus_test1",
+          status: "active",
+          lookupKey: "starter_monthly",
+          quantity: 1,
+          currentPeriodEnd: new Date("2026-11-18T09:00:00Z"),
+          trialEnd: null,
+          taxRateId: "txr_test1",
+          organisationIdMetadata: validOrgId,
+        })),
+      });
+    }
+
+    it("reconciles once after it links and applies a subscription, keyed by the Stripe event", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("linked");
+      billingRepo.applySubscription.mockResolvedValueOnce("applied");
+      billingRepo.reconcileCollection.mockResolvedValueOnce("paused");
+      const port = checkoutPort("evt_pause_1");
+      const { deps } = createTestDeps({ port });
+      const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+
+      const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+
+      expect(res.status).toBe(200);
+      expect(billingRepo.reconcileCollection).toHaveBeenCalledTimes(1);
+      expect(billingRepo.reconcileCollection).toHaveBeenCalledWith(
+        { sql: expect.anything(), port },
+        validOrgId,
+        { eventId: "evt_pause_1" },
+      );
+      expect(billingRepo.applySubscription.mock.invocationCallOrder[0]).toBeLessThan(
+        billingRepo.reconcileCollection.mock.invocationCallOrder[0] as number,
+      );
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_pause_1",
+        "processed",
+      );
+    });
+
+    it("does not reconcile when nothing was linked", async () => {
+      for (const linkResult of ["duplicate", "invoiced", "missing"] as const) {
+        billingRepo.recordReceived.mockResolvedValueOnce("received");
+        billingRepo.linkSubscription.mockResolvedValueOnce(linkResult);
+        const { deps } = createTestDeps({ port: checkoutPort(`evt_${linkResult}`) });
+        const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+        const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+        expect(res.status).toBe(200);
+      }
+      expect(billingRepo.reconcileCollection).not.toHaveBeenCalled();
+    });
+
+    it("does not reconcile for the other event types", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.applySubscription.mockResolvedValueOnce("applied");
+      const { deps } = createTestDeps();
+      const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+      const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+      expect(res.status).toBe(200);
+      expect(billingRepo.reconcileCollection).not.toHaveBeenCalled();
+    });
+
+    it("a failed reconcile does not change the webhook's answer or outcome, and is logged by kind", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("linked");
+      billingRepo.applySubscription.mockResolvedValueOnce("applied");
+      billingRepo.reconcileCollection.mockResolvedValueOnce("failed");
+      const { deps, loggedLines } = createTestDeps({ port: checkoutPort("evt_pauseFail") });
+      const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+
+      const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+
+      expect(res.status).toBe(200);
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_pauseFail",
+        "processed",
+      );
+      expect(loggedLines).toContainEqual(
+        expect.objectContaining({
+          message: "webhook_reconcile",
+          operation: "stripe_webhook",
+          outcome: "failed",
+          stripeEventId: "evt_pauseFail",
+          organisationId: validOrgId,
+        }),
+      );
+    });
+
+    it("a reconcile that throws does not change the webhook's answer or outcome, and logs a fixed message", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("linked");
+      billingRepo.applySubscription.mockResolvedValueOnce("applied");
+      billingRepo.reconcileCollection.mockRejectedValueOnce(new Error("checkout unavailable"));
+      const { deps, loggedLines } = createTestDeps({ port: checkoutPort("evt_pauseThrow") });
+      const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+
+      const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+
+      expect(res.status).toBe(200);
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_pauseThrow",
+        "processed",
+      );
+      const line = loggedLines.find((l) => l["message"] === "webhook_reconcile_threw");
+      expect(line).toEqual(
+        expect.objectContaining({ operation: "stripe_webhook", outcome: "failed" }),
+      );
+      expect(JSON.stringify(line)).not.toContain(validOrgId);
+      expect(JSON.stringify(line)).not.toContain("checkout unavailable");
     });
   });
 

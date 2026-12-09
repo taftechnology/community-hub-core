@@ -13,6 +13,7 @@ import type { StripeBilling, StripeSubscription } from "../domain/port.js";
 import { linkSubscription, readAccount, setMode } from "./accounts.js";
 import { applySubscription, syncQuantity } from "./apply.js";
 import { currentSettings } from "./settings.js";
+import { assertWritable } from "./writable.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -641,5 +642,37 @@ describe("apply subscription integration", () => {
     // Shared seed row is intact
     const settings = await currentSettings(platformSql);
     expect(settings).not.toBeNull();
+  });
+
+  it("a subscription that is active with pause_collection set keeps stripe_status active, the state ok and writes allowed (spec setting 12)", async () => {
+    const orgId = await createTestOrg(platformSql);
+    await setMode(platformSql, orgId, "self_serve");
+    const customerId = token("cus");
+    const subscriptionId = token("sub");
+    await linkSubscription(platformSql, orgId, customerId, subscriptionId, "active");
+
+    const now = new Date("2026-10-17T12:00:00.000Z");
+    for (const pauseCollection of ["keep_as_draft", "void", "mark_uncollectible"] as const) {
+      const port: Pick<StripeBilling, "retrieveSubscription"> = {
+        retrieveSubscription: async (subId) => ({
+          id: subId,
+          customerId,
+          status: "active",
+          lookupKey: "starter_monthly",
+          quantity: 1,
+          currentPeriodEnd: new Date("2026-11-17T00:00:00.000Z"),
+          trialEnd: null,
+          taxRateId: null,
+          organisationIdMetadata: orgId,
+          pauseCollection,
+        }),
+      };
+      expect(await applySubscription(platformSql, port, subscriptionId, now)).toBe("applied");
+      const account = await readAccount(platformSql, orgId);
+      expect(account?.stripeStatus).toBe("active");
+      expect(account?.unpaidSince).toBeNull();
+      expect(account?.graceUntil).toBeNull();
+      expect(await assertWritable(platformSql, orgId, now)).toBe("ok");
+    }
   });
 });

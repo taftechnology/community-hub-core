@@ -1275,6 +1275,26 @@ describe("family parity routes against a real database", () => {
     expect(agedRow?.deleted_at).not.toBeNull();
   });
 
+  // Spec D3, setting 10: a suspension stops staff writes, never the retention purge.
+  it("the family sweep still runs in a suspended community", async () => {
+    const org = await createOrg("sweep-suspended");
+    const agedFam = await createFamily(org, "AgedSuspendedFamily");
+    await ageFamily(org, agedFam.householdId, 721);
+    await platform`
+      update platform.communities
+      set suspended_at = now(), suspended_reason = 'abuse'
+      where id = ${org.communityId}::uuid
+    `;
+
+    const resList = await post(
+      "/v1/households/list",
+      { communitySlug: org.slug },
+      org.owner.accessToken,
+    );
+    expect(resList.status).toBe(200);
+    expect(await getHousehold(org, agedFam.householdId)).toBeNull();
+  });
+
   it("stale version on delete, restore, status and save answers 409 with an empty body", async () => {
     const org = await createOrg("stale-ver");
     const family = await createFamily(org);

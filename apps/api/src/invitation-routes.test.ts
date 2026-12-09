@@ -25,6 +25,7 @@ const identity = vi.hoisted(() => ({
 const tenancy = vi.hoisted(() => ({
   findCommunityBySlug: vi.fn(),
   findCommunityById: vi.fn(),
+  isCommunitySuspended: vi.fn(),
 }));
 
 const billing = vi.hoisted(() => ({
@@ -329,6 +330,7 @@ describe("invitation routes", () => {
     });
 
     billing.assertWritable.mockResolvedValue(undefined);
+    tenancy.isCommunitySuspended.mockResolvedValue(false);
 
     access.holdsAnyGrant.mockResolvedValue(true);
     access.holdsPermission.mockResolvedValue(true);
@@ -1139,6 +1141,57 @@ describe("invitation routes", () => {
 
     it("accept: billing read-only returns empty 402", async () => {
       billing.assertWritable.mockRejectedValueOnce(new BillingReadOnly("read_only"));
+      const res = await withRequest({ requestId: REQUEST_ID }, () =>
+        route("/v1/invitations/accept").handle(
+          request(
+            "/v1/invitations/accept",
+            API_HOSTNAME,
+            { token: validSampleToken },
+            `Bearer ${TOKEN}`,
+          ),
+          {
+            method: "POST",
+            pattern: "/v1/invitations/accept",
+            surface: "tenant",
+            billing: "exempt",
+          },
+        ),
+      );
+      expect(res.status).toBe(402);
+      expect(await res.text()).toBe("");
+      expect(access.acceptInvitation).not.toHaveBeenCalled();
+    });
+
+    it("accept: a suspended community answers 423 community_suspended and accepts nothing (spec setting 10)", async () => {
+      tenancy.isCommunitySuspended.mockResolvedValueOnce(true);
+      const res = await withRequest({ requestId: REQUEST_ID }, () =>
+        route("/v1/invitations/accept").handle(
+          request(
+            "/v1/invitations/accept",
+            API_HOSTNAME,
+            { token: validSampleToken },
+            `Bearer ${TOKEN}`,
+          ),
+          {
+            method: "POST",
+            pattern: "/v1/invitations/accept",
+            surface: "tenant",
+            billing: "exempt",
+          },
+        ),
+      );
+      expect(res.status).toBe(423);
+      expect(await res.json()).toEqual({ error: "community_suspended" });
+      expect(tenancy.isCommunitySuspended).toHaveBeenCalledWith(expect.anything(), {
+        orgId: ORG,
+        communityId: COMMUNITY,
+      });
+      expect(access.acceptInvitation).not.toHaveBeenCalled();
+    });
+
+    it("accept: billing read-only and suspended together answer 402, not 423", async () => {
+      billing.assertWritable.mockRejectedValueOnce(new BillingReadOnly("read_only"));
+      tenancy.isCommunitySuspended.mockResolvedValue(true);
       const res = await withRequest({ requestId: REQUEST_ID }, () =>
         route("/v1/invitations/accept").handle(
           request(

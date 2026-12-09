@@ -1,20 +1,32 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { Alert, Button } from "@community-hub/ui";
+import { Alert, Button, Field, Select, StatusBadge } from "@community-hub/ui";
 
 import { useAuthState } from "./auth-state.js";
+import { kindLabel } from "./community-data.js";
 import { useFocusHeading } from "./focus.js";
 import {
   DIRECTORY_COLUMN_COMMUNITIES,
   DIRECTORY_COLUMN_KIND,
   DIRECTORY_COLUMN_ORGANISATION,
   DIRECTORY_COLUMN_REGION,
+  DIRECTORY_COLUMN_STATUS,
+  DIRECTORY_COLUMN_TYPE,
   DIRECTORY_EMPTY_MESSAGE,
   DIRECTORY_FORBIDDEN_MESSAGE,
   DIRECTORY_HEADING,
   DIRECTORY_LOAD_ERROR_MESSAGE,
   DIRECTORY_LOADING_MESSAGE,
+  DIRECTORY_NEW_COMMUNITY_LABEL,
+  DIRECTORY_NO_MATCH_MESSAGE,
+  DIRECTORY_NO_NAME_MESSAGE,
+  DIRECTORY_STATUS_FILTER_ALL,
+  DIRECTORY_STATUS_FILTER_LABEL,
+  DIRECTORY_STATUS_FILTER_SUSPENDED,
+  DIRECTORY_SUSPENDED_LABEL,
   DIRECTORY_TABLE_CAPTION,
+  DIRECTORY_TYPE_FILTER_ALL,
+  DIRECTORY_TYPE_FILTER_LABEL,
   DIRECTORY_TRUNCATED_MESSAGE,
   TRY_AGAIN_BUTTON_LABEL,
 } from "./messages.js";
@@ -23,11 +35,16 @@ import type { SessionClient } from "./session.js";
 export type DirectoryCommunity = {
   id: string;
   slug: string;
+  name: string | null;
+  typeKey: string;
+  typeLabel: string;
+  suspended: boolean;
 };
 
 export type DirectoryOrganisation = {
   id: string;
   slug: string;
+  name: string | null;
   kind: string;
   region: string;
   communities: DirectoryCommunity[];
@@ -50,6 +67,7 @@ export function isDirectoryResponse(value: unknown): value is DirectoryData {
     if (!isObject(org)) return false;
     if (typeof org.id !== "string") return false;
     if (typeof org.slug !== "string") return false;
+    if (org.name !== null && typeof org.name !== "string") return false;
     if (typeof org.kind !== "string") return false;
     if (typeof org.region !== "string") return false;
     if (!Array.isArray(org.communities)) return false;
@@ -57,6 +75,10 @@ export function isDirectoryResponse(value: unknown): value is DirectoryData {
       if (!isObject(comm)) return false;
       if (typeof comm.id !== "string") return false;
       if (typeof comm.slug !== "string") return false;
+      if (comm.name !== null && typeof comm.name !== "string") return false;
+      if (typeof comm.typeKey !== "string") return false;
+      if (typeof comm.typeLabel !== "string") return false;
+      if (typeof comm.suspended !== "boolean") return false;
     }
   }
   return true;
@@ -75,11 +97,13 @@ type DirectoryState =
 export function Directory({ sessionClient: propSessionClient }: DirectoryProps = {}) {
   const auth = useAuthState();
   const sessionClient = propSessionClient ?? auth.sessionClient;
-  const { ended } = auth;
+  const { ended, communityCaps } = auth;
   const navigate = useNavigate();
   useFocusHeading();
 
   const [state, setState] = useState<DirectoryState>({ status: "loading" });
+  const [typeFilter, setTypeFilter] = useState("");
+  const [suspendedOnly, setSuspendedOnly] = useState(false);
 
   const loadDirectory = useCallback(async () => {
     if (!sessionClient) {
@@ -112,9 +136,19 @@ export function Directory({ sessionClient: propSessionClient }: DirectoryProps =
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {DIRECTORY_HEADING}
-      </h1>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1
+          tabIndex={-1}
+          className="text-2xl font-bold tracking-tight text-foreground outline-none"
+        >
+          {DIRECTORY_HEADING}
+        </h1>
+        {communityCaps?.create === true && (
+          <Button type="button" onClick={() => void navigate("/communities/new")}>
+            {DIRECTORY_NEW_COMMUNITY_LABEL}
+          </Button>
+        )}
+      </div>
       {state.status === "loading" && (
         <p role="status" className="text-sm text-muted-foreground">
           {DIRECTORY_LOADING_MESSAGE}
@@ -138,12 +172,84 @@ export function Directory({ sessionClient: propSessionClient }: DirectoryProps =
         </div>
       )}
       {state.status === "loaded" && (
+        <LoadedDirectory
+          data={state.data}
+          typeFilter={typeFilter}
+          onTypeFilter={setTypeFilter}
+          suspendedOnly={suspendedOnly}
+          onSuspendedOnly={setSuspendedOnly}
+        />
+      )}
+    </div>
+  );
+}
+
+type LoadedProps = {
+  data: DirectoryData;
+  typeFilter: string;
+  onTypeFilter: (value: string) => void;
+  suspendedOnly: boolean;
+  onSuspendedOnly: (value: boolean) => void;
+};
+
+function LoadedDirectory({
+  data,
+  typeFilter,
+  onTypeFilter,
+  suspendedOnly,
+  onSuspendedOnly,
+}: LoadedProps) {
+  // The filters work over the loaded list, in the browser.
+  const types = new Map<string, string>();
+  for (const org of data.organisations) {
+    for (const community of org.communities) {
+      types.set(community.typeKey, community.typeLabel);
+    }
+  }
+  const filtering = typeFilter !== "" || suspendedOnly;
+  const rows = data.organisations
+    .map((org) => ({
+      org,
+      communities: org.communities.filter(
+        (c) => (typeFilter === "" || c.typeKey === typeFilter) && (!suspendedOnly || c.suspended),
+      ),
+    }))
+    .filter((row) => !filtering || row.communities.length > 0);
+
+  return (
+    <>
+      {data.truncated && (
+        <p className="text-sm text-muted-foreground">{DIRECTORY_TRUNCATED_MESSAGE}</p>
+      )}
+      {data.organisations.length === 0 ? (
+        <p className="text-sm text-muted-foreground">{DIRECTORY_EMPTY_MESSAGE}</p>
+      ) : (
         <>
-          {state.data.truncated && (
-            <p className="text-sm text-muted-foreground">{DIRECTORY_TRUNCATED_MESSAGE}</p>
-          )}
-          {state.data.organisations.length === 0 ? (
-            <p className="text-sm text-muted-foreground">{DIRECTORY_EMPTY_MESSAGE}</p>
+          <div className="flex flex-wrap items-end gap-4">
+            <Field label={DIRECTORY_TYPE_FILTER_LABEL}>
+              <Select value={typeFilter} onChange={(e) => onTypeFilter(e.target.value)}>
+                <option value="">{DIRECTORY_TYPE_FILTER_ALL}</option>
+                {[...types].map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label={DIRECTORY_STATUS_FILTER_LABEL}>
+              <Select
+                value={suspendedOnly ? "suspended" : ""}
+                onChange={(e) => onSuspendedOnly(e.target.value === "suspended")}
+              >
+                <option value="">{DIRECTORY_STATUS_FILTER_ALL}</option>
+                <option value="suspended">{DIRECTORY_STATUS_FILTER_SUSPENDED}</option>
+              </Select>
+            </Field>
+          </div>
+          {rows.length === 0 ? (
+            <p role="status" className="text-sm text-muted-foreground">
+              {DIRECTORY_NO_MATCH_MESSAGE}
+            </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
@@ -162,31 +268,74 @@ export function Directory({ sessionClient: propSessionClient }: DirectoryProps =
                     <th scope="col" className="py-2 pr-4">
                       {DIRECTORY_COLUMN_COMMUNITIES}
                     </th>
+                    <th scope="col" className="py-2 pr-4">
+                      {DIRECTORY_COLUMN_TYPE}
+                    </th>
+                    <th scope="col" className="py-2 pr-4">
+                      {DIRECTORY_COLUMN_STATUS}
+                    </th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-border">
-                  {state.data.organisations.map((org) => (
-                    <tr key={org.slug}>
-                      <td className="py-2 pr-4 font-medium text-foreground">{org.slug}</td>
-                      <td className="py-2 pr-4 text-foreground">{org.kind}</td>
-                      <td className="py-2 pr-4 text-foreground">{org.region}</td>
-                      <td className="py-2 pr-4 text-foreground">
-                        {org.communities.length > 0 && (
-                          <ul className="list-inside list-disc">
-                            {org.communities.map((c) => (
-                              <li key={c.slug}>{c.slug}</li>
-                            ))}
-                          </ul>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
+                {rows.map(({ org, communities }) => {
+                  // One row per community. Later rows of an organisation repeat its cells for
+                  // screen readers only, so every cell still has its row's context.
+                  const lines = communities.length > 0 ? communities : [null];
+                  return (
+                    <tbody key={org.id} className="border-b border-border align-top">
+                      {lines.map((c, index) => {
+                        const first = index === 0;
+                        const hide = first ? "" : "sr-only";
+                        return (
+                          <tr key={c?.id ?? "none"}>
+                            <td className="py-2 pr-4 font-medium text-foreground">
+                              {first ? (
+                                <>
+                                  <a href={`#/organisations/${org.id}`} className="underline">
+                                    {org.name ?? org.slug}
+                                  </a>
+                                  <span className="block text-xs font-normal text-muted-foreground">
+                                    {org.name !== null ? org.slug : DIRECTORY_NO_NAME_MESSAGE}
+                                  </span>
+                                </>
+                              ) : (
+                                <span className="sr-only">{org.name ?? org.slug}</span>
+                              )}
+                            </td>
+                            <td className="py-2 pr-4 text-foreground">
+                              <span className={hide}>{kindLabel(org.kind)}</span>
+                            </td>
+                            <td className="py-2 pr-4 text-foreground">
+                              <span className={hide}>{org.region}</span>
+                            </td>
+                            <td className="py-2 pr-4 text-foreground">
+                              {c !== null && (
+                                <>
+                                  <span className="font-medium">{c.name ?? c.slug}</span>
+                                  <span className="block text-xs text-muted-foreground">
+                                    {c.name !== null ? c.slug : DIRECTORY_NO_NAME_MESSAGE}
+                                  </span>
+                                </>
+                              )}
+                            </td>
+                            <td className="py-2 pr-4 text-foreground">{c?.typeLabel}</td>
+                            <td className="py-2 pr-4 text-foreground">
+                              {c?.suspended === true && (
+                                <StatusBadge tone="warning">
+                                  {DIRECTORY_SUSPENDED_LABEL}
+                                </StatusBadge>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  );
+                })}
               </table>
             </div>
           )}
         </>
       )}
-    </div>
+    </>
   );
 }

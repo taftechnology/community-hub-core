@@ -6,17 +6,19 @@ The Community Hub **ops console** is the SaaS admin surface. SaaS operators sign
 
 ## What exists today
 
-| Piece                     | Path                                     | What it does                                                                                                                                                             |
-| ------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Ops UI shell              | `apps/ops`                               | Sign-in with passkeys, enrolment, read-only directory (`docs/specs/2026-10-26-ops-console-ui.md`)                                                                        |
-| Ops HTTP routes           | `apps/api/src/ops-routes.ts`             | Enrolment, passkeys, session, `GET /v1/ops/me`, `GET /v1/ops/directory`; role → permission map with `ops.directory.view` for all three platform roles                    |
-| Operator cookies          | `apps/api/src/ops-cookies.ts`            | `__Host-ops_at` / `__Host-ops_rt`, Origin check                                                                                                                          |
-| Static bundle             | `apps/api/src/ops-static.ts`             | Serves `apps/ops` when `OPS_STATIC_DIR` is set                                                                                                                           |
-| First tenant bootstrap    | `apps/api/src/provision-owner.ts`        | One-off: creates an organisation, community and owner user, and marks a new owner for a set-up code (`docs/runbooks/apply-staging-au.md`, **Provision the first owner**) |
-| Operator administration   | `apps/api/src/ops-operator.ts`           | One-off: grant, revoke, recover operators (`docs/runbooks/ops-operator.md`)                                                                                              |
-| Stripe plan / price setup | `apps/api/src/billing-admin.ts`          | One-off: Stripe products, prices, tax rate, billing mode (`docs/runbooks/apply-staging-au.md`, **Stripe billing**)                                                       |
-| Second-factor reset       | `apps/ops`, `apps/api/src/ops-routes.ts` | A screen and two routes for `platform_security`: reset a person's tenant second factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)                             |
-| Issue set-up code         | `apps/ops`, `apps/api/src/ops-routes.ts` | A screen and two routes for `platform_security`: issue a set-up code for a marked person with no factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)            |
+| Piece                     | Path                                               | What it does                                                                                                                                                                                               |
+| ------------------------- | -------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Ops UI shell              | `apps/ops`                                         | Sign-in with passkeys, enrolment, read-only directory (`docs/specs/2026-10-26-ops-console-ui.md`)                                                                                                          |
+| Ops HTTP routes           | `apps/api/src/ops-routes.ts`                       | Enrolment, passkeys, session, `GET /v1/ops/me`, `GET /v1/ops/directory`; role → permission map with `ops.directory.view` for all three platform roles                                                      |
+| Operator cookies          | `apps/api/src/ops-cookies.ts`                      | `__Host-ops_at` / `__Host-ops_rt`, Origin check                                                                                                                                                            |
+| Static bundle             | `apps/api/src/ops-static.ts`                       | Serves `apps/ops` when `OPS_STATIC_DIR` is set                                                                                                                                                             |
+| First tenant bootstrap    | `apps/api/src/provision-owner.ts`                  | One-off: creates an organisation, community and owner user, and marks a new owner for a set-up code (`docs/runbooks/apply-staging-au.md`, **Provision the first owner**)                                   |
+| Operator administration   | `apps/api/src/ops-operator.ts`                     | One-off: grant, revoke, recover operators, for self-recovery, a sole `platform_admin` and lock-out (`docs/runbooks/ops-operator.md`)                                                                       |
+| Operators and audit view  | `apps/ops`, `apps/api/src/ops-operator-routes.ts`  | List, find by email, grant, revoke and recover operators; the operator audit view (`docs/runbooks/ops-operator.md`, area 2)                                                                                |
+| Stripe plan / price setup | `apps/api/src/billing-admin.ts`                    | One-off: Stripe products, prices, tax rate, billing mode (`docs/runbooks/apply-staging-au.md`, **Stripe billing**)                                                                                         |
+| Communities               | `apps/ops`, `apps/api/src/ops-community-routes.ts` | Create a community and its first owner, edit names, types and packs, add types, suspend and unsuspend, reconcile billing (`docs/runbooks/onboard-client.md`, `docs/runbooks/suspend-community.md`, area 1) |
+| Second-factor reset       | `apps/ops`, `apps/api/src/ops-routes.ts`           | A screen and two routes for `platform_security`: reset a person's tenant second factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)                                                               |
+| Issue set-up code         | `apps/ops`, `apps/api/src/ops-routes.ts`           | A screen and two routes for `platform_security`: issue a set-up code for a marked person with no factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)                                              |
 
 Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026-10-25-ops-console-api.md`, `docs/specs/2026-10-26-ops-operator-oneoff.md`, `docs/specs/2026-10-26-ops-console-ui.md`, `docs/specs/2026-10-27-ops-console-proof.md`, `docs/specs/2026-10-17-stripe-billing.md`, `docs/specs/2026-10-19-billing-read-only.md`, `docs/specs/2026-10-12-entitlements-plans.md`, `docs/specs/2026-10-28-usage-facts.md`, `docs/specs/2026-11-29-staff-2fa-recovery.md`, `docs/specs/2026-12-02-staff-2fa-setup-code.md`.
 
@@ -43,31 +45,47 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 
 ### 1. Communities and first admin
 
-**What operators can do (target).** Create an organisation and its first community; invite or attach the first community owner; view organisation and community directory metadata (ids, slugs, kind, region); suspend or close a community when the spec defines those states.
+**Status: built (`ops-communities`), except close and slug change.** Spec `docs/specs/2026-12-06-ops-communities.md`, ADR [0027](adr/0027-ops-console-first-owner.md). Close needs the offboarding job ([`architecture.md`](../architecture.md) §18) and is the roadmap row "Community lifecycle (close, slug change)".
 
-**Community type (project owner, 2026-12-06).** Every community has a type, set by a `platform_admin` when the community is created and changeable later. Types come from a list kept in the `platform` schema, and a `platform_admin` can add a type from the console. The list starts with one type, `church` (shown as "Parish / church"). The type is shown and filterable in the directory. It decides which apps may list the community (App Registry `community_types`). It picks the community's default vertical pack (`church` → `faith-church`, for example "Mass Times" wording) and its default website template when the community is created. What a later type change does to existing wording and templates is settled in the spec.
+**What operators can do.** A `platform_admin` creates an organisation, its first community and its first owner, or adds a community to an existing organisation. They name organisations and communities, change a community's type and pack, add community types, and suspend and unsuspend a community. All three platform roles see the directory and an organisation's detail. A `platform_security` operator then issues the owner's set-up code on the existing screen. Runbooks: [`onboard-client.md`](runbooks/onboard-client.md) and [`suspend-community.md`](runbooks/suspend-community.md).
 
-**What it replaces.** `provision-owner` one-off (`apps/api/src/provision-owner.ts`).
+**Community type (project owner, 2026-12-06).** Every community has a type, set by a `platform_admin` when the community is created and changeable later. Types come from a list in the `platform` schema (`platform.community_types`), and a `platform_admin` can add a type from the console. The list starts with `church` (shown as "Parish / church", pack `faith-church`). The type is shown and filterable in the directory. It decides which apps may list the community (App Registry `community_types`) and picks the community's default vertical pack when it is created. Changing the type changes the type only; the pack stays.
 
-**Data.** `platform.organisations`, `platform.communities` ([`architecture.md`](../architecture.md) §6, tenancy manifest). Identity user and access grants for the first owner (`identity` schema). **Proposed:** needs a table for community lifecycle state (for example active, suspended, closed) if not carried on existing columns — classification in the spec.
+**What it replaces.** The `provision-owner` one-off (`apps/api/src/provision-owner.ts`) for a client. The one-off stays for a new environment before any operator exists.
 
-**Routes (Proposed).**
+**Data.** `platform.organisations` and `platform.communities` gain `name`; communities gain `type_key`, `vertical_pack`, `suspended_at` and `suspended_reason`. New tables `platform.community_types` and `platform.community_suspension_events` (migration `0031`). `identity.operator_events` gains `target_organisation_id` and `target_community_id`.
 
-- `POST /v1/ops/communities` — create organisation + first community + owner bootstrap
-- `GET /v1/ops/communities/{organisationId}` — organisation detail (fields per spec; not narrower than directory unless deliberate)
-- `PATCH /v1/ops/communities/{organisationId}/communities/{communityId}` — suspend / close / reactivate per spec
+**Routes.** What changed from the proposal: every new route is a `POST` on a fixed path with ids in the body (no ids in paths), and the write routes take a fresh passkey assertion and a ticket reference.
 
-**Permissions (Proposed).**
+- `GET /v1/ops/directory` (unchanged method), with the name, type and `suspended` for each community.
+- `POST /v1/ops/communities/create/options` and `/create`: organisation, community and first owner. The owner's address is in the body and in no answer.
+- `POST /v1/ops/communities/update`, `/organisations/update`, `/organisations/get`.
+- `POST /v1/ops/community-types/list` and `/create`.
+- `POST /v1/ops/communities/lifecycle/options`, `/suspend` and `/unsuspend`.
+- `POST /v1/ops/organisations/billing/reconcile`: sets Stripe collection to match the communities.
 
-| Key                         | **Proposed** role holders                                 |
-| --------------------------- | --------------------------------------------------------- |
-| `ops.communities.create`    | `platform_admin`                                          |
-| `ops.communities.view`      | `platform_admin`, `platform_support`, `platform_security` |
-| `ops.communities.lifecycle` | `platform_admin`                                          |
+**Permissions.**
 
-**Audit.** Every create and lifecycle change appends to the operator event record (action name and target ids only).
+| Key                          | Role holders                                              |
+| ---------------------------- | --------------------------------------------------------- |
+| `ops.communities.view`       | `platform_admin`, `platform_support`, `platform_security` |
+| `ops.communities.create`     | `platform_admin`                                          |
+| `ops.communities.edit`       | `platform_admin`                                          |
+| `ops.community_types.manage` | `platform_admin`                                          |
+| `ops.communities.lifecycle`  | `platform_admin`                                          |
 
-**Sensitive?** Yes — tenancy and billing side-effects when closing.
+`ops.directory.view` is the same check as `ops.communities.view`.
+
+**Audit.** Every create, edit, type creation, suspend, unsuspend and billing reconcile appends an operator event with action and target ids only. The create route also writes the tenant audit rows `access.owner.bootstrapped` (new organisation) or `tenancy.community.added` (existing organisation).
+
+**What changed from the proposal.**
+
+- The owner is attached by a set-up code, not an email invitation (D2). One route marks an account, through `first-owner.ts` only (ADR 0027 point 1).
+- An address that cannot be used, or an organisation that already has a different owner, gives one answer, `owner_unavailable` (D7).
+- Suspend is built, and close is not (D3). A suspended community is read-only for staff (`423`), its public content stays up, and Stripe collection pauses only when every community of the organisation is suspended.
+- A community's slug cannot be changed, and organisations and communities have a name. Close and slug change come later.
+
+**Sensitive?** Yes — tenancy, authentication and billing side-effects.
 
 **Depends on.** Ops sign-in and directory (`ops-console-api`, `ops-console-ui` — done).
 
@@ -79,37 +97,24 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 
 ### 2. Operators and the operator audit view
 
-**What operators can do (target).** Grant, revoke and recover operators and their platform roles from the console; register the operator audit **view** (search and read operator event records — ids only).
+**Status: built (`ops-operators`).** Spec `docs/specs/2026-12-06-ops-operators.md`, ADR [0028](adr/0028-operators-in-the-ops-console.md).
 
-**What it replaces.** `ops-operator` one-off (`apps/api/src/ops-operator.ts`, `docs/runbooks/ops-operator.md`).
+**What operators can do.** `platform_admin` and `platform_security` see the **Operators** page: every user with a live grant, by user ID, with roles, statuses, passkey counts and dates, and **Find by email**, which never echoes the address. They grant and revoke operators with a ticket reference and their own passkey. Anything that involves `platform_security` needs an actor who holds it. A `platform_security` operator recovers another operator. Nobody acts on themselves, and no console action leaves no active `platform_security` or `platform_admin` holder. The API generates the enrolment code and shows it once. All three roles see the **Audit** page: operator events, newest first, the last 30 days without routine sign-ins by default, filtered by an ID, with **Load more**. Runbook: [`ops-operator.md`](runbooks/ops-operator.md).
 
-**Data.** `identity` operator users, grants, passkeys, operator event records (existing identity module). No `app` reads.
+**Routes.** `POST /v1/ops/operators/list`, `/find`, `/options`, `/grant`, `/revoke`, `/recover`, and `POST /v1/ops/audit/events`.
 
-**Routes (Proposed).**
+**Permissions.**
 
-- `POST /v1/ops/operators/grant`
-- `POST /v1/ops/operators/revoke`
-- `POST /v1/ops/operators/recover`
-- `GET /v1/ops/operators` — list operator ids and role keys
-- `GET /v1/ops/audit/events` — operator audit view (cursor by id or time; filters by action and target id)
+| Key                     | Role holders                                              |
+| ----------------------- | --------------------------------------------------------- |
+| `ops.operators.view`    | `platform_admin`, `platform_security`                     |
+| `ops.operators.manage`  | `platform_admin`, `platform_security` (plus D1's rule)    |
+| `ops.operators.recover` | `platform_security` (the role is also required)           |
+| `ops.audit.view`        | `platform_admin`, `platform_support`, `platform_security` |
 
-**Permissions (Proposed).**
+**Data.** `identity.operator_events.actor_user_id` (migration `0032`), with the ticket and actor checks, and an index for the audit view's paging. No `app` reads.
 
-| Key                    | **Proposed** role holders                                 |
-| ---------------------- | --------------------------------------------------------- |
-| `ops.operators.manage` | `platform_admin`                                          |
-| `ops.operators.view`   | `platform_admin`, `platform_security`                     |
-| `ops.audit.view`       | `platform_admin`, `platform_support`, `platform_security` |
-
-**Audit.** Grant, revoke and recover are themselves audited. The audit view reads existing operator events only.
-
-**Sensitive?** Yes — authentication and operator identity.
-
-**Depends on.** Area 1 not required; can ship after current ops shell. Two-person `platform_security` recovery ([`architecture.md`](../architecture.md) §11.4) may remain owner-only until a later chunk — spec must say.
-
-**Decided.** Interim owner-only recovery is documented in [ADR 0015](adr/0015-interim-operator-recovery.md). Enrolment uses email code plus owner-issued enrolment code ([`architecture.md`](../architecture.md) §11.4).
-
-**Open for the spec.** Whether recover stays owner-only in the console or moves to two `platform_security` operators; retention and pagination for the audit view; which actions appear in the default filter.
+**Not built.** Two-person recovery (ADR 0015 still applies, review by 2027-04-30); removing one role while keeping others; exporting the audit view; action and date filters. The `ops-operator` one-off stays.
 
 ---
 
