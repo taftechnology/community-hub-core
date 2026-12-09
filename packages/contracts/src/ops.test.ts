@@ -1363,6 +1363,7 @@ describe("the plan price and GST contracts", () => {
       "stripe_failed",
       "stripe_unknown",
       "not_tagged",
+      "no_lookup_key",
       "price_exists",
       "unsupported_price",
       "already_paid",

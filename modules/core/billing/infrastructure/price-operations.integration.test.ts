@@ -49,7 +49,7 @@ function platformUrl(runtime: Runtime): string {
 // runs in a transaction that is rolled back. The operations take that transaction as their
 // SQL handle and use savepoints.
 const ROLLBACK = "ROLLBACK_FOR_TEST";
-async function rolledBack(sql: Sql, body: (tx: TransactionSql) => Promise<void>): Promise<void> {
+async function rolledBackOn(sql: Sql, body: (tx: TransactionSql) => Promise<void>): Promise<void> {
   try {
     await sql.begin(async (tx) => {
       await body(tx);
@@ -60,6 +60,10 @@ async function rolledBack(sql: Sql, body: (tx: TransactionSql) => Promise<void>)
       throw error;
     }
   }
+}
+
+function rolledBack(sql: Sql, body: (tx: TransactionSql) => Promise<void>): Promise<void> {
+  return rolledBackOn(sql, body);
 }
 
 const LOOKUP: Record<string, string> = {
@@ -277,6 +281,179 @@ describe("price operations integration", () => {
       },
     };
   }
+
+  describe("a plan with no Stripe lookup key", () => {
+    // Growth is made keyless two ways: its row with a null key, then no row at all. The platform
+    // role cannot delete a plan, so the second case runs on the owner connection. Both roll back.
+    const keyless: readonly [string, () => Sql, (tx: TransactionSql) => Promise<void>][] = [
+      [
+        "a null lookup key",
+        () => platformSql,
+        async (tx) => {
+          await tx`update platform.plans set stripe_lookup_key = null where key = 'growth'`;
+        },
+      ],
+      [
+        "no plan row",
+        () => observer,
+        async (tx) => {
+          await tx`delete from platform.plan_entitlements where plan_id in (select id from platform.plans where key = 'growth')`;
+          await tx`delete from platform.plans where key = 'growth'`;
+        },
+      ],
+    ];
+
+    for (const [label, connection, makeKeyless] of keyless) {
+      describe(label, () => {
+        const rolledBack = (body: (tx: TransactionSql) => Promise<void>) =>
+          rolledBackOn(connection(), body);
+        it("tag answers no_lookup_key for that plan, never calls Stripe for it and tags the others", async () => {
+          await rolledBack(async (tx) => {
+            await makeKeyless(tx);
+            const fake = fakeStripe({
+              starter: untagged("starter", 20000),
+              growth: untagged("growth", 50000),
+              setup_fee: untagged("setup_fee", 150000),
+            });
+            const result = await tagCurrentPrices(deps(tx, fake));
+            expect(result.results).toEqual([
+              { priceKey: "starter", status: "tagged" },
+              { priceKey: "growth", status: "no_lookup_key" },
+              { priceKey: "setup_fee", status: "tagged" },
+            ]);
+            expect(fake.calls.find.mock.calls.map((call) => call[0])).toEqual([
+              "starter_monthly",
+              "setup_fee",
+            ]);
+            expect(await planPriceHistory(tx, "growth", 10)).toHaveLength(0);
+          });
+        });
+
+        it("create price answers no_lookup_key with no Stripe call and no history row", async () => {
+          await rolledBack(async (tx) => {
+            await withSettings(tx);
+            await makeKeyless(tx);
+            const fake = fakeStripe();
+            expect(
+              await createPrice(deps(tx, fake), { priceKey: "growth", amountMinor: 50000 }),
+            ).toEqual({ ok: false, error: "no_lookup_key" });
+            expect(fake.calls.find).not.toHaveBeenCalled();
+            expect(fake.calls.createPrice).not.toHaveBeenCalled();
+            expect(fake.calls.createProduct).not.toHaveBeenCalled();
+            expect(await planPriceHistory(tx, "growth", 10)).toHaveLength(0);
+          });
+        });
+
+        it("create price still answers invalid_amount and price_busy before no_lookup_key", async () => {
+          await rolledBack(async (tx) => {
+            await makeKeyless(tx);
+            const fake = fakeStripe();
+            expect(
+              await createPrice(deps(tx, fake), { priceKey: "growth", amountMinor: 0 }),
+            ).toEqual({ ok: false, error: "invalid_amount" });
+          });
+          const lock = await holdLock("growth");
+          try {
+            await rolledBack(async (tx) => {
+              await makeKeyless(tx);
+              const fake = fakeStripe();
+              expect(
+                await createPrice(deps(tx, fake), { priceKey: "growth", amountMinor: 50000 }),
+              ).toEqual({ ok: false, error: "price_busy" });
+            });
+          } finally {
+            await lock.release();
+          }
+        });
+
+        it("change price with no history is not_tagged, as before", async () => {
+          await rolledBack(async (tx) => {
+            await withSettings(tx);
+            await makeKeyless(tx);
+            const fake = fakeStripe();
+            expect(
+              await changePrice(deps(tx, fake), {
+                priceKey: "growth",
+                amountMinor: 50000,
+                expectedCurrentPriceId: "price_x",
+              }),
+            ).toEqual({ ok: false, error: "not_tagged" });
+          });
+        });
+
+        it("change price with a history row answers no_lookup_key and calls nothing in Stripe", async () => {
+          await rolledBack(async (tx) => {
+            await withSettings(tx);
+            const fake = fakeStripe();
+            const current = await seedTagged(tx, fake, "growth", 50000);
+            await makeKeyless(tx);
+            fake.calls.find.mockClear();
+            expect(
+              await changePrice(deps(tx, fake), {
+                priceKey: "growth",
+                amountMinor: 55000,
+                expectedCurrentPriceId: current.id,
+              }),
+            ).toEqual({ ok: false, error: "no_lookup_key" });
+            expect(fake.calls.find).not.toHaveBeenCalled();
+            expect(fake.calls.createPrice).not.toHaveBeenCalled();
+            expect(await planPriceHistory(tx, "growth", 10)).toHaveLength(1);
+          });
+        });
+
+        it("change price keeps same_amount ahead of no_lookup_key", async () => {
+          await rolledBack(async (tx) => {
+            await withSettings(tx);
+            const fake = fakeStripe();
+            const current = await seedTagged(tx, fake, "growth", 50000);
+            await makeKeyless(tx);
+            expect(
+              await changePrice(deps(tx, fake), {
+                priceKey: "growth",
+                amountMinor: 50000,
+                expectedCurrentPriceId: current.id,
+              }),
+            ).toEqual({ ok: false, error: "same_amount" });
+          });
+        });
+
+        it("sync preview shows a null-key row with no Stripe call and leaves the others alone", async () => {
+          await rolledBack(async (tx) => {
+            await makeKeyless(tx);
+            const fake = fakeStripe({ starter: untagged("starter", 20000) });
+            const rows = await previewSync(deps(tx, fake));
+            expect(rows.find((r) => r.priceKey === "growth")).toEqual({
+              priceKey: "growth",
+              lookupKey: null,
+              stripe: null,
+              latest: null,
+              differs: false,
+            });
+            expect(rows.find((r) => r.priceKey === "starter")).toMatchObject({
+              lookupKey: "starter_monthly",
+              stripe: { amountMinor: 20000 },
+              differs: true,
+            });
+            expect(fake.calls.find.mock.calls.map((call) => call[0])).toEqual([
+              "starter_monthly",
+              "setup_fee",
+            ]);
+          });
+        });
+
+        it("sync record answers no_lookup_key with no Stripe call", async () => {
+          await rolledBack(async (tx) => {
+            await makeKeyless(tx);
+            const fake = fakeStripe();
+            expect(
+              await recordSync(deps(tx, fake), { priceKey: "growth", stripePriceId: "price_x" }),
+            ).toEqual({ ok: false, error: "no_lookup_key" });
+            expect(fake.calls.find).not.toHaveBeenCalled();
+          });
+        });
+      });
+    }
+  });
 
   describe("change price", () => {
     it("creates the Price with the exact idempotency key, the settings tax behaviour and a changed row", async () => {

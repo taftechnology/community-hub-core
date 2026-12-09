@@ -642,6 +642,7 @@ export const OPS_TAG_STATUSES = [
   "tagged",
   "unchanged",
   "no_active_price",
+  "no_lookup_key",
   "unsupported_price",
   "price_busy",
   "stripe_failed",
@@ -663,7 +664,8 @@ export const opsBillingPricesSyncResponse = z.strictObject({
   rows: z.array(
     z.strictObject({
       priceKey: opsPriceKey,
-      lookupKey: z.string(),
+      // Null for a plan with no Stripe lookup key; its row has `stripe: null` and `differs: false`.
+      lookupKey: z.string().nullable(),
       stripe: z
         .strictObject({
           priceId: z.string(),
@@ -727,6 +729,7 @@ export const OPS_BILLING_ERROR_CODES = [
   "stripe_failed",
   "stripe_unknown",
   "not_tagged",
+  "no_lookup_key",
   "price_exists",
   "unsupported_price",
   "already_paid",

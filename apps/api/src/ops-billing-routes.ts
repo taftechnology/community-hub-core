@@ -101,6 +101,7 @@ const OPERATION_STATUS: Record<Exclude<PriceOperationErrorCode, "invalid_amount"
   stripe_ahead: 409,
   same_amount: 409,
   not_tagged: 409,
+  no_lookup_key: 409,
   price_exists: 409,
   no_active_price: 409,
   settings_missing: 409,
