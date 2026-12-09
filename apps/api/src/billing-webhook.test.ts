@@ -1535,16 +1535,42 @@ describe("billing-webhook", () => {
       expect(billingRepo.clearCheckoutSlot).not.toHaveBeenCalled();
     });
 
-    it("a missing account and a duplicate subscription set no fee", async () => {
-      for (const linkResult of ["missing", "duplicate"] as const) {
-        billingRepo.recordReceived.mockResolvedValueOnce("received");
-        billingRepo.linkSubscription.mockResolvedValueOnce(linkResult);
-        billingRepo.readAccount.mockResolvedValue(
-          linkResult === "missing" ? null : ({ mode: "self_serve" } as BillingAccount),
-        );
-        const res = await send(completedPort({ eventId: `evt_${linkResult}` }));
-        expect(res.status).toBe(200);
-      }
+    it("a missing account sets no fee", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("missing");
+      billingRepo.readAccount.mockResolvedValue(null);
+      const res = await send(completedPort({ eventId: "evt_missing" }));
+      expect(res.status).toBe(200);
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+    });
+
+    it("a paid session with a fee line sets the fee even when the subscription link answers duplicate", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("duplicate");
+      billingRepo.readAccount.mockResolvedValue({ mode: "self_serve" } as BillingAccount);
+      billingRepo.clearCheckoutSlot.mockResolvedValue(true);
+      billingRepo.markSetupFeePaid.mockResolvedValue(true);
+      const port = completedPort({ eventId: "evt_duplicate_paid" });
+      const res = await send(port);
+      expect(res.status).toBe(200);
+      expect(port.checkoutSessionLineItems).toHaveBeenCalledWith("cs_fee");
+      expect(billingRepo.markSetupFeePaid).toHaveBeenCalledTimes(1);
+      expect(billingRepo.markSetupFeePaid).toHaveBeenCalledWith(
+        expect.anything(),
+        orgId,
+        FROZEN_NOW,
+      );
+    });
+
+    it("an unpaid session with a duplicate link sets no fee", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("duplicate");
+      billingRepo.readAccount.mockResolvedValue({ mode: "self_serve" } as BillingAccount);
+      billingRepo.clearCheckoutSlot.mockResolvedValue(true);
+      const port = completedPort({ eventId: "evt_duplicate_unpaid", paymentStatus: "unpaid" });
+      const res = await send(port);
+      expect(res.status).toBe(200);
+      expect(port.checkoutSessionLineItems).not.toHaveBeenCalled();
       expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
     });
 

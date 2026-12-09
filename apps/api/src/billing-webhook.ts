@@ -207,13 +207,12 @@ const handleCompleted: Handler = async (context) => {
   }
 
   // The session is finished: free the organisation's slot (only if it still holds this
-  // session), then record the fee. Invoiced and missing accounts set nothing, and a duplicate
-  // sets no fee.
+  // session), then record the fee. A paid session charged the fee whatever the link answered,
+  // so a duplicate records it too. Invoiced and missing accounts are not self-serve and set
+  // nothing.
   if (await isSelfServe(context, orgId)) {
     await deps.checkout("platform", (sql) => clearCheckoutSlot(sql as BillingSql, orgId, obj.id));
-    if (linkResult === "linked") {
-      await recordSetupFee(context, orgId);
-    }
+    await recordSetupFee(context, orgId);
   }
   return result;
 };

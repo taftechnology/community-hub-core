@@ -1022,34 +1022,105 @@ describe("billing routes", () => {
       expect(port.createCheckoutSession).not.toHaveBeenCalled();
     });
 
-    it("releases its claim when creating the session fails", async () => {
-      port.createCheckoutSession.mockRejectedValueOnce(new BillingUnavailable("STRIPE_API"));
-
-      const res = await checkoutOnce();
-
-      expect(res.status).toBe(503);
-      expect(billing.releasePendingClaim).toHaveBeenCalledWith(expect.anything(), ORG, REQUEST_ID);
-      expect(billing.storeCheckoutSession).not.toHaveBeenCalled();
-    });
-
-    it("releases its claim when something throws between the claim and the create", async () => {
-      billing.setupFeePaid.mockResolvedValue(false);
-      // The Stripe input is built after the claim; a throwing fee list stands in for any throw there.
-      port.createCheckoutSession.mockImplementationOnce(() => {
-        throw new Error("boom");
-      });
-
-      const res = await withRequest({ requestId: REQUEST_ID }, async () => {
-        try {
-          return await checkoutOnce();
-        } catch (error) {
-          return new Response(String(error), { status: 500 });
+    // A stateful stand-in for the slot: one holder at a time, kept until released.
+    function statefulSlot(): { held: () => string | null } {
+      let held: string | null = null;
+      billing.claimCheckoutSlot.mockImplementation(async (_sql, _org, requestId: string) => {
+        if (held !== null) {
+          return null;
         }
+        held = `pending:${requestId}`;
+        return { sessionExpiresAt: CLAIM_EXPIRES };
       });
+      billing.readHeldSession.mockImplementation(async () => held);
+      billing.releasePendingClaim.mockImplementation(async (_sql, _org, requestId: string) => {
+        if (held === `pending:${requestId}`) {
+          held = null;
+          return true;
+        }
+        return false;
+      });
+      billing.storeCheckoutSession.mockImplementation(
+        async (_sql, _org, requestId: string, sessionId: string) => {
+          if (held === `pending:${requestId}`) {
+            held = sessionId;
+            return true;
+          }
+          return false;
+        },
+      );
+      return { held: () => held };
+    }
 
-      expect(res.status).toBe(500);
-      expect(billing.releasePendingClaim).toHaveBeenCalledWith(expect.anything(), ORG, REQUEST_ID);
-    });
+    async function checkoutAs(requestId: string): Promise<Response> {
+      const target = route("/v1/billing/checkout");
+      return withRequest({ requestId }, async () =>
+        target.handle(
+          request(
+            "/v1/billing/checkout",
+            API_HOSTNAME,
+            { communitySlug: "parish", planKey: "starter" },
+            "Bearer token",
+          ),
+        ),
+      );
+    }
+
+    const OTHER_REQUEST_ID = "77777777-7777-4777-8777-777777777777";
+
+    for (const [label, failure] of [
+      ["a timeout or connection failure", () => new BillingUnavailable("STRIPE_CONNECTION")],
+      ["an ambiguous API failure", () => new BillingUnavailable("STRIPE_API")],
+      ["a plain error", () => new Error("boom")],
+    ] as const) {
+      it(`keeps its claim, answers 503 and blocks the next request when creating fails with ${label}`, async () => {
+        const slot = statefulSlot();
+        port.createCheckoutSession.mockRejectedValueOnce(failure());
+
+        const res = await checkoutAs(REQUEST_ID);
+
+        expect(res.status).toBe(503);
+        expect(billing.releasePendingClaim).not.toHaveBeenCalled();
+        expect(billing.storeCheckoutSession).not.toHaveBeenCalled();
+        expect(slot.held()).toBe(`pending:${REQUEST_ID}`);
+        expect(
+          logCalls.some((c) => c.fields?.errorCode === "BILLING_CHECKOUT_OUTCOME_UNKNOWN"),
+        ).toBe(true);
+
+        port.createCheckoutSession.mockClear();
+        const next = await checkoutAs(OTHER_REQUEST_ID);
+        expect(next.status).toBe(409);
+        expect(await next.json()).toEqual({ error: "checkout_busy" });
+        expect(port.createCheckoutSession).not.toHaveBeenCalled();
+      });
+    }
+
+    for (const code of [
+      "STRIPE_AUTH",
+      "STRIPE_RATE_LIMIT",
+      "STRIPE_INVALID_REQUEST",
+      "BILLING_KEY_UNAVAILABLE",
+      "BILLING_KEY_MODE_MISMATCH",
+    ] as const) {
+      it(`releases its claim at once when Stripe refuses the create (${code}), and the next request creates a session`, async () => {
+        const slot = statefulSlot();
+        port.createCheckoutSession.mockRejectedValueOnce(new BillingUnavailable(code));
+
+        const res = await checkoutAs(REQUEST_ID);
+
+        expect(res.status).toBe(503);
+        expect(billing.releasePendingClaim).toHaveBeenCalledWith(
+          expect.anything(),
+          ORG,
+          REQUEST_ID,
+        );
+        expect(slot.held()).toBeNull();
+
+        const next = await checkoutAs(OTHER_REQUEST_ID);
+        expect(next.status).toBe(200);
+        expect(port.createCheckoutSession).toHaveBeenCalledTimes(2);
+      });
+    }
 
     it("expires the new session and answers busy when the store matches no row", async () => {
       billing.storeCheckoutSession.mockResolvedValue(false);
@@ -1061,7 +1132,8 @@ describe("billing routes", () => {
       expect(port.expireCheckoutSession).toHaveBeenCalledWith("cs_test1");
     });
 
-    it("expires the new session and answers busy when the store fails", async () => {
+    it("expires the new session, releases the claim and answers busy when the store fails", async () => {
+      const slot = statefulSlot();
       billing.storeCheckoutSession.mockRejectedValue(new Error("db down"));
 
       const res = await checkoutOnce();
@@ -1070,9 +1142,26 @@ describe("billing routes", () => {
       expect(await res.json()).toEqual({ error: "checkout_busy" });
       expect(port.expireCheckoutSession).toHaveBeenCalledWith("cs_test1");
       expect(billing.releasePendingClaim).toHaveBeenCalledWith(expect.anything(), ORG, REQUEST_ID);
+      expect(slot.held()).toBeNull();
     });
 
-    it("still answers busy, and logs an error code, when the orphan expiry itself fails", async () => {
+    it("keeps its claim, and logs an error code, when the store fails and the orphan expiry fails too", async () => {
+      const slot = statefulSlot();
+      billing.storeCheckoutSession.mockRejectedValue(new Error("db down"));
+      port.expireCheckoutSession.mockRejectedValue(new BillingUnavailable("STRIPE_API"));
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "checkout_busy" });
+      expect(billing.releasePendingClaim).not.toHaveBeenCalled();
+      expect(slot.held()).toBe(`pending:${REQUEST_ID}`);
+      expect(
+        logCalls.some((c) => c.fields?.errorCode === "BILLING_CHECKOUT_ORPHAN_EXPIRE_FAILED"),
+      ).toBe(true);
+    });
+
+    it("answers busy, keeps the slot and logs an error code when the store matches no row and the orphan expiry fails", async () => {
       billing.storeCheckoutSession.mockResolvedValue(false);
       port.expireCheckoutSession.mockRejectedValue(new BillingUnavailable("STRIPE_API"));
 
@@ -1080,6 +1169,7 @@ describe("billing routes", () => {
 
       expect(res.status).toBe(409);
       expect(await res.json()).toEqual({ error: "checkout_busy" });
+      expect(billing.releasePendingClaim).not.toHaveBeenCalled();
       expect(
         logCalls.some((c) => c.fields?.errorCode === "BILLING_CHECKOUT_ORPHAN_EXPIRE_FAILED"),
       ).toBe(true);

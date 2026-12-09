@@ -538,10 +538,10 @@ describe("billing flow (two organisations)", () => {
         statusAnswer = "expired";
       }
 
-      // S4: a create failure clears the slot, and the next request succeeds.
+      // S4: a definite Stripe refusal clears the slot, and the next request succeeds.
       {
         createHook = async () => {
-          throw new BillingUnavailable("STRIPE_API");
+          throw new BillingUnavailable("STRIPE_INVALID_REQUEST");
         };
         const res = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
         createHook = null;
@@ -551,6 +551,44 @@ describe("billing flow (two organisations)", () => {
         expect(slot.checkout_session_expires_at).toBeNull();
         const next = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
         expect(next.status).toBe(200);
+      }
+
+      // S4b: a create whose outcome is unknown (Stripe may have made the session) keeps the claim
+      // for as long as that session could be paid, and the next request is told it is busy.
+      {
+        const stuck = slotRequest();
+        createHook = async () => {
+          throw new BillingUnavailable("STRIPE_CONNECTION");
+        };
+        const before = checkoutSessionCalls.length;
+        const res = await checkoutAs(ownerB.accessToken, slugB, stuck);
+        createHook = null;
+        expect(res.status).toBe(503);
+        const slot = await slotOf(orgBId);
+        expect(slot.checkout_session_id).toBe(`pending:${stuck}`);
+        const sent = checkoutSessionCalls[checkoutSessionCalls.length - 1]!;
+        expect(checkoutSessionCalls.length - before).toBe(1);
+        expect(slot.checkout_session_expires_at!.getTime()).toBe(sent.expiresAt!.getTime());
+        const [minutesRow] = await platform<{ minutes: number }[]>`
+          select extract(epoch from (checkout_session_expires_at - now())) / 60 as minutes
+          from platform.billing_accounts where organisation_id = ${orgBId}::uuid
+        `;
+        expect(Number(minutesRow!.minutes)).toBeGreaterThan(34);
+        expect(Number(minutesRow!.minutes)).toBeLessThanOrEqual(35);
+
+        const second = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(second.status).toBe(409);
+        expect(await second.json()).toEqual({ error: "checkout_busy" });
+        expect(checkoutSessionCalls.length - before).toBe(1);
+
+        // Once the 35 minutes have passed (here: by hand), the slot can be taken again.
+        await platform`
+          update platform.billing_accounts
+          set checkout_session_expires_at = now() - interval '1 second'
+          where organisation_id = ${orgBId}::uuid
+        `;
+        const later = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(later.status).toBe(200);
       }
 
       // S5: a pending claim that has lapsed is taken over. When the stalled request then creates
@@ -581,7 +619,7 @@ describe("billing flow (two organisations)", () => {
         const stalledResponse = checkoutAs(ownerB.accessToken, slugB, stalled);
         await inCreate;
         expect((await slotOf(orgBId)).checkout_session_id).toBe(`pending:${stalled}`);
-        // The 2-minute claim lapses (here: by moving its expiry into the past).
+        // The 35-minute claim lapses (here: by moving its expiry into the past by hand).
         await platform`
           update platform.billing_accounts
           set checkout_session_expires_at = now() - interval '1 second'

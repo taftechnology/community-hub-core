@@ -5,6 +5,7 @@ import {
   BillingUnavailable,
   checkoutDecision,
   claimCheckoutSlot,
+  classifyStripeError,
   clearCheckoutSlot,
   currentSettings,
   deriveState,
@@ -276,60 +277,83 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       const requestId = getRequestContext().requestId;
       const idempotencyKey = `checkout:${scope.orgId}:${requestId}`;
 
-      // The claim is the last step before Stripe. Everything after it is in try/finally.
+      // Everything Stripe is sent, built before the claim so nothing can throw between the claim
+      // and the create.
+      const baseInput = {
+        priceId: price.id,
+        quantity,
+        taxRateId: settings.stripeTaxRateId,
+        ...(feePriceId !== undefined
+          ? { extraLineItems: [{ priceId: feePriceId, taxRateId: settings.stripeTaxRateId }] }
+          : {}),
+        ...(trialDays !== undefined ? { trialDays } : {}),
+        ...(account?.stripeCustomerId ? { customerId: account.stripeCustomerId } : {}),
+        organisationId: scope.orgId,
+        successUrl: `${adminBase}/?billing=done`,
+        cancelUrl: `${adminBase}/?billing=cancelled`,
+        idempotencyKey,
+      };
+
+      // The claim is the last step before Stripe. It lasts as long as the session it may create
+      // (35 minutes), so it is released at once only when no session can exist.
       const claim = await acquireSlot(scope.orgId, requestId);
       if (claim instanceof Response) {
         return finish(request, claim);
       }
 
-      let stored = false;
+      let session: Awaited<ReturnType<StripeBilling["createCheckoutSession"]>>;
       try {
-        const session = await deps.port.createCheckoutSession({
-          priceId: price.id,
-          quantity,
-          taxRateId: settings.stripeTaxRateId,
-          ...(feePriceId !== undefined
-            ? { extraLineItems: [{ priceId: feePriceId, taxRateId: settings.stripeTaxRateId }] }
-            : {}),
-          ...(trialDays !== undefined ? { trialDays } : {}),
-          ...(account?.stripeCustomerId ? { customerId: account.stripeCustomerId } : {}),
-          organisationId: scope.orgId,
-          successUrl: `${adminBase}/?billing=done`,
-          cancelUrl: `${adminBase}/?billing=cancelled`,
+        session = await deps.port.createCheckoutSession({
+          ...baseInput,
           expiresAt: claim.sessionExpiresAt,
-          idempotencyKey,
         });
+      } catch (error) {
+        if (error instanceof BillingUnavailable && classifyStripeError(error) === "stripe_failed") {
+          // A definite refusal: Stripe made nothing, so the slot is free again.
+          await releaseClaim(scope.orgId, requestId);
+          return finish(request, empty(503));
+        }
+        // A timeout, a lost connection or any other failure: Stripe may have made the session. The
+        // claim stays until the session's own expiry, so two payable sessions never exist.
+        deps.log("billing", { errorCode: "BILLING_CHECKOUT_OUTCOME_UNKNOWN" });
+        return finish(request, empty(503));
+      }
 
+      let stored = false;
+      let storeFailed = false;
+      try {
+        stored = await deps.checkout("platform", (sql) =>
+          storeCheckoutSession(
+            asSql(sql),
+            scope.orgId,
+            requestId,
+            session.id,
+            claim.sessionExpiresAt,
+          ),
+        );
+      } catch {
+        storeFailed = true;
+      }
+      if (!stored) {
+        // Stripe made a session this request cannot record. Expire it, so two payable
+        // sessions never exist for one organisation.
+        let expired = false;
         try {
-          stored = await deps.checkout("platform", (sql) =>
-            storeCheckoutSession(
-              asSql(sql),
-              scope.orgId,
-              requestId,
-              session.id,
-              claim.sessionExpiresAt,
-            ),
-          );
+          expired = (await deps.port.expireCheckoutSession(session.id)).expired;
         } catch {
-          stored = false;
+          // Handled below with the refusal.
         }
-        if (!stored) {
-          // Stripe made a session this request cannot record. Expire it, so two payable
-          // sessions never exist for one organisation.
-          try {
-            await deps.port.expireCheckoutSession(session.id);
-          } catch {
-            deps.log("billing", { errorCode: "BILLING_CHECKOUT_ORPHAN_EXPIRE_FAILED" });
-          }
-          return finish(request, checkoutConflict("checkout_busy"));
-        }
-
-        return finish(request, Response.json({ url: session.url }));
-      } finally {
-        if (!stored) {
+        if (!expired) {
+          // The session may still be payable: the claim stays until it would expire anyway.
+          deps.log("billing", { errorCode: "BILLING_CHECKOUT_ORPHAN_EXPIRE_FAILED" });
+        } else if (storeFailed) {
+          // The session is dead and the claim is still ours (the store never replaced it).
           await releaseClaim(scope.orgId, requestId);
         }
+        return finish(request, checkoutConflict("checkout_busy"));
       }
+
+      return finish(request, Response.json({ url: session.url }));
     } catch (error) {
       if (error instanceof BillingUnavailable) {
         return finish(request, empty(503));
@@ -342,7 +366,7 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
     try {
       await deps.checkout("platform", (sql) => releasePendingClaim(asSql(sql), orgId, requestId));
     } catch {
-      // The claim lapses by itself after 2 minutes.
+      // The claim lapses by itself when its session would have expired (35 minutes).
       deps.log("billing", { errorCode: "BILLING_CHECKOUT_RELEASE_FAILED" });
     }
   }

@@ -57,7 +57,8 @@ The project owner decided Q1 to Q9 as recommended on 2026-12-06. This ADR record
 6. **One open Checkout Session per organisation.**
    - The organisation claims a slot on `billing_accounts` atomically, on the database clock.
    - A session left open by an earlier request is expired before a new one is made.
-   - A failed create releases the claim at once.
+   - A claim lasts as long as the session it may create (35 minutes), so a timeout, a lost connection or a crash cannot free the slot while a payable session may exist.
+   - The claim is released at once only when no session can exist: a failure before Stripe is called, or a definite Stripe refusal. After a create whose outcome is unknown, the claim is kept. After a session is made but not stored, it is released only if the session was expired and the claim is still ours.
    - A session created after its claim was taken over is expired.
    - So the fee cannot be paid twice through two sessions.
 7. **Superseded Prices stay active (Q9).** A Price is never deleted or archived in Stripe. A6b moves clients off old Prices.
@@ -79,6 +80,8 @@ The project owner decided Q1 to Q9 as recommended on 2026-12-06. This ADR record
   - widen the production key;
   - tag the current Prices;
   - append the exclusive GST row.
+- **A rare 35-minute wait.** When Stripe's answer to a create is lost, or a made session cannot be expired, the organisation cannot start another sign-up until that session would have expired (up to 35 minutes). The alternative was a second payable session carrying the setup fee.
+- **The fee is recorded from any paid session.** A paid session with a setup fee line records the fee even when the subscription link answers duplicate, because the fee was charged.
 - **Long transaction.** A price change holds a platform transaction across at most two Stripe calls, under a per-key lock that never waits. The platform role must have no statement or idle-in-transaction timeout shorter than a minute. None is set today.
 
 ## Alternatives

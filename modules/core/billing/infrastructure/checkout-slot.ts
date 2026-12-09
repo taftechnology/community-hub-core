@@ -22,8 +22,10 @@ export function isPendingClaim(sessionId: string): boolean {
 
 /**
  * Takes the slot for `requestId`, or returns null when another request holds it. A `pending:`
- * claim lives 2 minutes, so a crash locks nobody out for long. A slot whose expiry has passed is
- * free to take, whatever it still holds.
+ * claim lasts as long as the session it may create: its expiry is that session's expiry (35
+ * minutes), so the slot stays held for exactly the window in which a session made under it can
+ * be paid, even if the request times out or the process dies before the session is stored. A
+ * slot whose expiry has passed is free to take, whatever it still holds.
  */
 export async function claimCheckoutSlot(
   sql: Sql | TransactionSql,
@@ -33,10 +35,10 @@ export async function claimCheckoutSlot(
   const rows = await sql<{ session_expires_at: Date }[]>`
     update platform.billing_accounts
     set checkout_session_id = ${pendingClaimId(requestId)},
-        checkout_session_expires_at = now() + interval '2 minutes'
+        checkout_session_expires_at = date_trunc('second', now() + interval '35 minutes')
     where organisation_id = ${organisationId}::uuid
       and (checkout_session_expires_at is null or checkout_session_expires_at < now())
-    returning date_trunc('second', now() + interval '35 minutes') as session_expires_at
+    returning checkout_session_expires_at as session_expires_at
   `;
   const row = rows[0];
   return row ? { sessionExpiresAt: row.session_expires_at } : null;
