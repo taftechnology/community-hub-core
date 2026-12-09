@@ -39,6 +39,8 @@ import {
   PRICES_LOAD_ERROR_MESSAGE,
   PRICES_NOT_SET_MESSAGE,
   PRICES_NOT_TAGGED_BANNER,
+  PRICES_NO_LOOKUP_KEY_COMMAND,
+  PRICES_NO_LOOKUP_KEY_TEXT,
   RECORD_BUTTON_LABEL,
   RECORD_CURRENT_MESSAGE,
   RECORD_DIALOG_TITLE,
@@ -46,6 +48,7 @@ import {
   SESSION_ENDED_MESSAGE,
   SYNC_BUTTON_LABEL,
   SYNC_MATCH_MESSAGE,
+  SYNC_NO_LOOKUP_KEY_MESSAGE,
   SYNC_NO_STRIPE_MESSAGE,
   TAG_DIALOG_TITLE,
   TAG_DONE_MESSAGE,
@@ -331,6 +334,176 @@ describe("Plans and prices: reading", () => {
     expect(screen.getAllByText(PRICES_NOT_SET_MESSAGE)).toHaveLength(3);
     expect(screen.queryByRole("button", { name: new RegExp(CREATE_PRICE_LABEL) })).toBeNull();
   });
+});
+
+// Growth has no Stripe lookup key: the same list, with Growth's key empty.
+const keylessList = {
+  prices: priceList.prices.map((row) =>
+    row.priceKey === "growth" ? { ...row, lookupKey: null } : row,
+  ),
+};
+
+describe("Plans and prices: a plan with no Stripe lookup key", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  it("says how to set the key in the Actions cell and offers no Create or Change", async () => {
+    const deps = stubDeps(pricesRoutes(adminMe, { status: 200, body: keylessList }));
+    await openPage(deps);
+    const row = rowByPlan("Growth");
+    expect(within(row).queryByRole("button", { name: new RegExp(CHANGE_PRICE_LABEL) })).toBeNull();
+    expect(within(row).queryByRole("button", { name: new RegExp(CREATE_PRICE_LABEL) })).toBeNull();
+    expect(
+      within(row).getByText(PRICES_NO_LOOKUP_KEY_COMMAND, { selector: "code" }),
+    ).not.toBeNull();
+    expect(
+      within(row)
+        .getAllByRole("cell")
+        .some((cell) => cell.textContent === PRICES_NO_LOOKUP_KEY_TEXT),
+    ).toBe(true);
+    expect(PRICES_NO_LOOKUP_KEY_TEXT).toBe("No Stripe lookup key. Set it with billing-admin plan.");
+    // The other plans are unchanged.
+    expect(
+      within(rowByPlan("Starter")).getByRole("button", { name: new RegExp(CHANGE_PRICE_LABEL) }),
+    ).not.toBeNull();
+    expect(within(rowByPlan("Starter")).queryByText(PRICES_NO_LOOKUP_KEY_COMMAND)).toBeNull();
+  });
+
+  it("reads the Tag result for that plan in the words of the spec", async () => {
+    const deps = stubDeps(
+      pricesRoutes(adminMe, { status: 200, body: keylessList }, undefined, {
+        [`POST ${BILLING_PATHS.tag}`]: {
+          status: 200,
+          body: {
+            results: [
+              { priceKey: "starter", status: "tagged" },
+              { priceKey: "growth", status: "no_lookup_key" },
+              { priceKey: "setup_fee", status: "unchanged" },
+            ],
+          },
+        },
+      }),
+    );
+    await openPage(deps);
+    fireEvent.click(screen.getByRole("button", { name: TAG_PRICES_LABEL }));
+    const dialog = await dialogNamed(TAG_DIALOG_TITLE);
+    fillTicket();
+    fireEvent.click(within(dialog).getByRole("button", { name: BILLING_DIALOG_PASSKEY_LABEL }));
+    const notice = (await screen.findByText(TAG_DONE_MESSAGE)).closest("[role=status]")!;
+    expect(notice.textContent).toContain(
+      "Growth: it has no Stripe lookup key. Set it with billing-admin plan.",
+    );
+    expect(notice.textContent).toContain("Starter: tagged");
+  });
+
+  it.each([
+    ["Change price", "change"],
+    ["Create a price", "create"],
+  ])("answers a 409 no_lookup_key from %s with the spec's message", async (_name, which) => {
+    const path = which === "change" ? BILLING_PATHS.change : BILLING_PATHS.create;
+    const deps = stubDeps(
+      pricesRoutes(
+        adminMe,
+        { status: 200, body: which === "change" ? priceList : untaggedList },
+        undefined,
+        { [`POST ${path}`]: { status: 409, body: { error: "no_lookup_key" } } },
+      ),
+    );
+    await openPage(deps);
+    const label = which === "change" ? CHANGE_PRICE_LABEL : CREATE_PRICE_LABEL;
+    fireEvent.click(within(rowByPlan("Starter")).getByRole("button", { name: new RegExp(label) }));
+    await dialogNamed(
+      which === "change" ? changeDialogTitle("Starter") : createDialogTitle("Starter"),
+    );
+    fireEvent.change(screen.getByLabelText(AMOUNT_LABEL), { target: { value: "220.50" } });
+    fillTicket();
+    fireEvent.click(screen.getByRole("button", { name: BILLING_DIALOG_REVIEW_LABEL }));
+    fireEvent.click(await screen.findByRole("button", { name: BILLING_DIALOG_PASSKEY_LABEL }));
+    const alert = (
+      await screen.findByText(
+        "This plan has no Stripe lookup key yet. Set it with billing-admin plan, then try again.",
+      )
+    ).closest("[role=alert]");
+    expect(alert).not.toBeNull();
+  });
+
+  it("shows 'No lookup key' in the sync preview and offers no Record for it", async () => {
+    const deps = stubDeps(
+      pricesRoutes(adminMe, { status: 200, body: keylessList }, undefined, {
+        [`POST ${BILLING_PATHS.sync}`]: {
+          status: 200,
+          body: {
+            rows: [
+              {
+                priceKey: "growth",
+                lookupKey: null,
+                stripe: null,
+                latest: null,
+                differs: false,
+              },
+            ],
+          },
+        },
+      }),
+    );
+    await openPage(deps);
+    fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON_LABEL }));
+    await screen.findByText("No lookup key");
+    expect(SYNC_NO_LOOKUP_KEY_MESSAGE).toBe("No lookup key");
+    expect(screen.queryByText(SYNC_NO_STRIPE_MESSAGE)).toBeNull();
+    expect(screen.queryByRole("button", { name: new RegExp(RECORD_BUTTON_LABEL) })).toBeNull();
+  });
+
+  it("passes axe with the list row, the sync row, and the Tag and 409 messages", async () => {
+    const deps = stubDeps(
+      pricesRoutes(adminMe, { status: 200, body: keylessList }, undefined, {
+        [`POST ${BILLING_PATHS.sync}`]: {
+          status: 200,
+          body: {
+            rows: [
+              { priceKey: "growth", lookupKey: null, stripe: null, latest: null, differs: false },
+            ],
+          },
+        },
+        [`POST ${BILLING_PATHS.tag}`]: {
+          status: 200,
+          body: { results: [{ priceKey: "growth", status: "no_lookup_key" }] },
+        },
+        [`POST ${BILLING_PATHS.change}`]: { status: 409, body: { error: "no_lookup_key" } },
+      }),
+    );
+    const { container } = await openPage(deps);
+    const options = { rules: { "color-contrast": { enabled: false } } };
+    let results = await axe.run(container, options);
+    expect(results.violations).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: SYNC_BUTTON_LABEL }));
+    await screen.findByText(SYNC_NO_LOOKUP_KEY_MESSAGE);
+    results = await axe.run(container, options);
+    expect(results.violations).toEqual([]);
+
+    fireEvent.click(screen.getByRole("button", { name: TAG_PRICES_LABEL }));
+    const dialog = await dialogNamed(TAG_DIALOG_TITLE);
+    fillTicket();
+    fireEvent.click(within(dialog).getByRole("button", { name: BILLING_DIALOG_PASSKEY_LABEL }));
+    await screen.findByText(/it has no Stripe lookup key/);
+    results = await axe.run(container, options);
+    expect(results.violations).toEqual([]);
+
+    fireEvent.click(
+      within(rowByPlan("Starter")).getByRole("button", { name: new RegExp(CHANGE_PRICE_LABEL) }),
+    );
+    await dialogNamed(changeDialogTitle("Starter"));
+    fireEvent.change(screen.getByLabelText(AMOUNT_LABEL), { target: { value: "220.50" } });
+    fillTicket();
+    fireEvent.click(screen.getByRole("button", { name: BILLING_DIALOG_REVIEW_LABEL }));
+    fireEvent.click(await screen.findByRole("button", { name: BILLING_DIALOG_PASSKEY_LABEL }));
+    await screen.findByText(BILLING_ERROR_MESSAGES.no_lookup_key!);
+    results = await axe.run(document.body, options);
+    expect(results.violations).toEqual([]);
+  }, 30_000);
 });
 
 describe("Plans and prices: Tag current Prices", () => {

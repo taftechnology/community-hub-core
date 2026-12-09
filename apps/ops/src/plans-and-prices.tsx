@@ -57,6 +57,9 @@ import {
   PRICES_LOADING_MESSAGE,
   PRICES_NO_HISTORY_MESSAGE,
   PRICES_NO_LOOKUP_KEY,
+  PRICES_NO_LOOKUP_KEY_AFTER,
+  PRICES_NO_LOOKUP_KEY_BEFORE,
+  PRICES_NO_LOOKUP_KEY_COMMAND,
   PRICES_NOT_APPLICABLE,
   PRICES_NOT_SET_MESSAGE,
   PRICES_NOT_TAGGED_BANNER,
@@ -73,6 +76,7 @@ import {
   SYNC_HEADING,
   SYNC_LOADING_MESSAGE,
   SYNC_MATCH_MESSAGE,
+  SYNC_NO_LOOKUP_KEY_MESSAGE,
   SYNC_NO_STRIPE_MESSAGE,
   SYNC_UNREADABLE_AMOUNT,
   SYNC_UNSUPPORTED_MESSAGE,
@@ -350,31 +354,38 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
     columns.push({
       key: "actions",
       header: PRICES_COLUMN_ACTIONS,
-      render: (row) => (
-        <span className="flex flex-wrap gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={row.latest === null}
-            aria-label={`${CHANGE_PRICE_LABEL}: ${planName(row.priceKey)}`}
-            onClick={(event) => open({ kind: "change", row }, event.currentTarget)}
-          >
-            {CHANGE_PRICE_LABEL}
-          </Button>
-          {row.latest === null && (
+      render: (row) =>
+        row.lookupKey === null ? (
+          <span className="text-sm text-foreground">
+            {PRICES_NO_LOOKUP_KEY_BEFORE}
+            <code className="font-mono">{PRICES_NO_LOOKUP_KEY_COMMAND}</code>
+            {PRICES_NO_LOOKUP_KEY_AFTER}
+          </span>
+        ) : (
+          <span className="flex flex-wrap gap-2">
             <Button
               type="button"
               variant="outline"
               size="sm"
-              aria-label={`${CREATE_PRICE_LABEL}: ${planName(row.priceKey)}`}
-              onClick={(event) => open({ kind: "create", row }, event.currentTarget)}
+              disabled={row.latest === null}
+              aria-label={`${CHANGE_PRICE_LABEL}: ${planName(row.priceKey)}`}
+              onClick={(event) => open({ kind: "change", row }, event.currentTarget)}
             >
-              {CREATE_PRICE_LABEL}
+              {CHANGE_PRICE_LABEL}
             </Button>
-          )}
-        </span>
-      ),
+            {row.latest === null && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                aria-label={`${CREATE_PRICE_LABEL}: ${planName(row.priceKey)}`}
+                onClick={(event) => open({ kind: "create", row }, event.currentTarget)}
+              >
+                {CREATE_PRICE_LABEL}
+              </Button>
+            )}
+          </span>
+        ),
     });
   }
 
@@ -573,7 +584,9 @@ function SyncItem({
   const plan = planName(row.priceKey);
   let text: string;
   let recordable = false;
-  if (row.stripe === null) {
+  if (row.lookupKey === null) {
+    text = SYNC_NO_LOOKUP_KEY_MESSAGE;
+  } else if (row.stripe === null) {
     text = SYNC_NO_STRIPE_MESSAGE;
   } else if (!row.stripe.supported || row.stripe.currency.toUpperCase() !== "AUD") {
     text = SYNC_UNSUPPORTED_MESSAGE;
