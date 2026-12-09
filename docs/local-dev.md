@@ -54,13 +54,15 @@ Press Ctrl-C in the terminal, or close the Chrome window. Everything is removed,
 
 ## Errors
 
-A failed start prints one word.
+A failed start prints one short line.
 
-| Word            | Meaning                                                 |
-| --------------- | ------------------------------------------------------- |
-| `docker`        | Docker is not installed or not running.                 |
-| `port-busy` _N_ | Port _N_ (8443 or 54329) is in use. Stop what holds it. |
-| `openssl`       | `openssl` is not installed or not on the path.          |
-| `chrome`        | Google Chrome could not be started.                     |
-| `build`         | The ops console build failed.                           |
-| `hostname`      | A name that is not on `.localhost` was given. Refused.  |
+| Word                      | Meaning                                                                                                        |
+| ------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `docker`                  | Docker is not installed or not running.                                                                        |
+| `port-busy` _N_           | Port _N_ (8443 or 54329) is in use. Stop what holds it.                                                        |
+| `openssl`                 | `openssl` is not installed or not on the path.                                                                 |
+| `chrome`                  | Google Chrome could not be started.                                                                            |
+| `build`                   | A build failed: the workspace packages, the community admin, the ops console, or a module that would not load. |
+| `provision-failed` _word_ | The made-up community could not be created. _word_ says which step.                                            |
+| `operator-failed` _word_  | The made-up ops operator could not be created. _word_ says which step.                                         |
+| `hostname`                | A name that is not on `.localhost` was given. Refused.                                                         |
