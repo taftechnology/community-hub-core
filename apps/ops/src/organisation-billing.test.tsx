@@ -1,4 +1,4 @@
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -31,6 +31,10 @@ import {
   TRY_AGAIN_BUTTON_LABEL,
 } from "./messages.js";
 import { renderAt, stubDeps, type StubRoutes } from "./test-support.js";
+
+// CI runners are about ten times slower than a laptop: wait longer for a screen to load.
+configure({ asyncUtilTimeout: 10_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const ORG_ID = "00000000-0000-4000-8000-0000000000a1";
 const HASH = `#/organisations/${ORG_ID}`;
@@ -220,7 +224,7 @@ describe("Organisation billing panel: writes", () => {
   async function openDialog(deps: Deps, label: string, title: string) {
     await openPage(deps);
     const found = within(await panel());
-    const trigger = found.getByRole("button", { name: label });
+    const trigger = await found.findByRole("button", { name: label });
     trigger.focus();
     fireEvent.click(trigger);
     return await screen.findByRole("dialog", { name: title });
