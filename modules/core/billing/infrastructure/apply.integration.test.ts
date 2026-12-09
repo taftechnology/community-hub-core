@@ -131,6 +131,8 @@ describe("apply subscription integration", () => {
       trialEnd,
       taxRateId: "txr_mirrored",
       organisationIdMetadata: orgId,
+      priceId: "price_test_1",
+      planKeyTag: null,
     };
 
     const port: Pick<StripeBilling, "retrieveSubscription"> = {
@@ -204,6 +206,8 @@ describe("apply subscription integration", () => {
           trialEnd: null,
           taxRateId: null,
           organisationIdMetadata: orgId,
+          priceId: "price_test_1",
+          planKeyTag: null,
         }),
       };
 
@@ -220,6 +224,8 @@ describe("apply subscription integration", () => {
             trialEnd: null,
             taxRateId: null,
             organisationIdMetadata: orgId,
+            priceId: "price_test_1",
+            planKeyTag: null,
           };
         },
       };
@@ -302,6 +308,8 @@ describe("apply subscription integration", () => {
         trialEnd: null,
         taxRateId: null,
         organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -405,6 +413,8 @@ describe("apply subscription integration", () => {
         trialEnd: null,
         taxRateId: null,
         organisationIdMetadata: orgUnknown,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -437,6 +447,8 @@ describe("apply subscription integration", () => {
         trialEnd,
         taxRateId: null,
         organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -460,6 +472,8 @@ describe("apply subscription integration", () => {
         trialEnd,
         taxRateId: null,
         organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -482,6 +496,8 @@ describe("apply subscription integration", () => {
         trialEnd,
         taxRateId: null,
         organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -521,6 +537,8 @@ describe("apply subscription integration", () => {
         trialEnd: null,
         taxRateId: "txr_a",
         organisationIdMetadata: orgA,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -596,6 +614,8 @@ describe("apply subscription integration", () => {
         trialEnd: null,
         taxRateId: null,
         organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -664,6 +684,8 @@ describe("apply subscription integration", () => {
           trialEnd: null,
           taxRateId: null,
           organisationIdMetadata: orgId,
+          priceId: "price_test_1",
+          planKeyTag: null,
           pauseCollection,
         }),
       };

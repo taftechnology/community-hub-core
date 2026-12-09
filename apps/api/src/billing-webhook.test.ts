@@ -114,6 +114,8 @@ function createFakePort(overrides?: Partial<StripeBilling>): StripeBilling {
       trialEnd: null,
       taxRateId: "txr_test1",
       organisationIdMetadata: "12345678-1234-4234-8234-1234567890ab",
+      priceId: "price_test1",
+      planKeyTag: null,
     })),
     subscriptionForInvoice: vi.fn(async () => "sub_test1"),
     findPriceByLookupKey: vi.fn(),
@@ -132,6 +134,12 @@ function createFakePort(overrides?: Partial<StripeBilling>): StripeBilling {
     })),
     ensureProduct: vi.fn(),
     ensurePrice: vi.fn(),
+    createPlatformPrice: vi.fn(),
+    updatePriceMetadata: vi.fn(),
+    createPlatformProduct: vi.fn(),
+    checkoutSessionLineItems: vi.fn(),
+    expireCheckoutSession: vi.fn(),
+    checkoutSessionStatus: vi.fn(),
     ...overrides,
   };
 }
@@ -364,6 +372,8 @@ describe("billing-webhook", () => {
           trialEnd: null,
           taxRateId: "txr_test1",
           organisationIdMetadata: "12345678-1234-4234-8234-1234567890ab",
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -618,6 +628,8 @@ describe("billing-webhook", () => {
           trialEnd: null,
           taxRateId: "txr_test1",
           organisationIdMetadata: validOrgId,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
     }
@@ -756,6 +768,8 @@ describe("billing-webhook", () => {
           trialEnd: new Date("2026-11-18T09:00:00Z"),
           taxRateId: "txr_test1",
           organisationIdMetadata: validOrgId,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -818,6 +832,8 @@ describe("billing-webhook", () => {
           trialEnd: new Date("2026-11-18T09:00:00Z"),
           taxRateId: "txr_test1",
           organisationIdMetadata: validOrgId,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -878,6 +894,8 @@ describe("billing-webhook", () => {
           trialEnd: new Date("2026-11-18T09:00:00Z"),
           taxRateId: "txr_test1",
           organisationIdMetadata: validOrgId,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -934,6 +952,8 @@ describe("billing-webhook", () => {
           trialEnd: new Date("2026-11-18T09:00:00Z"),
           taxRateId: "txr_test1",
           organisationIdMetadata: "87654321-4321-4234-8234-1234567890ab",
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -990,6 +1010,8 @@ describe("billing-webhook", () => {
           trialEnd: new Date("2026-11-18T09:00:00Z"),
           taxRateId: "txr_test1",
           organisationIdMetadata: null,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -1048,6 +1070,8 @@ describe("billing-webhook", () => {
           trialEnd: null,
           taxRateId: "txr_test1",
           organisationIdMetadata: validOrgId,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 

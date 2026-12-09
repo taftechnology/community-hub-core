@@ -121,7 +121,16 @@ describe("billing flow (two organisations)", () => {
       }),
       findPriceByLookupKey: vi.fn(async (priceKey: string): Promise<StripePrice | null> => {
         if (priceKey === lookupKey) {
-          return { id: "price_two_org_123", lookupKey: priceKey };
+          return {
+            id: "price_two_org_123",
+            lookupKey: priceKey,
+            productId: "prod_two_org",
+            currency: "aud",
+            planKeyTag: null,
+            unitAmount: 1000,
+            recurring: true,
+            taxBehavior: "exclusive",
+          };
         }
         return null;
       }),
@@ -133,6 +142,12 @@ describe("billing flow (two organisations)", () => {
       subscriptionForInvoice: vi.fn(),
       ensureProduct: vi.fn(),
       ensurePrice: vi.fn(),
+      createPlatformPrice: vi.fn(),
+      updatePriceMetadata: vi.fn(),
+      createPlatformProduct: vi.fn(),
+      checkoutSessionLineItems: vi.fn(),
+      expireCheckoutSession: vi.fn(),
+      checkoutSessionStatus: vi.fn(),
       verifyEvent: vi.fn(),
     };
 

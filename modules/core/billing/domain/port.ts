@@ -37,11 +37,24 @@ export interface StripeSubscription {
   // The subscription's pause_collection behaviour, kept apart from `status`: a paused collection
   // leaves the status `active`. Absent means not paused.
   readonly pauseCollection?: PauseBehavior | null;
+  // The first item's Price ID and its `metadata.ch_plan_key` tag (null when absent or untagged).
+  readonly priceId: string | null;
+  readonly planKeyTag: string | null;
 }
+
+export type PriceTaxBehavior = "inclusive" | "exclusive" | "unspecified";
 
 export interface StripePrice {
   readonly id: string;
   readonly lookupKey?: string | null;
+  readonly productId: string;
+  readonly currency: string;
+  // `metadata.ch_plan_key`, or null when the Price is untagged.
+  readonly planKeyTag: string | null;
+  // Integer minor units; null for a metered or tiered Price.
+  readonly unitAmount: number | null;
+  readonly recurring: boolean;
+  readonly taxBehavior: PriceTaxBehavior | null;
 }
 
 export interface StripeTaxRate {
@@ -73,6 +86,11 @@ export interface CreateCheckoutSessionInput {
   readonly successUrl: string;
   readonly cancelUrl: string;
   readonly idempotencyKey: string;
+  // One-time lines added beside the plan line (the setup fee). Each carries its own tax rate,
+  // because `subscription_data.default_tax_rates` covers only the subscription's own items.
+  readonly extraLineItems?: readonly { readonly priceId: string; readonly taxRateId: string }[];
+  // When the session expires. Stripe's minimum is 30 minutes after creation.
+  readonly expiresAt?: Date;
 }
 
 export interface CheckoutSessionResult {
@@ -126,6 +144,31 @@ export interface EnsurePriceInput {
   readonly idempotencyKey: string;
 }
 
+export interface CreatePlatformPriceInput {
+  readonly productId: string;
+  // Integer minor units (AUD cents).
+  readonly amountMinor: number;
+  // Monthly when true, one-time when false (the setup fee).
+  readonly recurring: boolean;
+  readonly taxBehavior: PriceTaxBehavior;
+  readonly lookupKey: string;
+  readonly planKeyTag: string;
+  readonly idempotencyKey: string;
+}
+
+export interface CreatePlatformProductInput {
+  readonly priceKey: string;
+  readonly name: string;
+  readonly idempotencyKey: string;
+}
+
+export interface CheckoutLineItem {
+  readonly priceId: string;
+  readonly planKeyTag: string | null;
+}
+
+export type CheckoutSessionState = "open" | "complete" | "expired";
+
 export interface StripeBilling {
   createCheckoutSession(input: CreateCheckoutSessionInput): Promise<CheckoutSessionResult>;
   createPortalSession(input: CreatePortalSessionInput): Promise<PortalSessionResult>;
@@ -147,4 +190,15 @@ export interface StripeBilling {
   ): Promise<StripeWebhookEvent> | StripeWebhookEvent;
   ensureProduct(input: EnsureProductInput): Promise<StripeProduct>;
   ensurePrice(input: EnsurePriceInput): Promise<StripePrice>;
+  createPlatformPrice(input: CreatePlatformPriceInput): Promise<StripePrice>;
+  updatePriceMetadata(
+    priceId: string,
+    metadata: { readonly planKeyTag: string },
+    idempotencyKey: string,
+  ): Promise<StripePrice>;
+  createPlatformProduct(input: CreatePlatformProductInput): Promise<StripeProduct>;
+  checkoutSessionLineItems(sessionId: string): Promise<readonly CheckoutLineItem[]>;
+  // `expired: false` when Stripe answers invalid_request_error (the session is not open).
+  expireCheckoutSession(sessionId: string): Promise<{ readonly expired: boolean }>;
+  checkoutSessionStatus(sessionId: string): Promise<CheckoutSessionState>;
 }

@@ -188,6 +188,8 @@ describe("the ops community routes (create, edit and the type list) against Post
         trialEnd: null,
         taxRateId: null,
         organisationIdMetadata: null,
+        priceId: "price_test_1",
+        planKeyTag: null,
         pauseCollection: stripeState.pause.get(id) ?? null,
       };
     },

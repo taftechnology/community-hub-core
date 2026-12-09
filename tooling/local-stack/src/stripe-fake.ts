@@ -5,8 +5,12 @@ import type { AddressInfo } from "node:net";
 
 import {
   BillingUnavailable,
+  type CheckoutLineItem,
   type CheckoutSessionResult,
+  type CheckoutSessionState,
   type CreateCheckoutSessionInput,
+  type CreatePlatformPriceInput,
+  type CreatePlatformProductInput,
   type CreatePortalSessionInput,
   type EnsurePriceInput,
   type EnsureProductInput,
@@ -72,6 +76,7 @@ type Session = {
   id: string;
   input: CreateCheckoutSessionInput;
   paid: boolean;
+  expired: boolean;
 };
 
 type Subscription = StripeSubscription;
@@ -133,6 +138,7 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
   const products = new Map<string, StripeProduct>();
   const prices = new Map<string, StripePrice>();
   const priceLookupById = new Map<string, string>();
+  const pricesById = new Map<string, StripePrice>();
   const customersByOrg = new Map<string, string>();
   let taxRates = 0;
   let target: WebhookTarget | undefined;
@@ -143,7 +149,7 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
       const existing = sessionsByKey.get(input.idempotencyKey);
       const id = existing ?? `cs_test_local_${randomHex(8)}`;
       if (existing === undefined) {
-        sessions.set(id, { id, input, paid: false });
+        sessions.set(id, { id, input, paid: false, expired: false });
         sessionsByKey.set(input.idempotencyKey, id);
       }
       return Promise.resolve({ url: `https://${checkoutHost}/pay/${id}` });
@@ -234,10 +240,90 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
       if (existing !== undefined) {
         return Promise.resolve(existing);
       }
-      const price = { id: `price_local_${randomHex(6)}`, lookupKey: input.lookupKey };
+      const price: StripePrice = {
+        id: `price_local_${randomHex(6)}`,
+        lookupKey: input.lookupKey,
+        productId: input.productId,
+        currency: input.currency,
+        planKeyTag: null,
+        unitAmount: input.unitAmount,
+        recurring: true,
+        taxBehavior:
+          input.taxBehavior === "inclusive" || input.taxBehavior === "exclusive"
+            ? input.taxBehavior
+            : "unspecified",
+      };
       prices.set(input.lookupKey, price);
+      pricesById.set(price.id, price);
       priceLookupById.set(price.id, input.lookupKey);
       return Promise.resolve(price);
+    },
+    createPlatformPrice(input: CreatePlatformPriceInput): Promise<StripePrice> {
+      // A new Price takes the lookup key over from the old one, as `transfer_lookup_key` does.
+      const price: StripePrice = {
+        id: `price_local_${randomHex(6)}`,
+        lookupKey: input.lookupKey,
+        productId: input.productId,
+        currency: "aud",
+        planKeyTag: input.planKeyTag,
+        unitAmount: input.amountMinor,
+        recurring: input.recurring,
+        taxBehavior: input.taxBehavior,
+      };
+      prices.set(input.lookupKey, price);
+      pricesById.set(price.id, price);
+      return Promise.resolve(price);
+    },
+    updatePriceMetadata(priceId: string, metadata: { planKeyTag: string }): Promise<StripePrice> {
+      const found = pricesById.get(priceId);
+      if (found === undefined) {
+        return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
+      }
+      const updated = { ...found, planKeyTag: metadata.planKeyTag };
+      pricesById.set(priceId, updated);
+      if (updated.lookupKey && prices.get(updated.lookupKey)?.id === priceId) {
+        prices.set(updated.lookupKey, updated);
+      }
+      return Promise.resolve(updated);
+    },
+    createPlatformProduct(input: CreatePlatformProductInput): Promise<StripeProduct> {
+      const product = { id: `prod_local_${randomHex(6)}` };
+      products.set(input.priceKey, product);
+      return Promise.resolve(product);
+    },
+    checkoutSessionLineItems(sessionId: string): Promise<readonly CheckoutLineItem[]> {
+      const session = sessions.get(sessionId);
+      if (session === undefined) {
+        return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
+      }
+      const ids = [
+        session.input.priceId,
+        ...(session.input.extraLineItems ?? []).map((line) => line.priceId),
+      ];
+      return Promise.resolve(
+        ids.map((priceId) => ({
+          priceId,
+          planKeyTag: pricesById.get(priceId)?.planKeyTag ?? null,
+        })),
+      );
+    },
+    expireCheckoutSession(sessionId: string): Promise<{ expired: boolean }> {
+      const session = sessions.get(sessionId);
+      if (session === undefined) {
+        return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
+      }
+      if (session.paid || session.expired) {
+        return Promise.resolve({ expired: false });
+      }
+      session.expired = true;
+      return Promise.resolve({ expired: true });
+    },
+    checkoutSessionStatus(sessionId: string): Promise<CheckoutSessionState> {
+      const session = sessions.get(sessionId);
+      if (session === undefined) {
+        return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
+      }
+      return Promise.resolve(session.paid ? "complete" : session.expired ? "expired" : "open");
     },
   };
 
@@ -288,6 +374,8 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
       // A local payment is always settled at once; there is no trial to wait out.
       status: "active",
       lookupKey: priceLookupById.get(input.priceId) ?? null,
+      priceId: input.priceId,
+      planKeyTag: pricesById.get(input.priceId)?.planKeyTag ?? null,
       quantity: input.quantity,
       currentPeriodEnd: periodEnd,
       trialEnd: null,
@@ -338,6 +426,10 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
       const session = sessions.get(sessionMatch[1]);
       if (session === undefined) {
         send(res, 404, "not found", "text/plain");
+        return;
+      }
+      if (session.expired) {
+        send(res, 410, html("<p>This checkout session has expired.</p>"));
         return;
       }
       if (req.method === "GET") {
