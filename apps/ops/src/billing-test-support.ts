@@ -37,13 +37,33 @@ export const STARTER_PRICE_ID = "price_starter_a1";
 export const GROWTH_PRICE_ID = "price_growth_b2";
 export const SETUP_PRICE_ID = "price_setup_c3";
 
-function latest(stripePriceId: string, amountMinor: number, reason = "tagged") {
+export const OPERATOR_USER_ID = "99999999-9999-4999-8999-999999999999";
+
+function latest(
+  stripePriceId: string,
+  amountMinor: number,
+  reason = "tagged",
+  createdAt = "2026-12-06T01:00:00.000Z",
+) {
   return {
     stripePriceId,
     amountMinor,
     currency: "AUD",
     reason,
-    createdAt: "2026-12-06T01:00:00.000Z",
+    createdAt,
+  };
+}
+
+// A history row as the list answers it: the price row plus the operator's opaque ID.
+function entry(
+  stripePriceId: string,
+  amountMinor: number,
+  reason: string,
+  createdAt = "2026-12-06T01:00:00.000Z",
+) {
+  return {
+    ...latest(stripePriceId, amountMinor, reason, createdAt),
+    operatorUserId: OPERATOR_USER_ID,
   };
 }
 
@@ -52,7 +72,13 @@ export const priceList = {
     {
       priceKey: "starter",
       lookupKey: "ch_plan_starter",
-      latest: latest(STARTER_PRICE_ID, 20_000),
+      latest: latest(STARTER_PRICE_ID, 20_000, "changed"),
+      // Newest first, the first being `latest`.
+      history: [
+        entry(STARTER_PRICE_ID, 20_000, "changed"),
+        entry("price_starter_old", 18_000, "synced", "2026-11-20T00:00:00.000Z"),
+        entry("price_starter_first", 15_000, "tagged", "2026-11-01T00:00:00.000Z"),
+      ],
       olderPriceCount: 2,
       unknownPriceCount: 1,
     },
@@ -60,6 +86,7 @@ export const priceList = {
       priceKey: "growth",
       lookupKey: "ch_plan_growth",
       latest: latest(GROWTH_PRICE_ID, 50_000),
+      history: [entry(GROWTH_PRICE_ID, 50_000, "tagged")],
       olderPriceCount: 0,
       unknownPriceCount: 0,
     },
@@ -67,6 +94,7 @@ export const priceList = {
       priceKey: "setup_fee",
       lookupKey: "setup_fee",
       latest: latest(SETUP_PRICE_ID, 150_000),
+      history: [entry(SETUP_PRICE_ID, 150_000, "created")],
       olderPriceCount: 0,
       unknownPriceCount: 0,
     },
@@ -77,6 +105,7 @@ export const untaggedList = {
   prices: priceList.prices.map((row) => ({
     ...row,
     latest: null,
+    history: [],
     olderPriceCount: 0,
     unknownPriceCount: 0,
   })),

@@ -610,6 +610,15 @@ export const opsPlanPriceSchema = z.strictObject({
 
 export type OpsPlanPrice = z.infer<typeof opsPlanPriceSchema>;
 
+// A row of a key's history. The operator is an opaque ID kept for the record; the page does not show it.
+export const OPS_PRICE_HISTORY_LIMIT = 10;
+
+export const opsPlanPriceHistoryEntrySchema = opsPlanPriceSchema.extend({
+  operatorUserId: z.string(),
+});
+
+export type OpsPlanPriceHistoryEntry = z.infer<typeof opsPlanPriceHistoryEntrySchema>;
+
 export const opsBillingPricesListResponse = z.strictObject({
   prices: z.array(
     z.strictObject({
@@ -617,6 +626,8 @@ export const opsBillingPricesListResponse = z.strictObject({
       lookupKey: z.string().nullable(),
       // Null when the console has no history row for the key (not tagged yet).
       latest: opsPlanPriceSchema.nullable(),
+      // The key's last recorded prices, newest first (the first is `latest`).
+      history: z.array(opsPlanPriceHistoryEntrySchema).max(OPS_PRICE_HISTORY_LIMIT),
       // Self-serve subscriptions whose recorded Price is not the latest one.
       olderPriceCount: z.number().int(),
       // Self-serve subscriptions whose Price is not known yet (until their next webhook).

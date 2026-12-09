@@ -38,11 +38,14 @@ import {
   CREATE_DIALOG_DESCRIPTION,
   CREATE_PRICE_LABEL,
   createDialogTitle,
+  historyViewText,
   olderPriceText,
   PRICE_CHANGED_MESSAGE,
   PRICE_CREATED_MESSAGE,
   PRICE_PLAN_NAMES,
+  priceReasonText,
   PRICES_COLUMN_ACTIONS,
+  PRICES_COLUMN_HISTORY,
   PRICES_COLUMN_AMOUNT,
   PRICES_COLUMN_LOOKUP,
   PRICES_COLUMN_OLDER,
@@ -52,6 +55,7 @@ import {
   PRICES_INTRO_MESSAGE,
   PRICES_LOAD_ERROR_MESSAGE,
   PRICES_LOADING_MESSAGE,
+  PRICES_NO_HISTORY_MESSAGE,
   PRICES_NO_LOOKUP_KEY,
   PRICES_NOT_APPLICABLE,
   PRICES_NOT_SET_MESSAGE,
@@ -336,6 +340,11 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
         );
       },
     },
+    {
+      key: "history",
+      header: PRICES_COLUMN_HISTORY,
+      render: (row) => <PriceHistory row={row} basis={basis} />,
+    },
   ];
   if (canEdit) {
     columns.push({
@@ -523,6 +532,32 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
         />
       )}
     </div>
+  );
+}
+
+// The last rows of a key's history, newest first, behind a disclosure so the table stays short.
+// The operator who made each change is in the answer for the record and is not shown.
+function PriceHistory({ row, basis }: { row: PriceRow; basis: GstBasis | undefined }) {
+  if (row.history.length === 0) {
+    return <span>{PRICES_NO_HISTORY_MESSAGE}</span>;
+  }
+  const view = historyViewText(planName(row.priceKey));
+  return (
+    <details className="min-w-0 max-w-full">
+      <summary className="cursor-pointer text-sm font-medium text-foreground">
+        {view.visible}
+        <span className="sr-only">{view.hidden}</span>
+      </summary>
+      <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0 text-sm text-foreground">
+        {row.history.map((entry) => (
+          <li key={`${entry.stripePriceId}:${entry.createdAt}`}>
+            {planAmountText(row.priceKey, entry.amountMinor, basis)}.{" "}
+            {priceReasonText(entry.reason)}.{" "}
+            <time dateTime={entry.createdAt}>{formatDay(entry.createdAt)}</time>.
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 

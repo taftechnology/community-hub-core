@@ -11,11 +11,13 @@ import {
   opsBillingPricesTagBody,
   opsBillingSettingsChangeBody,
   opsBillingSettingsGetBody,
+  OPS_PRICE_HISTORY_LIMIT,
   OPS_PRICE_KEYS,
   type OpsBillingErrorCode,
   type OpsBillingOrganisationGetResponse,
   type OpsBillingPricesListResponse,
   type OpsPlanPrice,
+  type OpsPlanPriceHistoryEntry,
 } from "@community-hub/contracts/ops";
 import {
   applyCurrentTaxRate,
@@ -26,9 +28,9 @@ import {
   createPrice,
   currentSettings,
   deriveState,
-  latestPlanPrice,
   markSetupFeePaid,
   planPriceByStripeId,
+  planPriceHistory,
   previewSync,
   readAccount,
   readAccountPriceInfo,
@@ -127,6 +129,10 @@ function planPriceAnswer(row: PlanPrice): OpsPlanPrice {
     reason: row.reason,
     createdAt: row.createdAt.toISOString(),
   };
+}
+
+function planPriceHistoryAnswer(row: PlanPrice): OpsPlanPriceHistoryEntry {
+  return { ...planPriceAnswer(row), operatorUserId: row.operatorUserId };
 }
 
 // Routes for plan prices, the setup fee and GST (spec "ops-plan-prices").
@@ -312,11 +318,14 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
             const sql = handle as unknown as PlatformSql;
             const rows: OpsBillingPricesListResponse["prices"] = [];
             for (const priceKey of OPS_PRICE_KEYS) {
-              const latest = await latestPlanPrice(sql, priceKey);
+              // One read: the newest row is `latest`, the rest of the page is the history under it.
+              const history = await planPriceHistory(sql, priceKey, OPS_PRICE_HISTORY_LIMIT);
+              const latest = history[0];
               rows.push({
                 priceKey,
                 lookupKey: await lookupKeyFor(sql, priceKey),
-                latest: latest === null ? null : planPriceAnswer(latest),
+                latest: latest === undefined ? null : planPriceAnswer(latest),
+                history: history.map(planPriceHistoryAnswer),
                 olderPriceCount: await subscriptionsOnOlderPrice(sql, priceKey),
                 unknownPriceCount: await subscriptionsWithUnknownPrice(sql, priceKey),
               });

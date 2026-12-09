@@ -521,6 +521,7 @@ describe("the ops billing routes against Postgres", () => {
         priceKey: string;
         lookupKey: string;
         latest: { stripePriceId: string; amountMinor: number; reason: string } | null;
+        history: { stripePriceId: string; amountMinor: number; reason: string }[];
       }[];
     };
     expect(
@@ -532,6 +533,16 @@ describe("the ops billing routes against Postgres", () => {
     ]);
     const starter = list.prices[0]!.latest!;
     expect(starter.reason).toBe("tagged");
+    // The history under each key is read in the same answer, newest first.
+    expect(list.prices[0]!.history).toEqual([
+      expect.objectContaining({
+        stripePriceId: starter.stripePriceId,
+        amountMinor: 20000,
+        reason: "tagged",
+        operatorUserId: admin.userId,
+      }),
+    ]);
+    expect(list.prices[2]!.history).toEqual([]);
 
     const changed = await write(admin, `${P}/prices/change`, {
       priceKey: "starter",
@@ -766,5 +777,33 @@ describe("the ops billing routes against Postgres", () => {
     const applied = await events("tax_rate_apply", admin.userId);
     expect(applied).toHaveLength(1);
     expect(applied[0]).toMatchObject({ target_organisation_id: orgId, ticket_reference: TICKET });
+  });
+
+  it("the list carries at most the last 10 rows of a key, newest first", async () => {
+    const before = await historyOf("setup_fee");
+    expect(before).toEqual([]);
+    // Twelve rows a minute apart, so the order is certain.
+    const base = Date.now() + 60_000;
+    for (let i = 0; i < 12; i += 1) {
+      await platform`
+        insert into platform.plan_prices (
+          id, price_key, amount_minor, currency, stripe_price_id,
+          previous_stripe_price_id, reason, operator_user_id, created_at
+        ) values (
+          ${newId()}::uuid, 'setup_fee', ${30000 + i}, 'AUD', ${`price_history_${i}`},
+          ${i === 0 ? null : `price_history_${i - 1}`}, 'synced',
+          ${admin.userId}::uuid, ${new Date(base + i * 60_000)}
+        )
+      `;
+    }
+    const listed = JSON.parse((await post(`${P}/prices/list`, support.token, {})).text) as {
+      prices: { priceKey: string; history: { amountMinor: number; stripePriceId: string }[] }[];
+    };
+    const fee = listed.prices.find((row) => row.priceKey === "setup_fee")!;
+    expect(fee.history).toHaveLength(10);
+    expect(fee.history.map((entry) => entry.amountMinor)).toEqual(
+      Array.from({ length: 10 }, (_, i) => 30011 - i),
+    );
+    expect(fee.history[0]!.stripePriceId).toBe("price_history_11");
   });
 });

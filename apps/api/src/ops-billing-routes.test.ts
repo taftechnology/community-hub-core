@@ -7,9 +7,9 @@ import {
   changeTaxSettings,
   createPrice,
   currentSettings,
-  latestPlanPrice,
   markSetupFeePaid,
   planPriceByStripeId,
+  planPriceHistory,
   previewSync,
   readAccount,
   readAccountPriceInfo,
@@ -43,9 +43,9 @@ vi.mock("@community-hub/billing", async (importOriginal) => ({
   changeTaxSettings: vi.fn(),
   createPrice: vi.fn(),
   currentSettings: vi.fn(),
-  latestPlanPrice: vi.fn(),
   markSetupFeePaid: vi.fn(),
   planPriceByStripeId: vi.fn(),
+  planPriceHistory: vi.fn(),
   previewSync: vi.fn(),
   readAccount: vi.fn(),
   readAccountPriceInfo: vi.fn(),
@@ -80,7 +80,7 @@ const mRecord = vi.mocked(recordSync);
 const mChangeTax = vi.mocked(changeTaxSettings);
 const mApplyTax = vi.mocked(applyCurrentTaxRate);
 const mMarkPaid = vi.mocked(markSetupFeePaid);
-const mLatest = vi.mocked(latestPlanPrice);
+const mHistory = vi.mocked(planPriceHistory);
 const mOlder = vi.mocked(subscriptionsOnOlderPrice);
 const mUnknown = vi.mocked(subscriptionsWithUnknownPrice);
 const mSettings = vi.mocked(currentSettings);
@@ -356,7 +356,7 @@ beforeEach(() => {
     return Promise.resolve(true);
   });
   mInfo.mockResolvedValue({ stripePriceId: null, setupFeePaidAt: null });
-  mLatest.mockResolvedValue(null);
+  mHistory.mockResolvedValue([]);
   mOlder.mockResolvedValue(0);
   mUnknown.mockResolvedValue(0);
   mSettings.mockResolvedValue(null);
@@ -771,8 +771,20 @@ describe("the reads", () => {
     mPlanBilling.mockImplementation((_sql, key) =>
       Promise.resolve({ stripeLookupKey: `${key}_monthly`, trialEligible: true }),
     );
-    mLatest.mockImplementation((_sql, key) =>
-      Promise.resolve(key === "starter" ? price() : key === "growth" ? null : null),
+    // Newest first, as the history read answers.
+    const starterHistory = [
+      price(),
+      price({
+        id: "66666666-6666-4666-8666-666666666667",
+        amountMinor: 18000,
+        stripePriceId: "price_old",
+        previousStripePriceId: null,
+        reason: "tagged",
+        createdAt: new Date("2026-12-01T00:00:00.000Z"),
+      }),
+    ];
+    mHistory.mockImplementation((_sql, key) =>
+      Promise.resolve(key === "starter" ? starterHistory : []),
     );
     mOlder.mockImplementation((_sql, key) => Promise.resolve(key === "starter" ? 3 : 0));
     mUnknown.mockImplementation((_sql, key) => Promise.resolve(key === "starter" ? 2 : 0));
@@ -791,6 +803,24 @@ describe("the reads", () => {
             reason: "changed",
             createdAt: NOW.toISOString(),
           },
+          history: [
+            {
+              stripePriceId: "price_new",
+              amountMinor: 20000,
+              currency: "AUD",
+              reason: "changed",
+              createdAt: NOW.toISOString(),
+              operatorUserId: OPERATOR,
+            },
+            {
+              stripePriceId: "price_old",
+              amountMinor: 18000,
+              currency: "AUD",
+              reason: "tagged",
+              createdAt: "2026-12-01T00:00:00.000Z",
+              operatorUserId: OPERATOR,
+            },
+          ],
           olderPriceCount: 3,
           unknownPriceCount: 2,
         },
@@ -798,6 +828,7 @@ describe("the reads", () => {
           priceKey: "growth",
           lookupKey: "growth_monthly",
           latest: null,
+          history: [],
           olderPriceCount: 0,
           unknownPriceCount: 0,
         },
@@ -805,11 +836,18 @@ describe("the reads", () => {
           priceKey: "setup_fee",
           lookupKey: "setup_fee",
           latest: null,
+          history: [],
           olderPriceCount: 0,
           unknownPriceCount: 0,
         },
       ],
     });
+    // At most the last 10 rows of each key are read.
+    expect(mHistory.mock.calls.map((call) => [call[1], call[2]])).toEqual([
+      ["starter", 10],
+      ["growth", 10],
+      ["setup_fee", 10],
+    ]);
   });
 
   it("prices/sync answers the preview rows with the history mapped", async () => {

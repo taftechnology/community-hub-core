@@ -1307,12 +1307,38 @@ describe("the plan price and GST contracts", () => {
             priceKey: "starter",
             lookupKey: "starter_monthly",
             latest: null,
+            history: [],
             olderPriceCount: 0,
             unknownPriceCount: 0,
           },
         ],
       }).success,
     ).toBe(true);
+    // The history is part of every row, newest first, at most 10 entries, each strict.
+    const entry = {
+      stripePriceId: "price_1",
+      amountMinor: 20000,
+      currency: "AUD",
+      reason: "changed",
+      createdAt: "2026-12-06T01:00:00.000Z",
+      operatorUserId: "11111111-1111-4111-8111-111111111111",
+    };
+    const row = {
+      priceKey: "starter",
+      lookupKey: "starter_monthly",
+      latest: null,
+      olderPriceCount: 0,
+      unknownPriceCount: 0,
+    };
+    const listWith = (history: unknown) =>
+      opsBillingPricesListResponse.safeParse({ prices: [{ ...row, history }] }).success;
+    expect(listWith([entry])).toBe(true);
+    expect(listWith(Array.from({ length: 10 }, () => entry))).toBe(true);
+    expect(listWith(Array.from({ length: 11 }, () => entry))).toBe(false);
+    expect(listWith([{ ...entry, extra: 1 }])).toBe(false);
+    expect(listWith([{ ...entry, reason: "other" }])).toBe(false);
+    expect(listWith([{ ...entry, operatorUserId: undefined }])).toBe(false);
+    expect(opsBillingPricesListResponse.safeParse({ prices: [row] }).success).toBe(false);
     const detail = {
       organisationId: org,
       state: "ok",

@@ -6,6 +6,7 @@ import {
   adminMe,
   BILLING_PATHS,
   GROWTH_PRICE_ID,
+  OPERATOR_USER_ID,
   pricesRoutes,
   priceList,
   securityMe,
@@ -213,7 +214,8 @@ describe("Plans and prices: reading", () => {
     const starter = within(rowByPlan("Starter"));
     expect(await starter.findByText("AUD 200.00 a month, plus GST")).not.toBeNull();
     expect(starter.getByText("ch_plan_starter")).not.toBeNull();
-    expect(starter.getByText("6 Dec 2026")).not.toBeNull();
+    // The Since column and the newest history row both carry the day.
+    expect(starter.getAllByText("6 Dec 2026")).toHaveLength(2);
     expect(starter.getByText("2 subscriptions")).not.toBeNull();
     expect(starter.getByText("1 not yet known")).not.toBeNull();
 
@@ -223,6 +225,44 @@ describe("Plans and prices: reading", () => {
     expect(setup.getByText("Not applicable")).not.toBeNull();
     expect(screen.queryByText(PRICES_NOT_TAGGED_BANNER)).toBeNull();
     expect(screen.queryByText(PRICES_NOT_SET_MESSAGE)).toBeNull();
+  });
+
+  it("offers each plan's history under its row, closed until opened, newest first, in plain words", async () => {
+    const deps = stubDeps(pricesRoutes(adminMe));
+    await openPage(deps);
+    // The GST wording arrives with the settings.
+    await within(rowByPlan("Starter")).findByText("AUD 200.00 a month, plus GST");
+    const disclosure = within(rowByPlan("Starter"))
+      .getByText("View", { exact: false })
+      .closest("details")!;
+    expect(disclosure.open).toBe(false);
+    expect(disclosure.querySelector("summary")!.textContent).toBe("View history for Starter");
+
+    fireEvent.click(disclosure.querySelector("summary")!);
+    expect(disclosure.open).toBe(true);
+    const items = within(disclosure).getAllByRole("listitem");
+    expect(items.map((item) => item.textContent)).toEqual([
+      "AUD 200.00 a month, plus GST. Price changed. 6 Dec 2026.",
+      "AUD 180.00 a month, plus GST. Recorded from Stripe. 20 Nov 2026.",
+      "AUD 150.00 a month, plus GST. First recorded. 1 Nov 2026.",
+    ]);
+    expect(within(disclosure).getAllByText(/Nov 2026|Dec 2026/)[0]!.tagName).toBe("TIME");
+
+    // The setup fee reads "once", and a created row says so.
+    const fee = within(rowByPlan("Setup fee"));
+    fireEvent.click(fee.getByText("View", { exact: false }));
+    expect(fee.getByRole("listitem").textContent).toBe(
+      "AUD 1,500.00 once, plus GST. Price created. 6 Dec 2026.",
+    );
+    // The operator is internal: no ID is on the page.
+    expect(document.body.textContent).not.toContain(OPERATOR_USER_ID);
+  });
+
+  it("says there is no history yet for a plan with no recorded price, with nothing to open", async () => {
+    const deps = stubDeps(pricesRoutes(adminMe, { status: 200, body: untaggedList }));
+    await openPage(deps);
+    expect(screen.getAllByText("No history yet.")).toHaveLength(3);
+    expect(document.querySelector("details")).toBeNull();
   });
 
   it("reads with POST only, an empty body and nothing in the URL", async () => {
@@ -892,6 +932,13 @@ describe("Plans and prices: accessibility", () => {
     );
     const { container } = await openPage(deps);
     let results = await axe.run(container, options);
+    expect(results.violations).toEqual([]);
+
+    // The history disclosures, opened
+    for (const plan of ["Starter", "Growth", "Setup fee"]) {
+      fireEvent.click(within(rowByPlan(plan)).getByText("View", { exact: false }));
+    }
+    results = await axe.run(container, options);
     expect(results.violations).toEqual([]);
 
     // The tag dialog

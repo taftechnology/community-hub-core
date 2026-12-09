@@ -435,6 +435,21 @@ export const PRICES_COLUMN_LOOKUP = "Lookup key";
 export const PRICES_COLUMN_SINCE = "Since";
 export const PRICES_COLUMN_OLDER = "On an older Price";
 export const PRICES_COLUMN_ACTIONS = "Actions";
+export const PRICES_COLUMN_HISTORY = "History";
+export const PRICES_NO_HISTORY_MESSAGE = "No history yet.";
+export function historyViewText(plan: string): { visible: string; hidden: string } {
+  return { visible: "View", hidden: ` history for ${plan}` };
+}
+// What each history row says about how the price came to be recorded.
+const PRICE_REASON_TEXT: Record<string, string> = {
+  tagged: "First recorded",
+  created: "Price created",
+  changed: "Price changed",
+  synced: "Recorded from Stripe",
+};
+export function priceReasonText(reason: string): string {
+  return PRICE_REASON_TEXT[reason] ?? reason;
+}
 export const PRICES_LOADING_MESSAGE = "Loading prices.";
 export const PRICES_LOAD_ERROR_MESSAGE = "Could not load the prices.";
 // Built from a constant so the source guard against logging calls does not misread the sentence.
