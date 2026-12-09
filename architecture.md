@@ -630,7 +630,7 @@ addons.branded = ["mobile.whitelabel"]; // community's own single-community stor
 addons.sms_pack = [{ key: "sms.monthly", limit: 2000 }];
 ```
 
-Pricing and plan contents are decided for launch: two plans at AUD 200 and AUD 500 per month, plus an AUD 1,500 one-off setup fee, **excluding GST** (tax is charged on top of the listed price). Amounts are stored as integer minor units. Plan prices and the setup fee are editable in the ops console. When existing Laravel clients move (deferred, project owner 2026-12-06), they move with **no loss of features** whatever plan they land on (owner 2026-11-04). The model still supports add-ons and overrides.
+Pricing and plan contents are decided for launch: two plans at AUD 200 and AUD 500 per month, plus an AUD 1,500 one-off setup fee, **excluding GST** (tax is charged on top of the listed price). Amounts are integer minor units. Plan prices and the setup fee are set in the ops console. Stripe holds the Price each client pays, and `platform.plan_prices` keeps an append-only history of the prices the console set ([ADR 0030](docs/adr/0030-plan-prices-and-setup-fee.md), amending ADR 0014 B7). A client's plan is found from the Price's `ch_plan_key` tag first, then its lookup key, so clients on an older Price keep their plan after a price change. The setup fee is charged once per organisation, at sign-up, as a one-time line in Checkout. When existing Laravel clients move (deferred, project owner 2026-12-06), they move with **no loss of features** whatever plan they land on (owner 2026-11-04). The model still supports add-ons and overrides.
 
 ### 10.3 Evaluation order
 
@@ -989,6 +989,7 @@ GivingJar and Stripe webhooks arrive on the Sydney hostname. The regional servic
 - The regional service is the Stripe client. A customer call can return a name, email, or address. Personal data is not logged. There is no global tier to strip a payload for.
 - Each community has a `payment_provider` setting. A community can move to a new provider for new payments while existing recurring payments continue on the old provider until migrated.
 - Idempotency keys are required on all payment-creating API calls.
+- Platform prices: a price change creates a new Stripe Price and moves the lookup key to it; the old Price is never deleted. Each organisation has at most one open Checkout Session, claimed atomically and expired before a new one is made, so the setup fee cannot be paid twice. The webhook handles exactly the event types in `STRIPE_WEBHOOK_EVENTS` ([ADR 0030](docs/adr/0030-plan-prices-and-setup-fee.md)).
 
 ---
 

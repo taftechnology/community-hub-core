@@ -18,13 +18,13 @@ The split is by risk and module, not by size. `docs/work-split.md` gains A6b in 
 
 ## Owner questions
 
-My recommendation is first. Q1 to Q3 change written decisions, so ADR 0027 records them.
+My recommendation is first. Q1 to Q3 change written decisions, so ADR 0030 records them.
 
 **Decided by the project owner (2026-12-06): Q1 to Q9 as recommended.** S1 to S11 (A6b) stay open until A6b starts.
 
 | #   | Question                                                                                                                                                                                                | Recommendation                                                                                                                                                                                                                                                                 | Alternative                                                                                                        |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| Q1  | **Where amounts live.** ADR 0014 B7 says code and the database never hold amounts. Owner decision 6 and architecture §10.2 say amounts are stored as integer minor units and edited in the ops console. | **Stripe stays the source of what is charged. The database keeps an append-only history** of the prices the console set, so the console can show and audit them. ADR 0027 amends B7.                                                                                           | Keep B7: the console reads amounts from Stripe each time and stores nothing.                                       |
+| Q1  | **Where amounts live.** ADR 0014 B7 says code and the database never hold amounts. Owner decision 6 and architecture §10.2 say amounts are stored as integer minor units and edited in the ops console. | **Stripe stays the source of what is charged. The database keeps an append-only history** of the prices the console set, so the console can show and audit them. ADR 0030 amends B7.                                                                                           | Keep B7: the console reads amounts from Stripe each time and stores nothing.                                       |
 | Q2  | **GST.** The seeded settings row and the staging proof are GST-inclusive. Owner decision 13 says exclusive, with tax on top.                                                                            | **Exclusive, as decided.** After merge, the operator appends an exclusive settings row from the console. That makes a new exclusive Stripe TaxRate. Each existing subscription moves to it with the per-client "Apply current GST settings" button (today's `apply-tax-rate`). | Keep inclusive, and change decision 13.                                                                            |
 | Q3  | **Wider Stripe rights in production.** The production restricted key has Prices and Products read only, and no Coupons (`apply-staging-au.md:1662-1663`).                                               | **Grant Prices write and Products write** (create, and update metadata). A6b will need Coupons write too. The key stays restricted, and every call still comes from the regional service. The project owner changes the key.                                                   | Keep the key narrow, and have operators make each Price by hand in the Stripe Dashboard, then record it with Sync. |
 | Q4  | Plan names. The database has `starter` and `growth`.                                                                                                                                                    | **`starter` is the AUD 200 plan and `growth` the AUD 500 plan.**                                                                                                                                                                                                               | Rename the keys. That touches entitlements, billing, the admin and staging data.                                   |
@@ -64,7 +64,7 @@ In:
   - gates it on `setup_fee_paid_at`;
   - refuses a second open session.
 - **Audit:** an operator event for every action (IDs only), plus the history rows.
-- ADR 0027 (Q1 to Q3); a runbook section for the key rights, the first tagging and the first exclusive settings row.
+- ADR 0030 (Q1 to Q3); a runbook section for the key rights, the first tagging and the first exclusive settings row.
 
 Out:
 
@@ -215,7 +215,8 @@ All in the `platform` schema (no `org_id`, no RLS, §6.3). Amounts are integer c
 
 - `setup_fee_paid_at` timestamptz;
 - `checkout_session_id` text;
-- `checkout_session_expires_at` timestamptz.
+- `checkout_session_expires_at` timestamptz;
+- `stripe_price_id` text: the Price of the client's subscription as last applied, an ID, so the console can count subscriptions still on an older Price (added at plan approval, 2026-12-06).
 
 **Changed `identity.operator_events`:**
 
@@ -280,6 +281,7 @@ All `POST`, JSON only, IDs in the body, `surface: "ops"`, `billing: "exempt"`, `
 **Tenant changes:**
 
 - `POST /v1/billing/checkout` adds the answer `409` with body `{"error":"checkout_open"}`. Today's empty `409` is unchanged.
+- It also adds `409` with body `{"error":"checkout_busy"}`, when another request holds the organisation's checkout slot (added at plan approval, 2026-12-06).
 - The webhook consumes `checkout.session.expired` and `checkout.session.async_payment_succeeded` in addition to today's events. The runbook adds both to the endpoint's event list on staging and production.
 - The Stripe adapter gains `checkoutSessionLineItems(sessionId)`, `expireCheckoutSession(sessionId)`, `listPricesByLookupKey(key)`, `updatePriceMetadata(priceId, metadata)` and `createProduct(...)`.
 
@@ -308,7 +310,7 @@ None. Laravel has no SaaS billing: no Stripe, no plans, no setup fee and no disc
 
 ## Out-of-band
 
-- **ADR 0027:** amends ADR 0014 B3 (GST exclusive), B7 (a local price history and metadata lookup), and records Q3's wider key.
+- **ADR 0030:** amends ADR 0014 B3 (GST exclusive), B7 (a local price history and metadata lookup), and records Q3's wider key.
 - **Client terms**, checked by the project owner: prices exclude GST, and the setup fee is charged at sign-up even during a trial (Q7).
 - **Stripe test-mode checks**, run by the project owner (or their assistant at their request) against Stripe test mode directly, before the plan is approved. **Staging stays parked** for these: they need only the test key and the Stripe API, not the regional service. Each is a yes or no:
   - a one-time line item with `tax_rates` in a subscription-mode Checkout with a trial is charged at once, with GST;
