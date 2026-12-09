@@ -141,6 +141,8 @@ export interface EnsurePriceInput {
   readonly unitAmount: number;
   readonly interval: "month" | "year" | string;
   readonly taxBehavior: "inclusive" | "exclusive" | "unspecified" | string;
+  // Written to `metadata.ch_plan_key` when the Price is created (the seed tags starter and growth).
+  readonly planKeyTag?: string | undefined;
   readonly idempotencyKey: string;
 }
 

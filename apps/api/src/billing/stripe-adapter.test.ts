@@ -767,6 +767,42 @@ describe("stripe-adapter", () => {
     });
   });
 
+  describe("ensurePrice tag", () => {
+    it("writes metadata.ch_plan_key only when a tag is given", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.pricesList.mockResolvedValue({ data: [] });
+      spies.pricesCreate.mockResolvedValue({
+        id: "price_tagged",
+        lookup_key: "growth_monthly",
+        product: "prod_1",
+        currency: "aud",
+        unit_amount: 1,
+        recurring: { interval: "month" },
+        tax_behavior: "inclusive",
+        metadata: { ch_plan_key: "growth" },
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+      const input = {
+        productId: "prod_1",
+        lookupKey: "growth_monthly",
+        currency: "aud",
+        unitAmount: 1,
+        interval: "month",
+        taxBehavior: "inclusive",
+        idempotencyKey: "seed:price:growth_monthly",
+      };
+
+      await billing.ensurePrice({ ...input, planKeyTag: "growth" });
+      expect(spies.pricesCreate.mock.calls[0]![0].metadata).toEqual({ ch_plan_key: "growth" });
+
+      await billing.ensurePrice(input);
+      expect(spies.pricesCreate.mock.calls[1]![0]).not.toHaveProperty("metadata");
+    });
+  });
+
   describe("ensurePrice", () => {
     it("searches first and returns existing price without creating", async () => {
       const { client, spies } = createFakeStripeClient();

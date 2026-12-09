@@ -85,3 +85,30 @@ export {
   type ReconcileOptions,
   type ReconcileOutcome,
 } from "../infrastructure/reconcile.js";
+
+export {
+  appendPlanPrice,
+  latestPlanPrice,
+  planPriceHistory,
+  subscriptionsOnOlderPrice,
+  type AppendPlanPriceInput,
+  type PlanPrice,
+  type PlanPriceKey,
+  type PlanPriceReason,
+} from "../infrastructure/plan-prices.js";
+
+export {
+  productFor,
+  recordProduct,
+  type StripeProductRow,
+} from "../infrastructure/stripe-products.js";
+
+export {
+  applyCurrentTaxRate,
+  changeTaxSettings,
+  TaxSettingsError,
+  type ChangeTaxSettingsInput,
+  type TaxSettingsDeps,
+  type TaxSettingsErrorCode,
+  type TaxSettingsStore,
+} from "../infrastructure/tax-settings.js";

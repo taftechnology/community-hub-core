@@ -530,6 +530,9 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
             unit_amount: input.unitAmount,
             recurring: { interval: input.interval as Stripe.PriceCreateParams.Recurring.Interval },
             tax_behavior: input.taxBehavior as Stripe.PriceCreateParams.TaxBehavior,
+            ...(input.planKeyTag !== undefined
+              ? { metadata: { [PLAN_KEY_TAG]: input.planKeyTag } }
+              : {}),
           },
           { idempotencyKey: input.idempotencyKey },
         );
