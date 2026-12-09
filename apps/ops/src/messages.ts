@@ -433,7 +433,7 @@ export const PRICES_COLUMN_PLAN = "Plan";
 export const PRICES_COLUMN_AMOUNT = "Amount";
 export const PRICES_COLUMN_LOOKUP = "Lookup key";
 export const PRICES_COLUMN_SINCE = "Since";
-export const PRICES_COLUMN_OLDER = "Subscriptions on an older Price";
+export const PRICES_COLUMN_OLDER = "On an older Price";
 export const PRICES_COLUMN_ACTIONS = "Actions";
 export const PRICES_LOADING_MESSAGE = "Loading prices.";
 export const PRICES_LOAD_ERROR_MESSAGE = "Could not load the prices.";
@@ -450,7 +450,7 @@ export const PRICE_PLAN_NAMES: Record<string, string> = {
 };
 export const PRICES_NO_LOOKUP_KEY = "None";
 export function olderPriceText(count: number): string {
-  return count === 1 ? "1 on an older Price" : `${count} on an older Price`;
+  return count === 1 ? "1 subscription" : `${count} subscriptions`;
 }
 export function unknownPriceText(count: number): string {
   return `${count} not yet known`;

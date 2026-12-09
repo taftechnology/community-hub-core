@@ -169,7 +169,7 @@ describe("Plans and prices: reading", () => {
     expect(starter.getByText("AUD 200.00 a month, plus GST")).not.toBeNull();
     expect(starter.getByText("ch_plan_starter")).not.toBeNull();
     expect(starter.getByText("6 Dec 2026")).not.toBeNull();
-    expect(starter.getByText("2 on an older Price")).not.toBeNull();
+    expect(starter.getByText("2 subscriptions")).not.toBeNull();
     expect(starter.getByText("1 not yet known")).not.toBeNull();
 
     expect(within(rowByPlan("Growth")).getByText("AUD 500.00 a month, plus GST")).not.toBeNull();
