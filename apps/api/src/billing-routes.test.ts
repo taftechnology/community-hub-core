@@ -3,6 +3,7 @@ import { withRequest } from "@community-hub/kernel";
 import { BillingReadOnly, BillingUnavailable } from "@community-hub/billing";
 import {
   bannerStatusResponse,
+  checkoutConflictResponse,
   fullStatusResponse,
   plansResponse,
 } from "@community-hub/contracts/billing";
@@ -29,6 +30,12 @@ const billing = vi.hoisted(() => ({
   readAccount: vi.fn(),
   currentSettings: vi.fn(),
   assertWritable: vi.fn(),
+  setupFeePaid: vi.fn(),
+  claimCheckoutSlot: vi.fn(),
+  readHeldSession: vi.fn(),
+  clearCheckoutSlot: vi.fn(),
+  releasePendingClaim: vi.fn(),
+  storeCheckoutSession: vi.fn(),
 }));
 
 const entitlements = vi.hoisted(() => ({
@@ -64,6 +71,12 @@ vi.mock("@community-hub/billing", async () => {
     readAccount: billing.readAccount,
     currentSettings: billing.currentSettings,
     assertWritable: billing.assertWritable,
+    setupFeePaid: billing.setupFeePaid,
+    claimCheckoutSlot: billing.claimCheckoutSlot,
+    readHeldSession: billing.readHeldSession,
+    clearCheckoutSlot: billing.clearCheckoutSlot,
+    releasePendingClaim: billing.releasePendingClaim,
+    storeCheckoutSession: billing.storeCheckoutSession,
   };
 });
 
@@ -95,10 +108,14 @@ const ORG = "00000000-0000-4000-8000-000000000010";
 const COMMUNITY = "00000000-0000-4000-8000-000000000011";
 const ADMIN_ORIGIN = "https://admin.example.test";
 
+const CLAIM_EXPIRES = new Date("2026-10-18T00:35:00.000Z");
+
 const port = {
   createCheckoutSession: vi.fn(),
   createPortalSession: vi.fn(),
   findPriceByLookupKey: vi.fn(),
+  expireCheckoutSession: vi.fn(),
+  checkoutSessionStatus: vi.fn(),
 };
 
 const checkoutCalls: { role: Role }[] = [];
@@ -190,6 +207,14 @@ describe("billing routes", () => {
     port.createCheckoutSession.mockReset();
     port.createPortalSession.mockReset();
     port.findPriceByLookupKey.mockReset();
+    port.expireCheckoutSession.mockReset();
+    port.checkoutSessionStatus.mockReset();
+    billing.setupFeePaid.mockReset();
+    billing.claimCheckoutSlot.mockReset();
+    billing.readHeldSession.mockReset();
+    billing.clearCheckoutSlot.mockReset();
+    billing.releasePendingClaim.mockReset();
+    billing.storeCheckoutSession.mockReset();
 
     db.withAppTransaction.mockImplementation(
       async (_sql: unknown, _scope: unknown, fn: (tx: unknown) => Promise<unknown>) => fn({}),
@@ -258,14 +283,26 @@ describe("billing routes", () => {
       { key: "starter", trialEligible: true },
     ]);
 
-    port.findPriceByLookupKey.mockResolvedValue({
-      id: "price_starter",
-      lookupKey: "starter_monthly",
-    });
+    port.findPriceByLookupKey.mockImplementation(async (key: string) =>
+      key === "setup_fee"
+        ? { id: "price_fee", lookupKey: "setup_fee", planKeyTag: "setup_fee" }
+        : { id: "price_starter", lookupKey: "starter_monthly" },
+    );
 
     port.createCheckoutSession.mockResolvedValue({
+      id: "cs_test1",
       url: "https://checkout.stripe.com/pay/cs_test1",
     });
+
+    // The setup fee is already paid unless a test says otherwise.
+    billing.setupFeePaid.mockResolvedValue(true);
+    billing.claimCheckoutSlot.mockResolvedValue({ sessionExpiresAt: CLAIM_EXPIRES });
+    billing.readHeldSession.mockResolvedValue(null);
+    billing.clearCheckoutSlot.mockResolvedValue(true);
+    billing.releasePendingClaim.mockResolvedValue(true);
+    billing.storeCheckoutSession.mockResolvedValue(true);
+    port.expireCheckoutSession.mockResolvedValue({ expired: true });
+    port.checkoutSessionStatus.mockResolvedValue("expired");
 
     port.createPortalSession.mockResolvedValue({
       url: "https://billing.stripe.com/p/session/portal_test1",
@@ -696,6 +733,7 @@ describe("billing routes", () => {
         organisationId: ORG,
         successUrl: "https://admin.example.test/?billing=done",
         cancelUrl: "https://admin.example.test/?billing=cancelled",
+        expiresAt: CLAIM_EXPIRES,
         idempotencyKey: `checkout:${ORG}:${REQUEST_ID}`,
       });
     });
@@ -784,11 +822,267 @@ describe("billing routes", () => {
         organisationId: ORG,
         successUrl: "https://admin.example.test/?billing=done",
         cancelUrl: "https://admin.example.test/?billing=cancelled",
+        expiresAt: CLAIM_EXPIRES,
         idempotencyKey: `checkout:${ORG}:${REQUEST_ID}`,
       });
       const callArg = port.createCheckoutSession.mock.calls[0]?.[0];
       expect(callArg).not.toHaveProperty("trialDays");
       expect(callArg).not.toHaveProperty("customerId");
+    });
+  });
+
+  describe("Checkout: setup fee line and one open session", () => {
+    async function checkoutOnce(): Promise<Response> {
+      const target = route("/v1/billing/checkout");
+      return withRequest({ requestId: REQUEST_ID }, async () =>
+        target.handle(
+          request(
+            "/v1/billing/checkout",
+            API_HOSTNAME,
+            { communitySlug: "parish", planKey: "starter" },
+            "Bearer token",
+          ),
+        ),
+      );
+    }
+
+    it("adds the setup fee with the current TaxRate when the fee is unpaid", async () => {
+      billing.setupFeePaid.mockResolvedValue(false);
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(200);
+      expect(port.findPriceByLookupKey).toHaveBeenCalledWith("setup_fee");
+      const arg = port.createCheckoutSession.mock.calls[0]?.[0];
+      expect(arg.priceId).toBe("price_starter");
+      expect(arg.extraLineItems).toEqual([{ priceId: "price_fee", taxRateId: "txr_test1" }]);
+    });
+
+    it("sends one line item and never reads the fee Price when the fee is paid", async () => {
+      billing.setupFeePaid.mockResolvedValue(true);
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(200);
+      expect(port.findPriceByLookupKey).not.toHaveBeenCalledWith("setup_fee");
+      const arg = port.createCheckoutSession.mock.calls[0]?.[0];
+      expect(arg).not.toHaveProperty("extraLineItems");
+    });
+
+    it("answers 503 and creates no session when the fee Price is untagged", async () => {
+      billing.setupFeePaid.mockResolvedValue(false);
+      port.findPriceByLookupKey.mockImplementation(async (key: string) =>
+        key === "setup_fee"
+          ? { id: "price_fee", lookupKey: "setup_fee", planKeyTag: null }
+          : { id: "price_starter", lookupKey: "starter_monthly" },
+      );
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(503);
+      expect(await res.text()).toBe("");
+      expect(port.createCheckoutSession).not.toHaveBeenCalled();
+      expect(billing.claimCheckoutSlot).not.toHaveBeenCalled();
+      expect(logCalls.some((c) => c.fields?.errorCode === "BILLING_UNKNOWN_PRICE")).toBe(true);
+    });
+
+    it("answers 503 when no fee Price exists", async () => {
+      billing.setupFeePaid.mockResolvedValue(false);
+      port.findPriceByLookupKey.mockImplementation(async (key: string) =>
+        key === "setup_fee" ? null : { id: "price_starter", lookupKey: "starter_monthly" },
+      );
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(503);
+      expect(port.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it("keeps the empty 409 for an existing subscription, before any slot work", async () => {
+      billing.readAccount.mockResolvedValueOnce({
+        organisationId: ORG,
+        mode: "self_serve",
+        stripeCustomerId: "cus_test1",
+        stripeSubscriptionId: "sub_1",
+        stripeStatus: "active",
+        planLookupKey: null,
+        quantity: null,
+        currentPeriodEnd: null,
+        trialEnd: null,
+        trialUsedAt: null,
+        unpaidSince: null,
+        graceUntil: null,
+        taxRateId: null,
+        syncedAt: null,
+      });
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(409);
+      expect(await res.text()).toBe("");
+      expect(billing.claimCheckoutSlot).not.toHaveBeenCalled();
+    });
+
+    it("sends the claim's expiry to Stripe and stores the same one with the session ID", async () => {
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(200);
+      expect(billing.claimCheckoutSlot).toHaveBeenCalledWith(expect.anything(), ORG, REQUEST_ID);
+      const arg = port.createCheckoutSession.mock.calls[0]?.[0];
+      expect(arg.expiresAt).toBe(CLAIM_EXPIRES);
+      expect(billing.storeCheckoutSession).toHaveBeenCalledWith(
+        expect.anything(),
+        ORG,
+        REQUEST_ID,
+        "cs_test1",
+        CLAIM_EXPIRES,
+      );
+      expect(billing.releasePendingClaim).not.toHaveBeenCalled();
+    });
+
+    it("answers 409 checkout_busy without expiring anything when another request holds a pending claim", async () => {
+      billing.claimCheckoutSlot.mockResolvedValue(null);
+      billing.readHeldSession.mockResolvedValue("pending:other-request");
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "checkout_busy" });
+      expect(port.createCheckoutSession).not.toHaveBeenCalled();
+      expect(port.expireCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it("expires an open session from an earlier request, clears it and creates a new one", async () => {
+      billing.claimCheckoutSlot
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ sessionExpiresAt: CLAIM_EXPIRES });
+      billing.readHeldSession.mockResolvedValue("cs_old");
+      port.expireCheckoutSession.mockResolvedValue({ expired: true });
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(200);
+      expect(port.expireCheckoutSession).toHaveBeenCalledWith("cs_old");
+      expect(billing.clearCheckoutSlot).toHaveBeenCalledWith(expect.anything(), ORG, "cs_old");
+      expect(port.createCheckoutSession).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers 409 checkout_open and creates nothing when the expiry is refused and the old session is complete", async () => {
+      billing.claimCheckoutSlot.mockResolvedValue(null);
+      billing.readHeldSession.mockResolvedValue("cs_old");
+      port.expireCheckoutSession.mockResolvedValue({ expired: false });
+      port.checkoutSessionStatus.mockResolvedValue("complete");
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(409);
+      const body = await res.json();
+      expect(checkoutConflictResponse.parse(body)).toEqual({ error: "checkout_open" });
+      expect(port.createCheckoutSession).not.toHaveBeenCalled();
+      expect(billing.clearCheckoutSlot).not.toHaveBeenCalled();
+    });
+
+    it("answers 409 checkout_busy when the expiry is refused but the old session is still open", async () => {
+      billing.claimCheckoutSlot.mockResolvedValue(null);
+      billing.readHeldSession.mockResolvedValue("cs_old");
+      port.expireCheckoutSession.mockResolvedValue({ expired: false });
+      port.checkoutSessionStatus.mockResolvedValue("open");
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "checkout_busy" });
+      expect(port.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it("carries on when the expiry is refused because the old session had already expired", async () => {
+      billing.claimCheckoutSlot
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce({ sessionExpiresAt: CLAIM_EXPIRES });
+      billing.readHeldSession.mockResolvedValue("cs_old");
+      port.expireCheckoutSession.mockResolvedValue({ expired: false });
+      port.checkoutSessionStatus.mockResolvedValue("expired");
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(200);
+      expect(billing.clearCheckoutSlot).toHaveBeenCalledWith(expect.anything(), ORG, "cs_old");
+    });
+
+    it("answers 409 checkout_busy when the second claim also fails", async () => {
+      billing.claimCheckoutSlot.mockResolvedValue(null);
+      billing.readHeldSession.mockResolvedValue("cs_old");
+      port.expireCheckoutSession.mockResolvedValue({ expired: true });
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "checkout_busy" });
+      expect(billing.claimCheckoutSlot).toHaveBeenCalledTimes(2);
+      expect(port.createCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it("releases its claim when creating the session fails", async () => {
+      port.createCheckoutSession.mockRejectedValueOnce(new BillingUnavailable("STRIPE_API"));
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(503);
+      expect(billing.releasePendingClaim).toHaveBeenCalledWith(expect.anything(), ORG, REQUEST_ID);
+      expect(billing.storeCheckoutSession).not.toHaveBeenCalled();
+    });
+
+    it("releases its claim when something throws between the claim and the create", async () => {
+      billing.setupFeePaid.mockResolvedValue(false);
+      // The Stripe input is built after the claim; a throwing fee list stands in for any throw there.
+      port.createCheckoutSession.mockImplementationOnce(() => {
+        throw new Error("boom");
+      });
+
+      const res = await withRequest({ requestId: REQUEST_ID }, async () => {
+        try {
+          return await checkoutOnce();
+        } catch (error) {
+          return new Response(String(error), { status: 500 });
+        }
+      });
+
+      expect(res.status).toBe(500);
+      expect(billing.releasePendingClaim).toHaveBeenCalledWith(expect.anything(), ORG, REQUEST_ID);
+    });
+
+    it("expires the new session and answers busy when the store matches no row", async () => {
+      billing.storeCheckoutSession.mockResolvedValue(false);
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "checkout_busy" });
+      expect(port.expireCheckoutSession).toHaveBeenCalledWith("cs_test1");
+    });
+
+    it("expires the new session and answers busy when the store fails", async () => {
+      billing.storeCheckoutSession.mockRejectedValue(new Error("db down"));
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "checkout_busy" });
+      expect(port.expireCheckoutSession).toHaveBeenCalledWith("cs_test1");
+      expect(billing.releasePendingClaim).toHaveBeenCalledWith(expect.anything(), ORG, REQUEST_ID);
+    });
+
+    it("still answers busy, and logs an error code, when the orphan expiry itself fails", async () => {
+      billing.storeCheckoutSession.mockResolvedValue(false);
+      port.expireCheckoutSession.mockRejectedValue(new BillingUnavailable("STRIPE_API"));
+
+      const res = await checkoutOnce();
+
+      expect(res.status).toBe(409);
+      expect(await res.json()).toEqual({ error: "checkout_busy" });
+      expect(
+        logCalls.some((c) => c.fields?.errorCode === "BILLING_CHECKOUT_ORPHAN_EXPIRE_FAILED"),
+      ).toBe(true);
     });
   });
 
@@ -1071,7 +1365,10 @@ describe("billing routes", () => {
         { role: "platform" }, // readAccount
         { role: "platform" }, // planBilling
         { role: "platform" }, // currentSettings
+        { role: "platform" }, // setupFeePaid
         { role: "platform" }, // listCommunityIds
+        { role: "platform" }, // claimCheckoutSlot
+        { role: "platform" }, // storeCheckoutSession
       ]);
     });
 

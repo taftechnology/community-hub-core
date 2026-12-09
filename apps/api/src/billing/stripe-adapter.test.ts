@@ -134,6 +134,7 @@ describe("stripe-adapter", () => {
     it("asserts every parameter field by field including idempotencyKey", async () => {
       const { client, spies } = createFakeStripeClient();
       spies.checkoutCreate.mockResolvedValueOnce({
+        id: "cs_test_session_1",
         url: "https://checkout.stripe.test/c/pay/cs_test_session_1",
       });
 
@@ -158,7 +159,10 @@ describe("stripe-adapter", () => {
       };
 
       const result = await billing.createCheckoutSession(input);
-      expect(result).toEqual({ url: "https://checkout.stripe.test/c/pay/cs_test_session_1" });
+      expect(result).toEqual({
+        id: "cs_test_session_1",
+        url: "https://checkout.stripe.test/c/pay/cs_test_session_1",
+      });
 
       expect(spies.checkoutCreate).toHaveBeenCalledTimes(1);
       expect(spies.checkoutCreate).toHaveBeenCalledWith(

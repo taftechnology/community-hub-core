@@ -4,10 +4,18 @@ import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
 import {
   BillingUnavailable,
   checkoutDecision,
+  claimCheckoutSlot,
+  clearCheckoutSlot,
   currentSettings,
   deriveState,
+  isPendingClaim,
   readAccount,
+  readHeldSession,
+  releasePendingClaim,
+  setupFeePaid,
+  storeCheckoutSession,
   trialDaysFor,
+  type CheckoutSlotClaim,
   type StripeBilling,
 } from "@community-hub/billing";
 import {
@@ -28,6 +36,7 @@ import { guardWrite } from "./billing-guard.js";
 const DENIED = "billing.permission.denied";
 const VIEW = "billing.view";
 const MANAGE = "billing.manage";
+const SETUP_FEE_KEY = "setup_fee";
 
 type Scope = { orgId: string; communityId: string };
 
@@ -53,6 +62,12 @@ export type BillingRoutesDeps = {
 
 function empty(status: number): Response {
   return new Response(null, { status });
+}
+
+// A 409 with a body: a sign-up is open (`checkout_open`: it has just finished) or in progress
+// (`checkout_busy`). An empty 409 stays the answer for an existing subscription.
+function checkoutConflict(error: "checkout_open" | "checkout_busy"): Response {
+  return Response.json({ error }, { status: 409 });
 }
 
 function jsonMediaType(request: Request): boolean {
@@ -230,6 +245,23 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
         return finish(request, empty(503));
       }
 
+      // The setup fee is charged once. A fee Price that is not tagged `setup_fee` would be charged
+      // but never recorded as paid, so it stops the sign-up here.
+      let feePriceId: string | undefined;
+      const feePaid = await deps.checkout("platform", (sql) =>
+        setupFeePaid(asSql(sql), scope.orgId),
+      );
+      if (!feePaid) {
+        const feePrice = await deps.port.findPriceByLookupKey(SETUP_FEE_KEY);
+        if (feePrice === null || feePrice.planKeyTag !== SETUP_FEE_KEY) {
+          deps.log("billing", {
+            errorCode: "BILLING_UNKNOWN_PRICE",
+          });
+          return finish(request, empty(503));
+        }
+        feePriceId = feePrice.id;
+      }
+
       const communityIds = await deps.checkout("platform", (sql) =>
         listCommunityIds(asSql(sql), scope.orgId),
       );
@@ -244,25 +276,107 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       const requestId = getRequestContext().requestId;
       const idempotencyKey = `checkout:${scope.orgId}:${requestId}`;
 
-      const session = await deps.port.createCheckoutSession({
-        priceId: price.id,
-        quantity,
-        taxRateId: settings.stripeTaxRateId,
-        ...(trialDays !== undefined ? { trialDays } : {}),
-        ...(account?.stripeCustomerId ? { customerId: account.stripeCustomerId } : {}),
-        organisationId: scope.orgId,
-        successUrl: `${adminBase}/?billing=done`,
-        cancelUrl: `${adminBase}/?billing=cancelled`,
-        idempotencyKey,
-      });
+      // The claim is the last step before Stripe. Everything after it is in try/finally.
+      const claim = await acquireSlot(scope.orgId, requestId);
+      if (claim instanceof Response) {
+        return finish(request, claim);
+      }
 
-      return finish(request, Response.json({ url: session.url }));
+      let stored = false;
+      try {
+        const session = await deps.port.createCheckoutSession({
+          priceId: price.id,
+          quantity,
+          taxRateId: settings.stripeTaxRateId,
+          ...(feePriceId !== undefined
+            ? { extraLineItems: [{ priceId: feePriceId, taxRateId: settings.stripeTaxRateId }] }
+            : {}),
+          ...(trialDays !== undefined ? { trialDays } : {}),
+          ...(account?.stripeCustomerId ? { customerId: account.stripeCustomerId } : {}),
+          organisationId: scope.orgId,
+          successUrl: `${adminBase}/?billing=done`,
+          cancelUrl: `${adminBase}/?billing=cancelled`,
+          expiresAt: claim.sessionExpiresAt,
+          idempotencyKey,
+        });
+
+        try {
+          stored = await deps.checkout("platform", (sql) =>
+            storeCheckoutSession(
+              asSql(sql),
+              scope.orgId,
+              requestId,
+              session.id,
+              claim.sessionExpiresAt,
+            ),
+          );
+        } catch {
+          stored = false;
+        }
+        if (!stored) {
+          // Stripe made a session this request cannot record. Expire it, so two payable
+          // sessions never exist for one organisation.
+          try {
+            await deps.port.expireCheckoutSession(session.id);
+          } catch {
+            deps.log("billing", { errorCode: "BILLING_CHECKOUT_ORPHAN_EXPIRE_FAILED" });
+          }
+          return finish(request, checkoutConflict("checkout_busy"));
+        }
+
+        return finish(request, Response.json({ url: session.url }));
+      } finally {
+        if (!stored) {
+          await releaseClaim(scope.orgId, requestId);
+        }
+      }
     } catch (error) {
       if (error instanceof BillingUnavailable) {
         return finish(request, empty(503));
       }
       throw error;
     }
+  }
+
+  async function releaseClaim(orgId: string, requestId: string): Promise<void> {
+    try {
+      await deps.checkout("platform", (sql) => releasePendingClaim(asSql(sql), orgId, requestId));
+    } catch {
+      // The claim lapses by itself after 2 minutes.
+      deps.log("billing", { errorCode: "BILLING_CHECKOUT_RELEASE_FAILED" });
+    }
+  }
+
+  // Takes the one checkout slot. A session left open by an earlier request is expired first.
+  async function acquireSlot(
+    orgId: string,
+    requestId: string,
+  ): Promise<CheckoutSlotClaim | Response> {
+    const claimOnce = () =>
+      deps.checkout("platform", (sql) => claimCheckoutSlot(asSql(sql), orgId, requestId));
+    const first = await claimOnce();
+    if (first !== null) {
+      return first;
+    }
+    const held = await deps.checkout("platform", (sql) => readHeldSession(asSql(sql), orgId));
+    if (held !== null && isPendingClaim(held)) {
+      return checkoutConflict("checkout_busy");
+    }
+    if (held !== null) {
+      const expiry = await deps.port.expireCheckoutSession(held);
+      if (!expiry.expired) {
+        const status = await deps.port.checkoutSessionStatus(held);
+        if (status === "complete") {
+          return checkoutConflict("checkout_open");
+        }
+        if (status === "open") {
+          return checkoutConflict("checkout_busy");
+        }
+      }
+      await deps.checkout("platform", (sql) => clearCheckoutSlot(asSql(sql), orgId, held));
+    }
+    const second = await claimOnce();
+    return second ?? checkoutConflict("checkout_busy");
   }
 
   async function handlePortal(request: Request, context: RouteContext): Promise<Response> {

@@ -94,6 +94,8 @@ export interface CreateCheckoutSessionInput {
 }
 
 export interface CheckoutSessionResult {
+  // The Checkout Session ID, stored so a later request can expire an open session.
+  readonly id: string;
   readonly url: string;
 }
 

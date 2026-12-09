@@ -57,6 +57,17 @@ export {
 export { assertWritable } from "../infrastructure/writable.js";
 
 export {
+  claimCheckoutSlot,
+  clearCheckoutSlot,
+  isPendingClaim,
+  readHeldSession,
+  releasePendingClaim,
+  setupFeePaid,
+  storeCheckoutSession,
+  type CheckoutSlotClaim,
+} from "../infrastructure/checkout-slot.js";
+
+export {
   isReplayOutcome,
   markOutcome,
   recordReceived,

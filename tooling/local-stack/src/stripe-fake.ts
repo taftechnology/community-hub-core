@@ -152,7 +152,7 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
         sessions.set(id, { id, input, paid: false, expired: false });
         sessionsByKey.set(input.idempotencyKey, id);
       }
-      return Promise.resolve({ url: `https://${checkoutHost}/pay/${id}` });
+      return Promise.resolve({ id, url: `https://${checkoutHost}/pay/${id}` });
     },
     createPortalSession(input: CreatePortalSessionInput): Promise<PortalSessionResult> {
       const id = `bps_test_local_${randomHex(8)}`;

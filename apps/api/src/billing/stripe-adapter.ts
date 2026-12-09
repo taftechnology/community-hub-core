@@ -356,7 +356,7 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
         if (!session.url) {
           throw new BillingUnavailable("STRIPE_API");
         }
-        return { url: session.url };
+        return { id: session.id, url: session.url };
       });
     },
 
