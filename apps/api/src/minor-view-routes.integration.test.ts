@@ -1006,4 +1006,120 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
       expect(text).not.toContain(value);
     }
   });
+
+  it("b2b pin 13: a deactivated community_admin is refused at both /v1/people/minors/view and /v1/people/minors/life-events/view in A while keeping access in B", async () => {
+    const orgB = newId();
+    const communityB1 = newId();
+    const slugB1 = `mv-b1-${newId().slice(-8)}`;
+    const scopeB1: Scope = { orgId: orgB, communityId: communityB1 };
+    await platform.begin(async (tx) => {
+      await tx`
+        insert into platform.organisations (id, slug, region, kind)
+        values (${orgB}::uuid, ${`mv-org-b-${newId().slice(-8)}`}, 'au', 'implicit')
+      `;
+      await tx`
+        insert into platform.communities (id, organisation_id, slug, region)
+        values (${communityB1}::uuid, ${orgB}::uuid, ${slugB1}, 'au')
+      `;
+    });
+    const planKeyB = `mv_plan_b_${orgB.slice(-8)}`;
+    await upsertPlan(platform, {
+      key: planKeyB,
+      entitlements: [
+        { key: "people.directory", limit: null },
+        { key: "people.households", limit: null },
+      ],
+    });
+    await assignPlan(platform, { organisationId: orgB, planKey: planKeyB, now });
+
+    const sharedAdmin = await signIn("deact-admin");
+    await withRequest({ requestId: REQUEST_ID }, async () => {
+      await withAppTransaction(app, scopeA1, async (tx) => {
+        await addMember(tx, sharedAdmin.userId);
+        await grantRole(tx, {
+          now,
+          userId: sharedAdmin.userId,
+          roleKey: "community_admin",
+          customRoleId: null,
+          actorUserId: ownerA1,
+        });
+      });
+      await withAppTransaction(app, scopeB1, (tx) =>
+        bootstrapOwner(tx, { now, userId: sharedAdmin.userId, actorUserId: sharedAdmin.userId }),
+      );
+    });
+
+    const familyB = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeB1, async (tx) => {
+        const household = await createHousehold(tx, kms, KEY_ARN, {
+          now,
+          label: "Bramwell",
+          actorUserId: null,
+        });
+        const child = await createPerson(tx, kms, KEY_ARN, {
+          now,
+          declaredAdult: false,
+          householdId: household.householdId,
+          givenName: "BramwellChild",
+          familyName: "Bramwell",
+          email: null,
+          phone: null,
+          dateOfBirth: "2018-08-08",
+          actorUserId: null,
+        });
+        const event = await createLifeEvent(tx, kms, KEY_ARN, {
+          personId: child.personId,
+          type: "baptism",
+          date: "2019-01-01",
+          place: "Bramwell Chapel",
+          actorUserId: null,
+          now,
+        });
+        return { childId: child.personId, eventId: event.eventId };
+      }),
+    );
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeA1, async (tx) => {
+        await tx`
+          update app.organisation_members
+          set status = 'deactivated'
+          where org_id = current_setting('app.org_id')::uuid
+            and user_id = ${sharedAdmin.userId}::uuid
+        `;
+      }),
+    );
+
+    const refusedPerson = await viewPerson(sharedAdmin.accessToken, family.childOneId, "name");
+    expect(refusedPerson.status).toBe(403);
+    expect(await refusedPerson.text()).toBe("");
+    expect(await freshAt(sharedAdmin.userId)).not.toBeNull();
+
+    const refusedEvent = await viewEvent(
+      sharedAdmin.accessToken,
+      family.childOneId,
+      family.eventOneId,
+      "place",
+    );
+    expect(refusedEvent.status).toBe(403);
+    expect(await refusedEvent.text()).toBe("");
+    expect(await freshAt(sharedAdmin.userId)).not.toBeNull();
+
+    const allowedPersonB = await viewPerson(
+      sharedAdmin.accessToken,
+      familyB.childId,
+      "name",
+      slugB1,
+    );
+    expect(allowedPersonB.status).toBe(200);
+    await setFresh(sharedAdmin.userId, now);
+    const allowedEventB = await viewEvent(
+      sharedAdmin.accessToken,
+      familyB.childId,
+      familyB.eventId,
+      "place",
+      slugB1,
+    );
+    expect(allowedEventB.status).toBe(200);
+  });
 });

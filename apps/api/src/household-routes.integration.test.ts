@@ -300,6 +300,8 @@ describe("household routes real-database integration (finding 4)", () => {
         const role = await createCustomRole(tx, {
           now,
           key: "people_viewer",
+          name: "People Viewer",
+          description: "Can view people",
           permissions: ["people.view"],
           actorUserId: ownerA1Session.userId,
         });
@@ -324,6 +326,8 @@ describe("household routes real-database integration (finding 4)", () => {
         const role = await createCustomRole(tx, {
           now,
           key: "people_safeguarder",
+          name: "People Safeguarder",
+          description: "Can read restricted people",
           permissions: ["people.restricted.read"],
           actorUserId: ownerA1Session.userId,
         });
@@ -346,6 +350,8 @@ describe("household routes real-database integration (finding 4)", () => {
         const role = await createCustomRole(tx, {
           now,
           key: "people_manager",
+          name: "People Manager",
+          description: "Can view and manage people",
           permissions: ["people.view", "people.manage"],
           actorUserId: ownerA1Session.userId,
         });

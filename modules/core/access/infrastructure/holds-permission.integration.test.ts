@@ -17,7 +17,7 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 
-import { bootstrapOwner, grantRole, holdsPermission } from "../public/index.js";
+import { bootstrapOwner, createCustomRole, grantRole, holdsPermission } from "../public/index.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -188,6 +188,111 @@ describe("holdsPermission", () => {
           expect(await holdsPermission(tx, staffId, "entitlements.view")).toBe(false);
         }),
       );
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("b2b pin 10b: holdsPermission returns false for a deactivated member in A while keeping permissions in B", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const orgA = newId();
+    const commA1 = newId();
+    const commA2 = newId();
+    const orgB = newId();
+    const commB1 = newId();
+    const ownerA = newId();
+    const ownerB = newId();
+    const sharedUser = newId();
+    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values
+            (${orgA}, ${`hp-a-${prefix}`}, 'au', 'implicit'),
+            (${orgB}, ${`hp-b-${prefix}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${commA1}, ${orgA}, ${`hp-a1-${prefix}`}, 'au'),
+            (${commA2}, ${orgA}, ${`hp-a2-${prefix}`}, 'au'),
+            (${commB1}, ${orgB}, ${`hp-b1-${prefix}`}, 'au')
+        `;
+      });
+
+      await withRequest({ requestId: REQUEST_ID }, async () => {
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerA, actorUserId: ownerA });
+          await addMember(tx, sharedUser);
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedUser,
+            roleKey: "org_admin",
+            customRoleId: null,
+            actorUserId: ownerA,
+          });
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedUser,
+            roleKey: "staff",
+            customRoleId: null,
+            actorUserId: ownerA,
+          });
+          const customRole = await createCustomRole(tx, {
+            now: NOW,
+            key: "custom_hp",
+            name: "Custom Holds Permission",
+            description: "Custom role for holdsPermission test",
+            permissions: ["entitlements.manage"],
+            actorUserId: ownerA,
+          });
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedUser,
+            roleKey: null,
+            customRoleId: customRole.customRoleId,
+            actorUserId: ownerA,
+          });
+          expect(await holdsPermission(tx, sharedUser, "people.view")).toBe(true);
+          expect(await holdsPermission(tx, sharedUser, "entitlements.manage")).toBe(true);
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerB, actorUserId: ownerB });
+          await addMember(tx, sharedUser);
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedUser,
+            roleKey: "staff",
+            customRoleId: null,
+            actorUserId: ownerB,
+          });
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = ${sharedUser}::uuid
+          `;
+          expect(await holdsPermission(tx, sharedUser, "people.view")).toBe(false);
+          expect(await holdsPermission(tx, sharedUser, "access.roles.manage")).toBe(false);
+          expect(await holdsPermission(tx, sharedUser, "entitlements.manage")).toBe(false);
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA2 }, async (tx) => {
+          expect(await holdsPermission(tx, sharedUser, "access.roles.manage")).toBe(false);
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          expect(await holdsPermission(tx, sharedUser, "entitlements.view")).toBe(true);
+        });
+      });
     } finally {
       await platform.end({ timeout: 1 });
       await app.end({ timeout: 1 });

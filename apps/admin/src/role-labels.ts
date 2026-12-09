@@ -18,6 +18,11 @@ export function roleLabel(key: string): string {
   return BUILT_IN_ROLE_LABELS[key] ?? key;
 }
 
+// What a custom role is called: its name, or its key for a role made before roles had names.
+export function customRoleName(role: { key: string; name?: string | null }): string {
+  return role.name ?? role.key;
+}
+
 // What a role or a permission lets a person do, in a sentence, where the key alone does not say.
 // A child's details are held back from every permission, including people.restricted.read: only a
 // Community Admin may ask to see them, one field at a time, after a second-factor check (ADR 0017).

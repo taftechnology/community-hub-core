@@ -83,4 +83,27 @@ describe("audit registration", () => {
     expect(isAuditAction("access.setup_code.issued")).toBe(true);
     expect(isAuditPurpose("access.setup_code.issue")).toBe(true);
   });
+
+  it("registers custom_role.updated action and purpose and new role error codes", () => {
+    expect(isAuditAction("access.custom_role.updated")).toBe(true);
+    expect(isAuditPurpose("access.custom_role.updated")).toBe(true);
+    const codes: AccessErrorCode[] = ["invalid_name", "invalid_description", "duplicate_name"];
+    for (const code of codes) {
+      expect(new AccessError(code).code).toBe(code);
+    }
+  });
+
+  it("registers member status actions and purposes and self error code", () => {
+    expect(isAuditAction("access.member.deactivated")).toBe(true);
+    expect(isAuditPurpose("access.member.deactivated")).toBe(true);
+    expect(isAuditAction("access.member.reactivated")).toBe(true);
+    expect(isAuditPurpose("access.member.reactivated")).toBe(true);
+    const code: AccessErrorCode = "self";
+    expect(new AccessError(code).code).toBe("self");
+  });
+
+  it("registers the member removal action and purpose", () => {
+    expect(isAuditAction("access.member.removed")).toBe(true);
+    expect(isAuditPurpose("access.member.removed")).toBe(true);
+  });
 });

@@ -336,9 +336,12 @@ describe("family parity routes against a real database", () => {
     const session = await signIn(`caller-${counter}-${org.orgId.slice(0, 8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: org.orgId, communityId }, async (tx) => {
+        const key = `r_${counter}_${newId().replaceAll("-", "").slice(0, 8)}`;
         const role = await createCustomRole(tx, {
           now,
-          key: `r_${counter}_${newId().replaceAll("-", "").slice(0, 8)}`,
+          key,
+          name: `Role ${key}`,
+          description: "Family routes test role",
           permissions,
           actorUserId: org.owner.userId,
         });

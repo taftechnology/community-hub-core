@@ -285,6 +285,18 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/access/users/setup-code",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
   ],
+  [
+    "POST /v1/access/members/deactivate",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/access/members/reactivate",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/access/members/remove",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
+  ],
   ["POST /v1/access/invitations/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/access/invitations/create",
@@ -314,7 +326,29 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ],
   [
     "POST /v1/access/custom-roles",
-    { hostname: API_HOSTNAME, body: { communitySlug: slug, key: "role_a", permissions: [] } },
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        key: "role_a",
+        name: "Role A",
+        description: "Role A description",
+        permissions: [],
+      },
+    },
+  ],
+  [
+    "POST /v1/access/custom-roles/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        customRoleId: ZERO_UUID,
+        name: "Role A",
+        description: "Role A description",
+        permissions: ["people.view"],
+      },
+    },
   ],
   [
     "POST /v1/access/custom-roles/delete",

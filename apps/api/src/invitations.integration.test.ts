@@ -865,6 +865,8 @@ describe("invitations and members-only access", () => {
       {
         communitySlug: slug,
         key: "invite_users",
+        name: "Invite Users",
+        description: "Manage and view users",
         permissions: ["access.users.manage", "access.users.view"],
       },
       owner.bearer,
@@ -875,6 +877,8 @@ describe("invitations and members-only access", () => {
       {
         communitySlug: slug,
         key: "invite_roles",
+        name: "Invite Roles",
+        description: "Manage roles",
         permissions: ["access.roles.manage"],
       },
       owner.bearer,
@@ -954,6 +958,8 @@ describe("invitations and members-only access", () => {
       {
         communitySlug: slug,
         key: "limited_staff",
+        name: "Limited Staff",
+        description: "Manage and view users",
         permissions: ["access.users.manage", "access.users.view"],
       },
       owner.bearer,
@@ -1017,7 +1023,13 @@ describe("invitations and members-only access", () => {
     const scope = scopeOf(org);
     const role = await api(
       "/v1/access/custom-roles",
-      { communitySlug: slug, key: "everything", permissions: [...catalogue()] },
+      {
+        communitySlug: slug,
+        key: "everything",
+        name: "Everything",
+        description: "All catalogue permissions",
+        permissions: [...catalogue()],
+      },
       owner.bearer,
     );
     expect(role.status, role.text).toBe(200);

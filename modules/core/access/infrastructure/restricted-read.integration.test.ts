@@ -290,10 +290,14 @@ describe("restricted read for an actor", () => {
         order by id asc
       `;
       expect(reads).toEqual([{ n: 0 }]);
-      expect(denied).toEqual([
-        { purpose: "people.restricted.read", target_ids: [childId] },
-        { purpose: "people.restricted.read", target_ids: [otherId] },
-      ]);
+      // Audit ids are random, so `order by id` does not give the order of writing: compare as a set.
+      expect(denied).toHaveLength(2);
+      expect(denied).toEqual(
+        expect.arrayContaining([
+          { purpose: "people.restricted.read", target_ids: [childId] },
+          { purpose: "people.restricted.read", target_ids: [otherId] },
+        ]),
+      );
     });
   });
 
@@ -395,6 +399,8 @@ describe("restricted read for an actor", () => {
       const createdRole = await createCustomRole(tx, {
         now: NOW,
         key: "contact_viewer",
+        name: "Contact Viewer",
+        description: "Can view contacts",
         permissions: ["people.view"],
         actorUserId: owner,
       });
@@ -581,6 +587,8 @@ describe("restricted read for an actor", () => {
         const createdRole = await createCustomRole(tx1, {
           now: NOW,
           key: "contact_viewer",
+          name: "Contact Viewer",
+          description: "Can view contacts",
           permissions: ["people.view"],
           actorUserId: owner,
         });

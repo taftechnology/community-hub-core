@@ -300,6 +300,8 @@ describe("POST /v1/people/activity", () => {
         const role = await createCustomRole(tx, {
           now: NOW,
           key,
+          name: `Role ${key}`,
+          description: "People activity test role",
           permissions,
           actorUserId: owner.userId,
         });

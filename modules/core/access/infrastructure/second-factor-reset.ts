@@ -10,8 +10,13 @@ const SETUP_CODE_ISSUED = "access.setup_code.issued";
 
 export type AuthoriseSecondFactorResetResult = "forbidden" | "self_reset" | "not_found" | "ok";
 
-/** The purpose a denial row carries: the reset's by default, or the set-up code issue's. */
-export type SecondFactorAccessPurpose = typeof RESET | typeof SETUP_CODE_ISSUE;
+/** The purpose a denial row carries: the reset's by default, or another org-member action's. */
+export type SecondFactorAccessPurpose =
+  | typeof RESET
+  | typeof SETUP_CODE_ISSUE
+  | "access.member.deactivated"
+  | "access.member.reactivated"
+  | "access.member.removed";
 
 export type SecondFactorResetAccessInput = {
   readonly actorUserId: string;
@@ -19,13 +24,28 @@ export type SecondFactorResetAccessInput = {
   readonly purpose?: SecondFactorAccessPurpose | undefined;
 };
 
-async function readOrganisationRoles(tx: AppTransaction, userId: string): Promise<Set<string>> {
-  const rows = await tx<{ role_key: string }[]>`
-    select role_key
-    from app.organisation_role_grants
-    where user_id = ${userId}::uuid
-      and org_id = current_setting('app.org_id')::uuid
-  `;
+async function readOrganisationRoles(
+  tx: AppTransaction,
+  userId: string,
+  activeOnly: boolean,
+): Promise<Set<string>> {
+  const rows = activeOnly
+    ? await tx<{ role_key: string }[]>`
+        select organisation_role_grants.role_key
+        from app.organisation_role_grants
+        join app.organisation_members
+          on organisation_members.org_id = organisation_role_grants.org_id
+         and organisation_members.user_id = organisation_role_grants.user_id
+         and organisation_members.status = 'active'
+        where organisation_role_grants.user_id = ${userId}::uuid
+          and organisation_role_grants.org_id = current_setting('app.org_id')::uuid
+      `
+    : await tx<{ role_key: string }[]>`
+        select role_key
+        from app.organisation_role_grants
+        where user_id = ${userId}::uuid
+          and org_id = current_setting('app.org_id')::uuid
+      `;
   return new Set(rows.map((row) => row.role_key));
 }
 
@@ -61,7 +81,7 @@ export async function authoriseSecondFactorReset(
   const targetUserId = parseUuid(input.targetUserId);
   const purpose = input.purpose ?? RESET;
 
-  const actorRoles = await readOrganisationRoles(tx, actorUserId);
+  const actorRoles = await readOrganisationRoles(tx, actorUserId, true);
   const actorIsOwner = actorRoles.has("org_owner");
   const actorIsAdmin = actorRoles.has("org_admin");
   if (!actorIsOwner && !actorIsAdmin) {
@@ -80,7 +100,7 @@ export async function authoriseSecondFactorReset(
   }
 
   if (!actorIsOwner) {
-    const targetRoles = await readOrganisationRoles(tx, targetUserId);
+    const targetRoles = await readOrganisationRoles(tx, targetUserId, false);
     if (targetRoles.has("org_owner")) {
       await writeDenial(tx, actorUserId, targetUserId, purpose);
       return "forbidden";

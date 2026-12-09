@@ -5,12 +5,15 @@ import {
   assertCustomRoleCapacity,
   parseCustomRoleKey,
   parsePermissionList,
+  parseRoleDescription,
+  parseRoleName,
   parseUuid,
 } from "../domain/role.js";
 import { allows, deny, loadActor } from "./grants.js";
 import { lockOrganisation } from "./membership.js";
 
 const CREATED = "access.custom_role.created";
+const UPDATED = "access.custom_role.updated";
 const DELETED = "access.custom_role.deleted";
 const INVITATION_VOIDED = "access.invitation.voided";
 const MANAGE = "access.roles.manage";
@@ -18,6 +21,17 @@ const MANAGE = "access.roles.manage";
 type CreateInput = {
   now: Date;
   key: string;
+  name: string;
+  description: string;
+  permissions: string[];
+  actorUserId: string;
+};
+
+type UpdateInput = {
+  now: Date;
+  customRoleId: string;
+  name: string;
+  description: string;
   permissions: string[];
   actorUserId: string;
 };
@@ -61,6 +75,8 @@ export async function createCustomRole(
     await deny(tx, actorUserId);
   }
   const key = parseCustomRoleKey(input.key);
+  const name = parseRoleName(input.name);
+  const description = parseRoleDescription(input.description);
   const permissions = parsePermissionList(input.permissions);
   for (const permission of permissions) {
     if (!allows(actor, permission)) {
@@ -72,12 +88,14 @@ export async function createCustomRole(
   try {
     await tx.savepoint("custom_role", async (sp) => {
       await sp`
-        insert into app.custom_roles (id, org_id, community_id, key)
+        insert into app.custom_roles (id, org_id, community_id, key, name, description)
         values (
           ${customRoleId}::uuid,
           current_setting('app.org_id')::uuid,
           current_setting('app.community_id')::uuid,
-          ${key}
+          ${key},
+          ${name},
+          ${description}
         )
       `;
       for (const permission of permissions) {
@@ -94,6 +112,9 @@ export async function createCustomRole(
       }
     });
   } catch (error) {
+    if (uniqueViolation(error, "custom_roles_community_name_unique")) {
+      throw new AccessError("duplicate_name");
+    }
     if (uniqueViolation(error, "custom_roles")) {
       throw new AccessError("duplicate_role");
     }
@@ -107,6 +128,88 @@ export async function createCustomRole(
     targetIds: [customRoleId],
   });
   return { customRoleId };
+}
+
+export async function updateCustomRole(tx: AppTransaction, input: UpdateInput): Promise<void> {
+  const customRoleId = parseUuid(input.customRoleId);
+  const actorUserId = parseUuid(input.actorUserId);
+  await lockOrganisation(tx);
+  const actor = await loadActor(tx, actorUserId);
+  if (!allows(actor, MANAGE)) {
+    await deny(tx, actorUserId, UPDATED);
+  }
+  const name = parseRoleName(input.name);
+  const description = parseRoleDescription(input.description);
+  const permissions = parsePermissionList(input.permissions);
+  const roles = await tx<{ id: string }[]>`
+    select id::text as id
+    from app.custom_roles
+    where id = ${customRoleId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+  `;
+  if (roles[0] === undefined) {
+    throw new AccessError("not_found");
+  }
+  const currentPermissions = await tx<{ permission: string }[]>`
+    select permission
+    from app.custom_role_permissions
+    where custom_role_id = ${customRoleId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+  `;
+  for (const row of currentPermissions) {
+    if (!allows(actor, row.permission)) {
+      await deny(tx, actorUserId, UPDATED);
+    }
+  }
+  for (const permission of permissions) {
+    if (!allows(actor, permission)) {
+      await deny(tx, actorUserId, UPDATED);
+    }
+  }
+  try {
+    await tx.savepoint("update_custom_role", async (sp) => {
+      await sp`
+        update app.custom_roles
+        set name = ${name},
+            description = ${description}
+        where id = ${customRoleId}::uuid
+          and org_id = current_setting('app.org_id')::uuid
+          and community_id = current_setting('app.community_id')::uuid
+      `;
+      await sp`
+        delete from app.custom_role_permissions
+        where custom_role_id = ${customRoleId}::uuid
+          and org_id = current_setting('app.org_id')::uuid
+          and community_id = current_setting('app.community_id')::uuid
+      `;
+      for (const permission of permissions) {
+        await sp`
+          insert into app.custom_role_permissions (
+            org_id, community_id, custom_role_id, permission
+          ) values (
+            current_setting('app.org_id')::uuid,
+            current_setting('app.community_id')::uuid,
+            ${customRoleId}::uuid,
+            ${permission}
+          )
+        `;
+      }
+    });
+  } catch (error) {
+    if (uniqueViolation(error, "custom_roles_community_name_unique")) {
+      throw new AccessError("duplicate_name");
+    }
+    throw error;
+  }
+  await appendAuditEvent(tx, {
+    actorKind: "user",
+    actorId: actorUserId,
+    action: UPDATED,
+    purpose: UPDATED,
+    targetIds: [customRoleId],
+  });
 }
 
 export async function deleteCustomRole(
