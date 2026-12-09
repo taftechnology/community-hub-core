@@ -61,7 +61,7 @@ A member with no linked adult contact record shows their account name in place o
 
 ### `identity.users.name` (migration `0034`)
 
-`bytea`, nullable. Classification `confidential`. It is encrypted under the AU identity key with its own AAD label `identity.users.name` (row id = user id), using the same envelope as `identity.users.email`. Rule 4: a user linked to a minor never has their account name shown, exactly as their email is withheld. Which key holds the name of an account linked to a minor is O4 (the project owner, §1 rule 4). There is no blind index: nothing filters, sorts or aggregates on it (§12.2.1). Users & Roles sorts by the decrypted value in the regional service, as it does for contact names. It is decrypted only inside `core/identity`, for the person themselves and for the Users & Roles list under the email's rules (architecture §11.1). It is never logged, cached or written to audit.
+`bytea`, nullable. Classification `confidential`. It is encrypted under the AU identity key with its own AAD label `identity.users.name` (row id = user id), using the same envelope as `identity.users.email`. Rule 4: a user linked to a minor never has their account name shown, exactly as their email is withheld. It is held under the AU identity key, like the email (O4). There is no blind index: nothing filters, sorts or aggregates on it (§12.2.1). Users & Roles sorts by the decrypted value in the regional service, as it does for contact names. It is decrypted only inside `core/identity`, for the person themselves and for the Users & Roles list under the email's rules (architecture §11.1). It is never logged, cached or written to audit.
 
 ### `identity.email_changes` (migration `0034`)
 
@@ -164,8 +164,12 @@ Answered by the project owner, 2026-12-09:
 - O1 = (b). Help & Support is a support request inside core: request text stays in `ap-southeast-2` under RLS, the form tells staff not to include children's details or other personal data, any email carries only the ticket reference, and the parish chunk is paired with a lane A ops-console row in `docs/work-split.md`. It is its own chunk, not this one.
 - O2 = (b). No self-delete in the admin; it moves to the member account and its erasure design (Laravel parity above).
 - O3 = (a). ADR 0030: `identity.users.name`, encrypted, amending architecture §11.1. Conditions: classification `confidential`, nullable `bytea`, AU identity key, its own AAD label, no blind index, never filtered or sorted in SQL, never logged or audited; decrypted only inside `core/identity`, for the person and for the caller's community directory, only as the fallback when there is no linked adult contact, never for a minor-linked or unreadable contact, never in operator lists or audit views; Profile Settings requires an active full tenant session.
-- O4 (open, asked 2026-12-09, §1 rule 4). Rule 4 holds a minor's `confidential*` person columns under the household key. `identity.users.email` of an account linked to a minor is already under the AU identity key. Options: (a, recommended) the account name follows the email: AU identity key, never shown for a minor-linked account (pinned), and children do not sign in to the admin; (b) refuse to store an account name for an account linked to a minor (409 `minor_account`), so no minor's name is ever on `identity.users`. Needed before Task 2 starts; Task 1 is the same either way.
+- O4 = (a) (project owner, 2026-12-09, §1 rule 4). `identity.users.name` is stored under the AU identity key like the email. `POST /v1/access/users/list` leaves minor-linked user ids out before it calls identity, even for a `community_admin`, pinned by a test. ADR 0030 records that children do not hold admin accounts today, and that any future member-portal chunk letting a minor sign in must revisit `users.name` under §1 rule 4.
 
 ## Out-of-band
 
 No legal sign-off. Architecture change: §11.1 via ADR 0030 (O3). No new subprocessor: mail goes through the existing EmailProvider (SES in `ap-southeast-2`). No new AWS resource, no staging unpark. Verified on the staging hostname by the next milestone proof (project owner's lane), named in the pull request.
+
+## Amendments after approval
+
+- A1 (2026-12-09): O4 answered (a); recorded in Owner decisions and Data. Plan Task 5 tests minor-linked exclusion for a `community_admin` caller; Task 9 adds the ADR 0030 note.

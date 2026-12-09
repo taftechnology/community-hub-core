@@ -132,7 +132,7 @@ Tests:
 
 - a member with no contact shows the account name;
 - a member with a linked adult contact shows the contact name;
-- a withheld row and a minor-linked user show `null`, and a spy asserts their ids never reach `readUserProfiles`;
+- a withheld row and a minor-linked user show `null`, and a spy asserts their ids never reach `readUserProfiles`, also when the caller is a `community_admin` (O4);
 - a user in another organisation is never decrypted (two organisations);
 - the scan test.
 
@@ -193,7 +193,7 @@ Results go in `.superpowers/browser-check/results.md`. Nothing is committed unle
 
 ## Task 9 — documentation and roadmap (last commit)
 
-- **ADR 0030:** the account name and the sign-in email change, with the project owner's O3 conditions; the operator refusal (D5) and the invitation close (D6).
+- **ADR 0030:** the account name and the sign-in email change, with the project owner's O3 conditions and O4 (children do not hold admin accounts today; a future member-portal chunk that lets a minor sign in must revisit `users.name` under §1 rule 4); the operator refusal (D5) and the invitation close (D6).
 - **architecture.md:** §11.1 (the account name, the email change, sign out of all devices); §12.1 if it lists identity columns; §12.4 retention for `email_changes`.
 - **docs/roadmap.md:**
   - Profile Settings marked done.
@@ -278,4 +278,4 @@ All configurations go in the pull request body.
 
 ## Owner decisions
 
-O1, O2 and O3 were answered by the project owner on 2026-12-09 (see the spec). O4 (account name key for a minor-linked account) is open and must be answered before Task 2 starts.
+O1, O2 and O3 were answered by the project owner on 2026-12-09 (see the spec). O4 was answered (a) the same day (amendment A1).
