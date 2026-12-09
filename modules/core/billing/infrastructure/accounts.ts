@@ -282,3 +282,22 @@ export async function setAccountTaxRate(
     where organisation_id = ${organisationId}::uuid
   `;
 }
+
+/**
+ * Records that the setup fee was paid. Only the first payment counts: a replay, or a second
+ * session for the same organisation, leaves the first time in place. True when this call set it.
+ */
+export async function markSetupFeePaid(
+  sql: Sql,
+  organisationId: string,
+  now: Date,
+): Promise<boolean> {
+  const rows = await sql<{ organisation_id: string }[]>`
+    update platform.billing_accounts
+    set setup_fee_paid_at = ${now}
+    where organisation_id = ${organisationId}::uuid
+      and setup_fee_paid_at is null
+    returning organisation_id
+  `;
+  return rows.length > 0;
+}

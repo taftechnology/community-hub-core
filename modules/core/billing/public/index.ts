@@ -47,6 +47,7 @@ export {
   findByCustomer,
   findBySubscription,
   linkSubscription,
+  markSetupFeePaid,
   readAccount,
   setAccountTaxRate,
   setMode,
