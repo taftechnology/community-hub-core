@@ -112,3 +112,24 @@ export {
   type TaxSettingsErrorCode,
   type TaxSettingsStore,
 } from "../infrastructure/tax-settings.js";
+
+export {
+  changePrice,
+  createPrice,
+  previewSync,
+  recordSync,
+  tagCurrentPrices,
+  MAX_AMOUNT_MINOR,
+  MIN_AMOUNT_MINOR,
+  PLAN_PRICE_KEYS,
+  type ChangePriceInput,
+  type CreatePriceInput,
+  type PriceOperationDeps,
+  type PriceOperationErrorCode,
+  type PriceOperationHooks,
+  type PriceOperationResult,
+  type RecordSyncInput,
+  type SyncRow,
+  type TagResult,
+  type TagStatus,
+} from "../infrastructure/price-operations.js";
