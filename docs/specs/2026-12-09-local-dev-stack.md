@@ -116,7 +116,7 @@ No new table or column. No migration. The local seed writes the Growth plan row 
 - The sync preview row's `lookupKey` becomes nullable. A keyless row has `stripe: null` and `differs: false`.
 - `@community-hub/api/local-seams` also exports `loadOpsStatic` and `runOpsOperator`. The image does not use local-seams.
 - `startLocalStack` takes an optional `opsStaticDir`. Left out, nothing changes for the rehearsal.
-- The proof CLI gains a `dev` command. The root script `dev:local` runs `pnpm proof dev`.
+- The proof CLI gains a `dev` command. The root script `dev:local` runs `node --import tsx tooling/proof/src/cli.ts dev`, one process: the `tsx` command's parent SIGKILLs a child that does not confirm a relayed signal within 30 ms, which would kill the clean-up.
 
 ## Risks
 

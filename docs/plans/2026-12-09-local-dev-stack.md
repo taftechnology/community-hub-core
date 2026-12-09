@@ -105,7 +105,7 @@ Files:
   - `dev-stack.ts` composes what `rehearse-stack.ts` uses: `createRehearsalCerts`, `startPostgres`, `startLocalStack` with `opsStaticDir`, `seedBilling`, `runProvisionOwner`, `setMode`, plus `runOpsOperator`. It builds admin and ops with `vite build --outDir <temp>`.
   - `dev-local.ts` holds the orchestration, the ready block, the mail stream, the passkey-device rule and the clean-up.
   - `cli.ts` gains `dev`, builds the raw writer in that branch only, and mutes the API's request lines as `rehearse` does.
-  - The root `package.json` gains `"dev:local": "pnpm proof dev"`.
+  - The root `package.json` gains `"dev:local": "node --import tsx tooling/proof/src/cli.ts dev"` (one process: the `tsx` command's parent SIGKILLs a child that does not confirm a relayed signal within 30 ms, which would kill the clean-up).
 - **Must not break:** `rehearse`, `go`, `run`, `preflight`, `report` and `selftest` parse and run as today, per the existing `cli.test.ts`.
 
 ## Task 6: docs and catalogue (last)

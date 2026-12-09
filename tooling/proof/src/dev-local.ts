@@ -9,7 +9,7 @@ import type { Out } from "./out.js";
 import { createCleanup, type Cleanup } from "./rehearse.js";
 import type { LaunchOptions, ProofTarget, TargetContextOptions } from "./target.js";
 
-// `pnpm dev:local` (`pnpm proof dev`): the local stack with the ops console, one community owner
+// `pnpm dev:local` (`node --import tsx tooling/proof/src/cli.ts dev`; one process: the `tsx` command's parent SIGKILLs a child that does not confirm a relayed signal within 30 ms, which would kill the clean-up): the local stack with the ops console, one community owner
 // and one ops operator, and a headed Chrome window with virtual passkey devices, for a person to
 // click through by hand. Everything is made up for the run, on `.localhost` names, and held in
 // memory. It stays up until Ctrl-C, the browser disconnecting or the last tab closing.
