@@ -6,6 +6,7 @@ import { afterEach, beforeEach } from "vitest";
 import { router } from "./shell";
 import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 import { TestShell } from "./test-support/test-shell";
+import { type UserRow, UsersList } from "./users-list";
 
 // Users & Roles: the count cards, the search box and the role filter above the users list (b2b
 // task 8). The fixture has an owner, an admin, a community admin who is active and one who has been
@@ -41,6 +42,9 @@ type Person = {
   customRoleId?: string;
   scope: "organisation" | "community";
   minor?: boolean;
+  // The service answer for a user linked to a child, or to a person who cannot be shown, when the
+  // caller is not an admin: no name, no email, no person id, and no minor flag.
+  withheld?: boolean;
 };
 
 function person(
@@ -50,7 +54,11 @@ function person(
   status: Status,
   role: string | null,
   scope: "organisation" | "community",
-  extra: { customRoleId?: string; minor?: boolean } = {},
+  extra: {
+    customRoleId?: string;
+    minor?: boolean;
+    withheld?: boolean;
+  } = {},
 ): Person {
   return { id, given, family, status, role, scope, ...extra };
 }
@@ -92,6 +100,9 @@ function userItem(item: Person) {
     lastSignedInAt: null,
     status: item.status,
   };
+  if (item.withheld === true) {
+    return { ...base, personId: null, name: null, email: null, minor: false };
+  }
   if (item.minor === true) {
     return { ...base, name: null, email: null, minor: true };
   }
@@ -353,6 +364,74 @@ describe("Users list count cards, search and role filter (b2b task 8)", () => {
     // With no term the hidden row is listed as before.
     typeSearch("   ");
     expect(rowIds()).toEqual(ALL_IDS);
+  });
+
+  it("b2b pin 33h: a hidden row with a name and email never matches a search", () => {
+    // The page's parser drops the name and email of a child, so the list's own rule is tested here
+    // with rows built in the test: a hidden row that still carries both.
+    const hiddenId = "00000000-0000-4000-8000-0000000000c1";
+    const visibleId = "00000000-0000-4000-8000-0000000000c2";
+    const row = (userId: string, hidden: boolean, name: string, email: string): UserRow => ({
+      userId,
+      hidden,
+      name,
+      email,
+      status: "active",
+      roles: [],
+      roleRefs: [],
+      menu: null,
+    });
+    render(
+      <UsersList
+        rows={[
+          row(hiddenId, true, "Zelda Zebra", "zelda@users.example.test"),
+          row(visibleId, false, "Vera Visible", "vera@users.example.test"),
+        ]}
+        customRoles={[]}
+        message={undefined}
+        headingRef={null}
+      />,
+    );
+    expect(rowIds()).toEqual([hiddenId, visibleId]);
+    expect(screen.queryByText("Zelda Zebra")).toBeNull();
+    typeSearch("zelda");
+    expect(rowIds()).toEqual([]);
+    typeSearch("Zebra");
+    expect(rowIds()).toEqual([]);
+    typeSearch("zelda@users.example.test");
+    expect(rowIds()).toEqual([]);
+    typeSearch(hiddenId);
+    expect(rowIds()).toEqual([]);
+    // The visible row still matches by name, by email and not by id.
+    typeSearch("vera");
+    expect(rowIds()).toEqual([visibleId]);
+    typeSearch("vera@users.example.test");
+    expect(rowIds()).toEqual([visibleId]);
+    typeSearch("   ");
+    expect(rowIds()).toEqual([hiddenId, visibleId]);
+  });
+
+  it("b2b pin 33n: a row the service withheld shows Details hidden, never No sign-in account, and never matches a search", async () => {
+    const withheld = "00000000-0000-4000-8000-0000000000c2";
+    await open({
+      people: [
+        person(CALLER, "Casey", "Caller", "active", "org_owner", "organisation"),
+        person(withheld, "Wanda", "Withheld", "active", "member", "community", {
+          withheld: true,
+        }),
+      ],
+    });
+    expect(rowIds()).toEqual([CALLER, withheld]);
+    const row = document.querySelector<HTMLElement>(`[data-user-id="${withheld}"]`);
+    expect(row).not.toBeNull();
+    expect(within(row as HTMLElement).getByText("Details hidden")).toBeTruthy();
+    expect(within(row as HTMLElement).queryByText("No sign-in account")).toBeNull();
+    typeSearch(withheld);
+    expect(rowIds()).toEqual([]);
+    typeSearch("Details hidden");
+    expect(rowIds()).toEqual([]);
+    typeSearch("No sign-in account");
+    expect(rowIds()).toEqual([]);
   });
 
   it("lists All roles, then the built-in roles held here by label, then custom roles by name or key", async () => {

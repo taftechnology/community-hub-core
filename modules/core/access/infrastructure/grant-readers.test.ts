@@ -10,7 +10,7 @@ const SKIP_DIRS = new Set(["dist", "node_modules"]);
 const SKIP_PREFIXES = ["packages/db/drizzle/"];
 
 const READER_PATTERN =
-  /organisation_role_grants|community_role_grants|user_links|guardian_links|organisationRoleGrants|communityRoleGrants|userLinks|guardianLinks/;
+  /organisation_role_grants|community_role_grants|user_links|guardian_links|organisationRoleGrants|communityRoleGrants|userLinks|guardianLinks|hasGuardianView/;
 
 type ReaderClass = "decision reader" | "display or data" | "writer" | "schema";
 
@@ -56,8 +56,9 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
     reason: "Maps user_links actor user ids to person names for person activity display.",
   },
   "modules/core/access/infrastructure/invitations.ts": {
-    classification: "display or data",
-    reason: "Checks user_links for linked-person conflicts when creating or accepting invitations.",
+    classification: "writer",
+    reason:
+      "Writes role grants and user links when an invitation is accepted; its authority check uses loadActor, and it reads user_links for linked-person conflicts.",
   },
   "modules/core/access/infrastructure/delete-blockers.ts": {
     classification: "display or data",
@@ -83,9 +84,14 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
     classification: "display or data",
     reason: "hasGuardianView has no caller; the first caller adds the status rule.",
   },
+  "modules/core/people/public/index.ts": {
+    classification: "display or data",
+    reason: "Re-export only: hasGuardianView is exposed here but has no caller yet.",
+  },
   "modules/core/access/infrastructure/custom-roles.ts": {
-    classification: "writer",
-    reason: "Checks community_role_grants for role_in_use before deleting a custom role.",
+    classification: "display or data",
+    reason:
+      "Only counts community_role_grants for role_in_use before deleting a custom role; it writes no grant, and its authority check uses loadActor.",
   },
   "modules/features/groups/test/fixtures/real-scope.ts": {
     classification: "writer",
@@ -148,6 +154,24 @@ describe("grant and link reader allow-list", () => {
 
     for (const entry of Object.values(ALLOW_LIST)) {
       expect(entry.reason.trim().length).toBeGreaterThan(0);
+    }
+  });
+
+  it("b2b pin 35: a new caller of hasGuardianView must be classified", () => {
+    expect(READER_PATTERN.test('import { hasGuardianView } from "@community-hub/people";')).toBe(
+      true,
+    );
+
+    const found = SCAN_ROOTS.flatMap((root) => walkNonTestTsFiles(path.join(REPO_ROOT, root)))
+      .filter((rel) => /hasGuardianView/.test(readFileSync(path.join(REPO_ROOT, rel), "utf8")))
+      .sort();
+
+    expect(found).toEqual([
+      "modules/core/people/infrastructure/access-facts.ts",
+      "modules/core/people/public/index.ts",
+    ]);
+    for (const rel of found) {
+      expect(ALLOW_LIST[rel]).toBeDefined();
     }
   });
 });

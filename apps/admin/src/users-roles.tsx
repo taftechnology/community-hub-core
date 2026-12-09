@@ -1374,7 +1374,9 @@ export function UsersRolesPage() {
     }
     return {
       userId: user.userId,
-      hidden: user.minor,
+      // A row is hidden when the person is a child, or when the server withheld the details of a user
+      // linked to a child or a person who cannot be shown (no name and no email, from a non-admin caller).
+      hidden: user.minor || (user.name === null && user.email === null),
       name: user.name === null ? null : `${user.name.given} ${user.name.family}`.trim() || null,
       email: user.email,
       status: user.status,
