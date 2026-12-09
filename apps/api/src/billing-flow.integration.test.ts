@@ -5,6 +5,7 @@ import { bootstrapOwner, grantRole } from "@community-hub/access";
 import { addMember } from "@community-hub/access/testing";
 import {
   BillingUnavailable,
+  claimCheckoutSlot,
   insertSettings,
   setMode,
   type CreateCheckoutSessionInput,
@@ -638,29 +639,71 @@ describe("billing flow (two organisations)", () => {
         expect((await slotOf(orgBId)).checkout_session_id).toBe(`cs_${taker}`);
       }
 
-      // S5b: a slot past its expiry that still holds a real session the customer paid. The
-      // session's webhook is late, so a retry must not make a second session and charge the fee
-      // twice. Once Stripe says the session is not complete the slot is taken over as before.
+      // S5b: a slot past its expiry that still holds a real session. The claim takes it over in
+      // one statement and returns what it replaced; the handler then expires that session. If it
+      // cannot (the customer paid and the webhook is late, or Stripe still has it open), the
+      // slot goes back as it was, so a retry meets the same check and no second session is made.
       {
-        await platform`
+        const lapse = (sessionId: string) => platform`
           update platform.billing_accounts
-          set checkout_session_id = 'cs_paid_late',
+          set checkout_session_id = ${sessionId},
               checkout_session_expires_at = now() - interval '1 second'
           where organisation_id = ${orgBId}::uuid
         `;
+
+        // The claim itself returns the replaced session and its old expiry.
+        await lapse("cs_replaced_probe");
+        const probed = await claimCheckoutSlot(platform, orgBId, slotRequest());
+        expect(probed?.replaced?.sessionId).toBe("cs_replaced_probe");
+        expect(probed?.replaced?.expiresAt.getTime()).toBeLessThan(Date.now());
+        await platform`
+          update platform.billing_accounts
+          set checkout_session_id = null, checkout_session_expires_at = null
+          where organisation_id = ${orgBId}::uuid
+        `;
+        const fresh = await claimCheckoutSlot(platform, orgBId, slotRequest());
+        expect(fresh?.replaced).toBeNull();
+
         const before = checkoutSessionCalls.length;
+        expireCalls.length = 0;
+
+        await lapse("cs_paid_late");
+        expireAnswer = { expired: false };
         statusAnswer = "complete";
         const refused = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
         expect(refused.status).toBe(409);
         expect(await refused.json()).toEqual({ error: "checkout_open" });
         expect(checkoutSessionCalls.length).toBe(before);
-        const kept = await slotOf(orgBId);
-        expect(kept.checkout_session_id).toBe("cs_paid_late");
+        expect(expireCalls).toEqual(["cs_paid_late"]);
+        expect((await slotOf(orgBId)).checkout_session_id).toBe("cs_paid_late");
 
+        // The retry meets the same answer, because the slot was given back as it was.
+        const again = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(again.status).toBe(409);
+        expect(checkoutSessionCalls.length).toBe(before);
+
+        statusAnswer = "open";
+        const busy = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(busy.status).toBe(409);
+        expect(await busy.json()).toEqual({ error: "checkout_busy" });
+        expect(checkoutSessionCalls.length).toBe(before);
+        expect((await slotOf(orgBId)).checkout_session_id).toBe("cs_paid_late");
+
+        // Stripe expires it (its clock was behind ours): the slot is taken over.
+        expireAnswer = { expired: true };
+        const skewed = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(skewed.status).toBe(200);
+        expect(checkoutSessionCalls.length - before).toBe(1);
+        expect(expireCalls).toContain("cs_paid_late");
+
+        // Stripe says it had already expired.
+        await lapse("cs_gone");
+        expireAnswer = { expired: false };
         statusAnswer = "expired";
         const retaken = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
         expect(retaken.status).toBe(200);
-        expect(checkoutSessionCalls.length - before).toBe(1);
+        expect(checkoutSessionCalls.length - before).toBe(2);
+        expireAnswer = { expired: true };
       }
 
       // S6: once the fee is paid the session has one line item.

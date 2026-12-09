@@ -10,6 +10,9 @@ export interface CheckoutSlotClaim {
   // When the session about to be created must expire (the database's now() plus 35 minutes,
   // to the second, because Stripe takes whole seconds).
   readonly sessionExpiresAt: Date;
+  // What the claim took over, read in the same statement as the claim: the session ID (or an
+  // earlier `pending:` claim) the slot held and its expiry. Null when the slot was empty.
+  readonly replaced: { readonly sessionId: string; readonly expiresAt: Date } | null;
 }
 
 export function pendingClaimId(requestId: string): string {
@@ -32,16 +35,42 @@ export async function claimCheckoutSlot(
   organisationId: string,
   requestId: string,
 ): Promise<CheckoutSlotClaim | null> {
-  const rows = await sql<{ session_expires_at: Date }[]>`
-    update platform.billing_accounts
+  // The CTE locks the row and reads what it held in the same statement as the update, so a slot
+  // that lapses, or is taken, between a separate read and this claim cannot be missed.
+  const rows = await sql<
+    {
+      session_expires_at: Date;
+      replaced_id: string | null;
+      replaced_expires_at: Date | null;
+    }[]
+  >`
+    with prev as (
+      select checkout_session_id, checkout_session_expires_at
+      from platform.billing_accounts
+      where organisation_id = ${organisationId}::uuid
+      for update
+    )
+    update platform.billing_accounts as b
     set checkout_session_id = ${pendingClaimId(requestId)},
         checkout_session_expires_at = date_trunc('second', now() + interval '35 minutes')
-    where organisation_id = ${organisationId}::uuid
-      and (checkout_session_expires_at is null or checkout_session_expires_at < now())
-    returning checkout_session_expires_at as session_expires_at
+    from prev
+    where b.organisation_id = ${organisationId}::uuid
+      and (b.checkout_session_expires_at is null or b.checkout_session_expires_at < now())
+    returning b.checkout_session_expires_at as session_expires_at,
+              prev.checkout_session_id as replaced_id,
+              prev.checkout_session_expires_at as replaced_expires_at
   `;
   const row = rows[0];
-  return row ? { sessionExpiresAt: row.session_expires_at } : null;
+  if (!row) {
+    return null;
+  }
+  return {
+    sessionExpiresAt: row.session_expires_at,
+    replaced:
+      row.replaced_id !== null && row.replaced_expires_at !== null
+        ? { sessionId: row.replaced_id, expiresAt: row.replaced_expires_at }
+        : null,
+  };
 }
 
 /** The ID the slot holds now (a session ID or a `pending:` claim), or null when it is empty. */
@@ -55,28 +84,6 @@ export async function readHeldSession(
     where organisation_id = ${organisationId}::uuid
   `;
   return rows[0]?.checkout_session_id ?? null;
-}
-
-export interface CheckoutSlotState {
-  // The ID the slot holds (a session ID or a `pending:` claim), or null when it is empty.
-  readonly sessionId: string | null;
-  // True when the slot's expiry has passed by the database's clock, so a claim would take it over.
-  readonly expired: boolean;
-}
-
-/** What the slot holds and whether a claim could take it now. Null when there is no account row. */
-export async function readCheckoutSlot(
-  sql: Sql | TransactionSql,
-  organisationId: string,
-): Promise<CheckoutSlotState | null> {
-  const rows = await sql<{ checkout_session_id: string | null; expired: boolean }[]>`
-    select checkout_session_id,
-           coalesce(checkout_session_expires_at < now(), false) as expired
-    from platform.billing_accounts
-    where organisation_id = ${organisationId}::uuid
-  `;
-  const row = rows[0];
-  return row ? { sessionId: row.checkout_session_id, expired: row.expired } : null;
 }
 
 /** Empties the slot only if it still holds `heldId`. True when it did. */
@@ -102,6 +109,29 @@ export async function releasePendingClaim(
   requestId: string,
 ): Promise<boolean> {
   return clearCheckoutSlot(sql, organisationId, pendingClaimId(requestId));
+}
+
+/**
+ * Puts back what this request's claim replaced (the session and its old expiry), but only while
+ * the claim is still ours. The old expiry has passed, so the next claim takes the slot over and
+ * checks that session again, rather than finding an empty slot and making a second session.
+ */
+export async function restoreCheckoutSlot(
+  sql: Sql | TransactionSql,
+  organisationId: string,
+  requestId: string,
+  sessionId: string,
+  expiresAt: Date,
+): Promise<boolean> {
+  const rows = await sql<{ organisation_id: string }[]>`
+    update platform.billing_accounts
+    set checkout_session_id = ${sessionId},
+        checkout_session_expires_at = ${expiresAt}
+    where organisation_id = ${organisationId}::uuid
+      and checkout_session_id = ${pendingClaimId(requestId)}
+    returning organisation_id
+  `;
+  return rows.length > 0;
 }
 
 /** Replaces this request's claim with the real session. False when the claim is no longer ours. */

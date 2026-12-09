@@ -63,13 +63,12 @@ export {
   claimCheckoutSlot,
   clearCheckoutSlot,
   isPendingClaim,
-  readCheckoutSlot,
   readHeldSession,
   releasePendingClaim,
+  restoreCheckoutSlot,
   setupFeePaid,
   storeCheckoutSession,
   type CheckoutSlotClaim,
-  type CheckoutSlotState,
 } from "../infrastructure/checkout-slot.js";
 
 export {

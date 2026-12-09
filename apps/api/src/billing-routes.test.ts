@@ -33,7 +33,7 @@ const billing = vi.hoisted(() => ({
   setupFeePaid: vi.fn(),
   claimCheckoutSlot: vi.fn(),
   readHeldSession: vi.fn(),
-  readCheckoutSlot: vi.fn(),
+  restoreCheckoutSlot: vi.fn(),
   clearCheckoutSlot: vi.fn(),
   releasePendingClaim: vi.fn(),
   storeCheckoutSession: vi.fn(),
@@ -75,7 +75,7 @@ vi.mock("@community-hub/billing", async () => {
     setupFeePaid: billing.setupFeePaid,
     claimCheckoutSlot: billing.claimCheckoutSlot,
     readHeldSession: billing.readHeldSession,
-    readCheckoutSlot: billing.readCheckoutSlot,
+    restoreCheckoutSlot: billing.restoreCheckoutSlot,
     clearCheckoutSlot: billing.clearCheckoutSlot,
     releasePendingClaim: billing.releasePendingClaim,
     storeCheckoutSession: billing.storeCheckoutSession,
@@ -214,7 +214,7 @@ describe("billing routes", () => {
     billing.setupFeePaid.mockReset();
     billing.claimCheckoutSlot.mockReset();
     billing.readHeldSession.mockReset();
-    billing.readCheckoutSlot.mockReset();
+    billing.restoreCheckoutSlot.mockReset();
     billing.clearCheckoutSlot.mockReset();
     billing.releasePendingClaim.mockReset();
     billing.storeCheckoutSession.mockReset();
@@ -299,9 +299,12 @@ describe("billing routes", () => {
 
     // The setup fee is already paid unless a test says otherwise.
     billing.setupFeePaid.mockResolvedValue(true);
-    billing.claimCheckoutSlot.mockResolvedValue({ sessionExpiresAt: CLAIM_EXPIRES });
+    billing.claimCheckoutSlot.mockResolvedValue({
+      sessionExpiresAt: CLAIM_EXPIRES,
+      replaced: null,
+    });
     billing.readHeldSession.mockResolvedValue(null);
-    billing.readCheckoutSlot.mockResolvedValue(null);
+    billing.restoreCheckoutSlot.mockResolvedValue(true);
     billing.clearCheckoutSlot.mockResolvedValue(true);
     billing.releasePendingClaim.mockResolvedValue(true);
     billing.storeCheckoutSession.mockResolvedValue(true);
@@ -994,7 +997,7 @@ describe("billing routes", () => {
     it("expires an open session from an earlier request, clears it and creates a new one", async () => {
       billing.claimCheckoutSlot
         .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ sessionExpiresAt: CLAIM_EXPIRES });
+        .mockResolvedValueOnce({ sessionExpiresAt: CLAIM_EXPIRES, replaced: null });
       billing.readHeldSession.mockResolvedValue("cs_old");
       port.expireCheckoutSession.mockResolvedValue({ expired: true });
 
@@ -1037,7 +1040,7 @@ describe("billing routes", () => {
     it("carries on when the expiry is refused because the old session had already expired", async () => {
       billing.claimCheckoutSlot
         .mockResolvedValueOnce(null)
-        .mockResolvedValueOnce({ sessionExpiresAt: CLAIM_EXPIRES });
+        .mockResolvedValueOnce({ sessionExpiresAt: CLAIM_EXPIRES, replaced: null });
       billing.readHeldSession.mockResolvedValue("cs_old");
       port.expireCheckoutSession.mockResolvedValue({ expired: false });
       port.checkoutSessionStatus.mockResolvedValue("expired");
@@ -1048,13 +1051,43 @@ describe("billing routes", () => {
       expect(billing.clearCheckoutSlot).toHaveBeenCalledWith(expect.anything(), ORG, "cs_old");
     });
 
-    describe("a slot whose expiry has passed but still holds a real session", () => {
+    describe("a claim that takes over a slot still holding a real session", () => {
       // The session may have been paid with its checkout.session.completed webhook still on its
-      // way, so a second session now could charge the fee twice.
-      const lapsed = { sessionId: "cs_late", expired: true };
+      // way, or still be open because Stripe's clock is behind ours. The claim returns what it
+      // replaced, in the same statement, so nothing can lapse between a read and the claim.
+      const EXPIRED_AT = new Date("2026-06-01T00:00:00.000Z");
+      const replacing = (sessionId: string) => ({
+        sessionExpiresAt: CLAIM_EXPIRES,
+        replaced: { sessionId, expiresAt: EXPIRED_AT },
+      });
 
-      it("answers 409 checkout_open, claims nothing and creates nothing when that session is complete", async () => {
-        billing.readCheckoutSlot.mockResolvedValue(lapsed);
+      it("expires the replaced session, then creates the new one", async () => {
+        billing.claimCheckoutSlot.mockResolvedValue(replacing("cs_late"));
+        port.expireCheckoutSession.mockResolvedValue({ expired: true });
+
+        const res = await checkoutOnce();
+
+        expect(res.status).toBe(200);
+        expect(port.expireCheckoutSession).toHaveBeenCalledWith("cs_late");
+        expect(port.checkoutSessionStatus).not.toHaveBeenCalled();
+        expect(port.createCheckoutSession).toHaveBeenCalledTimes(1);
+        expect(billing.restoreCheckoutSlot).not.toHaveBeenCalled();
+      });
+
+      it("carries on when the expiry is refused because the session had already expired", async () => {
+        billing.claimCheckoutSlot.mockResolvedValue(replacing("cs_late"));
+        port.expireCheckoutSession.mockResolvedValue({ expired: false });
+        port.checkoutSessionStatus.mockResolvedValue("expired");
+
+        const res = await checkoutOnce();
+
+        expect(res.status).toBe(200);
+        expect(port.createCheckoutSession).toHaveBeenCalledTimes(1);
+      });
+
+      it("answers 409 checkout_open and gives the slot back when the replaced session is complete", async () => {
+        billing.claimCheckoutSlot.mockResolvedValue(replacing("cs_late"));
+        port.expireCheckoutSession.mockResolvedValue({ expired: false });
         port.checkoutSessionStatus.mockResolvedValue("complete");
 
         const res = await checkoutOnce();
@@ -1064,56 +1097,65 @@ describe("billing routes", () => {
           error: "checkout_open",
         });
         expect(port.checkoutSessionStatus).toHaveBeenCalledWith("cs_late");
-        expect(billing.claimCheckoutSlot).not.toHaveBeenCalled();
         expect(port.createCheckoutSession).not.toHaveBeenCalled();
+        expect(billing.restoreCheckoutSlot).toHaveBeenCalledWith(
+          expect.anything(),
+          ORG,
+          REQUEST_ID,
+          "cs_late",
+          EXPIRED_AT,
+        );
       });
 
-      it.each(["open", "expired"] as const)(
-        "takes the slot over when that session is %s",
-        async (state) => {
-          billing.readCheckoutSlot.mockResolvedValue(lapsed);
-          port.checkoutSessionStatus.mockResolvedValue(state);
+      it("answers 409 checkout_busy and gives the slot back when the replaced session is still open", async () => {
+        billing.claimCheckoutSlot.mockResolvedValue(replacing("cs_late"));
+        port.expireCheckoutSession.mockResolvedValue({ expired: false });
+        port.checkoutSessionStatus.mockResolvedValue("open");
 
-          const res = await checkoutOnce();
+        const res = await checkoutOnce();
 
-          expect(res.status).toBe(200);
-          expect(billing.claimCheckoutSlot).toHaveBeenCalledTimes(1);
-          expect(port.createCheckoutSession).toHaveBeenCalledTimes(1);
-        },
-      );
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: "checkout_busy" });
+        expect(port.createCheckoutSession).not.toHaveBeenCalled();
+        expect(billing.restoreCheckoutSlot).toHaveBeenCalledTimes(1);
+      });
 
       it.each([
-        ["a Stripe failure", () => new BillingUnavailable("STRIPE_CONNECTION")],
-        ["a plain error", () => new Error("boom")],
+        ["the expiry", () => port.expireCheckoutSession],
+        ["the status read", () => port.checkoutSessionStatus],
       ] as const)(
-        "answers 503, logs and claims nothing when reading it fails with %s",
-        async (_label, failure) => {
-          billing.readCheckoutSlot.mockResolvedValue(lapsed);
-          port.checkoutSessionStatus.mockRejectedValue(failure());
+        "answers 503, logs a fixed code and gives the slot back when %s fails",
+        async (label, target) => {
+          billing.claimCheckoutSlot.mockResolvedValue(replacing("cs_late"));
+          port.expireCheckoutSession.mockResolvedValue({ expired: false });
+          port.checkoutSessionStatus.mockResolvedValue("expired");
+          target().mockRejectedValue(new BillingUnavailable("STRIPE_CONNECTION"));
 
           const res = await checkoutOnce();
 
-          expect(res.status).toBe(503);
+          expect(res.status, label).toBe(503);
           expect(await res.text()).toBe("");
-          expect(billing.claimCheckoutSlot).not.toHaveBeenCalled();
           expect(port.createCheckoutSession).not.toHaveBeenCalled();
+          expect(billing.restoreCheckoutSlot).toHaveBeenCalledTimes(1);
           expect(
-            logCalls.some((c) => c.fields?.errorCode === "BILLING_CHECKOUT_STATUS_UNREADABLE"),
+            logCalls.some((c) => c.fields?.errorCode === "BILLING_CHECKOUT_REPLACED_UNREADABLE"),
           ).toBe(true);
         },
       );
 
-      it("does not ask Stripe about a lapsed pending claim, an empty slot or a session still in its window", async () => {
-        for (const slot of [
-          { sessionId: "pending:other-request", expired: true },
-          { sessionId: null, expired: false },
-          { sessionId: "cs_current", expired: false },
+      it("asks Stripe nothing about a replaced pending claim or an empty slot", async () => {
+        for (const claim of [
+          { sessionExpiresAt: CLAIM_EXPIRES, replaced: null },
+          replacing("pending:other-request"),
         ]) {
-          billing.readCheckoutSlot.mockResolvedValue(slot);
+          billing.claimCheckoutSlot.mockResolvedValue(claim);
+          port.expireCheckoutSession.mockClear();
           port.checkoutSessionStatus.mockClear();
 
-          await checkoutOnce();
+          const res = await checkoutOnce();
 
+          expect(res.status).toBe(200);
+          expect(port.expireCheckoutSession).not.toHaveBeenCalled();
           expect(port.checkoutSessionStatus).not.toHaveBeenCalled();
         }
       });
@@ -1140,7 +1182,7 @@ describe("billing routes", () => {
           return null;
         }
         held = `pending:${requestId}`;
-        return { sessionExpiresAt: CLAIM_EXPIRES };
+        return { sessionExpiresAt: CLAIM_EXPIRES, replaced: null };
       });
       billing.readHeldSession.mockImplementation(async () => held);
       billing.releasePendingClaim.mockImplementation(async (_sql, _org, requestId: string) => {
@@ -1571,7 +1613,6 @@ describe("billing routes", () => {
         { role: "platform" }, // currentSettings
         { role: "platform" }, // setupFeePaid
         { role: "platform" }, // listCommunityIds
-        { role: "platform" }, // readCheckoutSlot (a lapsed slot's session)
         { role: "platform" }, // claimCheckoutSlot
         { role: "platform" }, // storeCheckoutSession
       ]);

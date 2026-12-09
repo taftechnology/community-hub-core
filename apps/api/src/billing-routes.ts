@@ -11,9 +11,9 @@ import {
   deriveState,
   isPendingClaim,
   readAccount,
-  readCheckoutSlot,
   readHeldSession,
   releasePendingClaim,
+  restoreCheckoutSlot,
   setupFeePaid,
   storeCheckoutSession,
   trialDaysFor,
@@ -298,31 +298,6 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
         idempotencyKey,
       };
 
-      // A slot whose expiry has passed is free to take, but it may still hold a real session that
-      // was paid while its checkout.session.completed webhook is late. Taking the slot then would
-      // let a retry make a second session and charge the fee twice, so that session is read first.
-      const lapsed = await deps.checkout("platform", (sql) =>
-        readCheckoutSlot(asSql(sql), scope.orgId),
-      );
-      if (
-        lapsed !== null &&
-        lapsed.expired &&
-        lapsed.sessionId !== null &&
-        !isPendingClaim(lapsed.sessionId)
-      ) {
-        let state: Awaited<ReturnType<StripeBilling["checkoutSessionStatus"]>>;
-        try {
-          state = await deps.port.checkoutSessionStatus(lapsed.sessionId);
-        } catch {
-          // Not knowing whether it was paid is not a reason to risk a second charge.
-          deps.log("billing", { errorCode: "BILLING_CHECKOUT_STATUS_UNREADABLE" });
-          return finish(request, empty(503));
-        }
-        if (state === "complete") {
-          return finish(request, checkoutConflict("checkout_open"));
-        }
-      }
-
       // The claim is the last step before Stripe. It lasts as long as the session it may create
       // (35 minutes), so it is released at once only when no session can exist.
       const claim = await acquireSlot(scope.orgId, requestId);
@@ -409,7 +384,7 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       deps.checkout("platform", (sql) => claimCheckoutSlot(asSql(sql), orgId, requestId));
     const first = await claimOnce();
     if (first !== null) {
-      return first;
+      return settleReplaced(orgId, requestId, first);
     }
     const held = await deps.checkout("platform", (sql) => readHeldSession(asSql(sql), orgId));
     if (held !== null && isPendingClaim(held)) {
@@ -429,7 +404,55 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       await deps.checkout("platform", (sql) => clearCheckoutSlot(asSql(sql), orgId, held));
     }
     const second = await claimOnce();
-    return second ?? checkoutConflict("checkout_busy");
+    return second === null
+      ? checkoutConflict("checkout_busy")
+      : settleReplaced(orgId, requestId, second);
+  }
+
+  // A claim can take over a slot whose expiry has passed while it still holds a real session: one
+  // the customer paid with its webhook late, or one Stripe still has open because its clock is
+  // behind ours. The claim reports what it replaced; that session is expired before ours is made.
+  // When it cannot be, the slot goes back as it was (no session was made under our claim), so
+  // the next request meets the same check instead of an empty slot.
+  async function settleReplaced(
+    orgId: string,
+    requestId: string,
+    claim: CheckoutSlotClaim,
+  ): Promise<CheckoutSlotClaim | Response> {
+    const replaced = claim.replaced;
+    if (replaced === null || isPendingClaim(replaced.sessionId)) {
+      return claim;
+    }
+    const giveBack = async (): Promise<void> => {
+      try {
+        await deps.checkout("platform", (sql) =>
+          restoreCheckoutSlot(asSql(sql), orgId, requestId, replaced.sessionId, replaced.expiresAt),
+        );
+      } catch {
+        // The claim lapses by itself when its session would have expired (35 minutes).
+        deps.log("billing", { errorCode: "BILLING_CHECKOUT_RELEASE_FAILED" });
+      }
+    };
+    try {
+      const expiry = await deps.port.expireCheckoutSession(replaced.sessionId);
+      if (!expiry.expired) {
+        const status = await deps.port.checkoutSessionStatus(replaced.sessionId);
+        if (status === "complete") {
+          await giveBack();
+          return checkoutConflict("checkout_open");
+        }
+        if (status === "open") {
+          await giveBack();
+          return checkoutConflict("checkout_busy");
+        }
+      }
+    } catch {
+      // Not knowing whether it was paid is not a reason to risk a second charge.
+      deps.log("billing", { errorCode: "BILLING_CHECKOUT_REPLACED_UNREADABLE" });
+      await giveBack();
+      return empty(503);
+    }
+    return claim;
   }
 
   async function handlePortal(request: Request, context: RouteContext): Promise<Response> {
