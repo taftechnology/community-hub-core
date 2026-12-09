@@ -103,7 +103,11 @@ describe("email one-time code", () => {
     const kms = createLocalKmsPort();
     await withSql(async (sql) => {
       await startEmailOtp(sql, kms, KEY_ARN, mail, { email: "Ada@Example.com", now });
-      expect(mail.last).toEqual({ to: "ada@example.com", code: expect.stringMatching(/^\d{8}$/) });
+      expect(mail.last).toEqual({
+        to: "ada@example.com",
+        code: expect.stringMatching(/^\d{8}$/),
+        purpose: "sign_in",
+      });
       const open = await sql<{ code_hash: Uint8Array }[]>`
         select code_hash from identity.otp_challenges where consumed_at is null
       `;

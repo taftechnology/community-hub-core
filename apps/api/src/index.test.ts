@@ -392,7 +392,7 @@ describe("api boot wiring of the ses mail adapter", () => {
     const e = envWithMail();
     const bound = bindServices(e, pem, logger);
 
-    await bound.auth.mail.send({ to: "user@example.test", code: "12345678" });
+    await bound.auth.mail.send({ to: "user@example.test", code: "12345678", purpose: "sign_in" });
 
     expect(sesInstances).toHaveLength(1);
     const instance = sesInstances[0]!;
@@ -427,7 +427,7 @@ describe("api boot wiring of the ses mail adapter", () => {
     const bound = bindServices(envWithMail(), pem, logger);
 
     await expect(
-      bound.auth.mail.send({ to: "user@example.test", code: "12345678" }),
+      bound.auth.mail.send({ to: "user@example.test", code: "12345678", purpose: "sign_in" }),
     ).rejects.toBeInstanceOf(OtpMailUnavailable);
 
     expect(written).toHaveLength(1);
@@ -446,7 +446,7 @@ describe("api boot wiring of the ses mail adapter", () => {
     const bound = bindServices(envWithoutMail(), pem);
 
     await expect(
-      bound.auth.mail.send({ to: "user@example.test", code: "12345678" }),
+      bound.auth.mail.send({ to: "user@example.test", code: "12345678", purpose: "sign_in" }),
     ).rejects.toBeInstanceOf(OtpMailUnavailable);
 
     expect(sesInstances).toHaveLength(0);

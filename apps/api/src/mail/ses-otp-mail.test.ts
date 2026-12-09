@@ -34,7 +34,7 @@ describe("createSesOtpMail", () => {
       info: (fields) => infoCalls.push(fields),
     });
 
-    await mail.send({ to, code });
+    await mail.send({ to, code, purpose: "sign_in" });
 
     expect(commands).toHaveLength(1);
     const cmd = commands[0];
@@ -110,7 +110,9 @@ describe("createSesOtpMail", () => {
       info: (fields) => infoCalls.push(fields),
     });
 
-    await expect(mail.send({ to, code })).rejects.toBeInstanceOf(OtpMailUnavailable);
+    await expect(mail.send({ to, code, purpose: "sign_in" })).rejects.toBeInstanceOf(
+      OtpMailUnavailable,
+    );
     expect(infoCalls).toEqual([
       { operation: "send_email", outcome: "failed", errorClass: "MessageRejected" },
     ]);
@@ -131,7 +133,9 @@ describe("createSesOtpMail", () => {
       info: (fields) => infoCalls.push(fields),
     });
 
-    await expect(mail.send({ to, code })).rejects.toBeInstanceOf(OtpMailUnavailable);
+    await expect(mail.send({ to, code, purpose: "sign_in" })).rejects.toBeInstanceOf(
+      OtpMailUnavailable,
+    );
     expect(infoCalls).toEqual([{ operation: "send_email", outcome: "failed" }]);
   });
 
@@ -146,7 +150,9 @@ describe("createSesOtpMail", () => {
       info: (fields) => infoCalls.push(fields),
     });
 
-    await expect(mailError.send({ to, code })).rejects.toBeInstanceOf(OtpMailUnavailable);
+    await expect(mailError.send({ to, code, purpose: "sign_in" })).rejects.toBeInstanceOf(
+      OtpMailUnavailable,
+    );
     expect(infoCalls).toEqual([
       { operation: "send_email", outcome: "failed", errorClass: "Error" },
     ]);
@@ -161,7 +167,9 @@ describe("createSesOtpMail", () => {
       info: (fields) => infoCalls.push(fields),
     });
 
-    await expect(mailNonError.send({ to, code })).rejects.toBeInstanceOf(OtpMailUnavailable);
+    await expect(mailNonError.send({ to, code, purpose: "sign_in" })).rejects.toBeInstanceOf(
+      OtpMailUnavailable,
+    );
     expect(infoCalls).toEqual([{ operation: "send_email", outcome: "failed" }]);
   });
 
@@ -185,7 +193,7 @@ describe("createSesOtpMail", () => {
       info: (fields) => infoCalls.push(fields),
     });
 
-    const sendPromise = mail.send({ to, code });
+    const sendPromise = mail.send({ to, code, purpose: "sign_in" });
     sendPromise.catch(() => {});
 
     expect(capturedSignal).toBeDefined();
@@ -227,9 +235,11 @@ describe("createSesOtpMail", () => {
       info: (fields) => infoCalls.push(fields),
     });
 
-    await mail.send({ to, code });
+    await mail.send({ to, code, purpose: "sign_in" });
     fail = true;
-    await expect(mail.send({ to, code })).rejects.toBeInstanceOf(OtpMailUnavailable);
+    await expect(mail.send({ to, code, purpose: "sign_in" })).rejects.toBeInstanceOf(
+      OtpMailUnavailable,
+    );
 
     for (const call of infoCalls) {
       const serialised = JSON.stringify(call);
@@ -238,5 +248,70 @@ describe("createSesOtpMail", () => {
       expect(serialised).not.toContain(sensitiveMessage);
       expect(serialised).not.toContain(sensitiveMessageId);
     }
+  });
+
+  it("keeps sign_in and operator_enrolment subject and body byte-identical", async () => {
+    const commands: SendEmailCommand[] = [];
+    const client: SesClientLike = {
+      send: vi.fn(async (command) => {
+        commands.push(command);
+        return { MessageId: "msg-purpose-same" };
+      }),
+    };
+    const mail = createSesOtpMail({
+      client: () => client,
+      from,
+      configurationSet,
+      info: () => undefined,
+    });
+
+    await mail.send({ to, code, purpose: "sign_in" });
+    await mail.send({ to, code, purpose: "operator_enrolment" });
+
+    expect(commands).toHaveLength(2);
+    expect(commands[0]?.input.Content?.Simple).toEqual({
+      Subject: { Data: "Your sign-in code" },
+      Body: {
+        Text: {
+          Data: `Your sign-in code is ${code}. It expires in 10 minutes. If you did not request this code, you can safely ignore this email.`,
+        },
+      },
+    });
+    expect(commands[1]?.input.Content?.Simple).toEqual(commands[0]?.input.Content?.Simple);
+  });
+
+  it("uses email_change subject and text-only body from the spec", async () => {
+    const commands: SendEmailCommand[] = [];
+    const infoCalls: SesInfoFields[] = [];
+    const client: SesClientLike = {
+      send: vi.fn(async (command) => {
+        commands.push(command);
+        return { MessageId: "msg-email-change" };
+      }),
+    };
+    const mail = createSesOtpMail({
+      client: () => client,
+      from,
+      configurationSet,
+      info: (fields) => infoCalls.push(fields),
+    });
+
+    await mail.send({ to, code, purpose: "email_change" });
+
+    expect(commands).toHaveLength(1);
+    const simple = commands[0]?.input.Content?.Simple;
+    expect(simple).toEqual({
+      Subject: { Data: "Confirm your new Community Hub email" },
+      Body: {
+        Text: {
+          Data: `Your code to confirm this address is ${code}. It expires in 10 minutes. If you didn't ask for this, ignore this email.`,
+        },
+      },
+    });
+    expect(simple?.Subject?.Data).not.toContain(code);
+    expect(simple).not.toHaveProperty("Html");
+    expect(Object.keys(simple ?? {})).toEqual(["Subject", "Body"]);
+    expect(Object.keys(simple?.Body ?? {})).toEqual(["Text"]);
+    expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
   });
 });

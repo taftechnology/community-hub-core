@@ -1,7 +1,9 @@
 import { IdentityError } from "./error.js";
 
+export type OtpMailPurpose = "sign_in" | "operator_enrolment" | "email_change";
+
 export type OtpMail = {
-  send(input: { to: string; code: string }): Promise<void>;
+  send(input: { to: string; code: string; purpose: OtpMailPurpose }): Promise<void>;
 };
 
 export class OtpMailUnavailable extends IdentityError {

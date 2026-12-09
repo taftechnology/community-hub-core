@@ -6,7 +6,7 @@ import {
   unwrapKmsRoot,
   type KmsPort,
 } from "@community-hub/crypto";
-import type { Sql } from "postgres";
+import type { Sql, TransactionSql } from "postgres";
 
 import { normaliseEmail } from "../domain/email.js";
 import { IdentityError } from "../domain/error.js";
@@ -212,6 +212,26 @@ export async function closeInvitationEmail(sql: Sql, invitationId: string): Prom
         dedupe_key = null,
         closed_at = coalesce(closed_at, now())
     where invitation_id = ${invitationId}::uuid
+  `;
+}
+
+// Internal helper; not exported from public/.
+export async function closeInvitationEmailsForAddress(
+  tx: Sql | TransactionSql,
+  emailBidx: Uint8Array,
+  now?: Date,
+): Promise<void> {
+  if (emailBidx.byteLength !== 32) {
+    throw new IdentityError("invalid_input");
+  }
+  const closedAt = now ? now.toISOString() : null;
+  await tx`
+    update identity.invitation_emails
+    set email = null,
+        email_bidx = null,
+        dedupe_key = null,
+        closed_at = coalesce(closed_at, ${closedAt}::timestamptz, now())
+    where email_bidx = ${emailBidx}
   `;
 }
 

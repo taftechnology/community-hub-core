@@ -1,5 +1,5 @@
 import { SendEmailCommand } from "@aws-sdk/client-sesv2";
-import { OtpMailUnavailable, type OtpMail } from "@community-hub/identity";
+import { OtpMailUnavailable, type OtpMail, type OtpMailPurpose } from "@community-hub/identity";
 
 export const DEFAULT_DEADLINE_MS = 5000;
 
@@ -45,6 +45,22 @@ class TimeoutError extends Error {
   }
 }
 
+function otpContentFor(purpose: OtpMailPurpose, code: string): { subject: string; body: string } {
+  switch (purpose) {
+    case "email_change":
+      return {
+        subject: "Confirm your new Community Hub email",
+        body: `Your code to confirm this address is ${code}. It expires in 10 minutes. If you didn't ask for this, ignore this email.`,
+      };
+    case "sign_in":
+    case "operator_enrolment":
+      return {
+        subject: "Your sign-in code",
+        body: `Your sign-in code is ${code}. It expires in 10 minutes. If you did not request this code, you can safely ignore this email.`,
+      };
+  }
+}
+
 export function createSesOtpMail(options: {
   client: () => SesClientLike;
   from: string;
@@ -55,12 +71,13 @@ export function createSesOtpMail(options: {
   const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
 
   return {
-    async send({ to, code }): Promise<void> {
+    async send({ to, code, purpose }): Promise<void> {
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
 
       try {
         const sesClient = options.client();
+        const content = otpContentFor(purpose, code);
         const command = new SendEmailCommand({
           FromEmailAddress: options.from,
           Destination: {
@@ -70,11 +87,11 @@ export function createSesOtpMail(options: {
           Content: {
             Simple: {
               Subject: {
-                Data: "Your sign-in code",
+                Data: content.subject,
               },
               Body: {
                 Text: {
-                  Data: `Your sign-in code is ${code}. It expires in 10 minutes. If you did not request this code, you can safely ignore this email.`,
+                  Data: content.body,
                 },
               },
             },

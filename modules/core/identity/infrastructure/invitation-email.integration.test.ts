@@ -7,10 +7,15 @@ import { createPlaintextDirectSql, createPlaintextIdentitySql } from "@community
 import type { Sql } from "postgres";
 import { beforeAll, describe, expect, it } from "vitest";
 
-import { deriveIdentityEmailKeys, insertIdentityUserWithKeys } from "./email-lookup.js";
+import {
+  deriveIdentityEmailKeys,
+  emailBlindIndex,
+  insertIdentityUserWithKeys,
+} from "./email-lookup.js";
 import { ensureIdentityKey } from "./identity-key.js";
 import {
   closeInvitationEmail,
+  closeInvitationEmailsForAddress,
   createInvitationEmail,
   invitationAddressMatches,
   openInvitationEmails,
@@ -708,6 +713,84 @@ describe("invitation-email integration tests", () => {
         select expires_at from identity.invitation_emails where invitation_id = ${idExpired}::uuid
       `;
       expect(row?.expires_at.getTime()).toBe(pastExpiry.getTime());
+    });
+  });
+
+  it("closeInvitationEmailsForAddress clears payload and sets closed_at only for matching email_bidx", async () => {
+    const kms = createLocalKmsPort();
+    const closedAt = new Date("2026-12-09T12:00:00.000Z");
+    const earlierClosed = new Date("2026-12-08T12:00:00.000Z");
+    await withSql(async (sql) => {
+      await ensureIdentityKey(sql, kms, KEY_ARN);
+      const keys = await deriveIdentityEmailKeys(sql, kms, KEY_ARN);
+      const targetBidx = await emailBlindIndex(keys.bidx, "target@example.test");
+      const comm1 = newId();
+      const comm2 = newId();
+      const idOpen1 = newId();
+      const idOpen2 = newId();
+      const idOther = newId();
+      const future = new Date(Date.now() + 3600_000);
+
+      await createInvitationEmail(sql, kms, KEY_ARN, {
+        invitationId: idOpen1,
+        communityId: comm1,
+        address: "Target@Example.Test",
+        expiresAt: future,
+      });
+      await createInvitationEmail(sql, kms, KEY_ARN, {
+        invitationId: idOpen2,
+        communityId: comm2,
+        address: "target@example.test",
+        expiresAt: future,
+      });
+      await createInvitationEmail(sql, kms, KEY_ARN, {
+        invitationId: idOther,
+        communityId: comm1,
+        address: "other@example.test",
+        expiresAt: future,
+      });
+
+      await sql.begin(async (tx) => {
+        await tx`
+          update identity.invitation_emails
+          set closed_at = ${earlierClosed.toISOString()}::timestamptz
+          where invitation_id = ${idOpen2}::uuid
+        `;
+        await closeInvitationEmailsForAddress(tx, targetBidx, closedAt);
+      });
+
+      const [r1] = await sql<
+        {
+          email: Uint8Array | null;
+          email_bidx: Uint8Array | null;
+          dedupe_key: Uint8Array | null;
+          closed_at: Date | null;
+        }[]
+      >`
+        select email, email_bidx, dedupe_key, closed_at
+        from identity.invitation_emails
+        where invitation_id = ${idOpen1}::uuid
+      `;
+      expect(r1?.email).toBeNull();
+      expect(r1?.email_bidx).toBeNull();
+      expect(r1?.dedupe_key).toBeNull();
+      expect(r1?.closed_at).toEqual(closedAt);
+
+      const [r2] = await sql<
+        {
+          email_bidx: Uint8Array | null;
+          closed_at: Date | null;
+        }[]
+      >`
+        select email_bidx, closed_at
+        from identity.invitation_emails
+        where invitation_id = ${idOpen2}::uuid
+      `;
+      expect(r2?.email_bidx).toBeNull();
+      expect(r2?.closed_at).toEqual(earlierClosed);
+
+      const openedOther = await openInvitationEmails(sql, kms, KEY_ARN, [idOther]);
+      expect(openedOther.get(idOther)).toBe("other@example.test");
     });
   });
 });

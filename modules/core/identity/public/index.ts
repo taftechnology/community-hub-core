@@ -1,5 +1,10 @@
 export { IdentityError } from "../domain/error.js";
-export { OtpMailUnavailable, rejectingOtpMail, type OtpMail } from "../domain/otp-mail.js";
+export {
+  OtpMailUnavailable,
+  rejectingOtpMail,
+  type OtpMail,
+  type OtpMailPurpose,
+} from "../domain/otp-mail.js";
 export {
   rejectingSecondFactorNotice,
   SecondFactorNoticeUnavailable,
@@ -58,6 +63,18 @@ export {
   type ReadOwnProfileInput,
   type UpdateOwnNameInput,
 } from "../infrastructure/account-profile.js";
+export {
+  cancelEmailChange,
+  confirmEmailChange,
+  startEmailChange,
+  type CancelEmailChangeInput,
+  type ConfirmEmailChangeInput,
+  type ConfirmEmailChangeResult,
+  type EmailChangeMailDeps,
+  type EmailChangeMailLogFields,
+  type StartEmailChangeInput,
+  type StartEmailChangeResult,
+} from "../infrastructure/email-change.js";
 export {
   closeInvitationEmail,
   createInvitationEmail,
