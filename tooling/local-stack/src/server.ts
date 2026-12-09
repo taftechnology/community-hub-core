@@ -16,6 +16,7 @@ import {
 import {
   bindServices,
   buildRoutes,
+  loadOpsStatic,
   startServer,
   type ServiceEnv,
 } from "@community-hub/api/local-seams";
@@ -155,6 +156,8 @@ export type LocalStackOptions = {
   proxyPort?: number;
   /** `http://127.0.0.1:<port>` of a server for the admin build. Left out, the admin name is not served. */
   adminUpstream?: string;
+  /** A built ops console (a folder holding `index.html`). Left out, the ops name serves the API only. */
+  opsStaticDir?: string;
 };
 
 export type LocalStack = {
@@ -261,7 +264,10 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
           : Promise.resolve(value);
       },
     });
-    const routes = buildRoutes(bound, []);
+    const routes = buildRoutes(
+      bound,
+      options.opsStaticDir === undefined ? [] : loadOpsStatic(options.opsStaticDir),
+    );
 
     const openSql = <R extends Role>(role: R): RoleSql[R] => {
       const target = {

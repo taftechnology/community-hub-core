@@ -17,3 +17,5 @@ export {
   type ProvisionOwnerDeps,
   type ProvisionOwnerResult,
 } from "./provision-owner.js";
+export { loadOpsStatic } from "./ops-static.js";
+export { runOpsOperator } from "./ops-operator.js";
