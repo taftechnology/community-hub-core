@@ -4268,6 +4268,13 @@ describe("recordPlatformOperatorEvent", () => {
     { action: "community_suspend", org: true, community: true, ticket: true },
     { action: "community_unsuspend", org: true, community: true, ticket: true },
     { action: "billing_reconcile", org: true, community: false, ticket: true },
+    { action: "price_tag", org: false, community: false, ticket: true },
+    { action: "price_create", org: false, community: false, ticket: true },
+    { action: "price_change", org: false, community: false, ticket: true },
+    { action: "price_sync", org: false, community: false, ticket: true },
+    { action: "tax_settings_change", org: false, community: false, ticket: true },
+    { action: "tax_rate_apply", org: true, community: false, ticket: true },
+    { action: "setup_fee_mark_paid", org: true, community: false, ticket: true },
   ];
 
   it.each(cases)("writes $action with its targets and nothing else", async (c) => {
@@ -4363,6 +4370,25 @@ describe("recordPlatformOperatorEvent", () => {
       { action: "billing_reconcile", targetOrganisationId: newId(), ticketReference: "has space" },
       // ids are not uuids
       { action: "organisation_update", targetOrganisationId: "Example Parish" },
+      // the price actions: a ticket is required, and only the last two take an organisation
+      { action: "price_tag" },
+      { action: "price_create" },
+      { action: "price_change" },
+      { action: "price_sync" },
+      { action: "tax_settings_change" },
+      { action: "tax_rate_apply", ticketReference: "OPS-1234" },
+      { action: "setup_fee_mark_paid", ticketReference: "OPS-1234" },
+      { action: "price_change", targetOrganisationId: newId(), ticketReference: "OPS-1234" },
+      { action: "price_sync", targetOrganisationId: newId(), ticketReference: "OPS-1234" },
+      { action: "tax_settings_change", targetOrganisationId: newId(), ticketReference: "OPS-1234" },
+      { action: "price_change", targetCommunityId: newId(), ticketReference: "OPS-1234" },
+      {
+        action: "tax_rate_apply",
+        targetOrganisationId: newId(),
+        targetCommunityId: newId(),
+        ticketReference: "OPS-1234",
+      },
+      { action: "setup_fee_mark_paid", targetOrganisationId: newId(), ticketReference: "no" },
     ];
     for (const input of bad) {
       let error: unknown;

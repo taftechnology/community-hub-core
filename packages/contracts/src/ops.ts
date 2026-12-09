@@ -513,6 +513,13 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   community_suspend: "Community suspended",
   community_unsuspend: "Community unsuspended",
   billing_reconcile: "Billing reconciled",
+  price_tag: "Price tagged",
+  price_create: "Price created",
+  price_change: "Price changed",
+  price_sync: "Price synced",
+  tax_settings_change: "GST settings changed",
+  tax_rate_apply: "GST rate applied",
+  setup_fee_mark_paid: "Setup fee marked paid",
 };
 
 export function operatorActionLabel(action: string): string {

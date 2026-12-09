@@ -307,6 +307,13 @@ const PLATFORM_ACTIONS = {
   community_suspend: [true, true, true],
   community_unsuspend: [true, true, true],
   billing_reconcile: [true, false, true],
+  price_tag: [false, false, true],
+  price_create: [false, false, true],
+  price_change: [false, false, true],
+  price_sync: [false, false, true],
+  tax_settings_change: [false, false, true],
+  tax_rate_apply: [true, false, true],
+  setup_fee_mark_paid: [true, false, true],
 } as const;
 
 describe("operator events for platform actions in the database", () => {

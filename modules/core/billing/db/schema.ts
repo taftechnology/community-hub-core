@@ -3,6 +3,7 @@ import {
   boolean,
   check,
   foreignKey,
+  index,
   integer,
   text,
   timestamp,
@@ -48,6 +49,17 @@ export function billingTables(platform: PgSchema, refs: { organisationId: PgColu
         withTimezone: true,
         mode: "date",
       }),
+      // The Price of the subscription as last applied. An ID, not personal data.
+      stripePriceId: text("stripe_price_id"),
+      setupFeePaidAt: timestamp("setup_fee_paid_at", {
+        withTimezone: true,
+        mode: "date",
+      }),
+      checkoutSessionId: text("checkout_session_id"),
+      checkoutSessionExpiresAt: timestamp("checkout_session_expires_at", {
+        withTimezone: true,
+        mode: "date",
+      }),
     },
     (t) => [
       foreignKey({
@@ -58,6 +70,10 @@ export function billingTables(platform: PgSchema, refs: { organisationId: PgColu
       unique("billing_accounts_stripe_customer_id_unique").on(t.stripeCustomerId),
       unique("billing_accounts_stripe_subscription_id_unique").on(t.stripeSubscriptionId),
       check("billing_accounts_mode", sql`${t.mode} in ('self_serve', 'invoiced')`),
+      check(
+        "billing_accounts_checkout_session_pair",
+        sql`(${t.checkoutSessionId} is null) = (${t.checkoutSessionExpiresAt} is null)`,
+      ),
     ],
   );
 
@@ -107,10 +123,60 @@ export function billingTables(platform: PgSchema, refs: { organisationId: PgColu
     ],
   );
 
+  // Append-only: UPDATE, DELETE and TRUNCATE are revoked from the platform role (migration).
+  const planPrices = platform.table(
+    "plan_prices",
+    {
+      id: uuid("id").primaryKey(),
+      priceKey: text("price_key").notNull(),
+      amountMinor: integer("amount_minor").notNull(),
+      currency: text("currency").notNull(),
+      stripePriceId: text("stripe_price_id").notNull(),
+      previousStripePriceId: text("previous_stripe_price_id"),
+      reason: text("reason").notNull(),
+      // No foreign key: the operator is an identity row.
+      operatorUserId: uuid("operator_user_id").notNull(),
+      createdAt: timestamp("created_at", {
+        withTimezone: true,
+        mode: "date",
+      }).notNull(),
+    },
+    (t) => [
+      check("plan_prices_price_key", sql`${t.priceKey} in ('starter', 'growth', 'setup_fee')`),
+      check(
+        "plan_prices_amount_minor",
+        sql`${t.amountMinor} >= 1 and ${t.amountMinor} <= 10000000`,
+      ),
+      check("plan_prices_currency", sql`${t.currency} = 'AUD'`),
+      check("plan_prices_reason", sql`${t.reason} in ('tagged', 'created', 'changed', 'synced')`),
+      index("plan_prices_key_created_idx").on(t.priceKey, t.createdAt.desc(), t.id.desc()),
+    ],
+  );
+
+  // Insert only: UPDATE, DELETE and TRUNCATE are revoked from the platform role (migration).
+  const stripeProducts = platform.table(
+    "stripe_products",
+    {
+      priceKey: text("price_key").primaryKey(),
+      stripeProductId: text("stripe_product_id").notNull(),
+      createdAt: timestamp("created_at", {
+        withTimezone: true,
+        mode: "date",
+      }).notNull(),
+    },
+    (t) => [
+      check("stripe_products_price_key", sql`${t.priceKey} in ('starter', 'growth', 'setup_fee')`),
+    ],
+  );
+
   return {
     billingAccounts,
     billingSettings,
     billingStripeEvents,
+    planPrices,
+    stripeProducts,
+    plan_prices: planPrices,
+    stripe_products: stripeProducts,
     billing_accounts: billingAccounts,
     billing_settings: billingSettings,
     billing_stripe_events: billingStripeEvents,

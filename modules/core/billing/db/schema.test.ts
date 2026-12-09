@@ -51,3 +51,21 @@ describe("0010 migration text checks", () => {
     expect(statements).toHaveLength(4);
   });
 });
+
+describe("plan prices migration text checks", () => {
+  it("revokes UPDATE, DELETE and TRUNCATE on both new tables, grants nothing and touches no app table", () => {
+    const files = readdirSync(DRIZZLE).filter(
+      (name) => name.endsWith("_plan_prices.sql") && /^\d{4}_/.test(name),
+    );
+    expect(files).toHaveLength(1);
+    const sql = readFileSync(path.join(DRIZZLE, files[0]!), "utf8");
+    expect(sql).toContain("REVOKE UPDATE, DELETE, TRUNCATE ON platform.plan_prices FROM platform;");
+    expect(sql).toContain(
+      "REVOKE UPDATE, DELETE, TRUNCATE ON platform.stripe_products FROM platform;",
+    );
+    expect(sql).not.toMatch(/\bGRANT\b/i);
+    expect(sql).not.toMatch(/"?app"?\./i);
+    // nothing is dropped from a table: only the two operator_events checks are replaced
+    expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
+  });
+});

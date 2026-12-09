@@ -45,6 +45,8 @@ const billingRows = billingTables(platform, { organisationId: organisations.id }
 export const billingAccounts = billingRows.billingAccounts;
 export const billingSettings = billingRows.billingSettings;
 export const billingStripeEvents = billingRows.billingStripeEvents;
+export const planPrices = billingRows.planPrices;
+export const stripeProducts = billingRows.stripeProducts;
 
 const identityRows = identityTables(identity);
 
