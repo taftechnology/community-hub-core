@@ -34,6 +34,7 @@ export function identityTables(identity: PgSchema) {
       email: bytea("email").notNull(),
       emailBidx: bytea("email_bidx").notNull(),
       setupCodeRequiredAt: tz("setup_code_required_at"),
+      name: bytea("name"),
     },
     (t) => [
       unique("users_email_bidx_unique").on(t.emailBidx),
@@ -390,6 +391,30 @@ export function identityTables(identity: PgSchema) {
     ],
   );
 
+  const emailChanges = identity.table(
+    "email_changes",
+    {
+      id: uuid("id").primaryKey(),
+      userId: uuid("user_id")
+        .notNull()
+        .references(() => users.id),
+      newEmail: bytea("new_email"),
+      newEmailBidx: bytea("new_email_bidx"),
+      codeHash: bytea("code_hash").notNull(),
+      attempts: integer("attempts").notNull().default(0),
+      expiresAt: tz("expires_at").notNull(),
+      consumedAt: tz("consumed_at"),
+      createdAt: tz("created_at").notNull(),
+    },
+    (t) => [
+      check("email_changes_attempts", sql`${t.attempts} >= 0 and ${t.attempts} <= 5`),
+      uniqueIndex("email_changes_live_user")
+        .on(t.userId)
+        .where(sql`${t.consumedAt} is null`),
+      index("email_changes_user_id_created_at_idx").on(t.userId, t.createdAt),
+    ],
+  );
+
   return {
     users,
     identityKeys,
@@ -406,5 +431,6 @@ export function identityTables(identity: PgSchema) {
     supportResetRecords,
     setupCodes,
     sessionEvents,
+    emailChanges,
   };
 }
