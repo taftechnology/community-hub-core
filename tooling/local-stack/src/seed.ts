@@ -30,6 +30,13 @@ export const STARTER_PLAN = {
   ],
 } as const;
 
+/** The second plan, so there is something to tag Prices for. Same entitlements as Starter. */
+export const GROWTH_PLAN = {
+  key: "growth",
+  lookupKey: "growth_monthly",
+  trialEligible: false,
+} as const;
+
 /**
  * Puts a rehearsal database in the state `billing-admin settings`, `plan` and `seed-test-catalogue`
  * leave a staging one in. It calls the same functions those commands call, in their order (the tax
@@ -63,6 +70,17 @@ export async function seedBilling(platform: PlatformSql, stripe: StripeBilling):
   await setPlanBilling(platform, STARTER_PLAN.key, {
     stripeLookupKey: STARTER_PLAN.lookupKey,
     trialEligible: STARTER_PLAN.trialEligible,
+  });
+
+  // Growth, with Starter's entitlements, so the ops console can tag Prices for a plan that is not
+  // the one every rehearsal organisation is on. Not trial-eligible; the fake settles a payment at once.
+  await upsertPlan(platform, {
+    key: GROWTH_PLAN.key,
+    entitlements: STARTER_PLAN.entitlements.map((key) => ({ key, limit: null })),
+  });
+  await setPlanBilling(platform, GROWTH_PLAN.key, {
+    stripeLookupKey: GROWTH_PLAN.lookupKey,
+    trialEligible: GROWTH_PLAN.trialEligible,
   });
 
   const settings = await currentSettings(platform);

@@ -30,6 +30,8 @@ export type PriceOperationErrorCode =
   | "stripe_ahead"
   | "price_exists"
   | "not_tagged"
+  // The plan has no Stripe lookup key: Stripe is not called and nothing is written.
+  | "no_lookup_key"
   | "settings_missing"
   | "unsupported_price"
   | "no_active_price"
@@ -82,18 +84,18 @@ async function tryLock(tx: TransactionSql, priceKey: PlanPriceKey): Promise<bool
   return rows[0]!.locked;
 }
 
-async function lookupKeyFor(tx: Sql | TransactionSql, priceKey: PlanPriceKey): Promise<string> {
+// The plan's Stripe lookup key, or null when the plan has no row or no key.
+async function lookupKeyFor(
+  tx: Sql | TransactionSql,
+  priceKey: PlanPriceKey,
+): Promise<string | null> {
   if (priceKey === "setup_fee") {
     return "setup_fee";
   }
   const rows = await tx<{ stripe_lookup_key: string | null }[]>`
     select stripe_lookup_key from platform.plans where key = ${priceKey}
   `;
-  const key = rows[0]?.stripe_lookup_key;
-  if (!key) {
-    throw new Error(`plan ${priceKey} has no Stripe lookup key`);
-  }
-  return key;
+  return rows[0]?.stripe_lookup_key || null;
 }
 
 function validAmount(amountMinor: number): boolean {
@@ -181,6 +183,7 @@ export type TagStatus =
   | "tagged"
   | "unchanged"
   | "no_active_price"
+  | "no_lookup_key"
   | "unsupported_price"
   | "price_busy"
   | "stripe_failed"
@@ -223,6 +226,9 @@ async function tagOne(
     return "price_busy";
   }
   const lookupKey = await lookupKeyFor(tx, priceKey);
+  if (lookupKey === null) {
+    return "no_lookup_key";
+  }
   const price = await stripeCall(() => deps.stripe.findPriceByLookupKey(lookupKey));
   if (price === null) {
     return "no_active_price";
@@ -335,6 +341,9 @@ async function writePrice(
         throw new Refused("price_busy");
       }
       const lookupKey = await lookupKeyFor(tx, priceKey);
+      if (lookupKey === null) {
+        throw new Refused("no_lookup_key");
+      }
       const checked = await check(tx, lookupKey);
       const settings = await currentSettings(tx);
       if (settings === null) {
@@ -384,7 +393,8 @@ async function writePrice(
 
 export interface SyncRow {
   readonly priceKey: PlanPriceKey;
-  readonly lookupKey: string;
+  // Null for a plan with no Stripe lookup key: then `stripe` is null and `differs` is false.
+  readonly lookupKey: string | null;
   // The active Stripe Price, or null when Stripe has none for the key.
   readonly stripe: {
     readonly priceId: string;
@@ -405,6 +415,16 @@ export async function previewSync(
   const rows: SyncRow[] = [];
   for (const priceKey of PLAN_PRICE_KEYS) {
     const lookupKey = await lookupKeyFor(deps.sql, priceKey);
+    if (lookupKey === null) {
+      rows.push({
+        priceKey,
+        lookupKey: null,
+        stripe: null,
+        latest: await latestPlanPrice(deps.sql, priceKey),
+        differs: false,
+      });
+      continue;
+    }
     const price = await deps.stripe.findPriceByLookupKey(lookupKey);
     const latest = await latestPlanPrice(deps.sql, priceKey);
     rows.push({
@@ -444,6 +464,9 @@ export async function recordSync(
         throw new Refused("price_busy");
       }
       const lookupKey = await lookupKeyFor(tx, priceKey);
+      if (lookupKey === null) {
+        throw new Refused("no_lookup_key");
+      }
       const active = await stripeCall(() => deps.stripe.findPriceByLookupKey(lookupKey));
       if (active === null || active.id !== input.stripePriceId) {
         throw new Refused("price_changed");

@@ -29,6 +29,7 @@ import {
   recordPlatformOperatorEvent,
   verifyPasskeyAssertion,
 } from "@community-hub/identity";
+import { opsBillingPricesSyncResponse } from "@community-hub/contracts/ops";
 import { withRequest } from "@community-hub/kernel";
 
 import type { GateRoute } from "./gate.js";
@@ -661,6 +662,7 @@ describe("the error answers", () => {
     ["stripe_ahead", 409],
     ["same_amount", 409],
     ["not_tagged", 409],
+    ["no_lookup_key", 409],
     ["price_exists", 409],
     ["no_active_price", 409],
     ["settings_missing", 409],
@@ -684,6 +686,62 @@ describe("the error answers", () => {
     expect((await call(WRITES[1]!.path, WRITES[1]!.body)).status).toBe(409);
     mRecord.mockResolvedValue({ ok: false, error: "price_changed" });
     expect((await call(WRITES[3]!.path, WRITES[3]!.body)).status).toBe(409);
+  });
+
+  it("answers 409 no_lookup_key for create, change and sync record", async () => {
+    for (const [index, operation] of [
+      [1, mCreate],
+      [2, mChange],
+      [3, mRecord],
+    ] as const) {
+      operation.mockResolvedValue({ ok: false, error: "no_lookup_key" } as never);
+      const write = WRITES[index]!;
+      const answer = await call(write.path, write.body);
+      expect(answer.status, write.path).toBe(409);
+      expect(JSON.parse(answer.text), write.path).toEqual({ error: "no_lookup_key" });
+    }
+  });
+
+  it("answers the tag with 200 and a no_lookup_key status for the keyless plan", async () => {
+    mTag.mockResolvedValue({
+      results: [
+        { priceKey: "starter", status: "tagged" },
+        { priceKey: "growth", status: "no_lookup_key" },
+        { priceKey: "setup_fee", status: "tagged" },
+      ],
+    });
+    const answer = await call(WRITES[0]!.path, WRITES[0]!.body);
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({
+      results: [
+        { priceKey: "starter", status: "tagged" },
+        { priceKey: "growth", status: "no_lookup_key" },
+        { priceKey: "setup_fee", status: "tagged" },
+      ],
+    });
+  });
+
+  it("a bad passkey assertion on a keyless plan answers fresh_required, before the key is looked at", async () => {
+    mPlanBilling.mockResolvedValue({ stripeLookupKey: null, trialEligible: false });
+    mVerify.mockResolvedValue(null as never);
+    for (const index of [1, 2, 3]) {
+      mEvent.mockClear();
+      const write = WRITES[index]!;
+      const body = { ...write.body, priceKey: "growth" };
+      const answer = await call(write.path, body);
+      expect(answer.status, write.path).toBe(403);
+      expect(JSON.parse(answer.text), write.path).toEqual({ error: "fresh_required" });
+      expect(mEvent).not.toHaveBeenCalled();
+      expect(write.operation()).not.toHaveBeenCalled();
+    }
+  });
+
+  it("an operation that throws something other than a refusal still answers 503 unavailable", async () => {
+    mChange.mockRejectedValue(new Error("plan growth has no Stripe lookup key"));
+    const answer = await call(WRITES[2]!.path, WRITES[2]!.body);
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text)).toEqual({ error: "unavailable" });
+    expect(logged).toEqual(["ops_billing_failed:price_change:operation"]);
   });
 
   it("answers the tag results with their per-key status", async () => {
@@ -890,6 +948,19 @@ describe("the reads", () => {
         },
       ],
     });
+  });
+
+  it("prices/sync answers a keyless plan's row with a null lookup key and parses against the contract", async () => {
+    mPreview.mockResolvedValue([
+      { priceKey: "growth", lookupKey: null, stripe: null, latest: null, differs: false },
+    ]);
+    const answer = await call(`${P}/prices/sync`, {});
+    expect(answer.status).toBe(200);
+    const body = JSON.parse(answer.text);
+    expect(body).toEqual({
+      rows: [{ priceKey: "growth", lookupKey: null, stripe: null, latest: null, differs: false }],
+    });
+    expect(opsBillingPricesSyncResponse.safeParse(body).success).toBe(true);
   });
 
   it("settings/get answers the current row, or null", async () => {

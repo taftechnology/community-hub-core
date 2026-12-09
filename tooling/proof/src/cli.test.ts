@@ -1,23 +1,29 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { readFileSync } from "node:fs";
 import { PassThrough } from "node:stream";
+import { fileURLToPath } from "node:url";
 
 import {
   askHidden,
   main,
   readCommunitySlug,
   readSetupCode,
+  realDevDeps,
   realRehearseDeps,
   REHEARSE_BUILD_ARGS,
+  runDev,
   runRehearse,
+  type DevEntry,
   type RehearseEntry,
 } from "./cli.js";
+import type { RawWriter } from "./dev-local.js";
 import { clearKnownValues, refusedKinds } from "./filter.js";
 import { InvalidCommunitySlug } from "./live.js";
 import type { Out } from "./out.js";
 
 // Counts how often the rehearsal's modules (which need a built workspace) are loaded at all.
-const loaded = vi.hoisted(() => ({ rehearse: 0, stack: 0 }));
+const loaded = vi.hoisted(() => ({ rehearse: 0, stack: 0, dev: 0, devStack: 0 }));
 vi.mock("./rehearse.js", () => {
   loaded.rehearse += 1;
   return { rehearseCommand: vi.fn() };
@@ -25,6 +31,14 @@ vi.mock("./rehearse.js", () => {
 vi.mock("./rehearse-stack.js", () => {
   loaded.stack += 1;
   return { startRealStack: vi.fn() };
+});
+vi.mock("./dev-local.js", () => {
+  loaded.dev += 1;
+  return { devCommand: vi.fn() };
+});
+vi.mock("./dev-stack.js", () => {
+  loaded.devStack += 1;
+  return { startRealDevStack: vi.fn() };
 });
 
 function recordingOut() {
@@ -134,9 +148,9 @@ describe("the rehearsal's modules", () => {
   it("are not loaded by importing the CLI or by any command but rehearse", async () => {
     // preflight, run, go, selftest and report need no built workspace. The usage line is the one
     // command that can run here with no AWS, no browser and no state.
-    expect(loaded).toEqual({ rehearse: 0, stack: 0 });
+    expect(loaded).toEqual({ rehearse: 0, stack: 0, dev: 0, devStack: 0 });
     expect(await main([])).toBe(2);
-    expect(loaded).toEqual({ rehearse: 0, stack: 0 });
+    expect(loaded).toEqual({ rehearse: 0, stack: 0, dev: 0, devStack: 0 });
   });
 
   it("are loaded only after the build, by rehearse", async () => {
@@ -209,6 +223,195 @@ describe("the API's request log during a rehearsal", () => {
       await deps.startStack(
         { add: (step) => void steps.push(step), run: async () => undefined },
         out,
+      );
+      console.log('{"msg":"request","requestId":"synthetic"}');
+      expect(reached).toEqual([]);
+      for (const step of steps.reverse()) {
+        await step();
+      }
+      console.log("after");
+      expect(reached).toEqual([["after"]]);
+    } finally {
+      console.log = original;
+    }
+  });
+});
+
+describe("the dev command's modules", () => {
+  it("are loaded only after the build, by dev", async () => {
+    const order: string[] = [];
+    const { out, lines } = recordingOut();
+    const raw: RawWriter = { write: () => undefined };
+    let given: unknown[] = [];
+    const entry: DevEntry = {
+      build: async () => {
+        order.push("build");
+        return true;
+      },
+      load: async () => {
+        order.push("load");
+        return async (...args) => {
+          order.push("run");
+          given = args;
+          return 0;
+        };
+      },
+    };
+    expect(await runDev(out, raw, entry)).toBe(0);
+    expect(order).toEqual(["build", "load", "run"]);
+    expect(given).toEqual([out, raw]);
+    expect(lines).toEqual(["building"]);
+  });
+
+  it("refuse with the one word build when the build fails, and load nothing", async () => {
+    const { out, lines } = recordingOut();
+    let didLoad = false;
+    const entry: DevEntry = {
+      build: async () => false,
+      load: async () => {
+        didLoad = true;
+        return async () => 0;
+      },
+    };
+    expect(await runDev(out, { write: () => undefined }, entry)).toBe(1);
+    expect(lines).toEqual(["building", "build"]);
+    expect(didLoad).toBe(false);
+  });
+
+  it("refuse with the one word build when loading them fails, with no stack and no path", async () => {
+    const { out, lines } = recordingOut();
+    const entry: DevEntry = {
+      build: async () => true,
+      load: async () => {
+        throw new Error("ERR_MODULE_NOT_FOUND /Users/someone/apps/api/dist/local-seams.js");
+      },
+    };
+    expect(await runDev(out, { write: () => undefined }, entry)).toBe(1);
+    expect(lines).toEqual(["building", "build"]);
+  });
+});
+
+describe("who gets the unfiltered writer", () => {
+  function spyStdout() {
+    const written: string[] = [];
+    const spy = vi.spyOn(process.stdout, "write").mockImplementation(((text: string) => {
+      written.push(String(text));
+      return true;
+    }) as never);
+    return { written, restore: () => spy.mockRestore() };
+  }
+
+  it("is built, and given, by dev alone", async () => {
+    const seen: unknown[][] = [];
+    const raw: RawWriter = { write: () => undefined };
+    let made = 0;
+    const entry: DevEntry = {
+      build: async () => true,
+      load:
+        async () =>
+        async (...args) => {
+          seen.push(args);
+          return 0;
+        },
+    };
+    const stdout = spyStdout();
+    try {
+      expect(
+        await main(["dev"], {
+          dev: entry,
+          makeRaw: () => {
+            made += 1;
+            return raw;
+          },
+        }),
+      ).toBe(0);
+    } finally {
+      stdout.restore();
+    }
+    expect(made).toBe(1);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.[1]).toBe(raw);
+  });
+
+  it("is not built for rehearse, and rehearse's output stays filtered", async () => {
+    let made = 0;
+    const runs: unknown[][] = [];
+    const entry: RehearseEntry = {
+      build: async () => true,
+      load:
+        async () =>
+        async (...args) => {
+          runs.push(args);
+          (args[1] as Out).log(
+            "https://admin.localhost/ proof-owner-abcdefgh@inbox.proof.localhost",
+          );
+          return 0;
+        },
+    };
+    const stdout = spyStdout();
+    try {
+      expect(
+        await main(["rehearse"], {
+          rehearse: entry,
+          makeRaw: () => {
+            made += 1;
+            return { write: () => undefined };
+          },
+        }),
+      ).toBe(0);
+    } finally {
+      stdout.restore();
+    }
+    expect(made).toBe(0);
+    expect(runs[0]).toHaveLength(2);
+    expect(stdout.written.join("")).toContain("[line withheld");
+    expect(stdout.written.join("")).not.toContain("admin.localhost");
+  });
+
+  it("is not built for report, the usage line, or a refused dev argument", async () => {
+    let made = 0;
+    const hooks = {
+      makeRaw: () => {
+        made += 1;
+        return { write: () => undefined };
+      },
+    };
+    const stdout = spyStdout();
+    try {
+      expect(await main([], hooks)).toBe(2);
+      expect(await main(["dev", "--target", "staging"], hooks)).toBe(2);
+      expect(await main(["report"], hooks)).toBe(0);
+    } finally {
+      stdout.restore();
+    }
+    expect(made).toBe(0);
+  });
+
+  it("is built in the dev branch of main and nowhere else in cli.ts", () => {
+    const source = readFileSync(fileURLToPath(new URL("./cli.ts", import.meta.url)), "utf8");
+    expect(source.match(/hooks\.makeRaw/g)).toHaveLength(1);
+    const dev = source.indexOf('if (command === "dev")');
+    const next = source.indexOf('if (command === "go")');
+    const at = source.indexOf("hooks.makeRaw");
+    expect(dev).toBeGreaterThan(-1);
+    expect(at).toBeGreaterThan(dev);
+    expect(at).toBeLessThan(next);
+  });
+});
+
+describe("the API's request log during dev", () => {
+  it("is silenced while the stack runs, and restored when it comes down", async () => {
+    const original = console.log;
+    const reached: unknown[][] = [];
+    console.log = (...args: unknown[]) => void reached.push(args);
+    const steps: (() => void | Promise<void>)[] = [];
+    try {
+      const deps = realDevDeps(async () => ({}) as never);
+      const { out } = recordingOut();
+      await deps.startStack(
+        { add: (step) => void steps.push(step), run: async () => undefined },
+        out,
+        undefined,
       );
       console.log('{"msg":"request","requestId":"synthetic"}');
       expect(reached).toEqual([]);

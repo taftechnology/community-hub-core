@@ -464,6 +464,11 @@ export const PRICE_PLAN_NAMES: Record<string, string> = {
   setup_fee: "Setup fee",
 };
 export const PRICES_NO_LOOKUP_KEY = "None";
+// The Actions cell of a plan with no Stripe lookup key: the command is shown as code.
+export const PRICES_NO_LOOKUP_KEY_COMMAND = "billing-admin plan";
+export const PRICES_NO_LOOKUP_KEY_BEFORE = "No Stripe lookup key. Set it with ";
+export const PRICES_NO_LOOKUP_KEY_AFTER = ".";
+export const PRICES_NO_LOOKUP_KEY_TEXT = `${PRICES_NO_LOOKUP_KEY_BEFORE}${PRICES_NO_LOOKUP_KEY_COMMAND}${PRICES_NO_LOOKUP_KEY_AFTER}`;
 export function olderPriceText(count: number): string {
   return count === 1 ? "1 subscription" : `${count} subscriptions`;
 }
@@ -490,6 +495,7 @@ export const TAG_STATUS_WORDS: Record<string, string> = {
   tagged: "tagged",
   unchanged: "already tagged",
   no_active_price: "Stripe has no active Price for it",
+  no_lookup_key: "it has no Stripe lookup key. Set it with billing-admin plan.",
   unsupported_price: "Stripe's Price is not one the console can manage",
   price_busy: "another change is running, try again in a minute",
   stripe_failed: "Stripe did not accept the change",
@@ -530,6 +536,7 @@ export const PRICE_CREATED_MESSAGE = "Done. The price is created.";
 export const SYNC_HEADING = "Stripe compared with this console";
 export const SYNC_MATCH_MESSAGE = "Matches Stripe.";
 export const SYNC_NO_STRIPE_MESSAGE = "Stripe has no active Price for this lookup key.";
+export const SYNC_NO_LOOKUP_KEY_MESSAGE = "No lookup key";
 export const SYNC_UNSUPPORTED_MESSAGE =
   "Stripe's Price is not a plain monthly or one-off AUD amount, so it cannot be recorded here.";
 export const SYNC_LOADING_MESSAGE = "Reading Stripe.";
@@ -627,6 +634,8 @@ export const BILLING_ERROR_MESSAGES: Record<string, string> = {
     "Stripe's Price for this plan is not one the console can manage. Change it in the Stripe Dashboard.",
   already_paid: "The setup fee is already marked paid.",
   no_active_price: "Stripe has no active Price for this plan.",
+  no_lookup_key:
+    "This plan has no Stripe lookup key yet. Set it with billing-admin plan, then try again.",
   settings_missing: "There are no GST settings yet. Change the GST settings first.",
   not_linked: "This organisation has no Stripe subscription to change.",
   not_found: "No billing record was found.",
