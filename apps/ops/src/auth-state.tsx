@@ -31,6 +31,15 @@ export type OperatorCaps = {
   audit: boolean;
 };
 
+// What the operator may do with plan prices and billing, read from `GET /v1/ops/me`. The API
+// enforces each again on every request: this only decides which controls are shown.
+export type BillingCaps = {
+  view: boolean;
+  edit: boolean;
+};
+
+export const NO_BILLING_CAPS: BillingCaps = { view: false, edit: false };
+
 export type AuthContextValue = {
   status: AuthStatus;
   message?: string | undefined;
@@ -47,6 +56,10 @@ export type AuthContextValue = {
   communityCaps?: CommunityCaps | undefined;
   // What it grants for operators. Undefined until it has been read; nothing is shown until then.
   operatorCaps?: OperatorCaps | undefined;
+  // What it grants for plan prices and billing. Undefined until it has been read; nothing is shown
+  // until then.
+  canViewBilling?: boolean | undefined;
+  canEditBilling?: boolean | undefined;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);

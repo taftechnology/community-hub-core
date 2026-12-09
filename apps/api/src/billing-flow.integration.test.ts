@@ -4,6 +4,8 @@ import { fileURLToPath } from "node:url";
 import { bootstrapOwner, grantRole } from "@community-hub/access";
 import { addMember } from "@community-hub/access/testing";
 import {
+  BillingUnavailable,
+  claimCheckoutSlot,
   insertSettings,
   setMode,
   type CreateCheckoutSessionInput,
@@ -110,18 +112,54 @@ describe("billing flow (two organisations)", () => {
     const checkoutSessionCalls: CreateCheckoutSessionInput[] = [];
     const portalSessionCalls: CreatePortalSessionInput[] = [];
 
+    // A test can hold a create call (a barrier) or make it fail, by setting this.
+    let createHook: ((input: CreateCheckoutSessionInput) => Promise<void>) | null = null;
+    const expireCalls: string[] = [];
+    let expireAnswer: { expired: boolean } = { expired: true };
+    let statusAnswer: "open" | "complete" | "expired" = "expired";
+    const sessionIdFor = (input: CreateCheckoutSessionInput) =>
+      `cs_${input.idempotencyKey.split(":").pop()}`;
+
     const fakePort: StripeBilling = {
       createCheckoutSession: vi.fn(async (input: CreateCheckoutSessionInput) => {
         checkoutSessionCalls.push(input);
-        return { url: "https://checkout.stripe.com/pay/cs_test_two_org" };
+        if (createHook !== null) {
+          await createHook(input);
+        }
+        return { id: sessionIdFor(input), url: "https://checkout.stripe.com/pay/cs_test_two_org" };
       }),
       createPortalSession: vi.fn(async (input: CreatePortalSessionInput) => {
         portalSessionCalls.push(input);
         return { url: "https://billing.stripe.com/p/session/portal_test_two_org" };
       }),
       findPriceByLookupKey: vi.fn(async (priceKey: string): Promise<StripePrice | null> => {
+        if (priceKey === "setup_fee") {
+          return {
+            id: "price_setup_fee",
+            lookupKey: priceKey,
+            productId: "prod_fee",
+            currency: "aud",
+            planKeyTag: "setup_fee",
+            unitAmount: 5000,
+            recurring: false,
+            interval: null,
+            intervalCount: null,
+            taxBehavior: "exclusive",
+          };
+        }
         if (priceKey === lookupKey) {
-          return { id: "price_two_org_123", lookupKey: priceKey };
+          return {
+            id: "price_two_org_123",
+            lookupKey: priceKey,
+            productId: "prod_two_org",
+            currency: "aud",
+            planKeyTag: null,
+            unitAmount: 1000,
+            recurring: true,
+            interval: "month",
+            intervalCount: 1,
+            taxBehavior: "exclusive",
+          };
         }
         return null;
       }),
@@ -133,6 +171,15 @@ describe("billing flow (two organisations)", () => {
       subscriptionForInvoice: vi.fn(),
       ensureProduct: vi.fn(),
       ensurePrice: vi.fn(),
+      createPlatformPrice: vi.fn(),
+      updatePriceMetadata: vi.fn(),
+      createPlatformProduct: vi.fn(),
+      checkoutSessionLineItems: vi.fn(),
+      expireCheckoutSession: vi.fn(async (sessionId: string) => {
+        expireCalls.push(sessionId);
+        return expireAnswer;
+      }),
+      checkoutSessionStatus: vi.fn(async () => statusAnswer),
       verifyEvent: vi.fn(),
     };
 
@@ -174,6 +221,29 @@ describe("billing flow (two organisations)", () => {
     ): Promise<Response> {
       return withRequest({ requestId }, async () =>
         handler(request(pathName, body, token), { billing: "exempt", pattern: pathName }),
+      );
+    }
+
+    async function slotOf(
+      orgId: string,
+    ): Promise<{ checkout_session_id: string | null; checkout_session_expires_at: Date | null }> {
+      const rows = await platform<
+        { checkout_session_id: string | null; checkout_session_expires_at: Date | null }[]
+      >`
+        select checkout_session_id, checkout_session_expires_at
+        from platform.billing_accounts
+        where organisation_id = ${orgId}::uuid
+      `;
+      return rows[0]!;
+    }
+
+    async function checkoutAs(token: string, slug: string, requestId: string): Promise<Response> {
+      return call(
+        checkoutRoute!.handle,
+        checkoutRoute!.pattern,
+        { communitySlug: slug, planKey },
+        token,
+        requestId,
       );
     }
 
@@ -340,6 +410,12 @@ describe("billing flow (two organisations)", () => {
       const checkoutArg = checkoutSessionCalls[0];
       expect(checkoutArg?.organisationId).toBe(orgAId);
       expect(checkoutArg?.idempotencyKey).toBe(`checkout:${orgAId}:${REQUEST_ID}`);
+      // The setup fee is unpaid, so it rides along with its own tax rate.
+      expect(checkoutArg?.extraLineItems).toEqual([
+        { priceId: "price_setup_fee", taxRateId: "txr_test_flow" },
+      ]);
+      const slotA = await slotOf(orgAId);
+      expect(slotA.checkout_session_id).toBe(`cs_${REQUEST_ID}`);
 
       // Test 6: Status for A called by User A (owner) -> full object with billing.view
       const statusARes = await call(
@@ -392,6 +468,265 @@ describe("billing flow (two organisations)", () => {
       );
       expect(memberCrossRes.status).toBe(403);
       expect(await memberCrossRes.text()).toBe("");
+
+      // --- One open Checkout Session per organisation (organisation B) ---
+      const slotRequest = () => newId();
+
+      // S1: two requests at once. One session is created; the other is told it is busy.
+      {
+        const r1 = slotRequest();
+        const r2 = slotRequest();
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        createHook = async () => {
+          await gate;
+        };
+        const before = checkoutSessionCalls.length;
+        const p1 = checkoutAs(ownerB.accessToken, slugB, r1);
+        const p2 = checkoutAs(ownerB.accessToken, slugB, r2);
+        const loser = await Promise.race([
+          p1.then((response) => ({ response, id: r1 })),
+          p2.then((response) => ({ response, id: r2 })),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 1500)),
+        ]);
+        release();
+        const [res1, res2] = await Promise.all([p1, p2]);
+        createHook = null;
+
+        expect(loser).not.toBeNull();
+        expect(checkoutSessionCalls.length - before).toBe(1);
+        const statuses = [res1.status, res2.status].sort();
+        expect(statuses).toEqual([200, 409]);
+        const busy = res1.status === 409 ? res1 : res2;
+        expect(await busy.json()).toEqual({ error: "checkout_busy" });
+
+        // The stored expiry is the one sent to Stripe, and both come from the database clock.
+        const winner = checkoutSessionCalls[checkoutSessionCalls.length - 1]!;
+        const slot = await slotOf(orgBId);
+        expect(slot.checkout_session_id).toBe(sessionIdFor(winner));
+        expect(winner.expiresAt).toBeInstanceOf(Date);
+        expect(slot.checkout_session_expires_at!.getTime()).toBe(winner.expiresAt!.getTime());
+        const [minutesRow] = await platform<{ minutes: number }[]>`
+          select extract(epoch from (checkout_session_expires_at - now())) / 60 as minutes
+          from platform.billing_accounts where organisation_id = ${orgBId}::uuid
+        `;
+        expect(Number(minutesRow!.minutes)).toBeGreaterThan(34);
+        expect(Number(minutesRow!.minutes)).toBeLessThanOrEqual(35);
+      }
+
+      // S2: an open session from an earlier request is expired, then a new one is created.
+      {
+        const held = (await slotOf(orgBId)).checkout_session_id!;
+        const r = slotRequest();
+        expireCalls.length = 0;
+        expireAnswer = { expired: true };
+        const res = await checkoutAs(ownerB.accessToken, slugB, r);
+        expect(res.status).toBe(200);
+        expect(expireCalls).toEqual([held]);
+        expect((await slotOf(orgBId)).checkout_session_id).toBe(`cs_${r}`);
+      }
+
+      // S3: expiry refused and the old session is complete: 409 checkout_open, nothing created.
+      {
+        const held = (await slotOf(orgBId)).checkout_session_id!;
+        const before = checkoutSessionCalls.length;
+        expireAnswer = { expired: false };
+        statusAnswer = "complete";
+        const res = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(res.status).toBe(409);
+        expect(await res.json()).toEqual({ error: "checkout_open" });
+        expect(checkoutSessionCalls.length).toBe(before);
+        expect((await slotOf(orgBId)).checkout_session_id).toBe(held);
+        expireAnswer = { expired: true };
+        statusAnswer = "expired";
+      }
+
+      // S4: a definite Stripe refusal clears the slot, and the next request succeeds.
+      {
+        createHook = async () => {
+          throw new BillingUnavailable("STRIPE_INVALID_REQUEST");
+        };
+        const res = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        createHook = null;
+        expect(res.status).toBe(503);
+        const slot = await slotOf(orgBId);
+        expect(slot.checkout_session_id).toBeNull();
+        expect(slot.checkout_session_expires_at).toBeNull();
+        const next = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(next.status).toBe(200);
+      }
+
+      // S4b: a create whose outcome is unknown (Stripe may have made the session) keeps the claim
+      // for as long as that session could be paid, and the next request is told it is busy.
+      {
+        const stuck = slotRequest();
+        createHook = async () => {
+          throw new BillingUnavailable("STRIPE_CONNECTION");
+        };
+        const before = checkoutSessionCalls.length;
+        const res = await checkoutAs(ownerB.accessToken, slugB, stuck);
+        createHook = null;
+        expect(res.status).toBe(503);
+        const slot = await slotOf(orgBId);
+        expect(slot.checkout_session_id).toBe(`pending:${stuck}`);
+        const sent = checkoutSessionCalls[checkoutSessionCalls.length - 1]!;
+        expect(checkoutSessionCalls.length - before).toBe(1);
+        expect(slot.checkout_session_expires_at!.getTime()).toBe(sent.expiresAt!.getTime());
+        const [minutesRow] = await platform<{ minutes: number }[]>`
+          select extract(epoch from (checkout_session_expires_at - now())) / 60 as minutes
+          from platform.billing_accounts where organisation_id = ${orgBId}::uuid
+        `;
+        expect(Number(minutesRow!.minutes)).toBeGreaterThan(34);
+        expect(Number(minutesRow!.minutes)).toBeLessThanOrEqual(35);
+
+        const second = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(second.status).toBe(409);
+        expect(await second.json()).toEqual({ error: "checkout_busy" });
+        expect(checkoutSessionCalls.length - before).toBe(1);
+
+        // Once the 35 minutes have passed (here: by hand), the slot can be taken again.
+        await platform`
+          update platform.billing_accounts
+          set checkout_session_expires_at = now() - interval '1 second'
+          where organisation_id = ${orgBId}::uuid
+        `;
+        const later = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(later.status).toBe(200);
+      }
+
+      // S5: a pending claim that has lapsed is taken over. When the stalled request then creates
+      // its session, its store matches no row and it expires its own session.
+      {
+        await platform`
+          update platform.billing_accounts
+          set checkout_session_id = null, checkout_session_expires_at = null
+          where organisation_id = ${orgBId}::uuid
+        `;
+        const stalled = slotRequest();
+        const taker = slotRequest();
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let stalledInCreate!: () => void;
+        const inCreate = new Promise<void>((resolve) => {
+          stalledInCreate = resolve;
+        });
+        createHook = async (input) => {
+          if (input.idempotencyKey.endsWith(`:${stalled}`)) {
+            stalledInCreate();
+            await gate;
+          }
+        };
+        expireCalls.length = 0;
+        const stalledResponse = checkoutAs(ownerB.accessToken, slugB, stalled);
+        await inCreate;
+        expect((await slotOf(orgBId)).checkout_session_id).toBe(`pending:${stalled}`);
+        // The 35-minute claim lapses (here: by moving its expiry into the past by hand).
+        await platform`
+          update platform.billing_accounts
+          set checkout_session_expires_at = now() - interval '1 second'
+          where organisation_id = ${orgBId}::uuid
+        `;
+        const takerResponse = await checkoutAs(ownerB.accessToken, slugB, taker);
+        expect(takerResponse.status).toBe(200);
+        expect((await slotOf(orgBId)).checkout_session_id).toBe(`cs_${taker}`);
+
+        release();
+        const late = await stalledResponse;
+        createHook = null;
+        expect(late.status).toBe(409);
+        expect(await late.json()).toEqual({ error: "checkout_busy" });
+        expect(expireCalls).toEqual([`cs_${stalled}`]);
+        expect((await slotOf(orgBId)).checkout_session_id).toBe(`cs_${taker}`);
+      }
+
+      // S5b: a slot past its expiry that still holds a real session. The claim takes it over in
+      // one statement and returns what it replaced; the handler then expires that session. If it
+      // cannot (the customer paid and the webhook is late, or Stripe still has it open), the
+      // slot goes back as it was, so a retry meets the same check and no second session is made.
+      {
+        const lapse = (sessionId: string) => platform`
+          update platform.billing_accounts
+          set checkout_session_id = ${sessionId},
+              checkout_session_expires_at = now() - interval '1 second'
+          where organisation_id = ${orgBId}::uuid
+        `;
+
+        // The claim itself returns the replaced session and its old expiry.
+        await lapse("cs_replaced_probe");
+        const probed = await claimCheckoutSlot(platform, orgBId, slotRequest());
+        expect(probed?.replaced?.sessionId).toBe("cs_replaced_probe");
+        expect(probed?.replaced?.expiresAt.getTime()).toBeLessThan(Date.now());
+        await platform`
+          update platform.billing_accounts
+          set checkout_session_id = null, checkout_session_expires_at = null
+          where organisation_id = ${orgBId}::uuid
+        `;
+        const fresh = await claimCheckoutSlot(platform, orgBId, slotRequest());
+        expect(fresh?.replaced).toBeNull();
+
+        const before = checkoutSessionCalls.length;
+        expireCalls.length = 0;
+
+        await lapse("cs_paid_late");
+        expireAnswer = { expired: false };
+        statusAnswer = "complete";
+        const refused = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toEqual({ error: "checkout_open" });
+        expect(checkoutSessionCalls.length).toBe(before);
+        expect(expireCalls).toEqual(["cs_paid_late"]);
+        expect((await slotOf(orgBId)).checkout_session_id).toBe("cs_paid_late");
+
+        // The retry meets the same answer, because the slot was given back as it was.
+        const again = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(again.status).toBe(409);
+        expect(checkoutSessionCalls.length).toBe(before);
+
+        statusAnswer = "open";
+        const busy = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(busy.status).toBe(409);
+        expect(await busy.json()).toEqual({ error: "checkout_busy" });
+        expect(checkoutSessionCalls.length).toBe(before);
+        expect((await slotOf(orgBId)).checkout_session_id).toBe("cs_paid_late");
+
+        // Stripe expires it (its clock was behind ours): the slot is taken over.
+        expireAnswer = { expired: true };
+        const skewed = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(skewed.status).toBe(200);
+        expect(checkoutSessionCalls.length - before).toBe(1);
+        expect(expireCalls).toContain("cs_paid_late");
+
+        // Stripe says it had already expired.
+        await lapse("cs_gone");
+        expireAnswer = { expired: false };
+        statusAnswer = "expired";
+        const retaken = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(retaken.status).toBe(200);
+        expect(checkoutSessionCalls.length - before).toBe(2);
+        expireAnswer = { expired: true };
+      }
+
+      // S6: once the fee is paid the session has one line item.
+      {
+        await platform`
+          update platform.billing_accounts
+          set setup_fee_paid_at = now(),
+              checkout_session_id = null,
+              checkout_session_expires_at = null
+          where organisation_id = ${orgBId}::uuid
+        `;
+        const before = checkoutSessionCalls.length;
+        const res = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(res.status).toBe(200);
+        expect(checkoutSessionCalls.length - before).toBe(1);
+        expect(checkoutSessionCalls[checkoutSessionCalls.length - 1]).not.toHaveProperty(
+          "extraLineItems",
+        );
+      }
 
       // Test 9: Audits:
       // In Org A: no audit event for the member's banner fallback;

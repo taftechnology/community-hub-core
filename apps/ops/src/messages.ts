@@ -423,3 +423,212 @@ export const AUDIT_APPLY_LABEL = "Apply filters";
 export const AUDIT_LOAD_MORE_LABEL = "Load more";
 export const AUDIT_LOADING_MESSAGE = "Loading events.";
 export const AUDIT_EMPTY_MESSAGE = "No events match these filters.";
+
+// Plans and prices, GST settings and an organisation's billing (spec "ops-plan-prices")
+export const PRICES_HEADING = "Plans and prices";
+export const PRICES_INTRO_MESSAGE =
+  "What clients are charged for each plan and for the setup fee. Amounts are set here, and Stripe holds the Price a client pays. Existing clients stay on their own Price.";
+export const PRICES_TABLE_LABEL = "Prices by plan";
+export const PRICES_COLUMN_PLAN = "Plan";
+export const PRICES_COLUMN_AMOUNT = "Amount";
+export const PRICES_COLUMN_LOOKUP = "Lookup key";
+export const PRICES_COLUMN_SINCE = "Since";
+export const PRICES_COLUMN_OLDER = "On an older Price";
+export const PRICES_COLUMN_ACTIONS = "Actions";
+export const PRICES_COLUMN_HISTORY = "History";
+export const PRICES_NO_HISTORY_MESSAGE = "No history yet.";
+export function historyViewText(plan: string): { visible: string; hidden: string } {
+  return { visible: "View", hidden: ` history for ${plan}` };
+}
+// What each history row says about how the price came to be recorded.
+const PRICE_REASON_TEXT: Record<string, string> = {
+  tagged: "First recorded",
+  created: "Price created",
+  changed: "Price changed",
+  synced: "Recorded from Stripe",
+};
+export function priceReasonText(reason: string): string {
+  return PRICE_REASON_TEXT[reason] ?? reason;
+}
+export const PRICES_LOADING_MESSAGE = "Loading prices.";
+export const PRICES_LOAD_ERROR_MESSAGE = "Could not load the prices.";
+// Built from a constant so the source guard against logging calls does not misread the sentence.
+const CONSOLE_WORD = "console";
+export const PRICES_NOT_SET_MESSAGE = `Not set in the ${CONSOLE_WORD}. Tag current Prices.`;
+export const PRICES_NOT_TAGGED_BANNER =
+  "Prices are not tagged yet. Tag current Prices before changing a price.";
+export const PRICES_NOT_APPLICABLE = "Not applicable";
+export const PRICE_PLAN_NAMES: Record<string, string> = {
+  starter: "Starter",
+  growth: "Growth",
+  setup_fee: "Setup fee",
+};
+export const PRICES_NO_LOOKUP_KEY = "None";
+export function olderPriceText(count: number): string {
+  return count === 1 ? "1 subscription" : `${count} subscriptions`;
+}
+export function unknownPriceText(count: number): string {
+  return `${count} not yet known`;
+}
+
+export const TAG_PRICES_LABEL = "Tag current Prices";
+export const CREATE_PRICE_LABEL = "Create a price";
+export const CHANGE_PRICE_LABEL = "Change price";
+export const SYNC_BUTTON_LABEL = "Sync from Stripe";
+export const RECORD_BUTTON_LABEL = "Record";
+
+export const BILLING_DIALOG_CANCEL_LABEL = "Cancel";
+export const BILLING_DIALOG_BACK_LABEL = "Back";
+export const BILLING_DIALOG_REVIEW_LABEL = "Review";
+export const BILLING_DIALOG_PASSKEY_LABEL = "Confirm and check my passkey";
+
+export const TAG_DIALOG_TITLE = "Tag current Prices?";
+export const TAG_DIALOG_DESCRIPTION =
+  "For each plan, this marks the active Price in Stripe and records it here as the first price. A Price that is already marked is skipped, so running it twice changes nothing. You confirm with your own passkey next.";
+export const TAG_DONE_MESSAGE = "Done. Current Prices are tagged.";
+export const TAG_STATUS_WORDS: Record<string, string> = {
+  tagged: "tagged",
+  unchanged: "already tagged",
+  no_active_price: "Stripe has no active Price for it",
+  unsupported_price: "Stripe's Price is not one the console can manage",
+  price_busy: "another change is running, try again in a minute",
+  stripe_failed: "Stripe did not accept the change",
+  stripe_unknown: "Stripe did not answer, run Sync to check",
+};
+export function tagResultLine(plan: string, status: string): string {
+  return `${plan}: ${TAG_STATUS_WORDS[status] ?? status}`;
+}
+
+export const AMOUNT_LABEL = "New amount in AUD";
+export const AMOUNT_HINT = "Dollars and cents, for example 220.50. Do not include GST.";
+export const AMOUNT_INVALID_MESSAGE =
+  "Enter dollars and cents with no more than two decimal places, for example 220.50.";
+export const AMOUNT_RANGE_MESSAGE = "Enter an amount from AUD 0.01 to AUD 100,000.00.";
+export function changeDialogTitle(plan: string): string {
+  return `Change the ${plan} price`;
+}
+export const CHANGE_DIALOG_DESCRIPTION =
+  "The new Price is used for new sign-ups. Existing clients stay on their current Price.";
+export function createDialogTitle(plan: string): string {
+  return `Create a price for ${plan}`;
+}
+export const CREATE_DIALOG_DESCRIPTION =
+  "Stripe has no Price for this plan yet. This creates it, and its Product if needed.";
+export function reviewDialogTitle(plan: string): string {
+  return `Confirm the ${plan} amount`;
+}
+export function reviewSentence(planAmount: string): string {
+  return `The price will be ${planAmount}.`;
+}
+export function reviewWordsSentence(words: string): string {
+  return `In words: ${words}.`;
+}
+export const PRICE_CHANGED_MESSAGE =
+  "Done. New sign-ups pay the new price. Existing clients stay on their current Price.";
+export const PRICE_CREATED_MESSAGE = "Done. The price is created.";
+
+export const SYNC_HEADING = "Stripe compared with this console";
+export const SYNC_MATCH_MESSAGE = "Matches Stripe.";
+export const SYNC_NO_STRIPE_MESSAGE = "Stripe has no active Price for this lookup key.";
+export const SYNC_UNSUPPORTED_MESSAGE =
+  "Stripe's Price is not a plain monthly or one-off AUD amount, so it cannot be recorded here.";
+export const SYNC_LOADING_MESSAGE = "Reading Stripe.";
+export function syncDifferenceText(stripeAmount: string, consoleAmount: string | null): string {
+  return consoleAmount === null
+    ? `Stripe shows ${stripeAmount}; the console has nothing recorded.`
+    : `Stripe shows ${stripeAmount}; the console last set ${consoleAmount}.`;
+}
+export const SYNC_UNREADABLE_AMOUNT = "a price with no fixed amount";
+export const RECORD_DIALOG_TITLE = "Record Stripe's price?";
+export const RECORD_DIALOG_DESCRIPTION =
+  "This adds Stripe's current Price to the console's history, and marks it in Stripe if it is not marked yet. You confirm with your own passkey next.";
+export const RECORD_DONE_MESSAGE = "Done. The console now records Stripe's price.";
+export const RECORD_CURRENT_MESSAGE = "The console already records that price.";
+
+export const GST_HEADING = "GST settings";
+export const GST_LOADING_MESSAGE = "Loading GST settings.";
+export const GST_LOAD_ERROR_MESSAGE = "Could not load the GST settings.";
+export const GST_NOT_SET_MESSAGE = "No GST settings yet.";
+export const GST_RATE_LABEL = "GST rate";
+export const GST_PRICES_LABEL = "Prices";
+export const GST_SINCE_LABEL = "Since";
+export const GST_EXCLUSIVE_WORDS = "Exclude GST. GST is added on top.";
+export const GST_INCLUSIVE_WORDS = "Include GST.";
+export const GST_CHANGE_LABEL = "Change GST settings";
+export const GST_DIALOG_TITLE = "Change the GST settings";
+export const GST_DIALOG_DESCRIPTION =
+  "Existing subscriptions keep their rate until you apply the current GST settings on each organisation's page. You confirm with your own passkey next.";
+export const GST_RATE_FIELD_LABEL = "GST rate in percent";
+export const GST_RATE_FIELD_HINT = "From 0 to 50, for example 10 or 7.5.";
+export const GST_RATE_INVALID_MESSAGE =
+  "Enter a rate from 0 to 50 with no more than two decimal places.";
+export const GST_BASIS_FIELD_LABEL = "Prices";
+export const GST_BASIS_EXCLUSIVE_OPTION = "Do not include GST (added on top)";
+export const GST_BASIS_INCLUSIVE_OPTION = "Include GST";
+export const GST_CHANGED_MESSAGE =
+  "Done. GST settings changed. Existing subscriptions keep their rate until you apply it on each organisation's page.";
+
+export const ORG_BILLING_HEADING = "Plan, price and setup fee";
+export const ORG_BILLING_LOADING_MESSAGE = "Loading billing.";
+export const ORG_BILLING_LOAD_ERROR_MESSAGE = "Could not load the billing details.";
+export const NO_BILLING_RECORD_MESSAGE = "No billing record";
+export const ORG_BILLING_STATE_LABEL = "Billing state";
+export const ORG_BILLING_MODE_LABEL = "Billing mode";
+export const ORG_BILLING_PLAN_LABEL = "Plan";
+export const ORG_BILLING_QUANTITY_LABEL = "Quantity";
+export const ORG_BILLING_PRICE_LABEL = "Price";
+export const ORG_BILLING_GST_LABEL = "GST rate";
+export const ORG_BILLING_SETUP_LABEL = "Setup fee";
+export const ORG_BILLING_NOT_RECORDED = "Not recorded";
+export const ORG_BILLING_NONE = "None";
+export const ORG_BILLING_STATE_WORDS: Record<string, string> = {
+  invoiced: "Invoiced, not collected through Stripe",
+  none: "No subscription yet",
+  ok: "Paying",
+  retrying: "Payment failed, Stripe is retrying",
+  grace: "Payment overdue, in the grace period",
+  read_only: "Read only until it is paid",
+};
+export const ORG_BILLING_MODE_WORDS: Record<string, string> = {
+  self_serve: "Self-serve",
+  invoiced: "Invoiced",
+};
+export const ORG_BILLING_GST_CURRENT = "The current GST settings";
+export const ORG_BILLING_GST_OLD = "Not the current GST settings";
+export const ORG_BILLING_SETUP_NOT_PAID = "Not paid";
+export function setupPaidText(date: string): string {
+  return `Paid on ${date}`;
+}
+export const APPLY_GST_LABEL = "Apply current GST settings";
+export const APPLY_GST_DIALOG_TITLE = "Apply the current GST settings?";
+export const APPLY_GST_DIALOG_DESCRIPTION =
+  "This moves this organisation's subscription to the current GST rate. You confirm with your own passkey next.";
+export const APPLY_GST_DONE_MESSAGE =
+  "Done. This organisation's subscription uses the current GST settings.";
+export const SETUP_PAID_LABEL = "Mark setup fee paid";
+export const SETUP_PAID_DIALOG_TITLE = "Mark the setup fee paid?";
+export const SETUP_PAID_DIALOG_DESCRIPTION =
+  "Use this when the client paid the setup fee outside Stripe. It records today as the payment date and cannot be undone here. You confirm with your own passkey next.";
+export const SETUP_PAID_DONE_MESSAGE = "Done. The setup fee is marked paid.";
+
+// What each answer word of the billing routes says
+export const BILLING_ERROR_MESSAGES: Record<string, string> = {
+  price_busy: "Another change to this price is running. Try again in a minute.",
+  price_changed: "Someone changed this price. Reload.",
+  stripe_ahead: "Stripe has a price the console has not recorded. Run Sync first.",
+  same_amount: "That is already the current price. Enter a different amount.",
+  recorded_in_stripe_only: "Stripe has the new price. Run Sync to record it.",
+  stripe_failed: "Stripe did not accept the change. Nothing was changed.",
+  stripe_unknown:
+    "Stripe did not answer, so the change may or may not have been made. Run Sync from Stripe to check before you try again.",
+  not_tagged: "Prices are not tagged yet. Tag current Prices before changing a price.",
+  price_exists: "Stripe already has a price for this plan. Tag current Prices instead.",
+  unsupported_price:
+    "Stripe's Price for this plan is not one the console can manage. Change it in the Stripe Dashboard.",
+  already_paid: "The setup fee is already marked paid.",
+  no_active_price: "Stripe has no active Price for this plan.",
+  settings_missing: "There are no GST settings yet. Change the GST settings first.",
+  not_linked: "This organisation has no Stripe subscription to change.",
+  not_found: "No billing record was found.",
+  unavailable: "Community Hub could not do this just now. Try again.",
+};

@@ -10,7 +10,7 @@ import {
   type StripeCallLogFields,
   type StripeClient,
 } from "./stripe-adapter.js";
-import type { BillingSecret, BillingSecretValues } from "./secret.js";
+import { billingSecret, type BillingSecret, type BillingSecretValues } from "./secret.js";
 
 function createFakeStripeClient(): {
   client: StripeClient;
@@ -25,6 +25,10 @@ function createFakeStripeClient(): {
     taxRatesCreate: ReturnType<typeof vi.fn>;
     productsSearch: ReturnType<typeof vi.fn>;
     productsCreate: ReturnType<typeof vi.fn>;
+    pricesUpdate: ReturnType<typeof vi.fn>;
+    checkoutExpire: ReturnType<typeof vi.fn>;
+    checkoutRetrieve: ReturnType<typeof vi.fn>;
+    checkoutListLineItems: ReturnType<typeof vi.fn>;
   };
 } {
   const checkoutCreate = vi.fn();
@@ -37,11 +41,19 @@ function createFakeStripeClient(): {
   const taxRatesCreate = vi.fn();
   const productsSearch = vi.fn();
   const productsCreate = vi.fn();
+  const pricesUpdate = vi.fn();
+  const checkoutExpire = vi.fn();
+  const checkoutRetrieve = vi.fn();
+  const checkoutListLineItems = vi.fn();
 
   const client: StripeClient = {
     checkout: {
       sessions: {
         create: checkoutCreate as unknown as StripeClient["checkout"]["sessions"]["create"],
+        expire: checkoutExpire as unknown as StripeClient["checkout"]["sessions"]["expire"],
+        retrieve: checkoutRetrieve as unknown as StripeClient["checkout"]["sessions"]["retrieve"],
+        listLineItems:
+          checkoutListLineItems as unknown as StripeClient["checkout"]["sessions"]["listLineItems"],
       },
     },
     billingPortal: {
@@ -59,6 +71,7 @@ function createFakeStripeClient(): {
     prices: {
       list: pricesList as unknown as StripeClient["prices"]["list"],
       create: pricesCreate as unknown as StripeClient["prices"]["create"],
+      update: pricesUpdate as unknown as StripeClient["prices"]["update"],
     },
     taxRates: {
       create: taxRatesCreate as unknown as StripeClient["taxRates"]["create"],
@@ -82,6 +95,10 @@ function createFakeStripeClient(): {
       taxRatesCreate,
       productsSearch,
       productsCreate,
+      pricesUpdate,
+      checkoutExpire,
+      checkoutRetrieve,
+      checkoutListLineItems,
     },
   };
 }
@@ -117,6 +134,7 @@ describe("stripe-adapter", () => {
     it("asserts every parameter field by field including idempotencyKey", async () => {
       const { client, spies } = createFakeStripeClient();
       spies.checkoutCreate.mockResolvedValueOnce({
+        id: "cs_test_session_1",
         url: "https://checkout.stripe.test/c/pay/cs_test_session_1",
       });
 
@@ -141,7 +159,10 @@ describe("stripe-adapter", () => {
       };
 
       const result = await billing.createCheckoutSession(input);
-      expect(result).toEqual({ url: "https://checkout.stripe.test/c/pay/cs_test_session_1" });
+      expect(result).toEqual({
+        id: "cs_test_session_1",
+        url: "https://checkout.stripe.test/c/pay/cs_test_session_1",
+      });
 
       expect(spies.checkoutCreate).toHaveBeenCalledTimes(1);
       expect(spies.checkoutCreate).toHaveBeenCalledWith(
@@ -204,6 +225,63 @@ describe("stripe-adapter", () => {
       const subData = params.subscription_data as Record<string, unknown>;
       expect(subData.trial_period_days).toBeUndefined();
     });
+
+    it("sends the extra line with its own tax_rates and expires_at as Unix seconds", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.checkoutCreate.mockResolvedValueOnce({
+        url: "https://checkout.stripe.test/c/pay/cs_test_session_3",
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await billing.createCheckoutSession({
+        priceId: "price_plan",
+        quantity: 3,
+        taxRateId: "txr_au_gst",
+        organisationId: "12345678-1234-4234-8234-1234567890ab",
+        successUrl: "https://admin.example.test/?billing=done",
+        cancelUrl: "https://admin.example.test/?billing=cancelled",
+        idempotencyKey: "checkout:12345678-1234-4234-8234-1234567890ab:req_checkout_3",
+        extraLineItems: [{ priceId: "price_setup_fee", taxRateId: "txr_au_gst" }],
+        expiresAt: new Date(1_790_000_000_500),
+      });
+
+      const params = spies.checkoutCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(params.line_items).toEqual([
+        { price: "price_plan", quantity: 3 },
+        { price: "price_setup_fee", quantity: 1, tax_rates: ["txr_au_gst"] },
+      ]);
+      expect(params.expires_at).toBe(1_790_000_000);
+      const subData = params.subscription_data as Record<string, unknown>;
+      expect(subData.default_tax_rates).toEqual(["txr_au_gst"]);
+    });
+
+    it("without an extra line or expiry sends today's single line and no expires_at", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.checkoutCreate.mockResolvedValueOnce({
+        url: "https://checkout.stripe.test/c/pay/cs_test_session_4",
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await billing.createCheckoutSession({
+        priceId: "price_plan",
+        quantity: 1,
+        taxRateId: "txr_au_gst",
+        organisationId: "12345678-1234-4234-8234-1234567890ab",
+        successUrl: "https://admin.example.test/?billing=done",
+        cancelUrl: "https://admin.example.test/?billing=cancelled",
+        idempotencyKey: "checkout:12345678-1234-4234-8234-1234567890ab:req_checkout_4",
+      });
+
+      const params = spies.checkoutCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(params.line_items).toEqual([{ price: "price_plan", quantity: 1 }]);
+      expect("expires_at" in params).toBe(false);
+    });
   });
 
   describe("createPortalSession", () => {
@@ -251,7 +329,9 @@ describe("stripe-adapter", () => {
               quantity: 4,
               current_period_end: 1770000000,
               price: {
+                id: "price_growth_1",
                 lookup_key: "growth_monthly",
+                metadata: { ch_plan_key: "growth" },
               },
             },
           ],
@@ -282,6 +362,8 @@ describe("stripe-adapter", () => {
         taxRateId: "txr_test1",
         organisationIdMetadata: "12345678-1234-4234-8234-1234567890ab",
         pauseCollection: null,
+        priceId: "price_growth_1",
+        planKeyTag: "growth",
       });
     });
 
@@ -339,6 +421,8 @@ describe("stripe-adapter", () => {
         taxRateId: null,
         organisationIdMetadata: null,
         pauseCollection: null,
+        priceId: null,
+        planKeyTag: null,
       });
     });
   });
@@ -427,7 +511,18 @@ describe("stripe-adapter", () => {
     it("calls prices.list with lookup key and returns price if found", async () => {
       const { client, spies } = createFakeStripeClient();
       spies.pricesList.mockResolvedValueOnce({
-        data: [{ id: "price_starter", lookup_key: "starter_monthly" }],
+        data: [
+          {
+            id: "price_starter",
+            lookup_key: "starter_monthly",
+            product: "prod_1",
+            currency: "aud",
+            unit_amount: 2000,
+            recurring: { interval: "month", interval_count: 1 },
+            tax_behavior: "exclusive",
+            metadata: { ch_plan_key: "starter" },
+          },
+        ],
       });
 
       const billing = createStripeBilling({
@@ -441,8 +536,52 @@ describe("stripe-adapter", () => {
         active: true,
         limit: 1,
       });
-      expect(result).toEqual({ id: "price_starter", lookupKey: "starter_monthly" });
+      expect(result).toEqual({
+        id: "price_starter",
+        lookupKey: "starter_monthly",
+        productId: "prod_1",
+        currency: "aud",
+        planKeyTag: "starter",
+        unitAmount: 2000,
+        recurring: true,
+        interval: "month",
+        intervalCount: 1,
+        taxBehavior: "exclusive",
+      });
     });
+
+    it.each([
+      ["a yearly Price", { interval: "year", interval_count: 1 }, "year", 1],
+      ["a Price billed every 3 months", { interval: "month", interval_count: 3 }, "month", 3],
+      ["a one-time Price", null, null, null],
+    ] as const)(
+      "carries the billing interval of %s",
+      async (_label, recurring, interval, intervalCount) => {
+        const { client, spies } = createFakeStripeClient();
+        spies.pricesList.mockResolvedValueOnce({
+          data: [
+            {
+              id: "price_x",
+              lookup_key: "k",
+              product: "prod_1",
+              currency: "aud",
+              unit_amount: 2000,
+              recurring,
+              tax_behavior: "exclusive",
+              metadata: {},
+            },
+          ],
+        });
+        const billing = createStripeBilling({
+          secret: fakeBillingSecret(),
+          clientFor: () => client,
+        });
+
+        const result = await billing.findPriceByLookupKey("k");
+
+        expect(result).toMatchObject({ recurring: recurring !== null, interval, intervalCount });
+      },
+    );
 
     it("returns null when price is not found", async () => {
       const { client, spies } = createFakeStripeClient();
@@ -667,11 +806,58 @@ describe("stripe-adapter", () => {
     });
   });
 
+  describe("ensurePrice tag", () => {
+    it("writes metadata.ch_plan_key only when a tag is given", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.pricesList.mockResolvedValue({ data: [] });
+      spies.pricesCreate.mockResolvedValue({
+        id: "price_tagged",
+        lookup_key: "growth_monthly",
+        product: "prod_1",
+        currency: "aud",
+        unit_amount: 1,
+        recurring: { interval: "month" },
+        tax_behavior: "inclusive",
+        metadata: { ch_plan_key: "growth" },
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+      const input = {
+        productId: "prod_1",
+        lookupKey: "growth_monthly",
+        currency: "aud",
+        unitAmount: 1,
+        interval: "month",
+        taxBehavior: "inclusive",
+        idempotencyKey: "seed:price:growth_monthly",
+      };
+
+      await billing.ensurePrice({ ...input, planKeyTag: "growth" });
+      expect(spies.pricesCreate.mock.calls[0]![0].metadata).toEqual({ ch_plan_key: "growth" });
+
+      await billing.ensurePrice(input);
+      expect(spies.pricesCreate.mock.calls[1]![0]).not.toHaveProperty("metadata");
+    });
+  });
+
   describe("ensurePrice", () => {
     it("searches first and returns existing price without creating", async () => {
       const { client, spies } = createFakeStripeClient();
       spies.pricesList.mockResolvedValueOnce({
-        data: [{ id: "price_existing_1", lookup_key: "starter_monthly" }],
+        data: [
+          {
+            id: "price_existing_1",
+            lookup_key: "starter_monthly",
+            product: "prod_1",
+            currency: "aud",
+            unit_amount: 2000,
+            recurring: { interval: "month", interval_count: 1 },
+            tax_behavior: "exclusive",
+            metadata: { ch_plan_key: "starter" },
+          },
+        ],
       });
 
       const billing = createStripeBilling({
@@ -696,7 +882,18 @@ describe("stripe-adapter", () => {
         limit: 1,
       });
       expect(spies.pricesCreate).not.toHaveBeenCalled();
-      expect(result).toEqual({ id: "price_existing_1", lookupKey: "starter_monthly" });
+      expect(result).toEqual({
+        id: "price_existing_1",
+        lookupKey: "starter_monthly",
+        productId: "prod_1",
+        currency: "aud",
+        planKeyTag: "starter",
+        unitAmount: 2000,
+        recurring: true,
+        interval: "month",
+        intervalCount: 1,
+        taxBehavior: "exclusive",
+      });
     });
 
     it("creates price if not found by search", async () => {
@@ -705,6 +902,12 @@ describe("stripe-adapter", () => {
       spies.pricesCreate.mockResolvedValueOnce({
         id: "price_new_1",
         lookup_key: "starter_monthly",
+        product: "prod_1",
+        currency: "aud",
+        unit_amount: 2000,
+        recurring: { interval: "month", interval_count: 1 },
+        tax_behavior: "exclusive",
+        metadata: { ch_plan_key: "starter" },
       });
 
       const billing = createStripeBilling({
@@ -736,7 +939,18 @@ describe("stripe-adapter", () => {
           idempotencyKey: "seed:price:starter_monthly",
         },
       );
-      expect(result).toEqual({ id: "price_new_1", lookupKey: "starter_monthly" });
+      expect(result).toEqual({
+        id: "price_new_1",
+        lookupKey: "starter_monthly",
+        productId: "prod_1",
+        currency: "aud",
+        planKeyTag: "starter",
+        unitAmount: 2000,
+        recurring: true,
+        interval: "month",
+        intervalCount: 1,
+        taxBehavior: "exclusive",
+      });
     });
   });
 
@@ -878,6 +1092,330 @@ describe("stripe-adapter", () => {
     });
   });
 
+  describe("platform price methods (ops plan prices)", () => {
+    const orgId = "12345678-1234-4234-8234-1234567890ab";
+
+    it("createPlatformPrice sends the documented parameters and maps the answer", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.pricesCreate.mockResolvedValueOnce({
+        id: "price_new_growth",
+        lookup_key: "growth_monthly",
+        product: "prod_growth",
+        currency: "aud",
+        unit_amount: 50000,
+        recurring: { interval: "month", interval_count: 1 },
+        tax_behavior: "exclusive",
+        metadata: { ch_plan_key: "growth" },
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      const result = await billing.createPlatformPrice({
+        productId: "prod_growth",
+        amountMinor: 50000,
+        recurring: true,
+        taxBehavior: "exclusive",
+        lookupKey: "growth_monthly",
+        planKeyTag: "growth",
+        idempotencyKey: "price:growth:price_old:50000",
+      });
+
+      expect(spies.pricesCreate).toHaveBeenCalledTimes(1);
+      expect(spies.pricesCreate).toHaveBeenCalledWith(
+        {
+          product: "prod_growth",
+          currency: "aud",
+          unit_amount: 50000,
+          recurring: { interval: "month" },
+          tax_behavior: "exclusive",
+          lookup_key: "growth_monthly",
+          transfer_lookup_key: true,
+          metadata: { ch_plan_key: "growth" },
+        },
+        { idempotencyKey: "price:growth:price_old:50000" },
+      );
+      expect(result).toEqual({
+        id: "price_new_growth",
+        lookupKey: "growth_monthly",
+        productId: "prod_growth",
+        currency: "aud",
+        planKeyTag: "growth",
+        unitAmount: 50000,
+        recurring: true,
+        interval: "month",
+        intervalCount: 1,
+        taxBehavior: "exclusive",
+      });
+    });
+
+    it("createPlatformPrice for a one-time price sends no recurring", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.pricesCreate.mockResolvedValueOnce({
+        id: "price_fee",
+        lookup_key: "setup_fee",
+        product: "prod_fee",
+        currency: "aud",
+        unit_amount: 150000,
+        recurring: null,
+        tax_behavior: "exclusive",
+        metadata: { ch_plan_key: "setup_fee" },
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      const result = await billing.createPlatformPrice({
+        productId: "prod_fee",
+        amountMinor: 150000,
+        recurring: false,
+        taxBehavior: "exclusive",
+        lookupKey: "setup_fee",
+        planKeyTag: "setup_fee",
+        idempotencyKey: "price:setup_fee:none:150000",
+      });
+
+      const params = spies.pricesCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect("recurring" in params).toBe(false);
+      expect(params.transfer_lookup_key).toBe(true);
+      expect(params.metadata).toEqual({ ch_plan_key: "setup_fee" });
+      expect(result.recurring).toBe(false);
+    });
+
+    it("updatePriceMetadata sets only ch_plan_key with the idempotency key", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.pricesUpdate.mockResolvedValueOnce({
+        id: "price_tag_me",
+        lookup_key: "starter_monthly",
+        product: "prod_1",
+        currency: "aud",
+        unit_amount: 2000,
+        recurring: { interval: "month" },
+        tax_behavior: "exclusive",
+        metadata: { ch_plan_key: "starter" },
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      const result = await billing.updatePriceMetadata(
+        "price_tag_me",
+        { planKeyTag: "starter" },
+        "tag:price_tag_me",
+      );
+
+      expect(spies.pricesUpdate).toHaveBeenCalledWith(
+        "price_tag_me",
+        { metadata: { ch_plan_key: "starter" } },
+        { idempotencyKey: "tag:price_tag_me" },
+      );
+      expect(result.id).toBe("price_tag_me");
+      expect(result.planKeyTag).toBe("starter");
+    });
+
+    it("createPlatformProduct sends the name and key metadata with the idempotency key", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.productsCreate.mockResolvedValueOnce({ id: "prod_new_1" });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      const result = await billing.createPlatformProduct({
+        priceKey: "growth",
+        name: "Community Hub Growth",
+        idempotencyKey: "product:growth",
+      });
+
+      expect(spies.productsCreate).toHaveBeenCalledWith(
+        { name: "Community Hub Growth", metadata: { lookup_key: "growth" } },
+        { idempotencyKey: "product:growth" },
+      );
+      expect(result).toEqual({ id: "prod_new_1" });
+    });
+
+    it("checkoutSessionLineItems maps each line's price id and plan tag", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.checkoutListLineItems.mockResolvedValueOnce({
+        data: [
+          { id: "li_1", price: { id: "price_plan", metadata: { ch_plan_key: "starter" } } },
+          { id: "li_2", price: { id: "price_fee", metadata: { ch_plan_key: "setup_fee" } } },
+          { id: "li_3", price: { id: "price_untagged", metadata: {} } },
+        ],
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      const result = await billing.checkoutSessionLineItems("cs_test_1");
+
+      expect(spies.checkoutListLineItems).toHaveBeenCalledWith("cs_test_1", { limit: 100 });
+      expect(result).toEqual([
+        { priceId: "price_plan", planKeyTag: "starter" },
+        { priceId: "price_fee", planKeyTag: "setup_fee" },
+        { priceId: "price_untagged", planKeyTag: null },
+      ]);
+    });
+
+    it("expireCheckoutSession returns expired true on success", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.checkoutExpire.mockResolvedValueOnce({ id: "cs_test_1", status: "expired" });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await expect(billing.expireCheckoutSession("cs_test_1")).resolves.toEqual({
+        expired: true,
+      });
+      expect(spies.checkoutExpire).toHaveBeenCalledWith("cs_test_1");
+    });
+
+    it("expireCheckoutSession maps an invalid_request_error to expired false", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.checkoutExpire.mockRejectedValueOnce({
+        type: "invalid_request_error",
+        message: "Only Checkout Sessions with a status in (open) can be expired.",
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await expect(billing.expireCheckoutSession("cs_test_2")).resolves.toEqual({
+        expired: false,
+      });
+    });
+
+    it("expireCheckoutSession maps any other error to BillingUnavailable", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.checkoutExpire.mockRejectedValueOnce({
+        type: "api_error",
+        message: "Something went wrong",
+      });
+      spies.checkoutExpire.mockRejectedValueOnce({
+        type: "rate_limit_error",
+        message: "Too many",
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await expect(billing.expireCheckoutSession("cs_test_3")).rejects.toThrow(
+        new BillingUnavailable("STRIPE_API"),
+      );
+      await expect(billing.expireCheckoutSession("cs_test_3")).rejects.toThrow(
+        new BillingUnavailable("STRIPE_RATE_LIMIT"),
+      );
+    });
+
+    it("checkoutSessionStatus reads the session's status", async () => {
+      const { client, spies } = createFakeStripeClient();
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+      for (const status of ["open", "complete", "expired"] as const) {
+        spies.checkoutRetrieve.mockResolvedValueOnce({ id: "cs_test_4", status });
+        await expect(billing.checkoutSessionStatus("cs_test_4")).resolves.toBe(status);
+      }
+      expect(spies.checkoutRetrieve).toHaveBeenCalledWith("cs_test_4");
+
+      spies.checkoutRetrieve.mockResolvedValueOnce({ id: "cs_test_4", status: null });
+      await expect(billing.checkoutSessionStatus("cs_test_4")).rejects.toThrow(
+        new BillingUnavailable("STRIPE_API"),
+      );
+    });
+
+    it("the rejecting double refuses every new method", async () => {
+      const calls: Array<() => Promise<unknown>> = [
+        () =>
+          rejectingStripeBilling.createPlatformPrice({
+            productId: "p",
+            amountMinor: 1,
+            recurring: true,
+            taxBehavior: "exclusive",
+            lookupKey: "k",
+            planKeyTag: "starter",
+            idempotencyKey: "i",
+          }),
+        () => rejectingStripeBilling.updatePriceMetadata("p", { planKeyTag: "starter" }, "i"),
+        () =>
+          rejectingStripeBilling.createPlatformProduct({
+            priceKey: "starter",
+            name: "n",
+            idempotencyKey: "i",
+          }),
+        () => rejectingStripeBilling.checkoutSessionLineItems("cs"),
+        () => rejectingStripeBilling.expireCheckoutSession("cs"),
+        () => rejectingStripeBilling.checkoutSessionStatus("cs"),
+      ];
+      for (const call of calls) {
+        await expect(call()).rejects.toMatchObject({ code: "BILLING_KEY_UNAVAILABLE" });
+      }
+    });
+
+    // Spec setting 8: a live key in staging fails on every new method, with no SDK call.
+    it("setting 8: a live key in staging rejects every new method and records no SDK call", async () => {
+      const { client, spies } = createFakeStripeClient();
+      const liveKey = ["sk", "live", "synthetic0key0for0test"].join("_");
+      const webhookSecret = ["whsec", "synthetic123"].join("_");
+      const secret = billingSecret(
+        async () => JSON.stringify({ secret_key: liveKey, webhook_secret: webhookSecret }),
+        "arn:aws:secretsmanager:ap-southeast-2:000000000000:secret:synthetic",
+        "staging",
+      );
+      const billing = createStripeBilling({ secret, clientFor: () => client });
+
+      const calls: Array<() => Promise<unknown>> = [
+        () =>
+          billing.createPlatformPrice({
+            productId: "prod_1",
+            amountMinor: 1000,
+            recurring: true,
+            taxBehavior: "exclusive",
+            lookupKey: "starter_monthly",
+            planKeyTag: "starter",
+            idempotencyKey: "price:starter:none:1000",
+          }),
+        () => billing.updatePriceMetadata("price_1", { planKeyTag: "starter" }, "tag:price_1"),
+        () =>
+          billing.createPlatformProduct({
+            priceKey: "starter",
+            name: "Starter",
+            idempotencyKey: "product:starter",
+          }),
+        () => billing.expireCheckoutSession("cs_test_1"),
+        () => billing.checkoutSessionLineItems("cs_test_1"),
+        () => billing.checkoutSessionStatus("cs_test_1"),
+        () =>
+          billing.createCheckoutSession({
+            priceId: "price_1",
+            quantity: 1,
+            taxRateId: "txr_1",
+            organisationId: orgId,
+            successUrl: "https://admin.example.test/?billing=done",
+            cancelUrl: "https://admin.example.test/?billing=cancelled",
+            idempotencyKey: `checkout:${orgId}:req_live`,
+            extraLineItems: [{ priceId: "price_fee", taxRateId: "txr_1" }],
+            expiresAt: new Date(1_790_000_000_000),
+          }),
+      ];
+      for (const call of calls) {
+        await expect(call()).rejects.toMatchObject({ code: "BILLING_KEY_MODE_MISMATCH" });
+      }
+
+      for (const spy of Object.values(spies)) {
+        expect(spy).not.toHaveBeenCalled();
+      }
+    });
+  });
+
   describe("leakage case (Security pin 16)", () => {
     it("maps fake client error to fixed code without leaking message, email, or amount", async () => {
       const { client, spies } = createFakeStripeClient();
@@ -1009,6 +1547,48 @@ describe("stripe-adapter", () => {
       const secret = fakeBillingSecret();
       const billing = createStripeBilling({
         secret,
+        clientFor: () => client,
+      });
+
+      await expect(billing.retrieveSubscription("sub_test1")).rejects.toThrow(
+        new BillingUnavailable("STRIPE_INVALID_REQUEST"),
+      );
+    });
+
+    for (const [label, thrown] of [
+      ["an idempotency_error type", { type: "idempotency_error", message: "in flight" }],
+      ["a StripeIdempotencyError type", { type: "StripeIdempotencyError", message: "in flight" }],
+      ["a StripeIdempotencyError name", { name: "StripeIdempotencyError", message: "in flight" }],
+      [
+        "a 409 carrying an idempotency type",
+        { type: "idempotency_error", statusCode: 409, message: "in flight" },
+      ],
+      [
+        "an idempotency type even with a 400 status",
+        { type: "idempotency_error", statusCode: 400, message: "in flight" },
+      ],
+    ] as const) {
+      it(`maps ${label} to STRIPE_IDEMPOTENCY, not a refusal`, async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockRejectedValueOnce(thrown);
+
+        const billing = createStripeBilling({
+          secret: fakeBillingSecret(),
+          clientFor: () => client,
+        });
+
+        await expect(billing.retrieveSubscription("sub_test1")).rejects.toThrow(
+          new BillingUnavailable("STRIPE_IDEMPOTENCY"),
+        );
+      });
+    }
+
+    it("still maps a plain 400 to STRIPE_INVALID_REQUEST", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.subRetrieve.mockRejectedValueOnce({ statusCode: 400, message: "bad" });
+
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
         clientFor: () => client,
       });
 

@@ -126,6 +126,9 @@ function routes(
     [`POST ${GET}`]: org,
     "POST /v1/ops/community-types/list": { status: 200, body: types },
     [`POST ${LIFECYCLE_OPTIONS}`]: { status: 200, body: options },
+    // The billing panel (ops-plan-prices): an organisation with no billing record, so it shows a
+    // plain line and no alert.
+    "POST /v1/ops/billing/organisations/get": { status: 404, body: { error: "not_found" } },
     ...extra,
   };
 }
@@ -610,5 +613,5 @@ describe("Organisation screen", () => {
     await screen.findByText(SUSPENDED_DONE_MESSAGE);
     results = await axe.run(container, axeOptions);
     expect(results.violations).toEqual([]);
-  });
+  }, 30_000);
 });

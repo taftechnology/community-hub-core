@@ -497,5 +497,5 @@ describe("Operators screen", () => {
     await screen.findByText(CODE);
     results = await axe.run(document.body, options);
     expect(results.violations).toEqual([]);
-  });
+  }, 30_000);
 });

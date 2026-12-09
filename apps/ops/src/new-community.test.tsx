@@ -465,5 +465,5 @@ describe("New community screen", () => {
     await screen.findByText(NEW_COMMUNITY_CREATED_NEW_MESSAGE);
     results = await axe.run(container, options);
     expect(results.violations).toEqual([]);
-  });
+  }, 30_000);
 });

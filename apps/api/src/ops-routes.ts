@@ -47,6 +47,7 @@ import { adminRpIdFrom } from "./auth-routes.js";
 import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
 import type { Checkout } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
+import { opsBillingRoutes } from "./ops-billing-routes.js";
 import { opsCommunityRoutes } from "./ops-community-routes.js";
 import { opsOperatorRoutes } from "./ops-operator-routes.js";
 import {
@@ -80,7 +81,9 @@ type AppSql = Parameters<typeof withUnscopedAppTransaction>[0];
 // directory route keeps asking for the first; only the new read routes ask for the second. The
 // community writes (create, edit, type add, suspend and unsuspend) belong to `platform_admin` alone, and `platform_admin` still holds neither the
 // reset nor the set-up code, so the operator who marks a first owner is never the one who issues
-// the code (spec "Rules touched", separation of duties).
+// the code (spec "Rules touched", separation of duties). Billing: `platform_admin` and `platform_support`
+// view prices, GST settings and an organisation's billing; only `platform_admin` writes them (ops-plan-prices
+// setting 1).
 export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map([
   [
     "platform_admin",
@@ -94,9 +97,14 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.operators.view",
       "ops.operators.manage",
       "ops.audit.view",
+      "ops.billing.view",
+      "ops.billing.edit",
     ],
   ],
-  ["platform_support", ["ops.directory.view", "ops.communities.view", "ops.audit.view"]],
+  [
+    "platform_support",
+    ["ops.directory.view", "ops.communities.view", "ops.audit.view", "ops.billing.view"],
+  ],
   [
     "platform_security",
     [
@@ -809,6 +817,23 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get keyArn() {
           return deps.keyArn;
+        },
+        get now() {
+          return deps.now;
+        },
+        get log() {
+          return deps.log;
+        },
+      },
+      guard,
+    ),
+    ...opsBillingRoutes(
+      {
+        get checkout() {
+          return deps.checkout;
+        },
+        get stripe() {
+          return deps.stripe ?? rejectingStripeBilling;
         },
         get now() {
           return deps.now;

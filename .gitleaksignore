@@ -74,3 +74,4 @@ b49533d36f44dc85b63ee4ed4a467dccaa4052df:.gitleaksignore:generic-api-key:62
 f8dc2324d3ccedb864ec0f6323a88f4946291a81:tooling/proof/src/secrets.test.ts:generic-api-key:88
 f8dc2324d3ccedb864ec0f6323a88f4946291a81:tooling/proof/src/state.test.ts:generic-api-key:39
 f8dc2324d3ccedb864ec0f6323a88f4946291a81:tooling/proof/src/state.test.ts:generic-api-key:44
+4c3cc13b2f74f7d13e19a2694a7cbc31d3075493:apps/api/src/billing/stripe-adapter.test.ts:generic-api-key:1287

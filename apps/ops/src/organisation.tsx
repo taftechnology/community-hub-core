@@ -94,6 +94,7 @@ import {
   unsuspendDialogDescription,
 } from "./messages.js";
 import { errorProp, NoticeAlert, useNotice } from "./notice.js";
+import { OrganisationBilling } from "./organisation-billing.js";
 import { errorCode, TICKET_PATTERN } from "./operator-form.js";
 import { runPasskeyStep } from "./passkey-step.js";
 import type { SessionClient } from "./session.js";
@@ -135,7 +136,7 @@ export type OrganisationProps = {
 
 export function Organisation({ deps }: OrganisationProps) {
   const { organisationId = "" } = useParams();
-  const { sessionClient, ended, communityCaps } = useAuthState();
+  const { sessionClient, ended, communityCaps, canViewBilling } = useAuthState();
   const caps = communityCaps ?? NO_COMMUNITY_CAPS;
   const navigate = useNavigate();
   useFocusHeading(organisationId);
@@ -250,7 +251,13 @@ export function Organisation({ deps }: OrganisationProps) {
         </div>
       )}
       {state.status === "loaded" && shared && (
-        <Loaded detail={state.detail} shared={shared} caps={caps} types={types} />
+        <Loaded
+          detail={state.detail}
+          shared={shared}
+          caps={caps}
+          types={types}
+          showBilling={canViewBilling === true}
+        />
       )}
     </div>
   );
@@ -261,11 +268,13 @@ function Loaded({
   shared,
   caps,
   types,
+  showBilling,
 }: {
   detail: Detail;
   shared: Shared;
   caps: typeof NO_COMMUNITY_CAPS;
   types: CommunityType[];
+  showBilling: boolean;
 }) {
   const activeCount = detail.communities.filter((c) => c.suspendedAt === null).length;
   const everyCommunitySuspended =
@@ -288,6 +297,15 @@ function Loaded({
           billing={detail.billingCollection}
           canReconcile={caps.lifecycle}
           shared={shared}
+        />
+      )}
+
+      {showBilling && (
+        <OrganisationBilling
+          organisationId={detail.id}
+          deps={shared.deps}
+          say={shared.say}
+          endSession={shared.endSession}
         />
       )}
 

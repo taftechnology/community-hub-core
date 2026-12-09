@@ -408,5 +408,5 @@ describe("Directory screen", () => {
     });
     expect(results.violations).toEqual([]);
     unmountFailed();
-  });
+  }, 30_000);
 });

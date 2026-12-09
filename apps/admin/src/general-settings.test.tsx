@@ -555,6 +555,96 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
       expect(assignMock).toHaveBeenCalledWith("https://billing.stripe.example.test/portal-finish");
     });
 
+    it.each([
+      ["checkout_open", "Your sign-up has just finished. Reload the page."],
+      ["checkout_busy", "A sign-up is already in progress. Wait a minute and try again."],
+    ])(
+      "Checkout 409 %s shows its message and offers neither Portal nor Contact support",
+      async (error, message) => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            mockResponse(200, { plans: [{ key: "starter", trialAvailable: true }] }),
+          )
+          .mockResolvedValueOnce(mockResponse(409, { error }));
+
+        renderGeneralSettings({
+          status: {
+            state: "none",
+            trial_end: null,
+            grace_until: null,
+            canView: true,
+            canManage: true,
+          },
+        });
+        await communitiesLoaded();
+        await flush();
+
+        fireEvent.click(screen.getByRole("button", { name: "Start subscription" }));
+        await flush();
+
+        expect(screen.getByText(message)).toBeTruthy();
+        expect(screen.queryByRole("button", { name: "Finish payment" })).toBeNull();
+        expect(screen.queryByText("Contact support")).toBeNull();
+      },
+    );
+
+    it.each([
+      ["checkout_open", "Your sign-up has just finished. Reload the page."],
+      ["checkout_busy", "A sign-up is already in progress. Wait a minute and try again."],
+    ])(
+      "Checkout 409 %s in an ended read_only state still shows its message, not Contact support",
+      async (error, message) => {
+        vi.spyOn(globalThis, "fetch")
+          .mockResolvedValueOnce(
+            mockResponse(200, { plans: [{ key: "starter", trialAvailable: true }] }),
+          )
+          .mockResolvedValueOnce(mockResponse(409, { error }));
+
+        renderGeneralSettings({
+          status: {
+            state: "read_only",
+            trial_end: null,
+            grace_until: null,
+            canView: true,
+            canManage: true,
+          },
+        });
+        await communitiesLoaded();
+        await flush();
+
+        fireEvent.click(screen.getByRole("button", { name: "Start subscription" }));
+        await flush();
+
+        expect(screen.getByText(message)).toBeTruthy();
+        expect(screen.queryByText("Contact support")).toBeNull();
+      },
+    );
+
+    it("an empty Checkout 409 in none still offers the Portal", async () => {
+      vi.spyOn(globalThis, "fetch")
+        .mockResolvedValueOnce(
+          mockResponse(200, { plans: [{ key: "starter", trialAvailable: true }] }),
+        )
+        .mockResolvedValueOnce(mockResponse(409, null));
+
+      renderGeneralSettings({
+        status: {
+          state: "none",
+          trial_end: null,
+          grace_until: null,
+          canView: true,
+          canManage: true,
+        },
+      });
+      await communitiesLoaded();
+      await flush();
+
+      fireEvent.click(screen.getByRole("button", { name: "Start subscription" }));
+      await flush();
+
+      expect(screen.getByRole("button", { name: "Finish payment" })).toBeTruthy();
+    });
+
     it("Checkout 409 in ended read_only shows 'Contact support' instead of plan list", async () => {
       vi.spyOn(globalThis, "fetch")
         .mockResolvedValueOnce(

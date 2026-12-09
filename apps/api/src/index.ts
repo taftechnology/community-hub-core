@@ -565,7 +565,7 @@ export function bindServices(
       checkout: shared.checkout,
       // The `app` checkout for the support reset route (P2) and the community routes (audit, first owner).
       appCheckout: shared.checkout,
-      // The community billing reconcile: the same lazily built port as the billing routes.
+      // The community billing reconcile and the ops billing routes: the same lazily built port as the billing routes.
       get stripe() {
         return billing.port;
       },

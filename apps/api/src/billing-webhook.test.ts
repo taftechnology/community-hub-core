@@ -4,6 +4,7 @@ import { createLogger, type Logger } from "@community-hub/observability";
 import {
   BillingUnavailable,
   type BillingEventOutcome,
+  type BillingAccount,
   type LinkSubscriptionResult,
   type ApplySubscriptionResult,
   type ReconcileOutcome,
@@ -17,6 +18,8 @@ type Sql = ReturnType<typeof createPlatformSql>;
 
 import {
   billingWebhookRoutes as rawBillingWebhookRoutes,
+  STRIPE_WEBHOOK_EVENTS,
+  webhookHandlers,
   type BillingWebhookDeps,
 } from "./billing-webhook.js";
 
@@ -54,6 +57,10 @@ const billingRepo = vi.hoisted(() => ({
         now: Date,
       ) => Promise<ApplySubscriptionResult>
     >(),
+  readAccount: vi.fn<(sql: Sql, organisationId: string) => Promise<BillingAccount | null>>(),
+  clearCheckoutSlot:
+    vi.fn<(sql: Sql, organisationId: string, heldId: string) => Promise<boolean>>(),
+  markSetupFeePaid: vi.fn<(sql: Sql, organisationId: string, now: Date) => Promise<boolean>>(),
   reconcileCollection:
     vi.fn<
       (
@@ -74,6 +81,9 @@ vi.mock("@community-hub/billing", async () => {
     linkSubscription: billingRepo.linkSubscription,
     applySubscription: billingRepo.applySubscription,
     reconcileCollection: billingRepo.reconcileCollection,
+    readAccount: billingRepo.readAccount,
+    clearCheckoutSlot: billingRepo.clearCheckoutSlot,
+    markSetupFeePaid: billingRepo.markSetupFeePaid,
   };
 });
 
@@ -114,6 +124,8 @@ function createFakePort(overrides?: Partial<StripeBilling>): StripeBilling {
       trialEnd: null,
       taxRateId: "txr_test1",
       organisationIdMetadata: "12345678-1234-4234-8234-1234567890ab",
+      priceId: "price_test1",
+      planKeyTag: null,
     })),
     subscriptionForInvoice: vi.fn(async () => "sub_test1"),
     findPriceByLookupKey: vi.fn(),
@@ -132,6 +144,12 @@ function createFakePort(overrides?: Partial<StripeBilling>): StripeBilling {
     })),
     ensureProduct: vi.fn(),
     ensurePrice: vi.fn(),
+    createPlatformPrice: vi.fn(),
+    updatePriceMetadata: vi.fn(),
+    createPlatformProduct: vi.fn(),
+    checkoutSessionLineItems: vi.fn(),
+    expireCheckoutSession: vi.fn(),
+    checkoutSessionStatus: vi.fn(),
     ...overrides,
   };
 }
@@ -183,7 +201,7 @@ function makeWebhookRequest(body: string | Uint8Array, headers?: Record<string, 
 
 describe("billing-webhook", () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.resetAllMocks();
   });
 
   describe("signature verification (Security pin 21)", () => {
@@ -336,6 +354,29 @@ describe("billing-webhook", () => {
     });
   });
 
+  describe("plan resolved from the Price tag", () => {
+    it("a subscription event whose apply keeps the plan is processed with no error code", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.applySubscription.mockResolvedValueOnce("applied");
+      const port = createFakePort({
+        verifyEvent: vi.fn(async () => ({
+          id: "evt_testTaggedPlan",
+          type: "customer.subscription.updated",
+          data: { object: { id: "sub_test1" } },
+        })),
+      });
+      const { deps, loggedLines } = createTestDeps({ port });
+      const routes = billingWebhookRoutes(deps);
+      const route = routes.find((r) => r.pattern === "/v1/stripe/webhook")!;
+
+      const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+
+      expect(res.status).toBe(200);
+      expect(loggedLines[0]).toMatchObject({ outcome: "processed" });
+      expect(loggedLines[0]).not.toHaveProperty("errorCode");
+    });
+  });
+
   describe("out of order handling (Security pin 22)", () => {
     it("the event object says past_due while port says active, and apply uses port re-read", async () => {
       billingRepo.recordReceived.mockResolvedValueOnce("received");
@@ -364,6 +405,8 @@ describe("billing-webhook", () => {
           trialEnd: null,
           taxRateId: "txr_test1",
           organisationIdMetadata: "12345678-1234-4234-8234-1234567890ab",
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -618,6 +661,8 @@ describe("billing-webhook", () => {
           trialEnd: null,
           taxRateId: "txr_test1",
           organisationIdMetadata: validOrgId,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
     }
@@ -756,6 +801,8 @@ describe("billing-webhook", () => {
           trialEnd: new Date("2026-11-18T09:00:00Z"),
           taxRateId: "txr_test1",
           organisationIdMetadata: validOrgId,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -818,6 +865,8 @@ describe("billing-webhook", () => {
           trialEnd: new Date("2026-11-18T09:00:00Z"),
           taxRateId: "txr_test1",
           organisationIdMetadata: validOrgId,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -878,6 +927,8 @@ describe("billing-webhook", () => {
           trialEnd: new Date("2026-11-18T09:00:00Z"),
           taxRateId: "txr_test1",
           organisationIdMetadata: validOrgId,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -934,6 +985,8 @@ describe("billing-webhook", () => {
           trialEnd: new Date("2026-11-18T09:00:00Z"),
           taxRateId: "txr_test1",
           organisationIdMetadata: "87654321-4321-4234-8234-1234567890ab",
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -990,6 +1043,8 @@ describe("billing-webhook", () => {
           trialEnd: new Date("2026-11-18T09:00:00Z"),
           taxRateId: "txr_test1",
           organisationIdMetadata: null,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -1048,6 +1103,8 @@ describe("billing-webhook", () => {
           trialEnd: null,
           taxRateId: "txr_test1",
           organisationIdMetadata: validOrgId,
+          priceId: "price_test1",
+          planKeyTag: null,
         })),
       });
 
@@ -1202,6 +1259,390 @@ describe("billing-webhook", () => {
       );
       // organisationId not logged when invalid UUID
       expect(loggedLines[0]?.organisationId).toBeUndefined();
+    });
+  });
+
+  describe("the events list and the handler table (setting 9)", () => {
+    const orgId = "12345678-1234-4234-8234-1234567890ab";
+
+    function eventPort(type: string, object: Record<string, unknown>, id = "evt_list") {
+      return createFakePort({
+        verifyEvent: vi.fn(async () => ({
+          id,
+          type,
+          data: { object: { id: "cs_list", ...object } },
+        })),
+      });
+    }
+
+    async function send(port: StripeBilling) {
+      const { deps } = createTestDeps({ port });
+      const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+      return route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+    }
+
+    it("the handler table has exactly the listed event types, and the list is the eight handled", () => {
+      expect(Object.keys(webhookHandlers).sort()).toEqual([...STRIPE_WEBHOOK_EVENTS].sort());
+      expect([...STRIPE_WEBHOOK_EVENTS].sort()).toEqual(
+        [
+          "checkout.session.async_payment_succeeded",
+          "checkout.session.completed",
+          "checkout.session.expired",
+          "customer.subscription.created",
+          "customer.subscription.deleted",
+          "customer.subscription.updated",
+          "invoice.paid",
+          "invoice.payment_failed",
+        ].sort(),
+      );
+    });
+
+    it("a type outside the list is ignored with no port call and no handler query", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      const port = eventPort("checkout.session.async_payment_failed", {
+        client_reference_id: orgId,
+      });
+
+      const res = await send(port);
+
+      expect(res.status).toBe(200);
+      expect(port.retrieveSubscription).not.toHaveBeenCalled();
+      expect(port.subscriptionForInvoice).not.toHaveBeenCalled();
+      expect(port.checkoutSessionLineItems).not.toHaveBeenCalled();
+      expect(billingRepo.readAccount).not.toHaveBeenCalled();
+      expect(billingRepo.clearCheckoutSlot).not.toHaveBeenCalled();
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+      expect(billingRepo.applySubscription).not.toHaveBeenCalled();
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_list",
+        "ignored",
+      );
+    });
+
+    it("an expired session clears the slot that holds its ID and is processed", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.clearCheckoutSlot.mockResolvedValueOnce(true);
+      const port = eventPort("checkout.session.expired", { client_reference_id: orgId });
+
+      const res = await send(port);
+
+      expect(res.status).toBe(200);
+      expect(billingRepo.clearCheckoutSlot).toHaveBeenCalledTimes(1);
+      expect(billingRepo.clearCheckoutSlot).toHaveBeenCalledWith(
+        expect.anything(),
+        orgId,
+        "cs_list",
+      );
+      expect(port.checkoutSessionLineItems).not.toHaveBeenCalled();
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_list",
+        "processed",
+      );
+    });
+
+    it("an expired session whose slot holds another ID is still processed", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.clearCheckoutSlot.mockResolvedValueOnce(false);
+      const res = await send(eventPort("checkout.session.expired", { client_reference_id: orgId }));
+      expect(res.status).toBe(200);
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_list",
+        "processed",
+      );
+    });
+
+    it("an expired session with no valid organisation reference is ignored and clears nothing", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      const res = await send(
+        eventPort("checkout.session.expired", { client_reference_id: "not-a-uuid" }),
+      );
+      expect(res.status).toBe(200);
+      expect(billingRepo.clearCheckoutSlot).not.toHaveBeenCalled();
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_list",
+        "ignored",
+      );
+    });
+
+    it("an async payment that succeeded runs its handler", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.readAccount.mockResolvedValueOnce({ mode: "self_serve" } as BillingAccount);
+      billingRepo.markSetupFeePaid.mockResolvedValueOnce(true);
+      const port = eventPort("checkout.session.async_payment_succeeded", {
+        client_reference_id: orgId,
+        payment_status: "paid",
+      });
+      vi.mocked(port.checkoutSessionLineItems).mockResolvedValueOnce([
+        { priceId: "price_fee", planKeyTag: "setup_fee" },
+      ]);
+
+      const res = await send(port);
+
+      expect(res.status).toBe(200);
+      expect(billingRepo.markSetupFeePaid).toHaveBeenCalledTimes(1);
+    });
+
+    it("an invoiced organisation sets no fee and reads no line items", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.readAccount.mockResolvedValueOnce({ mode: "invoiced" } as BillingAccount);
+      const port = eventPort("checkout.session.async_payment_succeeded", {
+        client_reference_id: orgId,
+        payment_status: "paid",
+      });
+      vi.mocked(port.checkoutSessionLineItems).mockResolvedValue([
+        { priceId: "price_fee", planKeyTag: "setup_fee" },
+      ]);
+
+      const res = await send(port);
+
+      expect(res.status).toBe(200);
+      expect(port.checkoutSessionLineItems).not.toHaveBeenCalled();
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("checkout.session.completed: the setup fee and the open session (setting 6)", () => {
+    const orgId = "12345678-1234-4234-8234-1234567890ab";
+    const feeLines = [
+      { priceId: "price_plan", planKeyTag: "starter" },
+      { priceId: "price_fee", planKeyTag: "setup_fee" },
+    ];
+
+    function completedPort(
+      options: {
+        eventId?: string;
+        paymentStatus?: string;
+        sessionId?: string;
+        lines?: readonly { priceId: string; planKeyTag: string | null }[];
+        subscriptionOrganisation?: string;
+      } = {},
+    ) {
+      const eventId = options.eventId ?? "evt_fee_1";
+      const port = createFakePort({
+        verifyEvent: vi.fn(async () => ({
+          id: eventId,
+          type: "checkout.session.completed",
+          data: {
+            object: {
+              id: options.sessionId ?? "cs_fee",
+              client_reference_id: orgId,
+              customer: "cus_test1",
+              subscription: "sub_test1",
+              payment_status: options.paymentStatus ?? "paid",
+            },
+          },
+        })),
+        retrieveSubscription: vi.fn(async (id: string) => ({
+          id,
+          customerId: "cus_test1",
+          status: "active",
+          lookupKey: "starter_monthly",
+          quantity: 1,
+          currentPeriodEnd: new Date("2026-11-18T09:00:00Z"),
+          trialEnd: null,
+          taxRateId: "txr_test1",
+          organisationIdMetadata: options.subscriptionOrganisation ?? orgId,
+          priceId: "price_plan",
+          planKeyTag: "starter",
+        })),
+      });
+      vi.mocked(port.checkoutSessionLineItems).mockResolvedValue(options.lines ?? feeLines);
+      return port;
+    }
+
+    function linked(account: "self_serve" | "invoiced" | null = "self_serve") {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("linked");
+      billingRepo.applySubscription.mockResolvedValueOnce("applied");
+      billingRepo.reconcileCollection.mockResolvedValueOnce("unchanged" as ReconcileOutcome);
+      billingRepo.readAccount.mockResolvedValue(
+        account === null ? null : ({ mode: account } as BillingAccount),
+      );
+      billingRepo.clearCheckoutSlot.mockResolvedValue(true);
+      billingRepo.markSetupFeePaid.mockResolvedValue(true);
+    }
+
+    async function send(port: StripeBilling) {
+      const { deps } = createTestDeps({ port });
+      const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+      return route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+    }
+
+    it("a paid session with a fee line sets the fee at the webhook's time and clears the slot", async () => {
+      linked();
+      const port = completedPort();
+
+      const res = await send(port);
+
+      expect(res.status).toBe(200);
+      expect(billingRepo.clearCheckoutSlot).toHaveBeenCalledWith(
+        expect.anything(),
+        orgId,
+        "cs_fee",
+      );
+      expect(port.checkoutSessionLineItems).toHaveBeenCalledWith("cs_fee");
+      expect(billingRepo.markSetupFeePaid).toHaveBeenCalledTimes(1);
+      expect(billingRepo.markSetupFeePaid).toHaveBeenCalledWith(
+        expect.anything(),
+        orgId,
+        FROZEN_NOW,
+      );
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_fee_1",
+        "processed",
+      );
+    });
+
+    it("a replay of the session under a new event ID asks again and changes nothing", async () => {
+      linked();
+      billingRepo.markSetupFeePaid.mockResolvedValue(false);
+      const res = await send(completedPort({ eventId: "evt_fee_2" }));
+      expect(res.status).toBe(200);
+      expect(billingRepo.markSetupFeePaid).toHaveBeenCalledTimes(1);
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_fee_2",
+        "processed",
+      );
+    });
+
+    it("the same event delivered again does nothing", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("processed");
+      const port = completedPort();
+      const res = await send(port);
+      expect(res.status).toBe(200);
+      expect(port.checkoutSessionLineItems).not.toHaveBeenCalled();
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+      expect(billingRepo.clearCheckoutSlot).not.toHaveBeenCalled();
+    });
+
+    it("an unpaid session sets no fee but still clears the slot", async () => {
+      linked();
+      const port = completedPort({ paymentStatus: "unpaid" });
+      const res = await send(port);
+      expect(res.status).toBe(200);
+      expect(billingRepo.clearCheckoutSlot).toHaveBeenCalledTimes(1);
+      expect(port.checkoutSessionLineItems).not.toHaveBeenCalled();
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+    });
+
+    it("a session without a fee line sets no fee", async () => {
+      linked();
+      const res = await send(
+        completedPort({ lines: [{ priceId: "price_plan", planKeyTag: "starter" }] }),
+      );
+      expect(res.status).toBe(200);
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+    });
+
+    it("an invoiced organisation sets no fee and clears nothing", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("invoiced");
+      billingRepo.readAccount.mockResolvedValue({ mode: "invoiced" } as BillingAccount);
+      const port = completedPort();
+      const res = await send(port);
+      expect(res.status).toBe(200);
+      expect(port.checkoutSessionLineItems).not.toHaveBeenCalled();
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+      expect(billingRepo.clearCheckoutSlot).not.toHaveBeenCalled();
+    });
+
+    it("a missing account sets no fee", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("missing");
+      billingRepo.readAccount.mockResolvedValue(null);
+      const res = await send(completedPort({ eventId: "evt_missing" }));
+      expect(res.status).toBe(200);
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+    });
+
+    it("a paid session with a fee line sets the fee even when the subscription link answers duplicate", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("duplicate");
+      billingRepo.readAccount.mockResolvedValue({ mode: "self_serve" } as BillingAccount);
+      billingRepo.clearCheckoutSlot.mockResolvedValue(true);
+      billingRepo.markSetupFeePaid.mockResolvedValue(true);
+      const port = completedPort({ eventId: "evt_duplicate_paid" });
+      const res = await send(port);
+      expect(res.status).toBe(200);
+      expect(port.checkoutSessionLineItems).toHaveBeenCalledWith("cs_fee");
+      expect(billingRepo.markSetupFeePaid).toHaveBeenCalledTimes(1);
+      expect(billingRepo.markSetupFeePaid).toHaveBeenCalledWith(
+        expect.anything(),
+        orgId,
+        FROZEN_NOW,
+      );
+    });
+
+    it("an unpaid session with a duplicate link sets no fee", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("duplicate");
+      billingRepo.readAccount.mockResolvedValue({ mode: "self_serve" } as BillingAccount);
+      billingRepo.clearCheckoutSlot.mockResolvedValue(true);
+      const port = completedPort({ eventId: "evt_duplicate_unpaid", paymentStatus: "unpaid" });
+      const res = await send(port);
+      expect(res.status).toBe(200);
+      expect(port.checkoutSessionLineItems).not.toHaveBeenCalled();
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+    });
+
+    it("an organisation mismatch sets no fee and clears nothing", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.readAccount.mockResolvedValue({ mode: "self_serve" } as BillingAccount);
+      const port = completedPort({
+        subscriptionOrganisation: "99999999-9999-4999-8999-999999999999",
+      });
+      const res = await send(port);
+      expect(res.status).toBe(200);
+      expect(billingRepo.linkSubscription).not.toHaveBeenCalled();
+      expect(port.checkoutSessionLineItems).not.toHaveBeenCalled();
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+      expect(billingRepo.clearCheckoutSlot).not.toHaveBeenCalled();
+    });
+
+    it("clears the slot only by this session's ID, so another session's slot stays", async () => {
+      linked();
+      billingRepo.clearCheckoutSlot.mockResolvedValue(false);
+      const res = await send(completedPort({ sessionId: "cs_old" }));
+      expect(res.status).toBe(200);
+      expect(billingRepo.clearCheckoutSlot).toHaveBeenCalledWith(
+        expect.anything(),
+        orgId,
+        "cs_old",
+      );
+      expect(billingRepo.markSetupFeePaid).toHaveBeenCalledTimes(1);
+    });
+
+    it("a line-item call that fails leaves the event received, and the retry sets the fee", async () => {
+      linked();
+      const failing = completedPort();
+      vi.mocked(failing.checkoutSessionLineItems).mockRejectedValueOnce(
+        new Error("Stripe network error"),
+      );
+
+      const first = await send(failing);
+
+      expect(first.status).toBe(500);
+      expect(await first.text()).toBe("");
+      expect(billingRepo.markOutcome).not.toHaveBeenCalled();
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+
+      linked();
+      const retry = await send(completedPort());
+
+      expect(retry.status).toBe(200);
+      expect(billingRepo.markSetupFeePaid).toHaveBeenCalledTimes(1);
+      expect(billingRepo.markOutcome).toHaveBeenCalledWith(
+        expect.anything(),
+        "evt_fee_1",
+        "processed",
+      );
     });
   });
 

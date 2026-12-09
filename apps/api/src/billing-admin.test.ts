@@ -896,6 +896,31 @@ describe("billing-admin", () => {
       }
     });
 
+    it("tags only the starter and growth Prices with their plan key", async () => {
+      billing.currentSettings.mockResolvedValueOnce({
+        id: "sett-seed",
+        pricesIncludeGst: true,
+      });
+
+      const result = await runBillingAdmin(deps(["seed-test-catalogue"]));
+      expect(result.exitCode).toBe(0);
+
+      const tags = new Map<string, unknown>(
+        fakeStripe.ensurePrice.mock.calls.map(([input]) => [input.lookupKey, input.planKeyTag]),
+      );
+      expect(tags.get("starter_monthly")).toBe("starter");
+      expect(tags.get("growth_monthly")).toBe("growth");
+      for (const k of [
+        "ecommerce_monthly",
+        "website_monthly",
+        "mobile_monthly",
+        "branded_monthly",
+        "sms_pack_monthly",
+      ]) {
+        expect(tags.get(k)).toBeUndefined();
+      }
+    });
+
     it("seed re-run with existing objects creates none in the fake store", async () => {
       billing.currentSettings.mockResolvedValue({
         id: "sett-seed",

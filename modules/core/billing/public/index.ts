@@ -20,14 +20,19 @@ export {
 export {
   BillingUnavailable,
   type BillingErrorCode,
+  type CheckoutLineItem,
   type CheckoutSessionResult,
+  type CheckoutSessionState,
   type CreateCheckoutSessionInput,
+  type CreatePlatformPriceInput,
+  type CreatePlatformProductInput,
   type CreatePortalSessionInput,
   type CreateTaxRateInput,
   type EnsurePriceInput,
   type EnsureProductInput,
   type PauseBehavior,
   type PortalSessionResult,
+  type PriceTaxBehavior,
   type StripeBilling,
   type StripePrice,
   type StripeProduct,
@@ -42,14 +47,29 @@ export {
   findByCustomer,
   findBySubscription,
   linkSubscription,
+  markSetupFeePaid,
   readAccount,
+  readAccountPriceInfo,
   setAccountTaxRate,
   setMode,
+  type AccountPriceInfo,
   type BillingAccount,
   type LinkSubscriptionResult,
 } from "../infrastructure/accounts.js";
 
 export { assertWritable } from "../infrastructure/writable.js";
+
+export {
+  claimCheckoutSlot,
+  clearCheckoutSlot,
+  isPendingClaim,
+  readHeldSession,
+  releasePendingClaim,
+  restoreCheckoutSlot,
+  setupFeePaid,
+  storeCheckoutSession,
+  type CheckoutSlotClaim,
+} from "../infrastructure/checkout-slot.js";
 
 export {
   isReplayOutcome,
@@ -80,3 +100,55 @@ export {
   type ReconcileOptions,
   type ReconcileOutcome,
 } from "../infrastructure/reconcile.js";
+
+export {
+  appendPlanPrice,
+  latestPlanPrice,
+  planPriceByStripeId,
+  planPriceHistory,
+  subscriptionsOnOlderPrice,
+  subscriptionsWithUnknownPrice,
+  type AppendPlanPriceInput,
+  type PlanPrice,
+  type PlanPriceKey,
+  type PlanPriceReason,
+} from "../infrastructure/plan-prices.js";
+
+export {
+  productFor,
+  recordProduct,
+  type StripeProductRow,
+} from "../infrastructure/stripe-products.js";
+
+export {
+  applyCurrentTaxRate,
+  changeTaxSettings,
+  TaxSettingsError,
+  type ChangeTaxSettingsInput,
+  type TaxSettingsDeps,
+  type TaxSettingsErrorCode,
+  type TaxSettingsStore,
+} from "../infrastructure/tax-settings.js";
+
+export {
+  changePrice,
+  classifyStripeError,
+  createPrice,
+  previewSync,
+  recordSync,
+  tagCurrentPrices,
+  MAX_AMOUNT_MINOR,
+  MIN_AMOUNT_MINOR,
+  PLAN_PRICE_KEYS,
+  type ChangePriceInput,
+  type CreatePriceInput,
+  type PriceOperationDeps,
+  type PriceOperationErrorCode,
+  type PriceOperationHooks,
+  type PriceOperationResult,
+  type RecordSyncInput,
+  type StripeFailure,
+  type SyncRow,
+  type TagResult,
+  type TagStatus,
+} from "../infrastructure/price-operations.js";
