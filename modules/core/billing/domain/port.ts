@@ -6,6 +6,7 @@ export type BillingErrorCode =
   | "STRIPE_AUTH"
   | "STRIPE_RATE_LIMIT"
   | "STRIPE_INVALID_REQUEST"
+  | "STRIPE_IDEMPOTENCY"
   | "STRIPE_CONNECTION"
   | "STRIPE_API";
 

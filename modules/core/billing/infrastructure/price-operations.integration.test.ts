@@ -474,6 +474,11 @@ describe("price operations integration", () => {
           ok: false,
           error: "stripe_unknown",
         });
+        fake.failNext.price = new BillingUnavailable("STRIPE_IDEMPOTENCY");
+        expect(await changePrice(deps(tx, fake), input)).toEqual({
+          ok: false,
+          error: "stripe_unknown",
+        });
         expect(await planPriceHistory(tx, "starter", 10)).toHaveLength(1);
       });
     });

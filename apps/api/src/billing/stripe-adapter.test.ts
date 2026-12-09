@@ -1514,6 +1514,48 @@ describe("stripe-adapter", () => {
       );
     });
 
+    for (const [label, thrown] of [
+      ["an idempotency_error type", { type: "idempotency_error", message: "in flight" }],
+      ["a StripeIdempotencyError type", { type: "StripeIdempotencyError", message: "in flight" }],
+      ["a StripeIdempotencyError name", { name: "StripeIdempotencyError", message: "in flight" }],
+      [
+        "a 409 carrying an idempotency type",
+        { type: "idempotency_error", statusCode: 409, message: "in flight" },
+      ],
+      [
+        "an idempotency type even with a 400 status",
+        { type: "idempotency_error", statusCode: 400, message: "in flight" },
+      ],
+    ] as const) {
+      it(`maps ${label} to STRIPE_IDEMPOTENCY, not a refusal`, async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockRejectedValueOnce(thrown);
+
+        const billing = createStripeBilling({
+          secret: fakeBillingSecret(),
+          clientFor: () => client,
+        });
+
+        await expect(billing.retrieveSubscription("sub_test1")).rejects.toThrow(
+          new BillingUnavailable("STRIPE_IDEMPOTENCY"),
+        );
+      });
+    }
+
+    it("still maps a plain 400 to STRIPE_INVALID_REQUEST", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.subRetrieve.mockRejectedValueOnce({ statusCode: 400, message: "bad" });
+
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await expect(billing.retrieveSubscription("sub_test1")).rejects.toThrow(
+        new BillingUnavailable("STRIPE_INVALID_REQUEST"),
+      );
+    });
+
     it("maps StripeConnectionError to STRIPE_CONNECTION", async () => {
       const { client, spies } = createFakeStripeClient();
       spies.subRetrieve.mockRejectedValueOnce({

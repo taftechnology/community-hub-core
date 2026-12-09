@@ -1181,6 +1181,10 @@ describe("billing routes", () => {
     for (const [label, failure] of [
       ["a timeout or connection failure", () => new BillingUnavailable("STRIPE_CONNECTION")],
       ["an ambiguous API failure", () => new BillingUnavailable("STRIPE_API")],
+      [
+        "an idempotency conflict (the earlier request may still create a session)",
+        () => new BillingUnavailable("STRIPE_IDEMPOTENCY"),
+      ],
       ["a plain error", () => new Error("boom")],
     ] as const) {
       it(`keeps its claim, answers 503 and blocks the next request when creating fails with ${label}`, async () => {

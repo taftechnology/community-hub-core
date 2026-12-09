@@ -198,13 +198,20 @@ function mapStripeError(error: unknown): BillingErrorCode {
     ) {
       return "STRIPE_RATE_LIMIT";
     }
+    // An idempotency conflict (often a 409) means an earlier request with the same key may still
+    // be running and may yet create the session or Price. It is an unknown outcome, not a refusal,
+    // so it is checked before the invalid-request branch and keeps its own code.
+    if (
+      type === "StripeIdempotencyError" ||
+      type === "idempotency_error" ||
+      name === "StripeIdempotencyError"
+    ) {
+      return "STRIPE_IDEMPOTENCY";
+    }
     if (
       type === "StripeInvalidRequestError" ||
       type === "invalid_request_error" ||
       name === "StripeInvalidRequestError" ||
-      type === "StripeIdempotencyError" ||
-      type === "idempotency_error" ||
-      name === "StripeIdempotencyError" ||
       type === "StripeCardError" ||
       type === "card_error" ||
       name === "StripeCardError" ||

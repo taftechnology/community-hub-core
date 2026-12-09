@@ -131,6 +131,9 @@ export function classifyStripeError(error: unknown): StripeFailure {
       case "STRIPE_RATE_LIMIT":
       case "STRIPE_INVALID_REQUEST":
         return "stripe_failed";
+      // STRIPE_IDEMPOTENCY is deliberately not listed: an idempotency conflict means an earlier
+      // request with the same key may still be in flight and may yet create the Price, so the
+      // outcome is unknown, not a refusal.
       default:
         return "stripe_unknown";
     }
