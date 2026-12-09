@@ -104,12 +104,17 @@ function validAmount(amountMinor: number): boolean {
   );
 }
 
-// A Price the history table can record: AUD, a fixed amount in range.
-function supported(price: StripePrice): price is StripePrice & { unitAmount: number } {
+// A Price the history table can record for this key: AUD, a fixed amount in range, and an
+// interval that fits the key. Plans are monthly and recurring; the setup fee is one-time.
+function supported(
+  price: StripePrice,
+  priceKey: PlanPriceKey,
+): price is StripePrice & { unitAmount: number } {
   return (
     price.currency.toLowerCase() === "aud" &&
     price.unitAmount !== null &&
-    validAmount(price.unitAmount)
+    validAmount(price.unitAmount) &&
+    price.recurring === (priceKey !== "setup_fee")
   );
 }
 
@@ -219,7 +224,7 @@ async function tagOne(
   }
   // A Price the plan_prices checks would refuse, or one tagged as something else, is never
   // touched, so nothing fails half-way.
-  if (!supported(price) || (price.planKeyTag !== null && price.planKeyTag !== priceKey)) {
+  if (!supported(price, priceKey) || (price.planKeyTag !== null && price.planKeyTag !== priceKey)) {
     return "unsupported_price";
   }
 
@@ -343,6 +348,11 @@ async function writePrice(
         }),
       );
       stripeCreated = true;
+      // An idempotent replay answers with the Price made the first time. If another Price has
+      // taken the lookup key since, this one does not hold it: nothing is recorded as current.
+      if (created.lookupKey !== lookupKey) {
+        throw new Refused("stripe_ahead");
+      }
       await deps.hooks?.beforeAppend?.();
       return appendPlanPrice(tx, {
         priceKey,
@@ -401,7 +411,7 @@ export async function previewSync(
             amountMinor: price.unitAmount,
             currency: price.currency,
             tagged: price.planKeyTag === priceKey,
-            supported: supported(price),
+            supported: supported(price, priceKey),
           }
         : null,
       latest,
@@ -433,7 +443,10 @@ export async function recordSync(
       if (active === null || active.id !== input.stripePriceId) {
         throw new Refused("price_changed");
       }
-      if (!supported(active) || (active.planKeyTag !== null && active.planKeyTag !== priceKey)) {
+      if (
+        !supported(active, priceKey) ||
+        (active.planKeyTag !== null && active.planKeyTag !== priceKey)
+      ) {
         throw new Refused("unsupported_price");
       }
       if (active.planKeyTag === null) {

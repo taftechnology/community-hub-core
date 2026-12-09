@@ -1386,6 +1386,24 @@ describe("billing-webhook", () => {
       expect(res.status).toBe(200);
       expect(billingRepo.markSetupFeePaid).toHaveBeenCalledTimes(1);
     });
+
+    it("an invoiced organisation sets no fee and reads no line items", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.readAccount.mockResolvedValueOnce({ mode: "invoiced" } as BillingAccount);
+      const port = eventPort("checkout.session.async_payment_succeeded", {
+        client_reference_id: orgId,
+        payment_status: "paid",
+      });
+      vi.mocked(port.checkoutSessionLineItems).mockResolvedValue([
+        { priceId: "price_fee", planKeyTag: "setup_fee" },
+      ]);
+
+      const res = await send(port);
+
+      expect(res.status).toBe(200);
+      expect(port.checkoutSessionLineItems).not.toHaveBeenCalled();
+      expect(billingRepo.markSetupFeePaid).not.toHaveBeenCalled();
+    });
   });
 
   describe("checkout.session.completed: the setup fee and the open session (setting 6)", () => {

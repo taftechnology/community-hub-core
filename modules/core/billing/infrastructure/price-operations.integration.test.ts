@@ -556,6 +556,36 @@ describe("price operations integration", () => {
     });
   });
 
+  describe("a replay that does not hold the lookup key", () => {
+    it("answers stripe_ahead and appends nothing when the created Price no longer holds the key", async () => {
+      await rolledBack(platformSql, async (tx) => {
+        await withSettings(tx);
+        const fake = fakeStripe();
+        const current = await seedTagged(tx, fake, "starter", 20000);
+        // Stripe answers the replayed idempotency key with the Price made earlier. Another Price
+        // has taken the lookup key since, so the replayed one holds none.
+        fake.calls.createPrice.mockImplementationOnce(async (input: CreatePlatformPriceInput) => ({
+          id: priceId(),
+          lookupKey: null,
+          productId: input.productId,
+          currency: "aud",
+          planKeyTag: input.planKeyTag,
+          unitAmount: input.amountMinor,
+          recurring: input.recurring,
+          taxBehavior: input.taxBehavior,
+        }));
+        const result = await changePrice(deps(tx, fake), {
+          priceKey: "starter",
+          amountMinor: 21000,
+          expectedCurrentPriceId: current.id,
+        });
+        expect(result).toEqual({ ok: false, error: "stripe_ahead" });
+        expect(await planPriceHistory(tx, "starter", 10)).toHaveLength(1);
+        expect((await latestPlanPrice(tx, "starter"))?.stripePriceId).toBe(current.id);
+      });
+    });
+  });
+
   describe("tag current prices", () => {
     it("tags each active Price once, records the Product and appends one tagged row per key", async () => {
       await rolledBack(platformSql, async (tx) => {
@@ -621,6 +651,41 @@ describe("price operations integration", () => {
         expect(await planPriceHistory(tx, "starter", 10)).toHaveLength(0);
         expect(await planPriceHistory(tx, "growth", 10)).toHaveLength(0);
         expect(fake.calls.updateMetadata).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it("refuses a recurring setup fee and a one-time plan Price as unsupported, with no row and no write", async () => {
+      await rolledBack(platformSql, async (tx) => {
+        const fake = fakeStripe({
+          starter: untagged("starter", 20000, { recurring: false }),
+          setup_fee: untagged("setup_fee", 150000, { recurring: true }),
+        });
+        const result = await tagCurrentPrices(deps(tx, fake));
+        expect(result.results.map((r) => r.status)).toEqual([
+          "unsupported_price",
+          "no_active_price",
+          "unsupported_price",
+        ]);
+        expect(await planPriceHistory(tx, "starter", 10)).toHaveLength(0);
+        expect(await planPriceHistory(tx, "setup_fee", 10)).toHaveLength(0);
+        expect(fake.calls.updateMetadata).not.toHaveBeenCalled();
+        expect(await productFor(tx, "starter")).toBeNull();
+        expect(await productFor(tx, "setup_fee")).toBeNull();
+      });
+    });
+
+    it("never re-tags a Price that already carries another key's tag", async () => {
+      await rolledBack(platformSql, async (tx) => {
+        const fake = fakeStripe({
+          starter: untagged("starter", 20000, { planKeyTag: "growth" }),
+        });
+        const result = await tagCurrentPrices(deps(tx, fake));
+        expect(result.results.find((r) => r.priceKey === "starter")?.status).toBe(
+          "unsupported_price",
+        );
+        expect(await planPriceHistory(tx, "starter", 10)).toHaveLength(0);
+        expect(fake.calls.updateMetadata).not.toHaveBeenCalled();
+        expect(fake.active.get("starter_monthly")?.planKeyTag).toBe("growth");
       });
     });
 
@@ -793,6 +858,30 @@ describe("price operations integration", () => {
         });
       } finally {
         await holder.release();
+      }
+    });
+
+    it("refuses to record a Price the history cannot hold, a Price tagged as another key, or one whose interval does not fit", async () => {
+      const cases: Array<[string, Partial<FakePrice>, "starter" | "setup_fee"]> = [
+        ["non-AUD", { currency: "usd" }, "starter"],
+        ["no fixed amount", { unitAmount: null }, "starter"],
+        ["another key's tag", { planKeyTag: "growth" }, "starter"],
+        ["a one-time plan", { recurring: false }, "starter"],
+        ["a recurring setup fee", { recurring: true }, "setup_fee"],
+      ];
+      for (const [label, extra, key] of cases) {
+        await rolledBack(platformSql, async (tx) => {
+          const price = untagged(key, 21000, extra);
+          const fake = fakeStripe();
+          fake.active.set(LOOKUP[key]!, price);
+          expect(
+            await recordSync(deps(tx, fake), { priceKey: key, stripePriceId: price.id }),
+            label,
+          ).toEqual({ ok: false, error: "unsupported_price" });
+          expect(await planPriceHistory(tx, key, 10), label).toHaveLength(0);
+          expect(fake.calls.updateMetadata, label).not.toHaveBeenCalled();
+          expect(await productFor(tx, key), label).toBeNull();
+        });
       }
     });
   });
