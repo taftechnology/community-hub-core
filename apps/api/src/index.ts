@@ -24,6 +24,7 @@ import { createLogger, type LogFields, type Logger } from "@community-hub/observ
 import { authRoutes, type AuthDeps } from "./auth-routes.js";
 import { secondFactorRoutes } from "./second-factor-routes.js";
 import { accessRoutes, type AccessDeps } from "./access-routes.js";
+import { accountRoutes, type AccountDeps } from "./account-routes.js";
 import { peopleRoutes, type PeopleDeps } from "./people-routes.js";
 import { groupsRoutes, type GroupsDeps } from "./groups-routes.js";
 import { householdRoutes, type HouseholdDeps } from "./household-routes.js";
@@ -183,6 +184,7 @@ export type ServiceOverrides = {
 export type BoundServices = {
   auth: AuthDeps;
   access: AccessDeps;
+  account: AccountDeps;
   people: PeopleDeps;
   groups: GroupsDeps;
   households: HouseholdDeps;
@@ -438,6 +440,18 @@ export function bindServices(
       notice,
       adminOrigin: env.ADMIN_ORIGIN,
     },
+    account: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      mail,
+      notice,
+      log: shared.log,
+    },
     people: {
       checkout: shared.checkout,
       get kms() {
@@ -610,6 +624,7 @@ export function buildRoutes(
     ...authRoutes(bound.auth),
     ...secondFactorRoutes(bound.auth),
     ...accessRoutes(bound.access),
+    ...accountRoutes(bound.account),
     ...invitationRoutes(bound.invitations),
     ...peopleRoutes(bound.people),
     ...groupsRoutes(bound.groups),
