@@ -240,9 +240,15 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       }
 
       const price = await deps.port.findPriceByLookupKey(planInfo.stripeLookupKey);
-      // A plan is billed monthly. A one-time Price under the plan's key would make a payment, not a
-      // subscription.
-      if (price === null || !price.recurring) {
+      // A plan is billed every one month. A one-time Price under the plan's key would make a
+      // payment, not a subscription, and a yearly one would bill the customer yearly while the
+      // history and the pages show the monthly price.
+      if (
+        price === null ||
+        !price.recurring ||
+        price.interval !== "month" ||
+        price.intervalCount !== 1
+      ) {
         deps.log("billing", {
           errorCode: "BILLING_UNKNOWN_PRICE",
         });

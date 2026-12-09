@@ -97,6 +97,8 @@ function untagged(key: string, amount: number | null, extra: Partial<FakePrice> 
     planKeyTag: null,
     unitAmount: amount,
     recurring: key !== "setup_fee",
+    interval: key !== "setup_fee" ? "month" : null,
+    intervalCount: key !== "setup_fee" ? 1 : null,
     taxBehavior: "exclusive",
     ...extra,
   };
@@ -125,6 +127,8 @@ function fakeStripe(initial: Record<string, FakePrice | null> = {}): Fake {
       planKeyTag: input.planKeyTag,
       unitAmount: input.amountMinor,
       recurring: input.recurring,
+      interval: input.recurring ? "month" : null,
+      intervalCount: input.recurring ? 1 : null,
       taxBehavior: input.taxBehavior,
     };
     active.set(input.lookupKey, created);
@@ -577,6 +581,8 @@ describe("price operations integration", () => {
           planKeyTag: input.planKeyTag,
           unitAmount: input.amountMinor,
           recurring: input.recurring,
+          interval: input.recurring ? "month" : null,
+          intervalCount: input.recurring ? 1 : null,
           taxBehavior: input.taxBehavior,
         }));
         const result = await changePrice(deps(tx, fake), {
@@ -659,11 +665,33 @@ describe("price operations integration", () => {
       });
     });
 
+    it("tags nothing and records nothing for a yearly plan Price, whatever else is in order", async () => {
+      await rolledBack(platformSql, async (tx) => {
+        const fake = fakeStripe({
+          starter: untagged("starter", 20000, { interval: "year" }),
+        });
+        const result = await tagCurrentPrices(deps(tx, fake));
+        expect(result.results.find((r) => r.priceKey === "starter")?.status).toBe(
+          "unsupported_price",
+        );
+        expect(await planPriceHistory(tx, "starter", 10)).toHaveLength(0);
+        expect(fake.calls.updateMetadata).not.toHaveBeenCalled();
+      });
+    });
+
     it("refuses a recurring setup fee and a one-time plan Price as unsupported, with no row and no write", async () => {
       await rolledBack(platformSql, async (tx) => {
         const fake = fakeStripe({
-          starter: untagged("starter", 20000, { recurring: false }),
-          setup_fee: untagged("setup_fee", 150000, { recurring: true }),
+          starter: untagged("starter", 20000, {
+            recurring: false,
+            interval: null,
+            intervalCount: null,
+          }),
+          setup_fee: untagged("setup_fee", 150000, {
+            recurring: true,
+            interval: "month",
+            intervalCount: 1,
+          }),
         });
         const result = await tagCurrentPrices(deps(tx, fake));
         expect(result.results.map((r) => r.status)).toEqual([
@@ -871,8 +899,15 @@ describe("price operations integration", () => {
         ["non-AUD", { currency: "usd" }, "starter"],
         ["no fixed amount", { unitAmount: null }, "starter"],
         ["another key's tag", { planKeyTag: "growth" }, "starter"],
-        ["a one-time plan", { recurring: false }, "starter"],
-        ["a recurring setup fee", { recurring: true }, "setup_fee"],
+        ["a one-time plan", { recurring: false, interval: null, intervalCount: null }, "starter"],
+        ["a yearly plan", { interval: "year" }, "starter"],
+        ["a weekly plan", { interval: "week" }, "starter"],
+        ["a plan billed every 2 months", { intervalCount: 2 }, "starter"],
+        [
+          "a recurring setup fee",
+          { recurring: true, interval: "month", intervalCount: 1 },
+          "setup_fee",
+        ],
       ];
       for (const [label, extra, key] of cases) {
         await rolledBack(platformSql, async (tx) => {

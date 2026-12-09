@@ -147,6 +147,13 @@ function planKeyTagOf(metadata: Stripe.Metadata | null | undefined): string | nu
   return typeof tag === "string" && tag.length > 0 ? tag : null;
 }
 
+// An interval this code does not know maps to null, which no plan check accepts.
+function intervalOf(interval: string | null | undefined): StripePrice["interval"] {
+  return interval === "month" || interval === "year" || interval === "week" || interval === "day"
+    ? interval
+    : null;
+}
+
 function mapPrice(price: Stripe.Price): StripePrice {
   return {
     id: price.id,
@@ -156,6 +163,8 @@ function mapPrice(price: Stripe.Price): StripePrice {
     planKeyTag: planKeyTagOf(price.metadata),
     unitAmount: price.unit_amount ?? null,
     recurring: price.recurring != null,
+    interval: intervalOf(price.recurring?.interval),
+    intervalCount: price.recurring?.interval_count ?? null,
     taxBehavior: (price.tax_behavior as PriceTaxBehavior | null | undefined) ?? null,
   };
 }

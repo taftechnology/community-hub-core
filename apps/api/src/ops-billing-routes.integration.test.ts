@@ -201,6 +201,8 @@ describe("the ops billing routes against Postgres", () => {
         planKeyTag: input.planKeyTag,
         unitAmount: input.amountMinor,
         recurring: input.recurring,
+        interval: input.recurring ? "month" : null,
+        intervalCount: input.recurring ? 1 : null,
         taxBehavior: input.taxBehavior,
       };
       active.set(input.lookupKey, created);
@@ -407,6 +409,8 @@ describe("the ops billing routes against Postgres", () => {
       planKeyTag: null,
       unitAmount: amount,
       recurring,
+      interval: recurring ? "month" : null,
+      intervalCount: recurring ? 1 : null,
       taxBehavior: "exclusive",
     };
   }

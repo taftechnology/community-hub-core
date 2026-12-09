@@ -518,7 +518,7 @@ describe("stripe-adapter", () => {
             product: "prod_1",
             currency: "aud",
             unit_amount: 2000,
-            recurring: { interval: "month" },
+            recurring: { interval: "month", interval_count: 1 },
             tax_behavior: "exclusive",
             metadata: { ch_plan_key: "starter" },
           },
@@ -544,9 +544,44 @@ describe("stripe-adapter", () => {
         planKeyTag: "starter",
         unitAmount: 2000,
         recurring: true,
+        interval: "month",
+        intervalCount: 1,
         taxBehavior: "exclusive",
       });
     });
+
+    it.each([
+      ["a yearly Price", { interval: "year", interval_count: 1 }, "year", 1],
+      ["a Price billed every 3 months", { interval: "month", interval_count: 3 }, "month", 3],
+      ["a one-time Price", null, null, null],
+    ] as const)(
+      "carries the billing interval of %s",
+      async (_label, recurring, interval, intervalCount) => {
+        const { client, spies } = createFakeStripeClient();
+        spies.pricesList.mockResolvedValueOnce({
+          data: [
+            {
+              id: "price_x",
+              lookup_key: "k",
+              product: "prod_1",
+              currency: "aud",
+              unit_amount: 2000,
+              recurring,
+              tax_behavior: "exclusive",
+              metadata: {},
+            },
+          ],
+        });
+        const billing = createStripeBilling({
+          secret: fakeBillingSecret(),
+          clientFor: () => client,
+        });
+
+        const result = await billing.findPriceByLookupKey("k");
+
+        expect(result).toMatchObject({ recurring: recurring !== null, interval, intervalCount });
+      },
+    );
 
     it("returns null when price is not found", async () => {
       const { client, spies } = createFakeStripeClient();
@@ -818,7 +853,7 @@ describe("stripe-adapter", () => {
             product: "prod_1",
             currency: "aud",
             unit_amount: 2000,
-            recurring: { interval: "month" },
+            recurring: { interval: "month", interval_count: 1 },
             tax_behavior: "exclusive",
             metadata: { ch_plan_key: "starter" },
           },
@@ -855,6 +890,8 @@ describe("stripe-adapter", () => {
         planKeyTag: "starter",
         unitAmount: 2000,
         recurring: true,
+        interval: "month",
+        intervalCount: 1,
         taxBehavior: "exclusive",
       });
     });
@@ -868,7 +905,7 @@ describe("stripe-adapter", () => {
         product: "prod_1",
         currency: "aud",
         unit_amount: 2000,
-        recurring: { interval: "month" },
+        recurring: { interval: "month", interval_count: 1 },
         tax_behavior: "exclusive",
         metadata: { ch_plan_key: "starter" },
       });
@@ -910,6 +947,8 @@ describe("stripe-adapter", () => {
         planKeyTag: "starter",
         unitAmount: 2000,
         recurring: true,
+        interval: "month",
+        intervalCount: 1,
         taxBehavior: "exclusive",
       });
     });
@@ -1064,7 +1103,7 @@ describe("stripe-adapter", () => {
         product: "prod_growth",
         currency: "aud",
         unit_amount: 50000,
-        recurring: { interval: "month" },
+        recurring: { interval: "month", interval_count: 1 },
         tax_behavior: "exclusive",
         metadata: { ch_plan_key: "growth" },
       });
@@ -1105,6 +1144,8 @@ describe("stripe-adapter", () => {
         planKeyTag: "growth",
         unitAmount: 50000,
         recurring: true,
+        interval: "month",
+        intervalCount: 1,
         taxBehavior: "exclusive",
       });
     });

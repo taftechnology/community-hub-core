@@ -248,6 +248,8 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
         planKeyTag: input.planKeyTag ?? null,
         unitAmount: input.unitAmount,
         recurring: true,
+        interval: "month",
+        intervalCount: 1,
         taxBehavior:
           input.taxBehavior === "inclusive" || input.taxBehavior === "exclusive"
             ? input.taxBehavior
@@ -268,6 +270,8 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
         planKeyTag: input.planKeyTag,
         unitAmount: input.amountMinor,
         recurring: input.recurring,
+        interval: input.recurring ? "month" : null,
+        intervalCount: input.recurring ? 1 : null,
         taxBehavior: input.taxBehavior,
       };
       prices.set(input.lookupKey, price);

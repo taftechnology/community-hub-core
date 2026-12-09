@@ -105,7 +105,7 @@ function validAmount(amountMinor: number): boolean {
 }
 
 // A Price the history table can record for this key: AUD, a fixed amount in range, and an
-// interval that fits the key. Plans are monthly and recurring; the setup fee is one-time.
+// interval that fits the key. Plans bill every one month; the setup fee is one-time.
 function supported(
   price: StripePrice,
   priceKey: PlanPriceKey,
@@ -114,7 +114,9 @@ function supported(
     price.currency.toLowerCase() === "aud" &&
     price.unitAmount !== null &&
     validAmount(price.unitAmount) &&
-    price.recurring === (priceKey !== "setup_fee")
+    (priceKey === "setup_fee"
+      ? !price.recurring && price.interval === null
+      : price.recurring && price.interval === "month" && price.intervalCount === 1)
   );
 }
 

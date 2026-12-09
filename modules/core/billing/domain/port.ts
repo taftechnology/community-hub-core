@@ -55,6 +55,11 @@ export interface StripePrice {
   // Integer minor units; null for a metered or tiered Price.
   readonly unitAmount: number | null;
   readonly recurring: boolean;
+  // The billing interval and how many of them make one period, both null for a one-time Price.
+  // A plan Price must bill every one month; a yearly Price under a plan's key would be billed
+  // yearly while the history records it as the monthly price.
+  readonly interval: "month" | "year" | "week" | "day" | null;
+  readonly intervalCount: number | null;
   readonly taxBehavior: PriceTaxBehavior | null;
 }
 

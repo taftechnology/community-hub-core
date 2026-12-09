@@ -289,7 +289,13 @@ describe("billing routes", () => {
     port.findPriceByLookupKey.mockImplementation(async (key: string) =>
       key === "setup_fee"
         ? { id: "price_fee", lookupKey: "setup_fee", planKeyTag: "setup_fee", recurring: false }
-        : { id: "price_starter", lookupKey: "starter_monthly", recurring: true },
+        : {
+            id: "price_starter",
+            lookupKey: "starter_monthly",
+            recurring: true,
+            interval: "month",
+            intervalCount: 1,
+          },
     );
 
     port.createCheckoutSession.mockResolvedValue({
@@ -881,7 +887,13 @@ describe("billing routes", () => {
       port.findPriceByLookupKey.mockImplementation(async (key: string) =>
         key === "setup_fee"
           ? { id: "price_fee", lookupKey: "setup_fee", planKeyTag: null, recurring: false }
-          : { id: "price_starter", lookupKey: "starter_monthly", recurring: true },
+          : {
+              id: "price_starter",
+              lookupKey: "starter_monthly",
+              recurring: true,
+              interval: "month",
+              intervalCount: 1,
+            },
       );
 
       const res = await checkoutOnce();
@@ -898,7 +910,13 @@ describe("billing routes", () => {
       port.findPriceByLookupKey.mockImplementation(async (key: string) =>
         key === "setup_fee"
           ? { id: "price_fee", lookupKey: "setup_fee", planKeyTag: "setup_fee", recurring: true }
-          : { id: "price_starter", lookupKey: "starter_monthly", recurring: true },
+          : {
+              id: "price_starter",
+              lookupKey: "starter_monthly",
+              recurring: true,
+              interval: "month",
+              intervalCount: 1,
+            },
       );
 
       const res = await checkoutOnce();
@@ -909,6 +927,35 @@ describe("billing routes", () => {
       expect(billing.claimCheckoutSlot).not.toHaveBeenCalled();
       expect(logCalls.some((c) => c.fields?.errorCode === "BILLING_UNKNOWN_PRICE")).toBe(true);
     });
+
+    it.each([
+      ["yearly", "year", 1],
+      ["weekly", "week", 1],
+      ["billed every 2 months", "month", 2],
+    ] as const)(
+      "answers 503 and creates no session when the plan Price is %s",
+      async (_label, interval, intervalCount) => {
+        port.findPriceByLookupKey.mockImplementation(async (key: string) =>
+          key === "setup_fee"
+            ? { id: "price_fee", lookupKey: "setup_fee", planKeyTag: "setup_fee", recurring: false }
+            : {
+                id: "price_starter",
+                lookupKey: "starter_monthly",
+                recurring: true,
+                interval,
+                intervalCount,
+              },
+        );
+
+        const res = await checkoutOnce();
+
+        expect(res.status).toBe(503);
+        expect(await res.text()).toBe("");
+        expect(port.createCheckoutSession).not.toHaveBeenCalled();
+        expect(billing.claimCheckoutSlot).not.toHaveBeenCalled();
+        expect(logCalls.some((c) => c.fields?.errorCode === "BILLING_UNKNOWN_PRICE")).toBe(true);
+      },
+    );
 
     it("answers 503 and creates no session when the plan Price is one-time", async () => {
       port.findPriceByLookupKey.mockImplementation(async (key: string) =>
@@ -931,7 +978,13 @@ describe("billing routes", () => {
       port.findPriceByLookupKey.mockImplementation(async (key: string) =>
         key === "setup_fee"
           ? null
-          : { id: "price_starter", lookupKey: "starter_monthly", recurring: true },
+          : {
+              id: "price_starter",
+              lookupKey: "starter_monthly",
+              recurring: true,
+              interval: "month",
+              intervalCount: 1,
+            },
       );
 
       const res = await checkoutOnce();

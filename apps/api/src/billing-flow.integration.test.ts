@@ -142,6 +142,8 @@ describe("billing flow (two organisations)", () => {
             planKeyTag: "setup_fee",
             unitAmount: 5000,
             recurring: false,
+            interval: null,
+            intervalCount: null,
             taxBehavior: "exclusive",
           };
         }
@@ -154,6 +156,8 @@ describe("billing flow (two organisations)", () => {
             planKeyTag: null,
             unitAmount: 1000,
             recurring: true,
+            interval: "month",
+            intervalCount: 1,
             taxBehavior: "exclusive",
           };
         }
