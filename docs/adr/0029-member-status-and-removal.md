@@ -68,7 +68,7 @@ The project owner answered O1, O2 and O3 on 2026-12-08. The chunk owner's review
 - **Rollback.** Migration `0033` is expand-only: it adds columns, a CHECK, an index, two column grants, three policies and one function, and replaces `app.user_role_communities`. Rolling it back drops the `status` column, so every deactivated member becomes active again with the roles they held. Dropping `name` and `description` loses the role names and descriptions; roles keep their keys.
 - **Admin: success messages are a status line, not a toast.** The admin has no toast component. "Role <name> updated.", "<name> deactivated.", "<name> reactivated." and "<name> removed from the organisation." appear in a polite live region on the page. The spec says toast.
 - **Admin: the Users list is new.** The screen listed grants and links, not users. A Users list with Status, count cards, a search box and a role filter was added, so deactivate, reactivate and remove have a row to act on. Search and the role filter run in the browser on the rows the caller already sees; SQL never filters on email (§1 rule 3).
-- **Not verified on the staging hostname.** Staging stays parked. The next milestone proof in lane A covers edit role, deactivate, reactivate and remove there. A local browser check (2026-12-09) against a stand-in API with synthetic data passed at 1280px and 375px, light and dark.
+- **Not verified on the staging hostname.** Staging stays parked. The next milestone proof covers edit role, deactivate, reactivate and remove there. A local browser check (2026-12-09) against a stand-in API with synthetic data passed at 1280px and 375px, light and dark.
 - **No new subprocessor, AWS resource or cost.**
 
 ## Alternatives considered
