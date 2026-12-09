@@ -403,15 +403,30 @@ describe("dev: stopping", () => {
     await until(() => w.calls.includes("start"));
     w.fire("SIGINT");
     w.fire("SIGINT");
-    await until(() => w.calls.includes("stopped"));
     await settle();
+    // The step in progress is left to finish: nothing is torn down yet.
+    expect(w.calls).toEqual(["start"]);
     expect(w.exits).toEqual([]);
     release();
     await until(() => w.exits.length > 0);
     expect(w.exits).toEqual([130]);
     expect(await done).toBe(130);
-    expect(w.calls.filter((call) => call === "stopped")).toEqual(["stopped"]);
+    expect(w.calls).toEqual(["start", "stopped", "exit 130"]);
     expect(w.calls.includes("browser-closed")).toBe(false);
+  });
+
+  it("a start that never settles is torn down anyway after the limit, then exits 130", async () => {
+    const w = world({ start: () => new Promise<void>(() => undefined) });
+    const done = w.run();
+    await until(() => w.calls.includes("start"));
+    w.fire("SIGINT");
+    await settle();
+    expect(w.calls).toEqual(["start"]);
+    w.tick();
+    await until(() => w.exits.length > 0);
+    expect(w.calls).toEqual(["start", "stopped", "exit 130"]);
+    expect(w.exits).toEqual([130]);
+    void done;
   });
 
   it("a signal while the browser is launching closes it once the launch settles, then exits", async () => {

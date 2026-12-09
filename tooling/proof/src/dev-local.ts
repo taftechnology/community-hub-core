@@ -362,6 +362,8 @@ function wordFor(error: unknown): string | undefined {
 }
 
 const MAIL_POLL_MS = 500;
+/** How long a signal waits for a start-up step in progress before tearing down anyway. */
+const START_SETTLE_LIMIT_MS = 20_000;
 
 /** Returns the process exit code: 0 for a stop the person asked for, 1 for a start that failed. */
 export async function devCommand(
@@ -397,13 +399,16 @@ export async function devCommand(
     if (up) {
       stop();
     } else {
-      // Still starting: what is up comes down now, a step still in flight is waited for, what it
-      // registered meanwhile is stopped too (see Cleanup), and only then does the process end.
+      // Still starting: the step in progress is left to finish (Ctrl-C has already ended its child
+      // processes, so this is short), for a bounded time. Then everything comes down, including
+      // what that step registered meanwhile (see Cleanup), and only then does the process end.
       void (async (): Promise<void> => {
-        await cleanup.run();
-        while (inFlight.size > 0) {
-          await Promise.all([...inFlight]);
-        }
+        const settled = (async (): Promise<void> => {
+          while (inFlight.size > 0) {
+            await Promise.all([...inFlight]);
+          }
+        })();
+        await Promise.race([settled, deps.clock.sleep(START_SETTLE_LIMIT_MS)]);
         await cleanup.run();
       })().finally(() => deps.proc.exit(130));
     }
