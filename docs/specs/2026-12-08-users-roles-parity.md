@@ -232,3 +232,11 @@ Answered by the project owner on 2026-12-08: **(a) on O1, O2 and O3, and ADR 002
 ## Out-of-band
 
 No legal sign-off. Architecture change: ADR 0029 (O1, O2, O3), and architecture §11.1 "Organisation membership" gains the status and the removal function. No new subprocessor, AWS resource or cost. Staging stays parked; the next milestone proof (lane A) covers edit role, deactivate, reactivate and remove on the staging hostname.
+
+## Amendments after approval
+
+The approved text above is unchanged. These three points record what was built, found while building (Tasks 5, 6, 7 and the Task 7 fix). They were recorded in Task 10, not approved on their own: the chunk owner confirms them when reviewing the pull request.
+
+- **A1. Success messages are a status line, not a toast.** The admin has no toast component. "Role <name> updated.", "<name> deactivated.", "<name> reactivated." and "<name> removed from the organisation." appear in a polite live region on the page, with the words in the spec. Changed: Behaviour (edit a custom role, deactivate and reactivate, remove from organisation), Laravel parity (flash messages).
+- **A2. The Users list was added.** The screen listed grants and links, not users, so the Status cell and row menu had no row to sit on. Settings → Users & Roles now draws a Users list (name, email, Status, roles, row menu) in the order `POST /v1/access/users/list` returns, with the count cards, the search box and the role filter above it. Changed: Behaviour (deactivate and reactivate, the list).
+- **A3. Remove uses two app transactions, with a re-authorisation.** Identity's `consumeFreshFactor` commits in its own identity transaction, so the route cannot hold one app transaction across it. The first app transaction authorises (D2) and checks the target; freshness is read; the factor is spent; a second app transaction authorises again under the organisation lock, then removes the member and writes the audit row. If the second transaction fails, nothing is removed and the factor stays spent (as the spec already says). Changed: Behaviour (remove from organisation, fresh second factor), Rules touched (Locks). [ADR 0029](../adr/0029-member-status-and-removal.md) point 7 records it.
