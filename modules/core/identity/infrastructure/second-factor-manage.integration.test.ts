@@ -1026,7 +1026,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
 
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: current.accessToken, now: t1 }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: otherTenant.accessToken, now: t1 }),
       ).toBeNull();
@@ -1109,7 +1109,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
 
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: current.accessToken, now: t1 }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: otherTenant.accessToken, now: t1 }),
       ).toBeNull();
@@ -1196,7 +1196,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
 
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: current.accessToken, now: t1 }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: other1.accessToken, now: t1 }),
       ).toBeNull();
@@ -1252,7 +1252,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
 
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: current.accessToken, now: t1 }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: other2.accessToken, now: t1 }),
       ).toBeNull();
@@ -1390,7 +1390,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
           accessToken: recovery.tokens.accessToken,
           now: t2,
         }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
       expect(
         await readSession(sql, kms, KEY_ARN, {
           accessToken: otherTenant.accessToken,
@@ -2118,7 +2118,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       // The admin session itself stays active
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: admin.accessToken, now: t1 }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
       const listed = await listSecondFactors(sql, kms, KEY_ARN, {
         accessToken: admin.accessToken,
         now: t1,
@@ -2361,13 +2361,13 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
           accessToken: enrolledA.tokens.accessToken,
           now,
         }),
-      ).toEqual({ userId: enrolledA.tokens.userId });
+      ).toEqual({ userId: enrolledA.tokens.userId, sessionId: expect.any(String) });
       expect(
         await readSession(sql, kms, KEY_ARN, {
           accessToken: enrolledB.tokens.accessToken,
           now,
         }),
-      ).toEqual({ userId: enrolledB.tokens.userId });
+      ).toEqual({ userId: enrolledB.tokens.userId, sessionId: expect.any(String) });
     });
   });
 
@@ -2507,7 +2507,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
 
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: enrolled.tokens.accessToken, now: t1 }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
     });
   });
 
@@ -2581,7 +2581,7 @@ describe("second-factor service: fresh check, recovery window, removal, notices"
       expect(eventsAfter).toEqual(eventsBefore);
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: enrolled.tokens.accessToken, now }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
     });
   });
 

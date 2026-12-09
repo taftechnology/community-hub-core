@@ -46,7 +46,18 @@ export {
   type SendSetupCodeNoticeInput,
   type SetupCodeStatusRow,
 } from "../infrastructure/setup-code.js";
-export { readUserEmails } from "../infrastructure/user-emails.js";
+export {
+  readUserEmails,
+  readUserProfiles,
+  type UserProfile,
+} from "../infrastructure/user-emails.js";
+export {
+  readOwnProfile,
+  updateOwnName,
+  type OwnProfile,
+  type ReadOwnProfileInput,
+  type UpdateOwnNameInput,
+} from "../infrastructure/account-profile.js";
 export {
   closeInvitationEmail,
   createInvitationEmail,
@@ -68,11 +79,13 @@ export {
   type VerifyPasskeyAssertionInput,
 } from "../infrastructure/passkey.js";
 export {
+  endAllTenantSessions,
   endSession,
   readSession,
   readSessionWithKind,
   refreshSession,
   type EndSessionInput,
+  type ReadSessionResult,
   type RefreshCheck,
   type SessionKind,
   type SessionTokens,

@@ -3805,7 +3805,7 @@ describe("passkeys", () => {
       expect(added).toEqual({ outcome: "enrolled" });
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: winner.tokens.accessToken, now: t1 }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
 
       // Backup code generated at first passkey enrolment works
       const sfBackup = await createSession(sql, kms, KEY_ARN, {
@@ -4114,7 +4114,7 @@ describe("passkeys", () => {
       // Session stays active
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: admin2.accessToken, now: t1 }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
     });
   });
 
@@ -4394,7 +4394,7 @@ describe("passkeys", () => {
       expect(rowsAfter.filter((row) => row.kind === "tenant" && row.factor === null)).toEqual([]);
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: tokens.accessToken, now: t1 }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
     });
   });
 

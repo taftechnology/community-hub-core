@@ -28,7 +28,7 @@ export type IdentityEmailKeys = {
   readonly bidx: webcrypto.CryptoKey;
 };
 
-function uuidToBytes(uuid: string): Uint8Array {
+export function uuidToBytes(uuid: string): Uint8Array {
   const hex = uuid.replaceAll("-", "");
   const out = new Uint8Array(16);
   for (let i = 0; i < 16; i += 1) {
