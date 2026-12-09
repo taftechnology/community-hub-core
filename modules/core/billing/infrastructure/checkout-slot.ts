@@ -57,6 +57,28 @@ export async function readHeldSession(
   return rows[0]?.checkout_session_id ?? null;
 }
 
+export interface CheckoutSlotState {
+  // The ID the slot holds (a session ID or a `pending:` claim), or null when it is empty.
+  readonly sessionId: string | null;
+  // True when the slot's expiry has passed by the database's clock, so a claim would take it over.
+  readonly expired: boolean;
+}
+
+/** What the slot holds and whether a claim could take it now. Null when there is no account row. */
+export async function readCheckoutSlot(
+  sql: Sql | TransactionSql,
+  organisationId: string,
+): Promise<CheckoutSlotState | null> {
+  const rows = await sql<{ checkout_session_id: string | null; expired: boolean }[]>`
+    select checkout_session_id,
+           coalesce(checkout_session_expires_at < now(), false) as expired
+    from platform.billing_accounts
+    where organisation_id = ${organisationId}::uuid
+  `;
+  const row = rows[0];
+  return row ? { sessionId: row.checkout_session_id, expired: row.expired } : null;
+}
+
 /** Empties the slot only if it still holds `heldId`. True when it did. */
 export async function clearCheckoutSlot(
   sql: Sql | TransactionSql,

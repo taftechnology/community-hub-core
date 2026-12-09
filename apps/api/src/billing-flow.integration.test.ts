@@ -638,6 +638,31 @@ describe("billing flow (two organisations)", () => {
         expect((await slotOf(orgBId)).checkout_session_id).toBe(`cs_${taker}`);
       }
 
+      // S5b: a slot past its expiry that still holds a real session the customer paid. The
+      // session's webhook is late, so a retry must not make a second session and charge the fee
+      // twice. Once Stripe says the session is not complete the slot is taken over as before.
+      {
+        await platform`
+          update platform.billing_accounts
+          set checkout_session_id = 'cs_paid_late',
+              checkout_session_expires_at = now() - interval '1 second'
+          where organisation_id = ${orgBId}::uuid
+        `;
+        const before = checkoutSessionCalls.length;
+        statusAnswer = "complete";
+        const refused = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toEqual({ error: "checkout_open" });
+        expect(checkoutSessionCalls.length).toBe(before);
+        const kept = await slotOf(orgBId);
+        expect(kept.checkout_session_id).toBe("cs_paid_late");
+
+        statusAnswer = "expired";
+        const retaken = await checkoutAs(ownerB.accessToken, slugB, slotRequest());
+        expect(retaken.status).toBe(200);
+        expect(checkoutSessionCalls.length - before).toBe(1);
+      }
+
       // S6: once the fee is paid the session has one line item.
       {
         await platform`

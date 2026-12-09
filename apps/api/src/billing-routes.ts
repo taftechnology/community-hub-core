@@ -11,6 +11,7 @@ import {
   deriveState,
   isPendingClaim,
   readAccount,
+  readCheckoutSlot,
   readHeldSession,
   releasePendingClaim,
   setupFeePaid,
@@ -296,6 +297,31 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
         cancelUrl: `${adminBase}/?billing=cancelled`,
         idempotencyKey,
       };
+
+      // A slot whose expiry has passed is free to take, but it may still hold a real session that
+      // was paid while its checkout.session.completed webhook is late. Taking the slot then would
+      // let a retry make a second session and charge the fee twice, so that session is read first.
+      const lapsed = await deps.checkout("platform", (sql) =>
+        readCheckoutSlot(asSql(sql), scope.orgId),
+      );
+      if (
+        lapsed !== null &&
+        lapsed.expired &&
+        lapsed.sessionId !== null &&
+        !isPendingClaim(lapsed.sessionId)
+      ) {
+        let state: Awaited<ReturnType<StripeBilling["checkoutSessionStatus"]>>;
+        try {
+          state = await deps.port.checkoutSessionStatus(lapsed.sessionId);
+        } catch {
+          // Not knowing whether it was paid is not a reason to risk a second charge.
+          deps.log("billing", { errorCode: "BILLING_CHECKOUT_STATUS_UNREADABLE" });
+          return finish(request, empty(503));
+        }
+        if (state === "complete") {
+          return finish(request, checkoutConflict("checkout_open"));
+        }
+      }
 
       // The claim is the last step before Stripe. It lasts as long as the session it may create
       // (35 minutes), so it is released at once only when no session can exist.
