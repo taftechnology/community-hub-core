@@ -196,6 +196,10 @@ export async function startRealDevStack(
     }),
     hostnames: { ops: stack.hostnames.ops, admin: stack.hostnames.admin },
     sink: stack.sink,
+    trustedCertificates: [
+      certs.caCertPem,
+      ...Object.values(certs.servers).map((server) => server.cert),
+    ],
     operator,
     owner: {
       email: identity.ownerEmail,

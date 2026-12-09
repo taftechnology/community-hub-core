@@ -1,3 +1,5 @@
+import { createHash, X509Certificate } from "node:crypto";
+
 import { LocalStackError } from "@community-hub/local-stack/errors";
 import { assertLocalHostnames, LOCAL_HOSTNAMES } from "@community-hub/local-stack/server";
 import type { LocalHostnames } from "@community-hub/local-stack/server";
@@ -37,6 +39,8 @@ export interface DevStack {
   sink: { records(): readonly DevMailRecord[] };
   operator: { email: string; enrolmentCode: string };
   owner: { email: string; communitySlug: string; setupCode: string };
+  /** PEMs of the stack's own certificates (the rehearsal CA and the leaf certificates it serves). */
+  trustedCertificates: readonly string[];
 }
 
 /** A start-up step that failed with a word to print. */
@@ -106,18 +110,37 @@ export interface DevOptions {
 
 // ---- the browser window -----------------------------------------------------------------------
 
-/** A headed Chrome (the real one, not Playwright's build), with the target's own name mapping. */
-export function launchOptionsFor(target: ProofTarget): DevLaunchOptions {
-  return { ...target.launchOptions, channel: "chrome", headless: false };
+/** The base64 SHA-256 of each certificate's SubjectPublicKeyInfo, as Chrome's SPKI list wants. */
+export function spkiHashes(pems: readonly string[]): string[] {
+  return pems.map((pem) =>
+    createHash("sha256")
+      .update(new X509Certificate(pem).publicKey.export({ type: "spki", format: "der" }))
+      .digest("base64"),
+  );
 }
 
+/**
+ * A headed Chrome (the real one, not Playwright's build), with the target's own name mapping.
+ * The window is a person's browser, so it trusts only the stack's own certificates, by their
+ * public-key hashes (Chrome's `--ignore-certificate-errors-spki-list`), and never switches
+ * certificate checking off for other sites. Chrome honours that flag only with a user-data
+ * directory, which Playwright's launch supplies as a temporary one.
+ */
+export function launchOptionsFor(
+  target: ProofTarget,
+  trustedCertificates: readonly string[],
+): DevLaunchOptions {
+  const args = [
+    ...(target.launchOptions.args ?? []),
+    `--ignore-certificate-errors-spki-list=${spkiHashes(trustedCertificates).join(",")}`,
+  ];
+  return { ...target.launchOptions, args, channel: "chrome", headless: false };
+}
+
+/** No `ignoreHTTPSErrors`: the window must not accept a forged certificate for any site. */
 export function contextOptionsFor(target: ProofTarget): DevContextOptions {
-  const { colorScheme, ignoreHTTPSErrors } = target.contextOptions("light");
-  return {
-    colorScheme,
-    ...(ignoreHTTPSErrors === undefined ? {} : { ignoreHTTPSErrors }),
-    viewport: null,
-  };
+  const { colorScheme } = target.contextOptions("light");
+  return { colorScheme, viewport: null };
 }
 
 // ---- the virtual passkey devices --------------------------------------------------------------
@@ -393,7 +416,9 @@ export async function devCommand(
     let browser: DevBrowser;
     let context: DevContext;
     try {
-      browser = await deps.launcher.launch(launchOptionsFor(stack.target));
+      browser = await deps.launcher.launch(
+        launchOptionsFor(stack.target, stack.trustedCertificates),
+      );
       const opened = browser;
       let closing: Promise<void> | undefined;
       cleanup.add(() => (closing ??= opened.close()));

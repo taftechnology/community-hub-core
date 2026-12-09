@@ -1,13 +1,18 @@
-import { afterEach, describe, expect, it } from "vitest";
+import { createHash, X509Certificate } from "node:crypto";
+
+import { afterEach, afterAll, describe, expect, it } from "vitest";
+import { createRehearsalCerts } from "@community-hub/local-stack/certs";
 import { LocalStackError } from "@community-hub/local-stack/errors";
 
 import {
+  contextOptionsFor,
   createPasskeyDevices,
   DevFailure,
   devCommand,
   launchOptionsFor,
   mailLine,
   readyBlock,
+  spkiHashes,
   type CdpCall,
   type DevBrowser,
   type DevCdpSession,
@@ -26,6 +31,16 @@ import { createLocalTarget } from "./target.js";
 afterEach(() => {
   clearKnownValues();
 });
+
+// Real certificates from the rehearsal helper (needs only openssl, no Docker).
+const TEST_CERTS = createRehearsalCerts();
+afterAll(() => TEST_CERTS.dispose());
+
+/** Computed here, apart from the code under test. */
+const expectedHash = (pem: string): string =>
+  createHash("sha256")
+    .update(new X509Certificate(pem).publicKey.export({ type: "spki", format: "der" }))
+    .digest("base64");
 
 const OPS = "ops.localhost";
 const ADMIN = "admin.localhost";
@@ -161,6 +176,10 @@ function world(
     sink: { records: () => records },
     operator: OPERATOR,
     owner: OWNER,
+    trustedCertificates: [
+      TEST_CERTS.caCertPem,
+      ...Object.values(TEST_CERTS.servers).map((s) => s.cert),
+    ],
   };
   let started = 0;
   const deps: DevDeps = {
@@ -283,6 +302,7 @@ function stackOf(w: ReturnType<typeof world>): DevStack {
     sink: { records: () => w.records },
     operator: OPERATOR,
     owner: OWNER,
+    trustedCertificates: [TEST_CERTS.caCertPem],
   };
 }
 
@@ -467,15 +487,37 @@ describe("dev: the browser", () => {
     for (const rule of rules) {
       expect(rule).toMatch(/^MAP [a-z0-9-]+(\.[a-z0-9-]+)*\.localhost:443 127\.0\.0\.1:8443$/);
     }
-    expect(options.args?.some((arg) => arg.includes("ignore-certificate-errors"))).toBe(false);
-    expect(w.browser.contextOptions).toMatchObject({ ignoreHTTPSErrors: true, viewport: null });
+    expect(options.args?.some((arg) => arg.startsWith("--ignore-certificate-errors"))).toBe(true);
+    expect(w.browser.contextOptions).toMatchObject({ viewport: null });
+    expect(w.browser.contextOptions).not.toHaveProperty("ignoreHTTPSErrors");
     w.fire("SIGINT");
     await done;
   });
 
-  it("launchOptionsFor keeps the target's own arguments", () => {
+  it("launchOptionsFor keeps the target's own arguments and adds only the stack's own certificates", () => {
     const target = createLocalTarget({ sink: { records: () => [] } });
-    expect(launchOptionsFor(target).args).toEqual(target.launchOptions.args);
+    const pems = [TEST_CERTS.caCertPem, TEST_CERTS.servers["admin.localhost"].cert];
+    const args = launchOptionsFor(target, pems).args ?? [];
+    expect(args.slice(0, (target.launchOptions.args ?? []).length)).toEqual(
+      target.launchOptions.args,
+    );
+    const certFlags = args.filter((arg) => arg.includes("ignore-certificate-errors"));
+    expect(certFlags).toEqual([
+      `--ignore-certificate-errors-spki-list=${pems.map(expectedHash).join(",")}`,
+    ]);
+  });
+
+  it("the window's context never ignores certificate errors", () => {
+    const target = createLocalTarget({ sink: { records: () => [] } });
+    expect(target.contextOptions("light").ignoreHTTPSErrors).toBe(true); // the proof target keeps it
+    expect(contextOptionsFor(target)).not.toHaveProperty("ignoreHTTPSErrors");
+  });
+
+  it("spkiHashes is the base64 SHA-256 of each certificate's public key", () => {
+    const pem = TEST_CERTS.caCertPem;
+    const der = new X509Certificate(pem).publicKey.export({ type: "spki", format: "der" });
+    expect(spkiHashes([pem])).toEqual([expectedHash(pem)]);
+    expect(createHash("sha256").update(der).digest("base64")).toBe(expectedHash(pem));
   });
 });
 
