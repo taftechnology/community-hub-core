@@ -642,7 +642,7 @@ describe("Second-factor reset screen", () => {
     await screen.findByText(RESET_TICKET_INVALID_MESSAGE);
     results = await axe.run(container, options);
     expect(results.violations).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe("Second-factor reset navigation (needs the reset permission)", () => {

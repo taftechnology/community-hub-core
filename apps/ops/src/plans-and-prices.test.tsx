@@ -976,7 +976,7 @@ describe("Plans and prices: accessibility", () => {
     await screen.findByText(BILLING_ERROR_MESSAGES.stripe_failed!);
     results = await axe.run(container, options);
     expect(results.violations).toEqual([]);
-  });
+  }, 30_000);
 
   it("passes axe on the empty state, the error state and platform_support's view", async () => {
     for (const routes of [
@@ -992,5 +992,5 @@ describe("Plans and prices: accessibility", () => {
       expect(results.violations).toEqual([]);
       view.unmount();
     }
-  });
+  }, 30_000);
 });

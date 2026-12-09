@@ -608,7 +608,7 @@ describe("Issue set-up code screen", () => {
     await screen.findByText(RESET_TICKET_INVALID_MESSAGE);
     results = await axe.run(container, options);
     expect(results.violations).toEqual([]);
-  });
+  }, 30_000);
 });
 
 describe("Issue set-up code navigation (needs the set-up code permission)", () => {

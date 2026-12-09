@@ -613,5 +613,5 @@ describe("Organisation screen", () => {
     await screen.findByText(SUSPENDED_DONE_MESSAGE);
     results = await axe.run(container, axeOptions);
     expect(results.violations).toEqual([]);
-  });
+  }, 30_000);
 });

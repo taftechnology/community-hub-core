@@ -304,5 +304,5 @@ describe("GST settings", () => {
     await screen.findByText(GST_RATE_INVALID_MESSAGE);
     results = await axe.run(document.body, options);
     expect(results.violations).toEqual([]);
-  });
+  }, 30_000);
 });

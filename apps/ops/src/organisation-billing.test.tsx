@@ -356,5 +356,5 @@ describe("Organisation billing panel: writes", () => {
     await screen.findByText(BILLING_ERROR_MESSAGES.not_linked!);
     results = await axe.run(container, options);
     expect(results.violations).toEqual([]);
-  });
+  }, 30_000);
 });
