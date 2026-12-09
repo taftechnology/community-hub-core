@@ -235,7 +235,7 @@ No legal sign-off. Architecture change: ADR 0029 (O1, O2, O3), and architecture 
 
 ## Amendments after approval
 
-The approved text above is unchanged. These three points record what was built, found while building (Tasks 5, 6, 7 and the Task 7 fix). They were recorded in Task 10, not approved on their own: the chunk owner confirms them when reviewing the pull request.
+The approved text above is unchanged. A1 to A3 record what was built, found while building (Tasks 5, 6, 7 and the Task 7 fix), and A4 the second-review fixes. They were recorded in Task 10 and amendment A4, not approved on their own: the chunk owner confirms them when reviewing the pull request.
 
 - **A1. Success messages are a status line, not a toast.** The admin has no toast component. "Role <name> updated.", "<name> deactivated.", "<name> reactivated." and "<name> removed from the organisation." appear in a polite live region on the page, with the words in the spec. Changed: Behaviour (edit a custom role, deactivate and reactivate, remove from organisation), Laravel parity (flash messages).
 - **A2. The Users list was added.** The screen listed grants and links, not users, so the Status cell and row menu had no row to sit on. Settings → Users & Roles now draws a Users list (name, email, Status, roles, row menu) in the order `POST /v1/access/users/list` returns, with the count cards, the search box and the role filter above it. Changed: Behaviour (deactivate and reactivate, the list).
