@@ -25,6 +25,8 @@ import { buildLocalEnv, startLocalStack, type LocalStack } from "./server.js";
 
 // Not 54329 (the rehearsal's own) and not 54339 (compose.test.ts), so a test never meets a rehearsal.
 const POSTGRES_PORT = 54349;
+// The ops-build block's own port, so it never reuses 54349 straight after the first block frees it.
+const OPS_POSTGRES_PORT = 54359;
 
 const passwords = { app: "a", identity: "b", platform: "c" };
 
@@ -382,7 +384,7 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack serving an ops build 
     mkdirSync(path.join(opsDir, "assets"));
     writeFileSync(path.join(opsDir, "index.html"), "<!doctype html><title>ops-local-test</title>");
     certs = createRehearsalCerts();
-    pg = await startPostgres({ certs, port: POSTGRES_PORT });
+    pg = await startPostgres({ certs, port: OPS_POSTGRES_PORT });
     stack = await startLocalStack({
       certs,
       postgres: pg,
