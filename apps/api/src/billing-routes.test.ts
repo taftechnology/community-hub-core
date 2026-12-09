@@ -1186,6 +1186,40 @@ describe("billing routes", () => {
       ]);
     });
 
+    it("status falls back to the organisation's plan when the stored lookup key no longer resolves", async () => {
+      billing.readAccount.mockResolvedValueOnce({
+        organisationId: ORG,
+        mode: "self_serve",
+        stripeCustomerId: "cus_test1",
+        stripeSubscriptionId: "sub_test1",
+        stripeStatus: "active",
+        planLookupKey: "growth_monthly_moved",
+        quantity: 2,
+        currentPeriodEnd: new Date("2026-11-18T00:00:00.000Z"),
+        trialEnd: null,
+        trialUsedAt: null,
+        unpaidSince: null,
+        graceUntil: null,
+        taxRateId: null,
+        syncedAt: null,
+      });
+      entitlements.planByLookupKey.mockResolvedValueOnce(null);
+      entitlements.currentPlan.mockResolvedValueOnce({
+        key: "growth",
+        stripeLookupKey: "growth_monthly",
+        trialEligible: false,
+      });
+
+      const target = route("/v1/billing/status");
+      const res = await withRequest({ requestId: REQUEST_ID }, async () =>
+        target.handle(
+          request("/v1/billing/status", API_HOSTNAME, { communitySlug: "parish" }, "Bearer token"),
+        ),
+      );
+      expect(res.status).toBe(200);
+      expect(((await res.json()) as { planKey: string | null }).planKey).toBe("growth");
+    });
+
     it("pins roles and scope for status banner path", async () => {
       checkoutCalls.length = 0;
       db.withAppTransaction.mockClear();

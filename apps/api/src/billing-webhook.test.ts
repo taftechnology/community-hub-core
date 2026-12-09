@@ -344,6 +344,29 @@ describe("billing-webhook", () => {
     });
   });
 
+  describe("plan resolved from the Price tag", () => {
+    it("a subscription event whose apply keeps the plan is processed with no error code", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.applySubscription.mockResolvedValueOnce("applied");
+      const port = createFakePort({
+        verifyEvent: vi.fn(async () => ({
+          id: "evt_testTaggedPlan",
+          type: "customer.subscription.updated",
+          data: { object: { id: "sub_test1" } },
+        })),
+      });
+      const { deps, loggedLines } = createTestDeps({ port });
+      const routes = billingWebhookRoutes(deps);
+      const route = routes.find((r) => r.pattern === "/v1/stripe/webhook")!;
+
+      const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+
+      expect(res.status).toBe(200);
+      expect(loggedLines[0]).toMatchObject({ outcome: "processed" });
+      expect(loggedLines[0]).not.toHaveProperty("errorCode");
+    });
+  });
+
   describe("out of order handling (Security pin 22)", () => {
     it("the event object says past_due while port says active, and apply uses port re-read", async () => {
       billingRepo.recordReceived.mockResolvedValueOnce("received");
