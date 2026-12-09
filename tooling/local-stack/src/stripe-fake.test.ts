@@ -154,6 +154,27 @@ describe("fake Stripe checkout session", () => {
     ).toMatch(/^txr_local_/);
   });
 
+  it("keeps the tag a catalogue Price is made with, as the real adapter does", async () => {
+    const stripe = fake();
+    const product = await stripe.port.ensureProduct({
+      name: "Starter",
+      lookupKey: "starter_monthly",
+      idempotencyKey: "p",
+    });
+    const tagged = await stripe.port.ensurePrice({
+      productId: product.id,
+      lookupKey: "starter_monthly",
+      currency: "aud",
+      unitAmount: 1000,
+      interval: "month",
+      taxBehavior: "inclusive",
+      planKeyTag: "starter",
+      idempotencyKey: "pr",
+    });
+    expect(tagged.planKeyTag).toBe("starter");
+    expect((await stripe.port.findPriceByLookupKey("starter_monthly"))?.planKeyTag).toBe("starter");
+  });
+
   it("does not know a subscription nobody paid for", async () => {
     await expect(fake().port.retrieveSubscription("sub_local_nope")).rejects.toMatchObject({
       name: "BillingUnavailable",

@@ -8,6 +8,10 @@ import { setPlanBilling, upsertPlan } from "@community-hub/entitlements";
 
 type PlatformSql = ReturnType<typeof createPlatformSql>;
 
+const SETUP_FEE_KEY = "setup_fee";
+// A placeholder in AUD cents, like the plan amounts.
+const SETUP_FEE_PLACEHOLDER_CENTS = 150_000;
+
 /** The plan every rehearsal organisation is put on. The runbook's staging plan, entitlement for entitlement. */
 export const STARTER_PLAN = {
   key: "starter",
@@ -77,6 +81,25 @@ export async function seedBilling(platform: PlatformSql, stripe: StripeBilling):
       interval: "month",
       taxBehavior,
       idempotencyKey: `seed:price:${item.key}`,
+    });
+  }
+
+  // Checkout charges a one-time setup fee Price found by lookup key and tagged `setup_fee`, and
+  // refuses to sign anyone up without it. The amount is a placeholder, as the plan amounts are.
+  if ((await stripe.findPriceByLookupKey(SETUP_FEE_KEY)) === null) {
+    const feeProduct = await stripe.createPlatformProduct({
+      priceKey: SETUP_FEE_KEY,
+      name: "Setup fee",
+      idempotencyKey: `seed:product:${SETUP_FEE_KEY}`,
+    });
+    await stripe.createPlatformPrice({
+      productId: feeProduct.id,
+      amountMinor: SETUP_FEE_PLACEHOLDER_CENTS,
+      recurring: false,
+      taxBehavior,
+      lookupKey: SETUP_FEE_KEY,
+      planKeyTag: SETUP_FEE_KEY,
+      idempotencyKey: `seed:price:${SETUP_FEE_KEY}`,
     });
   }
 }

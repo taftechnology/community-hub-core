@@ -245,7 +245,7 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
         lookupKey: input.lookupKey,
         productId: input.productId,
         currency: input.currency,
-        planKeyTag: null,
+        planKeyTag: input.planKeyTag ?? null,
         unitAmount: input.unitAmount,
         recurring: true,
         taxBehavior:

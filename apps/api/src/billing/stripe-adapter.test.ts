@@ -1323,8 +1323,9 @@ describe("stripe-adapter", () => {
     it("setting 8: a live key in staging rejects every new method and records no SDK call", async () => {
       const { client, spies } = createFakeStripeClient();
       const liveKey = ["sk", "live", "synthetic0key0for0test"].join("_");
+      const webhookSecret = ["whsec", "synthetic123"].join("_");
       const secret = billingSecret(
-        async () => JSON.stringify({ secret_key: liveKey, webhook_secret: "whsec_synthetic123" }),
+        async () => JSON.stringify({ secret_key: liveKey, webhook_secret: webhookSecret }),
         "arn:aws:secretsmanager:ap-southeast-2:000000000000:secret:synthetic",
         "staging",
       );

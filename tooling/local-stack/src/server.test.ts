@@ -189,6 +189,12 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
 
   it("takes a fake checkout from seed to an active subscription the status route reports", async () => {
     await seedBilling(stack.platform, stack.stripe.port);
+    // Checkout refuses to start without a one-time Price under `setup_fee`, tagged `setup_fee`.
+    const fee = await stack.stripe.port.findPriceByLookupKey("setup_fee");
+    expect(fee).toMatchObject({ planKeyTag: "setup_fee", recurring: false });
+    // A second run of the seed leaves that Price alone.
+    await seedBilling(stack.platform, stack.stripe.port);
+    expect((await stack.stripe.port.findPriceByLookupKey("setup_fee"))?.id).toBe(fee?.id);
 
     const orgId = newId();
     const communityId = newId();
@@ -254,6 +260,13 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
     expect(url).toMatch(/^https:\/\/checkout\.localhost\/pay\/cs_test_local_[0-9a-f]{16}$/);
 
     const pagePath = new URL(url).pathname;
+    // The session carries the plan and the setup fee line.
+    const lines = await stack.stripe.port.checkoutSessionLineItems(pagePath.split("/").pop()!);
+    expect(lines.map((line) => line.planKeyTag)).toEqual([null, "setup_fee"]);
+    const [before] = await stack.platform<{ setup_fee_paid_at: Date | null }[]>`
+      select setup_fee_paid_at from platform.billing_accounts where organisation_id = ${orgId}
+    `;
+    expect(before?.setup_fee_paid_at ?? null).toBeNull();
     const page = await via("checkout.localhost", "GET", pagePath);
     expect(page.status).toBe(200);
     expect(page.text).toContain("Pay");
@@ -268,10 +281,14 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
       quantity: 1,
       canManage: true,
     });
-    const [account] = await stack.platform<{ stripe_status: string }[]>`
-      select stripe_status from platform.billing_accounts where organisation_id = ${orgId}
+    const [account] = await stack.platform<
+      { stripe_status: string; setup_fee_paid_at: Date | null }[]
+    >`
+      select stripe_status, setup_fee_paid_at from platform.billing_accounts where organisation_id = ${orgId}
     `;
     expect(account?.stripe_status).toBe("active");
+    // The paid webhook recorded the fee, so the next checkout does not charge it again.
+    expect(account?.setup_fee_paid_at).not.toBeNull();
   });
 
   it("seeds exactly the catalogue billing-admin seeds, with its amounts", async () => {
