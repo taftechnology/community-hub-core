@@ -391,6 +391,11 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
           object: {
             id: session.id,
             object: "checkout.session",
+            // As real Stripe sends a paid subscription Checkout; the webhook records the
+            // setup fee only when payment_status is "paid".
+            mode: "subscription",
+            status: "complete",
+            payment_status: "paid",
             client_reference_id: input.organisationId,
             customer: customerId,
             subscription: subscriptionId,

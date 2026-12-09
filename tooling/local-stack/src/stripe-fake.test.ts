@@ -308,6 +308,10 @@ describe.skipIf(!hasOpenssl())("fake Stripe page and Pay (needs openssl)", () =>
       client_reference_id: s.org,
       customer: expect.stringMatching(/^cus_local_/),
       subscription: expect.stringMatching(/^sub_local_/),
+      // The real webhook records the setup fee only for a paid session.
+      mode: "subscription",
+      status: "complete",
+      payment_status: "paid",
     });
     const sub = await s.stripe.port.retrieveSubscription(String(event.data.object.subscription));
     expect(sub).toMatchObject({
