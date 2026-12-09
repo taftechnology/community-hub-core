@@ -358,4 +358,5 @@ R2 (2026-12-09, independent check findings 3, 4, 6 and 7):
 - Before Checkout takes over an expired slot that holds a real session, it reads that session from Stripe. A paid session answers `409 checkout_open`; a failed read answers `503` and claims nothing.
 - Tag, Sync Record and Checkout refuse a Price whose interval does not fit its key: plan Prices are recurring, the setup-fee Price is one-time (`unsupported_price`, or `503` in Checkout).
 - A change whose replayed Price does not hold the lookup key answers `stripe_ahead` and records nothing.
+- A paid session whose `checkout.session.completed` event is never processed keeps the organisation on `checkout_open` past 35 minutes, until the event is resent from Stripe (runbook). Stripe retries it for up to three days.
 - `POST /v1/ops/billing/prices/list` returns up to the last 10 history rows per key, newest first, and **Plans and prices** shows them under each row. The operator's user ID is in the answer but not on the screen.
