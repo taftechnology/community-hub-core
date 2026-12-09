@@ -62,6 +62,7 @@ const userListItem = z
     // The latest recorded sign-in anywhere on the platform (ADR 0026, O3). Always null on a row
     // whose details are hidden: no time is read for those users.
     lastSignedInAt: z.string().datetime({ offset: true }).nullable(),
+    status: z.enum(["active", "deactivated"]).nullable(),
   })
   .strict();
 
@@ -100,13 +101,42 @@ export const revokeGrantBody = z
   })
   .strict();
 
+const roleName = z.string().trim().min(1).max(100);
+const roleDescription = z.string().trim().min(1).max(500);
+
 export const createCustomRoleBody = z
   .object({
     communitySlug: slug,
     key: z.string(),
+    name: roleName,
+    description: roleDescription,
     permissions: z.array(z.string()),
   })
   .strict();
+
+export const updateCustomRoleBody = z
+  .object({
+    communitySlug: slug,
+    customRoleId: uuid,
+    name: roleName,
+    description: roleDescription,
+    permissions: z.array(z.string()),
+  })
+  .strict();
+
+export type UpdateCustomRoleBody = z.infer<typeof updateCustomRoleBody>;
+
+export const customRoleView = z
+  .object({
+    customRoleId: uuid,
+    key: z.string(),
+    name: z.string().nullable(),
+    description: z.string().nullable(),
+    permissions: z.array(z.string()),
+  })
+  .strict();
+
+export type CustomRoleView = z.infer<typeof customRoleView>;
 
 export const deleteCustomRoleBody = z
   .object({
@@ -229,6 +259,15 @@ export const issueSetupCodeResponse = z
   .strict();
 
 export type IssueSetupCodeResponse = z.infer<typeof issueSetupCodeResponse>;
+
+export const memberActionBody = z
+  .object({
+    communitySlug: slug,
+    userId: uuid,
+  })
+  .strict();
+
+export type MemberActionBody = z.infer<typeof memberActionBody>;
 
 export const createInvitationBody = z
   .object({

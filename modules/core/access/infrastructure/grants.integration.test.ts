@@ -22,6 +22,7 @@ import { catalogue } from "@community-hub/policy";
 import { addMember } from "@community-hub/access/testing";
 
 import { COMMUNITY_ROLE_KEYS } from "../domain/role.js";
+import { allows, loadActor } from "./grants.js";
 import {
   AccessError,
   bootstrapOwner,
@@ -382,6 +383,55 @@ describe("links, bootstrap, and grants", () => {
     });
   });
 
+  it("b2b pin 34: findOwner still finds a deactivated owner", async () => {
+    // findOwner answers "does this organisation already have anyone", which the ops
+    // first-owner step relies on. It is not a permission question, so it must read every
+    // grant whatever the member's status.
+    await withParish("grant-find-owner-deactivated-org", async (tx) => {
+      const owner = newId();
+      await addMember(tx, owner);
+      await tx`
+        insert into app.organisation_role_grants (id, org_id, user_id, role_key)
+        values (
+          ${newId()}::uuid,
+          current_setting('app.org_id')::uuid,
+          ${owner}::uuid,
+          'org_owner'
+        )
+      `;
+      await tx`
+        update app.organisation_members
+        set status = 'deactivated'
+        where org_id = current_setting('app.org_id')::uuid
+          and user_id = ${owner}::uuid
+      `;
+      expect(await findOwner(tx)).toEqual({ userId: owner });
+    });
+    await withParish("grant-find-owner-deactivated-community", async (tx) => {
+      const owner = newId();
+      await addMember(tx, owner);
+      await tx`
+        insert into app.community_role_grants (
+          id, org_id, community_id, user_id, role_key, custom_role_id
+        ) values (
+          ${newId()}::uuid,
+          current_setting('app.org_id')::uuid,
+          current_setting('app.community_id')::uuid,
+          ${owner}::uuid,
+          'community_admin',
+          null
+        )
+      `;
+      await tx`
+        update app.organisation_members
+        set status = 'deactivated'
+        where org_id = current_setting('app.org_id')::uuid
+          and user_id = ${owner}::uuid
+      `;
+      expect(await findOwner(tx)).toEqual({ userId: owner });
+    });
+  });
+
   it("does not find an owner bootstrapped in a different organisation", async () => {
     const runtime = loadRuntime();
     const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
@@ -619,6 +669,8 @@ describe("links, bootstrap, and grants", () => {
       const custom = await createCustomRole(tx, {
         now: NOW,
         key: "desk",
+        name: "Desk",
+        description: "Desk role",
         permissions: ["access.roles.manage"],
         actorUserId: owner,
       });
@@ -846,6 +898,8 @@ describe("links, bootstrap, and grants", () => {
       const viewers = await createCustomRole(tx, {
         now: NOW,
         key: "viewers",
+        name: "Viewers",
+        description: "Viewers role",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
@@ -875,6 +929,8 @@ describe("links, bootstrap, and grants", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "desk",
+          name: "Desk Coordinator",
+          description: "Desk attempt",
           permissions: ["access.users.view"],
           actorUserId: coordinator,
         }),
@@ -905,12 +961,16 @@ describe("links, bootstrap, and grants", () => {
       const desk = await createCustomRole(tx, {
         now: NOW,
         key: "desk",
+        name: "Desk",
+        description: "Desk role",
         permissions: ["access.roles.manage"],
         actorUserId: owner,
       });
       const viewers = await createCustomRole(tx, {
         now: NOW,
         key: "viewers",
+        name: "Viewers",
+        description: "Viewers role",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
@@ -949,6 +1009,8 @@ describe("links, bootstrap, and grants", () => {
         createCustomRole(tx, {
           now: NOW,
           key: "readers",
+          name: "Readers",
+          description: "Readers role",
           permissions: ["access.users.view"],
           actorUserId: holder,
         }),
@@ -969,6 +1031,8 @@ describe("links, bootstrap, and grants", () => {
       const everything = await createCustomRole(tx, {
         now: NOW,
         key: "everything",
+        name: "Everything",
+        description: "All catalogue permissions",
         permissions: [...catalogue()],
         actorUserId: owner,
       });
@@ -1116,6 +1180,8 @@ describe("links, bootstrap, and grants", () => {
       const desk = await createCustomRole(tx, {
         now: NOW,
         key: "desk",
+        name: "Desk",
+        description: "Desk role",
         permissions: ["access.users.view"],
         actorUserId: owner,
       });
@@ -1218,6 +1284,8 @@ describe("links, bootstrap, and grants", () => {
               const role = await createCustomRole(tx, {
                 now: NOW,
                 key: "choir_lead",
+                name: "Choir Lead",
+                description: "Choir lead role",
                 permissions: ["access.users.view"],
                 actorUserId: ownerA,
               });
@@ -1418,6 +1486,255 @@ describe("links, bootstrap, and grants", () => {
         expect(secondRole.grantId).toBeDefined();
       });
     });
+  });
+
+  it("b2b pin 10a: loadActor ignores grants of a member deactivated in A while keeping their permissions in B", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const orgA = newId();
+    const commA1 = newId();
+    const commA2 = newId();
+    const orgB = newId();
+    const commB1 = newId();
+    const ownerA = newId();
+    const ownerB = newId();
+    const sharedUser = newId();
+    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values
+            (${orgA}, ${`la-a-${prefix}`}, 'au', 'implicit'),
+            (${orgB}, ${`la-b-${prefix}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${commA1}, ${orgA}, ${`la-a1-${prefix}`}, 'au'),
+            (${commA2}, ${orgA}, ${`la-a2-${prefix}`}, 'au'),
+            (${commB1}, ${orgB}, ${`la-b1-${prefix}`}, 'au')
+        `;
+      });
+
+      await withRequest({ requestId: REQUEST_ID }, async () => {
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerA, actorUserId: ownerA });
+          await addMember(tx, sharedUser);
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedUser,
+            roleKey: "org_admin",
+            customRoleId: null,
+            actorUserId: ownerA,
+          });
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedUser,
+            roleKey: "staff",
+            customRoleId: null,
+            actorUserId: ownerA,
+          });
+          const customRole = await createCustomRole(tx, {
+            now: NOW,
+            key: "custom_mgr",
+            name: "Custom Manager",
+            description: "Groups manager custom role",
+            permissions: ["groups.manage"],
+            actorUserId: ownerA,
+          });
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedUser,
+            roleKey: null,
+            customRoleId: customRole.customRoleId,
+            actorUserId: ownerA,
+          });
+
+          const activeActor = await loadActor(tx, sharedUser);
+          expect(activeActor.organisationRoleKeys).toEqual(["org_admin"]);
+          expect(activeActor.communityRoleKeys).toEqual(["staff"]);
+          expect(activeActor.customPermissions).toEqual(["groups.manage"]);
+          expect(allows(activeActor, "access.roles.manage")).toBe(true);
+          expect(allows(activeActor, "groups.manage")).toBe(true);
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerB, actorUserId: ownerB });
+          await addMember(tx, sharedUser);
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedUser,
+            roleKey: "org_admin",
+            customRoleId: null,
+            actorUserId: ownerB,
+          });
+          await grantRole(tx, {
+            now: NOW,
+            userId: sharedUser,
+            roleKey: "staff",
+            customRoleId: null,
+            actorUserId: ownerB,
+          });
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = ${sharedUser}::uuid
+          `;
+          const deactivatedInA1 = await loadActor(tx, sharedUser);
+          expect(deactivatedInA1).toEqual({
+            organisationRoleKeys: [],
+            communityRoleKeys: [],
+            customPermissions: [],
+          });
+          expect(allows(deactivatedInA1, "access.roles.manage")).toBe(false);
+          expect(allows(deactivatedInA1, "people.view")).toBe(false);
+          expect(allows(deactivatedInA1, "groups.manage")).toBe(false);
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA2 }, async (tx) => {
+          const deactivatedInA2 = await loadActor(tx, sharedUser);
+          expect(deactivatedInA2).toEqual({
+            organisationRoleKeys: [],
+            communityRoleKeys: [],
+            customPermissions: [],
+          });
+          expect(allows(deactivatedInA2, "access.roles.manage")).toBe(false);
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          const activeInB = await loadActor(tx, sharedUser);
+          expect(activeInB.organisationRoleKeys).toEqual(["org_admin"]);
+          expect(activeInB.communityRoleKeys).toEqual(["staff"]);
+          expect(allows(activeInB, "access.roles.manage")).toBe(true);
+        });
+      });
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("b2b pin 14: revokeRole last_owner counts active owners and the revoked holder's status", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const orgA = newId();
+    const commA1 = newId();
+    const commA2 = newId();
+    const orgB = newId();
+    const commB1 = newId();
+    const owner1 = newId();
+    const owner2 = newId();
+    const owner3 = newId();
+    const ownerB = newId();
+    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values
+            (${orgA}, ${`lo-a-${prefix}`}, 'au', 'implicit'),
+            (${orgB}, ${`lo-b-${prefix}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${commA1}, ${orgA}, ${`lo-a1-${prefix}`}, 'au'),
+            (${commA2}, ${orgA}, ${`lo-a2-${prefix}`}, 'au'),
+            (${commB1}, ${orgB}, ${`lo-b1-${prefix}`}, 'au')
+        `;
+      });
+
+      let owner1GrantId = "";
+      let owner2GrantId = "";
+      await withRequest({ requestId: REQUEST_ID }, async () => {
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          const boot = await bootstrapOwner(tx, { now: NOW, userId: owner1, actorUserId: owner1 });
+          owner1GrantId = boot.organisationGrantId;
+          await addMember(tx, owner2);
+          const granted2 = await grantRole(tx, {
+            now: NOW,
+            userId: owner2,
+            roleKey: "org_owner",
+            customRoleId: null,
+            actorUserId: owner1,
+          });
+          owner2GrantId = granted2.grantId;
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = ${owner2}::uuid
+          `;
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          await bootstrapOwner(tx, { now: NOW, userId: ownerB, actorUserId: ownerB });
+          await addMember(tx, owner2);
+          await grantRole(tx, {
+            now: NOW,
+            userId: owner2,
+            roleKey: "org_owner",
+            customRoleId: null,
+            actorUserId: ownerB,
+          });
+        });
+
+        await withAppTransaction(app, { orgId: orgA, communityId: commA2 }, async (tx) => {
+          // Owner 1 is the sole active owner while owner 2 is deactivated: revoking owner 1 fails.
+          await expect(
+            revokeRole(tx, {
+              now: NOW,
+              grantId: owner1GrantId,
+              scope: "organisation",
+              actorUserId: owner1,
+            }),
+          ).rejects.toMatchObject({ code: "last_owner" });
+
+          // Revoking the deactivated owner 2 succeeds while active owner 1 remains.
+          await revokeRole(tx, {
+            now: NOW,
+            grantId: owner2GrantId,
+            scope: "organisation",
+            actorUserId: owner1,
+          });
+
+          // With two active owners (owner 1 and owner 3), revoking owner 1 succeeds.
+          await addMember(tx, owner3);
+          await grantRole(tx, {
+            now: NOW,
+            userId: owner3,
+            roleKey: "org_owner",
+            customRoleId: null,
+            actorUserId: owner1,
+          });
+          await revokeRole(tx, {
+            now: NOW,
+            grantId: owner1GrantId,
+            scope: "organisation",
+            actorUserId: owner3,
+          });
+        });
+
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          const bGrants = await tx<{ role_key: string }[]>`
+            select role_key
+            from app.organisation_role_grants
+            where user_id = ${owner2}::uuid
+          `;
+          expect(bGrants).toEqual([{ role_key: "org_owner" }]);
+        });
+      });
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
   });
 });
 

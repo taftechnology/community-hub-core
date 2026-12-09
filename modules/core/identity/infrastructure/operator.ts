@@ -4,11 +4,16 @@ import type { Sql, TransactionSql } from "postgres";
 
 import { eightDigitsFrom } from "../domain/digits.js";
 import { normaliseEmail } from "../domain/email.js";
-import { normaliseEnrolmentCode } from "../domain/enrolment-code.js";
+import { newEnrolmentCode, normaliseEnrolmentCode } from "../domain/enrolment-code.js";
 import { IdentityError } from "../domain/error.js";
 import type { OtpMail } from "../domain/otp-mail.js";
 import { isPlatformRoleKey, type PlatformRoleKey } from "../domain/platform-roles.js";
-import { deriveIdentityEmailKeys, emailBlindIndex } from "./email-lookup.js";
+import {
+  deriveIdentityEmailKeys,
+  emailBlindIndex,
+  findOrCreateUserByEmail,
+  findUserByEmail,
+} from "./email-lookup.js";
 import { CODES_PER_HOUR, HOUR_MS, TEN_MINUTES_MS } from "./email-otp.js";
 import { hmac } from "./hmac.js";
 import {
@@ -105,6 +110,16 @@ export async function lockOperatorUser(tx: TransactionSql, userId: string): Prom
 }
 
 /**
+ * The roster lock serialises every operator grant, revoke and recover (console and one-off), so the
+ * last-holder rule (ADR 0028 D5) and the actor's own grants are read on a settled roster. It is always taken
+ * first in a transaction, before any per-user lock, so there is no lock cycle.
+ * Internal to identity; exported only so identity's own tests can take the real lock; never re-export from public/.
+ */
+export async function lockOperatorRoster(tx: TransactionSql): Promise<void> {
+  await tx`select pg_advisory_xact_lock(hashtextextended('operator:roster', 0))`;
+}
+
+/**
  * Internal to identity; exported only so identity's own tests can take the real lock and write events; never re-export from public/.
  */
 export async function appendOperatorEvent(
@@ -114,6 +129,7 @@ export async function appendOperatorEvent(
     action: OperatorAction;
     roleKey?: PlatformRoleKey | null | undefined;
     requestId?: string | null | undefined;
+    actorUserId?: string | null | undefined;
     targetUserId?: string | null | undefined;
     ticketReference?: string | null | undefined;
     targetOrganisationId?: string | null | undefined;
@@ -127,6 +143,7 @@ export async function appendOperatorEvent(
     input.action === "granted" || input.action === "revoked" || input.action === "activated"
       ? (input.roleKey ?? null)
       : null;
+  const actorUserId = input.actorUserId ?? null;
   const targetUserId = input.targetUserId ?? null;
   const ticketReference = input.ticketReference ?? null;
   const targetOrganisationId = input.targetOrganisationId ?? null;
@@ -134,10 +151,10 @@ export async function appendOperatorEvent(
 
   await tx`
     insert into identity.operator_events (
-      id, user_id, action, role_key, request_id, target_user_id, ticket_reference,
+      id, user_id, actor_user_id, action, role_key, request_id, target_user_id, ticket_reference,
       target_organisation_id, target_community_id, occurred_at
     ) values (
-      ${eventId}, ${input.userId}, ${input.action}, ${roleKey}, ${requestId}, ${targetUserId}, ${ticketReference},
+      ${eventId}, ${input.userId}, ${actorUserId}, ${input.action}, ${roleKey}, ${requestId}, ${targetUserId}, ${ticketReference},
       ${targetOrganisationId}, ${targetCommunityId}, ${input.now}
     )
   `;
@@ -231,6 +248,8 @@ async function grantInTransaction(
     opsRpId: string;
     now: Date;
     requestId?: string | undefined;
+    actorUserId?: string | undefined;
+    ticketReference?: string | undefined;
   },
 ): Promise<{ grantIds: string[] }> {
   const [user] = await tx<{ id: string }[]>`
@@ -302,6 +321,8 @@ async function grantInTransaction(
       action: "granted",
       roleKey,
       requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      ticketReference: input.ticketReference,
       now: input.now,
     });
     grantIds.push(grantId);
@@ -310,13 +331,18 @@ async function grantInTransaction(
   return { grantIds };
 }
 
-async function revokeInTransaction(
+/**
+ * Internal to identity; exported only so identity's own tests can revoke inside a held lock; never re-export from public/.
+ */
+export async function revokeInTransaction(
   tx: TransactionSql,
   input: {
     userId: string;
     opsRpId: string;
     now: Date;
     requestId?: string | undefined;
+    actorUserId?: string | undefined;
+    ticketReference?: string | undefined;
   },
 ): Promise<void> {
   const revokedGrants = await tx<{ id: string; role_key: PlatformRoleKey }[]>`
@@ -332,6 +358,8 @@ async function revokeInTransaction(
       action: "revoked",
       roleKey: grant.role_key,
       requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      ticketReference: input.ticketReference,
       now: input.now,
     });
   }
@@ -393,6 +421,7 @@ export async function grantOperator(
     new TextEncoder().encode(normalisedCode),
   );
   return sql.begin(async (tx) => {
+    await lockOperatorRoster(tx);
     await lockOperatorUser(tx, input.userId);
     return grantInTransaction(tx, {
       userId: input.userId,
@@ -407,6 +436,7 @@ export async function grantOperator(
 
 export async function revokeOperator(sql: Sql, input: RevokeOperatorInput): Promise<void> {
   await sql.begin(async (tx) => {
+    await lockOperatorRoster(tx);
     await lockOperatorUser(tx, input.userId);
     await revokeInTransaction(tx, input);
   });
@@ -429,6 +459,7 @@ export async function recoverOperator(
     new TextEncoder().encode(normalisedCode),
   );
   return sql.begin(async (tx) => {
+    await lockOperatorRoster(tx);
     await lockOperatorUser(tx, input.userId);
     await revokeInTransaction(tx, {
       userId: input.userId,
@@ -451,6 +482,339 @@ export async function recoverOperator(
       requestId: input.requestId,
     });
   });
+}
+
+/**
+ * A new 160-bit enrolment code from the platform's cryptographic random source.
+ * Internal to identity; exported only so identity's own tests can check the call site; never re-export from public/.
+ */
+export function newOperatorEnrolmentCode(): string {
+  return newEnrolmentCode((bytes) => {
+    crypto.getRandomValues(bytes);
+  });
+}
+
+const ROSTER_ROLES_D5: readonly PlatformRoleKey[] = ["platform_security", "platform_admin"];
+
+export type GrantOperatorAsInput = {
+  actorUserId: string;
+  email: string;
+  roleKeys: readonly string[];
+  ticketReference: string;
+  opsRpId: string;
+  now: Date;
+  requestId?: string | undefined;
+};
+
+export type RevokeOperatorAsInput = {
+  actorUserId: string;
+  targetUserId: string;
+  ticketReference: string;
+  opsRpId: string;
+  now: Date;
+  requestId?: string | undefined;
+};
+
+export type RecoverOperatorAsInput = {
+  actorUserId: string;
+  targetUserId: string;
+  roleKeys: readonly string[];
+  ticketReference: string;
+  opsRpId: string;
+  now: Date;
+  requestId?: string | undefined;
+};
+
+export type OperatorEnrolmentIssued = {
+  userId: string;
+  enrolmentCode: string;
+  enrolmentExpiresAt: Date;
+};
+
+function assertConsoleInput(actorUserId: string, ticketReference: string): void {
+  if (!UUID_REGEX.test(actorUserId) || !TICKET_REGEX.test(ticketReference)) {
+    throw new IdentityError("invalid_input");
+  }
+}
+
+async function readActiveRoles(
+  q: Sql | TransactionSql,
+  userId: string,
+): Promise<Set<PlatformRoleKey>> {
+  const rows = await q<{ role_key: string }[]>`
+    select role_key
+    from identity.operator_grants
+    where user_id = ${userId}
+      and revoked_at is null
+      and activated_at is not null
+  `;
+  const roles = new Set<PlatformRoleKey>();
+  for (const row of rows) {
+    if (isPlatformRoleKey(row.role_key)) {
+      roles.add(row.role_key);
+    }
+  }
+  return roles;
+}
+
+type LiveGrant = { roleKey: PlatformRoleKey; active: boolean; pendingOpen: boolean };
+
+async function readLiveGrants(
+  q: Sql | TransactionSql,
+  userId: string,
+  now: Date,
+): Promise<LiveGrant[]> {
+  const rows = await q<{ role_key: string; active: boolean; pending_open: boolean }[]>`
+    select
+      role_key,
+      activated_at is not null as active,
+      (activated_at is null and enrolment_expires_at > ${now}) as pending_open
+    from identity.operator_grants
+    where user_id = ${userId}
+      and revoked_at is null
+  `;
+  const grants: LiveGrant[] = [];
+  for (const row of rows) {
+    if (isPlatformRoleKey(row.role_key)) {
+      grants.push({ roleKey: row.role_key, active: row.active, pendingOpen: row.pending_open });
+    }
+  }
+  return grants;
+}
+
+// Only platform_admin and platform_security manage the roster; platform_support does not.
+function assertCanManage(actorRoles: ReadonlySet<PlatformRoleKey>): void {
+  if (!actorRoles.has("platform_admin") && !actorRoles.has("platform_security")) {
+    throw new IdentityError("forbidden");
+  }
+}
+
+// D1: anything that involves platform_security needs an actor who holds it.
+function assertD1(actorRoles: ReadonlySet<PlatformRoleKey>, involvesSecurity: boolean): void {
+  if (involvesSecurity && !actorRoles.has("platform_security")) {
+    throw new IdentityError("forbidden");
+  }
+}
+
+// D5: the target is about to lose every active role, so no role may be left without an active holder.
+async function assertNotLastHolder(
+  tx: TransactionSql,
+  targetUserId: string,
+  targetGrants: readonly LiveGrant[],
+): Promise<void> {
+  for (const role of ROSTER_ROLES_D5) {
+    if (!targetGrants.some((g) => g.active && g.roleKey === role)) {
+      continue;
+    }
+    const [others] = await tx<{ count: string }[]>`
+      select count(*)::text as count
+      from identity.operator_grants
+      where role_key = ${role}
+        and revoked_at is null
+        and activated_at is not null
+        and user_id <> ${targetUserId}
+    `;
+    if (Number(others?.count ?? 0) === 0) {
+      throw new IdentityError("last_holder");
+    }
+  }
+}
+
+async function enrolmentCodeHash(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  normalisedCode: string,
+): Promise<Uint8Array> {
+  const { bidx } = await deriveIdentityEmailKeys(sql, kms, keyArn);
+  return hmac(bidx, "identity.operator_enrolment_code", new TextEncoder().encode(normalisedCode));
+}
+
+/**
+ * Console grant (ADR 0028). The code is returned to the caller and never logged or stored in clear.
+ * Inside one transaction: roster lock, the actor's active grants, the target's per-user lock, the target's live grants.
+ */
+export async function grantOperatorAs(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  rawInput: GrantOperatorAsInput,
+): Promise<OperatorEnrolmentIssued> {
+  assertConsoleInput(rawInput.actorUserId, rawInput.ticketReference);
+  // The contract's uuid pattern is case-insensitive, so ids are compared in one case.
+  const input = { ...rawInput, actorUserId: rawInput.actorUserId.toLowerCase() };
+  const enrolmentCode = newOperatorEnrolmentCode();
+  const { validatedRoles, normalisedCode } = validateGrantInput(input.roleKeys, enrolmentCode);
+  const requestsSecurity = validatedRoles.includes("platform_security");
+
+  // Early refusals read nothing that creates a row, so a refused grant creates no user.
+  const existing = await findUserByEmail(sql, kms, keyArn, { email: input.email });
+  if (existing?.userId === input.actorUserId) {
+    throw new IdentityError("self");
+  }
+  const earlyRoles = await readActiveRoles(sql, input.actorUserId);
+  assertCanManage(earlyRoles);
+  assertD1(earlyRoles, requestsSecurity);
+
+  const targetUserId =
+    existing?.userId ??
+    (await findOrCreateUserByEmail(sql, kms, keyArn, { email: input.email, now: input.now }))
+      .userId;
+  const codeHash = await enrolmentCodeHash(sql, kms, keyArn, normalisedCode);
+
+  await sql.begin(async (tx) => {
+    await lockOperatorRoster(tx);
+    const actorRoles = await readActiveRoles(tx, input.actorUserId);
+    assertCanManage(actorRoles);
+    if (targetUserId === input.actorUserId) {
+      throw new IdentityError("self");
+    }
+    await lockOperatorUser(tx, targetUserId);
+    const live = await readLiveGrants(tx, targetUserId, input.now);
+    assertD1(actorRoles, requestsSecurity || live.some((g) => g.roleKey === "platform_security"));
+    // A pending grant whose window has closed does not count: grantInTransaction revokes it first.
+    const heldRole = live.some(
+      (g) => validatedRoles.includes(g.roleKey) && (g.active || g.pendingOpen),
+    );
+    if (heldRole) {
+      throw new IdentityError("already_operator");
+    }
+    if (live.some((g) => g.pendingOpen)) {
+      throw new IdentityError("enrolment_open");
+    }
+    await grantInTransaction(tx, {
+      userId: targetUserId,
+      roleKeys: validatedRoles,
+      codeHash,
+      opsRpId: input.opsRpId,
+      now: input.now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      ticketReference: input.ticketReference,
+    });
+  });
+
+  return {
+    userId: targetUserId,
+    enrolmentCode: normalisedCode,
+    enrolmentExpiresAt: new Date(input.now.getTime() + ENROLMENT_WINDOW_MS),
+  };
+}
+
+/** Console revoke (ADR 0028). Ends the target's operator and enrolment sessions and deletes their ops passkeys. */
+export async function revokeOperatorAs(sql: Sql, rawInput: RevokeOperatorAsInput): Promise<void> {
+  assertConsoleInput(rawInput.actorUserId, rawInput.ticketReference);
+  if (!UUID_REGEX.test(rawInput.targetUserId)) {
+    throw new IdentityError("invalid_input");
+  }
+  // The contract's uuid pattern is case-insensitive, so ids are compared in one case.
+  const input = {
+    ...rawInput,
+    actorUserId: rawInput.actorUserId.toLowerCase(),
+    targetUserId: rawInput.targetUserId.toLowerCase(),
+  };
+  await sql.begin(async (tx) => {
+    await lockOperatorRoster(tx);
+    const actorRoles = await readActiveRoles(tx, input.actorUserId);
+    assertCanManage(actorRoles);
+    if (input.targetUserId === input.actorUserId) {
+      throw new IdentityError("self");
+    }
+    await lockOperatorUser(tx, input.targetUserId);
+    const live = await readLiveGrants(tx, input.targetUserId, input.now);
+    if (live.length === 0) {
+      throw new IdentityError("not_operator");
+    }
+    assertD1(
+      actorRoles,
+      live.some((g) => g.roleKey === "platform_security"),
+    );
+    await assertNotLastHolder(tx, input.targetUserId, live);
+    await revokeInTransaction(tx, {
+      userId: input.targetUserId,
+      opsRpId: input.opsRpId,
+      now: input.now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      ticketReference: input.ticketReference,
+    });
+  });
+}
+
+/** Console recover (ADR 0028, amending ADR 0015). Needs an active platform_security grant on the actor. */
+export async function recoverOperatorAs(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  rawInput: RecoverOperatorAsInput,
+): Promise<OperatorEnrolmentIssued> {
+  assertConsoleInput(rawInput.actorUserId, rawInput.ticketReference);
+  if (!UUID_REGEX.test(rawInput.targetUserId)) {
+    throw new IdentityError("invalid_input");
+  }
+  // The contract's uuid pattern is case-insensitive, so ids are compared in one case.
+  const input = {
+    ...rawInput,
+    actorUserId: rawInput.actorUserId.toLowerCase(),
+    targetUserId: rawInput.targetUserId.toLowerCase(),
+  };
+  const enrolmentCode = newOperatorEnrolmentCode();
+  const { validatedRoles, normalisedCode } = validateGrantInput(input.roleKeys, enrolmentCode);
+  const codeHash = await enrolmentCodeHash(sql, kms, keyArn, normalisedCode);
+
+  await sql.begin(async (tx) => {
+    await lockOperatorRoster(tx);
+    const actorRoles = await readActiveRoles(tx, input.actorUserId);
+    if (!actorRoles.has("platform_security")) {
+      throw new IdentityError("forbidden");
+    }
+    if (input.targetUserId === input.actorUserId) {
+      throw new IdentityError("self");
+    }
+    await lockOperatorUser(tx, input.targetUserId);
+    const live = await readLiveGrants(tx, input.targetUserId, input.now);
+    if (live.length === 0) {
+      throw new IdentityError("not_operator");
+    }
+    assertD1(
+      actorRoles,
+      validatedRoles.includes("platform_security") ||
+        live.some((g) => g.roleKey === "platform_security"),
+    );
+    await assertNotLastHolder(tx, input.targetUserId, live);
+    await revokeInTransaction(tx, {
+      userId: input.targetUserId,
+      opsRpId: input.opsRpId,
+      now: input.now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      ticketReference: input.ticketReference,
+    });
+    await appendOperatorEvent(tx, {
+      userId: input.targetUserId,
+      action: "recovery_regrant",
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      ticketReference: input.ticketReference,
+      now: input.now,
+    });
+    await grantInTransaction(tx, {
+      userId: input.targetUserId,
+      roleKeys: validatedRoles,
+      codeHash,
+      opsRpId: input.opsRpId,
+      now: input.now,
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      ticketReference: input.ticketReference,
+    });
+  });
+
+  return {
+    userId: input.targetUserId,
+    enrolmentCode: normalisedCode,
+    enrolmentExpiresAt: new Date(input.now.getTime() + ENROLMENT_WINDOW_MS),
+  };
 }
 
 export type StartOperatorEnrolmentInput = {

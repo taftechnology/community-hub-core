@@ -8,6 +8,8 @@ defineAuditAction("access.role.revoked");
 defineAuditPurpose("access.role.revoked");
 defineAuditAction("access.custom_role.created");
 defineAuditPurpose("access.custom_role.created");
+defineAuditAction("access.custom_role.updated");
+defineAuditPurpose("access.custom_role.updated");
 defineAuditAction("access.custom_role.deleted");
 defineAuditPurpose("access.custom_role.deleted");
 defineAuditAction("access.user.linked");
@@ -54,6 +56,12 @@ defineAuditPurpose("access.second_factor.reset");
 // with the existing denied action.
 defineAuditAction("access.setup_code.issued");
 defineAuditPurpose("access.setup_code.issue");
+defineAuditAction("access.member.deactivated");
+defineAuditPurpose("access.member.deactivated");
+defineAuditAction("access.member.reactivated");
+defineAuditPurpose("access.member.reactivated");
+defineAuditAction("access.member.removed");
+defineAuditPurpose("access.member.removed");
 
 export { AccessError } from "../domain/error.js";
 export type { InvitationAddresses } from "../domain/invitation-addresses.js";
@@ -63,7 +71,11 @@ export {
   rejectingInvitationMail,
 } from "../domain/invitation-mail.js";
 export { buildInvitationToken, parseInvitationToken } from "../domain/invitation-token.js";
-export { createCustomRole, deleteCustomRole } from "../infrastructure/custom-roles.js";
+export {
+  createCustomRole,
+  deleteCustomRole,
+  updateCustomRole,
+} from "../infrastructure/custom-roles.js";
 export {
   grantRole,
   revokeRole,
@@ -102,6 +114,16 @@ export {
 } from "../infrastructure/invitations.js";
 export { readPersonForActor } from "../infrastructure/restricted-read.js";
 export { deleteBlockers, type DeleteBlockersResult } from "../infrastructure/delete-blockers.js";
+export {
+  setMemberStatus,
+  type MemberStatus,
+  type SetMemberStatusInput,
+} from "../infrastructure/member-status.js";
+export {
+  authoriseMemberRemoval,
+  removeMember,
+  type MemberRemovalInput,
+} from "../infrastructure/member-removal.js";
 export {
   authoriseSecondFactorReset,
   recordAdminReset,

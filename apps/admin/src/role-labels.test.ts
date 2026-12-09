@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { BUILT_IN_ROLE_KEYS, roleLabel } from "./role-labels";
+import { BUILT_IN_ROLE_KEYS, customRoleName, roleLabel } from "./role-labels";
 
 describe("roleLabel", () => {
   it("gives every BUILT_IN key a non-empty label", () => {
@@ -46,5 +46,15 @@ describe("roleLabel", () => {
     expect(roleLabel("volunteer_coordinator")).toBe("Volunteer Coordinator");
     expect(roleLabel("content_editor")).toBe("Content Editor");
     expect(roleLabel("member")).toBe("Member");
+  });
+});
+
+describe("customRoleName", () => {
+  it("gives the name, or the key for a role made before roles had names", () => {
+    expect(customRoleName({ key: "ministry_leader", name: "Ministry Leader" })).toBe(
+      "Ministry Leader",
+    );
+    expect(customRoleName({ key: "usher", name: null })).toBe("usher");
+    expect(customRoleName({ key: "usher" })).toBe("usher");
   });
 });

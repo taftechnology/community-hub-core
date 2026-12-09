@@ -92,13 +92,26 @@ export function accessTables(app: PgSchema) {
         orgId: uuid("org_id").notNull(),
         communityId: uuid("community_id").notNull(),
         key: text("key").notNull(),
+        name: text("name"),
+        description: text("description"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
         unique("custom_roles_community_key_unique").on(t.orgId, t.communityId, t.key),
+        uniqueIndex("custom_roles_community_name_unique")
+          .on(t.orgId, t.communityId, sql`lower(${t.name})`)
+          .where(sql`${t.name} is not null`),
         check(
           "custom_roles_key",
           sql`${t.key} ~ '^[a-z][a-z0-9_]{1,31}$' and ${t.key} not in ('org_owner', 'org_admin', 'org_billing', 'org_auditor', 'community_admin', 'staff', 'finance', 'safeguarding_officer', 'volunteer_coordinator', 'content_editor', 'member', 'platform_admin', 'platform_support', 'platform_security')`,
+        ),
+        check(
+          "custom_roles_name",
+          sql`${t.name} is null or char_length(${t.name}) between 1 and 100`,
+        ),
+        check(
+          "custom_roles_description",
+          sql`${t.description} is null or char_length(${t.description}) between 1 and 500`,
         ),
         pgPolicy("community_isolation", {
           for: "all",
@@ -226,6 +239,7 @@ export function accessTables(app: PgSchema) {
         source: text("source").notNull(),
         invitationId: uuid("invitation_id"),
         createdAt: tz("created_at").notNull(),
+        status: text("status").notNull().default("active"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.userId] }),
@@ -233,6 +247,7 @@ export function accessTables(app: PgSchema) {
           "organisation_members_source",
           sql`${t.source} in ('invitation', 'provision', 'backfill')`,
         ),
+        check("organisation_members_status", sql`${t.status} in ('active', 'deactivated')`),
         pgPolicy("org_isolation", {
           for: "all",
           using: orgPredicate(t.orgId),

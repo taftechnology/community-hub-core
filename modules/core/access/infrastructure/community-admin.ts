@@ -11,8 +11,12 @@ export async function isCommunityAdmin(tx: TransactionSql, userId: string): Prom
     select exists (
       select 1
       from app.community_role_grants
-      where user_id = ${parsedUserId}::uuid
-        and role_key = 'community_admin'
+      join app.organisation_members
+        on organisation_members.org_id = community_role_grants.org_id
+       and organisation_members.user_id = community_role_grants.user_id
+       and organisation_members.status = 'active'
+      where community_role_grants.user_id = ${parsedUserId}::uuid
+        and community_role_grants.role_key = 'community_admin'
     ) as exists
   `;
   return rows[0]?.exists ?? false;

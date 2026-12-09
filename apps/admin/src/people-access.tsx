@@ -171,5 +171,13 @@ export function PeopleAccessProvider({ children }: { children: ReactNode }) {
     void loadAccess(slug, () => generation.current === mine);
   }, [slug, version, loadAccess]);
 
+  // Unmounting ends every request still open: each `isCurrent` compares against `generation`, so
+  // an answer that arrives after the provider is gone sets no state.
+  useEffect(() => {
+    return () => {
+      generation.current += 1;
+    };
+  }, []);
+
   return <PeopleAccessContext.Provider value={{ access }}>{children}</PeopleAccessContext.Provider>;
 }

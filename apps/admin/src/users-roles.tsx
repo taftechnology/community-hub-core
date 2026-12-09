@@ -7,6 +7,7 @@ import {
   Input,
   Panel,
   Select,
+  Textarea,
 } from "@community-hub/ui";
 import { type FormEvent, Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -17,9 +18,32 @@ import { useCommunity } from "./community";
 import { directoryOrigins, readAccessToken } from "./directory";
 import { FreshCheck, useFreshCheckCalls } from "./fresh-check";
 import { CommunityEpochContext, ContactPicker, InvitationsSection } from "./invitations";
+import {
+  MEMBER_TEXT,
+  type MemberKind,
+  MemberMenu,
+  type MemberMessage,
+  type MemberState,
+  type MemberStatus,
+  memberName,
+  mayUseMemberMenu,
+} from "./member-actions";
 import { usePeopleAccess } from "./people-access";
-import { permissionDescription, roleDescription, roleLabel } from "./role-labels";
+import {
+  type EditableRole,
+  holdsEveryPermission,
+  readErrorCode,
+  ROLE_TEXT,
+  RoleEditDialog,
+  type RoleEditState,
+  type RoleFieldErrors,
+  type RoleValues,
+  roleUpdated,
+  validateRoleFields,
+} from "./role-editor";
+import { customRoleName, permissionDescription, roleDescription, roleLabel } from "./role-labels";
 import { ScreenTitle } from "./screen-title";
+import { type RoleRef, type UserRow, UsersList } from "./users-list";
 
 type UserNameView = {
   given: string;
@@ -38,6 +62,9 @@ type UserDetailView = {
   // The day of the latest recorded sign-in anywhere on the platform, as an ISO time; null when there
   // is none, and always null for a row whose details are hidden.
   lastSignedInAt: string | null;
+  // Whether the person is a member of this organisation, and whether they may use it. Null: no
+  // membership row (a link holder), or an answer without the field.
+  status: MemberStatus;
 };
 
 type UsersView = {
@@ -54,11 +81,7 @@ type GrantView = {
   customRoleKey: string | null;
 };
 
-type CustomRoleView = {
-  customRoleId: string;
-  key: string;
-  permissions: string[];
-};
+type CustomRoleView = EditableRole;
 
 type BuiltInView = {
   roleKey: string;
@@ -117,6 +140,8 @@ function readCustomRole(value: unknown): CustomRoleView | undefined {
   return {
     customRoleId: value.customRoleId,
     key: value.key,
+    name: textOrNull(value.name),
+    description: textOrNull(value.description),
     permissions: readStrings(value.permissions),
   };
 }
@@ -211,6 +236,7 @@ function readUserItem(value: unknown): UserDetailView | undefined {
     minor: value.minor,
     awaitingSetupCode: value.minor ? false : value.awaitingSetupCode === true,
     lastSignedInAt: value.minor ? null : value.lastSignedInAt,
+    status: value.status === "active" || value.status === "deactivated" ? value.status : null,
   };
 }
 
@@ -349,9 +375,20 @@ function UserSelect({
   );
 }
 
-function grantLine(grant: GrantView): string {
-  const role = roleLabel(grant.roleKey ?? grant.customRoleKey ?? "");
-  return `${grant.userId} ${role}`.trim();
+// What a grant's role is called: a custom role by its name (its key when it has none), a built-in
+// role by its label.
+function grantRoleText(grant: GrantView, customRoles: readonly CustomRoleView[]): string {
+  if (grant.customRoleId !== null) {
+    const custom = customRoles.find((item) => item.customRoleId === grant.customRoleId);
+    if (custom !== undefined) {
+      return customRoleName(custom);
+    }
+  }
+  return roleLabel(grant.roleKey ?? grant.customRoleKey ?? "");
+}
+
+function grantLine(grant: GrantView, customRoles: readonly CustomRoleView[]): string {
+  return `${grant.userId} ${grantRoleText(grant, customRoles)}`.trim();
 }
 
 // Reset two-factor (staff two-factor recovery): the words of the confirmation and of every answer.
@@ -500,10 +537,21 @@ export function UsersRolesPage() {
   const [linkPersonId, setLinkPersonId] = useState<string | null>(null);
   const [role, setRole] = useState("");
   const [customKey, setCustomKey] = useState("");
+  const [customName, setCustomName] = useState("");
+  const [customDescription, setCustomDescription] = useState("");
+  const [createErrors, setCreateErrors] = useState<RoleFieldErrors>({});
+  const [createNotice, setCreateNotice] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [edit, setEdit] = useState<RoleEditState | null>(null);
+  const [roleMessage, setRoleMessage] = useState<ResetMessage | undefined>(undefined);
+  const editButtons = useRef(new Map<string, HTMLButtonElement>());
+  const editFocusBack = useRef<string | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const origins = directoryOrigins();
   const generation = useRef(0);
   const epoch = useRef(0);
+  // The generation of the role write that is on its way, so one write is sent at a time.
+  const busy = useRef<number | null>(null);
   const seenCommunity = useRef({ slug, version });
   if (seenCommunity.current.slug !== slug || seenCommunity.current.version !== version) {
     seenCommunity.current = { slug, version };
@@ -525,20 +573,68 @@ export function UsersRolesPage() {
   // Issue set-up code: the same people may issue as may reset, and the answers use the same banner.
   const [issue, setIssue] = useState<IssueState | null>(null);
   const issueButtons = useRef(new Map<string, HTMLButtonElement>());
-  const focusBack = useRef<{ kind: "reset" | "issue"; userId: string } | null>(null);
+  const focusBack = useRef<
+    { kind: "reset" | "issue" | "member"; userId: string } | { kind: "heading" } | null
+  >(null);
+  // The heading of the users list: focus goes here when the row an action was on is gone.
+  const usersHeading = useRef<HTMLHeadingElement>(null);
+  // Deactivate, reactivate and remove: one at a time, and not while a reset or a set-up code is open.
+  const [member, setMember] = useState<MemberState | null>(null);
+  const [memberMessage, setMemberMessage] = useState<MemberMessage | undefined>(undefined);
+  const memberMenus = useRef(new Map<string, HTMLSpanElement>());
+  // The action the dialog last showed, so its words stay while it closes.
+  const shownMember = useRef<MemberState | null>(null);
+  if (member !== null) {
+    shownMember.current = member;
+  }
 
   // When the dialog or the check has closed, focus goes back to the row's action.
   useLayoutEffect(() => {
-    if (reset !== null || issue !== null || focusBack.current === null) {
+    if (reset !== null || issue !== null || member !== null || focusBack.current === null) {
       return;
     }
-    const buttons = focusBack.current.kind === "issue" ? issueButtons : resetButtons;
-    const element = buttons.current.get(focusBack.current.userId);
+    const back = focusBack.current;
     focusBack.current = null;
+    let element: HTMLElement | null | undefined;
+    if (back.kind === "heading") {
+      element = usersHeading.current;
+    } else if (back.kind === "member") {
+      element = memberMenus.current.get(back.userId)?.querySelector("button");
+    } else {
+      element = (back.kind === "issue" ? issueButtons : resetButtons).current.get(back.userId);
+    }
     if (element?.isConnected) {
       element.focus();
     }
-  }, [reset, issue, resetMessage]);
+  }, [reset, issue, member, resetMessage, memberMessage]);
+
+  // The row menu gives focus back to its button when it closes, after the check has taken it. So
+  // once the check for a removal is on the page, focus goes to the check's heading again.
+  const checkingMember = member?.kind === "remove" && member.phase === "fresh";
+  const memberCheck = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!checkingMember) {
+      return;
+    }
+    const frame = requestAnimationFrame(() => {
+      memberCheck.current?.querySelector<HTMLElement>("[tabindex='-1']")?.focus();
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+    };
+  }, [checkingMember]);
+
+  // When the edit dialog has closed, focus goes back to the role's Edit button.
+  useLayoutEffect(() => {
+    if (edit !== null || editFocusBack.current === null) {
+      return;
+    }
+    const element = editButtons.current.get(editFocusBack.current);
+    editFocusBack.current = null;
+    if (element?.isConnected) {
+      element.focus();
+    }
+  }, [edit]);
 
   function show(outcome: Notice | "signed-out"): void {
     if (outcome === "signed-out") {
@@ -652,6 +748,14 @@ export function UsersRolesPage() {
     setReset(null);
     setIssue(null);
     setResetMessage(undefined);
+    setMember(null);
+    setMemberMessage(undefined);
+    setEdit(null);
+    setRoleMessage(undefined);
+    setCreateErrors({});
+    setCreateNotice(null);
+    setCreating(false);
+    editFocusBack.current = null;
     focusBack.current = null;
     setDirectory(undefined);
     setNotice(undefined);
@@ -682,6 +786,190 @@ export function UsersRolesPage() {
       return;
     }
     await load(slug, isCurrent);
+  }
+
+  // Creates a custom role. A refusal that names a field shows under that field. An answer that
+  // arrives after the community changed is dropped, after the write and after its body is read.
+  async function createRole(): Promise<void> {
+    const mine = generation.current;
+    if (busy.current === mine) {
+      return;
+    }
+    const errors = validateRoleFields({
+      key: customKey,
+      name: customName,
+      description: customDescription,
+    });
+    setCreateErrors(errors);
+    setCreateNotice(null);
+    if (Object.keys(errors).length > 0) {
+      return;
+    }
+    const isCurrent = () => generation.current === mine;
+    busy.current = mine;
+    setCreating(true);
+    try {
+      const response = await post("/v1/access/custom-roles", {
+        communitySlug: slug,
+        key: customKey,
+        name: customName.trim(),
+        description: customDescription.trim(),
+        permissions: [...selected],
+      });
+      if (!isCurrent()) {
+        return;
+      }
+      if (response === "unavailable") {
+        setCreateNotice(ROLE_TEXT.network);
+        return;
+      }
+      if (response.status === 200) {
+        setCustomKey("");
+        setCustomName("");
+        setCustomDescription("");
+        setSelected(new Set());
+        await load(slug, isCurrent);
+        return;
+      }
+      if (response.status === 401) {
+        show("signed-out");
+        return;
+      }
+      if (response.status === 402) {
+        setReadOnlyBlocked(true);
+        setNotice(undefined);
+        void refresh();
+        return;
+      }
+      if (response.status === 403) {
+        show("forbidden");
+        return;
+      }
+      if (response.status === 400 || response.status === 409) {
+        const code = await readErrorCode(response);
+        if (!isCurrent()) {
+          return;
+        }
+        if (response.status === 409 && code === "duplicate_name") {
+          setCreateErrors({ name: ROLE_TEXT.duplicateName });
+        } else if (response.status === 409) {
+          show("conflict");
+        } else if (code === "invalid_name") {
+          setCreateErrors({ name: ROLE_TEXT.invalidName });
+        } else if (code === "invalid_description") {
+          setCreateErrors({ description: ROLE_TEXT.invalidDescription });
+        } else {
+          setCreateNotice(ROLE_TEXT.createFailed);
+        }
+        return;
+      }
+      setCreateNotice(ROLE_TEXT.server);
+    } finally {
+      if (busy.current === mine) {
+        busy.current = null;
+      }
+      if (isCurrent()) {
+        setCreating(false);
+      }
+    }
+  }
+
+  function openEdit(role: CustomRoleView): void {
+    if (edit !== null) {
+      return;
+    }
+    setRoleMessage(undefined);
+    setEdit({ role, saving: false, errors: {}, notice: null });
+  }
+
+  function closeEdit(): void {
+    if (edit === null || edit.saving) {
+      return;
+    }
+    editFocusBack.current = edit.role.customRoleId;
+    setEdit(null);
+  }
+
+  // Saves the open role. The dialog keeps what the person typed when the service refuses. An answer
+  // that arrives after the community changed is dropped, after the write and after its body is read.
+  async function saveEdit(values: RoleValues): Promise<void> {
+    const mine = generation.current;
+    if (edit === null || edit.saving || busy.current === mine) {
+      return;
+    }
+    const role = edit.role;
+    const isCurrent = () => generation.current === mine;
+    const fail = (errors: RoleFieldErrors, text: string | null): void => {
+      setEdit({ role, saving: false, errors, notice: text });
+    };
+    busy.current = mine;
+    setEdit({ role, saving: true, errors: {}, notice: null });
+    try {
+      const response = await post("/v1/access/custom-roles/update", {
+        communitySlug: slug,
+        customRoleId: role.customRoleId,
+        name: values.name,
+        description: values.description,
+        permissions: values.permissions,
+      });
+      if (!isCurrent()) {
+        return;
+      }
+      if (response === "unavailable") {
+        fail({}, ROLE_TEXT.network);
+        return;
+      }
+      if (response.status === 200) {
+        editFocusBack.current = role.customRoleId;
+        setEdit(null);
+        setRoleMessage({ kind: "done", text: roleUpdated(values.name) });
+        await load(slug, isCurrent);
+        return;
+      }
+      if (response.status === 401) {
+        setEdit(null);
+        show("signed-out");
+        return;
+      }
+      if (response.status === 402) {
+        setEdit(null);
+        setReadOnlyBlocked(true);
+        setNotice(undefined);
+        void refresh();
+        return;
+      }
+      if (response.status === 404) {
+        setEdit(null);
+        setRoleMessage({ kind: "error", text: ROLE_TEXT.gone });
+        await load(slug, isCurrent);
+        return;
+      }
+      if (response.status === 403) {
+        fail({}, ROLE_TEXT.forbidden);
+        return;
+      }
+      if (response.status === 400 || response.status === 409) {
+        const code = await readErrorCode(response);
+        if (!isCurrent()) {
+          return;
+        }
+        if (response.status === 409 && code === "duplicate_name") {
+          fail({ name: ROLE_TEXT.duplicateName }, null);
+        } else if (response.status === 400 && code === "invalid_name") {
+          fail({ name: ROLE_TEXT.invalidName }, null);
+        } else if (response.status === 400 && code === "invalid_description") {
+          fail({ description: ROLE_TEXT.invalidDescription }, null);
+        } else {
+          fail({}, ROLE_TEXT.invalid);
+        }
+        return;
+      }
+      fail({}, ROLE_TEXT.server);
+    } finally {
+      if (busy.current === mine) {
+        busy.current = null;
+      }
+    }
   }
 
   // Asks the service to reset one person's two-factor. A `403 fresh_required` opens the check once;
@@ -750,7 +1038,7 @@ export function UsersRolesPage() {
   }
 
   function askReset(userId: string): void {
-    if (reset !== null || issue !== null) {
+    if (reset !== null || issue !== null || member !== null) {
       return;
     }
     setResetMessage(undefined);
@@ -861,7 +1149,7 @@ export function UsersRolesPage() {
   }
 
   function askIssue(userId: string): void {
-    if (reset !== null || issue !== null) {
+    if (reset !== null || issue !== null || member !== null) {
       return;
     }
     setResetMessage(undefined);
@@ -894,6 +1182,106 @@ export function UsersRolesPage() {
     focusBack.current = { kind: "issue", userId: issue.userId };
     setResetMessage({ kind: "done", text: ISSUE_TEXT.done });
     setIssue(null);
+  }
+
+  // Deactivate, reactivate or remove one member. An answer that arrives after the community changed
+  // is dropped, after the write and after its body is read.
+  async function sendMember(kind: MemberKind, userId: string, name: string | null): Promise<void> {
+    const mine = generation.current;
+    const isCurrent = () => generation.current === mine;
+    // Focus goes back to the row's menu button, or to the Users heading where the row is gone.
+    const finish = (message: MemberMessage, rowGone = false): void => {
+      focusBack.current = rowGone ? { kind: "heading" } : { kind: "member", userId };
+      setMemberMessage(message);
+      setMember(null);
+    };
+    const response = await post(`/v1/access/members/${kind}`, { communitySlug: slug, userId });
+    if (!isCurrent()) {
+      return;
+    }
+    if (response === "unavailable") {
+      finish({ kind: "error", text: MEMBER_TEXT.network(kind) });
+      return;
+    }
+    if (response.status === 200) {
+      finish({ kind: "done", text: MEMBER_TEXT.done(kind, name) }, kind === "remove");
+      await load(slug, isCurrent);
+      return;
+    }
+    if (response.status === 401) {
+      setMember(null);
+      show("signed-out");
+      return;
+    }
+    if (response.status === 402) {
+      focusBack.current = { kind: "member", userId };
+      setMember(null);
+      setReadOnlyBlocked(true);
+      setNotice(undefined);
+      void refresh();
+      return;
+    }
+    if (response.status === 403 || response.status === 422) {
+      const code = await readErrorCode(response);
+      if (!isCurrent()) {
+        return;
+      }
+      let text: string = MEMBER_TEXT.cannot(kind);
+      if (response.status === 422) {
+        text = code === "self" ? MEMBER_TEXT.self(kind) : text;
+      } else if (kind === "remove" && code === "fresh_required") {
+        text = MEMBER_TEXT.second;
+      } else if (kind === "remove" && code === "recovery_session") {
+        text = MEMBER_TEXT.recovery;
+      }
+      finish({ kind: "error", text });
+      return;
+    }
+    if (response.status === 404) {
+      finish({ kind: "error", text: MEMBER_TEXT.gone }, true);
+      await load(slug, isCurrent);
+      return;
+    }
+    finish({ kind: "error", text: MEMBER_TEXT.server });
+  }
+
+  // A choice in a row's menu. Reactivate acts at once; Deactivate asks first; Remove asks for the
+  // fresh check, and then asks.
+  function startMember(kind: MemberKind, userId: string): void {
+    if (member !== null || reset !== null || issue !== null) {
+      return;
+    }
+    const found = users?.users.find((item) => item.userId === userId);
+    const name = found === undefined ? null : memberName(found);
+    setMemberMessage(undefined);
+    if (kind === "reactivate") {
+      setMember({ kind, userId, name, phase: "sending" });
+      void sendMember(kind, userId, name);
+      return;
+    }
+    setMember({ kind, userId, name, phase: kind === "remove" ? "fresh" : "confirm" });
+  }
+
+  function cancelMember(): void {
+    if (member === null || member.phase === "sending") {
+      return;
+    }
+    focusBack.current = { kind: "member", userId: member.userId };
+    setMember(null);
+  }
+
+  function confirmMember(): void {
+    if (member === null || member.phase !== "confirm") {
+      return;
+    }
+    setMember({ ...member, phase: "sending" });
+    void sendMember(member.kind, member.userId, member.name);
+  }
+
+  // The check passed. Only the check that is still on the page moves on: one that passes after the
+  // community changed finds the state gone and does nothing.
+  function memberCheckPassed(fresh: MemberState): void {
+    setMember((current) => (current === fresh ? { ...fresh, phase: "confirm" } : current));
   }
 
   function toggle(permission: string): void {
@@ -951,6 +1339,70 @@ export function UsersRolesPage() {
   }
   const phoneVisible = users?.phoneVisible ?? false;
 
+  // The users list: one row for each user the list answered with, in its order. The status and the
+  // row menu sit here, on the user's own row.
+  const callerIsOwnerOrAdmin = access.roles.orgOwner || access.roles.orgAdmin;
+  function userRow(user: UserDetailView): UserRow {
+    const allowed = mayUseMemberMenu({
+      callerId,
+      callerIsOwner,
+      callerIsOwnerOrAdmin,
+      targetId: user.userId,
+      targetStatus: user.status,
+      targetIsOwner: ownerIds.has(user.userId),
+    });
+    const roles = new Set<string>();
+    const roleRefs = new Map<string, RoleRef>();
+    for (const grant of directory?.grants ?? []) {
+      if (grant.userId === user.userId) {
+        const label = grantRoleText(grant, directory?.customRoles ?? []);
+        roles.add(label);
+        if (grant.customRoleId !== null) {
+          roleRefs.set(`custom:${grant.customRoleId}`, {
+            id: `custom:${grant.customRoleId}`,
+            label,
+            builtInKey: null,
+          });
+        } else if (grant.roleKey !== null) {
+          roleRefs.set(`role:${grant.roleKey}`, {
+            id: `role:${grant.roleKey}`,
+            label,
+            builtInKey: grant.roleKey,
+          });
+        }
+      }
+    }
+    return {
+      userId: user.userId,
+      // A row is hidden when the person is a child, or when the server withheld the details of a user
+      // linked to a child or a person who cannot be shown (no name and no email, from a non-admin caller).
+      hidden: user.minor || (user.name === null && user.email === null),
+      name: user.name === null ? null : `${user.name.given} ${user.name.family}`.trim() || null,
+      email: user.email,
+      status: user.status,
+      roles: [...roles],
+      roleRefs: [...roleRefs.values()],
+      menu:
+        allowed && user.status !== null ? (
+          <MemberMenu
+            name={memberName(user)}
+            status={user.status}
+            allowReactivate={!hideWrites}
+            onSelect={(kind) => {
+              startMember(kind, user.userId);
+            }}
+            register={(element) => {
+              if (element === null) {
+                memberMenus.current.delete(user.userId);
+              } else {
+                memberMenus.current.set(user.userId, element);
+              }
+            }}
+          />
+        ) : null,
+    };
+  }
+
   const userRows = users?.users;
   const selectableUsers = userRows ?? [];
   const grantSelectId = selectableUsers.some((user) => user.userId === grantUserId)
@@ -960,6 +1412,7 @@ export function UsersRolesPage() {
     ? linkUserId
     : (selectableUsers[0]?.userId ?? "");
   const canPickContact = directory?.permissions.includes("people.view") ?? false;
+  const typedCustom = directory?.customRoles.find((item) => item.key === role);
 
   return (
     <CommunityEpochContext.Provider value={epoch}>
@@ -974,15 +1427,67 @@ export function UsersRolesPage() {
         {notice === "forbidden" ? <p>You cannot manage roles</p> : null}
         {notice === "conflict" ? <p>That change was rejected</p> : null}
         {notice === "unavailable" ? <p>Directory unavailable</p> : null}
-        {usersMessage ? <p role="status">{usersMessage}</p> : null}
+        {roleMessage === undefined ? null : roleMessage.kind === "done" ? (
+          <Alert live="polite">{roleMessage.text}</Alert>
+        ) : (
+          <Alert variant="destructive" live="polite">
+            {roleMessage.text}
+          </Alert>
+        )}
         {resetMessage === undefined ? null : resetMessage.kind === "done" ? (
           <Alert live="polite">{resetMessage.text}</Alert>
         ) : (
           <Alert variant="destructive">{resetMessage.text}</Alert>
         )}
+        {memberMessage === undefined ? null : memberMessage.kind === "done" ? (
+          <Alert live="polite">{memberMessage.text}</Alert>
+        ) : (
+          <Alert variant="destructive">{memberMessage.text}</Alert>
+        )}
         {reset?.phase === "fresh" ? (
           <ResetFreshCheck onPassed={checkPassed} onCancel={cancelReset} />
         ) : null}
+        {member?.kind === "remove" && member.phase === "fresh" ? (
+          <div ref={memberCheck}>
+            <ResetFreshCheck
+              reason={MEMBER_TEXT.freshReason}
+              onPassed={() => {
+                memberCheckPassed(member);
+              }}
+              onCancel={cancelMember}
+            />
+          </div>
+        ) : null}
+        <ConfirmDialog
+          open={
+            (member?.kind === "deactivate" || member?.kind === "remove") &&
+            (member.phase === "confirm" || member.phase === "sending")
+          }
+          onOpenChange={(next) => {
+            if (!next && member?.phase === "confirm") {
+              cancelMember();
+            }
+          }}
+          title={
+            shownMember.current?.kind === "remove"
+              ? MEMBER_TEXT.removeTitle(shownMember.current.name)
+              : MEMBER_TEXT.deactivateTitle(shownMember.current?.name ?? null)
+          }
+          description={
+            shownMember.current?.kind === "remove"
+              ? MEMBER_TEXT.removeBody
+              : MEMBER_TEXT.deactivateBody
+          }
+          confirmLabel={
+            shownMember.current?.kind === "remove"
+              ? MEMBER_TEXT.removeAction
+              : MEMBER_TEXT.deactivate
+          }
+          cancelLabel={MEMBER_TEXT.cancel}
+          tone="danger"
+          pending={member?.phase === "sending"}
+          onConfirm={confirmMember}
+        />
         {issue?.phase === "fresh" ? (
           <ResetFreshCheck
             reason={ISSUE_TEXT.freshReason}
@@ -1020,6 +1525,17 @@ export function UsersRolesPage() {
           pending={reset?.phase === "sending"}
           onConfirm={confirmReset}
         />
+        {edit === null ? null : (
+          <RoleEditDialog
+            edit={edit}
+            catalogue={directory?.catalogue ?? []}
+            held={permissions}
+            onSave={(values) => {
+              void saveEdit(values);
+            }}
+            onClose={closeEdit}
+          />
+        )}
         <InvitationsSection
           permissions={directory?.permissions ?? []}
           hideWrites={hideWrites}
@@ -1028,6 +1544,17 @@ export function UsersRolesPage() {
         />
         {directory === undefined ? null : (
           <>
+            {users === undefined && usersMessage === undefined ? null : (
+              <UsersList
+                rows={users === undefined ? null : users.users.map(userRow)}
+                customRoles={directory.customRoles.map((custom) => ({
+                  id: `custom:${custom.customRoleId}`,
+                  label: customRoleName(custom),
+                }))}
+                message={usersMessage}
+                headingRef={usersHeading}
+              />
+            )}
             {directory.grants.length === 0 ? (
               <Panel>
                 <p>No role grants</p>
@@ -1037,7 +1564,7 @@ export function UsersRolesPage() {
                 <ul>
                   {directory.grants.map((grant) => {
                     const user = usersById.get(grant.userId);
-                    const roleText = roleLabel(grant.roleKey ?? grant.customRoleKey ?? "");
+                    const roleText = grantRoleText(grant, directory.customRoles);
                     return (
                       <li key={grant.grantId} className="flex flex-wrap items-center gap-2">
                         {user ? (
@@ -1046,7 +1573,7 @@ export function UsersRolesPage() {
                             <span>{roleText}</span>
                           </>
                         ) : (
-                          <span>{grantLine(grant)}</span>
+                          <span>{grantLine(grant, directory.customRoles)}</span>
                         )}
                         {mayReset && grant.userId !== callerId ? (
                           ownerIds.has(grant.userId) && !callerIsOwner ? (
@@ -1058,7 +1585,7 @@ export function UsersRolesPage() {
                               type="button"
                               variant="outline"
                               aria-label={`${RESET_TEXT.action} for ${user ? userOptionLabel(user) : "this person"}`}
-                              disabled={reset !== null || issue !== null}
+                              disabled={reset !== null || issue !== null || member !== null}
                               focusableWhenDisabled
                               ref={(element) => {
                                 if (element === null) {
@@ -1084,7 +1611,7 @@ export function UsersRolesPage() {
                             type="button"
                             variant="outline"
                             aria-label={`${ISSUE_TEXT.action} for ${userOptionLabel(user)}`}
-                            disabled={reset !== null || issue !== null}
+                            disabled={reset !== null || issue !== null || member !== null}
                             focusableWhenDisabled
                             ref={(element) => {
                               if (element === null) {
@@ -1125,9 +1652,35 @@ export function UsersRolesPage() {
                 <ul>
                   {directory.customRoles.map((customRole) => (
                     <li key={customRole.customRoleId} className="flex flex-wrap items-center gap-2">
-                      <span>
-                        {customRole.key} {customRole.permissions.join(" ")}
+                      <span>{customRoleName(customRole)}</span>
+                      {customRole.name === null ? null : (
+                        <span className="text-sm text-muted-foreground">{customRole.key}</span>
+                      )}
+                      <span className="basis-full text-sm text-muted-foreground">
+                        {customRole.description ?? ROLE_TEXT.noDescription}
                       </span>
+                      <span>{customRole.permissions.join(" ")}</span>
+                      {canManageRoles &&
+                      !hideWrites &&
+                      holdsEveryPermission(permissions, customRole) ? (
+                        <Button
+                          type="button"
+                          disabled={edit !== null}
+                          focusableWhenDisabled
+                          ref={(element) => {
+                            if (element === null) {
+                              editButtons.current.delete(customRole.customRoleId);
+                            } else {
+                              editButtons.current.set(customRole.customRoleId, element);
+                            }
+                          }}
+                          onClick={() => {
+                            openEdit(customRole);
+                          }}
+                        >
+                          {ROLE_TEXT.edit}
+                        </Button>
+                      ) : null}
                       {canManageRoles && !hideWrites ? (
                         <Button
                           type="button"
@@ -1189,18 +1742,46 @@ export function UsersRolesPage() {
                   className="grid gap-4"
                   onSubmit={(event: FormEvent<HTMLFormElement>) => {
                     event.preventDefault();
-                    void mutate("/v1/access/custom-roles", {
-                      communitySlug: slug,
-                      key: customKey,
-                      permissions: [...selected],
-                    });
+                    void createRole();
                   }}
                 >
-                  <Field label="Custom role key">
+                  {createNotice === null ? null : (
+                    <Alert variant="destructive" live="polite">
+                      {createNotice}
+                    </Alert>
+                  )}
+                  <Field
+                    label="Custom role key"
+                    {...(createErrors.key === undefined ? {} : { error: createErrors.key })}
+                  >
                     <Input
                       value={customKey}
                       onChange={(event) => {
                         setCustomKey(event.target.value);
+                      }}
+                    />
+                  </Field>
+                  <Field
+                    label="Name"
+                    {...(createErrors.name === undefined ? {} : { error: createErrors.name })}
+                  >
+                    <Input
+                      value={customName}
+                      onChange={(event) => {
+                        setCustomName(event.target.value);
+                      }}
+                    />
+                  </Field>
+                  <Field
+                    label="Description"
+                    {...(createErrors.description === undefined
+                      ? {}
+                      : { error: createErrors.description })}
+                  >
+                    <Textarea
+                      value={customDescription}
+                      onChange={(event) => {
+                        setCustomDescription(event.target.value);
                       }}
                     />
                   </Field>
@@ -1230,7 +1811,7 @@ export function UsersRolesPage() {
                       </Fragment>
                     );
                   })}
-                  <Button className="justify-self-start" type="submit">
+                  <Button className="justify-self-start" type="submit" disabled={creating}>
                     Create custom role
                   </Button>
                 </form>
@@ -1259,7 +1840,12 @@ export function UsersRolesPage() {
                   }}
                 >
                   <UserSelect rows={userRows} value={grantSelectId} onChange={setGrantUserId} />
-                  <Field label="Role">
+                  <Field
+                    label="Role"
+                    {...(typedCustom?.name == null
+                      ? {}
+                      : { help: `Custom role: ${typedCustom.name}` })}
+                  >
                     <Input
                       value={role}
                       onChange={(event) => {

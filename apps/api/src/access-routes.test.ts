@@ -10,8 +10,10 @@ import { withRequest } from "@community-hub/kernel";
 import { bundle } from "@community-hub/policy";
 
 const identity = vi.hoisted(() => ({
+  consumeFreshFactor: vi.fn(),
   lastSignIns: vi.fn(),
   readSession: vi.fn(),
+  readSessionFreshness: vi.fn(),
   readSetupCodeStatus: vi.fn(),
   readUserEmails: vi.fn(),
 }));
@@ -39,9 +41,13 @@ const access = vi.hoisted(() => {
     grantRole: vi.fn(),
     revokeRole: vi.fn(),
     createCustomRole: vi.fn(),
+    updateCustomRole: vi.fn(),
     deleteCustomRole: vi.fn(),
     linkUser: vi.fn(),
     unlinkUser: vi.fn(),
+    setMemberStatus: vi.fn(),
+    authoriseMemberRemoval: vi.fn(),
+    removeMember: vi.fn(),
     holdsAnyGrant: vi.fn(),
     holdsPermission: vi.fn(),
     isCommunityAdmin: vi.fn(),
@@ -66,8 +72,10 @@ vi.mock("@community-hub/identity", async () => {
     await vi.importActual<typeof import("@community-hub/identity")>("@community-hub/identity");
   return {
     ...actual,
+    consumeFreshFactor: identity.consumeFreshFactor,
     lastSignIns: identity.lastSignIns,
     readSession: identity.readSession,
+    readSessionFreshness: identity.readSessionFreshness,
     readSetupCodeStatus: identity.readSetupCodeStatus,
     readUserEmails: identity.readUserEmails,
   };
@@ -84,9 +92,13 @@ vi.mock("@community-hub/access", () => ({
   grantRole: access.grantRole,
   revokeRole: access.revokeRole,
   createCustomRole: access.createCustomRole,
+  updateCustomRole: access.updateCustomRole,
   deleteCustomRole: access.deleteCustomRole,
   linkUser: access.linkUser,
   unlinkUser: access.unlinkUser,
+  setMemberStatus: access.setMemberStatus,
+  authoriseMemberRemoval: access.authoriseMemberRemoval,
+  removeMember: access.removeMember,
   holdsAnyGrant: access.holdsAnyGrant,
   holdsPermission: access.holdsPermission,
   isCommunityAdmin: access.isCommunityAdmin,
@@ -130,7 +142,12 @@ const REQUEST_ID = "66666666-6666-4666-8666-666666666666";
 
 let grantsVisible = true;
 let directoryMode: "owner" | "billing" = "owner";
-let customRoles: { custom_role_id: string; key: string }[] = [];
+let customRoles: {
+  custom_role_id: string;
+  key: string;
+  name?: string | null;
+  description?: string | null;
+}[] = [];
 let customRolePermissions: { custom_role_id: string; permission: string }[] = [];
 let userLinks: { user_id: string; person_id: string }[] = [];
 let customOrgGrants: { grant_id: string; user_id: string; role_key: string }[] | undefined;
@@ -144,18 +161,38 @@ let customCommunityGrants:
     }[]
   | undefined;
 let customMembers: { user_id: string }[] | undefined;
+let customMemberStatuses: { user_id: string; status: string }[] | undefined;
 let invitationOnlyMember: string | undefined;
 
 function fakeTx(strings: TemplateStringsArray): unknown[] {
   const text = strings.join(" ");
   if (text.includes("from app.custom_roles")) {
-    return customRoles;
+    return customRoles.map((role) => ({ name: null, description: null, ...role }));
   }
   if (text.includes("from app.custom_role_permissions")) {
     return customRolePermissions;
   }
   if (text.includes("from app.user_links")) {
     return userLinks;
+  }
+  if (text.includes("app.organisation_members") && text.includes("status")) {
+    if (customMemberStatuses !== undefined) {
+      return customMemberStatuses;
+    }
+    if (customMembers !== undefined) {
+      return customMembers.map((m) => ({ user_id: m.user_id, status: "active" }));
+    }
+    if (customOrgGrants !== undefined || customCommunityGrants !== undefined) {
+      const ids = new Set<string>();
+      for (const g of customOrgGrants ?? []) ids.add(g.user_id);
+      for (const g of customCommunityGrants ?? []) ids.add(g.user_id);
+      for (const l of userLinks) ids.add(l.user_id);
+      if (invitationOnlyMember !== undefined) {
+        ids.add(invitationOnlyMember);
+      }
+      return Array.from(ids).map((userId) => ({ user_id: userId, status: "active" }));
+    }
+    return [{ user_id: USER, status: "active" }];
   }
   if (customMembers !== undefined && text.includes("app.organisation_members")) {
     if (!text.includes("community_id")) {
@@ -250,10 +287,18 @@ describe("access routes", () => {
     directoryMode = "owner";
     identity.readSession.mockReset();
     tenancy.findCommunityBySlug.mockReset();
+    access.createCustomRole.mockReset();
+    access.updateCustomRole.mockReset();
+    access.deleteCustomRole.mockReset();
     tenancy.isCommunitySuspended.mockReset();
     access.grantRole.mockReset();
     access.linkUser.mockReset();
     access.unlinkUser.mockReset();
+    access.setMemberStatus.mockReset();
+    access.authoriseMemberRemoval.mockReset();
+    access.removeMember.mockReset();
+    identity.consumeFreshFactor.mockReset();
+    identity.readSessionFreshness.mockReset();
     access.holdsAnyGrant.mockReset();
     access.holdsAnyGrant.mockResolvedValue(true);
     access.holdsPermission.mockReset();
@@ -283,6 +328,7 @@ describe("access routes", () => {
     customOrgGrants = undefined;
     customCommunityGrants = undefined;
     customMembers = undefined;
+    customMemberStatuses = undefined;
     invitationOnlyMember = undefined;
     people.readLinkedContacts.mockReset();
     identity.lastSignIns.mockReset();
@@ -294,7 +340,7 @@ describe("access routes", () => {
     identity.readUserEmails.mockResolvedValue(new Map());
   });
 
-  it("registers twelve tenant posts", () => {
+  it("registers sixteen tenant posts", () => {
     const routes = accessRoutes(deps());
     expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
       "POST /v1/access/grants/list",
@@ -304,11 +350,15 @@ describe("access routes", () => {
       "POST /v1/access/grants",
       "POST /v1/access/grants/revoke",
       "POST /v1/access/custom-roles",
+      "POST /v1/access/custom-roles/update",
       "POST /v1/access/custom-roles/delete",
       "POST /v1/access/user-links",
       "POST /v1/access/user-links/delete",
       "POST /v1/access/second-factor/reset",
       "POST /v1/access/users/setup-code",
+      "POST /v1/access/members/deactivate",
+      "POST /v1/access/members/reactivate",
+      "POST /v1/access/members/remove",
     ]);
     expect(routes.every((item) => item.surface === "tenant")).toBe(true);
   });
@@ -525,6 +575,8 @@ describe("access routes", () => {
         {
           communitySlug: "parish",
           key: "groups_exporter",
+          name: "  Groups Exporter  ",
+          description: "  Exports group rosters  ",
           permissions: ["groups.export"],
         },
         `Bearer ${TOKEN}`,
@@ -536,6 +588,8 @@ describe("access routes", () => {
       expect.anything(),
       expect.objectContaining({
         key: "groups_exporter",
+        name: "Groups Exporter",
+        description: "Exports group rosters",
         permissions: ["groups.export"],
         actorUserId: USER,
       }),
@@ -550,6 +604,8 @@ describe("access routes", () => {
         {
           communitySlug: "parish",
           key: "unknown_perm",
+          name: "Unknown Perm",
+          description: "Unknown permission test",
           permissions: ["groups.unknown"],
         },
         `Bearer ${TOKEN}`,
@@ -557,6 +613,205 @@ describe("access routes", () => {
     );
     expect(unknown.status).toBe(400);
     expect(await unknown.text()).toBe("");
+  });
+
+  it("refuses create without name or description (400) and maps duplicate_name to 409 json", async () => {
+    const missingName = await route("/v1/access/custom-roles").handle(
+      request(
+        "/v1/access/custom-roles",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          key: "no_name",
+          description: "Has description only",
+          permissions: ["groups.export"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(missingName.status).toBe(400);
+    expect(access.createCustomRole).not.toHaveBeenCalled();
+
+    const missingDesc = await route("/v1/access/custom-roles").handle(
+      request(
+        "/v1/access/custom-roles",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          key: "no_desc",
+          name: "Has Name",
+          permissions: ["groups.export"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(missingDesc.status).toBe(400);
+    expect(access.createCustomRole).not.toHaveBeenCalled();
+
+    access.createCustomRole.mockRejectedValueOnce(new access.AccessError("duplicate_name"));
+    const dup = await route("/v1/access/custom-roles").handle(
+      request(
+        "/v1/access/custom-roles",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          key: "dup_name",
+          name: "Leaders",
+          description: "Duplicate name",
+          permissions: ["groups.export"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(dup.status).toBe(409);
+    expect(await dup.json()).toEqual({ error: "duplicate_name" });
+  });
+
+  it("updates a custom role, rejects extra body fields (400), and maps errors", async () => {
+    const customRoleId = "00000000-0000-4000-8000-000000000089";
+    access.updateCustomRole.mockResolvedValueOnce(undefined);
+
+    const updated = await route("/v1/access/custom-roles/update").handle(
+      request(
+        "/v1/access/custom-roles/update",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          customRoleId,
+          name: "  Choir Lead  ",
+          description: "  Updated description  ",
+          permissions: ["people.view"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(updated.status).toBe(200);
+    expect(await updated.json()).toEqual({});
+    expect(access.updateCustomRole).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({
+        customRoleId,
+        name: "Choir Lead",
+        description: "Updated description",
+        permissions: ["people.view"],
+        actorUserId: USER,
+      }),
+    );
+
+    access.updateCustomRole.mockReset();
+    const extra = await route("/v1/access/custom-roles/update").handle(
+      request(
+        "/v1/access/custom-roles/update",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          customRoleId,
+          name: "Choir Lead",
+          description: "Updated",
+          permissions: ["people.view"],
+          extra: true,
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(extra.status).toBe(400);
+    expect(access.updateCustomRole).not.toHaveBeenCalled();
+
+    for (const [code, status] of [
+      ["invalid_name", 400],
+      ["invalid_description", 400],
+      ["invalid_permission", 400],
+      ["forbidden", 403],
+      ["not_found", 404],
+    ] as const) {
+      access.updateCustomRole.mockRejectedValueOnce(new access.AccessError(code));
+      const res = await route("/v1/access/custom-roles/update").handle(
+        request(
+          "/v1/access/custom-roles/update",
+          API_HOSTNAME,
+          {
+            communitySlug: "parish",
+            customRoleId,
+            name: "Choir Lead",
+            description: "Updated",
+            permissions: ["people.view"],
+          },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(res.status, code).toBe(status);
+      expect(await res.text(), code).toBe("");
+    }
+
+    access.updateCustomRole.mockRejectedValueOnce(new access.AccessError("duplicate_name"));
+    const dup = await route("/v1/access/custom-roles/update").handle(
+      request(
+        "/v1/access/custom-roles/update",
+        API_HOSTNAME,
+        {
+          communitySlug: "parish",
+          customRoleId,
+          name: "Choir Lead",
+          description: "Updated",
+          permissions: ["people.view"],
+        },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(dup.status).toBe(409);
+    expect(await dup.json()).toEqual({ error: "duplicate_name" });
+  });
+
+  it("returns name and description in grants/list customRoles (including null for legacy rows)", async () => {
+    const legacyId = "00000000-0000-4000-8000-000000000091";
+    const namedId = "00000000-0000-4000-8000-000000000092";
+    customRoles = [
+      { custom_role_id: legacyId, key: "legacy_role", name: null, description: null },
+      {
+        custom_role_id: namedId,
+        key: "named_role",
+        name: "Named Role",
+        description: "Has description",
+      },
+    ];
+    customRolePermissions = [
+      { custom_role_id: legacyId, permission: "people.view" },
+      { custom_role_id: namedId, permission: "groups.manage" },
+    ];
+    const listed = await route("/v1/access/grants/list").handle(
+      request(
+        "/v1/access/grants/list",
+        API_HOSTNAME,
+        { communitySlug: "parish" },
+        `Bearer ${TOKEN}`,
+      ),
+    );
+    expect(listed.status).toBe(200);
+    const body = (await listed.json()) as {
+      customRoles: Array<{
+        customRoleId: string;
+        key: string;
+        name: string | null;
+        description: string | null;
+        permissions: string[];
+      }>;
+    };
+    expect(body.customRoles).toEqual([
+      {
+        customRoleId: legacyId,
+        key: "legacy_role",
+        name: null,
+        description: null,
+        permissions: ["people.view"],
+      },
+      {
+        customRoleId: namedId,
+        key: "named_role",
+        name: "Named Role",
+        description: "Has description",
+        permissions: ["groups.manage"],
+      },
+    ]);
   });
 
   it("maps a forbidden grant to an empty 403 and takes the actor from the session", async () => {
@@ -575,6 +830,9 @@ describe("access routes", () => {
       expect.anything(),
       expect.objectContaining({ actorUserId: USER, userId: subject }),
     );
+    access.createCustomRole.mockReset();
+    access.updateCustomRole.mockReset();
+    access.deleteCustomRole.mockReset();
     access.grantRole.mockReset();
     access.grantRole.mockRejectedValue(new access.AccessError("forbidden"));
     const refused = await route("/v1/access/grants").handle(
@@ -587,6 +845,9 @@ describe("access routes", () => {
     );
     expect(refused.status).toBe(403);
     expect(await refused.text()).toBe("");
+    access.createCustomRole.mockReset();
+    access.updateCustomRole.mockReset();
+    access.deleteCustomRole.mockReset();
     access.grantRole.mockReset();
     const planted = await route("/v1/access/grants").handle(
       request(
@@ -602,6 +863,9 @@ describe("access routes", () => {
 
   it("maps not_member to 422 with json error on POST /v1/access/grants and /v1/access/user-links", async () => {
     const subject = "00000000-0000-4000-8000-000000000030";
+    access.createCustomRole.mockReset();
+    access.updateCustomRole.mockReset();
+    access.deleteCustomRole.mockReset();
     access.grantRole.mockReset();
     access.grantRole.mockRejectedValue(new access.AccessError("not_member"));
     const grantRes = await route("/v1/access/grants").handle(
@@ -662,6 +926,9 @@ describe("access routes", () => {
     expect([...child.headers.entries()]).toEqual([...missing.headers.entries()]);
 
     // A role grant to a user who is already linked to a child is another case, and stays a 409.
+    access.createCustomRole.mockReset();
+    access.updateCustomRole.mockReset();
+    access.deleteCustomRole.mockReset();
     access.grantRole.mockReset();
     access.grantRole.mockRejectedValue(new access.AccessError("minor_forbidden"));
     const grant = await route("/v1/access/grants").handle(
@@ -1666,6 +1933,7 @@ describe("access routes", () => {
           minor: true,
           awaitingSetupCode: false,
           lastSignedInAt: null,
+          status: "active",
         },
       ]);
     });
@@ -1702,6 +1970,7 @@ describe("access routes", () => {
             minor: false,
             awaitingSetupCode: false,
             lastSignedInAt: null,
+            status: "active",
           },
         ]);
       }
@@ -1757,6 +2026,7 @@ describe("access routes", () => {
           minor: true,
           awaitingSetupCode: false,
           lastSignedInAt: null,
+          status: "active",
         },
       ]);
 
@@ -1788,6 +2058,7 @@ describe("access routes", () => {
           minor: false,
           awaitingSetupCode: false,
           lastSignedInAt: null,
+          status: "active",
         },
       ]);
       expect(identity.readUserEmails).not.toHaveBeenCalled();
@@ -1999,6 +2270,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
         {
           userId: "00000000-0000-4000-8000-000000000001",
@@ -2008,6 +2280,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
         {
           userId: "00000000-0000-4000-8000-000000000002",
@@ -2017,6 +2290,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
         {
           userId: "00000000-0000-4000-8000-000000000004",
@@ -2026,6 +2300,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
         {
           userId: "00000000-0000-4000-8000-000000000005",
@@ -2035,6 +2310,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
         {
           userId: "00000000-0000-4000-8000-000000000006",
@@ -2044,6 +2320,7 @@ describe("access routes", () => {
           phone: null,
           minor: false,
           awaitingSetupCode: false,
+          status: "active" as const,
         },
       ];
 
@@ -2112,6 +2389,232 @@ describe("access routes", () => {
       const byId = new Map(body.users.map((u) => [u.userId, u.awaitingSetupCode]));
       expect(byId.get(USER)).toBe(false);
       expect(byId.get(otherUser)).toBe(true);
+    });
+
+    it("b2b pin 10f (unit): allows() ignores grants of a deactivated member or a user with no membership row", async () => {
+      customMemberStatuses = [{ user_id: USER, status: "deactivated" }];
+      const deactRes = await callUsersList({ communitySlug: "parish" });
+      expect(deactRes.status).toBe(403);
+      expect(await deactRes.text()).toBe("");
+
+      customMemberStatuses = [];
+      const noRowRes = await callUsersList({ communitySlug: "parish" });
+      expect(noRowRes.status).toBe(403);
+      expect(await noRowRes.text()).toBe("");
+    });
+
+    it("users/list sets status to null when a listed user has no membership status row", async () => {
+      const noStatusUser = "00000000-0000-4000-8000-000000000091";
+      customMembers = [{ user_id: USER }, { user_id: noStatusUser }];
+      customMemberStatuses = [{ user_id: USER, status: "active" }];
+      const res = await callUsersList({ communitySlug: "parish" });
+      expect(res.status).toBe(200);
+      const body = listUsersResponse.parse(await res.json());
+      const byId = new Map(body.users.map((u) => [u.userId, u.status]));
+      expect(byId.get(USER)).toBe("active");
+      expect(byId.get(noStatusUser)).toBeNull();
+    });
+  });
+
+  describe("POST /v1/access/members/deactivate and /reactivate", () => {
+    const TARGET = "00000000-0000-4000-8000-000000000099";
+
+    it("forwards deactivate and reactivate to setMemberStatus and maps self, not_found, forbidden", async () => {
+      access.setMemberStatus.mockResolvedValueOnce(undefined);
+      const okDeact = await route("/v1/access/members/deactivate").handle(
+        request(
+          "/v1/access/members/deactivate",
+          API_HOSTNAME,
+          { communitySlug: "parish", userId: TARGET },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(okDeact.status).toBe(200);
+      expect(okDeact.headers.get("cache-control")).toBe("no-store");
+      expect(await okDeact.json()).toEqual({});
+      expect(access.setMemberStatus).toHaveBeenCalledWith(expect.anything(), {
+        now: new Date("2026-10-11T00:00:00.000Z"),
+        userId: TARGET,
+        status: "deactivated",
+        actorUserId: USER,
+      });
+
+      access.setMemberStatus.mockResolvedValueOnce(undefined);
+      const okReact = await route("/v1/access/members/reactivate").handle(
+        request(
+          "/v1/access/members/reactivate",
+          API_HOSTNAME,
+          { communitySlug: "parish", userId: TARGET },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(okReact.status).toBe(200);
+      expect(await okReact.json()).toEqual({});
+
+      access.setMemberStatus.mockRejectedValueOnce(new access.AccessError("self"));
+      const selfRes = await route("/v1/access/members/deactivate").handle(
+        request(
+          "/v1/access/members/deactivate",
+          API_HOSTNAME,
+          { communitySlug: "parish", userId: TARGET },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(selfRes.status).toBe(422);
+      expect(await selfRes.json()).toEqual({ error: "self" });
+
+      access.setMemberStatus.mockRejectedValueOnce(new access.AccessError("not_found"));
+      const notFoundRes = await route("/v1/access/members/reactivate").handle(
+        request(
+          "/v1/access/members/reactivate",
+          API_HOSTNAME,
+          { communitySlug: "parish", userId: TARGET },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(notFoundRes.status).toBe(404);
+
+      access.setMemberStatus.mockRejectedValueOnce(new access.AccessError("forbidden"));
+      const forbidRes = await route("/v1/access/members/deactivate").handle(
+        request(
+          "/v1/access/members/deactivate",
+          API_HOSTNAME,
+          { communitySlug: "parish", userId: TARGET },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(forbidRes.status).toBe(403);
+    });
+  });
+
+  describe("POST /v1/access/members/remove", () => {
+    const TARGET = "00000000-0000-4000-8000-000000000099";
+    const PATH = "/v1/access/members/remove";
+    let events: string[];
+
+    function call(): Promise<Response> {
+      return Promise.resolve(
+        route(PATH).handle(
+          request(
+            PATH,
+            API_HOSTNAME,
+            { communitySlug: "parish", userId: TARGET },
+            `Bearer ${TOKEN}`,
+          ),
+        ),
+      );
+    }
+
+    beforeEach(() => {
+      events = [];
+      access.authoriseMemberRemoval.mockImplementation(() => {
+        events.push("authorise");
+        return Promise.resolve();
+      });
+      access.removeMember.mockImplementation(() => {
+        events.push("remove");
+        return Promise.resolve();
+      });
+      identity.readSessionFreshness.mockImplementation(() => {
+        events.push("read");
+        return Promise.resolve({ fresh: true, recovery: false });
+      });
+      identity.consumeFreshFactor.mockImplementation(() => {
+        events.push("spend");
+        return Promise.resolve({ outcome: "consumed" });
+      });
+    });
+
+    it("is a billing read tenant route", () => {
+      const found = route(PATH);
+      expect(found.surface).toBe("tenant");
+      expect(found.billing).toBe("read");
+    });
+
+    it("authorises, reads freshness, spends the factor, then authorises again and removes", async () => {
+      const response = await call();
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("no-store");
+      expect(await response.json()).toEqual({});
+      expect(events).toEqual(["authorise", "read", "spend", "authorise", "remove"]);
+      expect(access.removeMember).toHaveBeenCalledWith(expect.anything(), {
+        actorUserId: USER,
+        userId: TARGET,
+      });
+    });
+
+    it("returns a refused authorisation before freshness is read or anything is spent", async () => {
+      for (const [code, status] of [
+        ["forbidden", 403],
+        ["self", 422],
+        ["not_found", 404],
+      ] as const) {
+        events.length = 0;
+        access.authoriseMemberRemoval.mockImplementationOnce(() => {
+          events.push("authorise");
+          return Promise.reject(new access.AccessError(code));
+        });
+        const response = await call();
+        expect(response.status).toBe(status);
+        expect(response.headers.get("cache-control")).toBe("no-store");
+        expect(events).toEqual(["authorise"]);
+      }
+    });
+
+    it("refuses on freshness before spending and removes nothing", async () => {
+      identity.readSessionFreshness.mockResolvedValueOnce({ fresh: false, recovery: false });
+      const stale = await call();
+      expect(stale.status).toBe(403);
+      expect(await stale.json()).toEqual({ error: "fresh_required" });
+
+      identity.readSessionFreshness.mockResolvedValueOnce({ fresh: false, recovery: true });
+      const recovery = await call();
+      expect(recovery.status).toBe(403);
+      expect(await recovery.json()).toEqual({ error: "recovery_session" });
+
+      expect(identity.consumeFreshFactor).not.toHaveBeenCalled();
+      expect(access.removeMember).not.toHaveBeenCalled();
+    });
+
+    it("answers the spend's own not_fresh or recovery outcome and removes nothing", async () => {
+      identity.consumeFreshFactor.mockResolvedValueOnce({ outcome: "not_fresh" });
+      const stale = await call();
+      expect(stale.status).toBe(403);
+      expect(await stale.json()).toEqual({ error: "fresh_required" });
+
+      identity.consumeFreshFactor.mockResolvedValueOnce({ outcome: "recovery" });
+      const recovery = await call();
+      expect(recovery.status).toBe(403);
+      expect(await recovery.json()).toEqual({ error: "recovery_session" });
+
+      expect(access.removeMember).not.toHaveBeenCalled();
+    });
+
+    it("answers 500 with no body when the removal raises after the spend, and logs the error class only", async () => {
+      const logged: { message: string; fields: Record<string, unknown> }[] = [];
+      access.removeMember.mockRejectedValueOnce(new Error("forced failure"));
+
+      const response = await withRequest({ requestId: REQUEST_ID }, async () =>
+        route(
+          PATH,
+          deps((message, fields) => logged.push({ message, fields })),
+        ).handle(
+          request(
+            PATH,
+            API_HOSTNAME,
+            { communitySlug: "parish", userId: TARGET },
+            `Bearer ${TOKEN}`,
+          ),
+        ),
+      );
+
+      expect(response.status).toBe(500);
+      expect(await response.text()).toBe("");
+      expect(events).toContain("spend");
+      expect(logged).toHaveLength(1);
+      expect(logged[0]?.fields).toMatchObject({ status: 500, errorClass: "Error" });
+      expect(JSON.stringify(logged)).not.toContain("forced failure");
     });
   });
 });

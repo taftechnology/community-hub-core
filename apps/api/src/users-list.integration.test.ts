@@ -406,6 +406,7 @@ describe("users list integration", () => {
           minor: false,
           awaitingSetupCode: false,
           lastSignedInAt: now.toISOString(),
+          status: "active",
         },
       ],
     });
@@ -580,6 +581,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: now.toISOString(),
+      status: "active",
     });
 
     // In community 2: orgUser shows with personId, name, phone and email
@@ -602,6 +604,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: now.toISOString(),
+      status: "active",
     });
   });
 
@@ -760,6 +763,7 @@ describe("users list integration", () => {
       minor: true,
       awaitingSetupCode: false,
       lastSignedInAt: null,
+      status: "active",
     });
 
     // 2. Check for staff
@@ -804,6 +808,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: null,
+      status: "active",
     });
   });
 
@@ -922,6 +927,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: null,
+      status: "active",
     });
     // An unlinked marked member keeps the real flag, so the false above is the branch, not the data.
     expect(
@@ -1149,6 +1155,7 @@ describe("users list integration", () => {
       minor: true,
       awaitingSetupCode: false,
       lastSignedInAt: null,
+      status: "active",
     });
   });
 
@@ -1334,6 +1341,8 @@ describe("users list integration", () => {
       {
         communitySlug: tenant.slug,
         key: roleKey,
+        name: `Role ${roleKey}`,
+        description: "Role viewer test role",
         permissions: ["access.roles.view"],
       },
       owner.bearer,
@@ -1477,6 +1486,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: null,
+      status: "active",
     });
   });
 
@@ -1504,6 +1514,7 @@ describe("users list integration", () => {
       minor: false,
       awaitingSetupCode: false,
       lastSignedInAt: now.toISOString(),
+      status: "active",
     });
   });
 
@@ -2017,5 +2028,85 @@ describe("users list integration", () => {
       (line) => line.includes("2026-09-03") || line.includes("04:05:06") || line.includes("789Z"),
     );
     expect(leaks).toEqual([]);
+  });
+
+  it("b2b pin 10f: allows() refuses a deactivated member on grants/list and users/list in A while active owner still sees their grants and they keep access in B", async () => {
+    const tenantA1 = await createTenant();
+    const tenantA2 = await createCommunity(tenantA1.organisationId);
+    const tenantB1 = await createTenant();
+    const ownerA = await setupOwner(tenantA1);
+    const ownerB = await setupOwner(tenantB1);
+    const sharedAdmin = await createSession(uniqueEmail("shared-admin"));
+
+    await makeMember(tenantA1, sharedAdmin.userId);
+    await grantRoleTo(tenantA1, ownerA, sharedAdmin.userId, "org_admin");
+    await grantRoleTo(tenantA1, ownerA, sharedAdmin.userId, "staff");
+
+    await makeMember(tenantB1, sharedAdmin.userId);
+    await grantRoleTo(tenantB1, ownerB, sharedAdmin.userId, "org_admin");
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(
+        app,
+        { orgId: tenantA1.organisationId, communityId: tenantA1.communityId },
+        async (tx) => {
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = ${sharedAdmin.userId}::uuid
+          `;
+        },
+      ),
+    );
+
+    for (const slug of [tenantA1.slug, tenantA2.slug]) {
+      const grantsRes = await post(
+        API_HOSTNAME,
+        "/v1/access/grants/list",
+        { communitySlug: slug },
+        sharedAdmin.bearer,
+      );
+      expect(grantsRes.status).toBe(403);
+      expect(await grantsRes.text()).toBe("");
+
+      const usersRes = await post(
+        API_HOSTNAME,
+        "/v1/access/users/list",
+        { communitySlug: slug },
+        sharedAdmin.bearer,
+      );
+      expect(usersRes.status).toBe(403);
+      expect(await usersRes.text()).toBe("");
+    }
+
+    const grantsInB = await post(
+      API_HOSTNAME,
+      "/v1/access/grants/list",
+      { communitySlug: tenantB1.slug },
+      sharedAdmin.bearer,
+    );
+    expect(grantsInB.status).toBe(200);
+
+    // Active owner in A1 still sees the deactivated member's grants and user row.
+    const ownerGrants = await post(
+      API_HOSTNAME,
+      "/v1/access/grants/list",
+      { communitySlug: tenantA1.slug },
+      ownerA.bearer,
+    );
+    expect(ownerGrants.status).toBe(200);
+    const grantsBody = (await ownerGrants.json()) as {
+      grants: { userId: string; roleKey: string | null }[];
+    };
+    expect(
+      grantsBody.grants
+        .filter((g) => g.userId === sharedAdmin.userId)
+        .map((g) => g.roleKey)
+        .sort(),
+    ).toEqual(["org_admin", "staff"]);
+
+    const ownerUsers = await listUsersAs(tenantA1, ownerA);
+    expect(ownerUsers.users.some((u) => u.userId === sharedAdmin.userId)).toBe(true);
   });
 });

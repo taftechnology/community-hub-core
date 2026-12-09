@@ -142,16 +142,24 @@ async function assertMayGrantRole(
 
 export async function loadActor(tx: AppTransaction, actorUserId: string): Promise<ActorGrants> {
   const organisationRows = await tx<{ role_key: string }[]>`
-    select role_key
+    select organisation_role_grants.role_key
     from app.organisation_role_grants
-    where user_id = ${actorUserId}::uuid
-      and org_id = current_setting('app.org_id')::uuid
+    join app.organisation_members
+      on organisation_members.org_id = organisation_role_grants.org_id
+     and organisation_members.user_id = organisation_role_grants.user_id
+     and organisation_members.status = 'active'
+    where organisation_role_grants.user_id = ${actorUserId}::uuid
+      and organisation_role_grants.org_id = current_setting('app.org_id')::uuid
   `;
   const communityRows = await tx<{ role_key: string | null; custom_role_id: string | null }[]>`
-    select role_key, custom_role_id::text as custom_role_id
+    select community_role_grants.role_key, community_role_grants.custom_role_id::text as custom_role_id
     from app.community_role_grants
-    where user_id = ${actorUserId}::uuid
-      and org_id = current_setting('app.org_id')::uuid
+    join app.organisation_members
+      on organisation_members.org_id = community_role_grants.org_id
+     and organisation_members.user_id = community_role_grants.user_id
+     and organisation_members.status = 'active'
+    where community_role_grants.user_id = ${actorUserId}::uuid
+      and community_role_grants.org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
   `;
   const customPermissions: string[] = [];
@@ -742,13 +750,17 @@ export async function revokeRole(
     await deny(tx, actorUserId);
   }
   if (input.scope === "organisation") {
-    const rows = await tx<{ role_key: string }[]>`
-      select role_key
+    const rows = await tx<{ role_key: string; status: string }[]>`
+      select organisation_role_grants.role_key, organisation_members.status
       from app.organisation_role_grants
-      where id = ${grantId}::uuid
-        and org_id = current_setting('app.org_id')::uuid
+      join app.organisation_members
+        on organisation_members.org_id = organisation_role_grants.org_id
+       and organisation_members.user_id = organisation_role_grants.user_id
+      where organisation_role_grants.id = ${grantId}::uuid
+        and organisation_role_grants.org_id = current_setting('app.org_id')::uuid
     `;
     const roleKey = rows[0]?.role_key;
+    const memberStatus = rows[0]?.status;
     if (roleKey === undefined) {
       throw new AccessError("not_found");
     }
@@ -762,14 +774,19 @@ export async function revokeRole(
         await deny(tx, actorUserId);
       }
     }
-    if (roleKey === "org_owner") {
+    if (roleKey === "org_owner" && memberStatus === "active") {
       const owners = await tx<{ n: number }[]>`
         select count(*)::int as n
         from app.organisation_role_grants
-        where role_key = 'org_owner'
-          and org_id = current_setting('app.org_id')::uuid
+        join app.organisation_members
+          on organisation_members.org_id = organisation_role_grants.org_id
+         and organisation_members.user_id = organisation_role_grants.user_id
+         and organisation_members.status = 'active'
+        where organisation_role_grants.role_key = 'org_owner'
+          and organisation_role_grants.org_id = current_setting('app.org_id')::uuid
+          and organisation_role_grants.id <> ${grantId}::uuid
       `;
-      if ((owners[0]?.n ?? 0) <= 1) {
+      if ((owners[0]?.n ?? 0) === 0) {
         throw new AccessError("last_owner");
       }
     }

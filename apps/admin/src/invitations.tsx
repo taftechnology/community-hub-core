@@ -11,7 +11,7 @@ import {
 
 import { post } from "./api";
 import { useCommunity } from "./community";
-import { roleLabel } from "./role-labels";
+import { customRoleName, roleLabel } from "./role-labels";
 
 type InvitationAction = "create" | "resend" | "revoke" | "list";
 
@@ -41,6 +41,7 @@ export type InvitationRole = {
 export type InvitationCustomRole = {
   customRoleId: string;
   key: string;
+  name?: string | null;
 };
 
 export const CommunityEpochContext = createContext<RefObject<number>>({ current: 0 });
@@ -370,7 +371,7 @@ export function InvitationsSection({
     })),
     ...customRoles.map((role) => ({
       value: `custom:${role.customRoleId}`,
-      label: roleLabel(role.key),
+      label: customRoleName(role),
     })),
   ];
 
@@ -381,7 +382,7 @@ export function InvitationsSection({
     if (row.customRoleId) {
       const match = customRoles.find((role) => role.customRoleId === row.customRoleId);
       if (match) {
-        return roleLabel(match.key);
+        return customRoleName(match);
       }
     }
     return undefined;

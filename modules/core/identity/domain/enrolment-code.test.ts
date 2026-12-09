@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { normaliseEnrolmentCode } from "./enrolment-code.js";
+import { newEnrolmentCode, normaliseEnrolmentCode } from "./enrolment-code.js";
 
 describe("normaliseEnrolmentCode", () => {
   it("refuses codes under 26 characters and accepts 26 characters", () => {
@@ -56,5 +56,21 @@ describe("normaliseEnrolmentCode", () => {
   it("refuses empty or whitespace-only input", () => {
     expect(normaliseEnrolmentCode("")).toBeNull();
     expect(normaliseEnrolmentCode("   --  ")).toBeNull();
+  });
+});
+
+describe("newEnrolmentCode", () => {
+  it("encodes the 20 filler bytes as 32 Base32 characters that normaliseEnrolmentCode accepts", () => {
+    const zeros = newEnrolmentCode((bytes) => bytes.fill(0));
+    expect(zeros).toBe("A".repeat(32));
+    const ones = newEnrolmentCode((bytes) => bytes.fill(0xff));
+    expect(ones).toBe("7".repeat(32));
+    const ramp = newEnrolmentCode((bytes) => {
+      bytes.set(new TextEncoder().encode("foobarfoobarfoobarfo"));
+    });
+    expect(ramp).toBe("MZXW6YTBOJTG633CMFZGM33PMJQXEZTP");
+    for (const code of [zeros, ones, ramp]) {
+      expect(normaliseEnrolmentCode(code)).toBe(code);
+    }
   });
 });

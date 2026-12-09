@@ -53,19 +53,25 @@ export function DataTable<T>({
             role="row"
             className="max-sm:block max-sm:w-full max-sm:px-4 max-sm:py-3 max-sm:h-auto border-b border-border"
           >
-            {columns.map((column) => (
-              <TableCell
-                key={column.key}
-                role="cell"
-                data-label={column.header}
-                className={cn(
-                  "whitespace-normal break-words max-sm:block max-sm:w-full max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:items-center max-sm:h-auto max-sm:border-0 max-sm:py-0.5 max-sm:px-0 max-sm:before:content-[attr(data-label)] max-sm:before:text-muted-foreground max-sm:before:text-[13px] max-sm:before:flex-none",
-                  column.primary && "font-semibold max-sm:text-[15px] max-sm:before:content-none",
-                )}
-              >
-                {column.render(row)}
-              </TableCell>
-            ))}
+            {columns.map((column) => {
+              const content = column.render(row);
+              const empty = content === null || content === undefined || content === false;
+              return (
+                <TableCell
+                  key={column.key}
+                  role="cell"
+                  data-label={column.header}
+                  className={cn(
+                    "whitespace-normal break-words max-sm:block max-sm:w-full max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:items-center max-sm:h-auto max-sm:border-0 max-sm:py-0.5 max-sm:px-0 max-sm:before:content-[attr(data-label)] max-sm:before:text-muted-foreground max-sm:before:text-[13px] max-sm:before:flex-none",
+                    column.primary && "font-semibold max-sm:text-[15px] max-sm:before:content-none",
+                    // A cell with nothing in it has no label on its own on a narrow screen.
+                    empty && "max-sm:hidden",
+                  )}
+                >
+                  {content}
+                </TableCell>
+              );
+            })}
           </TableRow>
         ))}
       </TableBody>

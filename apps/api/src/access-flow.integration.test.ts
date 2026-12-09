@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { bootstrapOwner } from "@community-hub/access";
+import { bootstrapOwner, grantRole } from "@community-hub/access";
 import { addMember } from "@community-hub/access/testing";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
@@ -189,6 +189,7 @@ describe("access flow", () => {
     });
     let userId = "";
     let memberUserId = "";
+    let sharedUserId = "";
     try {
       await new Promise<void>((resolve, reject) => {
         if (server.listening) {
@@ -452,6 +453,81 @@ describe("access flow", () => {
       expect(missingCap.status).toBe(403);
       expect(await missingCap.text()).toBe("");
       expect(await absentCap.text()).toBe("");
+
+      // Deactivated member in A gets 403 on capabilities and custom-roles create in A1 and A2,
+      // while keeping access in B.
+      const sharedEmail = `shared-${organisationId.slice(0, 8)}@example.com`;
+      const sharedSession = await signInWithTotp(fetch, sharedEmail, {
+        origin: `http://127.0.0.1:${PORT}`,
+        hostname: AUTH_HOSTNAME,
+        readEmailCode: () => mail.last?.code ?? "",
+        now: () => now,
+      });
+      sharedUserId = sharedSession.userId;
+      const sharedBearer = `Bearer ${sharedSession.accessToken}`;
+      await withRequest({ requestId: REQUEST_ID }, async () => {
+        await withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
+          await addMember(tx, sharedSession.userId);
+          await grantRole(tx, {
+            now,
+            userId: sharedSession.userId,
+            roleKey: "org_admin",
+            customRoleId: null,
+            actorUserId: userId,
+          });
+        });
+        await withAppTransaction(
+          app,
+          { orgId: otherOrganisationId, communityId: otherCommunityId },
+          (tx) =>
+            bootstrapOwner(tx, {
+              now,
+              userId: sharedSession.userId,
+              actorUserId: sharedSession.userId,
+            }),
+        );
+        await withAppTransaction(app, { orgId: organisationId, communityId }, async (tx) => {
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = ${sharedSession.userId}::uuid
+          `;
+        });
+      });
+
+      for (const s of [slug, secondSlug]) {
+        const capDeact = await post(
+          API_HOSTNAME,
+          "/v1/access/capabilities",
+          { communitySlug: s },
+          sharedBearer,
+        );
+        expect(capDeact.status).toBe(403);
+        expect(await capDeact.text()).toBe("");
+
+        const roleCreateDeact = await post(
+          API_HOSTNAME,
+          "/v1/access/custom-roles",
+          {
+            communitySlug: s,
+            key: "deact_role",
+            name: "Deact Role",
+            description: "Deactivated test role",
+            permissions: ["people.view"],
+          },
+          sharedBearer,
+        );
+        expect(roleCreateDeact.status).toBe(403);
+      }
+
+      const capB = await post(
+        API_HOSTNAME,
+        "/v1/access/capabilities",
+        { communitySlug: otherSlug },
+        sharedBearer,
+      );
+      expect(capB.status).toBe(200);
     } finally {
       await new Promise<void>((resolve) => {
         server.closeAllConnections();
@@ -468,6 +544,506 @@ describe("access flow", () => {
         await identity`delete from identity.totp_credentials where user_id = ${memberUserId}::uuid`;
         await identity`delete from identity.sessions where user_id = ${memberUserId}::uuid`;
         await identity`delete from identity.users where id = ${memberUserId}::uuid`;
+      }
+      if (sharedUserId !== "") {
+        await identity`delete from identity.backup_codes where user_id = ${sharedUserId}::uuid`;
+        await identity`delete from identity.totp_credentials where user_id = ${sharedUserId}::uuid`;
+        await identity`delete from identity.sessions where user_id = ${sharedUserId}::uuid`;
+        await identity`delete from identity.users where id = ${sharedUserId}::uuid`;
+      }
+      await identity`delete from identity.identity_keys`;
+      await identity.end({ timeout: 1 });
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+
+  it("b2b pin 16: POST /v1/access/custom-roles/update refuses a caller without access.roles.manage with 403 and a denial row", async () => {
+    const now = new Date("2026-10-11T00:00:00.000Z");
+    const runtime = loadRuntime();
+    const identity = createPlaintextIdentitySql(roleUrl(runtime, "identity"));
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const kms = createLocalKmsPort();
+    const mail = new MemoryMail();
+    const orgA = newId();
+    const commA1 = newId();
+    const commA2 = newId();
+    const orgB = newId();
+    const commB1 = newId();
+    const slugA1 = `upd-a1-${orgA.slice(0, 8)}`;
+    const slugA2 = `upd-a2-${commA2.slice(0, 8)}`;
+    const slugB1 = `upd-b1-${orgB.slice(0, 8)}`;
+    const checkout = async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> => {
+      if (role === "identity") return run(identity as never);
+      if (role === "platform") return run(platform as never);
+      return run(app as never);
+    };
+    const server = startServer({
+      env: envFor(PORT),
+      routes: [
+        ...authRoutes({
+          checkout,
+          kms,
+          keyArn: KEY_ARN,
+          mail,
+          notice: rejectingSecondFactorNotice,
+          now: () => now,
+          authHostname: AUTH_HOSTNAME,
+          log: () => undefined,
+        }),
+        ...secondFactorRoutes({
+          checkout,
+          kms,
+          keyArn: KEY_ARN,
+          mail,
+          notice: rejectingSecondFactorNotice,
+          now: () => now,
+          authHostname: AUTH_HOSTNAME,
+          log: () => undefined,
+        }),
+        ...accessRoutes({
+          checkout,
+          kms,
+          keyArn: KEY_ARN,
+          now: () => now,
+          apiHostname: API_HOSTNAME,
+          log: () => undefined,
+          guardLog: () => undefined,
+        }),
+      ],
+    });
+    const createdUserIds: string[] = [];
+    try {
+      await new Promise<void>((resolve, reject) => {
+        if (server.listening) {
+          resolve();
+          return;
+        }
+        server.once("listening", () => resolve());
+        server.once("error", reject);
+      });
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${orgA}, ${slugA1}, 'au', 'implicit'), (${orgB}, ${slugB1}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values
+            (${commA1}, ${orgA}, ${slugA1}, 'au'),
+            (${commA2}, ${orgA}, ${slugA2}, 'au'),
+            (${commB1}, ${orgB}, ${slugB1}, 'au')
+        `;
+      });
+      const planKey = `plan_upd_${orgA.slice(0, 8)}`;
+      await upsertPlan(platform, { key: planKey, entitlements: [] });
+      await assignPlan(platform, { organisationId: orgA, planKey, now });
+      await assignPlan(platform, { organisationId: orgB, planKey, now });
+      await identity`delete from identity.identity_keys`;
+
+      const ownerSession = await signInWithTotp(
+        fetch,
+        `upd-owner-${orgA.slice(0, 8)}@example.test`,
+        {
+          origin: `http://127.0.0.1:${PORT}`,
+          hostname: AUTH_HOSTNAME,
+          readEmailCode: () => mail.last?.code ?? "",
+          now: () => now,
+        },
+      );
+      createdUserIds.push(ownerSession.userId);
+      const staffSession = await signInWithTotp(
+        fetch,
+        `upd-staff-${orgA.slice(0, 8)}@example.test`,
+        {
+          origin: `http://127.0.0.1:${PORT}`,
+          hostname: AUTH_HOSTNAME,
+          readEmailCode: () => mail.last?.code ?? "",
+          now: () => now,
+        },
+      );
+      createdUserIds.push(staffSession.userId);
+      const mgrSession = await signInWithTotp(fetch, `upd-mgr-${orgA.slice(0, 8)}@example.test`, {
+        origin: `http://127.0.0.1:${PORT}`,
+        hostname: AUTH_HOSTNAME,
+        readEmailCode: () => mail.last?.code ?? "",
+        now: () => now,
+      });
+      createdUserIds.push(mgrSession.userId);
+
+      const legacyId = newId();
+      let roleA2Id = "";
+      let roleB1Id = "";
+      await withRequest({ requestId: REQUEST_ID }, async () => {
+        await withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await bootstrapOwner(tx, {
+            now,
+            userId: ownerSession.userId,
+            actorUserId: ownerSession.userId,
+          });
+          await addMember(tx, staffSession.userId);
+          await grantRole(tx, {
+            now,
+            userId: staffSession.userId,
+            roleKey: "staff",
+            customRoleId: null,
+            actorUserId: ownerSession.userId,
+          });
+          await addMember(tx, mgrSession.userId);
+          // Insert a legacy row with null name & description
+          await tx`
+            insert into app.custom_roles (id, org_id, community_id, key)
+            values (
+              ${legacyId}::uuid,
+              current_setting('app.org_id')::uuid,
+              current_setting('app.community_id')::uuid,
+              'legacy_role'
+            )
+          `;
+          await tx`
+            insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission)
+            values (
+              current_setting('app.org_id')::uuid,
+              current_setting('app.community_id')::uuid,
+              ${legacyId}::uuid,
+              'people.view'
+            )
+          `;
+        });
+        await withAppTransaction(app, { orgId: orgA, communityId: commA2 }, async (tx) => {
+          const r = await post(
+            API_HOSTNAME,
+            "/v1/access/custom-roles",
+            {
+              communitySlug: slugA2,
+              key: "a2_role",
+              name: "A2 Role",
+              description: "Role in A2",
+              permissions: ["people.view"],
+            },
+            `Bearer ${ownerSession.accessToken}`,
+          );
+          expect(r.status).toBe(200);
+          roleA2Id = ((await r.json()) as { customRoleId: string }).customRoleId;
+          void tx;
+        });
+        await withAppTransaction(app, { orgId: orgB, communityId: commB1 }, async (tx) => {
+          const ownerB = newId();
+          await bootstrapOwner(tx, { now, userId: ownerB, actorUserId: ownerB });
+          const r = await tx<{ id: string }[]>`
+            insert into app.custom_roles (id, org_id, community_id, key, name, description)
+            values (
+              ${newId()}::uuid,
+              current_setting('app.org_id')::uuid,
+              current_setting('app.community_id')::uuid,
+              'b1_role',
+              'B1 Role',
+              'Role in B1'
+            )
+            returning id::text as id
+          `;
+          roleB1Id = r[0]!.id;
+        });
+      });
+
+      const ownerBearer = `Bearer ${ownerSession.accessToken}`;
+      const staffBearer = `Bearer ${staffSession.accessToken}`;
+      const mgrBearer = `Bearer ${mgrSession.accessToken}`;
+
+      // Create without name/description -> 400
+      const badCreate = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles",
+        { communitySlug: slugA1, key: "missing_meta", permissions: ["people.view"] },
+        ownerBearer,
+      );
+      expect(badCreate.status).toBe(400);
+
+      // Create two named roles in A1
+      const c1 = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles",
+        {
+          communitySlug: slugA1,
+          key: "choir_lead",
+          name: "  Choir Lead  ",
+          description: "  Leads the choir  ",
+          permissions: ["people.view"],
+        },
+        ownerBearer,
+      );
+      expect(c1.status).toBe(200);
+      const role1Id = ((await c1.json()) as { customRoleId: string }).customRoleId;
+
+      const c2 = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles",
+        {
+          communitySlug: slugA1,
+          key: "other_lead",
+          name: "Other Lead",
+          description: "Another role",
+          permissions: ["people.view"],
+        },
+        ownerBearer,
+      );
+      expect(c2.status).toBe(200);
+
+      // Role view carries name & description (null for legacy row)
+      const list1 = await post(
+        API_HOSTNAME,
+        "/v1/access/grants/list",
+        { communitySlug: slugA1 },
+        ownerBearer,
+      );
+      expect(list1.status).toBe(200);
+      const dir1 = (await list1.json()) as {
+        customRoles: Array<{
+          customRoleId: string;
+          key: string;
+          name: string | null;
+          description: string | null;
+          permissions: string[];
+        }>;
+      };
+      expect(dir1.customRoles).toEqual(
+        expect.arrayContaining([
+          {
+            customRoleId: legacyId,
+            key: "legacy_role",
+            name: null,
+            description: null,
+            permissions: ["people.view"],
+          },
+          {
+            customRoleId: role1Id,
+            key: "choir_lead",
+            name: "Choir Lead",
+            description: "Leads the choir",
+            permissions: ["people.view"],
+          },
+        ]),
+      );
+
+      // Strict body (extra field) -> 400
+      const extraField = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles/update",
+        {
+          communitySlug: slugA1,
+          customRoleId: role1Id,
+          name: "Choir Lead",
+          description: "Updated",
+          permissions: ["people.view"],
+          extra: "forbidden",
+        },
+        ownerBearer,
+      );
+      expect(extraField.status).toBe(400);
+
+      // Duplicate name (case-insensitive) -> 409 {"error":"duplicate_name"}
+      const dupName = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles/update",
+        {
+          communitySlug: slugA1,
+          customRoleId: role1Id,
+          name: "other lead",
+          description: "Duplicate name check",
+          permissions: ["people.view"],
+        },
+        ownerBearer,
+      );
+      expect(dupName.status).toBe(409);
+      expect(await dupName.json()).toEqual({ error: "duplicate_name" });
+
+      // Cross-community & cross-org -> 404
+      for (const foreignId of [roleA2Id, roleB1Id]) {
+        const res = await post(
+          API_HOSTNAME,
+          "/v1/access/custom-roles/update",
+          {
+            communitySlug: slugA1,
+            customRoleId: foreignId,
+            name: "Foreign",
+            description: "Should be 404",
+            permissions: ["people.view"],
+          },
+          ownerBearer,
+        );
+        expect(res.status, foreignId).toBe(404);
+      }
+
+      // Pin 16: caller holding every permission of the edited role's current and new sets
+      // (people.view, groups.manage) but not access.roles.manage -> 403 and denial row
+      const viewerRoleRes = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles",
+        {
+          communitySlug: slugA1,
+          key: "viewer_role",
+          name: "Viewer Role",
+          description: "Holds people.view and groups.manage without access.roles.manage",
+          permissions: ["people.view", "groups.manage"],
+        },
+        ownerBearer,
+      );
+      expect(viewerRoleRes.status).toBe(200);
+      const viewerRoleId = ((await viewerRoleRes.json()) as { customRoleId: string }).customRoleId;
+      const grantViewerRes = await post(
+        API_HOSTNAME,
+        "/v1/access/grants",
+        { communitySlug: slugA1, userId: staffSession.userId, customRoleId: viewerRoleId },
+        ownerBearer,
+      );
+      expect(grantViewerRes.status).toBe(200);
+
+      const denied = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles/update",
+        {
+          communitySlug: slugA1,
+          customRoleId: role1Id,
+          name: "Should Not Change",
+          description: "No manage permission",
+          permissions: ["people.view", "groups.manage"],
+        },
+        staffBearer,
+      );
+      expect(denied.status).toBe(403);
+      expect(await denied.text()).toBe("");
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          const denials = await tx<{ purpose: string }[]>`
+            select purpose
+            from app.audit_events
+            where action = 'access.permission.denied'
+              and actor_id = ${staffSession.userId}::uuid
+          `;
+          expect(denials).toEqual([{ purpose: "access.custom_role.updated" }]);
+
+          const roleRows = await tx<{ name: string | null; description: string | null }[]>`
+            select name, description
+            from app.custom_roles
+            where id = ${role1Id}::uuid
+              and org_id = current_setting('app.org_id')::uuid
+              and community_id = current_setting('app.community_id')::uuid
+          `;
+          expect(roleRows).toEqual([{ name: "Choir Lead", description: "Leads the choir" }]);
+
+          const permRows = await tx<{ permission: string }[]>`
+            select permission
+            from app.custom_role_permissions
+            where custom_role_id = ${role1Id}::uuid
+              and org_id = current_setting('app.org_id')::uuid
+              and community_id = current_setting('app.community_id')::uuid
+            order by permission
+          `;
+          expect(permRows).toEqual([{ permission: "people.view" }]);
+        }),
+      );
+
+      // Deactivated holder of access.roles.manage -> 403
+      const mgrRoleRes = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles",
+        {
+          communitySlug: slugA1,
+          key: "mgr_role",
+          name: "Manager Role",
+          description: "Holds roles.manage and people.view",
+          permissions: ["access.roles.manage", "people.view", "groups.manage"],
+        },
+        ownerBearer,
+      );
+      expect(mgrRoleRes.status).toBe(200);
+      const mgrRoleId = ((await mgrRoleRes.json()) as { customRoleId: string }).customRoleId;
+      const grantMgrRes = await post(
+        API_HOSTNAME,
+        "/v1/access/grants",
+        { communitySlug: slugA1, userId: mgrSession.userId, customRoleId: mgrRoleId },
+        ownerBearer,
+      );
+      expect(grantMgrRes.status).toBe(200);
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await tx`
+            update app.organisation_members
+            set status = 'deactivated'
+            where org_id = current_setting('app.org_id')::uuid
+              and user_id = ${mgrSession.userId}::uuid
+          `;
+        }),
+      );
+      const deactUpd = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles/update",
+        {
+          communitySlug: slugA1,
+          customRoleId: role1Id,
+          name: "Deactivated Update",
+          description: "Deactivated actor must be refused",
+          permissions: ["people.view"],
+        },
+        mgrBearer,
+      );
+      expect(deactUpd.status).toBe(403);
+
+      // Valid update by active owner -> 200 {} and grants/list reflects update
+      const ok = await post(
+        API_HOSTNAME,
+        "/v1/access/custom-roles/update",
+        {
+          communitySlug: slugA1,
+          customRoleId: role1Id,
+          name: "Choir Coordinator",
+          description: "Coordinates parish choir and rosters",
+          permissions: ["people.view", "groups.manage"],
+        },
+        ownerBearer,
+      );
+      expect(ok.status).toBe(200);
+      expect(await ok.json()).toEqual({});
+
+      const list2 = await post(
+        API_HOSTNAME,
+        "/v1/access/grants/list",
+        { communitySlug: slugA1 },
+        ownerBearer,
+      );
+      expect(list2.status).toBe(200);
+      const dir2 = (await list2.json()) as {
+        customRoles: Array<{
+          customRoleId: string;
+          key: string;
+          name: string | null;
+          description: string | null;
+          permissions: string[];
+        }>;
+      };
+      const updatedRole = dir2.customRoles.find((r) => r.customRoleId === role1Id);
+      expect(updatedRole).toBeDefined();
+      expect({
+        ...updatedRole,
+        permissions: [...(updatedRole?.permissions ?? [])].sort(),
+      }).toEqual({
+        customRoleId: role1Id,
+        key: "choir_lead",
+        name: "Choir Coordinator",
+        description: "Coordinates parish choir and rosters",
+        permissions: ["groups.manage", "people.view"],
+      });
+    } finally {
+      await new Promise<void>((resolve) => {
+        server.closeAllConnections();
+        server.close(() => resolve());
+      });
+      for (const uid of createdUserIds) {
+        await identity`delete from identity.backup_codes where user_id = ${uid}::uuid`;
+        await identity`delete from identity.totp_credentials where user_id = ${uid}::uuid`;
+        await identity`delete from identity.sessions where user_id = ${uid}::uuid`;
+        await identity`delete from identity.users where id = ${uid}::uuid`;
       }
       await identity`delete from identity.identity_keys`;
       await identity.end({ timeout: 1 });

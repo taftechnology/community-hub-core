@@ -846,7 +846,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(124);
+    expect(routes).toHaveLength(135);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -883,6 +883,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/access/capabilities", "read"],
         ["POST /v1/access/second-factor/reset", "read"],
         ["POST /v1/access/users/setup-code", "read"],
+        ["POST /v1/access/members/deactivate", "read"],
         ["POST /v1/access/invitations/list", "read"],
         ["POST /v1/people/list", "read"],
         ["POST /v1/people/read", "read"],
@@ -909,9 +910,12 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/access/grants", "write"],
         ["POST /v1/access/grants/revoke", "write"],
         ["POST /v1/access/custom-roles", "write"],
+        ["POST /v1/access/custom-roles/update", "write"],
         ["POST /v1/access/custom-roles/delete", "write"],
         ["POST /v1/access/user-links", "write"],
         ["POST /v1/access/user-links/delete", "write"],
+        ["POST /v1/access/members/reactivate", "write"],
+        ["POST /v1/access/members/remove", "read"],
         ["POST /v1/access/invitations/create", "write"],
         ["POST /v1/access/invitations/resend", "write"],
         ["POST /v1/access/invitations/revoke", "write"],
@@ -971,6 +975,13 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/ops/organisations/update", "exempt"],
         ["POST /v1/ops/communities/update", "exempt"],
         ["POST /v1/ops/community-types/create", "exempt"],
+        ["POST /v1/ops/operators/options", "exempt"],
+        ["POST /v1/ops/operators/grant", "exempt"],
+        ["POST /v1/ops/operators/revoke", "exempt"],
+        ["POST /v1/ops/operators/recover", "exempt"],
+        ["POST /v1/ops/operators/list", "exempt"],
+        ["POST /v1/ops/operators/find", "exempt"],
+        ["POST /v1/ops/audit/events", "exempt"],
         ["GET /v1/ops/me", "exempt"],
         ["GET /v1/ops/directory", "exempt"],
       ]),
