@@ -9,6 +9,7 @@ import {
   pricesRoutes,
   priceList,
   securityMe,
+  settingsExclusive,
   STARTER_PRICE_ID,
   supportMe,
   TICKET,
@@ -144,6 +145,50 @@ describe("Plans and prices: reading", () => {
     vi.restoreAllMocks();
   });
 
+  it("says 'including GST' in the table and the confirmation when prices include GST", async () => {
+    const inclusive = { ...settingsExclusive.settings, pricesIncludeGst: true };
+    const deps = stubDeps(
+      pricesRoutes(adminMe, undefined, { status: 200, body: { settings: inclusive } }),
+    );
+    await openPage(deps);
+    expect(
+      await within(rowByPlan("Starter")).findByText("AUD 200.00 a month, including GST"),
+    ).not.toBeNull();
+    expect(
+      within(rowByPlan("Setup fee")).getByText("AUD 1,500.00 once, including GST"),
+    ).not.toBeNull();
+    expect(screen.queryByText(/plus GST/)).toBeNull();
+    fireEvent.click(
+      within(rowByPlan("Starter")).getByRole("button", { name: new RegExp(CHANGE_PRICE_LABEL) }),
+    );
+    await dialogNamed(changeDialogTitle("Starter"));
+    fireEvent.change(screen.getByLabelText(AMOUNT_LABEL), { target: { value: "220.50" } });
+    fillTicket();
+    fireEvent.click(screen.getByRole("button", { name: BILLING_DIALOG_REVIEW_LABEL }));
+    expect(
+      await screen.findByText("The price will be AUD 220.50 a month, including GST."),
+    ).not.toBeNull();
+  });
+
+  it.each([
+    ["not set", { status: 200, body: { settings: null } }],
+    ["unreadable", { status: 500, body: { error: "internal_error" } }],
+  ])("adds no GST words when the settings are %s", async (_name, settings) => {
+    const deps = stubDeps(pricesRoutes(adminMe, undefined, settings));
+    await openPage(deps);
+    expect(await within(rowByPlan("Starter")).findByText("AUD 200.00 a month")).not.toBeNull();
+    expect(within(rowByPlan("Setup fee")).getByText("AUD 1,500.00 once")).not.toBeNull();
+    expect(screen.queryByText(/plus GST|including GST/)).toBeNull();
+    fireEvent.click(
+      within(rowByPlan("Starter")).getByRole("button", { name: new RegExp(CHANGE_PRICE_LABEL) }),
+    );
+    await dialogNamed(changeDialogTitle("Starter"));
+    fireEvent.change(screen.getByLabelText(AMOUNT_LABEL), { target: { value: "220.50" } });
+    fillTicket();
+    fireEvent.click(screen.getByRole("button", { name: BILLING_DIALOG_REVIEW_LABEL }));
+    expect(await screen.findByText("The price will be AUD 220.50 a month.")).not.toBeNull();
+  });
+
   it("shows a loading message, then the table with each amount in words of the spec", async () => {
     // The list answers only once the test lets it, so the loading state can be seen.
     let release!: () => void;
@@ -166,7 +211,7 @@ describe("Plans and prices: reading", () => {
     await screen.findByRole("table", { name: "Prices by plan" });
 
     const starter = within(rowByPlan("Starter"));
-    expect(starter.getByText("AUD 200.00 a month, plus GST")).not.toBeNull();
+    expect(await starter.findByText("AUD 200.00 a month, plus GST")).not.toBeNull();
     expect(starter.getByText("ch_plan_starter")).not.toBeNull();
     expect(starter.getByText("6 Dec 2026")).not.toBeNull();
     expect(starter.getByText("2 subscriptions")).not.toBeNull();

@@ -41,10 +41,25 @@ describe("formatAud and planAmountText", () => {
     expect(formatAud(10_000_000)).toBe("AUD 100,000.00");
   });
 
-  it("says a monthly plan 'a month' and the setup fee 'once', each plus GST", () => {
-    expect(planAmountText("starter", 20_000)).toBe("AUD 200.00 a month, plus GST");
-    expect(planAmountText("growth", 50_000)).toBe("AUD 500.00 a month, plus GST");
-    expect(planAmountText("setup_fee", 150_000)).toBe("AUD 1,500.00 once, plus GST");
+  it("says a monthly plan 'a month' and the setup fee 'once', each plus GST when prices exclude it", () => {
+    expect(planAmountText("starter", 20_000, "exclusive")).toBe("AUD 200.00 a month, plus GST");
+    expect(planAmountText("growth", 50_000, "exclusive")).toBe("AUD 500.00 a month, plus GST");
+    expect(planAmountText("setup_fee", 150_000, "exclusive")).toBe("AUD 1,500.00 once, plus GST");
+  });
+
+  it("says 'including GST' when prices include it", () => {
+    expect(planAmountText("starter", 20_000, "inclusive")).toBe(
+      "AUD 200.00 a month, including GST",
+    );
+    expect(planAmountText("setup_fee", 150_000, "inclusive")).toBe(
+      "AUD 1,500.00 once, including GST",
+    );
+  });
+
+  it("adds no GST words when the basis is not known", () => {
+    expect(planAmountText("starter", 20_000)).toBe("AUD 200.00 a month");
+    expect(planAmountText("starter", 20_000, undefined)).toBe("AUD 200.00 a month");
+    expect(planAmountText("setup_fee", 150_000)).toBe("AUD 1,500.00 once");
   });
 });
 

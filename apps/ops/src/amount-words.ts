@@ -82,9 +82,19 @@ export function formatAud(cents: number): string {
   return `AUD ${dollars.toLocaleString("en-AU")}.${rest}`;
 }
 
-/** "AUD 200.00 a month, plus GST", or "AUD 1,500.00 once, plus GST" for the setup fee. */
-export function planAmountText(priceKey: string, cents: number): string {
-  return `${formatAud(cents)} ${priceKey === "setup_fee" ? "once" : "a month"}, plus GST`;
+/** Whether the current GST settings say prices include GST. Undefined means not known. */
+export type GstBasis = "exclusive" | "inclusive";
+
+/**
+ * "AUD 200.00 a month, plus GST" (prices exclude GST), "AUD 200.00 a month, including GST" (they
+ * include it), or "AUD 200.00 a month" when the basis is not known. The setup fee is "once".
+ */
+export function planAmountText(priceKey: string, cents: number, basis?: GstBasis): string {
+  const base = `${formatAud(cents)} ${priceKey === "setup_fee" ? "once" : "a month"}`;
+  if (basis === "exclusive") {
+    return `${base}, plus GST`;
+  }
+  return basis === "inclusive" ? `${base}, including GST` : base;
 }
 
 // The same limits the API enforces (packages/contracts): 1 cent to AUD 100,000.

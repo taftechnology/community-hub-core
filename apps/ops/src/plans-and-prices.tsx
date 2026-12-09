@@ -13,6 +13,7 @@ import {
   formatDay,
   parseDollarsToCents,
   planAmountText,
+  type GstBasis,
 } from "./amount-words.js";
 import { useAuthState } from "./auth-state.js";
 import {
@@ -124,6 +125,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
   const [dialog, setDialog] = useState<DialogState | undefined>(undefined);
   const [amount, setAmount] = useState("");
   const [syncing, setSyncing] = useState(false);
+  const [basis, setBasis] = useState<GstBasis | undefined>(undefined);
   const trigger = useRef<Element | null>(null);
 
   const endSession = useCallback(() => {
@@ -301,7 +303,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
       render: (row) =>
         row.latest === null
           ? PRICES_NOT_SET_MESSAGE
-          : planAmountText(row.priceKey, row.latest.amountMinor),
+          : planAmountText(row.priceKey, row.latest.amountMinor, basis),
     },
     {
       key: "lookup",
@@ -390,7 +392,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
           parsed.ok ? (
             <div className="grid gap-2">
               <p className="m-0 text-sm font-semibold text-foreground">
-                {reviewSentence(planAmountText(current.row.priceKey, parsed.cents))}
+                {reviewSentence(planAmountText(current.row.priceKey, parsed.cents, basis))}
               </p>
               <p className="m-0 text-sm text-foreground">
                 {reviewWordsSentence(amountInWords(parsed.cents))}
@@ -499,7 +501,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
         </section>
       )}
 
-      <GstSettings deps={deps} say={say} endSession={endSession} />
+      <GstSettings deps={deps} say={say} endSession={endSession} onBasis={setBasis} />
 
       {dialog?.kind === "tag" && (
         <BillingDialog

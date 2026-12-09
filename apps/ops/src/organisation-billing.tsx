@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   opsBillingOrganisationGetResponse,
+  opsBillingSettingsGetResponse,
   type OpsBillingOrganisationGetResponse,
 } from "@community-hub/contracts/ops";
 import { Alert, Button } from "@community-hub/ui";
 
-import { formatDay, planAmountText } from "./amount-words.js";
+import { formatDay, planAmountText, type GstBasis } from "./amount-words.js";
 import { useAuthState } from "./auth-state.js";
 import { BillingDialog, restoreFocus, useBillingWriter } from "./billing-write.js";
 import type { OpsDeps } from "./deps.js";
@@ -44,6 +45,7 @@ import { errorCode } from "./operator-form.js";
 import type { useNotice } from "./notice.js";
 
 const GET_PATH = "/v1/ops/billing/organisations/get";
+const SETTINGS_PATH = "/v1/ops/billing/settings/get";
 const APPLY_PATH = "/v1/ops/billing/organisations/apply-tax-rate";
 const SETUP_PAID_PATH = "/v1/ops/billing/organisations/setup-fee-paid";
 
@@ -78,6 +80,8 @@ export function OrganisationBilling({
 
   const [state, setState] = useState<State>({ status: "loading" });
   const [action, setAction] = useState<Action | undefined>(undefined);
+  // Not known (undefined) until the GST settings load, and again if they cannot be read.
+  const [basis, setBasis] = useState<GstBasis | undefined>(undefined);
   const trigger = useRef<Element | null>(null);
 
   const load = useCallback(
@@ -89,11 +93,26 @@ export function OrganisationBilling({
       if (!silent) {
         setState({ status: "loading" });
       }
-      const res = await sessionClient.authedPost(GET_PATH, { organisationId });
-      if (res.kind === "ended") {
+      const [res, settings] = await Promise.all([
+        sessionClient.authedPost(GET_PATH, { organisationId }),
+        sessionClient.authedPost(SETTINGS_PATH, {}),
+      ]);
+      if (res.kind === "ended" || settings.kind === "ended") {
         endSession();
         return;
       }
+      // A missing or unreadable settings answer leaves the amount without GST words.
+      const parsedSettings =
+        settings.kind === "response" && settings.status === 200
+          ? opsBillingSettingsGetResponse.safeParse(settings.body)
+          : undefined;
+      setBasis(
+        parsedSettings?.success && parsedSettings.data.settings !== null
+          ? parsedSettings.data.settings.pricesIncludeGst
+            ? "inclusive"
+            : "exclusive"
+          : undefined,
+      );
       if (res.kind === "response") {
         if (res.status === 404 && errorCode(res.body) === "not_found") {
           // An organisation with no billing account is not an error.
@@ -174,7 +193,7 @@ export function OrganisationBilling({
         <p className="m-0 text-sm text-foreground">{NO_BILLING_RECORD_MESSAGE}</p>
       )}
       {state.status === "loaded" && (
-        <Details billing={state.billing} canEdit={canEdit} onStart={start} />
+        <Details billing={state.billing} basis={basis} canEdit={canEdit} onStart={start} />
       )}
       {action !== undefined && (
         <BillingDialog
@@ -191,22 +210,24 @@ export function OrganisationBilling({
   );
 }
 
-function priceText(billing: Billing): string {
+function priceText(billing: Billing, basis: GstBasis | undefined): string {
   if (billing.stripePriceId === null) {
     return ORG_BILLING_NONE;
   }
   if (billing.priceAmountMinor === null) {
     return ORG_BILLING_NOT_RECORDED;
   }
-  return planAmountText(billing.planKey ?? "", billing.priceAmountMinor);
+  return planAmountText(billing.planKey ?? "", billing.priceAmountMinor, basis);
 }
 
 function Details({
   billing,
+  basis,
   canEdit,
   onStart,
 }: {
   billing: Billing;
+  basis: GstBasis | undefined;
   canEdit: boolean;
   onStart: (action: Action, from: Element) => void;
 }) {
@@ -227,7 +248,7 @@ function Details({
         <dt className="text-muted-foreground">{ORG_BILLING_QUANTITY_LABEL}</dt>
         <dd className="m-0">{billing.quantity === null ? ORG_BILLING_NONE : billing.quantity}</dd>
         <dt className="text-muted-foreground">{ORG_BILLING_PRICE_LABEL}</dt>
-        <dd className="m-0">{priceText(billing)}</dd>
+        <dd className="m-0">{priceText(billing, basis)}</dd>
         <dt className="text-muted-foreground">{ORG_BILLING_GST_LABEL}</dt>
         <dd className="m-0">
           {billing.taxRateCurrent ? ORG_BILLING_GST_CURRENT : ORG_BILLING_GST_OLD}

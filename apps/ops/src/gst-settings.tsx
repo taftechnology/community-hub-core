@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { opsBillingSettingsGetResponse } from "@community-hub/contracts/ops";
 import { Alert, Button, Field, Input, Select } from "@community-hub/ui";
 
-import { bpsToPercent, formatDay, parsePercentToBps } from "./amount-words.js";
+import { bpsToPercent, formatDay, parsePercentToBps, type GstBasis } from "./amount-words.js";
 import { useAuthState } from "./auth-state.js";
 import { BillingDialog, restoreFocus, useBillingWriter } from "./billing-write.js";
 import type { OpsDeps } from "./deps.js";
@@ -42,11 +42,13 @@ export type GstSettingsProps = {
   deps: OpsDeps;
   say: ReturnType<typeof useNotice>["say"];
   endSession: () => void;
+  /** Told the current basis whenever it is known or stops being known (undefined). */
+  onBasis?: (basis: GstBasis | undefined) => void;
 };
 
 // The GST settings section of the plans-and-prices page. The rate is shown and typed in percent,
 // and sent as basis points.
-export function GstSettings({ deps, say, endSession }: GstSettingsProps) {
+export function GstSettings({ deps, say, endSession, onBasis }: GstSettingsProps) {
   const { sessionClient, canEditBilling } = useAuthState();
   const canEdit = canEditBilling === true;
   const { pending, write } = useBillingWriter(sessionClient, deps);
@@ -87,6 +89,14 @@ export function GstSettings({ deps, say, endSession }: GstSettingsProps) {
   useEffect(() => {
     void load(false);
   }, [load]);
+
+  useEffect(() => {
+    if (state.status === "loaded" && state.settings !== null) {
+      onBasis?.(state.settings.pricesIncludeGst ? "inclusive" : "exclusive");
+    } else if (state.status === "failed" || state.status === "loaded") {
+      onBasis?.(undefined);
+    }
+  }, [state, onBasis]);
 
   const openDialog = (from: Element) => {
     const current = state.status === "loaded" ? state.settings : null;

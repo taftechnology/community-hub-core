@@ -7,6 +7,7 @@ import {
   BILLING_PATHS,
   sampleOptions,
   securityMe,
+  settingsExclusive,
   supportMe,
   STARTER_PRICE_ID,
   TICKET,
@@ -69,6 +70,7 @@ function routes(
     "POST /v1/ops/community-types/list": { status: 200, body: [] },
     [`POST ${BILLING_PATHS.orgGet}`]: answer,
     [`POST ${BILLING_PATHS.options}`]: { status: 200, body: sampleOptions },
+    [`POST ${BILLING_PATHS.settingsGet}`]: { status: 200, body: settingsExclusive },
     ...extra,
   };
 }
@@ -116,6 +118,30 @@ describe("Organisation billing panel: reading", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.body).toEqual({ organisationId: ORG_ID });
     expect(sent[0]!.url).toBe(BILLING_PATHS.orgGet);
+  });
+
+  it("says 'including GST' when the current settings include GST", async () => {
+    const inclusive = { ...settingsExclusive.settings, pricesIncludeGst: true };
+    const deps = stubDeps(
+      routes(adminMe, undefined, {
+        [`POST ${BILLING_PATHS.settingsGet}`]: { status: 200, body: { settings: inclusive } },
+      }),
+    );
+    await openPage(deps);
+    expect(within(await panel()).getByText("AUD 200.00 a month, including GST")).not.toBeNull();
+  });
+
+  it.each([
+    ["not set", { status: 200, body: { settings: null } }],
+    ["unreadable", { status: 500, body: { error: "internal_error" } }],
+  ])("shows the amount with no GST words when the settings are %s", async (_name, answer) => {
+    const deps = stubDeps(
+      routes(adminMe, undefined, { [`POST ${BILLING_PATHS.settingsGet}`]: answer }),
+    );
+    await openPage(deps);
+    const found = within(await panel());
+    expect(found.getByText("AUD 200.00 a month")).not.toBeNull();
+    expect(found.queryByText(/plus GST|including GST/)).toBeNull();
   });
 
   it("says 'Not recorded' when no history row has the client's Price", async () => {
