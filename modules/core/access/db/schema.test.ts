@@ -330,7 +330,7 @@ describe("access grant tables", () => {
     );
   });
 
-  it("declares organisation_members.status, custom_roles.name, custom_roles.description, CHECKs and unique index in schema and 0031", () => {
+  it("declares organisation_members.status, custom_roles.name, custom_roles.description, CHECKs and unique index in schema and 0033", () => {
     const app = pgSchema("app");
     const persons = app.table("persons", {
       orgId: uuid("org_id").notNull(),
@@ -368,7 +368,7 @@ describe("access grant tables", () => {
     expect(nameIdx?.config.columns).toHaveLength(3);
 
     const files = readdirSync(DRIZZLE).filter(
-      (name) => name.startsWith("0031_") && name.endsWith(".sql"),
+      (name) => name.startsWith("0033_") && name.endsWith(".sql"),
     );
     expect(files).toHaveLength(1);
     const sql = readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");

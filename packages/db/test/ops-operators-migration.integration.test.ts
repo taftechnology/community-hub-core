@@ -102,7 +102,11 @@ describe("ops operators migration (actor column, wider ticket check, audit index
       values (${oldRowId}, ${operatorId}, 'granted', 'platform_security', ${newId()}, now())
     `;
 
-    writeFileSync(journalPath, JSON.stringify(full));
+    // Capped at its own migration, so later migrations do not change what this applies.
+    writeFileSync(
+      journalPath,
+      JSON.stringify({ ...full, entries: full.entries.filter((e) => e.idx <= target!.idx) }),
+    );
     report = await applyMigrations({ sql, folder, table: "__drizzle_migrations" });
   }, 180_000);
 

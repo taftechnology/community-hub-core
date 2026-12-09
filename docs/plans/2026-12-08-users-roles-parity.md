@@ -8,13 +8,13 @@ Ten tasks, one commit each, test first. Every task runs `pnpm gate` and tees eve
 
 Tests use the injected clock (`now`) and fixed instants, never the real clock. New tests are named `b2b pin N: …` for the pins below. Two-organisation fixtures for everything tenant-scoped: organisations A and B, communities A1 and A2 in A, B1 in B, and one user who is a member of both A and B.
 
-Migration wave: **expand only**, one migration `0031_*` in Task 1: three new columns (one with a default), a unique partial index, two column `UPDATE` grants to `app`, a replaced function, a new function and three new policies. If another lane merges `0031` first, follow `docs/work-split.md` (delete ours, its snapshot and journal entry, merge `origin/main`, regenerate).
+Migration wave: **expand only**, one migration `0033_*` in Task 1: three new columns (one with a default), a unique partial index, two column `UPDATE` grants to `app`, a replaced function, a new function and three new policies. If another lane merges `0033` first, follow `docs/work-split.md` (delete ours, its snapshot and journal entry, merge `origin/main`, regenerate).
 
-Rollback: revert the pull request. `0031` stays: with the code reverted nothing writes `status` (rows stay as they are, and the old code ignores the column), nothing reads `name` or `description`, nothing calls the removal function, and the replaced `app.user_role_communities` returns what it did before for active members. A member deactivated at rollback time regains access, so the pull request's rollback note says to reactivate or remove deactivated members before reverting. The new policies only let `migrator` read and delete rows of the organisation set in the transaction, and only the removal function runs as `migrator`.
+Rollback: revert the pull request. `0033` stays: with the code reverted nothing writes `status` (rows stay as they are, and the old code ignores the column), nothing reads `name` or `description`, nothing calls the removal function, and the replaced `app.user_role_communities` returns what it did before for active members. A member deactivated at rollback time regains access, so the pull request's rollback note says to reactivate or remove deactivated members before reverting. The new policies only let `migrator` read and delete rows of the organisation set in the transaction, and only the removal function runs as `migrator`.
 
-## Task 1 — migration 0031, schema and manifest
+## Task 1 — migration 0033, schema and manifest
 
-Files: `modules/core/access/db/schema.ts` (`organisation_members.status`, `custom_roles.name`, `custom_roles.description`, their CHECKs and the unique index), `packages/db/drizzle/0031_*.sql` + snapshot + `_journal.json` (columns and index generated with `pnpm --filter @community-hub/db exec drizzle-kit generate`; the column grants `GRANT UPDATE (status) ON app.organisation_members TO app` and `GRANT UPDATE (name, description) ON app.custom_roles TO app`, the functions and the policies hand-written below, as `0019`, `0025` and `0030` did), `modules/core/access/module.manifest.ts`, `modules/core/access/domain/manifest.test.ts`, a new `packages/db/test/users-roles-parity-migration.integration.test.ts`. Existing migration tests that assert "the last migration is N" are capped at their own index, and only that.
+Files: `modules/core/access/db/schema.ts` (`organisation_members.status`, `custom_roles.name`, `custom_roles.description`, their CHECKs and the unique index), `packages/db/drizzle/0033_*.sql` + snapshot + `_journal.json` (columns and index generated with `pnpm --filter @community-hub/db exec drizzle-kit generate`; the column grants `GRANT UPDATE (status) ON app.organisation_members TO app` and `GRANT UPDATE (name, description) ON app.custom_roles TO app`, the functions and the policies hand-written below, as `0019`, `0025` and `0030` did), `modules/core/access/module.manifest.ts`, `modules/core/access/domain/manifest.test.ts`, a new `packages/db/test/users-roles-parity-migration.integration.test.ts`. Existing migration tests that assert "the last migration is N" are capped at their own index, and only that.
 
 Test first:
 
@@ -33,7 +33,7 @@ Does not break: no existing column changes type; the B2 function keeps its signa
 
 ## Task 2 — grant readers ignore deactivated members; last active owner; scans
 
-Files: `modules/core/access/infrastructure/grants.ts` (`loadActor` at `:143`, `revokeRole` owner count at `:767-773`), `holds-permission.ts`, `holds-any-grant.ts`, `community-admin.ts`, `second-factor-reset.ts` (actor side; target side unchanged), `apps/api/src/access-routes.ts` (`allows()` at `:280-299`), their tests, a new `modules/core/access/infrastructure/grant-readers.test.ts` (the reader scan) and a new `modules/core/access/infrastructure/member-removal-caller.test.ts` (the single-caller scan: the name `remove_organisation_member` may appear only in migration `0031` and, from Task 5, in `member-removal.ts`; the test excludes its own file).
+Files: `modules/core/access/infrastructure/grants.ts` (`loadActor` at `:143`, `revokeRole` owner count at `:767-773`), `holds-permission.ts`, `holds-any-grant.ts`, `community-admin.ts`, `second-factor-reset.ts` (actor side; target side unchanged), `apps/api/src/access-routes.ts` (`allows()` at `:280-299`), their tests, a new `modules/core/access/infrastructure/grant-readers.test.ts` (the reader scan) and a new `modules/core/access/infrastructure/member-removal-caller.test.ts` (the single-caller scan: the name `remove_organisation_member` may appear only in migration `0033` and, from Task 5, in `member-removal.ts`; the test excludes its own file).
 
 Each reader joins `app.organisation_members` on `(org_id, user_id)` with `status = 'active'` for the grants it decides from. `loadDirectory`'s listing does not filter; `allows()` skips the grants of users whose status is not `active` (the directory carries each user's status for that).
 
@@ -48,7 +48,7 @@ Test first, each with a member who holds the role and is then deactivated:
 - A member deactivated in A keeps their permissions in B.
 - `revokeRole`: owners O1 active and O2 deactivated: revoking O1's `org_owner` is refused `last_owner`; revoking O2's succeeds; with O1 and O3 both active, revoking O1's succeeds.
 - Reader scan: every non-test `.ts` file under `modules/`, `apps/` and `packages/` (excluding `dist/`, `node_modules/` and `packages/db/drizzle/`) whose text names `organisation_role_grants`, `community_role_grants`, `user_links`, `guardian_links`, `organisationRoleGrants`, `communityRoleGrants`, `userLinks` or `guardianLinks`. The set equals an allow-list built from the tree as it is at this task, each file with one class and a one-line reason (spec, Rules touched): decision reader (the six above, each with its pin), display or data (at least `bulletin-routes.ts`, `people-routes.ts`, `invitations.ts`, `delete-blockers.ts`, `guardian.ts`, `household.ts`, `household-members.ts`, `person-delete.ts` and `access-facts.ts` with the note "`hasGuardianView` has no caller; the first caller adds the status rule"), writer (`grants.ts`, `custom-roles.ts`, the removal and status modules from Tasks 4 and 5) or schema (schema files, `drizzle.schema.ts`, `module.manifest.ts`). A new file fails until it is classified. The test does not check classes by text; the per-reader pins do.
-- Roadmap open items (in Task 10): "The first caller of `hasGuardianView` must ignore a deactivated member (ADR 0027)."
+- Roadmap open items (in Task 10): "The first caller of `hasGuardianView` must ignore a deactivated member (ADR 0029)."
 
 Does not break: an active member's permissions are unchanged (existing tests pass untouched).
 
@@ -138,7 +138,7 @@ No commit unless a fix is needed (a fix is its own task commit with its test, re
 
 ## Task 10 — documentation and roadmap (last commit)
 
-Files: `docs/adr/0027-member-status-and-removal.md` (O1, O2, O3, the residuals: sessions stay valid elsewhere, the removal function's organisation binding, a rollback reactivates deactivated members), `architecture.md` §11.1, `docs/roadmap.md` (row `Users & Roles parity` **done**, snapshot "Last shipped"), `docs/work-split.md` (B2b **Done.**). Prettier check.
+Files: `docs/adr/0029-member-status-and-removal.md` (O1, O2, O3, the residuals: sessions stay valid elsewhere, the removal function's organisation binding, a rollback reactivates deactivated members), `architecture.md` §11.1, `docs/roadmap.md` (row `Users & Roles parity` **done**, snapshot "Last shipped"), `docs/work-split.md` (B2b **Done.**). Prettier check.
 
 Before the pull request: grep `tooling/proof` and the open pull requests' diffs for every admin label this chunk adds or changes ("Name", "Description", "Filter by role", "Search users", "Status", the row menu labels), and name any hit in the pull request body.
 
@@ -196,6 +196,6 @@ Not pinned, because row level security also holds them and no single source chan
 - **Implementer:** Antigravity (agy), one task per run; Claude Sonnet 5.5 if agy is out of quota, hangs or misbehaves (standing permission). Recorded per task in the pull request.
 - **Independent checks and the second review:** Haiku 5.5, never Opus or an implementer's model.
 - **Deviations:** an extra attempt, an implementer switch or a plan amendment is recorded in the pull request; amendments follow the reviewer's recommendation (standing permission) and are reported.
-- **Project owner (§12):** O1, O2 and O3 answered (a), with ADR 0027, on 2026-12-08; the conditions are in the spec and pinned (O1: pins 4a, 4b, 10a–10f, 13, 14; O2: pins 5–9, 12, and the deletion order in Task 1's test; O3: the parity table).
+- **Project owner (§12):** O1, O2 and O3 answered (a), with ADR 0029, on 2026-12-08; the conditions are in the spec and pinned (O1: pins 4a, 4b, 10a–10f, 13, 14; O2: pins 5–9, 12, and the deletion order in Task 1's test; O3: the parity table).
 - **Staging:** not unparked; the next lane A milestone proof covers this chunk.
 - **Next chunk:** chosen by the chunk owner after the merge.

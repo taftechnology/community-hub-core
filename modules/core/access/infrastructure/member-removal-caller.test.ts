@@ -9,7 +9,7 @@ const SCAN_ROOTS = ["modules", "apps", "packages"] as const;
 const SKIP_DIRS = new Set(["dist", "node_modules"]);
 const TARGET_SYMBOL = "remove_organisation_member";
 
-const MIGRATION_PATTERN = /^packages\/db\/drizzle\/0031_[^/]+\.sql$/;
+const MIGRATION_PATTERN = /^packages\/db\/drizzle\/0033_[^/]+\.sql$/;
 const MIGRATION_TEST = "packages/db/test/users-roles-parity-migration.integration.test.ts";
 const REMOVAL_MODULE = "modules/core/access/infrastructure/member-removal.ts";
 
@@ -34,7 +34,7 @@ function walkFiles(dir: string, out: string[] = []): string[] {
 }
 
 describe("remove_organisation_member single-caller scan", () => {
-  it("b2b pin 12: remove_organisation_member appears only in migration 0031, its db test, and member-removal.ts", () => {
+  it("b2b pin 12: remove_organisation_member appears only in migration 0033, its db test, and member-removal.ts", () => {
     const hits = SCAN_ROOTS.flatMap((root) => walkFiles(path.join(REPO_ROOT, root)))
       .filter((rel) => readFileSync(path.join(REPO_ROOT, rel), "utf8").includes(TARGET_SYMBOL))
       .sort();

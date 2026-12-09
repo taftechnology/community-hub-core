@@ -79,7 +79,7 @@ function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-describe("users and roles parity migration 0031", () => {
+describe("users and roles parity migration 0033", () => {
   let runtime: Runtime;
   let database: FreshDatabase;
   let sql: ReturnType<typeof createPlaintextDirectSql>;
@@ -125,12 +125,12 @@ describe("users and roles parity migration 0031", () => {
       roleDatabaseUrl(database.url, "platform", runtime.passwords.platform),
     );
 
-    // Step 1: Apply migrations 0..30 first
-    folder = mkdtempSync(path.join(tmpdir(), "hub-db-users-roles-0031-"));
+    // Step 1: Apply migrations 0..32 first
+    folder = mkdtempSync(path.join(tmpdir(), "hub-db-users-roles-0033-"));
     cpSync(DRIZZLE, folder, { recursive: true });
     const journalPath = path.join(folder, "meta/_journal.json");
     const preJournal = JSON.parse(readFileSync(journalPath, "utf8")) as Journal;
-    preJournal.entries = preJournal.entries.filter((entry) => entry.idx <= 30);
+    preJournal.entries = preJournal.entries.filter((entry) => entry.idx <= 32);
     writeFileSync(journalPath, JSON.stringify(preJournal, null, 2));
 
     await applyMigrations({
@@ -139,7 +139,7 @@ describe("users and roles parity migration 0031", () => {
       table: "__drizzle_migrations",
     });
 
-    // Step 2: Seed organisations A and B; communities A1, A2, B1; users and pre-0031 rows
+    // Step 2: Seed organisations A and B; communities A1, A2, B1; users and pre-0033 rows
     await sql.begin(async (tx) => {
       await tx.unsafe("set local role migrator");
       await tx`
@@ -284,15 +284,15 @@ describe("users and roles parity migration 0031", () => {
 
     await sql.unsafe("reset role");
 
-    // Step 3: Apply migration 0031 from the working tree
+    // Step 3: Apply migration 0033 from the working tree
     cpSync(DRIZZLE, folder, { recursive: true });
     const fullJournal = JSON.parse(
       readFileSync(path.join(DRIZZLE, "meta/_journal.json"), "utf8"),
     ) as Journal;
-    const entry31 = fullJournal.entries.find((entry) => entry.idx === 31);
-    expect(entry31, "migration 0031 entry exists in journal").toBeDefined();
+    const entry33 = fullJournal.entries.find((entry) => entry.idx === 33);
+    expect(entry33, "migration 0033 entry exists in journal").toBeDefined();
 
-    fullJournal.entries = fullJournal.entries.filter((entry) => entry.idx <= 31);
+    fullJournal.entries = fullJournal.entries.filter((entry) => entry.idx <= 33);
     writeFileSync(journalPath, JSON.stringify(fullJournal, null, 2));
 
     migrationReport = await applyMigrations({
@@ -323,9 +323,9 @@ describe("users and roles parity migration 0031", () => {
     }
   }, 120_000);
 
-  it("applies migration 0031 and keeps pre-existing organisation_members active and custom_roles name/description null", async () => {
+  it("applies migration 0033 and keeps pre-existing organisation_members active and custom_roles name/description null", async () => {
     expect(migrationReport.applied).toHaveLength(1);
-    expect(migrationReport.applied[0]).toMatch(/^0031_/);
+    expect(migrationReport.applied[0]).toMatch(/^0033_/);
 
     const rows = await appSql.begin(async (tx) => {
       await tx`select set_config('app.org_id', ${orgA}, true)`;

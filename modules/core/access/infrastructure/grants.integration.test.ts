@@ -383,6 +383,55 @@ describe("links, bootstrap, and grants", () => {
     });
   });
 
+  it("b2b pin 34: findOwner still finds a deactivated owner", async () => {
+    // findOwner answers "does this organisation already have anyone", which the ops
+    // first-owner step relies on. It is not a permission question, so it must read every
+    // grant whatever the member's status.
+    await withParish("grant-find-owner-deactivated-org", async (tx) => {
+      const owner = newId();
+      await addMember(tx, owner);
+      await tx`
+        insert into app.organisation_role_grants (id, org_id, user_id, role_key)
+        values (
+          ${newId()}::uuid,
+          current_setting('app.org_id')::uuid,
+          ${owner}::uuid,
+          'org_owner'
+        )
+      `;
+      await tx`
+        update app.organisation_members
+        set status = 'deactivated'
+        where org_id = current_setting('app.org_id')::uuid
+          and user_id = ${owner}::uuid
+      `;
+      expect(await findOwner(tx)).toEqual({ userId: owner });
+    });
+    await withParish("grant-find-owner-deactivated-community", async (tx) => {
+      const owner = newId();
+      await addMember(tx, owner);
+      await tx`
+        insert into app.community_role_grants (
+          id, org_id, community_id, user_id, role_key, custom_role_id
+        ) values (
+          ${newId()}::uuid,
+          current_setting('app.org_id')::uuid,
+          current_setting('app.community_id')::uuid,
+          ${owner}::uuid,
+          'community_admin',
+          null
+        )
+      `;
+      await tx`
+        update app.organisation_members
+        set status = 'deactivated'
+        where org_id = current_setting('app.org_id')::uuid
+          and user_id = ${owner}::uuid
+      `;
+      expect(await findOwner(tx)).toEqual({ userId: owner });
+    });
+  });
+
   it("does not find an owner bootstrapped in a different organisation", async () => {
     const runtime = loadRuntime();
     const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));

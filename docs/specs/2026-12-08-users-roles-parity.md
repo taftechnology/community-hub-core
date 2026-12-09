@@ -28,7 +28,7 @@ The short form does not apply: the chunk adds a migration, columns on membership
 3. **Remove a staff member from the organisation** (Laravel's Delete User): every role grant and user link they hold in the organisation, in every community, and their membership row, in one transaction, through a new definer function (O2), after spending a fresh second factor.
 4. **List**: a Status column, four count cards, a search box and a role filter.
 5. **The last active owner.** Revoking `org_owner` never leaves the organisation without an active owner.
-6. **ADR 0027** records the per-organisation status, the removal function and the dropped email edit (O1, O2, O3).
+6. **ADR 0029** records the per-organisation status, the removal function and the dropped email edit (O1, O2, O3).
 
 **Out**
 
@@ -89,7 +89,7 @@ The short form does not apply: the chunk adds a migration, columns on membership
 
 ## Data
 
-### `app.organisation_members.status` (migration `0031`)
+### `app.organisation_members.status` (migration `0033`)
 
 | Column   | Type                               | Classification | Notes                              |
 | -------- | ---------------------------------- | -------------- | ---------------------------------- |
@@ -97,7 +97,7 @@ The short form does not apply: the chunk adds a migration, columns on membership
 
 - Existing rows become `active` through the default. Expand-only. No timestamp or actor column: the audit row records who and when.
 
-### `app.custom_roles.name` and `app.custom_roles.description` (migration `0031`)
+### `app.custom_roles.name` and `app.custom_roles.description` (migration `0033`)
 
 | Column        | Type       | Classification | Notes                                                                                                                                  |
 | ------------- | ---------- | -------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
@@ -106,11 +106,11 @@ The short form does not apply: the chunk adds a migration, columns on membership
 
 - Staff-written text about a role, never about a person. Null for roles created before this chunk; the API requires both on create and update. The unique index starts with `org_id` (AGENTS.md review checklist). Nothing filters or sorts on them in SQL except the uniqueness check, and they are not encrypted.
 
-### `app.user_role_communities(p_user_id)` (migration `0031`, `CREATE OR REPLACE`)
+### `app.user_role_communities(p_user_id)` (migration `0033`, `CREATE OR REPLACE`)
 
 - Both branches (community grants, and organisation grants expanded through `platform.communities`) gain one condition: the grant counts only where the user's `app.organisation_members` row in that organisation has `status = 'active'`. It reads `app.organisation_members` through the existing `organisation_members_definer_read` policy (`0025:25`). Everything else ADR 0026 records stays.
 
-### `app.remove_organisation_member(p_user_id uuid)` (migration `0031`, O2)
+### `app.remove_organisation_member(p_user_id uuid)` (migration `0033`, O2)
 
 - Definer pattern of ADR 0020, 0021, 0023 and 0026: owned by `migrator`, `SECURITY DEFINER`, `SET search_path = pg_catalog, app`, `REVOKE ALL … FROM PUBLIC`, `EXECUTE` to `app` only. Raises on a null argument.
 - **Bound to the caller's organisation, the opposite of ADR 0026's function:** it raises with its own message (`remove_organisation_member needs a tenant scope`) unless both `app.org_id` and `app.community_id` are set and non-empty (the route always runs scoped to a community, and the tables' `community_isolation` policies, which are `TO public` and so apply to `migrator` too, cast `app.community_id` to `uuid`). Every statement has `org_id = current_setting('app.org_id')::uuid`. It never filters on `app.community_id`, so it reaches every community of that organisation and no other organisation.
@@ -119,9 +119,9 @@ The short form does not apply: the chunk adds a migration, columns on membership
   - `app.user_links`: a new `user_links_definer_read` `FOR SELECT TO migrator USING (org_id = current_setting('app.org_id')::uuid)` (without it the function cannot see links in other communities, deletes nothing there, and then fails on `user_links_member_fk`). Unlike `0030`'s `USING (true)` read policies, every policy this chunk adds is limited to the transaction's organisation (project owner condition, O2).
   - `app.community_role_grants` and `app.user_links`: a new `…_definer_delete` `FOR DELETE TO migrator USING (org_id = current_setting('app.org_id')::uuid)`.
   - Every table keeps `FORCE ROW LEVEL SECURITY`. Nothing changes for `app` or `PUBLIC`.
-- **Column grants.** `app` has no `UPDATE` on either table (`0019:58`, `0007:83`), so `0031` grants only the new columns: `GRANT UPDATE (status) ON app.organisation_members TO app` and `GRANT UPDATE (name, description) ON app.custom_roles TO app`, the repository's column-grant pattern (`0019:60`, `0021:6`, `0028:18`). `app` still cannot update `key`, `source` or any other column.
-- **Other definers.** The new `DELETE TO migrator` policies also apply to every other `migrator`-owned definer function. The existing ones (`0020`, `0021`, `0023`, `0025`, `0030`) never delete from `user_links`; `app.record_support_factor_reset` already deletes `community_role_grants` rows (`0025:169`) under its own organisation guard. ADR 0027 records this.
-- **One caller.** A repository scan test allows the name `remove_organisation_member` only in migration `0031` and in `modules/core/access/infrastructure/member-removal.ts` (the scan test file excludes itself), as ADR 0026 limited `user_role_communities` (`apps/api/src/ops-isolation.test.ts`, b2 pin 26 at `:260`).
+- **Column grants.** `app` has no `UPDATE` on either table (`0019:58`, `0007:83`), so `0033` grants only the new columns: `GRANT UPDATE (status) ON app.organisation_members TO app` and `GRANT UPDATE (name, description) ON app.custom_roles TO app`, the repository's column-grant pattern (`0019:60`, `0021:6`, `0028:18`). `app` still cannot update `key`, `source` or any other column.
+- **Other definers.** The new `DELETE TO migrator` policies also apply to every other `migrator`-owned definer function. The existing ones (`0020`, `0021`, `0023`, `0025`, `0030`) never delete from `user_links`; `app.record_support_factor_reset` already deletes `community_role_grants` rows (`0025:169`) under its own organisation guard. ADR 0029 records this.
+- **One caller.** A repository scan test allows the name `remove_organisation_member` only in migration `0033` and in `modules/core/access/infrastructure/member-removal.ts` (the scan test file excludes itself), as ADR 0026 limited `user_role_communities` (`apps/api/src/ops-isolation.test.ts`, b2 pin 26 at `:260`).
 - The authorisation (D2), self check, fresh check and audit stay in TypeScript, in the same transaction, before the call.
 
 Manifest: `modules/core/access/module.manifest.ts` `dataClasses` and `modules/core/access/domain/manifest.test.ts` gain `organisation_members.status`, `custom_roles.name` and `custom_roles.description` as `internal`, in the migration task.
@@ -219,16 +219,16 @@ Laravel source read at `d4ddcf41`: `resources/js/Pages/UsersRoles.jsx`, `CreateU
 
 ## Owner decisions (§12, project owner)
 
-Answered by the project owner on 2026-12-08: **(a) on O1, O2 and O3, and ADR 0027**, with these conditions, each written into this spec where it applies and pinned in the plan:
+Answered by the project owner on 2026-12-08: **(a) on O1, O2 and O3, and ADR 0029**, with these conditions, each written into this spec where it applies and pinned in the plan:
 
 - O1: the status rule in every grant and role reader: `holdsPermission`, `isCommunityAdmin` (`community-admin.ts`), `loadDirectory`/`allows()`, `loadActor`, `holdsAnyGrant`, `authoriseSecondFactorReset` (actor side) and `app.user_role_communities`; `last_owner` counts active owners, under `lockOrganisation`.
 - O2: the definer hardening of ADR 0020, 0021 and 0023 (owned by `migrator`, `SET search_path = pg_catalog, app`, `REVOKE ALL … FROM PUBLIC`, `GRANT EXECUTE … TO app`, fail closed when `app.org_id` is unset); every new `migrator` policy limited to `org_id = current_setting('app.org_id')::uuid`; grants and `user_links` deleted before `organisation_members`; the single-caller repository test.
 - O3: the dropped admin email edit recorded in the Laravel parity table.
 
 - **O1. Deactivation per organisation, sessions left alone.** (a) `organisation_members.status`; every grant reader ignores a deactivated member, and so will any future link or guardian reader; sessions are not ended and sign-in is not blocked, because a core account can belong to other organisations; the organisation refuses the member at the next request; only `org_owner` and `org_admin` may deactivate. Changes Laravel's account-wide block, its token deletion and its "Users & Roles Management" permission. Rejected: (b) an account-wide flag in `identity` (one organisation would lock a person out of the others); (c) end every tenant session as well (signs the person out of other organisations, and adds nothing: the next request is refused anyway). **Answered: (a).**
-- **O2. Remove through a fourth definer function, bound to the caller's organisation.** (a) `app.remove_organisation_member(p_user_id)`, with a `SELECT` policy to `migrator` on `user_links` and `DELETE` policies to `migrator` on `community_role_grants` and `user_links` limited to `org_id = current_setting('app.org_id')`, one caller, so one transaction removes the member from every community of the organisation. Rejected: (b) remove from this community only and keep the membership (the person stays a member with nothing, and other communities keep their roles); (c) one transaction per community from the route (not atomic: a failure leaves a half-removed member). Records ADR 0027. **Answered: (a).**
+- **O2. Remove through a fourth definer function, bound to the caller's organisation.** (a) `app.remove_organisation_member(p_user_id)`, with a `SELECT` policy to `migrator` on `user_links` and `DELETE` policies to `migrator` on `community_role_grants` and `user_links` limited to `org_id = current_setting('app.org_id')`, one caller, so one transaction removes the member from every community of the organisation. Rejected: (b) remove from this community only and keep the membership (the person stays a member with nothing, and other communities keep their roles); (c) one transaction per community from the route (not atomic: a failure leaves a half-removed member). Records ADR 0029. **Answered: (a).**
 - **O3. Another user's sign-in email is not editable on Users & Roles.** (a) Drop it: changing someone else's sign-in address hands their account to whoever owns the new address; a person changes their own in Profile Settings (B3). Rejected: (b) an admin email change with a confirmation sent to both addresses (a new flow, its own chunk). **Answered: (a).**
 
 ## Out-of-band
 
-No legal sign-off. Architecture change: ADR 0027 (O1, O2, O3), and architecture §11.1 "Organisation membership" gains the status and the removal function. No new subprocessor, AWS resource or cost. Staging stays parked; the next milestone proof (lane A) covers edit role, deactivate, reactivate and remove on the staging hostname.
+No legal sign-off. Architecture change: ADR 0029 (O1, O2, O3), and architecture §11.1 "Organisation membership" gains the status and the removal function. No new subprocessor, AWS resource or cost. Staging stays parked; the next milestone proof (lane A) covers edit role, deactivate, reactivate and remove on the staging hostname.
