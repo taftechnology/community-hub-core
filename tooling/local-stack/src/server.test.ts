@@ -187,6 +187,22 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
     expect(stack.sink.newestCode(email)).toMatch(/^[0-9]{8}$/);
   });
 
+  it("seeds the Growth plan with its lookup key, once however often the seed runs", async () => {
+    await seedBilling(stack.platform, stack.stripe.port);
+    await seedBilling(stack.platform, stack.stripe.port);
+    const growth = await stack.platform<
+      { stripe_lookup_key: string | null; trial_eligible: boolean }[]
+    >`select stripe_lookup_key, trial_eligible from platform.plans where key = 'growth'`;
+    expect(growth).toEqual([{ stripe_lookup_key: "growth_monthly", trial_eligible: false }]);
+    const keys = async (plan: string) =>
+      (
+        await stack.platform<{ entitlement_key: string }[]>`
+          select e.entitlement_key from platform.plan_entitlements e join platform.plans p on p.id = e.plan_id where p.key = ${plan} order by 1`
+      ).map((r) => r.entitlement_key);
+    expect(await keys("growth")).toEqual(await keys("starter"));
+    expect(await stack.stripe.port.findPriceByLookupKey("growth_monthly")).not.toBeNull();
+  });
+
   it("takes a fake checkout from seed to an active subscription the status route reports", async () => {
     await seedBilling(stack.platform, stack.stripe.port);
     // Checkout refuses to start without a one-time Price under `setup_fee`, tagged `setup_fee`.
