@@ -352,3 +352,10 @@ These shape the later spec. **The project owner left them open until A6b starts 
 ## Amendments after approval
 
 R1 (2026-12-09, second review H1 and M2): a checkout claim lives as long as the session it may create and is kept on an unknown Stripe outcome, so two fee-bearing sessions cannot both be payable. In that rare case an organisation waits up to 35 minutes to retry. The setup fee is also recorded from a paid session when the subscription link answers duplicate.
+
+R2 (2026-12-09, independent check findings 3, 4, 6 and 7):
+
+- Before Checkout takes over an expired slot that holds a real session, it reads that session from Stripe. A paid session answers `409 checkout_open`; a failed read answers `503` and claims nothing.
+- Tag, Sync Record and Checkout refuse a Price whose interval does not fit its key: plan Prices are recurring, the setup-fee Price is one-time (`unsupported_price`, or `503` in Checkout).
+- A change whose replayed Price does not hold the lookup key answers `stripe_ahead` and records nothing.
+- `POST /v1/ops/billing/prices/list` returns up to the last 10 history rows per key, newest first, and **Plans and prices** shows them under each row. The operator's user ID is in the answer but not on the screen.

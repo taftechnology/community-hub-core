@@ -60,6 +60,8 @@ The project owner decided Q1 to Q9 as recommended on 2026-12-06. This ADR record
    - A claim lasts as long as the session it may create (35 minutes), so a timeout, a lost connection or a crash cannot free the slot while a payable session may exist.
    - The claim is released at once only when no session can exist: a failure before Stripe is called, or a definite Stripe refusal. After a create whose outcome is unknown, the claim is kept. After a session is made but not stored, it is released only if the session was expired and the claim is still ours.
    - A session created after its claim was taken over is expired.
+   - Before an expired slot is taken over, the session it held is read from Stripe. If that session was paid (its webhook is late), Checkout answers `checkout_open`; if Stripe cannot be read, it answers `503`.
+   - A plan Price must be recurring and the setup-fee Price one-time. Tag, Sync and Checkout refuse a Price whose interval does not fit its key, so the fee can never be charged monthly.
    - So the fee cannot be paid twice through two sessions.
 7. **Superseded Prices stay active (Q9).** A Price is never deleted or archived in Stripe. A6b moves clients off old Prices.
 8. **Every console action is an operator event.**
