@@ -8,12 +8,14 @@ import { createPlaintextDirectSql, createPlaintextPlatformSql } from "@community
 import { setPlanBilling, upsertPlan } from "@community-hub/entitlements";
 import type { Sql, TransactionSql } from "postgres";
 
-import { setMode } from "./accounts.js";
+import { readAccountPriceInfo, setMode } from "./accounts.js";
 import {
   appendPlanPrice,
   latestPlanPrice,
+  planPriceByStripeId,
   planPriceHistory,
   subscriptionsOnOlderPrice,
+  subscriptionsWithUnknownPrice,
 } from "./plan-prices.js";
 import { productFor, recordProduct } from "./stripe-products.js";
 
@@ -261,6 +263,59 @@ describe("plan price history and product store integration", () => {
       });
       await createAccount(tx, { lookupKey: "growth_monthly", priceId: token("price") });
       expect(await subscriptionsOnOlderPrice(tx, "setup_fee")).toBe(0);
+    });
+  });
+
+  it("counts self-serve accounts with no recorded Price, and finds a row by its Stripe Price", async () => {
+    await rolledBack(platformSql, async (tx) => {
+      const before = await subscriptionsWithUnknownPrice(tx, "growth");
+      await createAccount(tx, { lookupKey: "growth_monthly", priceId: null });
+      await createAccount(tx, { lookupKey: "growth_monthly", priceId: null });
+      // Not counted: a known Price, invoiced, another plan.
+      await createAccount(tx, { lookupKey: "growth_monthly", priceId: token("price") });
+      await createAccount(tx, { lookupKey: "growth_monthly", priceId: null, mode: "invoiced" });
+      await createAccount(tx, { lookupKey: "starter_monthly", priceId: null });
+      expect(await subscriptionsWithUnknownPrice(tx, "growth")).toBe(before + 2);
+      expect(await subscriptionsWithUnknownPrice(tx, "setup_fee")).toBe(0);
+
+      const priceId = token("price_find");
+      const row = await appendPlanPrice(tx, {
+        priceKey: "starter",
+        amountMinor: 1234,
+        stripePriceId: priceId,
+        previousStripePriceId: null,
+        reason: "tagged",
+        operatorUserId: operator,
+        createdAt: new Date("2099-12-01T00:00:00.000Z"),
+      });
+      expect(await planPriceByStripeId(tx, priceId)).toEqual(row);
+      expect(await planPriceByStripeId(tx, token("price_none"))).toBeNull();
+    });
+  });
+
+  it("reads the recorded Price and the setup fee time of an account, or null with no row", async () => {
+    await rolledBack(platformSql, async (tx) => {
+      const orgId = newId();
+      await tx`
+        insert into platform.organisations (id, slug, region, kind)
+        values (${orgId}::uuid, ${`org-${orgId.replaceAll("-", "")}`}, 'au', 'explicit')
+      `;
+      expect(await readAccountPriceInfo(tx as unknown as Sql, orgId)).toBeNull();
+      await setMode(tx as unknown as Sql, orgId, "self_serve");
+      expect(await readAccountPriceInfo(tx as unknown as Sql, orgId)).toEqual({
+        stripePriceId: null,
+        setupFeePaidAt: null,
+      });
+      const paidAt = new Date("2099-12-02T00:00:00.000Z");
+      await tx`
+        update platform.billing_accounts
+        set stripe_price_id = 'price_info_1', setup_fee_paid_at = ${paidAt}
+        where organisation_id = ${orgId}::uuid
+      `;
+      expect(await readAccountPriceInfo(tx as unknown as Sql, orgId)).toEqual({
+        stripePriceId: "price_info_1",
+        setupFeePaidAt: paidAt,
+      });
     });
   });
 

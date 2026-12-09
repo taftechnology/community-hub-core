@@ -132,3 +132,41 @@ export async function subscriptionsOnOlderPrice(
   `;
   return Number(rows[0]!.count);
 }
+
+/**
+ * `self_serve` accounts on this plan that have no recorded Price yet. Their Price is learned from
+ * their next subscription webhook, so the console shows them apart from the older-Price count.
+ */
+export async function subscriptionsWithUnknownPrice(
+  sql: Sql | TransactionSql,
+  priceKey: PlanPriceKey,
+): Promise<number> {
+  if (priceKey === "setup_fee") {
+    return 0;
+  }
+  const rows = await sql<{ count: string }[]>`
+    select count(*)::text as count
+    from platform.billing_accounts a
+    join platform.plans p on p.stripe_lookup_key = a.plan_lookup_key
+    where p.key = ${priceKey}
+      and a.mode = 'self_serve'
+      and a.stripe_price_id is null
+  `;
+  return Number(rows[0]!.count);
+}
+
+/** The history row that recorded this Stripe Price, or null when none did. */
+export async function planPriceByStripeId(
+  sql: Sql | TransactionSql,
+  stripePriceId: string,
+): Promise<PlanPrice | null> {
+  const rows = await sql<PlanPriceRow[]>`
+    select id, price_key, amount_minor, currency, stripe_price_id,
+      previous_stripe_price_id, reason, operator_user_id, created_at
+    from platform.plan_prices
+    where stripe_price_id = ${stripePriceId}
+    order by created_at desc, id desc
+    limit 1
+  `;
+  return rows[0] ? toPlanPrice(rows[0]) : null;
+}

@@ -113,11 +113,11 @@ function supported(price: StripePrice): price is StripePrice & { unitAmount: num
   );
 }
 
-type StripeFailure = "stripe_failed" | "stripe_unknown";
+export type StripeFailure = "stripe_failed" | "stripe_unknown";
 
 // A refusal from Stripe (we know nothing was created) is told apart from an answer that
 // never came (Stripe may have created the Price). Anything unrecognised counts as unknown.
-function classifyStripeError(error: unknown): StripeFailure {
+export function classifyStripeError(error: unknown): StripeFailure {
   if (error instanceof BillingUnavailable) {
     switch (error.code) {
       case "BILLING_KEY_UNAVAILABLE":

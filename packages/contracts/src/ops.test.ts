@@ -4,6 +4,22 @@ import { describe, expect, it } from "vitest";
 
 import {
   activatedResponse,
+  OPS_BILLING_ERROR_CODES,
+  opsBillingErrorResponse,
+  opsBillingOrganisationApplyTaxRateBody,
+  opsBillingOrganisationGetBody,
+  opsBillingOrganisationGetResponse,
+  opsBillingOrganisationSetupFeePaidBody,
+  opsBillingPricesChangeBody,
+  opsBillingPricesCreateBody,
+  opsBillingPricesListBody,
+  opsBillingPricesSyncBody,
+  opsBillingPricesSyncRecordBody,
+  opsBillingPricesTagBody,
+  opsBillingSettingsChangeBody,
+  opsBillingSettingsGetBody,
+  opsBillingOptionsBody,
+  opsBillingPricesListResponse,
   OPERATOR_ACTION_LABELS,
   OPERATOR_ROLE_KEYS,
   operatorActionLabel,
@@ -1161,5 +1177,173 @@ describe("ops operator schemas", () => {
       expect(operatorActionLabel(action)).not.toBe(action);
     }
     expect(operatorActionLabel("a_future_action")).toBe("a_future_action");
+  });
+});
+
+describe("the plan price and GST contracts", () => {
+  const ticket = { ticketReference: "SUP-1234" };
+  const passkey = {
+    credentialId: "AQ",
+    clientDataJSON: "AQ",
+    authenticatorData: "AQ",
+    signature: "AQ",
+  };
+  const org = "22222222-2222-4222-8222-222222222222";
+  const change = {
+    priceKey: "starter",
+    amountMinor: 22050,
+    expectedCurrentPriceId: "price_abc123",
+    ...ticket,
+    assertion: passkey,
+  };
+
+  it("pins the amount: an integer from 1 to 10,000,000 cents (setting 3)", () => {
+    for (const amountMinor of [1, 22050, 10_000_000]) {
+      expect(opsBillingPricesChangeBody.safeParse({ ...change, amountMinor }).success).toBe(true);
+      expect(
+        opsBillingPricesCreateBody.safeParse({
+          priceKey: "setup_fee",
+          amountMinor,
+          ...ticket,
+          assertion: passkey,
+        }).success,
+      ).toBe(true);
+    }
+    for (const amountMinor of [0, -1, 10_000_001, 150.5, "200", null, Number.NaN]) {
+      expect(opsBillingPricesChangeBody.safeParse({ ...change, amountMinor }).success).toBe(false);
+      expect(
+        opsBillingPricesCreateBody.safeParse({
+          priceKey: "growth",
+          amountMinor,
+          ...ticket,
+          assertion: passkey,
+        }).success,
+      ).toBe(false);
+    }
+  });
+
+  it("pins the GST rate: an integer from 0 to 5,000 basis points", () => {
+    const body = { gstRateBps: 1000, pricesIncludeGst: false, ...ticket, assertion: passkey };
+    expect(opsBillingSettingsChangeBody.safeParse(body).success).toBe(true);
+    expect(opsBillingSettingsChangeBody.safeParse({ ...body, gstRateBps: 0 }).success).toBe(true);
+    expect(opsBillingSettingsChangeBody.safeParse({ ...body, gstRateBps: 5000 }).success).toBe(
+      true,
+    );
+    for (const gstRateBps of [-1, 5001, 10.5, "1000"]) {
+      expect(opsBillingSettingsChangeBody.safeParse({ ...body, gstRateBps }).success).toBe(false);
+    }
+    expect(
+      opsBillingSettingsChangeBody.safeParse({ ...body, pricesIncludeGst: "no" }).success,
+    ).toBe(false);
+  });
+
+  it("every write needs a ticket in the fixed format and a passkey assertion", () => {
+    const writes: [string, { safeParse(data: unknown): { success: boolean } }, object][] = [
+      ["tag", opsBillingPricesTagBody, {}],
+      ["change", opsBillingPricesChangeBody, change],
+      ["create", opsBillingPricesCreateBody, { priceKey: "starter", amountMinor: 100 }],
+      [
+        "sync record",
+        opsBillingPricesSyncRecordBody,
+        { priceKey: "growth", stripePriceId: "price_1" },
+      ],
+      ["settings", opsBillingSettingsChangeBody, { gstRateBps: 1000, pricesIncludeGst: false }],
+      ["apply tax rate", opsBillingOrganisationApplyTaxRateBody, { organisationId: org }],
+      ["setup fee paid", opsBillingOrganisationSetupFeePaidBody, { organisationId: org }],
+    ];
+    for (const [name, schema, rest] of writes) {
+      const valid = { ...rest, ...ticket, assertion: passkey };
+      expect(schema.safeParse(valid).success, name).toBe(true);
+      expect(schema.safeParse({ ...valid, extra: 1 }).success, `${name} extra`).toBe(false);
+      for (const missing of ["ticketReference", "assertion"]) {
+        const without: Record<string, unknown> = { ...valid };
+        delete without[missing];
+        expect(schema.safeParse(without).success, `${name} without ${missing}`).toBe(false);
+      }
+      for (const ticketReference of ["", "ab", "has space", "x".repeat(33), "SUP_1234", 7]) {
+        expect(
+          schema.safeParse({ ...valid, ticketReference }).success,
+          `${name} ${ticketReference}`,
+        ).toBe(false);
+      }
+    }
+  });
+
+  it("the price key is the enum, and the IDs are well formed", () => {
+    expect(
+      opsBillingPricesChangeBody.safeParse({ ...change, priceKey: "enterprise" }).success,
+    ).toBe(false);
+    expect(
+      opsBillingPricesChangeBody.safeParse({ ...change, expectedCurrentPriceId: "" }).success,
+    ).toBe(false);
+    expect(
+      opsBillingPricesChangeBody.safeParse({ ...change, expectedCurrentPriceId: "price 1;--" })
+        .success,
+    ).toBe(false);
+    expect(opsBillingOrganisationGetBody.safeParse({ organisationId: org }).success).toBe(true);
+    expect(opsBillingOrganisationGetBody.safeParse({ organisationId: "x" }).success).toBe(false);
+    expect(opsBillingOrganisationGetBody.safeParse({ organisationId: org, extra: 1 }).success).toBe(
+      false,
+    );
+  });
+
+  it("the read and option bodies are empty and strict", () => {
+    for (const schema of [
+      opsBillingPricesListBody,
+      opsBillingPricesSyncBody,
+      opsBillingSettingsGetBody,
+      opsBillingOptionsBody,
+    ]) {
+      expect(schema.safeParse({}).success).toBe(true);
+      expect(schema.safeParse({ extra: 1 }).success).toBe(false);
+    }
+  });
+
+  it("the answers are strict and the error list matches the spec", () => {
+    expect(
+      opsBillingPricesListResponse.safeParse({
+        prices: [
+          {
+            priceKey: "starter",
+            lookupKey: "starter_monthly",
+            latest: null,
+            olderPriceCount: 0,
+            unknownPriceCount: 0,
+          },
+        ],
+      }).success,
+    ).toBe(true);
+    const detail = {
+      organisationId: org,
+      state: "ok",
+      mode: "self_serve",
+      planKey: "starter",
+      quantity: 2,
+      stripePriceId: "price_1",
+      priceAmountMinor: 20000,
+      taxRateCurrent: true,
+      setupFeePaidAt: null,
+    };
+    expect(opsBillingOrganisationGetResponse.safeParse(detail).success).toBe(true);
+    expect(
+      opsBillingOrganisationGetResponse.safeParse({ ...detail, email: "a@b.test" }).success,
+    ).toBe(false);
+    for (const word of [
+      "price_busy",
+      "price_changed",
+      "stripe_ahead",
+      "same_amount",
+      "recorded_in_stripe_only",
+      "stripe_failed",
+      "stripe_unknown",
+      "not_tagged",
+      "price_exists",
+      "unsupported_price",
+      "already_paid",
+    ]) {
+      expect(OPS_BILLING_ERROR_CODES).toContain(word);
+      expect(opsBillingErrorResponse.safeParse({ error: word }).success).toBe(true);
+    }
+    expect(opsBillingErrorResponse.safeParse({ error: "boom" }).success).toBe(false);
   });
 });

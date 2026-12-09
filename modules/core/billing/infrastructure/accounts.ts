@@ -301,3 +301,24 @@ export async function markSetupFeePaid(
   `;
   return rows.length > 0;
 }
+
+export interface AccountPriceInfo {
+  // The Price of the client's subscription as last applied, or null until its next webhook.
+  readonly stripePriceId: string | null;
+  readonly setupFeePaidAt: Date | null;
+}
+
+/** The two columns the ops billing page shows beyond `BillingAccount`. Null when there is no row. */
+export async function readAccountPriceInfo(
+  sql: Sql,
+  organisationId: string,
+): Promise<AccountPriceInfo | null> {
+  const rows = await sql<{ stripe_price_id: string | null; setup_fee_paid_at: Date | null }[]>`
+    select stripe_price_id, setup_fee_paid_at
+    from platform.billing_accounts
+    where organisation_id = ${organisationId}::uuid
+    limit 1
+  `;
+  const row = rows[0];
+  return row ? { stripePriceId: row.stripe_price_id, setupFeePaidAt: row.setup_fee_paid_at } : null;
+}

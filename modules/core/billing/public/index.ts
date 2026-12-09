@@ -49,8 +49,10 @@ export {
   linkSubscription,
   markSetupFeePaid,
   readAccount,
+  readAccountPriceInfo,
   setAccountTaxRate,
   setMode,
+  type AccountPriceInfo,
   type BillingAccount,
   type LinkSubscriptionResult,
 } from "../infrastructure/accounts.js";
@@ -101,8 +103,10 @@ export {
 export {
   appendPlanPrice,
   latestPlanPrice,
+  planPriceByStripeId,
   planPriceHistory,
   subscriptionsOnOlderPrice,
+  subscriptionsWithUnknownPrice,
   type AppendPlanPriceInput,
   type PlanPrice,
   type PlanPriceKey,
@@ -127,6 +131,7 @@ export {
 
 export {
   changePrice,
+  classifyStripeError,
   createPrice,
   previewSync,
   recordSync,
@@ -141,6 +146,7 @@ export {
   type PriceOperationHooks,
   type PriceOperationResult,
   type RecordSyncInput,
+  type StripeFailure,
   type SyncRow,
   type TagResult,
   type TagStatus,
