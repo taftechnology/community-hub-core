@@ -273,6 +273,24 @@ describe("the cleanup list", () => {
     await cleanup.run();
     expect(order).toEqual(["third", "first"]);
   });
+
+  it("runs a step added after the stop began, at once and once, and a later run waits for it", async () => {
+    const order: string[] = [];
+    const cleanup = createCleanup();
+    cleanup.add(() => void order.push("first"));
+    const stopping = cleanup.run();
+    let finished = false;
+    cleanup.add(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+      order.push("late");
+      finished = true;
+    });
+    await stopping;
+    await cleanup.run();
+    expect(finished).toBe(true);
+    await cleanup.run();
+    expect(order).toEqual(["first", "late"]);
+  });
 });
 
 describe("the report", () => {

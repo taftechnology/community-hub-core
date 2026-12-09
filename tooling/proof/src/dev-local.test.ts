@@ -25,6 +25,7 @@ import {
   type VirtualCredential,
 } from "./dev-local.js";
 import { clearKnownValues } from "./filter.js";
+import type { Cleanup } from "./rehearse.js";
 import type { Out } from "./out.js";
 import { createLocalTarget } from "./target.js";
 
@@ -160,7 +161,12 @@ const OWNER = {
 const OPERATOR = { email: "operator-a1b2c3@ops.localhost", enrolmentCode: "A".repeat(32) };
 
 function world(
-  script: { start?: () => Promise<void>; launch?: () => Promise<void> } = {},
+  script: {
+    start?: (cleanup: Cleanup) => Promise<void>;
+    /** The fake registers no stop of its own: `start` does, when it chooses. */
+    noEarlyStop?: boolean;
+    launch?: () => Promise<void>;
+  } = {},
   options: Parameters<typeof devCommand>[0] = {},
 ) {
   const calls: string[] = [];
@@ -186,8 +192,10 @@ function world(
     async startStack(cleanup) {
       started += 1;
       calls.push("start");
-      cleanup.add(() => void calls.push("stopped"));
-      await script.start?.();
+      if (script.noEarlyStop !== true) {
+        cleanup.add(() => void calls.push("stopped"));
+      }
+      await script.start?.(cleanup);
       return stack;
     },
     launcher: {
@@ -201,7 +209,10 @@ function world(
       on: (event, listener) =>
         void (listeners.get(event) ?? listeners.set(event, new Set()).get(event))?.add(listener),
       off: (event, listener) => void listeners.get(event)?.delete(listener),
-      exit: (code) => void exits.push(code),
+      exit: (code) => {
+        exits.push(code);
+        calls.push(`exit ${code}`);
+      },
     },
     clock: {
       sleep: () => new Promise<void>((resolve) => void sleepers.push(resolve)),
@@ -385,19 +396,88 @@ describe("dev: stopping", () => {
     expect(w.calls).toEqual(["start", "browser-closed", "stopped"]);
   });
 
-  it("a signal while the stack is still starting brings down what started, then exits", async () => {
+  it("a signal while the stack is still starting brings down what started, then exits once the start has settled", async () => {
     let release: () => void = () => undefined;
     const w = world({ start: () => new Promise<void>((resolve) => (release = resolve)) });
     const done = w.run();
     await until(() => w.calls.includes("start"));
     w.fire("SIGINT");
     w.fire("SIGINT");
-    await until(() => w.exits.length > 0);
-    expect(w.calls).toEqual(["start", "stopped"]);
-    expect(w.exits).toEqual([130]);
+    await until(() => w.calls.includes("stopped"));
+    await settle();
+    expect(w.exits).toEqual([]);
     release();
-    await done;
+    await until(() => w.exits.length > 0);
+    expect(w.exits).toEqual([130]);
+    expect(await done).toBe(130);
     expect(w.calls.filter((call) => call === "stopped")).toEqual(["stopped"]);
+    expect(w.calls.includes("browser-closed")).toBe(false);
+  });
+
+  it("a signal while the browser is launching closes it once the launch settles, then exits", async () => {
+    let release: () => void = () => undefined;
+    const w = world({ launch: () => new Promise<void>((resolve) => (release = resolve)) });
+    const done = w.run();
+    await until(() => w.launched.length > 0);
+    w.fire("SIGINT");
+    await settle();
+    expect(w.exits).toEqual([]);
+    release();
+    await until(() => w.exits.length > 0);
+    expect(w.calls.filter((call) => call === "browser-closed")).toEqual(["browser-closed"]);
+    expect(w.calls.indexOf("browser-closed")).toBeLessThan(w.calls.indexOf("exit 130"));
+    expect(await done).toBe(130);
+  });
+
+  it("a stop registered after the signal is still run, once, before the exit", async () => {
+    let release: () => void = () => undefined;
+    const w = world({
+      noEarlyStop: true,
+      start: (cleanup) =>
+        new Promise<void>((resolve) => {
+          release = () => {
+            cleanup.add(() => void w.calls.push("late-stop"));
+            resolve();
+          };
+        }),
+    });
+    const done = w.run();
+    await until(() => w.calls.includes("start"));
+    w.fire("SIGINT");
+    await settle();
+    expect(w.exits).toEqual([]);
+    release();
+    await until(() => w.exits.length > 0);
+    expect(w.calls.filter((call) => call === "late-stop")).toEqual(["late-stop"]);
+    expect(w.exits).toEqual([130]);
+    expect(w.calls.indexOf("late-stop")).toBeLessThan(w.calls.indexOf("exit 130"));
+    expect(await done).toBe(130);
+    expect(w.calls.filter((call) => call === "late-stop")).toHaveLength(1);
+  });
+
+  it("a start that fails after the signal still has its late stop run, then exits 130", async () => {
+    let fail: () => void = () => undefined;
+    const w = world({
+      noEarlyStop: true,
+      start: (cleanup) =>
+        new Promise<void>((_resolve, reject) => {
+          fail = () => {
+            cleanup.add(() => void w.calls.push("late-stop"));
+            reject(new LocalStackError("docker", "docker is not installed or not running"));
+          };
+        }),
+    });
+    const done = w.run();
+    await until(() => w.calls.includes("start"));
+    w.fire("SIGTERM");
+    await settle();
+    expect(w.exits).toEqual([]);
+    fail();
+    await until(() => w.exits.length > 0);
+    expect(w.calls.filter((call) => call === "late-stop")).toEqual(["late-stop"]);
+    expect(w.calls.indexOf("late-stop")).toBeLessThan(w.calls.indexOf("exit 130"));
+    expect(w.exits).toEqual([130]);
+    expect(await done).toBe(130);
   });
 });
 

@@ -19,7 +19,11 @@ import type { ProofTarget } from "./target.js";
 /** The journey the self-check of resume starts from. */
 export const RESUME_SELF_CHECK = "people-family";
 
-/** Things to stop, last added first, once. A step that fails does not stop the others. */
+/**
+ * Things to stop, last added first, once. A step that fails does not stop the others. A step added
+ * after `run` has begun (something still starting when the stop was asked for) is run as soon as it
+ * is added, once, and a later `run()` waits for it.
+ */
 export interface Cleanup {
   add(step: () => void | Promise<void>): void;
   run(): Promise<void>;
@@ -27,22 +31,34 @@ export interface Cleanup {
 
 export function createCleanup(): Cleanup {
   const steps: (() => void | Promise<void>)[] = [];
+  const late: Promise<void>[] = [];
   let running: Promise<void> | undefined;
+  const attempt = async (step: () => void | Promise<void>): Promise<void> => {
+    try {
+      await step();
+    } catch {
+      // Keep going: the rest of the stack must still come down.
+    }
+  };
   return {
     add(step) {
-      steps.push(step);
+      if (running === undefined) {
+        steps.push(step);
+      } else {
+        late.push(attempt(step));
+      }
     },
-    run() {
+    async run() {
       running ??= (async () => {
         for (const step of steps.splice(0).reverse()) {
-          try {
-            await step();
-          } catch {
-            // Keep going: the rest of the stack must still come down.
-          }
+          await attempt(step);
         }
       })();
-      return running;
+      await running;
+      // Steps added while the stop was under way, or after it.
+      while (late.length > 0) {
+        await Promise.all(late.splice(0));
+      }
     },
   };
 }

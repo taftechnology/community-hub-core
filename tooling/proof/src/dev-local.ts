@@ -377,6 +377,17 @@ export async function devCommand(
   const stopped = new Promise<void>((resolve) => {
     stop = resolve;
   });
+  // The start-up steps in flight (the stack, the browser). A signal waits for them to settle.
+  const inFlight = new Set<Promise<unknown>>();
+  const track = <T>(step: Promise<T>): Promise<T> => {
+    const settled = step.then(
+      () => undefined,
+      () => undefined,
+    );
+    inFlight.add(settled);
+    void settled.then(() => inFlight.delete(settled));
+    return step;
+  };
   // Both signals do the same thing, once. A second one finds the work already under way.
   const onSignal = (): void => {
     if (signalled) {
@@ -386,8 +397,15 @@ export async function devCommand(
     if (up) {
       stop();
     } else {
-      // Still starting: what has started comes down, then the process ends.
-      void cleanup.run().finally(() => deps.proc.exit(130));
+      // Still starting: what is up comes down now, a step still in flight is waited for, what it
+      // registered meanwhile is stopped too (see Cleanup), and only then does the process end.
+      void (async (): Promise<void> => {
+        await cleanup.run();
+        while (inFlight.size > 0) {
+          await Promise.all([...inFlight]);
+        }
+        await cleanup.run();
+      })().finally(() => deps.proc.exit(130));
     }
   };
   deps.proc.on("SIGINT", onSignal);
@@ -397,14 +415,20 @@ export async function devCommand(
     try {
       // The names are checked before anything starts, here as well as in the stack itself.
       assertLocalHostnames({ ...LOCAL_HOSTNAMES, ...options.hostnames });
-      stack = await deps.startStack(cleanup, out, options.hostnames);
+      stack = await track(deps.startStack(cleanup, out, options.hostnames));
     } catch (error) {
+      if (signalled) {
+        return 130;
+      }
       const word = wordFor(error);
       if (word === undefined) {
         throw error;
       }
       out.log(word);
       return 1;
+    }
+    if (signalled) {
+      return 130;
     }
     out.log("stack: ready");
     registerSecretValue(stack.owner.setupCode);
@@ -416,17 +440,26 @@ export async function devCommand(
     let browser: DevBrowser;
     let context: DevContext;
     try {
-      browser = await deps.launcher.launch(
-        launchOptionsFor(stack.target, stack.trustedCertificates),
+      browser = await track(
+        deps.launcher.launch(launchOptionsFor(stack.target, stack.trustedCertificates)),
       );
       const opened = browser;
       let closing: Promise<void> | undefined;
       cleanup.add(() => (closing ??= opened.close()));
       browser.on("disconnected", stop);
-      context = await browser.newContext(contextOptionsFor(stack.target));
+      if (signalled) {
+        return 130;
+      }
+      context = await track(browser.newContext(contextOptionsFor(stack.target)));
     } catch {
+      if (signalled) {
+        return 130;
+      }
       out.log("chrome");
       return 1;
+    }
+    if (signalled) {
+      return 130;
     }
     const devices = createPasskeyDevices(stack.hostnames.ops);
     const sessions = new Map<string, DevCdpSession>();
