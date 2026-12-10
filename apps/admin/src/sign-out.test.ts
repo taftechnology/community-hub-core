@@ -6,9 +6,10 @@ import {
   readSignOutHandle,
   storeSignOutHandle,
 } from "./directory";
-import { defaultClear, signOut, type SignOutDeps } from "./sign-out";
+import { defaultClear, signOut, signOutEverywhere, type SignOutDeps } from "./sign-out";
 
 const FAKE_HANDLE = "fake-" + "handle-1";
+const FAKE_TOKEN = "fake-" + "access-token-1";
 const FAKE_AUTH = "https://au.auth.example.test";
 const FAKE_API = "https://au.api.example.test";
 const SIGNOUT_HANDLE_KEY = "community-hub.signout-handle";
@@ -257,5 +258,78 @@ describe("sign-out", () => {
     } finally {
       sessionStorage.removeItem = originalRemove;
     }
+  });
+
+  describe("signOutEverywhere", () => {
+    for (const status of [204, 401] as const) {
+      it(`calls POST /v1/account/sessions/end-all, clears tokens, and goes to /sign-in?signout=everywhere on ${status}`, async () => {
+        const fetchSpy = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status }));
+
+        const result = await signOutEverywhere({
+          fetch: fetchSpy,
+          navigate: recordNavigate,
+        });
+
+        expect(result).toEqual({ ok: true });
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        const [url, init] = fetchSpy.mock.calls[0] ?? [];
+        expect(url).toBe(`${FAKE_API}/v1/account/sessions/end-all`);
+        expect(init?.method).toBe("POST");
+        expect(init?.cache).toBe("no-store");
+        expect(init?.body).toBe("{}");
+        const headers = new Headers(init?.headers);
+        expect(headers.get("content-type")).toBe("application/json");
+        expect(headers.get("authorization")).toBe(`Bearer ${FAKE_TOKEN}`);
+
+        expect(navigatedUrls).toEqual(["/sign-in?signout=everywhere"]);
+        expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+        expect(sessionStorage.getItem(SIGNOUT_HANDLE_KEY)).toBeNull();
+        expect(sessionStorage.getItem(COMMUNITY_SLUG_KEY)).toBeNull();
+      });
+    }
+
+    for (const tc of [
+      { name: "500 response", impl: async () => new Response(null, { status: 500 }) },
+      { name: "503 response", impl: async () => new Response(null, { status: 503 }) },
+      {
+        name: "network error",
+        impl: async () => {
+          throw new Error("network disconnect");
+        },
+      },
+    ]) {
+      it(`returns { ok: false }, keeps tokens, and does not navigate on ${tc.name}`, async () => {
+        const fetchSpy = vi.fn<typeof globalThis.fetch>(tc.impl);
+
+        const result = await signOutEverywhere({
+          fetch: fetchSpy,
+          navigate: recordNavigate,
+        });
+
+        expect(result).toEqual({ ok: false });
+        expect(fetchSpy).toHaveBeenCalledOnce();
+        expect(navigatedUrls).toEqual([]);
+        expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBe(FAKE_TOKEN);
+        expect(sessionStorage.getItem(SIGNOUT_HANDLE_KEY)).toBe(FAKE_HANDLE);
+        expect(sessionStorage.getItem(COMMUNITY_SLUG_KEY)).toBe("parish-slug");
+      });
+    }
+
+    it("returns { ok: false } and keeps tokens when origins is undefined", async () => {
+      const fetchSpy = vi.fn<typeof globalThis.fetch>();
+
+      const result = await signOutEverywhere({
+        origins: undefined,
+        fetch: fetchSpy,
+        navigate: recordNavigate,
+      });
+
+      expect(result).toEqual({ ok: false });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(navigatedUrls).toEqual([]);
+      expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBe(FAKE_TOKEN);
+      expect(sessionStorage.getItem(SIGNOUT_HANDLE_KEY)).toBe(FAKE_HANDLE);
+      expect(sessionStorage.getItem(COMMUNITY_SLUG_KEY)).toBe("parish-slug");
+    });
   });
 });

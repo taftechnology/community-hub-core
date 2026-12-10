@@ -2,6 +2,7 @@ import {
   clearAccessToken,
   clearSignOutHandle,
   directoryOrigins,
+  readAccessToken,
   readSignOutHandle,
 } from "./directory";
 
@@ -12,6 +13,16 @@ export type SignOutDeps = {
   clear: () => void;
   navigate: (url: string) => void;
 };
+
+export type SignOutEverywhereDeps = {
+  fetch: typeof globalThis.fetch;
+  origins: ReturnType<typeof directoryOrigins>;
+  readToken: () => string | null;
+  clear: () => void;
+  navigate: (url: string) => void;
+};
+
+export type SignOutEverywhereResult = { ok: true } | { ok: false };
 
 export function defaultClear(): void {
   try {
@@ -75,4 +86,57 @@ export async function signOut(deps: Partial<SignOutDeps> = defaultDeps): Promise
   }
 
   resolved.navigate(confirmed ? "/sign-in" : "/sign-in?signout=unconfirmed");
+}
+
+export const defaultEverywhereDeps: SignOutEverywhereDeps = {
+  fetch: (...args) => Reflect.apply(globalThis.fetch, globalThis, args),
+  get origins() {
+    return directoryOrigins();
+  },
+  readToken: readAccessToken,
+  clear: defaultClear,
+  navigate: (url) => window.location.assign(url),
+};
+
+export async function signOutEverywhere(
+  deps: Partial<SignOutEverywhereDeps> = defaultEverywhereDeps,
+): Promise<SignOutEverywhereResult> {
+  const resolved = { ...defaultEverywhereDeps, ...deps };
+  const token = resolved.readToken();
+  let confirmed = false;
+
+  if (resolved.origins === undefined) {
+    confirmed = false;
+  } else if (token === null) {
+    confirmed = true;
+  } else {
+    try {
+      const performFetch = resolved.fetch;
+      const response = await performFetch(`${resolved.origins.api}/v1/account/sessions/end-all`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: "{}",
+        cache: "no-store",
+      });
+      confirmed = response.status === 204 || response.status === 401;
+    } catch {
+      confirmed = false;
+    }
+  }
+
+  if (!confirmed) {
+    return { ok: false };
+  }
+
+  try {
+    resolved.clear();
+  } catch {
+    // ignore
+  }
+
+  resolved.navigate("/sign-in?signout=everywhere");
+  return { ok: true };
 }

@@ -183,7 +183,7 @@ const REGISTER_OPTIONS = "POST /v1/auth/passkey/register/options";
 const REGISTER_VERIFY = "POST /v1/auth/passkey/register/verify";
 
 // Every call the page makes, answered by the handler keyed "METHOD /path". An unknown route is a 404.
-const SHELL_PATHS = ["/v1/access/capabilities", "/v1/billing/status"];
+const SHELL_PATHS = ["/v1/access/capabilities", "/v1/billing/status", "/v1/account/profile/read"];
 
 function installFetch(handlers: Record<string, Handler>): Call[] {
   const calls: Call[] = [];
@@ -197,7 +197,7 @@ function installFetch(handlers: Record<string, Handler>): Call[] {
       headers: new Headers(init?.headers),
       body: typeof init?.body === "string" ? (JSON.parse(init.body) as unknown) : undefined,
     };
-    // The shell itself asks for the capabilities and the billing status of the chosen community.
+    // The shell itself asks for the capabilities, billing status and account profile.
     // They are not the Security page's calls, which these tests list.
     if (!SHELL_PATHS.includes(call.path)) {
       calls.push(call);

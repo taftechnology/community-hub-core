@@ -10,6 +10,7 @@ import { readAccessToken } from "./directory";
 import { getInviteToken } from "./invite-token";
 import { labels } from "./labels";
 import { PeopleAccessProvider } from "./people-access";
+import { ProfileSettingsPage } from "./profile-settings";
 import { ScreenTitle } from "./screen-title";
 import { SecurityPage } from "./security";
 import { ShellLayout } from "./shell-layout";
@@ -87,6 +88,7 @@ export const router = createBrowserRouter([
     element: <ShellLayout />,
     children: [
       { index: true, element: <IndexPage /> },
+      { path: "profile", element: <ProfileSettingsPage /> },
       { path: "settings/general", element: <GeneralSettingsPage /> },
       { path: "settings/users", element: <UsersRolesPage /> },
       { path: "settings/security", element: <SecurityPage /> },

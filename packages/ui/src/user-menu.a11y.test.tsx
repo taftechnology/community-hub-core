@@ -65,5 +65,39 @@ describe("UserMenu a11y", () => {
       });
       expect(results.violations).toEqual([]);
     });
+
+    it(`passes axe with no violations in ${theme} mode when open with header and link items`, async () => {
+      document.documentElement.dataset.theme = theme;
+      const { container } = render(
+        <UserMenu
+          signedIn={true}
+          signInHref="/sign-in"
+          onSignOut={() => {}}
+          header={
+            <div>
+              <span>Ada Person</span>
+              <span>ada@example.test</span>
+            </div>
+          }
+          items={[{ href: "/profile", label: "Profile Settings" }]}
+          extraItems={
+            <UserMenuCheckboxItem checked={theme === "dark"} onCheckedChange={() => {}}>
+              Dark mode
+            </UserMenuCheckboxItem>
+          }
+        />,
+      );
+
+      const trigger = screen.getByRole("button", { name: "Account" });
+      fireEvent.click(trigger);
+      const popup = await screen.findByRole("menu");
+
+      const results = await axe.run([container, popup], {
+        rules: {
+          "color-contrast": { enabled: false },
+        },
+      });
+      expect(results.violations).toEqual([]);
+    });
   }
 });
