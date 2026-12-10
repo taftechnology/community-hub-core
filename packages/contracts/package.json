@@ -15,6 +15,10 @@
       "types": "./dist/access.d.ts",
       "import": "./dist/access.js"
     },
+    "./account": {
+      "types": "./dist/account.d.ts",
+      "import": "./dist/account.js"
+    },
     "./entitlements": {
       "types": "./dist/entitlements.d.ts",
       "import": "./dist/entitlements.js"

@@ -65,6 +65,7 @@ export const secondFactorEvents = identityRows.secondFactorEvents;
 export const supportResetRecords = identityRows.supportResetRecords;
 export const setupCodes = identityRows.setupCodes;
 export const sessionEvents = identityRows.sessionEvents;
+export const emailChanges = identityRows.emailChanges;
 
 const peopleRows = peopleTables(appNamespace, { encryptedColumn, blindIndexColumn });
 

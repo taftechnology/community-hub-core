@@ -8,7 +8,8 @@ export type SecondFactorNoticeKind =
   | "backup_codes_made"
   | "reset_by_admin"
   | "reset_by_support"
-  | "setup_code_issued";
+  | "setup_code_issued"
+  | "email_changed";
 
 export type SecondFactorNotice = {
   send(input: { to: string; kind: SecondFactorNoticeKind }): Promise<void>;

@@ -14,6 +14,7 @@ import {
 } from "./session-events.js";
 
 const CONTEXT = { key_kind: "identity", region: "au", key_version: "1" } as const;
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACCESS_MS = 15 * 60 * 1000;
 const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -26,6 +27,16 @@ export type SessionTokens = {
   accessToken: string;
   refreshToken: string;
   expiresIn: number;
+};
+
+export type ReadSessionResult = {
+  userId: string;
+  sessionId: string;
+};
+
+export type RevokedSessionRow = {
+  kind: SessionKind;
+  refreshFamily: string;
 };
 
 /**
@@ -237,7 +248,7 @@ export async function readSession(
   kms: KmsPort,
   keyArn: string,
   input: { accessToken: string; now: Date; kinds?: readonly SessionKind[] },
-): Promise<{ userId: string } | null> {
+): Promise<ReadSessionResult | null> {
   const raw = decodeToken(input.accessToken);
   if (raw === null) {
     return null;
@@ -249,8 +260,8 @@ export async function readSession(
   const bidx = await bidxKey(sql, kms, keyArn);
   const accessHash = await hmac(bidx, "identity.access", raw);
   const now = input.now.toISOString();
-  const rows = await sql<{ user_id: string }[]>`
-    select user_id from identity.sessions
+  const rows = await sql<{ id: string; user_id: string }[]>`
+    select id, user_id from identity.sessions
     where access_hash = ${accessHash}
       and revoked_at is null
       and access_expires_at > ${now}::timestamptz
@@ -258,7 +269,7 @@ export async function readSession(
       and (kind <> 'tenant' or factor is not null)
   `;
   const row = rows[0];
-  return row === undefined ? null : { userId: row.user_id };
+  return row === undefined ? null : { userId: row.user_id, sessionId: row.id };
 }
 
 export async function readSessionWithKind(
@@ -502,16 +513,50 @@ export async function endOtherSessions(
   userId: string,
   keepSessionId: string,
   now?: Date,
-): Promise<void> {
+): Promise<RevokedSessionRow[]> {
   const revokedAt = now ? now.toISOString() : null;
-  await tx`
+  const rows = await tx<{ kind: SessionKind; refresh_family: string }[]>`
     update identity.sessions
     set revoked_at = coalesce(${revokedAt}::timestamptz, now())
     where user_id = ${userId}
       and id <> ${keepSessionId}
       and kind in ('tenant', 'second_factor')
       and revoked_at is null
+    returning kind, refresh_family
   `;
+  return rows.map((row) => ({ kind: row.kind, refreshFamily: row.refresh_family }));
+}
+
+/**
+ * Revokes all live tenant and second_factor sessions for a user under their
+ * `2fa:` lock, recording one `signed_out` session event per distinct family.
+ * Never touches other users or operator/enrolment sessions.
+ */
+export async function endAllTenantSessions(sql: Sql, userId: string, now: Date): Promise<void> {
+  if (typeof userId !== "string" || !UUID_REGEX.test(userId)) {
+    throw new IdentityError("invalid_input");
+  }
+  const nowIso = now.toISOString();
+  await sql.begin(async (tx) => {
+    await lockSecondFactor(tx, userId);
+    const revoked = await tx<{ kind: SessionKind; refresh_family: string }[]>`
+      update identity.sessions
+      set revoked_at = ${nowIso}::timestamptz
+      where user_id = ${userId}
+        and kind in ('tenant', 'second_factor')
+        and revoked_at is null
+      returning kind, refresh_family
+    `;
+    const families = new Set(revoked.map((row) => row.refresh_family));
+    for (const refreshFamily of families) {
+      await recordSessionEvent(tx, {
+        userId,
+        action: "signed_out",
+        refreshFamily,
+        occurredAt: now,
+      });
+    }
+  });
 }
 
 async function mintWithBidx(bidx: webcrypto.CryptoKey): Promise<{

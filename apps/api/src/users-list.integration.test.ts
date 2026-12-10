@@ -402,6 +402,7 @@ describe("users list integration", () => {
           personId,
           name: { given: "Morgan", family: "Finch" },
           email,
+          accountName: null,
           phone: "61491570006",
           minor: false,
           awaitingSetupCode: false,
@@ -577,6 +578,7 @@ describe("users list integration", () => {
       personId: null,
       name: null,
       email: orgUser.email,
+      accountName: null,
       phone: null,
       minor: false,
       awaitingSetupCode: false,
@@ -600,6 +602,7 @@ describe("users list integration", () => {
       personId: personC2Id,
       name: { given: "Robin", family: "Taylor" },
       email: orgUser.email,
+      accountName: null,
       phone: "61491570156",
       minor: false,
       awaitingSetupCode: false,
@@ -759,6 +762,7 @@ describe("users list integration", () => {
       personId: minorPersonId,
       name: null,
       email: null,
+      accountName: null,
       phone: null,
       minor: true,
       awaitingSetupCode: false,
@@ -804,6 +808,7 @@ describe("users list integration", () => {
       personId: null,
       name: null,
       email: null,
+      accountName: null,
       phone: null,
       minor: false,
       awaitingSetupCode: false,
@@ -923,6 +928,7 @@ describe("users list integration", () => {
       personId: null,
       name: null,
       email: null,
+      accountName: null,
       phone: null,
       minor: false,
       awaitingSetupCode: false,
@@ -1151,6 +1157,7 @@ describe("users list integration", () => {
       personId: minorPersonC2Id,
       name: null,
       email: null,
+      accountName: null,
       phone: null,
       minor: true,
       awaitingSetupCode: false,
@@ -1482,6 +1489,7 @@ describe("users list integration", () => {
       personId: null,
       name: null,
       email: null,
+      accountName: null,
       phone: null,
       minor: false,
       awaitingSetupCode: false,
@@ -1510,6 +1518,7 @@ describe("users list integration", () => {
       personId: null,
       name: null,
       email: owner.email,
+      accountName: null,
       phone: null,
       minor: false,
       awaitingSetupCode: false,
@@ -1660,7 +1669,11 @@ describe("users list integration", () => {
     );
     expect(granted.status).toBe(200);
 
-    const spy = vi.spyOn(identityApi, "readUserEmails");
+    await identityApi.updateOwnName(identity, kms, KEY_ARN, {
+      userId: member.userId,
+      name: "Community Two Member",
+    });
+    const spy = vi.spyOn(identityApi, "readUserProfiles");
     spy.mockClear();
     try {
       const res = await post(
@@ -1670,13 +1683,15 @@ describe("users list integration", () => {
         owner.bearer,
       );
       expect(res.status).toBe(200);
-      const body = (await res.json()) as ListUsersResponse;
+      const text = await res.text();
+      expect(text).not.toContain("Community Two Member");
+      const body = JSON.parse(text) as ListUsersResponse;
       const ids = body.users.map((user) => user.userId);
       expect(ids).toContain(owner.userId);
       expect(ids).not.toContain(member.userId);
-      const seen = spy.mock.calls.flatMap((call) => [...(call[3] as readonly string[])]);
-      expect(seen).toContain(owner.userId);
-      expect(seen).not.toContain(member.userId);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const seen = [...(spy.mock.calls[0]![3] as readonly string[])];
+      expect(seen).toEqual([owner.userId]);
     } finally {
       spy.mockRestore();
     }
@@ -1977,7 +1992,7 @@ describe("users list integration", () => {
     const fixture = await hiddenUsersFixture();
 
     const signIns = vi.spyOn(identityApi, "lastSignIns");
-    const emails = vi.spyOn(identityApi, "readUserEmails");
+    const emails = vi.spyOn(identityApi, "readUserProfiles");
     signIns.mockClear();
     emails.mockClear();
     try {
@@ -1998,11 +2013,173 @@ describe("users list integration", () => {
         expect(readForSignIns).not.toContain(fixture.minorLinked.userId);
         expect(readForSignIns).not.toContain(fixture.unreadableLinked.userId);
         expect(readForSignIns).toContain(fixture.visible.userId);
+        // The exact set: the owner, the visible member, the admin and the staff caller.
+        expect(readForEmails).toEqual(
+          [
+            fixture.owner.userId,
+            fixture.visible.userId,
+            fixture.admin.userId,
+            fixture.staff.userId,
+          ].sort(),
+        );
       }
     } finally {
       signIns.mockRestore();
       emails.mockRestore();
     }
+  });
+
+  it("task 5: a hidden or minor-linked user has accountName null for an admin and a non-admin caller, though an account name is stored", async () => {
+    const fixture = await hiddenUsersFixture();
+    const names = new Map<string, string>([
+      [fixture.minorLinked.userId, "Minor Linked Account"],
+      [fixture.unreadableLinked.userId, "Unreadable Linked Account"],
+      [fixture.visible.userId, "Visible Account"],
+      [fixture.staff.userId, "Staff Account"],
+    ]);
+    for (const [userId, name] of names) {
+      await identityApi.updateOwnName(identity, kms, KEY_ARN, { userId, name });
+    }
+
+    for (const caller of [fixture.admin, fixture.staff]) {
+      const res = await post(
+        API_HOSTNAME,
+        "/v1/access/users/list",
+        { communitySlug: fixture.tenant.slug },
+        caller.bearer,
+      );
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain("Minor Linked Account");
+      expect(text).not.toContain("Unreadable Linked Account");
+      const body = JSON.parse(text) as ListUsersResponse;
+      expect(listUsersResponse.safeParse(body).success).toBe(true);
+      const byId = new Map(body.users.map((user) => [user.userId, user]));
+      expect(byId.get(fixture.minorLinked.userId)?.accountName).toBeNull();
+      expect(byId.get(fixture.unreadableLinked.userId)?.accountName).toBeNull();
+      expect(byId.get(fixture.visible.userId)?.accountName).toBe("Visible Account");
+      expect(byId.get(fixture.staff.userId)?.accountName).toBe("Staff Account");
+      expect(byId.get(fixture.admin.userId)?.accountName).toBeNull();
+    }
+  });
+
+  it("task 5: a member with no contact shows the account name, and a linked adult contact's name wins", async () => {
+    const tenant = await createTenant();
+    const owner = await setupOwner(tenant);
+    await identityApi.updateOwnName(identity, kms, KEY_ARN, {
+      userId: owner.userId,
+      name: "Owner Account Name",
+    });
+    const linked = await createSession(uniqueEmail("linked"));
+    await makeMember(tenant, linked.userId);
+    await grantRoleTo(tenant, owner, linked.userId, "member");
+    await identityApi.updateOwnName(identity, kms, KEY_ARN, {
+      userId: linked.userId,
+      name: "Linked Account Name",
+    });
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(
+        app,
+        { orgId: tenant.organisationId, communityId: tenant.communityId },
+        async (tx) => {
+          const person = await createPerson(tx, kms, KEY_ARN, {
+            now,
+            declaredAdult: true,
+            householdId: null,
+            dateOfBirth: null,
+            givenName: "Linda",
+            familyName: "Contact",
+            email: null,
+            phone: null,
+            actorUserId: owner.userId,
+          });
+          await linkUser(tx, {
+            now,
+            userId: linked.userId,
+            personId: person.personId,
+            actorUserId: owner.userId,
+          });
+        },
+      ),
+    );
+    const unnamed = await createSession(uniqueEmail("unnamed"));
+    await makeMember(tenant, unnamed.userId);
+    await grantRoleTo(tenant, owner, unnamed.userId, "member");
+
+    const res = await post(
+      API_HOSTNAME,
+      "/v1/access/users/list",
+      { communitySlug: tenant.slug },
+      owner.bearer,
+    );
+    expect(res.status).toBe(200);
+    const text = await res.text();
+    expect(text).not.toContain("Linked Account Name");
+    const body = JSON.parse(text) as ListUsersResponse;
+    expect(listUsersResponse.safeParse(body).success).toBe(true);
+    const byId = new Map(body.users.map((user) => [user.userId, user]));
+    expect(byId.get(owner.userId)?.name).toBeNull();
+    expect(byId.get(owner.userId)?.accountName).toBe("Owner Account Name");
+    expect(byId.get(linked.userId)?.name).toEqual({ given: "Linda", family: "Contact" });
+    expect(byId.get(linked.userId)?.accountName).toBeNull();
+    expect(byId.get(unnamed.userId)?.name).toBeNull();
+    expect(byId.get(unnamed.userId)?.accountName).toBeNull();
+    // Contact name first, then account name, then email only.
+    expect(body.users.map((user) => user.userId)).toEqual([
+      linked.userId,
+      owner.userId,
+      unnamed.userId,
+    ]);
+  });
+
+  it("task 5: an account name in organisation B never reaches organisation A's list", async () => {
+    const tenantA = await createTenant();
+    const ownerA = await setupOwner(tenantA);
+    const tenantB = await createTenant();
+    const ownerB = await setupOwner(tenantB);
+    const memberB = await createSession(uniqueEmail("memberb"));
+    await makeMember(tenantB, memberB.userId);
+    await grantRoleTo(tenantB, ownerB, memberB.userId, "member");
+    await identityApi.updateOwnName(identity, kms, KEY_ARN, {
+      userId: memberB.userId,
+      name: "Organisation B Account Name",
+    });
+
+    const spy = vi.spyOn(identityApi, "readUserProfiles");
+    spy.mockClear();
+    try {
+      const res = await post(
+        API_HOSTNAME,
+        "/v1/access/users/list",
+        { communitySlug: tenantA.slug },
+        ownerA.bearer,
+      );
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain("Organisation B Account Name");
+      expect(text).not.toContain(memberB.userId);
+      const body = JSON.parse(text) as ListUsersResponse;
+      expect(listUsersResponse.safeParse(body).success).toBe(true);
+      expect(body.users.map((user) => user.userId)).toEqual([ownerA.userId]);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const seen = [...(spy.mock.calls[0]![3] as readonly string[])];
+      expect(seen).toEqual([ownerA.userId]);
+      expect(seen).not.toContain(memberB.userId);
+    } finally {
+      spy.mockRestore();
+    }
+
+    // Positive control: organisation B's own list shows the name.
+    const resB = await post(
+      API_HOSTNAME,
+      "/v1/access/users/list",
+      { communitySlug: tenantB.slug },
+      ownerB.bearer,
+    );
+    expect(resB.status).toBe(200);
+    const bodyB = (await resB.json()) as ListUsersResponse;
+    const rowB = bodyB.users.find((user) => user.userId === memberB.userId);
+    expect(rowB?.accountName).toBe("Organisation B Account Name");
   });
 
   it("b2 pin 27b: no captured log line carries a sign-in time", async () => {

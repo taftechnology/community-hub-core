@@ -641,7 +641,7 @@ describe("Shell and ShellLayout", () => {
     expect(resultIds(darkResults, "violations")).toEqual([]);
   });
 
-  it("with matchMedia mocked to not match, opening Account and pressing ArrowDown highlights Sign out first, and there is no Dark mode item in the DOM", async () => {
+  it("with matchMedia mocked to not match, opening Account focuses Profile Settings first, ArrowDown reaches Sign out, and there is no Dark mode item in the DOM", async () => {
     mockMatchMedia(false);
     sessionStorage.setItem("community-hub.signout-handle", "fake-" + "handle-desktop");
     render(<Shell />);
@@ -654,6 +654,11 @@ describe("Shell and ShellLayout", () => {
     const popup = await screen.findByRole("menu");
     expect(popup).toBeTruthy();
     expect(screen.queryByRole("menuitemcheckbox", { name: "Dark mode" })).toBeNull();
+
+    const profileLink = screen.getByRole("menuitem", { name: "Profile Settings" });
+    expect(
+      profileLink.hasAttribute("data-highlighted") || document.activeElement === profileLink,
+    ).toBe(true);
 
     const signOutBtn = screen.getByRole("menuitem", { name: "Sign out" });
     fireEvent.keyDown(popup, { key: "ArrowDown" });

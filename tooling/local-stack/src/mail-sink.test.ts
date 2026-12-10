@@ -7,9 +7,9 @@ describe("mail sink", () => {
 
   it("records a sign-in code and finds the newest for an address", async () => {
     const sink = createMailSink({ now: () => fixed });
-    await sink.otp.send({ to: "Ada@Example.test", code: "111111" });
-    await sink.otp.send({ to: "ada@example.test", code: "222222" });
-    await sink.otp.send({ to: "other@example.test", code: "333333" });
+    await sink.otp.send({ to: "Ada@Example.test", code: "111111", purpose: "sign_in" });
+    await sink.otp.send({ to: "ada@example.test", code: "222222", purpose: "sign_in" });
+    await sink.otp.send({ to: "other@example.test", code: "333333", purpose: "sign_in" });
     expect(sink.newestCode("ADA@example.test")).toBe("222222");
     expect(sink.records()[0]).toEqual({
       kind: "otp",
@@ -46,14 +46,14 @@ describe("mail sink", () => {
 
   it("returns copies, so a caller cannot rewrite the record", async () => {
     const sink = createMailSink();
-    await sink.otp.send({ to: "a@example.test", code: "1" });
+    await sink.otp.send({ to: "a@example.test", code: "1", purpose: "sign_in" });
     sink.records().pop();
     expect(sink.records()).toHaveLength(1);
   });
 
   it("clears", async () => {
     const sink = createMailSink();
-    await sink.otp.send({ to: "a@example.test", code: "1" });
+    await sink.otp.send({ to: "a@example.test", code: "1", purpose: "sign_in" });
     sink.clear();
     expect(sink.records()).toHaveLength(0);
   });

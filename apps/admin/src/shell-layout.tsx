@@ -2,6 +2,7 @@ import {
   AppShell,
   AppSidebar,
   Drawer,
+  Skeleton,
   ThemeToggle,
   TopBar,
   UserMenu,
@@ -10,18 +11,50 @@ import {
   initialTheme,
   type Theme,
 } from "@community-hub/ui";
-import { useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link, Outlet, useLocation } from "react-router";
 
+import { postNoStore } from "./api";
 import { BillingBanner } from "./billing-banner";
 import { CommunityMenu, CommunityStateScreen, useCommunity } from "./community";
-import { readSignOutHandle } from "./directory";
+import { readAccessToken, readSignOutHandle } from "./directory";
 import { getInviteToken } from "./invite-token";
 import { findActiveId, useSidebarItems } from "./nav";
 import { ScreenTitleProvider, useScreenTitleContext } from "./screen-title";
 import { signOut } from "./sign-out";
 import { SuspendedBanner } from "./suspended-banner";
 import { useNarrowViewport } from "./use-narrow-viewport";
+
+type ProfileHeaderState =
+  { kind: "loading" } | { kind: "ready"; name: string | null; email: string } | { kind: "error" };
+
+export type AccountProfileContextValue = {
+  refresh: () => void;
+};
+
+export const AccountProfileContext = createContext<AccountProfileContextValue>({
+  refresh: () => {},
+});
+
+export function useAccountProfile(): AccountProfileContextValue {
+  return useContext(AccountProfileContext);
+}
+
+function readProfileHeader(body: unknown): { name: string | null; email: string } | undefined {
+  if (typeof body !== "object" || body === null) {
+    return undefined;
+  }
+  const candidate = body as { name?: unknown; email?: unknown };
+  if (typeof candidate.email !== "string") {
+    return undefined;
+  }
+  if (candidate.name !== null && typeof candidate.name !== "string") {
+    return undefined;
+  }
+  return { name: candidate.name, email: candidate.email };
+}
+
+const ACCOUNT_MENU_ITEMS = [{ href: "/profile", label: "Profile Settings" }] as const;
 
 function ShellLayoutInner() {
   const context = useScreenTitleContext();
@@ -47,6 +80,59 @@ function ShellLayoutInner() {
   const signedIn = readSignOutHandle() !== null;
   const isNarrow = useNarrowViewport();
   const signingOutRef = useRef(false);
+  const profileGeneration = useRef(0);
+  const [profileState, setProfileState] = useState<ProfileHeaderState>(() =>
+    signedIn && readAccessToken() !== null ? { kind: "loading" } : { kind: "error" },
+  );
+
+  const loadProfile = useCallback(async (keepLoaded: boolean): Promise<void> => {
+    const mine = ++profileGeneration.current;
+    if (!readSignOutHandle() || readAccessToken() === null) {
+      setProfileState({ kind: "error" });
+      return;
+    }
+    if (!keepLoaded) {
+      setProfileState({ kind: "loading" });
+    }
+    const response = await postNoStore("/v1/account/profile/read", {});
+    if (profileGeneration.current !== mine) {
+      return;
+    }
+    if (response === "unavailable" || response.status !== 200) {
+      setProfileState({ kind: "error" });
+      return;
+    }
+    try {
+      const parsed = readProfileHeader(await response.json());
+      if (profileGeneration.current !== mine) {
+        return;
+      }
+      if (parsed === undefined) {
+        setProfileState({ kind: "error" });
+        return;
+      }
+      setProfileState({ kind: "ready", name: parsed.name, email: parsed.email });
+    } catch {
+      if (profileGeneration.current === mine) {
+        setProfileState({ kind: "error" });
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!signedIn || readAccessToken() === null) {
+      setProfileState({ kind: "error" });
+      return;
+    }
+    void loadProfile(false);
+    return () => {
+      profileGeneration.current += 1;
+    };
+  }, [signedIn, loadProfile]);
+
+  const refreshProfile = useCallback(() => {
+    void loadProfile(true);
+  }, [loadProfile]);
 
   useEffect(() => {
     if (title) {
@@ -88,6 +174,20 @@ function ShellLayoutInner() {
     />
   );
 
+  const menuHeader =
+    profileState.kind === "loading" ? (
+      <Skeleton lines={1} className="w-36" />
+    ) : profileState.kind === "ready" ? (
+      <div className="grid gap-0.5">
+        <span className="text-sm font-semibold text-foreground truncate">
+          {profileState.name !== null && profileState.name.trim() !== ""
+            ? profileState.name
+            : "No name set"}
+        </span>
+        <span className="text-xs text-muted-foreground truncate">{profileState.email}</span>
+      </div>
+    ) : undefined;
+
   const topBar = (
     <TopBar
       title={title}
@@ -101,18 +201,26 @@ function ShellLayoutInner() {
             signedIn={signedIn}
             signInHref="/sign-in"
             onSignOut={handleSignOut}
+            {...(menuHeader !== undefined ? { header: menuHeader } : {})}
+            items={ACCOUNT_MENU_ITEMS}
             renderLink={(item, props) => (
-              <Link to={item.href} {...props} aria-label="Sign in to your account">
+              <Link
+                to={item.href}
+                {...props}
+                {...(item.href === "/sign-in" ? { "aria-label": "Sign in to your account" } : {})}
+              >
                 {item.label}
               </Link>
             )}
-            extraItems={
-              isNarrow ? (
-                <UserMenuCheckboxItem checked={theme === "dark"} onCheckedChange={toggle}>
-                  Dark mode
-                </UserMenuCheckboxItem>
-              ) : undefined
-            }
+            {...(isNarrow
+              ? {
+                  extraItems: (
+                    <UserMenuCheckboxItem checked={theme === "dark"} onCheckedChange={toggle}>
+                      Dark mode
+                    </UserMenuCheckboxItem>
+                  ),
+                }
+              : {})}
           />
         </>
       }
@@ -146,18 +254,20 @@ function ShellLayoutInner() {
   );
 
   return (
-    <AppShell sidebar={sidebar} topBar={topBar} drawer={drawer}>
-      {waiting && !showAccept ? (
-        <CommunityStateScreen />
-      ) : (
-        <>
-          {/* The accept screen stays mounted when its own answer fills the list. */}
-          {showAccept ? null : <BillingBanner />}
-          {showAccept ? null : <SuspendedBanner />}
-          <Outlet />
-        </>
-      )}
-    </AppShell>
+    <AccountProfileContext.Provider value={{ refresh: refreshProfile }}>
+      <AppShell sidebar={sidebar} topBar={topBar} drawer={drawer}>
+        {waiting && !showAccept ? (
+          <CommunityStateScreen />
+        ) : (
+          <>
+            {/* The accept screen stays mounted when its own answer fills the list. */}
+            {showAccept ? null : <BillingBanner />}
+            {showAccept ? null : <SuspendedBanner />}
+            <Outlet />
+          </>
+        )}
+      </AppShell>
+    </AccountProfileContext.Provider>
   );
 }
 

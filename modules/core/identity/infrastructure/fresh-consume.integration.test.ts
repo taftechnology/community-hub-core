@@ -29,6 +29,7 @@ import {
   verifySecondStep,
 } from "../public/index.js";
 import { insertIdentityUser } from "./identity-user.js";
+import { waitForAdvisoryLockWaiter } from "./advisory-lock-waiter.js";
 import { consumeFreshFactorInTx } from "./second-factor.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
 import { createSession, createSessionWithoutRecord, sessionAccessHash } from "./session.js";
@@ -293,38 +294,6 @@ async function sessionIdForToken(sql: Sql, kms: KmsPort, accessToken: string): P
     throw new Error("session row missing");
   }
   return row.id;
-}
-
-async function waitForAdvisoryLockWaiter(
-  observer: Sql,
-  userId: string,
-  holderPid: number,
-  isSettled: () => boolean,
-): Promise<boolean> {
-  const pollStart = Date.now();
-  while (Date.now() - pollStart < 5_000) {
-    if (isSettled()) {
-      return false;
-    }
-    const waitingRows = await observer<{ pid: number }[]>`
-      with lock_key as (
-        select hashtextextended('2fa:' || ${userId}::text, 0) as key
-      )
-      select l.pid
-      from pg_locks l, lock_key
-      where l.locktype = 'advisory'
-        and l.objsubid = 1
-        and not l.granted
-        and l.classid::bigint = ((lock_key.key >> 32) & 4294967295::bigint)
-        and l.objid::bigint = (lock_key.key & 4294967295::bigint)
-        and l.pid <> ${holderPid}
-    `;
-    if (waitingRows.length > 0) {
-      return true;
-    }
-    await new Promise((resolve) => setTimeout(resolve, 15));
-  }
-  return false;
 }
 
 async function waitForRowLockWaiter(

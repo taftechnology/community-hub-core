@@ -71,5 +71,6 @@ export {
   UserMenu,
   UserMenuCheckboxItem,
   type UserMenuCheckboxItemProps,
+  type UserMenuLinkItem,
   type UserMenuProps,
 } from "./user-menu.js";

@@ -8,8 +8,20 @@ import { DEFAULT_DEADLINE_MS, type SesClientLike, type SesInfoFields } from "./s
 
 export { DEFAULT_DEADLINE_MS, type SesClientLike, type SesInfoFields };
 
-const SUBJECT = "Your Community Hub sign-in methods changed";
+const METHODS_SUBJECT = "Your Community Hub sign-in methods changed";
 const ERROR_CLASS = /^[A-Za-z][A-Za-z0-9_]{0,63}$/;
+
+const SUBJECT_BY_KIND: Record<SecondFactorNoticeKind, string> = {
+  totp_set_up: METHODS_SUBJECT,
+  totp_removed: METHODS_SUBJECT,
+  passkey_added: METHODS_SUBJECT,
+  passkey_removed: METHODS_SUBJECT,
+  backup_codes_made: METHODS_SUBJECT,
+  reset_by_admin: METHODS_SUBJECT,
+  reset_by_support: METHODS_SUBJECT,
+  setup_code_issued: METHODS_SUBJECT,
+  email_changed: "Your Community Hub sign-in email changed",
+};
 
 const NOTICE_TEXT_BY_KIND: Record<SecondFactorNoticeKind, string> = {
   totp_set_up: "An authenticator app was set up for your Community Hub account",
@@ -22,6 +34,7 @@ const NOTICE_TEXT_BY_KIND: Record<SecondFactorNoticeKind, string> = {
   reset_by_support:
     "Community Hub support reset the two-factor sign-in for your Community Hub account and signed you out",
   setup_code_issued: "A set-up code was issued for your Community Hub account",
+  email_changed: "The sign-in email for your Community Hub account was changed",
 };
 
 const OWNER_CLOSING = "If this wasn't you, contact your organisation's owner.";
@@ -38,6 +51,7 @@ const NOTICE_CLOSING_BY_KIND: Record<SecondFactorNoticeKind, string> = {
     "Next time you sign in with an email code, you'll set up an authenticator app or a passkey again. If you didn't ask for this, reply to your support ticket or contact Community Hub support.",
   setup_code_issued:
     "Your parish administrator will give it to you by phone or in person. If you did not expect this, contact your parish.",
+  email_changed: `If you didn't do this, contact your parish office straight away. ${OWNER_CLOSING}`,
 };
 
 function errorClassOf(error: unknown): string | undefined {
@@ -90,7 +104,7 @@ export function createSesSecondFactorNotice(options: {
           Content: {
             Simple: {
               Subject: {
-                Data: SUBJECT,
+                Data: SUBJECT_BY_KIND[kind],
               },
               Body: {
                 Text: {

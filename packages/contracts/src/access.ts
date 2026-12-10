@@ -56,6 +56,9 @@ const userListItem = z
       .strict()
       .nullable(),
     email: z.string().nullable(),
+    // The sign-in account's own name. Set only for a member with no linked adult contact, and
+    // never for a hidden or minor-linked user: the contact's name wins when there is one.
+    accountName: z.string().nullable(),
     phone: z.string().nullable(),
     minor: z.boolean(),
     awaitingSetupCode: z.boolean(),

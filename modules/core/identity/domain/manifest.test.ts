@@ -17,6 +17,7 @@ describe("core.identity manifest", () => {
         "users.email": "confidential-blind",
         "users.email_bidx": "confidential-blind",
         "users.setup_code_required_at": "internal",
+        "users.name": "confidential",
         "identity_keys.id": "internal",
         "identity_keys.region": "internal",
         "identity_keys.wrapped": "internal",
@@ -120,6 +121,15 @@ describe("core.identity manifest", () => {
         "session_events.method": "internal",
         "session_events.refresh_family": "internal",
         "session_events.occurred_at": "internal",
+        "email_changes.id": "internal",
+        "email_changes.user_id": "internal",
+        "email_changes.new_email": "confidential-blind",
+        "email_changes.new_email_bidx": "confidential-blind",
+        "email_changes.code_hash": "internal",
+        "email_changes.attempts": "internal",
+        "email_changes.expires_at": "internal",
+        "email_changes.consumed_at": "internal",
+        "email_changes.created_at": "internal",
       },
     });
   });

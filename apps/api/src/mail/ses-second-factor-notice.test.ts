@@ -425,4 +425,48 @@ describe("createSesSecondFactorNotice", () => {
     const input: Parameters<SecondFactorNotice["send"]>[0] = { to, kind: "setup_code_issued" };
     expect(Object.keys(input).sort()).toEqual(["kind", "to"]);
   });
+
+  // Pin 49
+  it("profile-settings pin 49: builds email_changed subject and body without carrying the new address", async () => {
+    const commands: SendEmailCommand[] = [];
+    const infoCalls: SesInfoFields[] = [];
+    const client: SesClientLike = {
+      send: vi.fn(async (command) => {
+        commands.push(command);
+        return { MessageId: "msg-email-changed-123" };
+      }),
+    };
+
+    const notice = createSesSecondFactorNotice({
+      client: () => client,
+      from,
+      configurationSet,
+      now: () => fixedNow,
+      info: (fields) => infoCalls.push(fields),
+    });
+
+    const newAddress = "replacement-address@example.test";
+    await notice.send({ to, kind: "email_changed", newEmail: newAddress } as {
+      to: string;
+      kind: SecondFactorNoticeKind;
+    });
+
+    expect(commands).toHaveLength(1);
+    const simple = commands[0]?.input.Content?.Simple;
+    expect(simple?.Subject?.Data).toBe("Your Community Hub sign-in email changed");
+    expect(Object.keys(simple ?? {})).toEqual(["Subject", "Body"]);
+    expect(Object.keys(simple?.Body ?? {})).toEqual(["Text"]);
+    const body = simple?.Body?.Text?.Data ?? "";
+    expect(body).toBe(
+      "The sign-in email for your Community Hub account was changed at 2026-11-26T01:23:45.000Z. If you didn't do this, contact your parish office straight away. If this wasn't you, contact your organisation's owner.",
+    );
+    expect(body).not.toContain(newAddress);
+    expect(body).not.toContain(to);
+    expect(body).not.toContain("@");
+    expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
+
+    // The port type admits only `to` and `kind`.
+    const input: Parameters<SecondFactorNotice["send"]>[0] = { to, kind: "email_changed" };
+    expect(Object.keys(input).sort()).toEqual(["kind", "to"]);
+  });
 });

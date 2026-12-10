@@ -56,7 +56,7 @@ import {
   readSession,
   readSessionFreshness,
   readSetupCodeStatus,
-  readUserEmails,
+  readUserProfiles,
   runAdminResetB,
   sendResetNotice,
   sendSetupCodeNotice,
@@ -173,6 +173,7 @@ export type UserListItem = {
   personId: string | null;
   name: { given: string; family: string } | null;
   email: string | null;
+  accountName: string | null;
   phone: string | null;
   minor: boolean;
   awaitingSetupCode: boolean;
@@ -195,6 +196,19 @@ export function sortUsers(users: readonly UserListItem[]): UserListItem[] {
       const giv = a.name.given.localeCompare(b.name.given, "en-AU", { sensitivity: "base" });
       if (giv !== 0) {
         return giv;
+      }
+    }
+    // Then the account name, as the fallback for a member with no contact name.
+    if (a.accountName !== null && b.accountName === null) {
+      return -1;
+    }
+    if (a.accountName === null && b.accountName !== null) {
+      return 1;
+    }
+    if (a.accountName !== null && b.accountName !== null) {
+      const acc = a.accountName.localeCompare(b.accountName, "en-AU", { sensitivity: "base" });
+      if (acc !== 0) {
+        return acc;
       }
     }
     if (a.email !== null && b.email === null) {
@@ -1159,21 +1173,23 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
               }
             }
 
-            let userEmails = new Map<string, string>();
+            let userProfiles = new Map<string, { email: string; name: string | null }>();
             let signedInAt = new Map<string, Date>();
             let setupCodeStatus = new Map<string, boolean>();
             if (userIds.length > 0) {
               const identityData = await deps.checkout("identity", async (sql) => {
-                const emails =
+                // The account name goes through the same id set as the email: never a hidden,
+                // minor-linked or other-organisation user, also for a Community Admin (O4).
+                const profiles =
                   emailUserIds.length > 0
-                    ? await readUserEmails(sql, deps.kms, deps.keyArn, emailUserIds)
-                    : new Map<string, string>();
+                    ? await readUserProfiles(sql, deps.kms, deps.keyArn, emailUserIds)
+                    : new Map<string, { email: string; name: string | null }>();
                 // Only for the users whose details are shown (O3): never for a hidden user.
                 const signIns = await lastSignIns(sql, emailUserIds);
                 const statuses = await readSetupCodeStatus(sql, userIds);
-                return { emails, signIns, statuses };
+                return { profiles, signIns, statuses };
               });
-              userEmails = identityData.emails;
+              userProfiles = identityData.profiles;
               signedInAt = identityData.signIns;
               setupCodeStatus = new Map(
                 identityData.statuses.map((row) => [
@@ -1203,6 +1219,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                     personId: null,
                     name: null,
                     email: null,
+                    accountName: null,
                     phone: null,
                     minor: false,
                     awaitingSetupCode: false,
@@ -1215,6 +1232,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                   personId,
                   name: null,
                   email: null,
+                  accountName: null,
                   phone: null,
                   minor: true,
                   awaitingSetupCode,
@@ -1229,13 +1247,17 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
                 name = { given: contact.given, family: contact.family };
                 phone = includePhone ? contact.phone : null;
               }
-              const email = userEmails.get(userId) ?? null;
+              const profile = userProfiles.get(userId);
+              const email = profile?.email ?? null;
+              // The account name is only the fallback: a linked adult contact's name wins.
+              const accountName = name === null ? (profile?.name ?? null) : null;
 
               return {
                 userId,
                 personId,
                 name,
                 email,
+                accountName,
                 phone,
                 minor: false,
                 awaitingSetupCode,

@@ -2,6 +2,7 @@ import {
   clearAccessToken,
   clearSignOutHandle,
   directoryOrigins,
+  readAccessToken,
   readSignOutHandle,
 } from "./directory";
 
@@ -12,6 +13,18 @@ export type SignOutDeps = {
   clear: () => void;
   navigate: (url: string) => void;
 };
+
+export type SignOutEverywhereDeps = {
+  fetch: typeof globalThis.fetch;
+  origins: ReturnType<typeof directoryOrigins>;
+  readToken: () => string | null;
+  clear: () => void;
+  navigate: (url: string) => void;
+};
+
+// `expired`: the access token was missing or refused (401), so nothing was ended on the other
+// devices. The tokens are cleared and the person lands on the sign-in notice that says so.
+export type SignOutEverywhereResult = { ok: true } | { ok: false; reason?: "expired" };
 
 export function defaultClear(): void {
   try {
@@ -75,4 +88,64 @@ export async function signOut(deps: Partial<SignOutDeps> = defaultDeps): Promise
   }
 
   resolved.navigate(confirmed ? "/sign-in" : "/sign-in?signout=unconfirmed");
+}
+
+export const defaultEverywhereDeps: SignOutEverywhereDeps = {
+  fetch: (...args) => Reflect.apply(globalThis.fetch, globalThis, args),
+  get origins() {
+    return directoryOrigins();
+  },
+  readToken: readAccessToken,
+  clear: defaultClear,
+  navigate: (url) => window.location.assign(url),
+};
+
+export async function signOutEverywhere(
+  deps: Partial<SignOutEverywhereDeps> = defaultEverywhereDeps,
+): Promise<SignOutEverywhereResult> {
+  const resolved = { ...defaultEverywhereDeps, ...deps };
+  const token = resolved.readToken();
+  let outcome: "done" | "expired" | "failed" = "failed";
+
+  if (resolved.origins === undefined) {
+    outcome = "failed";
+  } else if (token === null) {
+    outcome = "expired";
+  } else {
+    try {
+      const performFetch = resolved.fetch;
+      const response = await performFetch(`${resolved.origins.api}/v1/account/sessions/end-all`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${token}`,
+        },
+        body: "{}",
+        cache: "no-store",
+      });
+      // An expired access token also answers 401 before anything is ended, so a 401 is never
+      // proof that the other devices were signed out.
+      outcome = response.status === 204 ? "done" : response.status === 401 ? "expired" : "failed";
+    } catch {
+      outcome = "failed";
+    }
+  }
+
+  if (outcome === "failed") {
+    return { ok: false };
+  }
+
+  try {
+    resolved.clear();
+  } catch {
+    // ignore
+  }
+
+  if (outcome === "expired") {
+    resolved.navigate("/sign-in?signout=expired");
+    return { ok: false, reason: "expired" };
+  }
+
+  resolved.navigate("/sign-in?signout=everywhere");
+  return { ok: true };
 }

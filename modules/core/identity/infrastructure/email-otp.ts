@@ -6,6 +6,7 @@ import { eightDigitsFrom } from "../domain/digits.js";
 import { normaliseEmail } from "../domain/email.js";
 import { IdentityError } from "../domain/error.js";
 import type { OtpMail } from "../domain/otp-mail.js";
+import { sweepExpiredEmailChanges } from "./email-change.js";
 import {
   deriveIdentityEmailKeys,
   emailBlindIndex,
@@ -47,6 +48,7 @@ export async function startEmailOtp(
     await tx`
       select pg_advisory_xact_lock(hashtextextended('otp:' || encode(${emailBidx}, 'hex'), 0))
     `;
+    await sweepExpiredEmailChanges(tx, input.now);
     const recent = await tx<{ n: number }[]>`
       select count(*)::int as n
       from identity.otp_challenges
@@ -74,7 +76,7 @@ export async function startEmailOtp(
     return;
   }
   try {
-    await mail.send({ to: email, code });
+    await mail.send({ to: email, code, purpose });
   } catch (error) {
     await sql`delete from identity.otp_challenges where id = ${challengeId}`;
     throw error;

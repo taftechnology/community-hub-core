@@ -523,6 +523,7 @@ describe("access bodies", () => {
       personId: PERSON,
       name: { given: "Morgan", family: "Finch" },
       email: "morgan@example.com",
+      accountName: null,
       phone: "+61491570006",
       minor: false,
       awaitingSetupCode: false,
@@ -563,6 +564,7 @@ describe("access bodies", () => {
         personId: null,
         name: null,
         email: "morgan@example.com",
+        accountName: null,
         phone: null,
         minor: false,
         awaitingSetupCode: true,
@@ -582,6 +584,7 @@ describe("access bodies", () => {
         personId: PERSON,
         name: { given: "Morgan", family: "Finch" },
         email: null,
+        accountName: null,
         phone: "+61491570006",
         minor: false,
         awaitingSetupCode: false,
@@ -601,6 +604,7 @@ describe("access bodies", () => {
         personId: PERSON,
         name: null,
         email: null,
+        accountName: null,
         phone: null,
         minor: true,
         awaitingSetupCode: false,
@@ -620,6 +624,7 @@ describe("access bodies", () => {
         personId: PERSON,
         name: { given: "Morgan", family: "Finch" },
         email: "morgan@example.com",
+        accountName: null,
         phone: null,
         minor: false,
         awaitingSetupCode: false,
@@ -648,6 +653,7 @@ describe("access bodies", () => {
         "personId",
         "name",
         "email",
+        "accountName",
         "phone",
         "minor",
         "awaitingSetupCode",
@@ -797,6 +803,25 @@ describe("access bodies", () => {
           listUsersResponse.safeParse({
             phoneVisible: true,
             users: [{ ...fullUser, lastSignedInAt: value }],
+          }).success,
+        ).toBe(false);
+      }
+    });
+
+    it("accountName is a string or null, and nothing else", () => {
+      for (const value of ["Morgan Finch", "", null]) {
+        expect(
+          listUsersResponse.safeParse({
+            phoneVisible: true,
+            users: [{ ...fullUser, accountName: value }],
+          }).success,
+        ).toBe(true);
+      }
+      for (const value of [1, true, {}, [], undefined]) {
+        expect(
+          listUsersResponse.safeParse({
+            phoneVisible: true,
+            users: [{ ...fullUser, accountName: value }],
           }).success,
         ).toBe(false);
       }

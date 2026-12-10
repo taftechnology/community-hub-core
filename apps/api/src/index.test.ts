@@ -392,7 +392,7 @@ describe("api boot wiring of the ses mail adapter", () => {
     const e = envWithMail();
     const bound = bindServices(e, pem, logger);
 
-    await bound.auth.mail.send({ to: "user@example.test", code: "12345678" });
+    await bound.auth.mail.send({ to: "user@example.test", code: "12345678", purpose: "sign_in" });
 
     expect(sesInstances).toHaveLength(1);
     const instance = sesInstances[0]!;
@@ -427,7 +427,7 @@ describe("api boot wiring of the ses mail adapter", () => {
     const bound = bindServices(envWithMail(), pem, logger);
 
     await expect(
-      bound.auth.mail.send({ to: "user@example.test", code: "12345678" }),
+      bound.auth.mail.send({ to: "user@example.test", code: "12345678", purpose: "sign_in" }),
     ).rejects.toBeInstanceOf(OtpMailUnavailable);
 
     expect(written).toHaveLength(1);
@@ -446,7 +446,7 @@ describe("api boot wiring of the ses mail adapter", () => {
     const bound = bindServices(envWithoutMail(), pem);
 
     await expect(
-      bound.auth.mail.send({ to: "user@example.test", code: "12345678" }),
+      bound.auth.mail.send({ to: "user@example.test", code: "12345678", purpose: "sign_in" }),
     ).rejects.toBeInstanceOf(OtpMailUnavailable);
 
     expect(sesInstances).toHaveLength(0);
@@ -846,7 +846,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(147);
+    expect(routes).toHaveLength(153);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -877,6 +877,12 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/billing/plans", "exempt"],
         ["POST /v1/stripe/webhook", "exempt"],
         ["POST /v1/invitations/accept", "exempt"],
+        ["POST /v1/account/profile/read", "exempt"],
+        ["POST /v1/account/profile/update", "exempt"],
+        ["POST /v1/account/email/start", "exempt"],
+        ["POST /v1/account/email/confirm", "exempt"],
+        ["POST /v1/account/email/cancel", "exempt"],
+        ["POST /v1/account/sessions/end-all", "exempt"],
         ["POST /v1/access/grants/list", "read"],
         ["POST /v1/access/communities/list", "exempt"],
         ["POST /v1/access/users/list", "read"],

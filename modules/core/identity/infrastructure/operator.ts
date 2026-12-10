@@ -939,7 +939,7 @@ export async function startOperatorEnrolment(
   }
 
   try {
-    await mail.send({ to: email, code });
+    await mail.send({ to: email, code, purpose: "operator_enrolment" });
   } catch (error) {
     await sql`delete from identity.otp_challenges where id = ${challengeId}`;
     throw error;

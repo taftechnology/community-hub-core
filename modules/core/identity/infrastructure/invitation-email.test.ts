@@ -7,6 +7,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import {
   closeInvitationEmail,
+  closeInvitationEmailsForAddress,
   createInvitationEmail,
   invitationAddressMatches,
   openInvitationEmails,
@@ -125,6 +126,15 @@ describe("invitation-email unit tests", () => {
     });
     expect(r2).toBe(false);
 
+    expect(queryFn).not.toHaveBeenCalled();
+  });
+
+  it("closeInvitationEmailsForAddress with non-32-byte emailBidx throws IdentityError invalid_input", async () => {
+    const { sql, queryFn } = createStubSql();
+
+    await expect(closeInvitationEmailsForAddress(sql, new Uint8Array(16))).rejects.toMatchObject({
+      code: "invalid_input",
+    });
     expect(queryFn).not.toHaveBeenCalled();
   });
 

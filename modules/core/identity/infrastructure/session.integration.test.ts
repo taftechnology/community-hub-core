@@ -12,8 +12,10 @@ import type { OtpMail } from "../domain/otp-mail.js";
 import type { SecondFactorNotice } from "../domain/second-factor-notice.js";
 import { base32Decode, stepAt, totpCode } from "../domain/totp.js";
 import { insertIdentityUser } from "./identity-user.js";
+import { waitForAdvisoryLockWaiter } from "./advisory-lock-waiter.js";
 import {
   confirmTotpSetup,
+  endAllTenantSessions,
   endSession,
   freshCheckTotp,
   readSession,
@@ -25,6 +27,7 @@ import {
   verifySecondStep,
 } from "../public/index.js";
 import { deriveIdentityEmailKeys } from "./email-lookup.js";
+import { hmac } from "./hmac.js";
 import { lockSecondFactor } from "./second-factor-lock.js";
 import {
   createSession,
@@ -141,7 +144,7 @@ describe("sessions", () => {
 
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: opened.accessToken, now }),
-      ).toEqual({ userId: opened.userId });
+      ).toEqual({ userId: opened.userId, sessionId: expect.any(String) });
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: opened.accessToken, now: later }),
       ).toBeNull();
@@ -160,7 +163,7 @@ describe("sessions", () => {
       ).toBeNull();
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: rotated.accessToken, now }),
-      ).toEqual({ userId: opened.userId });
+      ).toEqual({ userId: opened.userId, sessionId: expect.any(String) });
 
       expect(
         await refreshSession(sql, kms, KEY_ARN, { refreshToken: opened.refreshToken, now }),
@@ -497,14 +500,14 @@ describe("session kinds and absolute expiry", () => {
           now,
           kinds: ["operator"],
         }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
       expect(
         await readSession(sql, kms, KEY_ARN, {
           accessToken: enSession.accessToken,
           now,
           kinds: ["enrolment"],
         }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
     } finally {
       await sql.end({ timeout: 1 });
     }
@@ -687,7 +690,7 @@ describe("session kinds and absolute expiry", () => {
         now: new Date(now.getTime() + 4 * 60 * 1000),
         kinds: ["operator"],
       });
-      expect(readable).toEqual({ userId });
+      expect(readable).toEqual({ userId, sessionId: expect.any(String) });
 
       // Unreadable 1 min after absolute expiry (at now + 6 min)
       const unreadable = await readSession(sql, kms, KEY_ARN, {
@@ -767,7 +770,7 @@ describe("session kinds and absolute expiry", () => {
 
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: session.accessToken, now }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
 
       const rotated = await refreshSession(sql, kms, KEY_ARN, {
         refreshToken: session.refreshToken,
@@ -2204,7 +2207,7 @@ describe("second_factor sessions and the 2fa lock", () => {
           accessToken: currentTenant.accessToken,
           now: later,
         }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: keepSessionId });
       expect(
         await readSessionWithKind(sql, kms, KEY_ARN, {
           accessToken: opSession.accessToken,
@@ -2224,7 +2227,7 @@ describe("second_factor sessions and the 2fa lock", () => {
           accessToken: unrelatedTenant.accessToken,
           now: later,
         }),
-      ).toEqual({ userId: otherUserId });
+      ).toEqual({ userId: otherUserId, sessionId: expect.any(String) });
 
       expect(
         await readSession(sql, kms, KEY_ARN, { accessToken: otherTenant.accessToken, now: later }),
@@ -2275,7 +2278,7 @@ describe("second_factor sessions and the 2fa lock", () => {
           now,
           kinds: ["second_factor"],
         }),
-      ).toEqual({ userId });
+      ).toEqual({ userId, sessionId: expect.any(String) });
 
       expect(
         await readSessionWithKind(sql, kms, KEY_ARN, {
@@ -2834,4 +2837,596 @@ describe("second_factor sessions and the 2fa lock", () => {
       await sql.end({ timeout: 1 });
     }
   });
+});
+
+describe("readSession sessionId, endOtherSessions returning, and endAllTenantSessions", () => {
+  const kms = createLocalKmsPort();
+
+  async function clearAll(direct: Sql, sql: Sql): Promise<void> {
+    await direct`delete from identity.email_changes`;
+    await direct`delete from identity.session_events`;
+    await direct`delete from identity.second_factor_events`;
+    await direct`delete from identity.operator_events`;
+    await direct`delete from identity.operator_grants`;
+    await sql`delete from identity.setup_codes`;
+    await sql`delete from identity.backup_codes`;
+    await sql`delete from identity.totp_credentials`;
+    await sql`delete from identity.sessions`;
+    await sql`delete from identity.passkey_credentials`;
+    await sql`delete from identity.passkey_challenges`;
+    await sql`delete from identity.otp_challenges`;
+    await sql`delete from identity.users`;
+    await sql`delete from identity.identity_keys`;
+  }
+
+  async function withSql<T>(run: (sql: Sql, direct: Sql) => Promise<T>): Promise<T> {
+    const runtime = loadRuntime();
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    const sql = createPlaintextIdentitySql(identityUrl(runtime));
+    try {
+      await clearAll(direct, sql);
+      return await run(sql, direct);
+    } finally {
+      await clearAll(direct, sql);
+      await sql.end({ timeout: 1 });
+      await direct.end({ timeout: 1 });
+    }
+  }
+
+  async function sessionIdForAccessToken(sql: Sql, accessToken: string): Promise<string> {
+    const accessHash = await sessionAccessHash(sql, kms, KEY_ARN, accessToken);
+    const rows = await sql<{ id: string }[]>`
+      select id from identity.sessions where access_hash = ${accessHash}
+    `;
+    return rows[0]!.id;
+  }
+
+  it("readSession returns sessionId matching the session row id", async () => {
+    const now = new Date("2026-12-09T09:00:00.000Z");
+    const absExp = new Date(now.getTime() + 60 * 60 * 1000);
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "rs-sid@example.test",
+      });
+      const tenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      const op = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "operator",
+        absoluteExpiresAt: absExp,
+      });
+
+      const tenantId = await sessionIdForAccessToken(sql, tenant.accessToken);
+      const sfId = await sessionIdForAccessToken(sql, sf.accessToken);
+      const opId = await sessionIdForAccessToken(sql, op.accessToken);
+
+      expect(
+        await readSession(sql, kms, KEY_ARN, { accessToken: tenant.accessToken, now }),
+      ).toEqual({
+        userId,
+        sessionId: tenantId,
+      });
+      expect(
+        await readSession(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          now,
+          kinds: ["second_factor"],
+        }),
+      ).toEqual({ userId, sessionId: sfId });
+      expect(
+        await readSession(sql, kms, KEY_ARN, {
+          accessToken: op.accessToken,
+          now,
+          kinds: ["operator"],
+        }),
+      ).toEqual({ userId, sessionId: opId });
+
+      const rotated = await refreshSession(sql, kms, KEY_ARN, {
+        refreshToken: tenant.refreshToken,
+        now: new Date(now.getTime() + 10_000),
+      });
+      expect(rotated).not.toBeNull();
+      const rotatedId = await sessionIdForAccessToken(sql, rotated!.accessToken);
+      expect(rotatedId).not.toBe(tenantId);
+      expect(
+        await readSession(sql, kms, KEY_ARN, {
+          accessToken: rotated!.accessToken,
+          now: new Date(now.getTime() + 10_000),
+        }),
+      ).toEqual({ userId, sessionId: rotatedId });
+    });
+  });
+
+  it("endOtherSessions returns kind and refreshFamily for every revoked session", async () => {
+    const now = new Date("2026-12-09T09:05:00.000Z");
+    const later = new Date(now.getTime() + 60_000);
+    const absExp = new Date(now.getTime() + 60 * 60 * 1000);
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "eos-ret@example.test",
+      });
+      const { userId: otherUserId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "eos-ret-other@example.test",
+      });
+
+      const kept = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const otherTenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "tenant",
+        factor: "passkey_uv",
+      });
+      const otherSf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "second_factor",
+      });
+      await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "operator",
+        absoluteExpiresAt: absExp,
+      });
+      await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now,
+        kind: "enrolment",
+      });
+      await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId: otherUserId,
+        now,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+
+      const keptId = await sessionIdForAccessToken(sql, kept.accessToken);
+      const otherTenantId = await sessionIdForAccessToken(sql, otherTenant.accessToken);
+      const otherSfId = await sessionIdForAccessToken(sql, otherSf.accessToken);
+
+      const expectedRows = await sql<{ kind: string; refresh_family: string }[]>`
+        select kind, refresh_family::text
+        from identity.sessions
+        where id in (${otherTenantId}, ${otherSfId})
+      `;
+
+      const revoked = await sql.begin((tx) => endOtherSessions(tx, userId, keptId, later));
+      const sortRows = <T extends { kind: string; refreshFamily: string }>(rows: T[]) =>
+        [...rows].sort((a, b) => a.refreshFamily.localeCompare(b.refreshFamily));
+
+      expect(sortRows(revoked)).toEqual(
+        sortRows(
+          expectedRows.map((row) => ({
+            kind: row.kind,
+            refreshFamily: row.refresh_family,
+          })),
+        ),
+      );
+    });
+  });
+
+  // Pin 7
+  it("profile-settings pin 7: endAllTenantSessions leaves another user's tenant and second_factor sessions live", async () => {
+    const t0 = new Date("2026-12-09T10:00:00.000Z");
+    const t1 = new Date(t0.getTime() + 60_000);
+    const t2 = new Date(t1.getTime() + 60_000);
+    await withSql(async (sql) => {
+      const { userId: userA } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin7-a@example.test",
+      });
+      const { userId: userB } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin7-b@example.test",
+      });
+
+      const tenantA = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId: userA,
+        now: t0,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const tenantB = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId: userB,
+        now: t0,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const sfB = await createSession(sql, kms, KEY_ARN, {
+        userId: userB,
+        now: t0,
+        kind: "second_factor",
+      });
+      const tenantBId = await sessionIdForAccessToken(sql, tenantB.accessToken);
+
+      await endAllTenantSessions(sql, userA, t1);
+
+      expect(
+        await readSession(sql, kms, KEY_ARN, { accessToken: tenantA.accessToken, now: t2 }),
+      ).toBeNull();
+      expect(
+        await readSession(sql, kms, KEY_ARN, { accessToken: tenantB.accessToken, now: t2 }),
+      ).toEqual({ userId: userB, sessionId: tenantBId });
+      expect(
+        await refreshSession(sql, kms, KEY_ARN, { refreshToken: tenantB.refreshToken, now: t2 }),
+      ).not.toBeNull();
+      expect(
+        await readSessionWithKind(sql, kms, KEY_ARN, {
+          accessToken: sfB.accessToken,
+          now: t2,
+          kinds: ["second_factor"],
+        }),
+      ).toEqual({ userId: userB, kind: "second_factor" });
+
+      const eventsB = await sql<{ id: string }[]>`
+        select id from identity.session_events where user_id = ${userB}
+      `;
+      expect(eventsB).toHaveLength(0);
+    });
+  });
+
+  // Pin 8
+  it("profile-settings pin 8: endAllTenantSessions leaves the user's operator and enrolment sessions live", async () => {
+    const t0 = new Date("2026-12-09T10:10:00.000Z");
+    const t1 = new Date(t0.getTime() + 60_000);
+    const t2 = new Date(t1.getTime() + 60_000);
+    const absExp = new Date(t0.getTime() + 60 * 60 * 1000);
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin8-a@example.test",
+      });
+
+      const tenant = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const sf = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "second_factor",
+      });
+      const op = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "operator",
+        absoluteExpiresAt: absExp,
+      });
+      const enrol = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "enrolment",
+      });
+
+      await endAllTenantSessions(sql, userId, t1);
+
+      expect(
+        await readSession(sql, kms, KEY_ARN, { accessToken: tenant.accessToken, now: t2 }),
+      ).toBeNull();
+      expect(
+        await readSessionWithKind(sql, kms, KEY_ARN, {
+          accessToken: sf.accessToken,
+          now: t2,
+          kinds: ["second_factor"],
+        }),
+      ).toBeNull();
+      expect(
+        await readSessionWithKind(sql, kms, KEY_ARN, {
+          accessToken: op.accessToken,
+          now: t2,
+          kinds: ["operator"],
+        }),
+      ).toEqual({ userId, kind: "operator" });
+      expect(
+        await refreshSession(sql, kms, KEY_ARN, {
+          refreshToken: op.refreshToken,
+          now: t2,
+          kinds: ["operator"],
+        }),
+      ).not.toBeNull();
+      expect(
+        await readSessionWithKind(sql, kms, KEY_ARN, {
+          accessToken: enrol.accessToken,
+          now: t2,
+          kinds: ["enrolment"],
+        }),
+      ).toEqual({ userId, kind: "enrolment" });
+    });
+  });
+
+  // Pin 9
+  it("profile-settings pin 9: endAllTenantSessions revokes every tenant family of the user including the current one and refresh fails", async () => {
+    const t0 = new Date("2026-12-09T10:20:00.000Z");
+    const t1 = new Date(t0.getTime() + 30_000);
+    const t2 = new Date(t1.getTime() + 30_000);
+    const t3 = new Date(t2.getTime() + 30_000);
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin9-a@example.test",
+      });
+
+      const fam1First = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const fam1Rotated = await refreshSession(sql, kms, KEY_ARN, {
+        refreshToken: fam1First.refreshToken,
+        now: t1,
+      });
+      expect(fam1Rotated).not.toBeNull();
+
+      // Current (newest) session in a second family
+      const current = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now: t1,
+        kind: "tenant",
+        factor: "passkey_uv",
+      });
+
+      await endAllTenantSessions(sql, userId, t2);
+
+      for (const tokens of [fam1First, fam1Rotated!, current]) {
+        expect(
+          await readSession(sql, kms, KEY_ARN, { accessToken: tokens.accessToken, now: t3 }),
+        ).toBeNull();
+        expect(
+          await refreshSession(sql, kms, KEY_ARN, { refreshToken: tokens.refreshToken, now: t3 }),
+        ).toBeNull();
+      }
+
+      const liveRows = await sql<{ id: string }[]>`
+        select id
+        from identity.sessions
+        where user_id = ${userId}
+          and kind in ('tenant', 'second_factor')
+          and revoked_at is null
+      `;
+      expect(liveRows).toHaveLength(0);
+    });
+  });
+
+  // Pin 10
+  it("profile-settings pin 10: endAllTenantSessions writes one signed_out event per revoked family including second_factor", async () => {
+    const t0 = new Date("2026-12-09T10:30:00.000Z");
+    const t1 = new Date(t0.getTime() + 30_000);
+    const t2 = new Date(t1.getTime() + 30_000);
+    const t3 = new Date(t2.getTime() + 30_000);
+    const absExp = new Date(t0.getTime() + 60 * 60 * 1000);
+    await withSql(async (sql) => {
+      const { userId } = await insertIdentityUser(sql, kms, KEY_ARN, {
+        email: "pin10-audit@example.test",
+      });
+
+      const tenant1 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const tenant2 = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "tenant",
+        factor: "passkey_uv",
+      });
+      const sf1 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "second_factor",
+      });
+      const sf2 = await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "second_factor",
+      });
+      const alreadyRevoked = await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      await endSession(sql, kms, KEY_ARN, {
+        accessToken: alreadyRevoked.accessToken,
+        now: t1,
+      });
+
+      // Operator and enrolment sessions must not produce events
+      await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "operator",
+        absoluteExpiresAt: absExp,
+      });
+      await createSession(sql, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "enrolment",
+      });
+
+      const liveIds = await Promise.all([
+        sessionIdForAccessToken(sql, tenant1.accessToken),
+        sessionIdForAccessToken(sql, tenant2.accessToken),
+        sessionIdForAccessToken(sql, sf1.accessToken),
+        sessionIdForAccessToken(sql, sf2.accessToken),
+      ]);
+      const expectedFamilies = await sql<{ refresh_family: string }[]>`
+        select refresh_family::text
+        from identity.sessions
+        where id = any(${liveIds}::uuid[])
+      `;
+
+      await endAllTenantSessions(sql, userId, t2);
+      // Calling again with nothing left to revoke writes no extra events
+      await endAllTenantSessions(sql, userId, t3);
+
+      const events = await sql<
+        {
+          action: string;
+          method: string | null;
+          refresh_family: string;
+          occurred_at: Date;
+        }[]
+      >`
+        select action, method, refresh_family::text, occurred_at
+        from identity.session_events
+        where user_id = ${userId}
+          and occurred_at >= ${t2.toISOString()}::timestamptz
+        order by refresh_family
+      `;
+      expect(events).toHaveLength(4);
+      expect(events.map((e) => e.refresh_family).sort()).toEqual(
+        expectedFamilies.map((f) => f.refresh_family).sort(),
+      );
+      for (const event of events) {
+        expect(event.action).toBe("signed_out");
+        expect(event.method).toBeNull();
+        expect(event.occurred_at).toEqual(t2);
+      }
+    });
+  });
+
+  // Pin 11
+  it("profile-settings pin 11: endAllTenantSessions waits for the 2fa advisory lock and revokes a concurrent refresh successor", async () => {
+    const t0 = new Date("2026-12-09T10:40:00.000Z");
+    const t1 = new Date(t0.getTime() + 30_000);
+    const t2 = new Date(t1.getTime() + 30_000);
+    const t3 = new Date(t2.getTime() + 30_000);
+    const runtime = loadRuntime();
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    const conn1 = createPlaintextIdentitySql(identityUrl(runtime));
+    const conn2 = createPlaintextIdentitySql(identityUrl(runtime));
+    const observer = createPlaintextDirectSql(runtime.productOnlyUrl);
+
+    let releaseTx1: () => void = () => undefined;
+    const tx1Gate = new Promise<void>((resolve) => {
+      releaseTx1 = resolve;
+    });
+    let markTx1Ready: () => void = () => undefined;
+    const tx1Ready = new Promise<void>((resolve) => {
+      markTx1Ready = resolve;
+    });
+    let holderPid = 0;
+    let settled = false;
+    let tx1Promise: Promise<void> | undefined;
+    let endAllPromise: Promise<void> | undefined;
+
+    try {
+      await clearAll(direct, conn1);
+      const { userId } = await insertIdentityUser(conn1, kms, KEY_ARN, {
+        email: "pin11-lock@example.test",
+      });
+      const initial = await createSessionWithoutRecord(conn1, kms, KEY_ARN, {
+        userId,
+        now: t0,
+        kind: "tenant",
+        factor: "otp_totp",
+      });
+      const oldId = await sessionIdForAccessToken(conn1, initial.accessToken);
+      const [oldRow] = await conn1<{ refresh_family: string }[]>`
+        select refresh_family::text from identity.sessions where id = ${oldId}
+      `;
+      const family = oldRow!.refresh_family;
+
+      const keys = await deriveIdentityEmailKeys(conn1, kms, KEY_ARN);
+      const successorId = newId();
+      const successorAccessRaw = crypto.getRandomValues(new Uint8Array(32));
+      const successorRefreshRaw = crypto.getRandomValues(new Uint8Array(32));
+      const successorAccessHash = await hmac(keys.bidx, "identity.access", successorAccessRaw);
+      const successorRefreshHash = await hmac(keys.bidx, "identity.refresh", successorRefreshRaw);
+      const successorRefreshToken = Buffer.from(successorRefreshRaw).toString("base64url");
+      const successorAccessExpiresAt = new Date(t1.getTime() + 15 * 60 * 1000);
+      const successorRefreshExpiresAt = new Date(t1.getTime() + 30 * 24 * 60 * 60 * 1000);
+
+      tx1Promise = conn1.begin(async (tx1) => {
+        const pidRows = await tx1<{ pid: number }[]>`select pg_backend_pid() as pid`;
+        holderPid = pidRows[0]!.pid;
+        await lockSecondFactor(tx1, userId);
+
+        // Rotate A's session via raw SQL the way refreshSession does (session.ts:355-412), uncommitted
+        await tx1`
+          update identity.sessions
+          set replaced_by = ${successorId}, revoked_at = ${t1.toISOString()}::timestamptz
+          where id = ${oldId}
+        `;
+        await tx1`
+          insert into identity.sessions (
+            id, user_id, refresh_family, access_hash, refresh_hash,
+            access_expires_at, refresh_expires_at, kind, absolute_expires_at, factor,
+            recovery_until, second_factor_attempts
+          )
+          values (
+            ${successorId},
+            ${userId},
+            ${family},
+            ${successorAccessHash},
+            ${successorRefreshHash},
+            ${successorAccessExpiresAt.toISOString()}::timestamptz,
+            ${successorRefreshExpiresAt.toISOString()}::timestamptz,
+            'tenant',
+            null,
+            'otp_totp',
+            null,
+            0
+          )
+        `;
+
+        markTx1Ready();
+        await tx1Gate;
+      });
+      await Promise.race([tx1Ready, tx1Promise]);
+
+      endAllPromise = endAllTenantSessions(conn2, userId, t2).finally(() => {
+        settled = true;
+      });
+
+      const waiterFound = await waitForAdvisoryLockWaiter(
+        observer,
+        userId,
+        holderPid,
+        () => settled,
+      );
+      expect(waiterFound).toBe(true);
+      expect(settled).toBe(false);
+
+      releaseTx1();
+      await tx1Promise;
+      await endAllPromise;
+      expect(settled).toBe(true);
+
+      const [successorRow] = await conn1<{ revoked_at: Date | null }[]>`
+        select revoked_at from identity.sessions where id = ${successorId}
+      `;
+      expect(successorRow?.revoked_at).toEqual(t2);
+      expect(
+        await refreshSession(conn1, kms, KEY_ARN, {
+          refreshToken: successorRefreshToken,
+          now: t3,
+        }),
+      ).toBeNull();
+    } finally {
+      releaseTx1();
+      await endAllPromise?.catch(() => undefined);
+      await tx1Promise?.catch(() => undefined);
+      await clearAll(direct, conn1);
+      await observer.end({ timeout: 1 });
+      await conn2.end({ timeout: 1 });
+      await conn1.end({ timeout: 1 });
+      await direct.end({ timeout: 1 });
+    }
+  }, 15_000);
 });

@@ -352,6 +352,249 @@ it("renders 'No contact linked' in the name slot when personId is null and not m
   expect(grantRows().getByText(USER, { exact: false })).toBeTruthy();
 });
 
+it("shows accountName in place of 'No contact linked' for a member with no contact, and a linked contact name still wins", async () => {
+  sessionStorage.setItem("community-hub.access-token", TOKEN);
+  const other = "00000000-0000-4000-8000-0000000000b2";
+  urlKeyedFetch({
+    users: () =>
+      new Response(
+        JSON.stringify(
+          usersListResponse([
+            {
+              userId: USER,
+              personId: null,
+              name: null,
+              accountName: "Grace Hopper",
+              email: "morgan.finch@example.com",
+              phone: null,
+              minor: false,
+              lastSignedInAt: null,
+            },
+            {
+              userId: other,
+              personId: "00000000-0000-4000-8000-0000000000c2",
+              name: { given: "Morgan", family: "Finch" },
+              accountName: null,
+              email: "other.person@example.com",
+              phone: null,
+              minor: false,
+              lastSignedInAt: null,
+            },
+          ]),
+        ),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+  });
+
+  installCommunitiesList(["parish"]);
+  await showUsers();
+  await communitiesLoaded();
+
+  expect(await findInGrantRows("Grace Hopper")).toBeTruthy();
+  expect(grantRows().queryByText("No contact linked")).toBeNull();
+  expect(grantRows().getByText("morgan.finch@example.com")).toBeTruthy();
+});
+
+it("shows accountName for a member with no contact in the role picker, after a contact name and before the email", async () => {
+  sessionStorage.setItem("community-hub.access-token", TOKEN);
+  const named = "00000000-0000-4000-8000-0000000000a1";
+  const account = "00000000-0000-4000-8000-0000000000a2";
+  const emailed = "00000000-0000-4000-8000-0000000000a3";
+  const bare = "00000000-0000-4000-8000-0000000000a4";
+  urlKeyedFetch({
+    grants: () =>
+      new Response(
+        JSON.stringify(
+          directory(
+            0,
+            [],
+            [
+              "access.users.view",
+              "access.roles.view",
+              "access.roles.manage",
+              "access.users.manage",
+              "people.view",
+            ],
+          ),
+        ),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+    users: () =>
+      new Response(
+        JSON.stringify(
+          usersListResponse(
+            [
+              {
+                userId: named,
+                personId: null,
+                name: { given: "Morgan", family: "Finch" },
+                accountName: "Ignored Account Name",
+                email: "morgan.finch@example.test",
+                phone: null,
+                minor: false,
+                lastSignedInAt: null,
+              },
+              {
+                userId: account,
+                personId: null,
+                name: null,
+                accountName: "Grace Hopper",
+                email: "grace.hopper@example.test",
+                phone: null,
+                minor: false,
+                lastSignedInAt: null,
+              },
+              {
+                userId: emailed,
+                personId: null,
+                name: null,
+                accountName: null,
+                email: "second.user@example.test",
+                phone: null,
+                minor: false,
+                lastSignedInAt: null,
+              },
+              {
+                userId: bare,
+                personId: null,
+                name: null,
+                accountName: null,
+                email: null,
+                phone: null,
+                minor: false,
+                lastSignedInAt: null,
+              },
+            ],
+            false,
+          ),
+        ),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+  });
+
+  installCommunitiesList(["parish"]);
+  await showUsers();
+  await communitiesLoaded();
+
+  const selects = await screen.findAllByRole("combobox", { name: "User" });
+  expect(selects).toHaveLength(2);
+  for (const select of selects) {
+    const options = within(select).getAllByRole("option");
+    expect(options.map((option) => option.textContent)).toEqual([
+      "Morgan Finch",
+      "Grace Hopper",
+      "second.user@example.test",
+      "User without details · 00a4",
+    ]);
+  }
+});
+
+describe("account name in the users list rows", () => {
+  const ACCOUNT = "00000000-0000-4000-8000-0000000000d1";
+  const CHILD = "00000000-0000-4000-8000-0000000000d2";
+  const CONTACT = "00000000-0000-4000-8000-0000000000d3";
+
+  function listWith(users: unknown[]) {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    urlKeyedFetch({
+      users: () =>
+        new Response(JSON.stringify(usersListResponse(users, false)), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    installCommunitiesList(["parish"]);
+  }
+
+  const noContact = {
+    userId: ACCOUNT,
+    personId: null,
+    name: null,
+    accountName: "Grace Hopper",
+    email: "grace.hopper@example.test",
+    phone: null,
+    minor: false,
+    lastSignedInAt: null,
+  };
+
+  function usersList(): HTMLElement {
+    return screen.getByRole("list", { name: "Users" });
+  }
+
+  it("a row for a member with no contact shows the account name in the list", async () => {
+    listWith([
+      noContact,
+      {
+        userId: CONTACT,
+        personId: "00000000-0000-4000-8000-0000000000e3",
+        name: { given: "Morgan", family: "Finch" },
+        accountName: null,
+        email: "morgan.finch@example.test",
+        phone: null,
+        minor: false,
+        lastSignedInAt: null,
+      },
+    ]);
+    await showUsers();
+    await communitiesLoaded();
+
+    await waitFor(() => {
+      expect(within(usersList()).getByText("Grace Hopper")).toBeTruthy();
+    });
+    expect(within(usersList()).getByText("grace.hopper@example.test")).toBeTruthy();
+    expect(within(usersList()).getByText("Morgan Finch")).toBeTruthy();
+  });
+
+  it("a minor row with an accountName from a stray response still shows no name", async () => {
+    listWith([
+      {
+        userId: CHILD,
+        personId: "00000000-0000-4000-8000-0000000000e4",
+        name: null,
+        accountName: "Stray Account Name",
+        email: null,
+        phone: null,
+        minor: true,
+        lastSignedInAt: null,
+      },
+    ]);
+    await showUsers();
+    await communitiesLoaded();
+
+    await waitFor(() => {
+      expect(within(usersList()).getByText("Details hidden")).toBeTruthy();
+    });
+    expect(document.body.textContent).not.toContain("Stray Account Name");
+  });
+
+  it("search matches the account name", async () => {
+    listWith([
+      noContact,
+      {
+        userId: CONTACT,
+        personId: "00000000-0000-4000-8000-0000000000e3",
+        name: { given: "Morgan", family: "Finch" },
+        accountName: null,
+        email: "morgan.finch@example.test",
+        phone: null,
+        minor: false,
+        lastSignedInAt: null,
+      },
+    ]);
+    await showUsers();
+    await communitiesLoaded();
+    await waitFor(() => {
+      expect(within(usersList()).getByText("Grace Hopper")).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText("Search users"), { target: { value: "hopper" } });
+    await waitFor(() => {
+      expect(within(usersList()).queryByText("Morgan Finch")).toBeNull();
+    });
+    expect(within(usersList()).getByText("Grace Hopper")).toBeTruthy();
+  });
+});
+
 it("renders 'No sign-in account' in the email slot when email is null and minor: false", async () => {
   sessionStorage.setItem("community-hub.access-token", TOKEN);
   urlKeyedFetch({

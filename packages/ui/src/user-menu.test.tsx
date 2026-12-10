@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -215,4 +215,115 @@ describe("UserMenu", () => {
       expect(results.violations).toEqual([]);
     });
   }
+
+  it("renders optional header above a separator and link items through renderLink above Sign out", async () => {
+    const renderLink = vi.fn(
+      (item: { href: string; label: string }, props: { className: string }) => (
+        <a href={item.href} {...props} data-custom-menu-link="true">
+          {item.label}
+        </a>
+      ),
+    );
+
+    render(
+      <UserMenu
+        signedIn={true}
+        signInHref="/sign-in"
+        onSignOut={() => {}}
+        renderLink={renderLink}
+        header={<div data-testid="menu-header">Ada Person</div>}
+        items={[{ href: "/profile", label: "Profile Settings" }]}
+      />,
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+
+    const header = await screen.findByTestId("menu-header");
+    const profileItem = screen.getByRole("menuitem", { name: "Profile Settings" });
+    const signOutItem = screen.getByRole("menuitem", { name: "Sign out" });
+
+    expect(profileItem.getAttribute("href")).toBe("/profile");
+    expect(profileItem.getAttribute("data-custom-menu-link")).toBe("true");
+    expect(profileItem.className).toContain("touch:min-h-(--ch-size-touch)");
+    expect(
+      header.compareDocumentPosition(profileItem) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      profileItem.compareDocumentPosition(signOutItem) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(screen.getAllByRole("separator")).toHaveLength(2);
+  });
+
+  it("renders link items as anchors and closes the menu on click when renderLink is omitted", async () => {
+    render(
+      <UserMenu
+        signedIn={true}
+        signInHref="/sign-in"
+        onSignOut={() => {}}
+        items={[{ href: "#profile", label: "Profile Settings" }]}
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    });
+
+    const profileItem = await screen.findByRole("menuitem", { name: "Profile Settings" });
+    expect(profileItem.tagName).toBe("A");
+    expect(profileItem.getAttribute("href")).toBe("#profile");
+    expect(screen.getAllByRole("separator")).toHaveLength(1);
+
+    fireEvent.click(profileItem);
+    await waitFor(() => {
+      expect(screen.queryByRole("menu")).toBeNull();
+    });
+  });
+
+  it("navigates across link items, extraItems, and Sign out with ArrowDown", async () => {
+    render(
+      <UserMenu
+        signedIn={true}
+        signInHref="/sign-in"
+        onSignOut={() => {}}
+        items={[{ href: "/profile", label: "Profile Settings" }]}
+        extraItems={
+          <UserMenuCheckboxItem checked={false} onCheckedChange={() => {}}>
+            Dark mode
+          </UserMenuCheckboxItem>
+        }
+      />,
+    );
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    });
+
+    const profileItem = await screen.findByRole("menuitem", { name: "Profile Settings" });
+    const darkModeItem = screen.getByRole("menuitemcheckbox", { name: "Dark mode" });
+    const signOutItem = screen.getByRole("menuitem", { name: "Sign out" });
+
+    expect(
+      profileItem.hasAttribute("data-highlighted") || document.activeElement === profileItem,
+    ).toBe(true);
+
+    fireEvent.keyDown(profileItem, { key: "ArrowDown" });
+    expect(
+      darkModeItem.hasAttribute("data-highlighted") || document.activeElement === darkModeItem,
+    ).toBe(true);
+
+    fireEvent.keyDown(darkModeItem, { key: "ArrowDown" });
+    expect(
+      signOutItem.hasAttribute("data-highlighted") || document.activeElement === signOutItem,
+    ).toBe(true);
+
+    fireEvent.keyDown(signOutItem, { key: "ArrowUp" });
+    expect(
+      darkModeItem.hasAttribute("data-highlighted") || document.activeElement === darkModeItem,
+    ).toBe(true);
+
+    fireEvent.keyDown(darkModeItem, { key: "ArrowUp" });
+    expect(
+      profileItem.hasAttribute("data-highlighted") || document.activeElement === profileItem,
+    ).toBe(true);
+  });
 });
