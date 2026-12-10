@@ -22,7 +22,9 @@ export type SignOutEverywhereDeps = {
   navigate: (url: string) => void;
 };
 
-export type SignOutEverywhereResult = { ok: true } | { ok: false };
+// `expired`: the access token was missing or refused (401), so nothing was ended on the other
+// devices. The tokens are cleared and the person lands on the sign-in notice that says so.
+export type SignOutEverywhereResult = { ok: true } | { ok: false; reason?: "expired" };
 
 export function defaultClear(): void {
   try {
@@ -103,12 +105,12 @@ export async function signOutEverywhere(
 ): Promise<SignOutEverywhereResult> {
   const resolved = { ...defaultEverywhereDeps, ...deps };
   const token = resolved.readToken();
-  let confirmed = false;
+  let outcome: "done" | "expired" | "failed" = "failed";
 
   if (resolved.origins === undefined) {
-    confirmed = false;
+    outcome = "failed";
   } else if (token === null) {
-    confirmed = true;
+    outcome = "expired";
   } else {
     try {
       const performFetch = resolved.fetch;
@@ -121,13 +123,15 @@ export async function signOutEverywhere(
         body: "{}",
         cache: "no-store",
       });
-      confirmed = response.status === 204 || response.status === 401;
+      // An expired access token also answers 401 before anything is ended, so a 401 is never
+      // proof that the other devices were signed out.
+      outcome = response.status === 204 ? "done" : response.status === 401 ? "expired" : "failed";
     } catch {
-      confirmed = false;
+      outcome = "failed";
     }
   }
 
-  if (!confirmed) {
+  if (outcome === "failed") {
     return { ok: false };
   }
 
@@ -135,6 +139,11 @@ export async function signOutEverywhere(
     resolved.clear();
   } catch {
     // ignore
+  }
+
+  if (outcome === "expired") {
+    resolved.navigate("/sign-in?signout=expired");
+    return { ok: false, reason: "expired" };
   }
 
   resolved.navigate("/sign-in?signout=everywhere");

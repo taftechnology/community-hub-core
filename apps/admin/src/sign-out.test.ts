@@ -261,32 +261,68 @@ describe("sign-out", () => {
   });
 
   describe("signOutEverywhere", () => {
-    for (const status of [204, 401] as const) {
-      it(`calls POST /v1/account/sessions/end-all, clears tokens, and goes to /sign-in?signout=everywhere on ${status}`, async () => {
-        const fetchSpy = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status }));
+    it("calls POST /v1/account/sessions/end-all, clears tokens, and goes to /sign-in?signout=everywhere on 204", async () => {
+      const fetchSpy = vi.fn<typeof globalThis.fetch>(
+        async () => new Response(null, { status: 204 }),
+      );
 
-        const result = await signOutEverywhere({
-          fetch: fetchSpy,
-          navigate: recordNavigate,
-        });
-
-        expect(result).toEqual({ ok: true });
-        expect(fetchSpy).toHaveBeenCalledOnce();
-        const [url, init] = fetchSpy.mock.calls[0] ?? [];
-        expect(url).toBe(`${FAKE_API}/v1/account/sessions/end-all`);
-        expect(init?.method).toBe("POST");
-        expect(init?.cache).toBe("no-store");
-        expect(init?.body).toBe("{}");
-        const headers = new Headers(init?.headers);
-        expect(headers.get("content-type")).toBe("application/json");
-        expect(headers.get("authorization")).toBe(`Bearer ${FAKE_TOKEN}`);
-
-        expect(navigatedUrls).toEqual(["/sign-in?signout=everywhere"]);
-        expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
-        expect(sessionStorage.getItem(SIGNOUT_HANDLE_KEY)).toBeNull();
-        expect(sessionStorage.getItem(COMMUNITY_SLUG_KEY)).toBeNull();
+      const result = await signOutEverywhere({
+        fetch: fetchSpy,
+        navigate: recordNavigate,
       });
-    }
+
+      expect(result).toEqual({ ok: true });
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      const [url, init] = fetchSpy.mock.calls[0] ?? [];
+      expect(url).toBe(`${FAKE_API}/v1/account/sessions/end-all`);
+      expect(init?.method).toBe("POST");
+      expect(init?.cache).toBe("no-store");
+      expect(init?.body).toBe("{}");
+      const headers = new Headers(init?.headers);
+      expect(headers.get("content-type")).toBe("application/json");
+      expect(headers.get("authorization")).toBe(`Bearer ${FAKE_TOKEN}`);
+
+      expect(navigatedUrls).toEqual(["/sign-in?signout=everywhere"]);
+      expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+      expect(sessionStorage.getItem(SIGNOUT_HANDLE_KEY)).toBeNull();
+      expect(sessionStorage.getItem(COMMUNITY_SLUG_KEY)).toBeNull();
+    });
+
+    it("on 401 clears tokens and goes to /sign-in?signout=expired, never everywhere", async () => {
+      const fetchSpy = vi.fn<typeof globalThis.fetch>(
+        async () => new Response(null, { status: 401 }),
+      );
+
+      const result = await signOutEverywhere({
+        fetch: fetchSpy,
+        navigate: recordNavigate,
+      });
+
+      expect(result).toEqual({ ok: false, reason: "expired" });
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(navigatedUrls).toEqual(["/sign-in?signout=expired"]);
+      expect(navigatedUrls).not.toContain("/sign-in?signout=everywhere");
+      expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+      expect(sessionStorage.getItem(SIGNOUT_HANDLE_KEY)).toBeNull();
+      expect(sessionStorage.getItem(COMMUNITY_SLUG_KEY)).toBeNull();
+    });
+
+    it("with no token makes no call, clears tokens, and goes to /sign-in?signout=expired", async () => {
+      const fetchSpy = vi.fn<typeof globalThis.fetch>();
+
+      const result = await signOutEverywhere({
+        readToken: () => null,
+        fetch: fetchSpy,
+        navigate: recordNavigate,
+      });
+
+      expect(result).toEqual({ ok: false, reason: "expired" });
+      expect(fetchSpy).not.toHaveBeenCalled();
+      expect(navigatedUrls).toEqual(["/sign-in?signout=expired"]);
+      expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+      expect(sessionStorage.getItem(SIGNOUT_HANDLE_KEY)).toBeNull();
+      expect(sessionStorage.getItem(COMMUNITY_SLUG_KEY)).toBeNull();
+    });
 
     for (const tc of [
       { name: "500 response", impl: async () => new Response(null, { status: 500 }) },

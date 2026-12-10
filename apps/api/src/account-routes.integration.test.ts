@@ -892,6 +892,36 @@ describe("account routes integration", () => {
     expect((await apiPost("/v1/account/profile/read", {}, userB.accessToken)).status).toBe(200);
   });
 
+  it("sessions/end-all with an expired access token answers 401 and ends nothing", async () => {
+    const email = `endall-expired-${newId().slice(-8)}@example.test`;
+    const userA = await signUpTotp(email);
+    // Expire the first session's access token on the suite clock, then sign in
+    // again so user A also holds a second, live session.
+    const expiredAt = new Date(clock.now.getTime() - 60_000).toISOString();
+    await directSql`
+      update identity.sessions
+      set access_expires_at = ${expiredAt}::timestamptz
+      where user_id = ${userA.userId}::uuid
+    `;
+    const secondA = await signInAgain(email, "totp", userA.secret);
+
+    const endRes = await apiPost("/v1/account/sessions/end-all", {}, userA.accessToken);
+    expect(endRes.status).toBe(401);
+    expect(endRes.headers.get("cache-control")).toBe("no-store");
+
+    // The second session was not ended: it still reads and still refreshes.
+    expect((await apiPost("/v1/account/profile/read", {}, secondA.accessToken)).status).toBe(200);
+    const [rows] = await directSql<{ live: number }[]>`
+      select count(*)::int as live
+      from identity.sessions
+      where user_id = ${userA.userId}::uuid and kind = 'tenant' and revoked_at is null
+    `;
+    expect(rows?.live).toBe(2);
+    expect(
+      (await authPost("/v1/auth/session/refresh", { refreshToken: secondA.refreshToken })).status,
+    ).toBe(200);
+  });
+
   // Pin 35
   it("profile-settings pin 35: every account response carries Cache-Control: no-store including every error", async () => {
     const email = `pin35-${newId().slice(-8)}@example.test`;

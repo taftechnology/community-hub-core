@@ -711,7 +711,8 @@ export function ProfileSettingsPage() {
       if (!mountedRef.current) {
         return;
       }
-      if (!outcome.ok) {
+      if (!outcome.ok && outcome.reason !== "expired") {
+        // An expired session is already on its way to the sign-in notice.
         setEndAllError(TEXT.endAllFailed);
       }
     } finally {

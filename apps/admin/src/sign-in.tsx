@@ -41,6 +41,7 @@ export function SignInPage() {
   const searchParams = new URLSearchParams(location.search);
   const unconfirmed = searchParams.get("signout") === "unconfirmed";
   const everywhere = searchParams.get("signout") === "everywhere";
+  const expired = searchParams.get("signout") === "expired";
   const showPasskey = !passkeyGone && hasWebAuthn();
 
   if (origins === undefined) {
@@ -177,6 +178,12 @@ export function SignInPage() {
         </Alert>
       ) : null}
       {everywhere ? <Alert live="polite">You&#39;ve been signed out on every device.</Alert> : null}
+      {expired ? (
+        <Alert live="polite">
+          Your session had ended, so your other devices may still be signed in. Sign in again, then
+          choose Sign out of all devices.
+        </Alert>
+      ) : null}
       <NoticeAlert notice={notice} />
       <form
         className="grid gap-4"

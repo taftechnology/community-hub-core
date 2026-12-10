@@ -712,3 +712,17 @@ it("shows no everywhere signout notice when signout is omitted or has another va
   render(<Shell />);
   expect(screen.queryByText("You've been signed out on every device.")).toBeNull();
 });
+
+it("shows the expired signout notice when ?signout=expired is present, with axe", async () => {
+  await router.navigate("/sign-in?signout=expired");
+  const { container } = render(<Shell />);
+
+  const status = screen.getByRole("status");
+  expect(status.textContent).toBe(
+    "Your session had ended, so your other devices may still be signed in. Sign in again, then choose Sign out of all devices.",
+  );
+  expect(screen.queryByText("You've been signed out on every device.")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+  expect(resultIds(results, "violations")).toEqual([]);
+});

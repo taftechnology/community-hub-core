@@ -517,7 +517,7 @@ describe("Account menu and Profile Settings", () => {
     expect(sessionStorage.getItem(COMMUNITY_KEY)).toBe("parish");
   });
 
-  it("a 401 counts as done", async () => {
+  it("a 401 lands on the expired notice, never the everywhere notice", async () => {
     signInTokens();
     const assignMock = stubLocationAssign();
     installApi({
@@ -534,12 +534,14 @@ describe("Account menu and Profile Settings", () => {
     fireEvent.click(within(dialog).getByRole("button", { name: "Sign out everywhere" }));
 
     await waitFor(() => {
-      expect(assignMock).toHaveBeenCalledWith("/sign-in?signout=everywhere");
+      expect(assignMock).toHaveBeenCalledWith("/sign-in?signout=expired");
     });
+    expect(assignMock).not.toHaveBeenCalledWith("/sign-in?signout=everywhere");
     expect(sessionStorage.getItem(ACCESS_KEY)).toBeNull();
     expect(sessionStorage.getItem(HANDLE_KEY)).toBeNull();
     expect(sessionStorage.getItem(COMMUNITY_KEY)).toBeNull();
-    expect(await screen.findByText("You've been signed out on every device.")).toBeTruthy();
+    expect(screen.queryByText("You've been signed out on every device.")).toBeNull();
+    expect(screen.queryByText("We couldn't sign you out everywhere. Try again.")).toBeNull();
   });
 
   it("passes axe on the Profile Settings screen and ConfirmDialog in light and dark modes", async () => {
