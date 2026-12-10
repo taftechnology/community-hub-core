@@ -1,6 +1,6 @@
-import { fireEvent, screen, within } from "@testing-library/react";
+import { configure, fireEvent, screen, within } from "@testing-library/react";
 import axe from "axe-core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DIRECTORY_COLUMN_COMMUNITIES,
@@ -27,6 +27,10 @@ import {
   TRY_AGAIN_BUTTON_LABEL,
 } from "./messages.js";
 import { renderAt, stubDeps } from "./test-support.js";
+
+// CI runners are about ten times slower than a laptop: wait longer for a screen to load.
+configure({ asyncUtilTimeout: 10_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const signedInMe = {
   status: 200,

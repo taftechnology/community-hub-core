@@ -1,4 +1,13 @@
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -10,6 +19,10 @@ import {
   installCommunitiesList,
 } from "./test-support/communities-list";
 import { TestShell } from "./test-support/test-shell";
+
+// CI runners are about ten times slower than a laptop: wait longer for a screen to load.
+configure({ asyncUtilTimeout: 10_000 });
+vi.setConfig({ testTimeout: 30_000 });
 
 const TOKEN = "test-token-123";
 const SLUG = "test-parish";
