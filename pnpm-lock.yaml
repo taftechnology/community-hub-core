@@ -567,12 +567,18 @@ importers:
 
   modules/features/support:
     dependencies:
+      '@community-hub/crypto':
+        specifier: workspace:*
+        version: link:../../../packages/crypto
       '@community-hub/db':
         specifier: workspace:*
         version: link:../../../packages/db
       '@community-hub/kernel':
         specifier: workspace:*
         version: link:../../../packages/kernel
+      '@community-hub/people':
+        specifier: workspace:*
+        version: link:../../core/people
       drizzle-orm:
         specifier: 0.45.2
         version: 0.45.2(@cloudflare/workers-types@5.20260917.1)(postgres@3.4.9)
