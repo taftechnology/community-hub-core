@@ -489,6 +489,112 @@ it("shows accountName for a member with no contact in the role picker, after a c
   }
 });
 
+describe("account name in the users list rows", () => {
+  const ACCOUNT = "00000000-0000-4000-8000-0000000000d1";
+  const CHILD = "00000000-0000-4000-8000-0000000000d2";
+  const CONTACT = "00000000-0000-4000-8000-0000000000d3";
+
+  function listWith(users: unknown[]) {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    urlKeyedFetch({
+      users: () =>
+        new Response(JSON.stringify(usersListResponse(users, false)), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        }),
+    });
+    installCommunitiesList(["parish"]);
+  }
+
+  const noContact = {
+    userId: ACCOUNT,
+    personId: null,
+    name: null,
+    accountName: "Grace Hopper",
+    email: "grace.hopper@example.test",
+    phone: null,
+    minor: false,
+    lastSignedInAt: null,
+  };
+
+  function usersList(): HTMLElement {
+    return screen.getByRole("list", { name: "Users" });
+  }
+
+  it("a row for a member with no contact shows the account name in the list", async () => {
+    listWith([
+      noContact,
+      {
+        userId: CONTACT,
+        personId: "00000000-0000-4000-8000-0000000000e3",
+        name: { given: "Morgan", family: "Finch" },
+        accountName: null,
+        email: "morgan.finch@example.test",
+        phone: null,
+        minor: false,
+        lastSignedInAt: null,
+      },
+    ]);
+    await showUsers();
+    await communitiesLoaded();
+
+    await waitFor(() => {
+      expect(within(usersList()).getByText("Grace Hopper")).toBeTruthy();
+    });
+    expect(within(usersList()).getByText("grace.hopper@example.test")).toBeTruthy();
+    expect(within(usersList()).getByText("Morgan Finch")).toBeTruthy();
+  });
+
+  it("a minor row with an accountName from a stray response still shows no name", async () => {
+    listWith([
+      {
+        userId: CHILD,
+        personId: "00000000-0000-4000-8000-0000000000e4",
+        name: null,
+        accountName: "Stray Account Name",
+        email: null,
+        phone: null,
+        minor: true,
+        lastSignedInAt: null,
+      },
+    ]);
+    await showUsers();
+    await communitiesLoaded();
+
+    await waitFor(() => {
+      expect(within(usersList()).getByText("Details hidden")).toBeTruthy();
+    });
+    expect(document.body.textContent).not.toContain("Stray Account Name");
+  });
+
+  it("search matches the account name", async () => {
+    listWith([
+      noContact,
+      {
+        userId: CONTACT,
+        personId: "00000000-0000-4000-8000-0000000000e3",
+        name: { given: "Morgan", family: "Finch" },
+        accountName: null,
+        email: "morgan.finch@example.test",
+        phone: null,
+        minor: false,
+        lastSignedInAt: null,
+      },
+    ]);
+    await showUsers();
+    await communitiesLoaded();
+    await waitFor(() => {
+      expect(within(usersList()).getByText("Grace Hopper")).toBeTruthy();
+    });
+
+    fireEvent.change(screen.getByLabelText("Search users"), { target: { value: "hopper" } });
+    await waitFor(() => {
+      expect(within(usersList()).queryByText("Morgan Finch")).toBeNull();
+    });
+    expect(within(usersList()).getByText("Grace Hopper")).toBeTruthy();
+  });
+});
+
 it("renders 'No sign-in account' in the email slot when email is null and minor: false", async () => {
   sessionStorage.setItem("community-hub.access-token", TOKEN);
   urlKeyedFetch({
