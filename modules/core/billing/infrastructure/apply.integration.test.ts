@@ -131,6 +131,8 @@ describe("apply subscription integration", () => {
       trialEnd,
       taxRateId: "txr_mirrored",
       organisationIdMetadata: orgId,
+      priceId: "price_test_1",
+      planKeyTag: null,
     };
 
     const port: Pick<StripeBilling, "retrieveSubscription"> = {
@@ -204,6 +206,8 @@ describe("apply subscription integration", () => {
           trialEnd: null,
           taxRateId: null,
           organisationIdMetadata: orgId,
+          priceId: "price_test_1",
+          planKeyTag: null,
         }),
       };
 
@@ -220,6 +224,8 @@ describe("apply subscription integration", () => {
             trialEnd: null,
             taxRateId: null,
             organisationIdMetadata: orgId,
+            priceId: "price_test_1",
+            planKeyTag: null,
           };
         },
       };
@@ -302,6 +308,8 @@ describe("apply subscription integration", () => {
         trialEnd: null,
         taxRateId: null,
         organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -393,6 +401,10 @@ describe("apply subscription integration", () => {
     await setMode(platformSql, orgUnknown, "self_serve");
     const subUnknown = token("sub");
     await linkSubscription(platformSql, orgUnknown, token("cus"), subUnknown, "active");
+    await platformSql`
+      update platform.billing_accounts set plan_lookup_key = 'starter_monthly'
+      where organisation_id = ${orgUnknown}::uuid
+    `;
 
     const portUnknown: Pick<StripeBilling, "retrieveSubscription"> = {
       retrieveSubscription: async (id) => ({
@@ -405,6 +417,8 @@ describe("apply subscription integration", () => {
         trialEnd: null,
         taxRateId: null,
         organisationIdMetadata: orgUnknown,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -415,6 +429,125 @@ describe("apply subscription integration", () => {
       new Date("2026-10-17T13:00:00.000Z"),
     );
     expect(resUnknown).toBe("unknown_price");
+    // The unresolved apply keeps the stored lookup key (it no longer clears it).
+    expect((await readAccount(platformSql, orgUnknown))?.planLookupKey).toBe("starter_monthly");
+  });
+
+  describe("plan lookup by metadata", () => {
+    function subscriptionFor(
+      orgId: string,
+      overrides: Partial<StripeSubscription>,
+    ): Pick<StripeBilling, "retrieveSubscription"> {
+      return {
+        retrieveSubscription: async (id) => ({
+          id,
+          customerId: token("cus"),
+          status: "active",
+          lookupKey: null,
+          quantity: 1,
+          currentPeriodEnd: new Date("2026-11-17T00:00:00.000Z"),
+          trialEnd: null,
+          taxRateId: null,
+          organisationIdMetadata: orgId,
+          priceId: "price_default",
+          planKeyTag: null,
+          ...overrides,
+        }),
+      };
+    }
+
+    async function selfServeOnGrowth(): Promise<{ orgId: string; subId: string }> {
+      const orgId = await createTestOrg(platformSql);
+      await setMode(platformSql, orgId, "self_serve");
+      const subId = token("sub");
+      await linkSubscription(platformSql, orgId, token("cus"), subId, "active");
+      const first = await applySubscription(
+        platformSql,
+        subscriptionFor(orgId, { lookupKey: "growth_monthly", priceId: "price_new" }),
+        subId,
+        new Date("2026-10-17T10:00:00.000Z"),
+      );
+      expect(first).toBe("applied");
+      expect((await currentPlan(platformSql, orgId))?.key).toBe("growth");
+      return { orgId, subId };
+    }
+
+    const later = new Date("2026-10-18T10:00:00.000Z");
+
+    it("an older Price with the plan tag and no lookup key keeps the plan and its lookup key", async () => {
+      const { orgId, subId } = await selfServeOnGrowth();
+      // The plan moved to another plan key in the meantime; the old Price carries only the tag.
+      await assignPlan(platformSql, { organisationId: orgId, planKey: "starter", now: later });
+
+      const result = await applySubscription(
+        platformSql,
+        subscriptionFor(orgId, { lookupKey: null, planKeyTag: "growth", priceId: "price_old" }),
+        subId,
+        later,
+      );
+
+      expect(result).toBe("applied");
+      const account = await readAccount(platformSql, orgId);
+      expect(account?.planLookupKey).toBe("growth_monthly");
+      expect((await currentPlan(platformSql, orgId))?.key).toBe("growth");
+      const rows = await platformSql<{ stripe_price_id: string | null }[]>`
+        select stripe_price_id from platform.billing_accounts where organisation_id = ${orgId}::uuid
+      `;
+      expect(rows[0]?.stripe_price_id).toBe("price_old");
+    });
+
+    it("a Price with neither tag nor key is unknown_price and leaves plan and lookup key unchanged", async () => {
+      const { orgId, subId } = await selfServeOnGrowth();
+
+      const result = await applySubscription(
+        platformSql,
+        subscriptionFor(orgId, { lookupKey: null, planKeyTag: null, priceId: "price_odd" }),
+        subId,
+        later,
+      );
+
+      expect(result).toBe("unknown_price");
+      expect((await readAccount(platformSql, orgId))?.planLookupKey).toBe("growth_monthly");
+      expect((await currentPlan(platformSql, orgId))?.key).toBe("growth");
+    });
+
+    it("a tag naming an unknown plan, or setup_fee, falls through to the lookup key", async () => {
+      const { orgId, subId } = await selfServeOnGrowth();
+
+      const unknownTag = await applySubscription(
+        platformSql,
+        subscriptionFor(orgId, { lookupKey: "starter_monthly", planKeyTag: "platinum" }),
+        subId,
+        later,
+      );
+      expect(unknownTag).toBe("applied");
+      expect((await currentPlan(platformSql, orgId))?.key).toBe("starter");
+      expect((await readAccount(platformSql, orgId))?.planLookupKey).toBe("starter_monthly");
+
+      const feeTag = await applySubscription(
+        platformSql,
+        subscriptionFor(orgId, { lookupKey: "growth_monthly", planKeyTag: "setup_fee" }),
+        subId,
+        later,
+      );
+      expect(feeTag).toBe("applied");
+      expect((await currentPlan(platformSql, orgId))?.key).toBe("growth");
+      expect((await readAccount(platformSql, orgId))?.planLookupKey).toBe("growth_monthly");
+    });
+
+    it("a setup_fee tag with no lookup key never resolves a plan", async () => {
+      const { orgId, subId } = await selfServeOnGrowth();
+
+      const result = await applySubscription(
+        platformSql,
+        subscriptionFor(orgId, { lookupKey: null, planKeyTag: "setup_fee" }),
+        subId,
+        later,
+      );
+
+      expect(result).toBe("unknown_price");
+      expect((await readAccount(platformSql, orgId))?.planLookupKey).toBe("growth_monthly");
+    });
   });
 
   it("trial: trialing apply sets trial_used_at; a later apply leaves it unchanged", async () => {
@@ -437,6 +570,8 @@ describe("apply subscription integration", () => {
         trialEnd,
         taxRateId: null,
         organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -460,6 +595,8 @@ describe("apply subscription integration", () => {
         trialEnd,
         taxRateId: null,
         organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -482,6 +619,8 @@ describe("apply subscription integration", () => {
         trialEnd,
         taxRateId: null,
         organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -521,6 +660,8 @@ describe("apply subscription integration", () => {
         trialEnd: null,
         taxRateId: "txr_a",
         organisationIdMetadata: orgA,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -596,6 +737,8 @@ describe("apply subscription integration", () => {
         trialEnd: null,
         taxRateId: null,
         organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
       }),
     };
 
@@ -664,6 +807,8 @@ describe("apply subscription integration", () => {
           trialEnd: null,
           taxRateId: null,
           organisationIdMetadata: orgId,
+          priceId: "price_test_1",
+          planKeyTag: null,
           pauseCollection,
         }),
       };

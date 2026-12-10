@@ -39,6 +39,24 @@ const STATE_TONES: Record<BillingState, StatusBadgeTone> = {
   read_only: "danger",
 };
 
+// The reason in a 409 body from checkout, or null for an empty or unrecognised body.
+async function conflictReason(
+  response: Response,
+): Promise<"checkout_open" | "checkout_busy" | null> {
+  try {
+    const body: unknown = await response.clone().json();
+    if (typeof body === "object" && body !== null && "error" in body) {
+      const reason = (body as { error: unknown }).error;
+      if (reason === "checkout_open" || reason === "checkout_busy") {
+        return reason;
+      }
+    }
+  } catch {
+    // An empty body is not JSON.
+  }
+  return null;
+}
+
 export function GeneralSettingsPage() {
   const { slug, version } = useCommunity();
   const { status, refresh } = useBillingStatus();
@@ -147,6 +165,19 @@ export function GeneralSettingsPage() {
       return;
     }
     if (response.status === 409) {
+      // A body names a sign-up that is open or just finished. An empty 409 is today's conflict.
+      const reason = await conflictReason(response);
+      if (generation.current !== mine) {
+        return;
+      }
+      if (reason === "checkout_open") {
+        setNotice("Your sign-up has just finished. Reload the page.");
+        return;
+      }
+      if (reason === "checkout_busy") {
+        setNotice("A sign-up is already in progress. Wait a minute and try again.");
+        return;
+      }
       const current = statusRef.current;
       if (current?.state === "none") {
         setOfferPortal(true);

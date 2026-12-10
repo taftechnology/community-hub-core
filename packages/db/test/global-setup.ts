@@ -56,6 +56,10 @@ async function waitForPgbouncer(appPassword: string, attempts = 60): Promise<voi
 export default async function setup(): Promise<() => void> {
   writeFileSync(USERLIST, `"placeholder" "unused"\n`, { encoding: "utf8" });
   try {
+    // A test run that was killed (Turbo cancels the other tasks when one fails) never reaches its
+    // teardown, and leaves the database behind, so "create database" below would fail. turbo.json
+    // runs every package that uses this setup one after another, so nothing else is using it now.
+    compose(["down", "-v"]);
     compose(["up", "-d", "postgres"]);
     await waitForDirect();
 

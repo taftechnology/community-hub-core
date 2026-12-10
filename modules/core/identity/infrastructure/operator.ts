@@ -67,9 +67,16 @@ export type PlatformOperatorAction =
   | "community_type_create"
   | "community_suspend"
   | "community_unsuspend"
-  | "billing_reconcile";
+  | "billing_reconcile"
+  | "price_tag"
+  | "price_create"
+  | "price_change"
+  | "price_sync"
+  | "tax_settings_change"
+  | "tax_rate_apply"
+  | "setup_fee_mark_paid";
 
-// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migration 0031).
+// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031 and 0034).
 const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
   "organisation_update",
@@ -78,6 +85,13 @@ const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_suspend",
   "community_unsuspend",
   "billing_reconcile",
+  "price_tag",
+  "price_create",
+  "price_change",
+  "price_sync",
+  "tax_settings_change",
+  "tax_rate_apply",
+  "setup_fee_mark_paid",
 ]);
 const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -86,6 +100,8 @@ const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperato
   "community_suspend",
   "community_unsuspend",
   "billing_reconcile",
+  "tax_rate_apply",
+  "setup_fee_mark_paid",
 ]);
 const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -98,6 +114,13 @@ const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAct
   "community_suspend",
   "community_unsuspend",
   "billing_reconcile",
+  "price_tag",
+  "price_create",
+  "price_change",
+  "price_sync",
+  "tax_settings_change",
+  "tax_rate_apply",
+  "setup_fee_mark_paid",
 ]);
 const TICKET_REGEX = /^[A-Za-z0-9-]{3,32}$/;
 
@@ -173,7 +196,7 @@ export type RecordPlatformOperatorEventInput = {
 
 /**
  * Writes one operator event for an action on platform records, in its own identity transaction. Returns the event id.
- * Only the seven platform actions are accepted; any other action, or a target or ticket that does not match the action, throws IdentityError("invalid_input") before a write.
+ * Only the platform actions are accepted; any other action, or a target or ticket that does not match the action, throws IdentityError("invalid_input") before a write.
  * The row holds IDs and the ticket only: never a name, slug or address.
  */
 export async function recordPlatformOperatorEvent(

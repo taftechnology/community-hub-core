@@ -846,7 +846,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(141);
+    expect(routes).toHaveLength(153);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -981,6 +981,18 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/ops/organisations/update", "exempt"],
         ["POST /v1/ops/communities/update", "exempt"],
         ["POST /v1/ops/community-types/create", "exempt"],
+        ["POST /v1/ops/billing/options", "exempt"],
+        ["POST /v1/ops/billing/prices/list", "exempt"],
+        ["POST /v1/ops/billing/prices/tag", "exempt"],
+        ["POST /v1/ops/billing/prices/create", "exempt"],
+        ["POST /v1/ops/billing/prices/change", "exempt"],
+        ["POST /v1/ops/billing/prices/sync", "exempt"],
+        ["POST /v1/ops/billing/prices/sync/record", "exempt"],
+        ["POST /v1/ops/billing/settings/get", "exempt"],
+        ["POST /v1/ops/billing/settings/change", "exempt"],
+        ["POST /v1/ops/billing/organisations/get", "exempt"],
+        ["POST /v1/ops/billing/organisations/apply-tax-rate", "exempt"],
+        ["POST /v1/ops/billing/organisations/setup-fee-paid", "exempt"],
         ["POST /v1/ops/operators/options", "exempt"],
         ["POST /v1/ops/operators/grant", "exempt"],
         ["POST /v1/ops/operators/revoke", "exempt"],

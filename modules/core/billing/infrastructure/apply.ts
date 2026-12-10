@@ -1,4 +1,4 @@
-import { assignPlan, currentPlan, planByLookupKey } from "@community-hub/entitlements";
+import { assignPlan, currentPlan } from "@community-hub/entitlements";
 import { listCommunityIds } from "@community-hub/tenancy";
 import type { Sql, TransactionSql } from "postgres";
 
@@ -21,6 +21,38 @@ type LockedAccountRow = {
   grace_until: Date | null;
   trial_used_at: Date | null;
 };
+
+type ResolvedPlan = { key: string; stripeLookupKey: string | null };
+
+const TAGGED_PLAN_KEYS: ReadonlySet<string> = new Set(["starter", "growth"]);
+
+// The plan comes from the Price's `ch_plan_key` tag first (it survives a lookup
+// key moving to a newer Price), then from the lookup key. `setup_fee` never
+// names a plan.
+async function resolvePlan(
+  tx: TransactionSql,
+  planKeyTag: string | null,
+  lookupKey: string | null,
+): Promise<ResolvedPlan | null> {
+  if (planKeyTag !== null && TAGGED_PLAN_KEYS.has(planKeyTag)) {
+    const rows = await tx<{ key: string; stripe_lookup_key: string | null }[]>`
+      select key, stripe_lookup_key from platform.plans where key = ${planKeyTag} limit 1
+    `;
+    if (rows[0]) {
+      return { key: rows[0].key, stripeLookupKey: rows[0].stripe_lookup_key };
+    }
+  }
+  if (lookupKey) {
+    const rows = await tx<{ key: string; stripe_lookup_key: string | null }[]>`
+      select key, stripe_lookup_key from platform.plans
+      where stripe_lookup_key = ${lookupKey} limit 1
+    `;
+    if (rows[0]) {
+      return { key: rows[0].key, stripeLookupKey: rows[0].stripe_lookup_key };
+    }
+  }
+  return null;
+}
 
 export async function applySubscription(
   sql: Sql,
@@ -74,6 +106,8 @@ export async function applySubscription(
       graceDays,
     );
 
+    const plan = await resolvePlan(tx, sub.planKeyTag, sub.lookupKey);
+
     const isTrial = sub.status === "trialing" || sub.trialEnd !== null;
 
     await tx`
@@ -82,7 +116,8 @@ export async function applySubscription(
         stripe_customer_id = coalesce(${sub.customerId}, stripe_customer_id),
         stripe_subscription_id = ${subscriptionId},
         stripe_status = ${sub.status},
-        plan_lookup_key = ${sub.lookupKey},
+        plan_lookup_key = ${plan ? plan.stripeLookupKey : tx`plan_lookup_key`},
+        stripe_price_id = ${sub.priceId},
         quantity = ${sub.quantity},
         current_period_end = ${sub.currentPeriodEnd},
         trial_end = ${sub.trialEnd},
@@ -98,7 +133,7 @@ export async function applySubscription(
       outcome: "committed" as const,
       organisationId: account.organisation_id,
       mode: account.mode,
-      lookupKey: sub.lookupKey,
+      planKey: plan ? plan.key : null,
     };
   });
 
@@ -107,20 +142,15 @@ export async function applySubscription(
   }
 
   if (txResult.mode === "self_serve") {
-    if (!txResult.lookupKey) {
-      return "unknown_price";
-    }
-
-    const matchedPlan = await planByLookupKey(sql, txResult.lookupKey);
-    if (!matchedPlan) {
+    if (!txResult.planKey) {
       return "unknown_price";
     }
 
     const current = await currentPlan(sql, txResult.organisationId);
-    if (!current || current.key !== matchedPlan.key) {
+    if (!current || current.key !== txResult.planKey) {
       await assignPlan(sql, {
         organisationId: txResult.organisationId,
-        planKey: matchedPlan.key,
+        planKey: txResult.planKey,
         now,
       });
     }

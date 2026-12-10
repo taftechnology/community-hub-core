@@ -282,3 +282,43 @@ export async function setAccountTaxRate(
     where organisation_id = ${organisationId}::uuid
   `;
 }
+
+/**
+ * Records that the setup fee was paid. Only the first payment counts: a replay, or a second
+ * session for the same organisation, leaves the first time in place. True when this call set it.
+ */
+export async function markSetupFeePaid(
+  sql: Sql,
+  organisationId: string,
+  now: Date,
+): Promise<boolean> {
+  const rows = await sql<{ organisation_id: string }[]>`
+    update platform.billing_accounts
+    set setup_fee_paid_at = ${now}
+    where organisation_id = ${organisationId}::uuid
+      and setup_fee_paid_at is null
+    returning organisation_id
+  `;
+  return rows.length > 0;
+}
+
+export interface AccountPriceInfo {
+  // The Price of the client's subscription as last applied, or null until its next webhook.
+  readonly stripePriceId: string | null;
+  readonly setupFeePaidAt: Date | null;
+}
+
+/** The two columns the ops billing page shows beyond `BillingAccount`. Null when there is no row. */
+export async function readAccountPriceInfo(
+  sql: Sql,
+  organisationId: string,
+): Promise<AccountPriceInfo | null> {
+  const rows = await sql<{ stripe_price_id: string | null; setup_fee_paid_at: Date | null }[]>`
+    select stripe_price_id, setup_fee_paid_at
+    from platform.billing_accounts
+    where organisation_id = ${organisationId}::uuid
+    limit 1
+  `;
+  const row = rows[0];
+  return row ? { stripePriceId: row.stripe_price_id, setupFeePaidAt: row.setup_fee_paid_at } : null;
+}

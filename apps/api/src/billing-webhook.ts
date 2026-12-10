@@ -1,8 +1,11 @@
 import {
   applySubscription,
+  clearCheckoutSlot,
   isReplayOutcome,
   linkSubscription,
   markOutcome,
+  markSetupFeePaid,
+  readAccount,
   reconcileCollection,
   recordReceived,
   BillingUnavailable,
@@ -60,6 +63,209 @@ export type BillingWebhookDeps = {
 };
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Every event type the endpoint handles. The Stripe Dashboard subscription for the webhook
+ * endpoint is compared with this list after each apply (docs/runbooks/apply-staging-au.md).
+ */
+export const STRIPE_WEBHOOK_EVENTS = [
+  "checkout.session.completed",
+  "checkout.session.expired",
+  "checkout.session.async_payment_succeeded",
+  "customer.subscription.created",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "invoice.paid",
+  "invoice.payment_failed",
+] as const;
+
+export type HandledEventType = (typeof STRIPE_WEBHOOK_EVENTS)[number];
+
+function isHandledEventType(type: string): type is HandledEventType {
+  return (STRIPE_WEBHOOK_EVENTS as readonly string[]).includes(type);
+}
+
+type HandlerResult = {
+  readonly outcome: "processed" | "ignored";
+  readonly errorCode?: WebhookErrorCode | undefined;
+};
+
+type HandlerContext = {
+  readonly event: StripeWebhookEvent;
+  readonly deps: BillingWebhookDeps;
+  // Tells the route which organisation the event is about, so a later failure is logged with it.
+  readonly setOrganisation: (organisationId: string) => void;
+};
+
+type Handler = (context: HandlerContext) => Promise<HandlerResult>;
+
+function organisationReference(event: StripeWebhookEvent): string | undefined {
+  const reference = event.data.object.client_reference_id;
+  return typeof reference === "string" && UUID_RE.test(reference) ? reference : undefined;
+}
+
+/**
+ * Records the setup fee as paid when the session was paid and one of its lines is the fee
+ * (tagged `setup_fee`). The write keeps the first time, so a replay changes nothing. A failed
+ * line-item call throws, so the event stays received and Stripe's retry runs this again.
+ */
+async function recordSetupFee(
+  { event, deps }: HandlerContext,
+  organisationId: string,
+): Promise<void> {
+  if (event.data.object.payment_status !== "paid") {
+    return;
+  }
+  const lines = await deps.port.checkoutSessionLineItems(event.data.object.id);
+  if (!lines.some((line) => line.planKeyTag === "setup_fee")) {
+    return;
+  }
+  await deps.checkout("platform", (sql) =>
+    markSetupFeePaid(sql as BillingSql, organisationId, deps.now()),
+  );
+}
+
+async function isSelfServe(context: HandlerContext, organisationId: string): Promise<boolean> {
+  const account = await context.deps.checkout("platform", (sql) =>
+    readAccount(sql as BillingSql, organisationId),
+  );
+  return account?.mode === "self_serve";
+}
+
+async function applyAndMap(
+  { deps }: HandlerContext,
+  subscriptionId: string,
+): Promise<HandlerResult> {
+  const applyResult = await deps.checkout("platform", (sql) =>
+    applySubscription(sql as BillingSql, deps.port, subscriptionId, deps.now()),
+  );
+  return outcomeFromApplyResult(applyResult);
+}
+
+const handleCompleted: Handler = async (context) => {
+  const { event, deps } = context;
+  const obj = event.data.object;
+  const orgId = organisationReference(event);
+  if (orgId === undefined) {
+    return { outcome: "ignored" };
+  }
+  context.setOrganisation(orgId);
+
+  const customerId = typeof obj.customer === "string" ? obj.customer : undefined;
+  const subscriptionId = typeof obj.subscription === "string" ? obj.subscription : undefined;
+  if (customerId === undefined || subscriptionId === undefined) {
+    // No subscription to link. The session is finished all the same.
+    if (await isSelfServe(context, orgId)) {
+      await deps.checkout("platform", (sql) => clearCheckoutSlot(sql as BillingSql, orgId, obj.id));
+    }
+    return { outcome: "ignored" };
+  }
+
+  // Re-read subscription from port to obtain current status and customer
+  const sub = await deps.port.retrieveSubscription(subscriptionId);
+  if (sub.organisationIdMetadata !== orgId || sub.customerId.length === 0) {
+    return { outcome: "ignored", errorCode: "BILLING_ORGANISATION_MISMATCH" };
+  }
+
+  const linkResult = await deps.checkout("platform", (sql) =>
+    linkSubscription(sql as BillingSql, orgId, sub.customerId, subscriptionId, sub.status),
+  );
+
+  let result: HandlerResult = { outcome: "ignored" };
+  if (linkResult === "duplicate") {
+    result = { outcome: "ignored", errorCode: "BILLING_DUPLICATE_SUBSCRIPTION" };
+  } else if (linkResult === "linked") {
+    result = await applyAndMap(context, subscriptionId);
+
+    // The subscription is linked now. When every community of the organisation
+    // is suspended, collection is paused. A failure never changes this answer:
+    // it is logged by kind and the ops organisation page shows the mismatch.
+    let reconciled: string = "failed";
+    try {
+      reconciled = await deps.checkout("platform", (sql) =>
+        reconcileCollection({ sql: sql as BillingSql, port: deps.port }, orgId, {
+          eventId: event.id,
+        }),
+      );
+    } catch {
+      // The stage is the message; no ID, error text or personal data is logged.
+      deps.log("webhook_reconcile_threw", {
+        operation: "stripe_webhook",
+        outcome: "failed",
+      });
+      reconciled = "threw";
+    }
+    if (reconciled === "failed") {
+      deps.log("webhook_reconcile", {
+        operation: "stripe_webhook",
+        stripeEventId: event.id,
+        stripeEventType: event.type,
+        organisationId: orgId,
+        outcome: "failed",
+      });
+    }
+  }
+
+  // The session is finished: free the organisation's slot (only if it still holds this
+  // session), then record the fee. A paid session charged the fee whatever the link answered,
+  // so a duplicate records it too. Invoiced and missing accounts are not self-serve and set
+  // nothing.
+  if (await isSelfServe(context, orgId)) {
+    await deps.checkout("platform", (sql) => clearCheckoutSlot(sql as BillingSql, orgId, obj.id));
+    await recordSetupFee(context, orgId);
+  }
+  return result;
+};
+
+const handleAsyncPaymentSucceeded: Handler = async (context) => {
+  const orgId = organisationReference(context.event);
+  if (orgId === undefined) {
+    return { outcome: "ignored" };
+  }
+  context.setOrganisation(orgId);
+  if (!(await isSelfServe(context, orgId))) {
+    return { outcome: "ignored" };
+  }
+  await recordSetupFee(context, orgId);
+  return { outcome: "processed" };
+};
+
+const handleExpired: Handler = async (context) => {
+  const { event, deps } = context;
+  const orgId = organisationReference(event);
+  if (orgId === undefined) {
+    return { outcome: "ignored" };
+  }
+  context.setOrganisation(orgId);
+  await deps.checkout("platform", (sql) =>
+    clearCheckoutSlot(sql as BillingSql, orgId, event.data.object.id),
+  );
+  return { outcome: "processed" };
+};
+
+const handleSubscriptionEvent: Handler = (context) =>
+  applyAndMap(context, context.event.data.object.id);
+
+const handleInvoiceEvent: Handler = async (context) => {
+  const { event, deps } = context;
+  const subscriptionId = await deps.port.subscriptionForInvoice(event.data.object.id);
+  if (subscriptionId === null || subscriptionId === undefined || subscriptionId === "") {
+    return { outcome: "ignored" };
+  }
+  return applyAndMap(context, subscriptionId);
+};
+
+// A type cannot be handled without being listed, and a listed type cannot lack a handler.
+export const webhookHandlers: Record<HandledEventType, Handler> = {
+  "checkout.session.completed": handleCompleted,
+  "checkout.session.expired": handleExpired,
+  "checkout.session.async_payment_succeeded": handleAsyncPaymentSucceeded,
+  "customer.subscription.created": handleSubscriptionEvent,
+  "customer.subscription.updated": handleSubscriptionEvent,
+  "customer.subscription.deleted": handleSubscriptionEvent,
+  "invoice.paid": handleInvoiceEvent,
+  "invoice.payment_failed": handleInvoiceEvent,
+};
 
 export function billingWebhookRoutes(deps: BillingWebhookDeps): GateRoute[] {
   return [
@@ -125,107 +331,16 @@ export function billingWebhookRoutes(deps: BillingWebhookDeps): GateRoute[] {
           let outcome: "processed" | "ignored" = "ignored";
           let errorCode: WebhookErrorCode | undefined;
 
-          if (event.type === "checkout.session.completed") {
-            const obj = event.data.object;
-            const clientRefId = obj.client_reference_id;
-            if (typeof clientRefId === "string" && UUID_RE.test(clientRefId)) {
-              orgId = clientRefId;
-              const customerId = typeof obj.customer === "string" ? obj.customer : undefined;
-              const subscriptionId =
-                typeof obj.subscription === "string" ? obj.subscription : undefined;
-
-              if (customerId !== undefined && subscriptionId !== undefined) {
-                // Re-read subscription from port to obtain current status and customer
-                const sub = await deps.port.retrieveSubscription(subscriptionId);
-                if (sub.organisationIdMetadata !== clientRefId || sub.customerId.length === 0) {
-                  outcome = "ignored";
-                  errorCode = "BILLING_ORGANISATION_MISMATCH";
-                } else {
-                  const linkResult = await deps.checkout("platform", (sql) =>
-                    linkSubscription(
-                      sql as BillingSql,
-                      orgId!,
-                      sub.customerId,
-                      subscriptionId,
-                      sub.status,
-                    ),
-                  );
-
-                  if (linkResult === "duplicate") {
-                    outcome = "ignored";
-                    errorCode = "BILLING_DUPLICATE_SUBSCRIPTION";
-                  } else if (linkResult === "invoiced" || linkResult === "missing") {
-                    outcome = "ignored";
-                  } else if (linkResult === "linked") {
-                    const applyResult = await deps.checkout("platform", (sql) =>
-                      applySubscription(sql as BillingSql, deps.port, subscriptionId, deps.now()),
-                    );
-                    const mapped = outcomeFromApplyResult(applyResult);
-                    outcome = mapped.outcome;
-                    errorCode = mapped.errorCode;
-
-                    // The subscription is linked now. When every community of the organisation
-                    // is suspended, collection is paused. A failure never changes this answer:
-                    // it is logged by kind and the ops organisation page shows the mismatch.
-                    let reconciled: string = "failed";
-                    try {
-                      reconciled = await deps.checkout("platform", (sql) =>
-                        reconcileCollection({ sql: sql as BillingSql, port: deps.port }, orgId!, {
-                          eventId: event.id,
-                        }),
-                      );
-                    } catch {
-                      // The stage is the message; no ID, error text or personal data is logged.
-                      deps.log("webhook_reconcile_threw", {
-                        operation: "stripe_webhook",
-                        outcome: "failed",
-                      });
-                      reconciled = "threw";
-                    }
-                    if (reconciled === "failed") {
-                      deps.log("webhook_reconcile", {
-                        operation: "stripe_webhook",
-                        stripeEventId: event.id,
-                        stripeEventType: event.type,
-                        organisationId: orgId,
-                        outcome: "failed",
-                      });
-                    }
-                  }
-                }
-              } else {
-                outcome = "ignored";
-              }
-            } else {
-              outcome = "ignored";
-            }
-          } else if (
-            event.type === "customer.subscription.created" ||
-            event.type === "customer.subscription.updated" ||
-            event.type === "customer.subscription.deleted"
-          ) {
-            const subscriptionId = event.data.object.id;
-            const applyResult = await deps.checkout("platform", (sql) =>
-              applySubscription(sql as BillingSql, deps.port, subscriptionId, deps.now()),
-            );
-            const mapped = outcomeFromApplyResult(applyResult);
-            outcome = mapped.outcome;
-            errorCode = mapped.errorCode;
-          } else if (event.type === "invoice.paid" || event.type === "invoice.payment_failed") {
-            const invoiceId = event.data.object.id;
-            const subscriptionId = await deps.port.subscriptionForInvoice(invoiceId);
-            if (subscriptionId !== null && subscriptionId !== undefined && subscriptionId !== "") {
-              const applyResult = await deps.checkout("platform", (sql) =>
-                applySubscription(sql as BillingSql, deps.port, subscriptionId, deps.now()),
-              );
-              const mapped = outcomeFromApplyResult(applyResult);
-              outcome = mapped.outcome;
-              errorCode = mapped.errorCode;
-            } else {
-              outcome = "ignored";
-            }
-          } else {
-            outcome = "ignored";
+          if (isHandledEventType(event.type)) {
+            const result = await webhookHandlers[event.type]({
+              event,
+              deps,
+              setOrganisation: (id) => {
+                orgId = id;
+              },
+            });
+            outcome = result.outcome;
+            errorCode = result.errorCode;
           }
 
           // 6. markOutcome, then answer 200.

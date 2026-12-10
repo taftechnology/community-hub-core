@@ -109,6 +109,8 @@ function fakeStripe(
           trialEnd: null,
           taxRateId: null,
           organisationIdMetadata: null,
+          priceId: "price_test_1",
+          planKeyTag: null,
           pauseCollection: state.pause,
         };
       },

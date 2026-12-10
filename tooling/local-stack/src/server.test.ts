@@ -1,5 +1,8 @@
 import { createHmac } from "node:crypto";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { request as httpsRequest } from "node:https";
+import { tmpdir } from "node:os";
+import path from "node:path";
 
 import { bootstrapOwner } from "@community-hub/access";
 import { setMode } from "@community-hub/billing";
@@ -22,6 +25,8 @@ import { buildLocalEnv, startLocalStack, type LocalStack } from "./server.js";
 
 // Not 54329 (the rehearsal's own) and not 54339 (compose.test.ts), so a test never meets a rehearsal.
 const POSTGRES_PORT = 54349;
+// The ops-build block's own port, so it never reuses 54349 straight after the first block frees it.
+const OPS_POSTGRES_PORT = 54359;
 
 const passwords = { app: "a", identity: "b", platform: "c" };
 
@@ -178,6 +183,11 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
     expect(stack.env.COMMUNITY_HUB_ENVIRONMENT).toBe("staging");
   });
 
+  it("serves nothing at the ops hostname's root when no ops build is given", async () => {
+    const root = await via("ops.localhost", "GET", "/");
+    expect(root.status).toBe(404);
+  });
+
   it("sends a sign-in code to the sink, not to anyone", async () => {
     const email = `code-${newId().slice(0, 8)}@example.test`;
     const started = await via("auth.localhost", "POST", "/v1/auth/email-otp/start", {
@@ -187,8 +197,30 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
     expect(stack.sink.newestCode(email)).toMatch(/^[0-9]{8}$/);
   });
 
+  it("seeds the Growth plan with its lookup key, once however often the seed runs", async () => {
+    await seedBilling(stack.platform, stack.stripe.port);
+    await seedBilling(stack.platform, stack.stripe.port);
+    const growth = await stack.platform<
+      { stripe_lookup_key: string | null; trial_eligible: boolean }[]
+    >`select stripe_lookup_key, trial_eligible from platform.plans where key = 'growth'`;
+    expect(growth).toEqual([{ stripe_lookup_key: "growth_monthly", trial_eligible: false }]);
+    const keys = async (plan: string) =>
+      (
+        await stack.platform<{ entitlement_key: string }[]>`
+          select e.entitlement_key from platform.plan_entitlements e join platform.plans p on p.id = e.plan_id where p.key = ${plan} order by 1`
+      ).map((r) => r.entitlement_key);
+    expect(await keys("growth")).toEqual(await keys("starter"));
+    expect(await stack.stripe.port.findPriceByLookupKey("growth_monthly")).not.toBeNull();
+  });
+
   it("takes a fake checkout from seed to an active subscription the status route reports", async () => {
     await seedBilling(stack.platform, stack.stripe.port);
+    // Checkout refuses to start without a one-time Price under `setup_fee`, tagged `setup_fee`.
+    const fee = await stack.stripe.port.findPriceByLookupKey("setup_fee");
+    expect(fee).toMatchObject({ planKeyTag: "setup_fee", recurring: false });
+    // A second run of the seed leaves that Price alone.
+    await seedBilling(stack.platform, stack.stripe.port);
+    expect((await stack.stripe.port.findPriceByLookupKey("setup_fee"))?.id).toBe(fee?.id);
 
     const orgId = newId();
     const communityId = newId();
@@ -254,6 +286,13 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
     expect(url).toMatch(/^https:\/\/checkout\.localhost\/pay\/cs_test_local_[0-9a-f]{16}$/);
 
     const pagePath = new URL(url).pathname;
+    // The session carries the plan and the setup fee line.
+    const lines = await stack.stripe.port.checkoutSessionLineItems(pagePath.split("/").pop()!);
+    expect(lines.map((line) => line.planKeyTag)).toEqual([null, "setup_fee"]);
+    const [before] = await stack.platform<{ setup_fee_paid_at: Date | null }[]>`
+      select setup_fee_paid_at from platform.billing_accounts where organisation_id = ${orgId}
+    `;
+    expect(before?.setup_fee_paid_at ?? null).toBeNull();
     const page = await via("checkout.localhost", "GET", pagePath);
     expect(page.status).toBe(200);
     expect(page.text).toContain("Pay");
@@ -268,10 +307,14 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
       quantity: 1,
       canManage: true,
     });
-    const [account] = await stack.platform<{ stripe_status: string }[]>`
-      select stripe_status from platform.billing_accounts where organisation_id = ${orgId}
+    const [account] = await stack.platform<
+      { stripe_status: string; setup_fee_paid_at: Date | null }[]
+    >`
+      select stripe_status, setup_fee_paid_at from platform.billing_accounts where organisation_id = ${orgId}
     `;
     expect(account?.stripe_status).toBe("active");
+    // The paid webhook recorded the fee, so the next checkout does not charge it again.
+    expect(account?.setup_fee_paid_at).not.toBeNull();
   });
 
   it("seeds exactly the catalogue billing-admin seeds, with its amounts", async () => {
@@ -327,5 +370,62 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
       `;
       expect(rows[0]?.n).toBe(0);
     });
+  });
+});
+
+describe.skipIf(!docker || !hasOpenssl())("the local stack serving an ops build (docker)", () => {
+  let certs: RehearsalCerts;
+  let pg: LocalPostgres;
+  let stack: LocalStack;
+  let opsDir: string;
+
+  beforeAll(async () => {
+    opsDir = mkdtempSync(path.join(tmpdir(), "ch-ops-static-"));
+    mkdirSync(path.join(opsDir, "assets"));
+    writeFileSync(path.join(opsDir, "index.html"), "<!doctype html><title>ops-local-test</title>");
+    certs = createRehearsalCerts();
+    pg = await startPostgres({ certs, port: OPS_POSTGRES_PORT });
+    stack = await startLocalStack({
+      certs,
+      postgres: pg,
+      proxyPort: 0,
+      opsStaticDir: opsDir,
+    });
+  });
+
+  afterAll(async () => {
+    await stack?.stop();
+    await pg?.stop();
+    certs?.dispose();
+    if (opsDir !== undefined) {
+      rmSync(opsDir, { recursive: true, force: true });
+    }
+  });
+
+  it("answers the ops hostname's root with the build's index.html", async () => {
+    const res = await new Promise<{ status: number; text: string }>((resolve, reject) => {
+      const req = httpsRequest(
+        {
+          host: "127.0.0.1",
+          port: stack.proxy.port,
+          method: "GET",
+          path: "/",
+          servername: "ops.localhost",
+          ca: certs.caCertPem,
+          headers: { host: "ops.localhost" },
+        },
+        (r) => {
+          const chunks: Buffer[] = [];
+          r.on("data", (c: Buffer) => chunks.push(c));
+          r.on("end", () =>
+            resolve({ status: r.statusCode ?? 0, text: Buffer.concat(chunks).toString("utf8") }),
+          );
+        },
+      );
+      req.on("error", reject);
+      req.end();
+    });
+    expect(res.status).toBe(200);
+    expect(res.text).toContain("ops-local-test");
   });
 });

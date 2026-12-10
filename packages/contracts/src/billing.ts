@@ -51,6 +51,14 @@ export const urlResponse = z
   .strict();
 
 export const checkoutResponse = urlResponse;
+
+// A 409 from checkout with this body means a sign-up is open or just finished. An empty 409 means
+// the account already has a subscription.
+export const checkoutConflictResponse = z
+  .object({
+    error: z.enum(["checkout_open", "checkout_busy"]),
+  })
+  .strict();
 export const portalResponse = urlResponse;
 
 export const billingStateSchema = z.enum([

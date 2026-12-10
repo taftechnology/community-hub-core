@@ -513,8 +513,232 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   community_suspend: "Community suspended",
   community_unsuspend: "Community unsuspended",
   billing_reconcile: "Billing reconciled",
+  price_tag: "Price tagged",
+  price_create: "Price created",
+  price_change: "Price changed",
+  price_sync: "Price synced",
+  tax_settings_change: "GST settings changed",
+  tax_rate_apply: "GST rate applied",
+  setup_fee_mark_paid: "Setup fee marked paid",
 };
 
 export function operatorActionLabel(action: string): string {
   return Object.hasOwn(OPERATOR_ACTION_LABELS, action) ? OPERATOR_ACTION_LABELS[action]! : action;
 }
+
+// Plan prices, the setup fee and GST (spec "ops-plan-prices"). Every route is a POST on a fixed
+// path with IDs in the body. Amounts are integer cents in AUD: a fraction of a cent, zero and more
+// than AUD 100,000 are refused here, before anything else runs. No answer carries personal data:
+// organisation IDs, Stripe Price IDs, amounts and dates only.
+export const OPS_PRICE_KEYS = ["starter", "growth", "setup_fee"] as const;
+export type OpsPriceKey = (typeof OPS_PRICE_KEYS)[number];
+
+const opsPriceKey = z.enum(OPS_PRICE_KEYS);
+const opsAmountMinor = z.number().int().min(1).max(10_000_000);
+const opsGstRateBps = z.number().int().min(0).max(5000);
+// A Stripe Price ID: letters, digits and underscores only.
+const opsStripePriceId = z.string().regex(/^[A-Za-z0-9_]{1,255}$/);
+
+export const opsBillingOptionsBody = passkeyAuthenticateOptionsBody;
+export const opsBillingPricesListBody = z.strictObject({});
+export const opsBillingPricesSyncBody = z.strictObject({});
+export const opsBillingSettingsGetBody = z.strictObject({});
+
+export const opsBillingPricesTagBody = z.strictObject({
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export const opsBillingPricesCreateBody = z.strictObject({
+  priceKey: opsPriceKey,
+  amountMinor: opsAmountMinor,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export const opsBillingPricesChangeBody = z.strictObject({
+  priceKey: opsPriceKey,
+  amountMinor: opsAmountMinor,
+  // The Price the operator was looking at. The API refuses the change if it is no longer current.
+  expectedCurrentPriceId: opsStripePriceId,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export const opsBillingPricesSyncRecordBody = z.strictObject({
+  priceKey: opsPriceKey,
+  // The Price the operator saw in the preview.
+  stripePriceId: opsStripePriceId,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export const opsBillingSettingsChangeBody = z.strictObject({
+  gstRateBps: opsGstRateBps,
+  pricesIncludeGst: z.boolean(),
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export const opsBillingOrganisationGetBody = z.strictObject({ organisationId: uuid });
+
+export const opsBillingOrganisationApplyTaxRateBody = z.strictObject({
+  organisationId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export const opsBillingOrganisationSetupFeePaidBody = opsBillingOrganisationApplyTaxRateBody;
+
+export type OpsBillingPricesTagBody = z.infer<typeof opsBillingPricesTagBody>;
+export type OpsBillingPricesCreateBody = z.infer<typeof opsBillingPricesCreateBody>;
+export type OpsBillingPricesChangeBody = z.infer<typeof opsBillingPricesChangeBody>;
+export type OpsBillingPricesSyncRecordBody = z.infer<typeof opsBillingPricesSyncRecordBody>;
+export type OpsBillingSettingsChangeBody = z.infer<typeof opsBillingSettingsChangeBody>;
+export type OpsBillingOrganisationApplyTaxRateBody = z.infer<
+  typeof opsBillingOrganisationApplyTaxRateBody
+>;
+
+// A recorded price: the newest history row for a key.
+export const opsPlanPriceSchema = z.strictObject({
+  stripePriceId: z.string(),
+  amountMinor: z.number().int(),
+  currency: z.literal("AUD"),
+  reason: z.enum(["tagged", "created", "changed", "synced"]),
+  createdAt: z.string(),
+});
+
+export type OpsPlanPrice = z.infer<typeof opsPlanPriceSchema>;
+
+// A row of a key's history. The operator is an opaque ID kept for the record; the page does not show it.
+export const OPS_PRICE_HISTORY_LIMIT = 10;
+
+export const opsPlanPriceHistoryEntrySchema = opsPlanPriceSchema.extend({
+  operatorUserId: z.string(),
+});
+
+export type OpsPlanPriceHistoryEntry = z.infer<typeof opsPlanPriceHistoryEntrySchema>;
+
+export const opsBillingPricesListResponse = z.strictObject({
+  prices: z.array(
+    z.strictObject({
+      priceKey: opsPriceKey,
+      lookupKey: z.string().nullable(),
+      // Null when the console has no history row for the key (not tagged yet).
+      latest: opsPlanPriceSchema.nullable(),
+      // The key's last recorded prices, newest first (the first is `latest`).
+      history: z.array(opsPlanPriceHistoryEntrySchema).max(OPS_PRICE_HISTORY_LIMIT),
+      // Self-serve subscriptions whose recorded Price is not the latest one.
+      olderPriceCount: z.number().int(),
+      // Self-serve subscriptions whose Price is not known yet (until their next webhook).
+      unknownPriceCount: z.number().int(),
+    }),
+  ),
+});
+
+export type OpsBillingPricesListResponse = z.infer<typeof opsBillingPricesListResponse>;
+
+export const OPS_TAG_STATUSES = [
+  "tagged",
+  "unchanged",
+  "no_active_price",
+  "no_lookup_key",
+  "unsupported_price",
+  "price_busy",
+  "stripe_failed",
+  "stripe_unknown",
+] as const;
+
+export const opsBillingPricesTagResponse = z.strictObject({
+  results: z.array(z.strictObject({ priceKey: opsPriceKey, status: z.enum(OPS_TAG_STATUSES) })),
+});
+
+export const opsBillingPriceWriteResponse = z.strictObject({ price: opsPlanPriceSchema });
+
+// A sync record that found the history already current answers `price: null`.
+export const opsBillingPricesSyncRecordResponse = z.strictObject({
+  price: opsPlanPriceSchema.nullable(),
+});
+
+export const opsBillingPricesSyncResponse = z.strictObject({
+  rows: z.array(
+    z.strictObject({
+      priceKey: opsPriceKey,
+      // Null for a plan with no Stripe lookup key; its row has `stripe: null` and `differs: false`.
+      lookupKey: z.string().nullable(),
+      stripe: z
+        .strictObject({
+          priceId: z.string(),
+          amountMinor: z.number().int().nullable(),
+          currency: z.string(),
+          tagged: z.boolean(),
+          supported: z.boolean(),
+        })
+        .nullable(),
+      latest: opsPlanPriceSchema.nullable(),
+      differs: z.boolean(),
+    }),
+  ),
+});
+
+export const opsBillingSettingsGetResponse = z.strictObject({
+  settings: z
+    .strictObject({
+      gstRateBps: z.number().int(),
+      pricesIncludeGst: z.boolean(),
+      trialDays: z.number().int(),
+      graceDays: z.number().int(),
+      createdAt: z.string(),
+    })
+    .nullable(),
+});
+
+export const opsBillingSettingsChangeResponse = z.strictObject({ settingsId: z.string() });
+
+export const opsBillingOrganisationGetResponse = z.strictObject({
+  organisationId: z.string(),
+  state: z.enum(["invoiced", "none", "ok", "retrying", "grace", "read_only"]),
+  mode: z.string(),
+  planKey: z.string().nullable(),
+  quantity: z.number().int().nullable(),
+  // The Price of the client's subscription as last applied, and its amount from the console's
+  // history (null, shown as "Not recorded", when no history row has that Price).
+  stripePriceId: z.string().nullable(),
+  priceAmountMinor: z.number().int().nullable(),
+  taxRateCurrent: z.boolean(),
+  setupFeePaidAt: z.string().nullable(),
+});
+
+export type OpsBillingOrganisationGetResponse = z.infer<typeof opsBillingOrganisationGetResponse>;
+
+export const opsBillingOrganisationApplyTaxRateResponse = z.strictObject({
+  applied: z.literal(true),
+});
+export const opsBillingOrganisationSetupFeePaidResponse = z.strictObject({
+  setupFeePaid: z.literal(true),
+});
+
+// The error words the billing routes answer, as `{ "error": word }`. The console maps each to the
+// spec's message.
+export const OPS_BILLING_ERROR_CODES = [
+  "price_busy",
+  "price_changed",
+  "stripe_ahead",
+  "same_amount",
+  "recorded_in_stripe_only",
+  "stripe_failed",
+  "stripe_unknown",
+  "not_tagged",
+  "no_lookup_key",
+  "price_exists",
+  "unsupported_price",
+  "already_paid",
+  "no_active_price",
+  "settings_missing",
+  "not_linked",
+  "not_found",
+  "unavailable",
+] as const;
+
+export const opsBillingErrorResponse = z.strictObject({ error: z.enum(OPS_BILLING_ERROR_CODES) });
+export type OpsBillingErrorCode = (typeof OPS_BILLING_ERROR_CODES)[number];

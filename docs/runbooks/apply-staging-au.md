@@ -1676,8 +1676,9 @@ Permissions required by `createStripeBilling` methods and endpoints:
 - Tax Rates: Write (`POST /v1/tax_rates`)
 - Invoices: Read (`GET /v1/invoices/{id}`)
 - Customers: Read (both keys)
-- Prices: Read in production (`GET /v1/prices`); Write in staging (`POST /v1/prices` for `seed-test-catalogue`)
-- Products: Read in production; Write in staging (`POST /v1/products` and `GET /v1/products/search`; only `seed-test-catalogue` calls `products/search`)
+- Prices: Write in both (`GET /v1/prices`; `POST /v1/prices` and `POST /v1/prices/{id}` for the ops console's Tag, Create and Change price, and for `seed-test-catalogue` in staging). Production was Read only before `ops-plan-prices` (ADR 0030 Q3); the project owner widens the key.
+- Products: Write in both (`POST /v1/products` for the console's Create a price; `GET /v1/products/search` for `seed-test-catalogue` only)
+- Checkout Sessions also need `POST /v1/checkout/sessions/{id}/expire`, `GET /v1/checkout/sessions/{id}` and `GET /v1/checkout/sessions/{id}/line_items` (one open session per organisation, and the setup fee recorded from the webhook)
 - Webhook endpoints: None (handled out-of-band; event signatures use local HMAC verification)
 
 Confirm dashboard resource names at key creation.
@@ -1785,6 +1786,25 @@ When switching an organisation slug to invoiced with an existing active subscrip
 2. The `task_secrets` resource shows as unknown in a plan taken before the secret exists — expected, not a defect.
 3. A known test limit: the assert that forbids a secret version reads only `infra/modules/aws-db-secrets/main.tf`, so a version added in another file of that module would not fail it (the plan's own assert; follow-up if wanted).
 
+### Plan prices in the ops console (owner, after `ops-plan-prices` merges)
+
+ADR 0030 moves list prices, the setup fee and GST into the ops console (**Plans and prices**, and **Billing** on each organisation page). Every console action needs `platform_admin`, a ticket reference and the operator's passkey, and is an operator event. Do these steps in order in each environment, before the first sign-up that should pay the setup fee.
+
+1. **Key rights.** Widen the restricted key to **Restricted key permissions** above (Prices write, Products write, and the Checkout Session reads and expire). In production the project owner does this. Record yes or no only.
+2. **Webhook events.** Add `checkout.session.expired` and `checkout.session.async_payment_succeeded` to the endpoint, then compare the Dashboard's list with `STRIPE_WEBHOOK_EVENTS`. Record yes or no only.
+3. **First tagging.** In the Stripe Dashboard, list the active Prices of each Product. A Price that clients are on but whose lookup key has already moved to a newer Price gets `ch_plan_key` metadata by hand (`starter`, `growth` or `setup_fee`). Then run **Tag current Prices** in the console. It tags the Prices that hold the lookup keys now and records the first history row for each. **Change price** stays disabled until this has run.
+   - **Setup fee Price.** `seed-test-catalogue` makes no setup-fee Price, and Checkout answers `503` until one exists, because an untagged fee would be charged but never recorded. If the setup fee row still shows "Not set in the console" after tagging, use **Create a price** on it (AUD 1,500 in production; a placeholder amount in staging). Do this before the first sign-up, and before a milestone proof that signs up.
+4. **First exclusive GST row.** Confirm in the Stripe Dashboard that no live subscription exists in this environment, or list the organisations that have one. In the console, **Change GST settings** to 10% with prices excluding GST. That makes a new exclusive TaxRate. Then, on each listed organisation's page, **Apply current GST settings**.
+5. **Check.** The console shows each plan and the setup fee with an amount, "plus GST", and no "Stripe compared with this console" differences after **Sync from Stripe**.
+
+**Marking a fee paid outside Checkout.** **Mark setup fee paid** needs the organisation's billing account, which `billing-admin set-mode` creates. For an organisation that paid the fee by invoice or had it waived: run `set-mode` with `invoiced` first, then **Mark setup fee paid**, then `set-mode` with `self_serve` if the organisation will sign up through Checkout. Switching to `self_serve` before marking the fee lets Checkout charge it.
+
+**A client sees "your sign-up has just finished" but has no subscription.** Their Checkout Session was paid, and its `checkout.session.completed` event has not been processed, so the open-session slot is still held and every new Checkout answers `checkout_open`. Stripe retries a failed event for up to three days. If it was never delivered or kept failing, open the event in the Stripe Dashboard (Developers, Events) and resend it to the endpoint. Processing it links the subscription, records the fee and clears the slot.
+
+**If the history and Stripe disagree.** A save that reached Stripe but failed in the database answers "recorded in Stripe only". **Sync from Stripe** shows the difference, and **Record** writes it. A Price made in the Dashboard is recorded the same way.
+
+**Rollback.** Reverting the merge leaves the new tables and columns, which is harmless. After the first **Change price**, do not roll back to a build without the tag lookup: that build finds the plan only by lookup key, so a webhook for a client on an older Price returns `unknown_price` and clears `plan_lookup_key`. If a rollback is unavoidable, move each lookup key back to the Price most clients are on, in the Stripe Dashboard, before the old build takes traffic. A Price is never deleted. Going back to GST-inclusive is a new settings row.
+
 ## Stripe billing proof
 
 This section is the operator path for Stripe billing proof on staging (`docs/specs/2026-10-21-stripe-billing-proof.md`). The human owner runs every apply, secret write, Stripe dashboard action, browser step, and held-value command. The owner's assistant is read-only.
@@ -1864,8 +1884,10 @@ In the Stripe dashboard, in test mode while staging is parked, verify the config
 
 1. Customer Portal: configured as `stripe-billing` requires (update card enabled, view and pay invoices enabled, cancel at period end only enabled, no plan switching).
 2. Retry schedule: ends with "mark the subscription unpaid" (`stripe-billing` D13; Settings -> Subscriptions and emails -> Manage failed payments for subscriptions).
-3. Webhook endpoint: an endpoint on `${WEBHOOKS_HOST}` at `/v1/stripe/webhook` configured to send exactly these six event types:
+3. Webhook endpoint: an endpoint on `${WEBHOOKS_HOST}` at `/v1/stripe/webhook` configured to send exactly the eight event types in `STRIPE_WEBHOOK_EVENTS` (`apps/api/src/billing-webhook.ts`). Compare the Dashboard's list with that constant after each apply:
    - `checkout.session.completed`
+   - `checkout.session.expired`
+   - `checkout.session.async_payment_succeeded`
    - `customer.subscription.created`
    - `customer.subscription.updated`
    - `customer.subscription.deleted`
@@ -4170,7 +4192,7 @@ The owner and developer verify these conditions while staging is parked. Answer 
    Expected: `SUCCESS` for both.
 
 2. **Stripe dashboard and webhook secret (owner):**
-   - The four checks in **Stripe billing proof → Stripe dashboard (owner, test mode, while parked)** pass (Customer Portal, retry schedule, webhook endpoint on `${WEBHOOKS_HOST}` at `/v1/stripe/webhook` with the six events, and restricted key permissions).
+   - The four checks in **Stripe billing proof → Stripe dashboard (owner, test mode, while parked)** pass (Customer Portal, retry schedule, webhook endpoint on `${WEBHOOKS_HOST}` at `/v1/stripe/webhook` with the events in `STRIPE_WEBHOOK_EVENTS`, and restricted key permissions).
    - The owner checks under **Stripe billing proof → Webhook secret (owner, while parked)** print `true` for both the `whsec_` and `rk_test_` checks. Answer yes/no only.
 
 3. **Browser profile (developer):**

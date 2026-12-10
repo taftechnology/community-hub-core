@@ -69,6 +69,61 @@ describe("fake Stripe checkout session", () => {
     expect(other.url).not.toBe(first.url);
   });
 
+  it("keeps platform prices, tags and checkout sessions in memory", async () => {
+    const stripe = fake();
+    const product = await stripe.port.createPlatformProduct({
+      priceKey: "starter",
+      name: "Starter",
+      idempotencyKey: "product:starter",
+    });
+    const plan = await stripe.port.createPlatformPrice({
+      productId: product.id,
+      amountMinor: 20000,
+      recurring: true,
+      taxBehavior: "exclusive",
+      lookupKey: "starter_monthly",
+      planKeyTag: "starter",
+      idempotencyKey: "price:starter:none:20000",
+    });
+    const fee = await stripe.port.createPlatformPrice({
+      productId: product.id,
+      amountMinor: 150000,
+      recurring: false,
+      taxBehavior: "exclusive",
+      lookupKey: "setup_fee",
+      planKeyTag: "setup_fee",
+      idempotencyKey: "price:setup_fee:none:150000",
+    });
+    expect(await stripe.port.findPriceByLookupKey("starter_monthly")).toEqual(plan);
+
+    const session = await stripe.port.createCheckoutSession({
+      priceId: plan.id,
+      quantity: 1,
+      taxRateId: "txr_local_1",
+      organisationId: "12345678-1234-4234-8234-1234567890ab",
+      successUrl: "https://admin.localhost/ok",
+      cancelUrl: "https://admin.localhost/no",
+      idempotencyKey: "co",
+      extraLineItems: [{ priceId: fee.id, taxRateId: "txr_local_1" }],
+    });
+    const sessionId = session.url.split("/").pop() as string;
+    expect(await stripe.port.checkoutSessionLineItems(sessionId)).toEqual([
+      { priceId: plan.id, planKeyTag: "starter" },
+      { priceId: fee.id, planKeyTag: "setup_fee" },
+    ]);
+    expect(await stripe.port.checkoutSessionStatus(sessionId)).toBe("open");
+    expect(await stripe.port.expireCheckoutSession(sessionId)).toEqual({ expired: true });
+    expect(await stripe.port.expireCheckoutSession(sessionId)).toEqual({ expired: false });
+    expect(await stripe.port.checkoutSessionStatus(sessionId)).toBe("expired");
+
+    const tagged = await stripe.port.updatePriceMetadata(
+      plan.id,
+      { planKeyTag: "growth" },
+      "tag:" + plan.id,
+    );
+    expect(tagged.planKeyTag).toBe("growth");
+  });
+
   it("answers the catalogue calls from memory", async () => {
     const stripe = fake();
     expect(await stripe.port.findPriceByLookupKey("starter_monthly")).toBeNull();
@@ -97,6 +152,27 @@ describe("fake Stripe checkout session", () => {
         })
       ).id,
     ).toMatch(/^txr_local_/);
+  });
+
+  it("keeps the tag a catalogue Price is made with, as the real adapter does", async () => {
+    const stripe = fake();
+    const product = await stripe.port.ensureProduct({
+      name: "Starter",
+      lookupKey: "starter_monthly",
+      idempotencyKey: "p",
+    });
+    const tagged = await stripe.port.ensurePrice({
+      productId: product.id,
+      lookupKey: "starter_monthly",
+      currency: "aud",
+      unitAmount: 1000,
+      interval: "month",
+      taxBehavior: "inclusive",
+      planKeyTag: "starter",
+      idempotencyKey: "pr",
+    });
+    expect(tagged.planKeyTag).toBe("starter");
+    expect((await stripe.port.findPriceByLookupKey("starter_monthly"))?.planKeyTag).toBe("starter");
   });
 
   it("does not know a subscription nobody paid for", async () => {
@@ -232,6 +308,10 @@ describe.skipIf(!hasOpenssl())("fake Stripe page and Pay (needs openssl)", () =>
       client_reference_id: s.org,
       customer: expect.stringMatching(/^cus_local_/),
       subscription: expect.stringMatching(/^sub_local_/),
+      // The real webhook records the setup fee only for a paid session.
+      mode: "subscription",
+      status: "complete",
+      payment_status: "paid",
     });
     const sub = await s.stripe.port.retrieveSubscription(String(event.data.object.subscription));
     expect(sub).toMatchObject({

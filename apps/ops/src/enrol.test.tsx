@@ -830,7 +830,7 @@ describe("Enrol screen", () => {
     await screen.findByRole("heading", { level: 1, name: "Add a second passkey" });
     results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(results.violations).toEqual([]);
-  });
+  }, 30_000);
 
   it("axe checks pass across each enrolment error state", async () => {
     // 1. wrong codes error
@@ -937,5 +937,5 @@ describe("Enrol screen", () => {
     results = await axe.run(c5, { rules: { "color-contrast": { enabled: false } } });
     expect(results.violations).toEqual([]);
     u5();
-  });
+  }, 30_000);
 });

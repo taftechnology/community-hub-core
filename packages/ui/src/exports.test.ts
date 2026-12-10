@@ -18,13 +18,14 @@ it("resolves the rich-text-editor subpath and stylesheet", () => {
   );
 });
 
+// Importing the whole barrel compiles every component on a cold cache: give it room under load.
 it("does not export RichTextEditor or Tiptap from the root barrel", async () => {
   const ui = await import("./index.js");
   expect("RichTextEditor" in ui).toBe(false);
   for (const key of Object.keys(ui)) {
     expect(key.toLowerCase()).not.toContain("tiptap");
   }
-});
+}, 30_000);
 
 it("ensures apps/ops does not import @community-hub/ui/rich-text-editor or @tiptap", () => {
   const root = path.resolve(fileURLToPath(import.meta.url), "../../../../");

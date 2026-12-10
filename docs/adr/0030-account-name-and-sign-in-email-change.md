@@ -53,7 +53,7 @@ The project owner answered O1, O2, O3 and O4 on 2026-12-09 (including Amendment 
 
 ### Project owner decisions (2026-12-09)
 
-- **O1. Help & Support is a support request inside core (option (b)).** Split from B3 into its own lane B chunk (`B3b`), paired with a lane A ops-console row (`A15`) in `docs/work-split.md`. Request text stays in `ap-southeast-2` under RLS, the form warns staff not to include children's details or other personal data, and any email carries only the ticket reference. Not rendered in the account menu until its chunk ships.
+- **O1. Help & Support is a support request inside core (option (b)).** Split from B3 into its own lane B chunk (`B3b`), paired with a lane A ops-console row (`A16`) in `docs/work-split.md`. Request text stays in `ap-southeast-2` under RLS, the form warns staff not to include children's details or other personal data, and any email carries only the ticket reference. Not rendered in the account menu until its chunk ships.
 - **O2. Self-delete is dropped from the admin (option (b)).** Staff leave an organisation when an owner or admin removes them ([ADR 0029](0029-member-status-and-removal.md)); deleting one's own account moves to the future member account and its erasure design.
 - **O3. `identity.users.name` (option (a)).** Approved under the conditions in points 1 to 4 above, amending `architecture.md` §11.1.
 - **O4. Minor-account handling for `users.name` (option (a), Amendment A1).** `identity.users.name` sits under the AU identity key like `users.email`; `POST /v1/access/users/list` excludes minor-linked ids before calling `core/identity`, even for a `community_admin`; and this ADR records that any future member-portal chunk letting a minor sign in must revisit `users.name` under `AGENTS.md` §1 rule 4.

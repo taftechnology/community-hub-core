@@ -2,6 +2,8 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import {
+  applyCurrentTaxRate,
+  changeTaxSettings,
   currentSettings,
   deriveState,
   insertSettings,
@@ -9,8 +11,10 @@ import {
   setAccountTaxRate,
   setMode,
   syncQuantity,
+  TaxSettingsError,
   type BillingMode,
   type StripeBilling,
+  type TaxSettingsDeps,
 } from "@community-hub/billing";
 import { createPlatformSql, newId, type SqlTarget } from "@community-hub/db";
 import { setPlanBilling, upsertPlan } from "@community-hub/entitlements";
@@ -68,8 +72,8 @@ export const TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS: Readonly<Record<string, number
 };
 
 export const SEED_CATALOGUE_ITEMS = [
-  { key: "starter_monthly", name: "Starter" },
-  { key: "growth_monthly", name: "Growth" },
+  { key: "starter_monthly", name: "Starter", planKeyTag: "starter" },
+  { key: "growth_monthly", name: "Growth", planKeyTag: "growth" },
   { key: "ecommerce_monthly", name: "Ecommerce" },
   { key: "website_monthly", name: "Website" },
   { key: "mobile_monthly", name: "Mobile" },
@@ -91,6 +95,14 @@ export type BillingAdminResult = {
   stdout: string;
   stderr: string;
 };
+
+function taxDeps(deps: BillingAdminDeps): TaxSettingsDeps {
+  return {
+    platform: deps.platform,
+    stripe: deps.stripe!,
+    store: { currentSettings, insertSettings, readAccount, setAccountTaxRate },
+  };
+}
 
 function ok(stdout: string): BillingAdminResult {
   return { exitCode: 0, stdout, stderr: "" };
@@ -159,69 +171,31 @@ export async function runBillingAdmin(deps: BillingAdminDeps): Promise<BillingAd
           return failed("invalid_argument\n");
         }
 
-        if (!/^(0|[1-9][0-9]{0,3})$/.test(gstBpsRaw)) {
-          return failed("invalid_argument\n");
-        }
-        const gstBps = Number(gstBpsRaw);
-        if (gstBps < 0 || gstBps > 5000) {
-          return failed("invalid_argument\n");
-        }
-
-        if (inclusiveRaw !== "true" && inclusiveRaw !== "false") {
-          return failed("invalid_argument\n");
-        }
-        const inclusive = inclusiveRaw === "true";
-
-        if (!/^(0|[1-9][0-9]?)$/.test(trialDaysRaw)) {
-          return failed("invalid_argument\n");
-        }
-        const trialDays = Number(trialDaysRaw);
-        if (trialDays < 0 || trialDays > 90) {
-          return failed("invalid_argument\n");
-        }
-
-        if (!/^(0|[1-9][0-9]?)$/.test(graceDaysRaw)) {
-          return failed("invalid_argument\n");
-        }
-        const graceDays = Number(graceDaysRaw);
-        if (graceDays < 0 || graceDays > 30) {
-          return failed("invalid_argument\n");
-        }
-
-        // Note: at least 1 and at most 200 printable ASCII characters, no newline
+        // Number formats are checked here; ranges and the note are checked in changeTaxSettings.
         if (
-          note.length === 0 ||
-          note.length > 200 ||
-          note.includes("\n") ||
-          note.includes("\r") ||
-          !/^[\x20-\x7E]+$/.test(note)
+          !/^(0|[1-9][0-9]{0,3})$/.test(gstBpsRaw) ||
+          (inclusiveRaw !== "true" && inclusiveRaw !== "false") ||
+          !/^(0|[1-9][0-9]?)$/.test(trialDaysRaw) ||
+          !/^(0|[1-9][0-9]?)$/.test(graceDaysRaw)
         ) {
           return failed("invalid_argument\n");
         }
 
-        const rowId = newId();
-        const percentage = gstBps / 100;
-
-        // Security pin 27: createTaxRate MUST happen before insertSettings
-        const taxRate = await deps.stripe.createTaxRate({
-          percentage,
-          inclusive,
-          country: "AU",
-          displayName: "GST",
-          idempotencyKey: `taxrate:${rowId}`,
-        });
-
-        await insertSettings(deps.platform, {
-          id: rowId,
-          gstRateBps: gstBps,
-          pricesIncludeGst: inclusive,
-          trialDays,
-          graceDays,
-          stripeTaxRateId: taxRate.id,
-          note,
-        });
-
-        return ok(`tax_rate ${taxRate.id}\n`);
+        try {
+          const changed = await changeTaxSettings(taxDeps(deps), {
+            gstRateBps: Number(gstBpsRaw),
+            pricesIncludeGst: inclusiveRaw === "true",
+            trialDays: Number(trialDaysRaw),
+            graceDays: Number(graceDaysRaw),
+            note,
+          });
+          return ok(`tax_rate ${changed.stripeTaxRateId}\n`);
+        } catch (error) {
+          if (error instanceof TaxSettingsError && error.code === "BILLING_INVALID_SETTINGS") {
+            return failed("invalid_argument\n");
+          }
+          throw error;
+        }
       }
 
       case "sync": {
@@ -268,25 +242,14 @@ export async function runBillingAdmin(deps: BillingAdminDeps): Promise<BillingAd
           return failed("organisation\n");
         }
 
-        const settings = await currentSettings(deps.platform);
-        if (settings === null || settings.stripeTaxRateId === null) {
-          return failed("settings\n");
+        try {
+          await applyCurrentTaxRate(taxDeps(deps), { organisationId: org.id });
+        } catch (error) {
+          if (error instanceof TaxSettingsError) {
+            return failed(error.code === "BILLING_NOT_LINKED" ? "not_linked\n" : "settings\n");
+          }
+          throw error;
         }
-
-        const account = await readAccount(deps.platform, org.id);
-        if (account === null || account.stripeSubscriptionId === null) {
-          return failed("not_linked\n");
-        }
-
-        const idempotencyKey = `taxmove:${account.stripeSubscriptionId}:${settings.id}`;
-
-        await deps.stripe.updateDefaultTaxRate({
-          subscriptionId: account.stripeSubscriptionId,
-          taxRateId: settings.stripeTaxRateId,
-          idempotencyKey,
-        });
-
-        await setAccountTaxRate(deps.platform, org.id, settings.stripeTaxRateId);
 
         return ok("applied\n");
       }
@@ -421,6 +384,7 @@ export async function runBillingAdmin(deps: BillingAdminDeps): Promise<BillingAd
             unitAmount: TEST_MODE_PLACEHOLDER_AMOUNTS_CENTS[item.key]!,
             interval: "month",
             taxBehavior,
+            ...("planKeyTag" in item ? { planKeyTag: item.planKeyTag } : {}),
             idempotencyKey: `seed:price:${item.key}`,
           });
         }

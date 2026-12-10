@@ -8,6 +8,7 @@ import { registerSecretValue, setKnownValues } from "./filter.js";
 import { createOut, type Out } from "./out.js";
 import { goCommand, type GoDeps } from "./go.js";
 import type { Cleanup, RehearsalStack, RehearseDeps } from "./rehearse.js";
+import type { DevBrowser, DevDeps, DevLauncher, DevStack, RawWriter } from "./dev-local.js";
 import { JOURNEYS } from "../journeys/index.js";
 import { parseCommunitySlug, parseGoArgs, parseRunArgs, runLive } from "./live.js";
 import { reportFromKeptRun } from "./report.js";
@@ -156,6 +157,19 @@ async function launchRehearsalChromium(target: ProofTarget): Promise<BrowserHand
   });
 }
 
+/**
+ * The API logs one JSON line per request with `console.log`. Those lines hold request ids, and the
+ * harness prints only through its own writers, so they are dropped for as long as the stack runs.
+ * The harness itself never prints through `console.log`.
+ */
+function muteRequestLog(cleanup: Cleanup): void {
+  const originalLog = console.log;
+  console.log = () => undefined;
+  cleanup.add(() => {
+    console.log = originalLog;
+  });
+}
+
 /** The real answers for `go`: AWS in ap-southeast-2, a real browser, the real journeys. */
 function realGoDeps(): GoDeps {
   return {
@@ -194,14 +208,7 @@ export function realRehearseDeps(
 ): RehearseDeps {
   return {
     startStack: (cleanup, out) => {
-      // The API logs one JSON line per request with `console.log`. Those lines hold request ids,
-      // and the harness prints only through its filter, so they are dropped for as long as the
-      // stack runs. The harness itself prints through `out`, never `console.log`.
-      const originalLog = console.log;
-      console.log = () => undefined;
-      cleanup.add(() => {
-        console.log = originalLog;
-      });
+      muteRequestLog(cleanup);
       return startRealStack(cleanup, out);
     },
     launchBrowser: launchRehearsalChromium,
@@ -238,6 +245,43 @@ export function realRehearseDeps(
     },
     env: process.env,
     proc: process,
+  };
+}
+
+/**
+ * `dev`'s browser: the real Chrome, headed. As for the rehearsal, Playwright's own signal handlers
+ * are off, because the stack must come down before the process ends.
+ */
+const devLauncher: DevLauncher = {
+  launch: async (options) => {
+    const { chromium } = await import("@playwright/test");
+    const browser = await chromium.launch({
+      ...options,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    });
+    return browser as unknown as DevBrowser;
+  },
+};
+
+/** The real answers for `dev`: the local stack with the ops console, a headed Chrome, real signals. */
+export function realDevDeps(
+  startDevStack: (
+    cleanup: Cleanup,
+    out: Out,
+    hostnames: Parameters<DevDeps["startStack"]>[2],
+  ) => Promise<DevStack>,
+  launcher: DevLauncher = devLauncher,
+): DevDeps {
+  return {
+    startStack: (cleanup, out, hostnames) => {
+      muteRequestLog(cleanup);
+      return startDevStack(cleanup, out, hostnames);
+    },
+    launcher,
+    proc: process,
+    clock: { sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) },
   };
 }
 
@@ -299,7 +343,56 @@ export async function runRehearse(
   return run(options, out);
 }
 
-export async function main(argv: readonly string[]): Promise<number> {
+/** What `dev` needs from outside: the same build as `rehearse`, and the modules that need it. */
+export interface DevEntry {
+  /** True when the workspace built. Prints nothing. */
+  build(): Promise<boolean>;
+  /** Loads the command's modules, which import built packages, and returns the command. */
+  load(): Promise<(out: Out, raw: RawWriter) => Promise<number>>;
+}
+
+const realDevEntry: DevEntry = {
+  build: realRehearseEntry.build,
+  load: async () => {
+    // Dynamic, so that no other command needs a built workspace.
+    const [{ devCommand }, { startRealDevStack }] = await Promise.all([
+      import("./dev-local.js"),
+      import("./dev-stack.js"),
+    ]);
+    return (out, raw) => devCommand({}, realDevDeps(startRealDevStack), out, raw);
+  },
+};
+
+/** Builds what `dev` runs, then runs it. Either step failing is the one word `build`. */
+export async function runDev(
+  out: Out,
+  raw: RawWriter,
+  entry: DevEntry = realDevEntry,
+): Promise<number> {
+  out.log("building");
+  if (!(await entry.build())) {
+    out.log("build");
+    return 1;
+  }
+  let run;
+  try {
+    run = await entry.load();
+  } catch {
+    out.log("build");
+    return 1;
+  }
+  return run(out, raw);
+}
+
+/** Stand-ins for the parts of `main` that need a built workspace or a real terminal. */
+export interface MainHooks {
+  rehearse?: RehearseEntry;
+  dev?: DevEntry;
+  /** Builds the raw writer. Called by the `dev` command only. */
+  makeRaw?: () => RawWriter;
+}
+
+export async function main(argv: readonly string[], hooks: MainHooks = {}): Promise<number> {
   const out = createOut();
   const [command, ...rest] = argv;
   if (
@@ -307,11 +400,12 @@ export async function main(argv: readonly string[]): Promise<number> {
     command !== "run" &&
     command !== "go" &&
     command !== "rehearse" &&
+    command !== "dev" &&
     command !== "report" &&
     command !== "selftest"
   ) {
     out.log(
-      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--keep] | go --resume name --out folder [--keep] | rehearse [--only name] [--keep] | report",
+      "usage: pnpm proof preflight | selftest | run [--only name] [--keep] | go [--only name] [--keep] | go --resume name --out folder [--keep] | rehearse [--only name] [--keep] | dev | report",
     );
     return 2;
   }
@@ -325,7 +419,17 @@ export async function main(argv: readonly string[]): Promise<number> {
       return 0;
     }
     if (command === "rehearse") {
-      return await runRehearse(parseRunArgs(rest), out);
+      return await runRehearse(parseRunArgs(rest), out, hooks.rehearse);
+    }
+    if (command === "dev") {
+      if (rest.length > 0) {
+        out.log("usage: pnpm dev:local (no options)");
+        return 2;
+      }
+      // The one place the unfiltered writer is built. It prints addresses and codes of a stack
+      // made up for this run, to the person who started it.
+      const raw: RawWriter = hooks.makeRaw?.() ?? { write: (text) => process.stdout.write(text) };
+      return await runDev(out, raw, hooks.dev);
     }
     if (command === "go") {
       return await goCommand(parseGoArgs(rest), realGoDeps(), out);

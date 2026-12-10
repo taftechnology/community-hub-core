@@ -11,6 +11,7 @@ import {
   findByCustomer,
   findBySubscription,
   linkSubscription,
+  markSetupFeePaid,
   readAccount,
   setAccountTaxRate,
   setMode,
@@ -402,5 +403,39 @@ describe("accounts repository integration", () => {
 
     const accountB = await readAccount(platformSql, orgB);
     expect(accountB?.taxRateId).toBeNull();
+  });
+
+  it("markSetupFeePaid records the first payment only; a replay keeps the first time", async () => {
+    const orgId = await createTestOrg(platformSql);
+    await setMode(platformSql, orgId, "self_serve");
+    const first = new Date("2026-12-01T01:00:00.000Z");
+    const later = new Date("2026-12-02T02:00:00.000Z");
+
+    expect(await markSetupFeePaid(platformSql, orgId, first)).toBe(true);
+    expect(await markSetupFeePaid(platformSql, orgId, later)).toBe(false);
+
+    const rows = await platformSql<{ setup_fee_paid_at: Date }[]>`
+      select setup_fee_paid_at from platform.billing_accounts where organisation_id = ${orgId}::uuid
+    `;
+    expect(rows[0]?.setup_fee_paid_at.toISOString()).toBe(first.toISOString());
+  });
+
+  it("markSetupFeePaid touches only that organisation and nothing when there is no account", async () => {
+    const orgA = await createTestOrg(platformSql);
+    const orgB = await createTestOrg(platformSql);
+    const noAccount = await createTestOrg(platformSql);
+    await setMode(platformSql, orgA, "self_serve");
+    await setMode(platformSql, orgB, "self_serve");
+
+    expect(await markSetupFeePaid(platformSql, noAccount, new Date())).toBe(false);
+    expect(await markSetupFeePaid(platformSql, orgA, new Date())).toBe(true);
+
+    const rows = await platformSql<{ organisation_id: string; setup_fee_paid_at: Date | null }[]>`
+      select organisation_id, setup_fee_paid_at from platform.billing_accounts
+      where organisation_id in (${orgA}::uuid, ${orgB}::uuid)
+    `;
+    const byOrg = new Map(rows.map((r) => [r.organisation_id, r.setup_fee_paid_at]));
+    expect(byOrg.get(orgA)).not.toBeNull();
+    expect(byOrg.get(orgB)).toBeNull();
   });
 });

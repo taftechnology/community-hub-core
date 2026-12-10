@@ -16,7 +16,8 @@
     "format:write": "prettier --write .",
     "check:boundaries": "tsx tooling/checks/run.ts",
     "gate": "tsx tooling/checks/gate/cli.ts",
-    "proof": "tsx tooling/proof/src/cli.ts"
+    "proof": "tsx tooling/proof/src/cli.ts",
+    "dev:local": "node --import tsx tooling/proof/src/cli.ts dev"
   },
   "pnpm": {
     "overrides": {

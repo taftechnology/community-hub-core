@@ -8,6 +8,7 @@ import {
   useAuthState,
   type AuthContextValue,
   type AuthStatus,
+  type BillingCaps,
   type CommunityCaps,
   type OperatorCaps,
 } from "./auth-state.js";
@@ -19,6 +20,7 @@ import {
   GENERIC_ERROR_MESSAGE,
   NAV_DIRECTORY_LABEL,
   OPERATORS_HEADING,
+  PRICES_HEADING,
   RESET_HEADING,
   SESSION_ENDED_MESSAGE,
   SETUP_HEADING,
@@ -38,6 +40,7 @@ import { Organisation } from "./organisation.js";
 import { CommunityTypes } from "./community-types.js";
 import { Operators } from "./operators.js";
 import { Audit } from "./audit.js";
+import { PlansAndPrices } from "./plans-and-prices.js";
 
 function DirectoryRoute() {
   const { status } = useAuthState();
@@ -112,6 +115,19 @@ const NO_OPERATOR_CAPS: OperatorCaps = {
   recover: false,
   audit: false,
 };
+
+// Seeing prices, GST settings and an organisation's billing belongs to `platform_admin` and
+// `platform_support`; changing any of it belongs to `platform_admin` alone.
+function billingCapsFrom(body: unknown): BillingCaps {
+  return {
+    view:
+      grants(body, ADMIN_ROLE, "ops.billing.view") ||
+      grants(body, SUPPORT_ROLE, "ops.billing.view"),
+    edit: grants(body, ADMIN_ROLE, "ops.billing.edit"),
+  };
+}
+
+const NO_BILLING: BillingCaps = { view: false, edit: false };
 
 function NewCommunityRoute({ deps }: { deps: OpsDeps }) {
   const { status, communityCaps } = useAuthState();
@@ -218,6 +234,23 @@ function AuditRoute() {
   return <Audit />;
 }
 
+function PricesRoute({ deps }: { deps: OpsDeps }) {
+  const { status, canViewBilling } = useAuthState();
+
+  if (status === "signed-out") {
+    return <Navigate to="/sign-in" replace />;
+  }
+  // An operator without the permission never sees the screen; they land on the directory.
+  if (canViewBilling === undefined) {
+    return null;
+  }
+  if (!canViewBilling) {
+    return <Navigate to="/" replace />;
+  }
+
+  return <PlansAndPrices deps={deps} />;
+}
+
 function SignInRoute({ deps }: { deps: OpsDeps }) {
   const { status } = useAuthState();
 
@@ -247,6 +280,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   const [canIssueSetupCode, setCanIssueSetupCode] = useState<boolean | undefined>(undefined);
   const [communityCaps, setCommunityCaps] = useState<CommunityCaps | undefined>(undefined);
   const [operatorCaps, setOperatorCaps] = useState<OperatorCaps | undefined>(undefined);
+  const [billingCaps, setBillingCaps] = useState<BillingCaps | undefined>(undefined);
   const [isSignOutPending, setIsSignOutPending] = useState(false);
   const location = useLocation();
 
@@ -264,6 +298,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       setCanIssueSetupCode(grantsSetupCode(res.body));
       setCommunityCaps(communityCapsFrom(res.body));
       setOperatorCaps(operatorCapsFrom(res.body));
+      setBillingCaps(billingCapsFrom(res.body));
       setStatus("signed-in");
     } else if (res.kind === "ended" || (res.kind === "response" && res.status === 401)) {
       setStatus("signed-out");
@@ -290,6 +325,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     setCanIssueSetupCode(undefined);
     setCommunityCaps(undefined);
     setOperatorCaps(undefined);
+    setBillingCaps(undefined);
   }, []);
 
   // After a sign-in the roles are not known yet: read them once. If they cannot be read, the reset
@@ -300,7 +336,8 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       (canResetSecondFactor !== undefined &&
         canIssueSetupCode !== undefined &&
         communityCaps !== undefined &&
-        operatorCaps !== undefined)
+        operatorCaps !== undefined &&
+        billingCaps !== undefined)
     ) {
       return;
     }
@@ -312,12 +349,21 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         setCanIssueSetupCode(ok && grantsSetupCode(res.body));
         setCommunityCaps(ok ? communityCapsFrom(res.body) : communityCapsFrom(undefined));
         setOperatorCaps(ok ? operatorCapsFrom(res.body) : NO_OPERATOR_CAPS);
+        setBillingCaps(ok ? billingCapsFrom(res.body) : NO_BILLING);
       }
     });
     return () => {
       current = false;
     };
-  }, [status, canResetSecondFactor, canIssueSetupCode, communityCaps, operatorCaps, sessionClient]);
+  }, [
+    status,
+    canResetSecondFactor,
+    canIssueSetupCode,
+    communityCaps,
+    operatorCaps,
+    billingCaps,
+    sessionClient,
+  ]);
 
   const ended = useCallback(() => {
     signedOut(SESSION_ENDED_MESSAGE);
@@ -359,6 +405,8 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       canIssueSetupCode,
       communityCaps,
       operatorCaps,
+      canViewBilling: billingCaps?.view,
+      canEditBilling: billingCaps?.edit,
     }),
     [
       status,
@@ -372,6 +420,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       canIssueSetupCode,
       communityCaps,
       operatorCaps,
+      billingCaps,
     ],
   );
 
@@ -397,6 +446,14 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
                   className="text-sm font-medium text-foreground hover:underline"
                 >
                   {OPERATORS_HEADING}
+                </a>
+              )}
+              {billingCaps?.view === true && (
+                <a
+                  href="#/billing/prices"
+                  className="text-sm font-medium text-foreground hover:underline"
+                >
+                  {PRICES_HEADING}
                 </a>
               )}
               {operatorCaps?.audit === true && (
@@ -488,6 +545,10 @@ export function createOpsRouter(deps: OpsDeps) {
         {
           path: "/audit",
           element: <AuditRoute />,
+        },
+        {
+          path: "/billing/prices",
+          element: <PricesRoute deps={deps} />,
         },
         {
           path: "/second-factor-reset",

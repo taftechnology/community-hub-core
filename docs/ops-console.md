@@ -16,6 +16,7 @@ The Community Hub **ops console** is the SaaS admin surface. SaaS operators sign
 | Operator administration   | `apps/api/src/ops-operator.ts`                     | One-off: grant, revoke, recover operators, for self-recovery, a sole `platform_admin` and lock-out (`docs/runbooks/ops-operator.md`)                                                                       |
 | Operators and audit view  | `apps/ops`, `apps/api/src/ops-operator-routes.ts`  | List, find by email, grant, revoke and recover operators; the operator audit view (`docs/runbooks/ops-operator.md`, area 2)                                                                                |
 | Stripe plan / price setup | `apps/api/src/billing-admin.ts`                    | One-off: Stripe products, prices, tax rate, billing mode (`docs/runbooks/apply-staging-au.md`, **Stripe billing**)                                                                                         |
+| Plans and prices          | `apps/ops`, `apps/api/src/ops-billing-routes.ts`   | List prices and the setup fee with history, tag, create, change and sync prices, GST settings, and per-organisation billing with Apply current GST settings and Mark setup fee paid (area 3, A6a)          |
 | Communities               | `apps/ops`, `apps/api/src/ops-community-routes.ts` | Create a community and its first owner, edit names, types and packs, add types, suspend and unsuspend, reconcile billing (`docs/runbooks/onboard-client.md`, `docs/runbooks/suspend-community.md`, area 1) |
 | Second-factor reset       | `apps/ops`, `apps/api/src/ops-routes.ts`           | A screen and two routes for `platform_security`: reset a person's tenant second factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)                                                               |
 | Issue set-up code         | `apps/ops`, `apps/api/src/ops-routes.ts`           | A screen and two routes for `platform_security`: issue a set-up code for a marked person with no factor (`docs/runbooks/ops-second-factor-reset.md`, area 10)                                              |
@@ -119,6 +120,10 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 ---
 
 ### 3. Plans, prices and billing
+
+**Built (A6a, `ops-plan-prices`, [ADR 0030](adr/0030-plan-prices-and-setup-fee.md)).** **Plans and prices** shows each plan and the setup fee with its amount, lookup key, since when and how many subscriptions are on an older Price; **Tag current Prices**, **Create a price**, **Change price** (the amount repeated in words), **Sync from Stripe** with **Record**, and **GST settings**. Each organisation page has a **Billing** panel: state, mode, plan, quantity, the Price the client is on, whether its GST rate is current, **Apply current GST settings** and **Mark setup fee paid**. Routes are `POST /v1/ops/billing/...` (spec Contracts). `ops.billing.view` is held by `platform_admin` and `platform_support`; `ops.billing.edit` by `platform_admin`. Checkout adds the setup fee once per organisation. Runbook: **Plan prices in the ops console** in `docs/runbooks/apply-staging-au.md`.
+
+**Still to build (A6b, `ops-special-pricing`).** Special pricing per client, pending special prices, notices, and moving existing clients to a new price. The routes and permissions below were the earlier proposal; A6a's are the ones built.
 
 **What operators can do (target).** Edit the two plan prices (AUD 200 and AUD 500 per month), the AUD 1,500 one-off setup fee, and GST handling (listed prices exclude GST; tax charged on top); sync Stripe Billing products and prices from the regional service; view billing mode and account state per organisation.
 

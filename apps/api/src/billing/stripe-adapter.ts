@@ -2,14 +2,19 @@ import Stripe from "stripe";
 import {
   BillingUnavailable,
   type BillingErrorCode,
+  type CheckoutLineItem,
   type CheckoutSessionResult,
+  type CheckoutSessionState,
   type CreateCheckoutSessionInput,
+  type CreatePlatformPriceInput,
+  type CreatePlatformProductInput,
   type CreatePortalSessionInput,
   type CreateTaxRateInput,
   type EnsurePriceInput,
   type EnsureProductInput,
   type PauseBehavior,
   type PortalSessionResult,
+  type PriceTaxBehavior,
   type StripeBilling,
   type StripePrice,
   type StripeProduct,
@@ -38,6 +43,21 @@ export interface StripeClient {
         params: Stripe.Checkout.SessionCreateParams,
         options?: Stripe.RequestOptions,
       ): Promise<Stripe.Checkout.Session>;
+      expire(
+        id: string,
+        params?: Stripe.Checkout.SessionExpireParams,
+        options?: Stripe.RequestOptions,
+      ): Promise<Stripe.Checkout.Session>;
+      retrieve(
+        id: string,
+        params?: Stripe.Checkout.SessionRetrieveParams,
+        options?: Stripe.RequestOptions,
+      ): Promise<Stripe.Checkout.Session>;
+      listLineItems(
+        id: string,
+        params?: Stripe.Checkout.SessionListLineItemsParams,
+        options?: Stripe.RequestOptions,
+      ): Promise<Stripe.ApiList<Stripe.LineItem>>;
     };
   };
   readonly billingPortal: {
@@ -74,6 +94,11 @@ export interface StripeClient {
     ): Promise<Stripe.ApiList<Stripe.Price>>;
     create(
       params: Stripe.PriceCreateParams,
+      options?: Stripe.RequestOptions,
+    ): Promise<Stripe.Price>;
+    update(
+      id: string,
+      params?: Stripe.PriceUpdateParams,
       options?: Stripe.RequestOptions,
     ): Promise<Stripe.Price>;
   };
@@ -115,6 +140,48 @@ export interface CreateStripeBillingOptions {
   readonly info?: (fields: StripeCallLogFields) => void;
 }
 
+const PLAN_KEY_TAG = "ch_plan_key";
+
+function planKeyTagOf(metadata: Stripe.Metadata | null | undefined): string | null {
+  const tag = metadata?.[PLAN_KEY_TAG];
+  return typeof tag === "string" && tag.length > 0 ? tag : null;
+}
+
+// An interval this code does not know maps to null, which no plan check accepts.
+function intervalOf(interval: string | null | undefined): StripePrice["interval"] {
+  return interval === "month" || interval === "year" || interval === "week" || interval === "day"
+    ? interval
+    : null;
+}
+
+function mapPrice(price: Stripe.Price): StripePrice {
+  return {
+    id: price.id,
+    lookupKey: price.lookup_key ?? null,
+    productId: typeof price.product === "string" ? price.product : (price.product?.id ?? ""),
+    currency: price.currency,
+    planKeyTag: planKeyTagOf(price.metadata),
+    unitAmount: price.unit_amount ?? null,
+    recurring: price.recurring != null,
+    interval: intervalOf(price.recurring?.interval),
+    intervalCount: price.recurring?.interval_count ?? null,
+    taxBehavior: (price.tax_behavior as PriceTaxBehavior | null | undefined) ?? null,
+  };
+}
+
+// Stripe answers an expire on a session that is not open with invalid_request_error and no code.
+function isInvalidRequest(error: unknown): boolean {
+  if (error === null || typeof error !== "object") {
+    return false;
+  }
+  const err = error as Record<string, unknown>;
+  return (
+    err.type === "invalid_request_error" ||
+    err.type === "StripeInvalidRequestError" ||
+    err.name === "StripeInvalidRequestError"
+  );
+}
+
 function mapStripeError(error: unknown): BillingErrorCode {
   if (error instanceof BillingUnavailable) {
     return error.code;
@@ -140,13 +207,20 @@ function mapStripeError(error: unknown): BillingErrorCode {
     ) {
       return "STRIPE_RATE_LIMIT";
     }
+    // An idempotency conflict (often a 409) means an earlier request with the same key may still
+    // be running and may yet create the session or Price. It is an unknown outcome, not a refusal,
+    // so it is checked before the invalid-request branch and keeps its own code.
+    if (
+      type === "StripeIdempotencyError" ||
+      type === "idempotency_error" ||
+      name === "StripeIdempotencyError"
+    ) {
+      return "STRIPE_IDEMPOTENCY";
+    }
     if (
       type === "StripeInvalidRequestError" ||
       type === "invalid_request_error" ||
       name === "StripeInvalidRequestError" ||
-      type === "StripeIdempotencyError" ||
-      type === "idempotency_error" ||
-      name === "StripeIdempotencyError" ||
       type === "StripeCardError" ||
       type === "card_error" ||
       name === "StripeCardError" ||
@@ -205,6 +279,24 @@ export const rejectingStripeBilling: StripeBilling = {
   async ensurePrice() {
     throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
   },
+  async createPlatformPrice() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async updatePriceMetadata() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async createPlatformProduct() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async checkoutSessionLineItems() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async expireCheckoutSession() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async checkoutSessionStatus() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
 };
 
 export function createStripeBilling(options: CreateStripeBillingOptions): StripeBilling {
@@ -251,6 +343,11 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
                 price: input.priceId,
                 quantity: input.quantity,
               },
+              ...(input.extraLineItems ?? []).map((line) => ({
+                price: line.priceId,
+                quantity: 1,
+                tax_rates: [line.taxRateId],
+              })),
             ],
             client_reference_id: input.organisationId,
             metadata: {
@@ -264,6 +361,9 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
               ...(input.trialDays !== undefined ? { trial_period_days: input.trialDays } : {}),
             },
             ...(input.customerId ? { customer: input.customerId } : {}),
+            ...(input.expiresAt
+              ? { expires_at: Math.floor(input.expiresAt.getTime() / 1000) }
+              : {}),
             success_url: input.successUrl,
             cancel_url: input.cancelUrl,
           },
@@ -272,7 +372,7 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
         if (!session.url) {
           throw new BillingUnavailable("STRIPE_API");
         }
-        return { url: session.url };
+        return { id: session.id, url: session.url };
       });
     },
 
@@ -307,6 +407,8 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
           customerId,
           status: sub.status,
           lookupKey: price?.lookup_key ?? null,
+          priceId: price?.id ?? null,
+          planKeyTag: planKeyTagOf(price?.metadata),
           quantity: firstItem?.quantity ?? null,
           currentPeriodEnd,
           trialEnd,
@@ -341,10 +443,7 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
         if (!item) {
           return null;
         }
-        return {
-          id: item.id,
-          lookupKey: item.lookup_key ?? null,
-        };
+        return mapPrice(item);
       });
     },
 
@@ -437,7 +536,7 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
         });
         const item = existing.data[0];
         if (item) {
-          return { id: item.id, lookupKey: item.lookup_key ?? null };
+          return mapPrice(item);
         }
         const created = await client.prices.create(
           {
@@ -447,10 +546,98 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
             unit_amount: input.unitAmount,
             recurring: { interval: input.interval as Stripe.PriceCreateParams.Recurring.Interval },
             tax_behavior: input.taxBehavior as Stripe.PriceCreateParams.TaxBehavior,
+            ...(input.planKeyTag !== undefined
+              ? { metadata: { [PLAN_KEY_TAG]: input.planKeyTag } }
+              : {}),
           },
           { idempotencyKey: input.idempotencyKey },
         );
-        return { id: created.id, lookupKey: created.lookup_key ?? null };
+        return mapPrice(created);
+      });
+    },
+
+    async createPlatformPrice(input: CreatePlatformPriceInput): Promise<StripePrice> {
+      return runStripeCall(async (client) => {
+        const created = await client.prices.create(
+          {
+            product: input.productId,
+            currency: "aud",
+            unit_amount: input.amountMinor,
+            ...(input.recurring ? { recurring: { interval: "month" as const } } : {}),
+            tax_behavior: input.taxBehavior,
+            lookup_key: input.lookupKey,
+            transfer_lookup_key: true,
+            metadata: { [PLAN_KEY_TAG]: input.planKeyTag },
+          },
+          { idempotencyKey: input.idempotencyKey },
+        );
+        return mapPrice(created);
+      });
+    },
+
+    async updatePriceMetadata(
+      priceId: string,
+      metadata: { readonly planKeyTag: string },
+      idempotencyKey: string,
+    ): Promise<StripePrice> {
+      return runStripeCall(async (client) => {
+        const updated = await client.prices.update(
+          priceId,
+          { metadata: { [PLAN_KEY_TAG]: metadata.planKeyTag } },
+          { idempotencyKey },
+        );
+        return mapPrice(updated);
+      });
+    },
+
+    async createPlatformProduct(input: CreatePlatformProductInput): Promise<StripeProduct> {
+      return runStripeCall(async (client) => {
+        const created = await client.products.create(
+          { name: input.name, metadata: { lookup_key: input.priceKey } },
+          { idempotencyKey: input.idempotencyKey },
+        );
+        return { id: created.id };
+      });
+    },
+
+    async checkoutSessionLineItems(sessionId: string): Promise<readonly CheckoutLineItem[]> {
+      return runStripeCall(async (client) => {
+        const items = await client.checkout.sessions.listLineItems(sessionId, { limit: 100 });
+        return items.data.flatMap((line) =>
+          line.price
+            ? [{ priceId: line.price.id, planKeyTag: planKeyTagOf(line.price.metadata) }]
+            : [],
+        );
+      });
+    },
+
+    async expireCheckoutSession(sessionId: string): Promise<{ readonly expired: boolean }> {
+      return runStripeCall(async (client) => {
+        try {
+          await client.checkout.sessions.expire(sessionId);
+          return { expired: true };
+        } catch (error) {
+          if (isInvalidRequest(error)) {
+            return { expired: false };
+          }
+          throw error;
+        }
+      });
+    },
+
+    async checkoutSessionStatus(sessionId: string): Promise<CheckoutSessionState> {
+      return runStripeCall(async (client) => {
+        const session = await client.checkout.sessions.retrieve(sessionId);
+        switch (session.status) {
+          case "open":
+            return "open";
+          case "complete":
+            return "complete";
+          case "expired":
+            return "expired";
+          default:
+            throw new BillingUnavailable("STRIPE_API");
+        }
       });
     },
 
