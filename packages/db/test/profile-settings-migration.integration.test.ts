@@ -71,7 +71,7 @@ function findPostgresError(
   return null;
 }
 
-describe("profile settings migration 0034", () => {
+describe("profile settings migration 0035", () => {
   let runtime: Runtime;
   let database: FreshDatabase;
   let sql: ReturnType<typeof createPlaintextDirectSql>;
@@ -96,12 +96,12 @@ describe("profile settings migration 0034", () => {
       roleDatabaseUrl(database.url, "platform", runtime.passwords.platform),
     );
 
-    // Step 1: Apply migrations 0..33 first
-    folder = mkdtempSync(path.join(tmpdir(), "hub-db-profile-settings-0034-"));
+    // Step 1: Apply migrations 0..34 first
+    folder = mkdtempSync(path.join(tmpdir(), "hub-db-profile-settings-0035-"));
     cpSync(DRIZZLE, folder, { recursive: true });
     const journalPath = path.join(folder, "meta/_journal.json");
     const preJournal = JSON.parse(readFileSync(journalPath, "utf8")) as Journal;
-    preJournal.entries = preJournal.entries.filter((entry) => entry.idx <= 33);
+    preJournal.entries = preJournal.entries.filter((entry) => entry.idx <= 34);
     writeFileSync(journalPath, JSON.stringify(preJournal, null, 2));
 
     await applyMigrations({
@@ -110,22 +110,22 @@ describe("profile settings migration 0034", () => {
       table: "__drizzle_migrations",
     });
 
-    // Step 2: Seed pre-0034 users
+    // Step 2: Seed pre-0035 users
     await identitySql`
       insert into identity.users (id, region, email, email_bidx) values
         (${userA}, 'au', ${bytes32()}, ${bytes32()}),
         (${userB}, 'au', ${bytes32()}, ${bytes32()})
     `;
 
-    // Step 3: Apply migration 0034 from the working tree
+    // Step 3: Apply migration 0035 from the working tree
     cpSync(DRIZZLE, folder, { recursive: true });
     const fullJournal = JSON.parse(
       readFileSync(path.join(DRIZZLE, "meta/_journal.json"), "utf8"),
     ) as Journal;
-    const entry34 = fullJournal.entries.find((entry) => entry.idx === 34);
-    expect(entry34, "migration 0034 entry exists in journal").toBeDefined();
+    const entry35 = fullJournal.entries.find((entry) => entry.idx === 35);
+    expect(entry35, "migration 0035 entry exists in journal").toBeDefined();
 
-    fullJournal.entries = fullJournal.entries.filter((entry) => entry.idx <= 34);
+    fullJournal.entries = fullJournal.entries.filter((entry) => entry.idx <= 35);
     writeFileSync(journalPath, JSON.stringify(fullJournal, null, 2));
 
     migrationReport = await applyMigrations({
@@ -156,9 +156,9 @@ describe("profile settings migration 0034", () => {
     }
   }, 120_000);
 
-  it("applies migration 0034 on top of 0033 and leaves existing users.name null", async () => {
+  it("applies migration 0035 on top of 0034 and leaves existing users.name null", async () => {
     expect(migrationReport.applied).toHaveLength(1);
-    expect(migrationReport.applied[0]).toMatch(/^0034_/);
+    expect(migrationReport.applied[0]).toMatch(/^0035_/);
 
     const userNameCol = await sql<
       { column_name: string; data_type: string; is_nullable: string }[]
@@ -229,12 +229,12 @@ describe("profile settings migration 0034", () => {
     expect(createdAtIndex[0]?.indexdef).toContain("(user_id, created_at)");
   });
 
-  it("applies migration 0034 on an empty database", async () => {
+  it("applies migration 0035 on an empty database", async () => {
     const emptyDb = await freshDatabase(runtime.directUrl);
     const emptySql = createPlaintextDirectSql(emptyDb.url);
     try {
       const report = await applyProductMigrations(emptySql);
-      expect(report.applied.some((tag) => /^0034_/.test(tag))).toBe(true);
+      expect(report.applied.some((tag) => /^0035_/.test(tag))).toBe(true);
 
       const rel = await emptySql<{ rel: string | null }[]>`
         select to_regclass('identity.email_changes')::text as rel

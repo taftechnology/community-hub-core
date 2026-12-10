@@ -59,11 +59,11 @@ A member with no linked adult contact record shows their account name in place o
 
 ## Data
 
-### `identity.users.name` (migration `0034`)
+### `identity.users.name` (migration `0035`)
 
 `bytea`, nullable. Classification `confidential`. It is encrypted under the AU identity key with its own AAD label `identity.users.name` (row id = user id), using the same envelope as `identity.users.email`. Rule 4: a user linked to a minor never has their account name shown, exactly as their email is withheld. It is held under the AU identity key, like the email (O4). There is no blind index: nothing filters, sorts or aggregates on it (§12.2.1). Users & Roles sorts by the decrypted value in the regional service, as it does for contact names. It is decrypted only inside `core/identity`, for the person themselves and for the Users & Roles list under the email's rules (architecture §11.1). It is never logged, cached or written to audit.
 
-### `identity.email_changes` (migration `0034`)
+### `identity.email_changes` (migration `0035`)
 
 One live email change per user, guarded by the `2fa:` user lock and by a partial unique index on `(user_id) where consumed_at is null`.
 
@@ -127,7 +127,7 @@ Every answer carries `Cache-Control: no-store`. A malformed body is 400 `invalid
 - **Account oracle.** Probing whether an address has an account. Mitigations: an identical start answer, "taken" only after proving control of the mailbox, and the hourly limit.
 - **A minor's or withheld person's details through the name fallback.** Mitigation: the fallback goes through the same directory filter as the email (inline in the users/list handler, `access-routes.ts:1153-1160`), and the minor branch (`access-routes.ts:1196-1215`) sets `accountName: null` explicitly, pinned by a test.
 - **Sign out of all devices ending other users' or operators' sessions.** Mitigation: `user_id` and `kind` predicates, pinned with two users, an operator and an enrolment session.
-- **Lane collision on migration `0034`.** Handled as `docs/work-split.md` says.
+- **Lane collision on migration `0035`.** Renumbered to `0035` after main's `0034_plan_prices` merged. Handled as `docs/work-split.md` says.
 - **Proof harness selectors on the user menu** (lesson from #114 and #116): grep `tooling/proof` and open pull requests for the user menu before the pull request opens.
 
 ## Laravel parity

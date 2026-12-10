@@ -3,17 +3,17 @@
 Spec: docs/specs/2026-12-09-profile-settings.md
 Status: approved (2026-12-09, Adnan Bin Hossen)
 
-Branch `feat/2026-12-09-profile-settings` from `origin/main`. One commit per task, test first. Migration wave: **expand only** (`0034` adds a nullable column, a new table and an index; nothing is dropped or narrowed). Rollback: revert the merge; the column and table stay unused, and a later contract migration drops them if wanted. Each task runs `pnpm gate` (known Windows-only failures allowed: drizzle generate ENOENT, image-publish symlink EPERM, `packages/ui` text-primary path, local-stack certs, proof file modes) and tees its logs to `.superpowers/sdd/`. Tests that involve time inject `now`; none reads the real clock against a fixed date.
+Branch `feat/2026-12-09-profile-settings` from `origin/main`. One commit per task, test first. Migration wave: **expand only** (`0035` adds a nullable column, a new table and an index; nothing is dropped or narrowed). Rollback: revert the merge; the column and table stay unused, and a later contract migration drops them if wanted. Each task runs `pnpm gate` (known Windows-only failures allowed: drizzle generate ENOENT, image-publish symlink EPERM, `packages/ui` text-primary path, local-stack certs, proof file modes) and tees its logs to `.superpowers/sdd/`. Tests that involve time inject `now`; none reads the real clock against a fixed date.
 
 The project owner answered O1 (b), O2 (b) and O3 (a) on 2026-12-09; his conditions are in the spec's Owner decisions.
 
-## Task 1 — migration 0034, schema and manifest
+## Task 1 — migration 0035, schema and manifest
 
-Files: `modules/core/identity/db/schema.ts` (`users.name`, `emailChanges` with the partial unique index `email_changes_live_user` on `(user_id) where consumed_at is null` and the index on `(user_id, created_at)`), `packages/db/drizzle.schema.ts` (wiring, if the factory's table list needs it), `packages/db/drizzle/0034_*.sql` + snapshot + journal (generated, then hand-added lines as in `0030`: `REVOKE DELETE, TRUNCATE ON identity.email_changes FROM identity` and `REVOKE ALL ON identity.email_changes FROM app, platform, PUBLIC`), `modules/core/identity/module.manifest.ts` dataClasses, `manifest.test.ts`, `packages/db/test/profile-settings-migration.integration.test.ts` (new, beside and in the style of `users-roles-parity-migration.integration.test.ts`).
+Files: `modules/core/identity/db/schema.ts` (`users.name`, `emailChanges` with the partial unique index `email_changes_live_user` on `(user_id) where consumed_at is null` and the index on `(user_id, created_at)`), `packages/db/drizzle.schema.ts` (wiring, if the factory's table list needs it), `packages/db/drizzle/0035_*.sql` + snapshot + journal (generated, then hand-added lines as in `0030`: `REVOKE DELETE, TRUNCATE ON identity.email_changes FROM identity` and `REVOKE ALL ON identity.email_changes FROM app, platform, PUBLIC`), `modules/core/identity/module.manifest.ts` dataClasses, `manifest.test.ts`, `packages/db/test/profile-settings-migration.integration.test.ts` (new, beside and in the style of `users-roles-parity-migration.integration.test.ts`).
 
 Test first:
 
-- the migration applies on an empty database and on one at `0033`;
+- the migration applies on an empty database and on one at `0034`;
 - `has_table_privilege`: `identity` has select, insert and update and not delete on `identity.email_changes`; `app`, `platform` and `PUBLIC` have none. The probe is proved by the same query returning true for `identity` select on `identity.otp_challenges`;
 - the partial unique index refuses a second live row for one user, and accepts a live row after a spent one;
 - the manifest test lists every new column with its class.
