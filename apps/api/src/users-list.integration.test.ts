@@ -2132,6 +2132,56 @@ describe("users list integration", () => {
     ]);
   });
 
+  it("task 5: an account name in organisation B never reaches organisation A's list", async () => {
+    const tenantA = await createTenant();
+    const ownerA = await setupOwner(tenantA);
+    const tenantB = await createTenant();
+    const ownerB = await setupOwner(tenantB);
+    const memberB = await createSession(uniqueEmail("memberb"));
+    await makeMember(tenantB, memberB.userId);
+    await grantRoleTo(tenantB, ownerB, memberB.userId, "member");
+    await identityApi.updateOwnName(identity, kms, KEY_ARN, {
+      userId: memberB.userId,
+      name: "Organisation B Account Name",
+    });
+
+    const spy = vi.spyOn(identityApi, "readUserProfiles");
+    spy.mockClear();
+    try {
+      const res = await post(
+        API_HOSTNAME,
+        "/v1/access/users/list",
+        { communitySlug: tenantA.slug },
+        ownerA.bearer,
+      );
+      expect(res.status).toBe(200);
+      const text = await res.text();
+      expect(text).not.toContain("Organisation B Account Name");
+      expect(text).not.toContain(memberB.userId);
+      const body = JSON.parse(text) as ListUsersResponse;
+      expect(listUsersResponse.safeParse(body).success).toBe(true);
+      expect(body.users.map((user) => user.userId)).toEqual([ownerA.userId]);
+      expect(spy).toHaveBeenCalledTimes(1);
+      const seen = [...(spy.mock.calls[0]![3] as readonly string[])];
+      expect(seen).toEqual([ownerA.userId]);
+      expect(seen).not.toContain(memberB.userId);
+    } finally {
+      spy.mockRestore();
+    }
+
+    // Positive control: organisation B's own list shows the name.
+    const resB = await post(
+      API_HOSTNAME,
+      "/v1/access/users/list",
+      { communitySlug: tenantB.slug },
+      ownerB.bearer,
+    );
+    expect(resB.status).toBe(200);
+    const bodyB = (await resB.json()) as ListUsersResponse;
+    const rowB = bodyB.users.find((user) => user.userId === memberB.userId);
+    expect(rowB?.accountName).toBe("Organisation B Account Name");
+  });
+
   it("b2 pin 27b: no captured log line carries a sign-in time", async () => {
     const tenant = await createTenant();
     const owner = await setupOwner(tenant);
