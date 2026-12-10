@@ -54,6 +54,9 @@ type UserDetailView = {
   userId: string;
   personId: string | null;
   name: UserNameView | null;
+  // The sign-in account's own name, sent only for a member with no linked adult contact. It is a
+  // fallback for the contact name and never shown for a hidden row.
+  accountName: string | null;
   email: string | null;
   phone: string | null;
   minor: boolean;
@@ -219,6 +222,10 @@ function readUserItem(value: unknown): UserDetailView | undefined {
   if (name === undefined) {
     return undefined;
   }
+  const accountName =
+    typeof value.accountName === "string" && value.accountName.trim().length > 0
+      ? value.accountName
+      : null;
   if (value.lastSignedInAt !== null) {
     if (
       typeof value.lastSignedInAt !== "string" ||
@@ -231,6 +238,7 @@ function readUserItem(value: unknown): UserDetailView | undefined {
     userId: value.userId,
     personId: value.personId,
     name: value.minor ? null : name,
+    accountName: value.minor ? null : accountName,
     email: value.minor ? null : value.email,
     phone: value.minor ? null : value.phone,
     minor: value.minor,
@@ -297,7 +305,7 @@ function renderUserDetails(
   const nameText = user.name
     ? `${user.name.given} ${user.name.family}`
     : user.personId === null
-      ? "No contact linked"
+      ? (user.accountName ?? "No contact linked")
       : "";
   const emailText = user.email ?? "No sign-in account";
   const phoneText = user.phone ?? "—";
@@ -330,6 +338,9 @@ function userOptionLabel(user: UserDetailView): string {
     if (name.length > 0) {
       return name;
     }
+  }
+  if (!user.minor && user.accountName) {
+    return user.accountName;
   }
   if (!user.minor && user.email) {
     return user.email;

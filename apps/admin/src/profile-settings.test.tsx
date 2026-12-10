@@ -240,7 +240,7 @@ describe("Account menu and Profile Settings", () => {
       screen.getByText("Your name is the same in every organisation you belong to."),
     ).toBeTruthy();
     expect(screen.getByText(EMAIL)).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Change email" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Change email" })).toBeTruthy();
 
     const securityLink = screen.getByRole("link", {
       name: "Manage your second factors on the Security screen",
@@ -570,6 +570,374 @@ describe("Account menu and Profile Settings", () => {
         rules: { "color-contrast": { enabled: false } },
       });
       expect(resultIds(results, "violations"), `dialog ${theme}`).toEqual([]);
+    }
+  });
+});
+
+const NEW_EMAIL = "grace@example.test";
+const CODE = "12345678";
+
+describe("Change sign-in email", () => {
+  beforeEach(async () => {
+    vi.stubGlobal("localStorage", createStorage());
+    sessionStorage.clear();
+    delete document.documentElement.dataset.theme;
+    await router.navigate("/");
+  });
+
+  afterEach(() => {
+    cleanup();
+    sessionStorage.clear();
+    delete document.documentElement.dataset.theme;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  const SENT = "We've sent a code to the new address. It expires in 10 minutes.";
+  const GENERIC = "Something went wrong. Try again.";
+
+  const factorList = () =>
+    json(200, {
+      totp: { confirmedAt: "2026-03-04T05:06:07.000Z" },
+      passkeys: [],
+      backupCodesLeft: 8,
+      freshUntil: null,
+      recoveryUntil: null,
+    });
+
+  async function openPanel(handlers: Record<string, FetchHandler> = {}) {
+    signInTokens();
+    const state = { email: EMAIL };
+    const calls = installApi({
+      "/v1/account/profile/read": () => json(200, { name: "Ada Person", email: state.email }),
+      "/v1/account/email/start": () => json(202, {}),
+      "/v1/account/email/cancel": () => new Response(null, { status: 204 }),
+      "/v1/auth/second-factor": factorList,
+      "/v1/auth/second-factor/fresh": () => new Response(null, { status: 204 }),
+      ...handlers,
+    });
+    await router.navigate("/profile");
+    const view = render(<Shell />);
+    await communitiesLoaded();
+    const change = await screen.findByRole("button", { name: "Change email" });
+    return { calls, state, change, ...view };
+  }
+
+  function typeNewEmail(value: string): HTMLInputElement {
+    const input = screen.getByRole("textbox", { name: "New email" }) as HTMLInputElement;
+    fireEvent.change(input, { target: { value } });
+    return input;
+  }
+
+  function count(calls: { path: string }[], path: string): number {
+    return calls.filter((call) => call.path === path).length;
+  }
+
+  async function reachCodeStep() {
+    const opened = await openPanel();
+    fireEvent.click(opened.change);
+    typeNewEmail(NEW_EMAIL);
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("textbox", { name: "Code" });
+    return opened;
+  }
+
+  it("Change email opens step 1; a bad format shows its error without calling the server, and a good one sends the code and shows step 2", async () => {
+    const { calls, change } = await openPanel();
+    expect(screen.getByText(EMAIL)).toBeTruthy();
+
+    fireEvent.click(change);
+    expect(screen.queryByRole("button", { name: "Change email" })).toBeNull();
+    typeNewEmail("not-an-email");
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    expect(await screen.findByText("Enter a valid email address")).toBeTruthy();
+    expect(count(calls, "/v1/account/email/start")).toBe(0);
+
+    typeNewEmail(`  ${NEW_EMAIL}  `);
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+
+    const code = await screen.findByRole("textbox", { name: "Code" });
+    expect(screen.getByText(SENT)).toBeTruthy();
+    expect(document.activeElement).toBe(code);
+    const starts = calls.filter((call) => call.path === "/v1/account/email/start");
+    expect(starts).toHaveLength(1);
+    expect(starts[0]?.body).toEqual({ newEmail: NEW_EMAIL });
+  });
+
+  it("403 fresh_required opens the fresh-check dialog and retries once", async () => {
+    let starts = 0;
+    const { calls, change } = await openPanel({
+      "/v1/account/email/start": () => {
+        starts += 1;
+        return starts === 1 ? json(403, { error: "fresh_required" }) : json(202, {});
+      },
+    });
+    fireEvent.click(change);
+    typeNewEmail(NEW_EMAIL);
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+
+    expect(await screen.findByRole("heading", { name: "Confirm it's you" })).toBeTruthy();
+    const authenticator = await screen.findByRole("textbox", { name: "Authenticator code" });
+    fireEvent.change(authenticator, { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    await screen.findByRole("textbox", { name: "Code" });
+    expect(screen.getByText(SENT)).toBeTruthy();
+    expect(count(calls, "/v1/auth/second-factor/fresh")).toBe(1);
+    const sent = calls.filter((call) => call.path === "/v1/account/email/start");
+    expect(sent).toHaveLength(2);
+    expect(sent.map((call) => call.body)).toEqual([
+      { newEmail: NEW_EMAIL },
+      { newEmail: NEW_EMAIL },
+    ]);
+  });
+
+  it("a second fresh_required shows its message and keeps what was typed", async () => {
+    const { calls, change } = await openPanel({
+      "/v1/account/email/start": () => json(403, { error: "fresh_required" }),
+    });
+    fireEvent.click(change);
+    typeNewEmail(NEW_EMAIL);
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+
+    const authenticator = await screen.findByRole("textbox", { name: "Authenticator code" });
+    fireEvent.change(authenticator, { target: { value: "123456" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+
+    expect(await screen.findByText("We couldn't confirm it's you. Try again.")).toBeTruthy();
+    expect(count(calls, "/v1/account/email/start")).toBe(2);
+    expect((screen.getByRole("textbox", { name: "New email" }) as HTMLInputElement).value).toBe(
+      NEW_EMAIL,
+    );
+  });
+
+  it("cancelling the fresh check returns to step 1 with the typed address", async () => {
+    const { calls, change } = await openPanel({
+      "/v1/account/email/start": () => json(403, { error: "fresh_required" }),
+    });
+    fireEvent.click(change);
+    typeNewEmail(NEW_EMAIL);
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("heading", { name: "Confirm it's you" });
+    const panel = screen.getByRole("heading", { name: "Confirm it's you" }).closest("section");
+    fireEvent.click(within(panel ?? document.body).getByRole("button", { name: "Cancel" }));
+
+    const input = await screen.findByRole("textbox", { name: "New email" });
+    expect((input as HTMLInputElement).value).toBe(NEW_EMAIL);
+    expect(count(calls, "/v1/account/email/start")).toBe(1);
+  });
+
+  it("recovery_session and operator_account show their messages", async () => {
+    let answer: Response = json(403, { error: "recovery_session" });
+    const { change } = await openPanel({
+      "/v1/account/email/start": () => answer.clone(),
+    });
+    fireEvent.click(change);
+    typeNewEmail(NEW_EMAIL);
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    expect(
+      await screen.findByText(
+        "Set up your authenticator app or passkey on the Security screen before changing your email.",
+      ),
+    ).toBeTruthy();
+
+    answer = json(409, { error: "operator_account" });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    expect(
+      await screen.findByText(
+        "Your email is also your ops console sign-in, so it can't be changed here.",
+      ),
+    ).toBeTruthy();
+    expect(
+      screen.queryByText(
+        "Set up your authenticator app or passkey on the Security screen before changing your email.",
+      ),
+    ).toBeNull();
+  });
+
+  it("the code step works: it confirms the 8 digits, shows the message and updates the header email", async () => {
+    const { calls, state } = await openPanel({
+      "/v1/account/email/confirm": () => {
+        state.email = NEW_EMAIL;
+        return json(200, { email: NEW_EMAIL });
+      },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    typeNewEmail(NEW_EMAIL);
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    const code = (await screen.findByRole("textbox", { name: "Code" })) as HTMLInputElement;
+
+    fireEvent.change(code, { target: { value: "12ab34" } });
+    expect(code.value).toBe("1234");
+    fireEvent.click(screen.getByRole("button", { name: "Confirm email" }));
+    expect(await screen.findByText("Enter the 8-digit code")).toBeTruthy();
+    expect(count(calls, "/v1/account/email/confirm")).toBe(0);
+
+    fireEvent.change(code, { target: { value: CODE } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm email" }));
+
+    const status = await screen.findByRole("status");
+    expect(status.textContent).toBe(
+      `Your sign-in email is now ${NEW_EMAIL}. We're telling your old address, and we've signed you out on your other devices.`,
+    );
+    expect(document.activeElement).toBe(status);
+    expect(screen.getByRole("button", { name: "Change email" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Code" })).toBeNull();
+    const confirms = calls.filter((call) => call.path === "/v1/account/email/confirm");
+    expect(confirms).toHaveLength(1);
+    expect(confirms[0]?.body).toEqual({ code: CODE });
+
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    const menu = await screen.findByRole("menu");
+    expect(await within(menu).findByText(NEW_EMAIL)).toBeTruthy();
+    expect(within(menu).queryByText(EMAIL)).toBeNull();
+  });
+
+  it("a wrong code shows its message and stays on the code step", async () => {
+    await openPanel({
+      "/v1/account/email/confirm": () => json(400, { error: "code_invalid" }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    typeNewEmail(NEW_EMAIL);
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    const code = (await screen.findByRole("textbox", { name: "Code" })) as HTMLInputElement;
+    fireEvent.change(code, { target: { value: CODE } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm email" }));
+
+    expect(
+      await screen.findByText("That code didn't work. Check it, or send a new one."),
+    ).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Code" }) as HTMLInputElement).value).toBe(CODE);
+  });
+
+  it("email_unavailable shows its message", async () => {
+    await openPanel({
+      "/v1/account/email/confirm": () => json(409, { error: "email_unavailable" }),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Change email" }));
+    typeNewEmail(NEW_EMAIL);
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    const code = await screen.findByRole("textbox", { name: "Code" });
+    fireEvent.change(code, { target: { value: CODE } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm email" }));
+
+    expect(await screen.findByText("That address can't be used for your account.")).toBeTruthy();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("Cancel calls email/cancel and restores the panel and focus", async () => {
+    const { calls } = await reachCodeStep();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+
+    const change = await screen.findByRole("button", { name: "Change email" });
+    expect(count(calls, "/v1/account/email/cancel")).toBe(1);
+    expect(screen.queryByRole("textbox", { name: "Code" })).toBeNull();
+    expect(screen.getByText(EMAIL)).toBeTruthy();
+    await waitFor(() => {
+      expect(document.activeElement).toBe(change);
+    });
+
+    // Step 1 again starts empty.
+    fireEvent.click(change);
+    expect((screen.getByRole("textbox", { name: "New email" }) as HTMLInputElement).value).toBe("");
+  });
+
+  it("a network error or 5xx on start and confirm shows 'Something went wrong. Try again.' and keeps what was typed", async () => {
+    let startAnswer: "network" | "5xx" | "ok" = "network";
+    let confirmAnswer: "network" | "5xx" = "5xx";
+    const { calls, change } = await openPanel({
+      "/v1/account/email/start": () => {
+        if (startAnswer === "network") {
+          return Promise.reject(new TypeError("network"));
+        }
+        return startAnswer === "5xx" ? new Response(null, { status: 503 }) : json(202, {});
+      },
+      "/v1/account/email/confirm": () => {
+        if (confirmAnswer === "network") {
+          return Promise.reject(new TypeError("network"));
+        }
+        return new Response(null, { status: 500 });
+      },
+    });
+    fireEvent.click(change);
+    typeNewEmail(NEW_EMAIL);
+
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    expect(await screen.findByText(GENERIC)).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "New email" }) as HTMLInputElement).value).toBe(
+      NEW_EMAIL,
+    );
+
+    startAnswer = "5xx";
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await waitFor(() => {
+      expect(count(calls, "/v1/account/email/start")).toBe(2);
+    });
+    expect(await screen.findByText(GENERIC)).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "New email" }) as HTMLInputElement).value).toBe(
+      NEW_EMAIL,
+    );
+
+    startAnswer = "ok";
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    const code = (await screen.findByRole("textbox", { name: "Code" })) as HTMLInputElement;
+    expect(screen.queryByText(GENERIC)).toBeNull();
+
+    fireEvent.change(code, { target: { value: CODE } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm email" }));
+    expect(await screen.findByText(GENERIC)).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Code" }) as HTMLInputElement).value).toBe(CODE);
+
+    confirmAnswer = "network";
+    fireEvent.click(screen.getByRole("button", { name: "Confirm email" }));
+    await waitFor(() => {
+      expect(count(calls, "/v1/account/email/confirm")).toBe(2);
+    });
+    expect(await screen.findByText(GENERIC)).toBeTruthy();
+    expect((screen.getByRole("textbox", { name: "Code" }) as HTMLInputElement).value).toBe(CODE);
+  });
+
+  it("a network error on name save shows 'Something went wrong. Try again.' and keeps the typed name", async () => {
+    signInTokens();
+    installApi({
+      "/v1/account/profile/read": () => json(200, { name: "Ada", email: EMAIL }),
+      "/v1/account/profile/update": () => Promise.reject(new TypeError("network")),
+    });
+    await router.navigate("/profile");
+    render(<Shell />);
+    await communitiesLoaded();
+
+    const input = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "Grace Hopper" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(await screen.findByText(GENERIC)).toBeTruthy();
+    expect(input.value).toBe("Grace Hopper");
+  });
+
+  it("passes axe on the email panel in both steps", async () => {
+    const { container, change } = await openPanel();
+    fireEvent.click(change);
+    await screen.findByRole("textbox", { name: "New email" });
+
+    for (const theme of ["light", "dark"] as const) {
+      document.documentElement.dataset.theme = theme;
+      const results = await axe.run(container, {
+        rules: { "color-contrast": { enabled: false } },
+      });
+      expect(resultIds(results, "violations"), `step 1 ${theme}`).toEqual([]);
+    }
+
+    typeNewEmail(NEW_EMAIL);
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("textbox", { name: "Code" });
+
+    for (const theme of ["light", "dark"] as const) {
+      document.documentElement.dataset.theme = theme;
+      const results = await axe.run(container, {
+        rules: { "color-contrast": { enabled: false } },
+      });
+      expect(resultIds(results, "violations"), `step 2 ${theme}`).toEqual([]);
     }
   });
 });

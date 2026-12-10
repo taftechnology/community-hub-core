@@ -4,7 +4,7 @@ import { Link } from "react-router";
 
 import { postNoStore } from "./api";
 import { directoryOrigins, readAccessToken } from "./directory";
-import { useHeadingFocus } from "./fresh-check";
+import { FreshCheck, useFreshCheckCalls, useHeadingFocus } from "./fresh-check";
 import { ScreenTitle } from "./screen-title";
 import { useAccountProfile } from "./shell-layout";
 import { signOutEverywhere } from "./sign-out";
@@ -27,6 +27,33 @@ const TEXT = {
   endAllFailed: "We couldn't sign you out everywhere. Try again.",
   securityLink: "Manage your second factors on the Security screen",
 } as const;
+
+const EMAIL_TEXT = {
+  current: "Current email: ",
+  change: "Change email",
+  newLabel: "New email",
+  invalid: "Enter a valid email address",
+  send: "Send code",
+  sending: "Sending…",
+  sent: "We've sent a code to the new address. It expires in 10 minutes.",
+  codeLabel: "Code",
+  codeMissing: "Enter the 8-digit code",
+  codeWrong: "That code didn't work. Check it, or send a new one.",
+  confirm: "Confirm email",
+  confirming: "Confirming…",
+  cancel: "Cancel",
+  unavailable: "That address can't be used for your account.",
+  freshAgain: "We couldn't confirm it's you. Try again.",
+  freshReason: "Do this before you change your sign-in email.",
+  recovery:
+    "Set up your authenticator app or passkey on the Security screen before changing your email.",
+  operator: "Your email is also your ops console sign-in, so it can't be changed here.",
+  failed: "Something went wrong. Try again.",
+  done: (address: string) =>
+    `Your sign-in email is now ${address}. We're telling your old address, and we've signed you out on your other devices.`,
+} as const;
+
+const CODE_DIGITS = 8;
 
 type Phase = "unavailable" | "signed_out" | "loading" | "error" | "ready";
 
@@ -71,6 +98,431 @@ function validateName(raw: string): { ok: true; value: string } | { ok: false; e
     return { ok: false, error: TEXT.nameInvalid };
   }
   return { ok: true, value: trimmed };
+}
+
+function readConfirmedEmail(body: unknown): string | undefined {
+  if (!isRecord(body) || typeof body.email !== "string" || body.email.length === 0) {
+    return undefined;
+  }
+  return body.email;
+}
+
+async function readCode(response: Response): Promise<string | undefined> {
+  try {
+    return readErrorCode(await response.json());
+  } catch {
+    return undefined;
+  }
+}
+
+// A quick check so a typo never spends the fresh second factor; the service checks it again.
+function looksLikeEmail(value: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value);
+}
+
+function digitsOf(value: string): string {
+  return value.replace(/\D/g, "").slice(0, CODE_DIGITS);
+}
+
+type EmailStep = "idle" | "new" | "fresh" | "code";
+
+function EmailFreshCheck({ onPassed, onCancel }: { onPassed: () => void; onCancel: () => void }) {
+  const calls = useFreshCheckCalls();
+  return (
+    <FreshCheck
+      level={3}
+      reason={EMAIL_TEXT.freshReason}
+      loading={calls.loading}
+      hasApp={calls.hasApp}
+      passkeyUsable={calls.passkeyUsable}
+      onCode={async (code) => {
+        const outcome = await calls.onCode(code);
+        if (outcome === "passed") {
+          onPassed();
+        }
+        return outcome;
+      }}
+      onPasskey={async () => {
+        const outcome = await calls.onPasskey();
+        if (outcome === "passed") {
+          onPassed();
+        }
+        return outcome;
+      }}
+      onCancel={onCancel}
+    />
+  );
+}
+
+// The sign-in email panel: the current address and the two steps that change it. Step 1 sends a code
+// to the new address (after a fresh second factor); step 2 confirms the code. Nothing typed here is
+// kept anywhere but in this component's state.
+function EmailPanel({
+  email,
+  onChanged,
+  onSignedOut,
+}: {
+  email: string;
+  onChanged: (address: string) => void;
+  onSignedOut: () => void;
+}) {
+  const [step, setStep] = useState<EmailStep>("idle");
+  const [newEmail, setNewEmail] = useState("");
+  const [code, setCode] = useState("");
+  const [emailError, setEmailError] = useState<string | undefined>(undefined);
+  const [codeError, setCodeError] = useState<string | undefined>(undefined);
+  const [message, setMessage] = useState<string | undefined>(undefined);
+  const [done, setDone] = useState<string | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+
+  const busyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const returnFocus = useRef<"button" | "status" | null>(null);
+  const changeRef = useRef<HTMLButtonElement>(null);
+  const statusRef = useRef<HTMLDivElement>(null);
+  const newEmailRef = useRef<HTMLInputElement>(null);
+  const codeRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (step === "idle") {
+      const target = returnFocus.current;
+      returnFocus.current = null;
+      if (target === "button") {
+        changeRef.current?.focus();
+      } else if (target === "status") {
+        statusRef.current?.focus();
+      }
+    } else if (step === "new") {
+      newEmailRef.current?.focus();
+    } else if (step === "code") {
+      codeRef.current?.focus();
+    }
+  }, [step]);
+
+  function clearMessages(): void {
+    setEmailError(undefined);
+    setCodeError(undefined);
+    setMessage(undefined);
+  }
+
+  function begin(): void {
+    clearMessages();
+    setDone(undefined);
+    setNewEmail("");
+    setCode("");
+    setStep("new");
+  }
+
+  function leaveSignedOut(): void {
+    onSignedOut();
+  }
+
+  async function start(address: string, retried: boolean): Promise<void> {
+    if (busyRef.current) {
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    clearMessages();
+    try {
+      const response = await postNoStore("/v1/account/email/start", { newEmail: address });
+      if (!mountedRef.current) {
+        return;
+      }
+      if (response === "unavailable") {
+        setMessage(EMAIL_TEXT.failed);
+        setStep("new");
+        return;
+      }
+      if (response.status === 202) {
+        setCode("");
+        setStep("code");
+        return;
+      }
+      if (response.status === 401) {
+        leaveSignedOut();
+        return;
+      }
+      const errorCode = await readCode(response);
+      if (!mountedRef.current) {
+        return;
+      }
+      if (response.status === 400 && errorCode === "email_invalid") {
+        setEmailError(EMAIL_TEXT.invalid);
+        setStep("new");
+      } else if (response.status === 403 && errorCode === "fresh_required") {
+        if (retried) {
+          setMessage(EMAIL_TEXT.freshAgain);
+          setStep("new");
+        } else {
+          setStep("fresh");
+        }
+      } else if (response.status === 403 && errorCode === "recovery_session") {
+        setMessage(EMAIL_TEXT.recovery);
+        setStep("new");
+      } else if (response.status === 409 && errorCode === "operator_account") {
+        setMessage(EMAIL_TEXT.operator);
+        setStep("new");
+      } else {
+        setMessage(EMAIL_TEXT.failed);
+        setStep("new");
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+  }
+
+  function submitNew(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    if (busyRef.current) {
+      return;
+    }
+    clearMessages();
+    const address = newEmail.trim();
+    if (!looksLikeEmail(address)) {
+      setEmailError(EMAIL_TEXT.invalid);
+      return;
+    }
+    setNewEmail(address);
+    void start(address, false);
+  }
+
+  async function confirm(): Promise<void> {
+    if (busyRef.current) {
+      return;
+    }
+    clearMessages();
+    if (code.length !== CODE_DIGITS) {
+      setCodeError(EMAIL_TEXT.codeMissing);
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const response = await postNoStore("/v1/account/email/confirm", { code });
+      if (!mountedRef.current) {
+        return;
+      }
+      if (response === "unavailable") {
+        setMessage(EMAIL_TEXT.failed);
+        return;
+      }
+      if (response.status === 401) {
+        leaveSignedOut();
+        return;
+      }
+      if (response.status === 200) {
+        let confirmed: string | undefined;
+        try {
+          confirmed = readConfirmedEmail(await response.json());
+        } catch {
+          confirmed = undefined;
+        }
+        if (!mountedRef.current) {
+          return;
+        }
+        if (confirmed === undefined) {
+          setMessage(EMAIL_TEXT.failed);
+          return;
+        }
+        returnFocus.current = "status";
+        setDone(EMAIL_TEXT.done(confirmed));
+        setNewEmail("");
+        setCode("");
+        setStep("idle");
+        onChanged(confirmed);
+        return;
+      }
+      const errorCode = await readCode(response);
+      if (!mountedRef.current) {
+        return;
+      }
+      if (response.status === 400 && errorCode === "code_invalid") {
+        setCodeError(EMAIL_TEXT.codeWrong);
+      } else if (response.status === 409 && errorCode === "email_unavailable") {
+        // The code is spent: the person picks another address and starts again.
+        setCode("");
+        setMessage(EMAIL_TEXT.unavailable);
+        setStep("new");
+      } else {
+        setMessage(EMAIL_TEXT.failed);
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+  }
+
+  function submitCode(event: FormEvent<HTMLFormElement>): void {
+    event.preventDefault();
+    void confirm();
+  }
+
+  async function cancel(): Promise<void> {
+    if (busyRef.current) {
+      return;
+    }
+    busyRef.current = true;
+    setBusy(true);
+    try {
+      const response = await postNoStore("/v1/account/email/cancel", {});
+      if (!mountedRef.current) {
+        return;
+      }
+      if (response !== "unavailable" && response.status === 401) {
+        leaveSignedOut();
+        return;
+      }
+    } finally {
+      busyRef.current = false;
+      if (mountedRef.current) {
+        setBusy(false);
+      }
+    }
+    clearMessages();
+    setNewEmail("");
+    setCode("");
+    returnFocus.current = "button";
+    setStep("idle");
+  }
+
+  function cancelFresh(): void {
+    clearMessages();
+    setStep("new");
+  }
+
+  const failure =
+    message !== undefined ? (
+      <Alert variant="destructive" live="assertive">
+        {message}
+      </Alert>
+    ) : null;
+
+  return (
+    <Panel title="Sign-in email" level={2}>
+      {done !== undefined ? (
+        <Alert ref={statusRef} tabIndex={-1} live="polite">
+          {done}
+        </Alert>
+      ) : null}
+      <p className="text-sm text-foreground">
+        <span className="text-muted-foreground">{EMAIL_TEXT.current}</span>
+        {email}
+      </p>
+
+      {step === "idle" ? (
+        <div>
+          <Button ref={changeRef} type="button" variant="outline" onClick={begin}>
+            {EMAIL_TEXT.change}
+          </Button>
+        </div>
+      ) : null}
+
+      {step === "new" ? (
+        <>
+          {failure}
+          <form className="grid gap-4" onSubmit={submitNew} noValidate>
+            <Field
+              label={EMAIL_TEXT.newLabel}
+              {...(emailError !== undefined ? { error: emailError } : {})}
+            >
+              <Input
+                ref={newEmailRef}
+                type="email"
+                autoComplete="email"
+                value={newEmail}
+                onChange={(event) => {
+                  setNewEmail(event.target.value);
+                  if (emailError !== undefined) {
+                    setEmailError(undefined);
+                  }
+                }}
+              />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={busy} focusableWhenDisabled>
+                {busy ? EMAIL_TEXT.sending : EMAIL_TEXT.send}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                focusableWhenDisabled
+                onClick={() => {
+                  void cancel();
+                }}
+              >
+                {EMAIL_TEXT.cancel}
+              </Button>
+            </div>
+          </form>
+        </>
+      ) : null}
+
+      {step === "fresh" ? (
+        <EmailFreshCheck
+          onPassed={() => {
+            void start(newEmail.trim(), true);
+          }}
+          onCancel={cancelFresh}
+        />
+      ) : null}
+
+      {step === "code" ? (
+        <>
+          {failure}
+          <form className="grid gap-4" onSubmit={submitCode} noValidate>
+            <Field
+              label={EMAIL_TEXT.codeLabel}
+              help={EMAIL_TEXT.sent}
+              {...(codeError !== undefined ? { error: codeError } : {})}
+            >
+              <Input
+                ref={codeRef}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                value={code}
+                onChange={(event) => {
+                  setCode(digitsOf(event.target.value));
+                  if (codeError !== undefined) {
+                    setCodeError(undefined);
+                  }
+                }}
+              />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" disabled={busy} focusableWhenDisabled>
+                {busy ? EMAIL_TEXT.confirming : EMAIL_TEXT.confirm}
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                disabled={busy}
+                focusableWhenDisabled
+                onClick={() => {
+                  void cancel();
+                }}
+              >
+                {EMAIL_TEXT.cancel}
+              </Button>
+            </div>
+          </form>
+        </>
+      ) : null}
+    </Panel>
+  );
 }
 
 export function ProfileSettingsPage() {
@@ -372,12 +824,16 @@ export function ProfileSettingsPage() {
         </form>
       </Panel>
 
-      <Panel title="Sign-in email" level={2}>
-        <p className="text-sm text-foreground">
-          <span className="text-muted-foreground">Current email: </span>
-          {email}
-        </p>
-      </Panel>
+      <EmailPanel
+        email={email}
+        onChanged={(address) => {
+          setEmail(address);
+          refreshHeader();
+        }}
+        onSignedOut={() => {
+          setPhase("signed_out");
+        }}
+      />
 
       <Panel title="Sign out of all devices" level={2}>
         <p className="text-sm text-foreground">{TEXT.endAllBody}</p>
