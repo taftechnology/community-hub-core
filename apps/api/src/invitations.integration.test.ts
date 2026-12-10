@@ -691,7 +691,11 @@ describe("invitations and members-only access", () => {
     );
     expect(granted.status, granted.text).toBe(200);
 
-    const spy = vi.spyOn(identity, "readUserEmails");
+    await identity.updateOwnName(identitySql, kms, KEY_ARN, {
+      userId: userB.userId,
+      name: "Organisation B Member",
+    });
+    const spy = vi.spyOn(identity, "readUserProfiles");
     spy.mockClear();
     try {
       const listed = await api(
@@ -705,10 +709,10 @@ describe("invitations and members-only access", () => {
       expect(ids).toContain(ownerA.userId);
       expect(ids).not.toContain(ownerB.userId);
       expect(ids).not.toContain(userB.userId);
-      const seen = spy.mock.calls.flatMap((call) => [...(call[3] as readonly string[])]);
-      expect(seen).toContain(ownerA.userId);
-      expect(seen).not.toContain(ownerB.userId);
-      expect(seen).not.toContain(userB.userId);
+      expect(listed.text).not.toContain("Organisation B Member");
+      expect(spy).toHaveBeenCalledTimes(1);
+      const seen = [...(spy.mock.calls[0]![3] as readonly string[])];
+      expect(seen).toEqual([ownerA.userId]);
     } finally {
       spy.mockRestore();
     }
