@@ -1,0 +1,33 @@
+import { defineModule } from "@community-hub/kernel/module";
+
+export default defineModule({
+  key: "support",
+  version: 1,
+  requires: ["core.people", "core.access"],
+  publishes: [],
+  subscribes: [],
+  ports: [],
+  features: [],
+  permissions: [],
+  dataClasses: {
+    "support_requests.org_id": "internal",
+    "support_requests.community_id": "internal",
+    "support_requests.id": "internal",
+    "support_requests.reference": "internal",
+    "support_requests.created_by_user_id": "internal",
+    "support_requests.category": "internal",
+    "support_requests.status": "internal",
+    "support_requests.subject": "confidential",
+    "support_requests.created_at": "internal",
+    "support_requests.updated_at": "internal",
+    "support_requests.closed_at": "internal",
+    "support_request_messages.org_id": "internal",
+    "support_request_messages.community_id": "internal",
+    "support_request_messages.id": "internal",
+    "support_request_messages.request_id": "internal",
+    "support_request_messages.author_kind": "internal",
+    "support_request_messages.author_user_id": "internal",
+    "support_request_messages.body": "confidential",
+    "support_request_messages.created_at": "internal",
+  },
+});

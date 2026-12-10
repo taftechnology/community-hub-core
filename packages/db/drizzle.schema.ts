@@ -11,6 +11,7 @@ import { platformTables } from "../../modules/core/tenancy/db/schema.js";
 import { usageTables } from "../../modules/core/usage/db/schema.js";
 import { engagementTables } from "../../modules/features/engagement/db/schema.js";
 import { groupsTables } from "../../modules/features/groups/db/schema.js";
+import { supportTables } from "../../modules/features/support/db/schema.js";
 import { blindIndexColumn, encryptedColumn } from "./src/columns.js";
 import { app as appNamespace, identity, platform } from "./src/namespaces.js";
 
@@ -109,3 +110,8 @@ const engagementRows = engagementTables(appNamespace, { files });
 
 export const serviceTimes = engagementRows.serviceTimes;
 export const bulletins = engagementRows.bulletins;
+
+const supportRows = supportTables(appNamespace, { encryptedColumn });
+
+export const supportRequests = supportRows.supportRequests;
+export const supportRequestMessages = supportRows.supportRequestMessages;
