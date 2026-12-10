@@ -239,13 +239,6 @@
       "when": 1796784191933,
       "tag": "0033_fresh_lake",
       "breakpoints": true
-    },
-    {
-      "idx": 34,
-      "version": "7",
-      "when": 1796822582238,
-      "tag": "0034_groovy_maginty",
-      "breakpoints": true
     }
   ]
 }
