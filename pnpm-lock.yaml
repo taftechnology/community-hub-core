@@ -183,6 +183,9 @@ importers:
       '@community-hub/policy':
         specifier: workspace:*
         version: link:../../packages/policy
+      '@community-hub/support':
+        specifier: workspace:*
+        version: link:../../modules/features/support
       '@community-hub/tenancy':
         specifier: workspace:*
         version: link:../../modules/core/tenancy

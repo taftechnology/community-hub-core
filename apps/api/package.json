@@ -38,6 +38,7 @@
     "@community-hub/observability": "workspace:*",
     "@community-hub/people": "workspace:*",
     "@community-hub/policy": "workspace:*",
+    "@community-hub/support": "workspace:*",
     "@community-hub/tenancy": "workspace:*",
     "stripe": "23.0.0"
   },

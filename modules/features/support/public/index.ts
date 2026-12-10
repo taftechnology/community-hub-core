@@ -44,3 +44,8 @@ export {
   type SupportContext,
   type SupportStatus,
 } from "../infrastructure/requests.js";
+export {
+  rejectingSupportReceiptMail,
+  SupportReceiptMailUnavailable,
+  type SupportReceiptMail,
+} from "../domain/support-mail.js";
