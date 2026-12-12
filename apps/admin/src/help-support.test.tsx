@@ -31,6 +31,7 @@ function violationIds(results: axe.AxeResults): string[] {
   return results.violations.map((entry) => entry.id);
 }
 
+const SUSPENDED_NOTICE = /This community is suspended/;
 const LIST_PATH = "/v1/support/requests/list";
 const CREATE_PATH = "/v1/support/requests/create";
 
@@ -485,8 +486,9 @@ describe("Help & Support screen", () => {
     fillForm();
     fireEvent.click(screen.getByRole("button", { name: "Send request" }));
     await waitFor(() => {
-      expect(within(askPanel()).getByText(/This community is suspended/)).toBeTruthy();
+      expect(screen.getAllByText(SUSPENDED_NOTICE)).toHaveLength(1);
     });
+    expect(within(askPanel()).queryByText(SUSPENDED_NOTICE)).toBeNull();
     expect(screen.queryByRole("button", { name: "Send request" })).toBeNull();
     expect(screen.queryByLabelText("Subject")).toBeNull();
   });
@@ -506,10 +508,14 @@ describe("Help & Support screen", () => {
 
       const panel = askPanel();
       await waitFor(() => {
-        expect(
-          within(panel).queryByText(/Read-only until billing|This community is suspended/),
-        ).not.toBeNull();
+        if (options.suspended === true) {
+          // The shell's banner says so once; the panel only leaves the form out.
+          expect(screen.getAllByText(SUSPENDED_NOTICE)).toHaveLength(1);
+        } else {
+          expect(within(panel).queryByText(/Read-only until billing/)).not.toBeNull();
+        }
       });
+      expect(within(panel).queryByText(SUSPENDED_NOTICE)).toBeNull();
       expect(within(panel).queryByRole("button", { name: "Send request" })).toBeNull();
       expect(screen.queryByLabelText("What is this about?")).toBeNull();
       expect(screen.queryByLabelText("Subject")).toBeNull();
@@ -524,6 +530,19 @@ describe("Help & Support screen", () => {
       vi.restoreAllMocks();
       await router.navigate("/");
     }
+  });
+
+  it("B1: a suspended community shows the suspended notice once on /help and no form", async () => {
+    installSupportApi({ suspended: true, handlers: { [LIST_PATH]: listAnswer([summary()]) } });
+    await renderHelp();
+
+    await waitFor(() => {
+      expect(screen.getAllByText(SUSPENDED_NOTICE)).toHaveLength(1);
+    });
+    expect(screen.getByText(SUSPENDED_NOTICE).closest('[data-slot="panel"]')).toBeNull();
+    expect(screen.queryByLabelText("Subject")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Send request" })).toBeNull();
+    expect(await screen.findByRole("link", { name: REFERENCE })).toBeTruthy();
   });
 
   it("the list shows its columns, status badges, categories and dates, newest first, and links each row to its page", async () => {

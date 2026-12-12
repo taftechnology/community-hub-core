@@ -366,7 +366,7 @@ function AskPanel({ onSent }: { onSent: () => void }) {
             : SUPPORT_TEXT.sentNoReference}
         </Alert>
       ) : null}
-      {block !== null ? (
+      {block === "suspended" ? null : block !== null ? (
         <WriteNotice block={block} />
       ) : (
         <>
