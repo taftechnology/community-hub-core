@@ -62,6 +62,9 @@
     "@community-hub/files#test": {
       "dependsOn": ["^build", "@community-hub/engagement#test"]
     },
+    "@community-hub/support#test": {
+      "dependsOn": ["^build", "@community-hub/files#test"]
+    },
     "build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**"]

@@ -591,3 +591,46 @@ describe("readServiceEnv", () => {
     });
   });
 });
+
+describe("SUPPORT_REQUESTS_ENABLED", () => {
+  it("is off when it is not set", () => {
+    const read = readServiceEnv(complete(), pem);
+    expect(read.ok).toBe(true);
+    if (read.ok) {
+      expect(read.env.SUPPORT_REQUESTS_ENABLED).toBe(false);
+    }
+  });
+
+  it("is on only for the exact text true", () => {
+    const read = readServiceEnv({ ...complete(), SUPPORT_REQUESTS_ENABLED: "true" }, pem);
+    expect(read.ok).toBe(true);
+    if (read.ok) {
+      expect(read.env.SUPPORT_REQUESTS_ENABLED).toBe(true);
+    }
+  });
+
+  it("pin 47: missing, empty, false, TRUE, 1, yes and a bad value are all off and startup still succeeds", () => {
+    for (const value of [
+      "",
+      "false",
+      "FALSE",
+      "TRUE",
+      "True",
+      "1",
+      "0",
+      "yes",
+      "on",
+      " true",
+      "true ",
+      "garbage",
+    ]) {
+      const read = readServiceEnv({ ...complete(), SUPPORT_REQUESTS_ENABLED: value }, pem);
+      expect(read.ok, `value ${JSON.stringify(value)} must not stop startup`).toBe(true);
+      if (read.ok) {
+        expect(read.env.SUPPORT_REQUESTS_ENABLED, `value ${JSON.stringify(value)}`).toBe(false);
+      }
+    }
+    const missing = readServiceEnv(complete(), pem);
+    expect(missing.ok && missing.env.SUPPORT_REQUESTS_ENABLED).toBe(false);
+  });
+});

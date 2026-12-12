@@ -147,6 +147,9 @@ export type AccessDeps = {
   // answers 500 and changes nothing when a required dependency is missing (fail closed).
   notice?: SecondFactorNotice | undefined;
   adminOrigin?: string | undefined;
+  // Whether Help & Support is switched on (SUPPORT_REQUESTS_ENABLED). The capabilities answer
+  // carries it so the admin knows whether to show the menu item. Not given means off.
+  supportRequestsEnabled?: boolean | undefined;
 };
 
 function empty(status: number): Response {
@@ -1394,6 +1397,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           entitlements,
           roles: perms.roles,
           suspended,
+          supportRequests: deps.supportRequestsEnabled === true,
         };
 
         return Response.json(response);

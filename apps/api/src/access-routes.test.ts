@@ -1036,6 +1036,7 @@ describe("access routes", () => {
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
         suspended: false,
+        supportRequests: false,
       });
 
       // Pin 17: response key set equals the constant allow-list
@@ -1067,6 +1068,26 @@ describe("access routes", () => {
         { orgId: ORG, communityId: COMMUNITY },
         "groups.basic",
       );
+    });
+
+    it("pin 49: answers supportRequests true when the setting is on and false when it is off or not given", async () => {
+      const ask = async (bound: AccessDeps) => {
+        access.holdsAnyGrant.mockResolvedValueOnce(true);
+        access.holdsPermission.mockResolvedValue(true);
+        const res = await route("/v1/access/capabilities", bound).handle(
+          request(
+            "/v1/access/capabilities",
+            API_HOSTNAME,
+            { communitySlug: "parish" },
+            `Bearer ${TOKEN}`,
+          ),
+        );
+        expect(res.status).toBe(200);
+        return (await res.json()) as CapabilitiesResponse;
+      };
+      expect((await ask({ ...deps(), supportRequestsEnabled: true })).supportRequests).toBe(true);
+      expect((await ask({ ...deps(), supportRequestsEnabled: false })).supportRequests).toBe(false);
+      expect((await ask(deps())).supportRequests).toBe(false);
     });
 
     it("answers suspended: true for a member of a suspended community, asking about that community only (spec D3)", async () => {

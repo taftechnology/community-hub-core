@@ -860,6 +860,40 @@ describe("assertRoutes", () => {
     ).toThrow(RoutesRejected);
   });
 
+  it('pin 76: accepts largeBody: "support" only on POST create and reply of /v1/support/requests', () => {
+    const handle = () => new Response(null, { status: 204 });
+    for (const pattern of ["/v1/support/requests/create", "/v1/support/requests/reply"]) {
+      expect(() =>
+        assertRoutes([
+          {
+            method: "POST",
+            pattern,
+            surface: "tenant",
+            billing: "write",
+            largeBody: "support",
+            handle,
+          },
+        ]),
+      ).not.toThrow();
+    }
+    for (const [method, pattern, largeBody] of [
+      ["POST", "/v1/support/requests/list", "support"],
+      ["POST", "/v1/support/requests/get", "support"],
+      ["POST", "/v1/support/requests/close", "support"],
+      ["GET", "/v1/support/requests/create", "support"],
+      ["POST", "/v1/engagement/service-times/save", "support"],
+      ["POST", "/v1/engagement/bulletins/save", "support"],
+      ["POST", "/v1/stripe/webhook", "support"],
+      ["POST", "/v1/support/requests/create", "content"],
+      ["POST", "/v1/support/requests/create", "bulletin"],
+      ["POST", "/v1/support/requests/reply", "webhooks"],
+    ] as const) {
+      expect(() =>
+        assertRoutes([{ method, pattern, surface: "tenant", billing: "write", largeBody, handle }]),
+      ).toThrow(RoutesRejected);
+    }
+  });
+
   it("rejects a route with no billing and with an unknown billing marking", () => {
     const handle = () => new Response(null, { status: 204 });
     expect(() =>

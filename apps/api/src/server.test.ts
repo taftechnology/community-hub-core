@@ -395,6 +395,97 @@ describe("startServer", () => {
     expect(calls).toBe(0);
   });
 
+  function supportRoute(onCall: () => void): GateRoute {
+    return {
+      method: "POST",
+      pattern: "/v1/support/requests/create",
+      surface: "tenant",
+      billing: "write",
+      largeBody: "support",
+      handle: () => {
+        onCall();
+        return new Response(null, { status: 204 });
+      },
+    };
+  }
+
+  it("pin 75: a support body of 32,768 bytes reaches the handler and 32,769 bytes gets 413 with no handler call", async () => {
+    const env = envFor(18551);
+    let calls = 0;
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        supportRoute(() => {
+          calls += 1;
+        }),
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = (size: number) =>
+      fetch("http://127.0.0.1:18551/v1/support/requests/create", {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-community-hub-hostname": env.API_HOSTNAME,
+        },
+        body: "a".repeat(size),
+      });
+
+    const atCap = await post(32_768);
+    expect(atCap.status).toBe(204);
+    expect(calls).toBe(1);
+
+    const over = await post(32_769);
+    expect(over.status).toBe(413);
+    expect(await over.text()).toBe("");
+    expect(calls).toBe(1);
+  });
+
+  it("pin 76: an ordinary POST route still refuses 4,097 bytes with 400, and a support route off the API hostname keeps the 4 KiB cap", async () => {
+    const env = envFor(18552);
+    let calls = 0;
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        {
+          method: "POST",
+          pattern: "/v1/support/requests/list",
+          surface: "tenant",
+          billing: "read",
+          handle: () => {
+            calls += 1;
+            return new Response(null, { status: 204 });
+          },
+        },
+        supportRoute(() => {
+          calls += 1;
+        }),
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = (pathName: string, hostname: string, size: number) =>
+      fetch(`http://127.0.0.1:18552${pathName}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-community-hub-hostname": hostname },
+        body: "a".repeat(size),
+      });
+
+    const ordinary = await post("/v1/support/requests/list", env.API_HOSTNAME, 4097);
+    expect(ordinary.status).toBe(400);
+    expect(await ordinary.text()).toBe("");
+
+    const offHost = await post("/v1/support/requests/create", env.WEBHOOKS_HOSTNAME, 4097);
+    expect(offHost.status).toBe(400);
+    expect(await offHost.text()).toBe("");
+    expect(calls).toBe(0);
+  });
+
   it("a 10 KiB POST to the webhook path with the webhooks hostname header reaches the handler", async () => {
     const env = envFor(18460);
     let calls = 0;

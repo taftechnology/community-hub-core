@@ -45,6 +45,9 @@ export type PeopleAccess = {
   // True while support has suspended this community: it can be read, and writes are refused.
   // Absent means not suspended, so a caller built before this fits.
   suspended?: boolean;
+  // True while the service has Help & Support switched on. Absent means off, so a caller built
+  // before this fits, and the menu item and the screens stay away until the service says so.
+  supportRequests?: boolean;
 };
 
 export const defaultAccess: PeopleAccess = {
@@ -71,14 +74,20 @@ export const defaultAccess: PeopleAccess = {
     orgAdmin: false,
   },
   suspended: false,
+  supportRequests: false,
 };
 
 export type PeopleAccessContextValue = {
   access: PeopleAccess;
+  // False while the capabilities answer for the community in view has not arrived (or failed to
+  // arrive yet), so a screen that depends on it can wait instead of acting on the default. Absent
+  // means answered, so a caller that builds the context by hand fits.
+  loaded?: boolean;
 };
 
 export const PeopleAccessContext = createContext<PeopleAccessContextValue>({
   access: defaultAccess,
+  loaded: true,
 });
 
 export function usePeopleAccess(): PeopleAccessContextValue {
@@ -120,16 +129,21 @@ export function parseAccess(value: unknown): PeopleAccess {
       orgAdmin: roles.orgAdmin === true,
     },
     suspended: value.suspended === true,
+    supportRequests: value.supportRequests === true,
   };
 }
 
 export function PeopleAccessProvider({ children }: { children: ReactNode }) {
   const { slug, version } = useCommunity();
   const [access, setAccess] = useState<PeopleAccess>(defaultAccess);
+  // The community and version the last answer (or failure) was for, so a screen can tell an answer
+  // that has not come yet from one that said no.
+  const [answeredFor, setAnsweredFor] = useState<string | null>(null);
   const generation = useRef(0);
+  const currentKey = `${slug}|${version}`;
 
   const loadAccess = useCallback(
-    async (communitySlug: string, isCurrent: () => boolean): Promise<void> => {
+    async (communitySlug: string, key: string, isCurrent: () => boolean): Promise<void> => {
       if (!communitySlug) {
         setAccess(defaultAccess);
         return;
@@ -140,6 +154,7 @@ export function PeopleAccessProvider({ children }: { children: ReactNode }) {
       }
       if (response === "unavailable" || response.status !== 200) {
         setAccess(defaultAccess);
+        setAnsweredFor(key);
         return;
       }
       try {
@@ -152,11 +167,13 @@ export function PeopleAccessProvider({ children }: { children: ReactNode }) {
           clearCommunitySuspended(communitySlug);
         }
         setAccess(parsed);
+        setAnsweredFor(key);
       } catch {
         if (!isCurrent()) {
           return;
         }
         setAccess(defaultAccess);
+        setAnsweredFor(key);
       }
     },
     [],
@@ -168,7 +185,7 @@ export function PeopleAccessProvider({ children }: { children: ReactNode }) {
       setAccess(defaultAccess);
       return;
     }
-    void loadAccess(slug, () => generation.current === mine);
+    void loadAccess(slug, `${slug}|${version}`, () => generation.current === mine);
   }, [slug, version, loadAccess]);
 
   // Unmounting ends every request still open: each `isCurrent` compares against `generation`, so
@@ -179,5 +196,11 @@ export function PeopleAccessProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  return <PeopleAccessContext.Provider value={{ access }}>{children}</PeopleAccessContext.Provider>;
+  const loaded = !slug || answeredFor === currentKey;
+
+  return (
+    <PeopleAccessContext.Provider value={{ access, loaded }}>
+      {children}
+    </PeopleAccessContext.Provider>
+  );
 }

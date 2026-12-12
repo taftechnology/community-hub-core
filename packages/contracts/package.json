@@ -58,6 +58,10 @@
     "./bulletins": {
       "types": "./dist/bulletins.d.ts",
       "import": "./dist/bulletins.js"
+    },
+    "./support": {
+      "types": "./dist/support.d.ts",
+      "import": "./dist/support.js"
     }
   },
   "scripts": {

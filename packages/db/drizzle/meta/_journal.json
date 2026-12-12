@@ -253,6 +253,13 @@
       "when": 1796875081115,
       "tag": "0035_heavy_ultimo",
       "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1796913606506,
+      "tag": "0036_short_nebula",
+      "breakpoints": true
     }
   ]
 }

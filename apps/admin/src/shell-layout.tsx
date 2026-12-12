@@ -20,6 +20,7 @@ import { CommunityMenu, CommunityStateScreen, useCommunity } from "./community";
 import { readAccessToken, readSignOutHandle } from "./directory";
 import { getInviteToken } from "./invite-token";
 import { findActiveId, useSidebarItems } from "./nav";
+import { usePeopleAccess } from "./people-access";
 import { ScreenTitleProvider, useScreenTitleContext } from "./screen-title";
 import { signOut } from "./sign-out";
 import { SuspendedBanner } from "./suspended-banner";
@@ -56,6 +57,10 @@ function readProfileHeader(body: unknown): { name: string | null; email: string 
 
 const ACCOUNT_MENU_ITEMS = [{ href: "/profile", label: "Profile Settings" }] as const;
 
+// Help & Support follows Profile Settings and comes before Sign out. It is added only while there
+// is a community to work in and the service says the feature is switched on.
+const HELP_MENU_ITEM = { href: "/help", label: "Help & Support" } as const;
+
 function ShellLayoutInner() {
   const context = useScreenTitleContext();
   if (!context) {
@@ -67,6 +72,7 @@ function ShellLayoutInner() {
   const location = useLocation();
   const { items: allItems, footer: allFooter } = useSidebarItems();
   const { status, label, communities } = useCommunity();
+  const { access, loaded: accessLoaded } = usePeopleAccess();
   // Until there is a community to work in, the sidebar has no items and the content area says why.
   const waiting = status === "loading" || status === "empty" || status === "error";
   // A person with no community who arrived holding an invitation still reaches the screen that
@@ -76,6 +82,8 @@ function ShellLayoutInner() {
   const showAccept = status === "empty" && arrivedWithInvitation && location.pathname === "/";
   const items = waiting ? [] : allItems;
   const footer = waiting ? [] : allFooter;
+  const showHelp = !waiting && accessLoaded !== false && access.supportRequests === true;
+  const accountItems = showHelp ? [...ACCOUNT_MENU_ITEMS, HELP_MENU_ITEM] : ACCOUNT_MENU_ITEMS;
   const activeId = findActiveId(items, footer, location.pathname);
   const signedIn = readSignOutHandle() !== null;
   const isNarrow = useNarrowViewport();
@@ -202,7 +210,7 @@ function ShellLayoutInner() {
             signInHref="/sign-in"
             onSignOut={handleSignOut}
             {...(menuHeader !== undefined ? { header: menuHeader } : {})}
-            items={ACCOUNT_MENU_ITEMS}
+            items={accountItems}
             renderLink={(item, props) => (
               <Link
                 to={item.href}

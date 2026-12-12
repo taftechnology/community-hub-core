@@ -57,6 +57,11 @@ export type ServiceEnv = {
   OPS_STATIC_DIR?: string;
   /** Staging only: the domain whose mail the proof harness reads. */
   PROOF_INBOX_DOMAIN?: string;
+  /**
+   * Help & Support is built and switched off. Only the exact text `true` turns it on; a missing,
+   * empty or any other value leaves it off and never stops the service from starting.
+   */
+  SUPPORT_REQUESTS_ENABLED: boolean;
   FILES?: FilesEnv;
 };
 
@@ -293,6 +298,7 @@ export function readServiceEnv(
     APP_SECRET_ARN: values.APP_SECRET_ARN ?? "",
     IDENTITY_SECRET_ARN: values.IDENTITY_SECRET_ARN ?? "",
     PLATFORM_SECRET_ARN: values.PLATFORM_SECRET_ARN ?? "",
+    SUPPORT_REQUESTS_ENABLED: text(source, "SUPPORT_REQUESTS_ENABLED") === "true",
   };
 
   if (mailFrom !== undefined && sesConfigSet !== undefined) {
