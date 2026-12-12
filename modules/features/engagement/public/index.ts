@@ -12,6 +12,20 @@ defineAuditAction("engagement.bulletin.duplicated");
 defineAuditPurpose("engagement.bulletin.duplicated");
 defineAuditAction("engagement.bulletin.deleted");
 defineAuditPurpose("engagement.bulletin.deleted");
+defineAuditAction("engagement.notice.saved");
+defineAuditPurpose("engagement.notice.saved");
+defineAuditAction("engagement.notice.approved");
+defineAuditPurpose("engagement.notice.approved");
+defineAuditAction("engagement.notice.rejected");
+defineAuditPurpose("engagement.notice.rejected");
+defineAuditAction("engagement.notice.pinned");
+defineAuditPurpose("engagement.notice.pinned");
+defineAuditAction("engagement.notice.unpinned");
+defineAuditPurpose("engagement.notice.unpinned");
+defineAuditAction("engagement.notice.duplicated");
+defineAuditPurpose("engagement.notice.duplicated");
+defineAuditAction("engagement.notice.deleted");
+defineAuditPurpose("engagement.notice.deleted");
 
 export { sanitiseServiceTimesHtml } from "../domain/sanitise.js";
 export { ServiceTimesError, type ServiceTimesErrorCode } from "../domain/error.js";
@@ -61,3 +75,45 @@ export {
   type SaveBulletinInput,
 } from "../infrastructure/bulletins.js";
 export { recordBulletinUsage } from "../infrastructure/bulletins-usage.js";
+export { NoticesError, type NoticesErrorCode } from "../domain/notices-error.js";
+export {
+  NOTICE_APPROVALS,
+  NOTICE_BULK_DELETE_MAX,
+  NOTICE_CATEGORIES,
+  NOTICE_EXPORT_MAX,
+  NOTICE_HTML_MAX,
+  NOTICE_LINK_MAX,
+  NOTICE_PAGE_SIZE,
+  NOTICE_PRIORITIES,
+  NOTICE_RAW_HTML_MAX,
+  NOTICE_REASON_MAX,
+  NOTICE_STATUSES,
+  NOTICE_TITLE_MAX,
+  noticeStatus,
+  type NoticeApproval,
+  type NoticeCategory,
+  type NoticePriority,
+  type NoticeStatus,
+} from "../domain/notices.js";
+export { noticesCsv, type NoticeCsvRow } from "../domain/notices-csv.js";
+export {
+  createNoticesRepository,
+  type CreateNoticeInput,
+  type NoticeDeleteHooks,
+  type NoticeDetail,
+  type NoticeFilters,
+  type NoticeList,
+  type NoticeListQuery,
+  type NoticeListRow,
+  type NoticeReviewActor,
+  type NoticeScope,
+  type NoticeStats,
+  type NoticeWriteActor,
+  type NoticeWriteHooks,
+  type NoticesLogEvent,
+  type NoticesLogger,
+  type NoticesRepository,
+  type NoticesRepositoryDeps,
+  type UpdateNoticeInput,
+} from "../infrastructure/notices.js";
+export { recordNoticeUsage } from "../infrastructure/notices-usage.js";
