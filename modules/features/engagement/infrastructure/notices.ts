@@ -33,10 +33,21 @@ import {
 import type { NoticeCsvRow } from "../domain/notices-csv.js";
 import { NoticesError } from "../domain/notices-error.js";
 import { noticeExcerpt } from "../domain/notices-excerpt.js";
+import {
+  toPublicNotices,
+  type NoticeSourceRow,
+  type PublicNotice,
+} from "../domain/notices-projection.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** The longest page number a request may name. Beyond the last page the answer is empty. */
 const PAGE_MAX = 100_000;
+
+/**
+ * The zone the public reader uses when it is given none: the zone the age rule already uses,
+ * until a community stores its own (row A10).
+ */
+const DEFAULT_PUBLIC_TIME_ZONE = "Australia/Sydney";
 
 /**
  * The derived status as SQL, the same six rules in the same order as `noticeStatus`. It reads the
@@ -1073,6 +1084,42 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
     });
   }
 
+  /**
+   * The `engagement.notices` collection: this community's live notices, built by the public
+   * projection. `today` comes from the injected clock in the given zone (default Sydney). The
+   * query selects from `app.notices` only, filters the four live conditions and the scope, and the
+   * projection filters again. There is no write on read.
+   */
+  function readPublic(
+    scope: NoticeScope,
+    options: { readonly timeZone?: string } = {},
+  ): Promise<PublicNotice[]> {
+    return run("notices.public", undefined, "read", async () => {
+      assertScope(scope);
+      const timeZone = options.timeZone ?? DEFAULT_PUBLIC_TIME_ZONE;
+      assertZone(timeZone);
+      const today = todayInZone(now(), timeZone);
+      const rows = await withAppTransaction(
+        sql,
+        scope,
+        (tx) => tx<NoticeSourceRow[]>`
+          select id, title, body_html, link, category, priority,
+                 publish_date::text as publish_date, expiry_date::text as expiry_date,
+                 is_active, approval_status, pinned_at
+          from app.notices
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and approval_status = 'approved'
+            and is_active
+            and publish_date <= ${today}::date
+            and (expiry_date is null or expiry_date >= ${today}::date)
+          order by pinned_at desc nulls last, publish_date desc, id
+        `,
+      );
+      return toPublicNotices(rows, today);
+    });
+  }
+
   return {
     list,
     listForExport,
@@ -1086,6 +1133,7 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
     unpin,
     duplicate,
     deleteMany,
+    readPublic,
   };
 }
 

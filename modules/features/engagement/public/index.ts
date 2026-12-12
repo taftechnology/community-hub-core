@@ -97,6 +97,14 @@ export {
 } from "../domain/notices.js";
 export { noticesCsv, type NoticeCsvRow } from "../domain/notices-csv.js";
 export {
+  PUBLIC_NOTICE_COLUMNS,
+  PUBLIC_NOTICE_DERIVED,
+  PUBLIC_NOTICE_STRUCTURAL_COLUMNS,
+  toPublicNotices,
+  type NoticeSourceRow,
+  type PublicNotice,
+} from "../domain/notices-projection.js";
+export {
   createNoticesRepository,
   type CreateNoticeInput,
   type NoticeDeleteHooks,

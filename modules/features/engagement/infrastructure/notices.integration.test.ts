@@ -194,6 +194,22 @@ async function seed(scope: Scope, o: Seed = {}): Promise<string> {
   return id;
 }
 
+/** A live notice written on the RLS-bypassing connection under any organisation and community. */
+async function plant(orgId: string, communityId: string, title: string): Promise<string> {
+  const id = newId();
+  await direct`
+    insert into app.notices (
+      org_id, community_id, id, title, body_html, category, priority, publish_date, is_active,
+      approval_status, approved_by, approved_at, author_user_id, created_at, views, updated_at
+    ) values (
+      ${orgId}::uuid, ${communityId}::uuid, ${id}::uuid, ${title}, '<p>Planted.</p>', 'general',
+      'medium', ${TODAY}::date, true, 'approved', ${APPROVER_ID}::uuid, ${clock},
+      ${MANAGER_ID}::uuid, ${clock}, 0, ${clock}
+    )
+  `;
+  return id;
+}
+
 async function seedMany(scope: Scope, count: number): Promise<void> {
   await withAppTransaction(app, scope, async (tx) => {
     await tx`
@@ -1800,6 +1816,198 @@ describe("hooks, usage, audit names and logs", () => {
     });
     const created = await noisy.create(a1, fields(), manager);
     expect(created.title).toBe("Parish picnic");
+  });
+});
+
+describe("readPublic: the engagement.notices collection", () => {
+  const MINOR = "Ava Testchild, 4";
+  const REASON = "REASON-" + "SENTINEL";
+
+  /** Seeds one live notice per scope, and an excluded one of each kind that names the minor. */
+  async function seedCommunity(
+    scope: Scope,
+    label: string,
+    withExcluded: boolean,
+  ): Promise<{ pinned: string; linked: string }> {
+    const pinned = await seed(scope, {
+      title: `${label} pinned`,
+      pinnedAt: new Date(T0.getTime() - 3_600_000),
+      publishDate: shift(TODAY, -2),
+    });
+    const linked = await seed(scope, {
+      title: `${label} linked`,
+      link: "https://example.org/linked",
+      publishDate: TODAY,
+    });
+    if (withExcluded) {
+      const minor = { title: `Baptism of ${MINOR}`, html: `<p>${MINOR}</p>` };
+      await seed(scope, { ...minor, approval: "pending" });
+      await seed(scope, { ...minor, approval: "rejected", rejectReason: REASON });
+      await seed(scope, { ...minor, isActive: false });
+      await seed(scope, { ...minor, publishDate: TOMORROW });
+      await seed(scope, { ...minor, publishDate: shift(TODAY, -5), expiryDate: YESTERDAY });
+    }
+    return { pinned, linked };
+  }
+
+  it("returns only the live notices of the scope, in order, with the allow-listed keys", async () => {
+    const own = await seedCommunity(a1, "A1", true);
+    await seedCommunity(a2, "A2", true);
+    await seedCommunity(b1, "B1", true);
+
+    const items = await repo.readPublic(a1, { timeZone: SYDNEY });
+    expect(items.map((i) => i.id)).toEqual([own.pinned, own.linked]);
+    expect(items.map((i) => i.title)).toEqual(["A1 pinned", "A1 linked"]);
+    expect(items[0]).toEqual({
+      id: own.pinned,
+      title: "A1 pinned",
+      html: "<p>Seeded text.</p>",
+      category: "general",
+      priority: "medium",
+      date: shift(TODAY, -2),
+      pinned: true,
+    });
+    expect(items[1]).toEqual({
+      id: own.linked,
+      title: "A1 linked",
+      html: "<p>Seeded text.</p>",
+      category: "general",
+      priority: "medium",
+      date: TODAY,
+      pinned: false,
+      link: "https://example.org/linked",
+    });
+    const text = JSON.stringify(items);
+    expect(text).not.toContain("Ava");
+    expect(text).not.toContain("Testchild");
+    expect(text).not.toContain(REASON);
+    expect(text).not.toContain(MANAGER_ID);
+    expect(text).not.toContain(APPROVER_ID);
+    expect(text).not.toContain(a1.orgId);
+    expect(text).not.toContain(a1.communityId);
+
+    // The same call for the other scopes answers their own notices, never A1's.
+    expect((await repo.readPublic(a2, { timeZone: SYDNEY })).map((i) => i.title)).toEqual([
+      "A2 pinned",
+      "A2 linked",
+    ]);
+    expect((await repo.readPublic(b1, { timeZone: SYDNEY })).map((i) => i.title)).toEqual([
+      "B1 pinned",
+      "B1 linked",
+    ]);
+  });
+
+  it("each live condition holds in the database query too", async () => {
+    const keep = await seed(a1, { title: "Live" });
+    await seed(a1, { title: "Pending", approval: "pending" });
+    await seed(a1, { title: "Rejected", approval: "rejected", rejectReason: REASON });
+    await seed(a1, { title: "Inactive", isActive: false });
+    await seed(a1, { title: "Scheduled", publishDate: TOMORROW });
+    await seed(a1, { title: "Expired", publishDate: shift(TODAY, -3), expiryDate: YESTERDAY });
+    // The boundaries are inclusive.
+    const publishToday = await seed(a1, { title: "Publish today", publishDate: TODAY });
+    const expiresToday = await seed(a1, {
+      title: "Expires today",
+      publishDate: shift(TODAY, -3),
+      expiryDate: TODAY,
+    });
+    const items = await repo.readPublic(a1, { timeZone: SYDNEY });
+    expect(new Set(items.map((i) => i.id))).toEqual(new Set([keep, publishToday, expiresToday]));
+  });
+
+  it("pin 55: is scoped to one community of one organisation, even on a connection that bypasses row level security", async () => {
+    const own = await seed(a1, { title: "Own" });
+    const sameOrgOtherCommunity = await seed(a2, { title: "Other community" });
+    const otherOrg = await seed(b1, { title: "Other organisation" });
+    // Rows that sit under another organisation's id with this community's id, and the reverse,
+    // so each predicate is the only thing keeping its row out.
+    const wrongOrgRightCommunity = await plant(b1.orgId, a1.communityId, "Wrong organisation");
+    const rightOrgOtherCommunity = await plant(a1.orgId, b1.communityId, "Wrong community");
+
+    for (const sql of [app, direct]) {
+      const reader = build(sql);
+      // Positive control: the same call reaches its own row.
+      const items = await reader.readPublic(a1, { timeZone: SYDNEY });
+      expect(items.map((i) => i.id)).toEqual([own]);
+      expect((await reader.readPublic(a2, { timeZone: SYDNEY })).map((i) => i.id)).toEqual([
+        sameOrgOtherCommunity,
+      ]);
+      expect((await reader.readPublic(b1, { timeZone: SYDNEY })).map((i) => i.id)).toEqual([
+        otherOrg,
+      ]);
+    }
+    const bypassing = build(direct);
+    const mixed = await bypassing.readPublic(
+      { orgId: a1.orgId, communityId: b1.communityId },
+      { timeZone: SYDNEY },
+    );
+    expect(mixed.map((i) => i.id)).toEqual([rightOrgOtherCommunity]);
+    const mixedOther = await bypassing.readPublic(
+      { orgId: b1.orgId, communityId: a1.communityId },
+      { timeZone: SYDNEY },
+    );
+    expect(mixedOther.map((i) => i.id)).toEqual([wrongOrgRightCommunity]);
+    expect((await bypassing.readPublic(a1, { timeZone: SYDNEY })).map((i) => i.id)).not.toContain(
+      wrongOrgRightCommunity,
+    );
+  });
+
+  it("moving the injected clock one day changes the answer and writes nothing", async () => {
+    const stays = await seed(a1, { title: "Stays", publishDate: shift(TODAY, -4) });
+    const expiresToday = await seed(a1, {
+      title: "Expires today",
+      publishDate: shift(TODAY, -4),
+      expiryDate: TODAY,
+    });
+    const startsTomorrow = await seed(a1, { title: "Starts tomorrow", publishDate: TOMORROW });
+    const before = await snapshot();
+
+    const today = await repo.readPublic(a1, { timeZone: SYDNEY });
+    expect(new Set(today.map((i) => i.id))).toEqual(new Set([stays, expiresToday]));
+
+    tick(24 * 60 * 60 * 1000);
+    const tomorrow = await repo.readPublic(a1, { timeZone: SYDNEY });
+    expect(new Set(tomorrow.map((i) => i.id))).toEqual(new Set([stays, startsTomorrow]));
+
+    expect(await snapshot()).toBe(before);
+  });
+
+  it("pin 57: the default zone is Australia/Sydney and the given zone is honoured", async () => {
+    // 06:00 on the next day in Sydney, 20:00 on TODAY in UTC, 13:00 on TODAY in Los Angeles.
+    clock = new Date(T0.getTime() + 18 * 60 * 60 * 1000);
+    const sydneyDay = todayInZone(clock, SYDNEY);
+    expect(sydneyDay).toBe(TOMORROW);
+    expect(todayInZone(clock, "UTC")).toBe(TODAY);
+    expect(todayInZone(clock, LOS_ANGELES)).toBe(TODAY);
+    const onSydneyDay = await seed(a1, { title: "Dated the Sydney day", publishDate: sydneyDay });
+    const before = await snapshot();
+
+    // The default is Sydney: the notice is live.
+    expect((await repo.readPublic(a1)).map((i) => i.id)).toEqual([onSydneyDay]);
+    expect((await repo.readPublic(a1, {})).map((i) => i.id)).toEqual([onSydneyDay]);
+    expect((await repo.readPublic(a1, { timeZone: SYDNEY })).map((i) => i.id)).toEqual([
+      onSydneyDay,
+    ]);
+    // One instant, other zones: the same notice is still scheduled there.
+    expect(await repo.readPublic(a1, { timeZone: LOS_ANGELES })).toEqual([]);
+    expect(await repo.readPublic(a1, { timeZone: "UTC" })).toEqual([]);
+    expect(await snapshot()).toBe(before);
+  });
+
+  it("refuses a time zone that does not exist, and a scope that is not two UUIDs", async () => {
+    await expect(repo.readPublic(a1, { timeZone: "Mars/Olympus" })).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+    await expect(
+      repo.readPublic({ orgId: "not-a-uuid", communityId: a1.communityId }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      repo.readPublic({ orgId: a1.orgId, communityId: "x" }, { timeZone: SYDNEY }),
+    ).rejects.toBeInstanceOf(NoticesError);
+  });
+
+  it("an empty community answers an empty list", async () => {
+    expect(await repo.readPublic(a1, { timeZone: SYDNEY })).toEqual([]);
   });
 });
 
