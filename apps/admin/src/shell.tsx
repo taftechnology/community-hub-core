@@ -1,4 +1,4 @@
-import { Button, Logo } from "@community-hub/ui";
+import { Button, Logo, Skeleton } from "@community-hub/ui";
 import { type ReactNode, useEffect, useState } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 
@@ -9,7 +9,8 @@ import { CommunityProvider } from "./community";
 import { readAccessToken } from "./directory";
 import { getInviteToken } from "./invite-token";
 import { labels } from "./labels";
-import { PeopleAccessProvider } from "./people-access";
+import { HelpSupportPage } from "./help-support";
+import { PeopleAccessProvider, usePeopleAccess } from "./people-access";
 import { ProfileSettingsPage } from "./profile-settings";
 import { ScreenTitle } from "./screen-title";
 import { SecurityPage } from "./security";
@@ -18,6 +19,7 @@ import { AllContactsPage } from "./all-contacts";
 import { FamilyRecordsPage } from "./family-records";
 import { GroupPage, GroupsPage } from "./groups";
 import { SignInPage } from "./sign-in";
+import { SupportRequestPage } from "./support-request";
 import { GeneralSettingsPage } from "./general-settings";
 import { ModuleTogglesPage } from "./module-toggles";
 import { ServiceTimesPage } from "./service-times";
@@ -56,6 +58,26 @@ function IndexPage() {
   return <AcceptInvitation />;
 }
 
+// Help & Support is built and switched off until the service says otherwise. While the capabilities
+// answer has not come, nothing shows and nothing is asked of the service; once it says the feature
+// is off (or the answer failed) the person goes to the Dashboard. A control that only fails does not
+// ship, and neither does a screen.
+function SupportGate({ children }: { children: ReactNode }) {
+  const { access, loaded } = usePeopleAccess();
+  if (loaded === false) {
+    return (
+      <div className="max-w-2xl">
+        <Skeleton />
+        <span className="sr-only">Loading…</span>
+      </div>
+    );
+  }
+  if (access.supportRequests !== true) {
+    return <Navigate to="/" replace />;
+  }
+  return <>{children}</>;
+}
+
 export function SignInLayout() {
   const [invited] = useState(() => getInviteToken() !== undefined);
 
@@ -89,6 +111,22 @@ export const router = createBrowserRouter([
     children: [
       { index: true, element: <IndexPage /> },
       { path: "profile", element: <ProfileSettingsPage /> },
+      {
+        path: "help",
+        element: (
+          <SupportGate>
+            <HelpSupportPage />
+          </SupportGate>
+        ),
+      },
+      {
+        path: "help/:id",
+        element: (
+          <SupportGate>
+            <SupportRequestPage />
+          </SupportGate>
+        ),
+      },
       { path: "settings/general", element: <GeneralSettingsPage /> },
       { path: "settings/users", element: <UsersRolesPage /> },
       { path: "settings/security", element: <SecurityPage /> },

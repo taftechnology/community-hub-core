@@ -120,4 +120,13 @@ describe("people-access groups keys", () => {
     expect(parseAccess({ suspended: "true" }).suspended).toBe(false);
     expect(parseAccess({}).suspended).toBe(false);
   });
+
+  it("reads supportRequests only when it is true, and an answer without it is off", () => {
+    expect(defaultAccess.supportRequests).toBe(false);
+    expect(parseAccess({ supportRequests: true }).supportRequests).toBe(true);
+    expect(parseAccess({ supportRequests: "true" }).supportRequests).toBe(false);
+    expect(parseAccess({ supportRequests: 1 }).supportRequests).toBe(false);
+    expect(parseAccess({ suspended: false }).supportRequests).toBe(false);
+    expect(parseAccess(null).supportRequests).toBe(false);
+  });
 });
