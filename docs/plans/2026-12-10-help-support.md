@@ -210,6 +210,9 @@ For any pin on a repository predicate, the weakening removes the RLS policy clau
 | 71  | Closed request has no message field                                       | T6                                                                                                     | always render the field                                                                                    |
 | 72  | Read-only or suspended shows the notice, not the form                     | T6 read-only, 402 and suspended cases (form, follow-up and Close absent)                               | always render the form                                                                                     |
 | 73  | No personal data in URLs                                                  | T4 and T6 URL assertions                                                                               | put the subject in a query string                                                                          |
+| 74  | A support write body may be up to 32 KiB                                  | T4 a 5,000-code-point message of 4-byte characters through the real server is not 400 or 413           | drop `largeBody: "support"` from the create route                                                          |
+| 75  | Over 32 KiB is refused with 413                                           | T4 a support body of 32,769 bytes answers 413, handler not called                                      | raise `SUPPORT_BODY_MAX_BYTES` to 65,536                                                                   |
+| 76  | Other POST routes keep the 4 KiB cap; `support` only on support routes    | T4 an ordinary POST of 4,097 bytes answers 400; gate test refuses `support` elsewhere                  | set `POST_BODY_MAX_BYTES` to 32,768                                                                        |
 
 The implementer runs each weakening once, records the failing test, restores the source, and never commits a weakened tree. Each task's report includes `git diff --stat` and the tee'd logs.
 
@@ -221,6 +224,16 @@ The implementer runs each weakening once, records the failing test, restores the
 - **Pull request:** the second fresh-context review (sensitive: residency and children's data), started when the pull request opens, on a model different from the implementer and the reviewer agent.
 
 All configurations go in the pull request body.
+
+## Amendments
+
+### A1 (2026-12-12, reviewer decision under the chunk owner's standing rule): a 32 KiB body for support writes
+
+Problem: `apps/api/src/server.ts` caps an ordinary POST body at 4,096 bytes (`POST_BODY_MAX_BYTES`), so a valid 5,000-code-point message (up to 20,000 bytes in UTF-8, plus the JSON around it) was refused with 400 before the route ran. The spec allows a request body of 32 KiB.
+
+Decision: `largeBody` in `apps/api/src/gate.ts` gains the value `"support"`, accepted only on `POST /v1/support/requests/create` and `POST /v1/support/requests/reply`, and `server.ts` gains `SUPPORT_BODY_MAX_BYTES = 32_768`, applied on the API hostname exactly as `content` and `bulletin` are (a body over the cap answers 413 with an empty body). List, get and close keep the 4 KiB cap. Task 4 marks create; Task 5 marks reply.
+
+Files: `apps/api/src/gate.ts`, `apps/api/src/server.ts`, `apps/api/src/gate.test.ts`, `apps/api/src/server.test.ts`, `apps/api/src/index.test.ts` (the `largeBody` route enumeration), `apps/api/src/support-routes.ts` and its tests. Pins 74 to 76 are added to the table above and belong to Task 4 (the reply half of pin 74 is verified again in Task 5).
 
 ## Owner decisions
 
