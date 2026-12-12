@@ -135,6 +135,19 @@ async function post(pathName: string, body: unknown, token?: string): Promise<An
   return { status: response.status, text: await response.text(), headers: response.headers };
 }
 
+async function postRaw(pathName: string, raw: string, token: string): Promise<Answer> {
+  const response = await fetch(`http://127.0.0.1:${PORT}${pathName}`, {
+    method: "POST",
+    headers: {
+      "content-type": "application/json",
+      "x-community-hub-hostname": API_HOSTNAME,
+      authorization: `Bearer ${token}`,
+    },
+    body: raw,
+  });
+  return { status: response.status, text: await response.text(), headers: response.headers };
+}
+
 function json<T>(answer: Answer): T {
   return JSON.parse(answer.text) as T;
 }
@@ -1178,6 +1191,48 @@ describe("notice routes real-database integration", { timeout: 120_000 }, () => 
     expect(bigList.total).toBe(5001);
     expect(bigList.notices).toHaveLength(1);
   }, 120_000);
+
+  // ---- body size -------------------------------------------------------------------------------
+
+  it("pin 74: a create with a 20,000-character description of four-byte characters goes through the real server", async () => {
+    const { a, both } = world;
+    // 20,000 UTF-16 units: <p>, 9,996 emoji of four bytes each, one letter, </p>. About 40 KB.
+    const html = `<p>${"\u{1F600}".repeat(9_996)}x</p>`;
+    expect(html.length).toBe(20_000);
+    const raw = JSON.stringify(createBody(a.slug, { html }));
+    expect(Buffer.byteLength(raw)).toBeGreaterThan(4_096);
+    const made = await postRaw(`${BASE}/create`, raw, both.accessToken);
+    expect(made.status, made.text.slice(0, 80)).toBe(200);
+    const stored = noticeDetail.parse(json(made));
+    expect(stored.html).toBe(html);
+
+    // The same size through update.
+    const edit = JSON.stringify({ ...bodyFor("update", a.slug, stored), html });
+    const edited = await postRaw(`${BASE}/update`, edit, both.accessToken);
+    expect(edited.status, edited.text.slice(0, 80)).toBe(200);
+  });
+
+  it("pin 74: the 4 KiB cap still applies to list, and a body over 262,144 bytes answers 413 and writes nothing", async () => {
+    const { a, both } = world;
+    const listBody = JSON.stringify({ communitySlug: a.slug, timeZone: ZONE });
+    // The positive control: the same list body, unpadded, answers 200.
+    expect((await postRaw(`${BASE}/list`, listBody, both.accessToken)).status).toBe(200);
+    const padded = await postRaw(`${BASE}/list`, listBody + " ".repeat(4_100), both.accessToken);
+    expect(padded.status).toBe(400);
+    expect(padded.text).toBe("");
+
+    const before = await countNotices(a.orgId);
+    // 60,000 control characters are 6 bytes each once JSON escapes them: about 360 KB.
+    const heavy = JSON.stringify(createBody(a.slug, { html: "\u0001".repeat(60_000) }));
+    expect(Buffer.byteLength(heavy)).toBeGreaterThan(262_144);
+    const refused = await postRaw(`${BASE}/create`, heavy, both.accessToken);
+    expect(refused.status).toBe(413);
+    expect(refused.text).toBe("");
+    const plain = JSON.stringify(createBody(a.slug, { html: `<p>${"x".repeat(60_000)}</p>` }));
+    const padded2 = await postRaw(`${BASE}/create`, plain + " ".repeat(262_144), both.accessToken);
+    expect(padded2.status).toBe(413);
+    expect(await countNotices(a.orgId)).toBe(before);
+  });
 
   // ---- author names ----------------------------------------------------------------------------
 

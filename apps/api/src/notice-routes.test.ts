@@ -361,6 +361,18 @@ describe("notice routes", () => {
     }
   });
 
+  it("pin 74: only create and update are marked for a large body", () => {
+    const marks = Object.fromEntries(
+      noticeRoutes(makeDeps()).map((route) => [
+        route.pattern.slice(BASE.length + 1),
+        route.largeBody,
+      ]),
+    );
+    for (const name of NAMES) {
+      expect(marks[name], name).toBe(name === "create" || name === "update" ? "notice" : undefined);
+    }
+  });
+
   describe.each(NAMES)("%s guards", (name) => {
     it("returns 404 for a foreign hostname", async () => {
       expect((await call(name, undefined, { hostname: "foreign.example.test" })).status).toBe(404);

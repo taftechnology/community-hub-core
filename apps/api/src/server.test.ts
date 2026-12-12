@@ -486,6 +486,106 @@ describe("startServer", () => {
     expect(calls).toBe(0);
   });
 
+  function noticeRoute(name: string, onCall: () => void, largeBody?: "notice"): GateRoute {
+    return {
+      method: "POST",
+      pattern: `/v1/engagement/notices/${name}`,
+      surface: "tenant",
+      billing: name === "list" ? "read" : "write",
+      ...(largeBody === undefined ? {} : { largeBody }),
+      handle: () => {
+        onCall();
+        return new Response(null, { status: 204 });
+      },
+    };
+  }
+
+  it("pin 74: a notice create body of 262,144 bytes reaches the handler and 262,145 bytes gets 413 with no handler call", async () => {
+    const env = envFor(18554);
+    let calls = 0;
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        noticeRoute(
+          "create",
+          () => {
+            calls += 1;
+          },
+          "notice",
+        ),
+        noticeRoute(
+          "update",
+          () => {
+            calls += 1;
+          },
+          "notice",
+        ),
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = (name: string, size: number) =>
+      fetch(`http://127.0.0.1:18554/v1/engagement/notices/${name}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-community-hub-hostname": env.API_HOSTNAME,
+        },
+        body: "a".repeat(size),
+      });
+
+    for (const name of ["create", "update"]) {
+      const before = calls;
+      const atCap = await post(name, 262_144);
+      expect(atCap.status, name).toBe(204);
+      expect(calls, name).toBe(before + 1);
+
+      const over = await post(name, 262_145);
+      expect(over.status, name).toBe(413);
+      expect(await over.text()).toBe("");
+      expect(calls, name).toBe(before + 1);
+    }
+  });
+
+  it("pin 74: a notice route without the large-body mark, or off the API hostname, keeps the 4 KiB cap", async () => {
+    const env = envFor(18555);
+    let calls = 0;
+    const count = () => {
+      calls += 1;
+    };
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        noticeRoute("list", count),
+        noticeRoute("approve", count),
+        noticeRoute("create", count, "notice"),
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = (name: string, hostname: string, size: number) =>
+      fetch(`http://127.0.0.1:18555/v1/engagement/notices/${name}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-community-hub-hostname": hostname },
+        body: "a".repeat(size),
+      });
+
+    for (const name of ["list", "approve"]) {
+      const ordinary = await post(name, env.API_HOSTNAME, 4097);
+      expect(ordinary.status, name).toBe(400);
+      expect(await ordinary.text()).toBe("");
+      expect((await post(name, env.API_HOSTNAME, 4096)).status, name).toBe(204);
+    }
+    const offHost = await post("create", env.WEBHOOKS_HOSTNAME, 4097);
+    expect(offHost.status).toBe(400);
+    expect(await offHost.text()).toBe("");
+    expect(calls).toBe(2);
+  });
+
   it("a 10 KiB POST to the webhook path with the webhooks hostname header reaches the handler", async () => {
     const env = envFor(18460);
     let calls = 0;

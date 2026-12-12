@@ -680,6 +680,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       pattern: `${BASE}/create`,
       surface: "tenant",
       billing: "write",
+      largeBody: "notice",
       handle: create,
     },
     {
@@ -687,6 +688,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       pattern: `${BASE}/update`,
       surface: "tenant",
       billing: "write",
+      largeBody: "notice",
       handle: update,
     },
     {
