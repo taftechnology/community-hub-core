@@ -740,6 +740,32 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     },
   ],
   ["POST /v1/support/requests/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/support/requests/get",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, requestId: "00000000-0000-4000-8000-0000000000a1" },
+    },
+  ],
+  [
+    "POST /v1/support/requests/reply",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        requestId: "00000000-0000-4000-8000-0000000000a1",
+        message: "A follow-up about the gate.",
+        confirmedNoPersonalDetails: true,
+      },
+    },
+  ],
+  [
+    "POST /v1/support/requests/close",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, requestId: "00000000-0000-4000-8000-0000000000a1" },
+    },
+  ],
 ]);
 
 describe("second-factor route gate", () => {

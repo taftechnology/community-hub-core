@@ -27,11 +27,19 @@ const billing = vi.hoisted(() => ({
 const support = vi.hoisted(() => ({
   createRequest: vi.fn(),
   listRequests: vi.fn(),
+  getRequest: vi.fn(),
+  addMessage: vi.fn(),
+  closeRequest: vi.fn(),
 }));
 
 const db = vi.hoisted(() => ({
   withAppTransaction: vi.fn(),
-  appendAuditEvent: vi.fn(async () => ({ id: "audit-1", seq: "1" })),
+  appendAuditEvent: vi.fn<(...args: unknown[]) => Promise<{ id: string; seq: string }>>(
+    async () => ({
+      id: "audit-1",
+      seq: "1",
+    }),
+  ),
 }));
 
 vi.mock("@community-hub/identity", async () => {
@@ -65,6 +73,9 @@ vi.mock("@community-hub/support", async () => {
     ...actual,
     createRequest: support.createRequest,
     listRequests: support.listRequests,
+    getRequest: support.getRequest,
+    addMessage: support.addMessage,
+    closeRequest: support.closeRequest,
   };
 });
 
@@ -89,6 +100,7 @@ const OTHER_USER = "00000000-0000-4000-8000-000000000003";
 const ORG = "00000000-0000-4000-8000-000000000010";
 const COMMUNITY = "00000000-0000-4000-8000-000000000020";
 const SUPPORT_ID = "00000000-0000-4000-8000-0000000000a1";
+const MESSAGE_ID = "00000000-0000-4000-8000-0000000000b1";
 const SLUG = "parish-of-st-mary";
 const KEY_ARN = [
   "arn",
@@ -109,6 +121,9 @@ const MESSAGE_SENTINEL = "MESSAGE-" + "SENTINEL-2";
 const NAME_SENTINEL = "NAME-" + "SENTINEL-3";
 const CREATE_PATH = "/v1/support/requests/create";
 const LIST_PATH = "/v1/support/requests/list";
+const GET_PATH = "/v1/support/requests/get";
+const REPLY_PATH = "/v1/support/requests/reply";
+const CLOSE_PATH = "/v1/support/requests/close";
 
 const pem = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), "../certs/rds-ap-southeast-2-bundle.pem"),
@@ -149,6 +164,20 @@ function envFor(port: number): ServiceEnv {
 }
 
 type LogCall = { message: string; fields?: Record<string, unknown> };
+
+function replyBody(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    communitySlug: SLUG,
+    requestId: SUPPORT_ID,
+    message: MESSAGE_SENTINEL,
+    confirmedNoPersonalDetails: true,
+    ...extra,
+  };
+}
+
+function idBody(extra: Record<string, unknown> = {}): Record<string, unknown> {
+  return { communitySlug: SLUG, requestId: SUPPORT_ID, ...extra };
+}
 
 function createBody(extra: Record<string, unknown> = {}): Record<string, unknown> {
   return {
@@ -269,14 +298,35 @@ describe("support routes unit tests", () => {
       createdAt: FIXED_NOW,
     });
     support.listRequests.mockResolvedValue({ requests: [summary()], nextCursor: null });
+    support.getRequest.mockResolvedValue({
+      request: { ...summary(), closedAt: null },
+      messages: [{ id: MESSAGE_ID, body: MESSAGE_SENTINEL, createdAt: FIXED_NOW }],
+    });
+    support.addMessage.mockResolvedValue({ id: MESSAGE_ID, createdAt: FIXED_NOW });
+    support.closeRequest.mockResolvedValue(undefined);
   });
 
+  function noRepositoryCall(): void {
+    for (const spy of [
+      support.createRequest,
+      support.listRequests,
+      support.getRequest,
+      support.addMessage,
+      support.closeRequest,
+    ]) {
+      expect(spy).not.toHaveBeenCalled();
+    }
+  }
+
   describe("the route list", () => {
-    it("pin 73: has only POST routes with no query string in the pattern, marked write for create and read for list", () => {
+    it("pin 73: has only POST routes with no query string in the pattern, marked write for create, reply and close and read for list and get", () => {
       const routes = supportRoutes(makeDeps());
       expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
         `POST ${CREATE_PATH}`,
         `POST ${LIST_PATH}`,
+        `POST ${GET_PATH}`,
+        `POST ${REPLY_PATH}`,
+        `POST ${CLOSE_PATH}`,
       ]);
       for (const item of routes) {
         expect(item.method).toBe("POST");
@@ -285,6 +335,20 @@ describe("support routes unit tests", () => {
       }
       expect(route(CREATE_PATH).billing).toBe("write");
       expect(route(LIST_PATH).billing).toBe("read");
+      expect(route(GET_PATH).billing).toBe("read");
+      expect(route(REPLY_PATH).billing).toBe("write");
+      expect(route(CLOSE_PATH).billing).toBe("write");
+    });
+
+    it("pin 74: only the create and reply routes carry the support body cap", () => {
+      const caps = supportRoutes(makeDeps()).map((item) => [item.pattern, item.largeBody]);
+      expect(caps).toEqual([
+        [CREATE_PATH, "support"],
+        [LIST_PATH, undefined],
+        [GET_PATH, undefined],
+        [REPLY_PATH, "support"],
+        [CLOSE_PATH, undefined],
+      ]);
     });
   });
 
@@ -295,6 +359,9 @@ describe("support routes unit tests", () => {
       for (const [pathName, body] of [
         [CREATE_PATH, createBody()],
         [LIST_PATH, { communitySlug: SLUG }],
+        [GET_PATH, idBody()],
+        [REPLY_PATH, replyBody()],
+        [CLOSE_PATH, idBody()],
       ] as const) {
         const response = await call(pathName, body, { deps: off() });
         expect(response.status).toBe(404);
@@ -318,8 +385,36 @@ describe("support routes unit tests", () => {
       expect(tenancy.findCommunityBySlug).not.toHaveBeenCalled();
       expect(db.withAppTransaction).not.toHaveBeenCalled();
       expect(db.appendAuditEvent).not.toHaveBeenCalled();
-      expect(support.createRequest).not.toHaveBeenCalled();
-      expect(support.listRequests).not.toHaveBeenCalled();
+      noRepositoryCall();
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("pin 46: with the setting off get, reply and close answer 404 empty, on a bad body, with no session and on a foreign host, and do no work", async () => {
+      for (const [pathName, body] of [
+        [GET_PATH, idBody()],
+        [REPLY_PATH, replyBody()],
+        [CLOSE_PATH, idBody()],
+      ] as const) {
+        const ok = await call(pathName, body, { deps: off() });
+        expect(ok.status).toBe(404);
+        expect(await ok.text()).toBe("");
+        expect(ok.headers.get("cache-control")).toBe("private, no-store");
+        const bad = await call(pathName, "not json", { deps: off(), authorization: "" });
+        expect(bad.status).toBe(404);
+        const unconfirmed = await call(pathName, replyBody({ confirmedNoPersonalDetails: false }), {
+          deps: off(),
+        });
+        expect(unconfirmed.status).toBe(404);
+        const foreign = await call(pathName, body, { deps: off(), hostname: "x.example.test" });
+        expect(foreign.status).toBe(404);
+      }
+      expect(checkout).not.toHaveBeenCalled();
+      expect(identity.readSession).not.toHaveBeenCalled();
+      expect(tenancy.findCommunityBySlug).not.toHaveBeenCalled();
+      expect(db.withAppTransaction).not.toHaveBeenCalled();
+      expect(db.appendAuditEvent).not.toHaveBeenCalled();
+      noRepositoryCall();
+      expect(identity.readUserEmails).not.toHaveBeenCalled();
       expect(send).not.toHaveBeenCalled();
     });
 
@@ -329,12 +424,21 @@ describe("support routes unit tests", () => {
       const listed = await call(LIST_PATH, { communitySlug: SLUG });
       expect(listed.status).toBe(200);
     });
+
+    it("pin 48: with the setting on get answers 200, reply 201 and close 204", async () => {
+      expect((await call(GET_PATH, idBody())).status).toBe(200);
+      expect((await call(REPLY_PATH, replyBody())).status).toBe(201);
+      expect((await call(CLOSE_PATH, idBody())).status).toBe(204);
+    });
   });
 
   describe("guards", () => {
     const bodies = [
       [CREATE_PATH, createBody()],
       [LIST_PATH, { communitySlug: SLUG }],
+      [GET_PATH, idBody()],
+      [REPLY_PATH, replyBody()],
+      [CLOSE_PATH, idBody()],
     ] as const;
 
     it.each(bodies)(
@@ -354,8 +458,7 @@ describe("support routes unit tests", () => {
       }
       expect(identity.readSession).not.toHaveBeenCalled();
       expect(checkout).not.toHaveBeenCalled();
-      expect(support.createRequest).not.toHaveBeenCalled();
-      expect(support.listRequests).not.toHaveBeenCalled();
+      noRepositoryCall();
     });
 
     it.each(bodies)("%s answers 401 with no bearer token", async (pathName, body) => {
@@ -391,7 +494,7 @@ describe("support routes unit tests", () => {
       const response = await call(pathName, body);
       expect(response.status).toBe(403);
       expect(await response.text()).toBe("");
-      expect(support.createRequest).not.toHaveBeenCalled();
+      noRepositoryCall();
     });
 
     it.each(bodies)(
@@ -402,8 +505,7 @@ describe("support routes unit tests", () => {
         expect(response.status).toBe(403);
         expect(await response.text()).toBe("");
         expect(access.holdsAnyGrant).toHaveBeenCalledWith(expect.anything(), USER);
-        expect(support.createRequest).not.toHaveBeenCalled();
-        expect(support.listRequests).not.toHaveBeenCalled();
+        noRepositoryCall();
         expect(send).not.toHaveBeenCalled();
       },
     );
@@ -652,6 +754,255 @@ describe("support routes unit tests", () => {
     });
   });
 
+  describe("request bodies of get, reply and close", () => {
+    it("pin 41: an extra key, no slug, no request id or an id that is not a uuid gives 400 and no database work", async () => {
+      for (const pathName of [GET_PATH, REPLY_PATH, CLOSE_PATH]) {
+        const base = pathName === REPLY_PATH ? replyBody : idBody;
+        for (const extra of [
+          { userId: OTHER_USER },
+          { orgId: ORG },
+          { status: "closed" },
+          { authorKind: "operator" },
+          { requestId: "not-a-uuid" },
+          { requestId: undefined },
+          { communitySlug: undefined },
+        ]) {
+          const response = await call(pathName, base(extra));
+          expect(response.status).toBe(400);
+          expect(await response.text()).toBe("");
+        }
+      }
+      expect(checkout).not.toHaveBeenCalled();
+      noRepositoryCall();
+    });
+
+    it("pin 42: reply with confirmedNoPersonalDetails missing, false or the string true gives 400 and no database work", async () => {
+      const missing = replyBody();
+      delete missing.confirmedNoPersonalDetails;
+      for (const body of [
+        missing,
+        replyBody({ confirmedNoPersonalDetails: false }),
+        replyBody({ confirmedNoPersonalDetails: "true" }),
+        replyBody({ confirmedNoPersonalDetails: 1 }),
+      ]) {
+        const response = await call(REPLY_PATH, body);
+        expect(response.status).toBe(400);
+        expect(await response.text()).toBe("");
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+      }
+      expect(checkout).not.toHaveBeenCalled();
+      expect(identity.readSession).not.toHaveBeenCalled();
+      expect(db.withAppTransaction).not.toHaveBeenCalled();
+      noRepositoryCall();
+    });
+
+    it("pin 22: a reply message of 5,001 code points or only spaces gives 400, and 5,000 is accepted", async () => {
+      for (const message of ["a".repeat(5001), "   ", ""]) {
+        expect((await call(REPLY_PATH, replyBody({ message }))).status).toBe(400);
+      }
+      expect(support.addMessage).not.toHaveBeenCalled();
+      expect((await call(REPLY_PATH, replyBody({ message: "a".repeat(5000) }))).status).toBe(201);
+    });
+  });
+
+  describe("get", () => {
+    it("answers 200 with the request and the thread, asking the repository for the session user's own request", async () => {
+      const response = await call(GET_PATH, idBody());
+      expect(response.status).toBe(200);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(await response.json()).toEqual({
+        request: {
+          id: SUPPORT_ID,
+          reference: REFERENCE,
+          category: "problem",
+          subject: SUBJECT_SENTINEL,
+          status: "open",
+          createdAt: FIXED_NOW.toISOString(),
+          updatedAt: FIXED_NOW.toISOString(),
+          closedAt: null,
+        },
+        messages: [{ id: MESSAGE_ID, body: MESSAGE_SENTINEL, createdAt: FIXED_NOW.toISOString() }],
+      });
+      expect(db.withAppTransaction).toHaveBeenLastCalledWith(
+        expect.anything(),
+        { orgId: ORG, communityId: COMMUNITY },
+        expect.any(Function),
+      );
+      expect(support.getRequest).toHaveBeenCalledTimes(1);
+      expect(support.getRequest).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          orgId: ORG,
+          communityId: COMMUNITY,
+          userId: USER,
+          now: FIXED_NOW,
+        }),
+        { requestId: SUPPORT_ID },
+      );
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("answers the closed time of a closed request", async () => {
+      support.getRequest.mockResolvedValue({
+        request: { ...summary(), status: "closed", closedAt: FIXED_NOW },
+        messages: [],
+      });
+      const response = await call(GET_PATH, idBody());
+      const answer = (await response.json()) as {
+        request: { status: string; closedAt: string | null };
+      };
+      expect(answer.request.status).toBe("closed");
+      expect(answer.request.closedAt).toBe(FIXED_NOW.toISOString());
+    });
+  });
+
+  describe("reply", () => {
+    it("pin 35: answers 201 with the message id and time, and hands the repository the session user and the clock", async () => {
+      const response = await call(REPLY_PATH, replyBody());
+      expect(response.status).toBe(201);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(await response.json()).toEqual({ id: MESSAGE_ID, createdAt: FIXED_NOW.toISOString() });
+      expect(support.addMessage).toHaveBeenCalledTimes(1);
+      expect(support.addMessage).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          orgId: ORG,
+          communityId: COMMUNITY,
+          userId: USER,
+          now: FIXED_NOW,
+        }),
+        { requestId: SUPPORT_ID, message: MESSAGE_SENTINEL },
+      );
+    });
+
+    it("pin 35: a reply on a closed request answers 409 with the code request_closed and nothing else", async () => {
+      support.addMessage.mockRejectedValue(new SupportError("request_closed"));
+      const response = await call(REPLY_PATH, replyBody());
+      expect(response.status).toBe(409);
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(await response.text()).toBe(JSON.stringify({ code: "request_closed" }));
+    });
+
+    it("answers 429 with an empty body at the follow-up limit", async () => {
+      support.addMessage.mockRejectedValue(new SupportError("rate_limited"));
+      const response = await call(REPLY_PATH, replyBody());
+      expect(response.status).toBe(429);
+      expect(await response.text()).toBe("");
+    });
+
+    it("pin 64: sends no mail on a reply or a close, and never reads the sender's address", async () => {
+      expect((await call(REPLY_PATH, replyBody())).status).toBe(201);
+      expect((await call(CLOSE_PATH, idBody())).status).toBe(204);
+      expect(send).not.toHaveBeenCalled();
+      expect(identity.readUserEmails).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("close", () => {
+    it("pin 36: answers 204 with an empty body, and 204 again when the repository finds it already closed", async () => {
+      const first = await call(CLOSE_PATH, idBody());
+      expect(first.status).toBe(204);
+      expect(await first.text()).toBe("");
+      expect(first.headers.get("cache-control")).toBe("private, no-store");
+      const second = await call(CLOSE_PATH, idBody());
+      expect(second.status).toBe(204);
+      expect(support.closeRequest).toHaveBeenCalledTimes(2);
+      expect(support.closeRequest).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          orgId: ORG,
+          communityId: COMMUNITY,
+          userId: USER,
+          now: FIXED_NOW,
+        }),
+        { requestId: SUPPORT_ID },
+      );
+    });
+  });
+
+  describe("not found", () => {
+    const routes = [
+      [GET_PATH, idBody, () => support.getRequest],
+      [REPLY_PATH, replyBody, () => support.addMessage],
+      [CLOSE_PATH, idBody, () => support.closeRequest],
+    ] as const;
+
+    it.each(routes)(
+      "pin 53: %s answers 404 with an empty body and the no-store header when the repository says not found",
+      async (pathName, body, repository) => {
+        repository().mockRejectedValue(new SupportError("not_found"));
+        const response = await call(pathName, body());
+        expect(response.status).toBe(404);
+        expect(await response.text()).toBe("");
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+        expect(send).not.toHaveBeenCalled();
+      },
+    );
+
+    it.each(routes)(
+      "pin 38: %s lets the transaction commit when the repository refuses with not found, so a denial row it wrote is kept",
+      async (pathName, body, repository) => {
+        const outcome: string[] = [];
+        db.withAppTransaction.mockImplementation(async (_sql, _scope, callback) => {
+          try {
+            const result = await callback({} as never);
+            outcome.push("commit");
+            return result;
+          } catch (error) {
+            outcome.push("rollback");
+            throw error;
+          }
+        });
+        repository().mockImplementation(async () => {
+          // What the repository does for a colleague's request: a denial row, then not found.
+          await db.appendAuditEvent({} as never, { action: "support.permission.denied" });
+          throw new SupportError("not_found");
+        });
+        const response = await call(pathName, body());
+        expect(response.status).toBe(404);
+        expect(await response.text()).toBe("");
+        // The billing guard's own transaction commits first on a write; the support one is the last.
+        expect(outcome[outcome.length - 1]).toBe("commit");
+        expect(outcome).not.toContain("rollback");
+        expect(db.appendAuditEvent).toHaveBeenCalledTimes(1);
+      },
+    );
+
+    it.each(routes)(
+      "%s rolls back and answers 500 for anything that is not a not-found refusal",
+      async (pathName, body, repository) => {
+        const outcome: string[] = [];
+        db.withAppTransaction.mockImplementation(async (_sql, _scope, callback) => {
+          try {
+            const result = await callback({} as never);
+            outcome.push("commit");
+            return result;
+          } catch (error) {
+            outcome.push("rollback");
+            throw error;
+          }
+        });
+        repository().mockRejectedValue(new Error("FATAL: connection terminated db.internal"));
+        const response = await call(pathName, body());
+        expect(response.status).toBe(500);
+        expect(await response.text()).toBe("");
+        expect(outcome[outcome.length - 1]).toBe("rollback");
+      },
+    );
+
+    it.each(routes)(
+      "pin 40: %s writes no audit row of its own for a person who holds no grant",
+      async (pathName, body, repository) => {
+        access.holdsAnyGrant.mockResolvedValue(false);
+        const response = await call(pathName, body());
+        expect(response.status).toBe(403);
+        expect(await response.text()).toBe("");
+        expect(db.appendAuditEvent).not.toHaveBeenCalled();
+        expect(repository()).not.toHaveBeenCalled();
+      },
+    );
+  });
+
   describe("billing and suspension", () => {
     it("pin 54: create answers 402 empty in a read-only organisation, writes nothing and sends no mail", async () => {
       billing.assertWritable.mockRejectedValue(new BillingReadOnly("read_only"));
@@ -676,6 +1027,56 @@ describe("support routes unit tests", () => {
       const both = await call(CREATE_PATH, createBody());
       expect(both.status).toBe(402);
       expect(await both.text()).toBe("");
+    });
+
+    it("pin 54: reply and close answer 402 empty in a read-only organisation, write nothing and send no mail", async () => {
+      billing.assertWritable.mockRejectedValue(new BillingReadOnly("read_only"));
+      for (const [pathName, body] of [
+        [REPLY_PATH, replyBody()],
+        [CLOSE_PATH, idBody()],
+      ] as const) {
+        const response = await call(pathName, body);
+        expect(response.status).toBe(402);
+        expect(await response.text()).toBe("");
+        expect(response.headers.get("cache-control")).toBe("private, no-store");
+      }
+      noRepositoryCall();
+      expect(db.appendAuditEvent).not.toHaveBeenCalled();
+      expect(send).not.toHaveBeenCalled();
+    });
+
+    it("pin 55: reply and close answer 423 with the existing code in a suspended community, and 402 when both apply", async () => {
+      tenancy.isCommunitySuspended.mockResolvedValue(true);
+      for (const [pathName, body] of [
+        [REPLY_PATH, replyBody()],
+        [CLOSE_PATH, idBody()],
+      ] as const) {
+        const suspended = await call(pathName, body);
+        expect(suspended.status).toBe(423);
+        expect(await suspended.json()).toEqual({ error: "community_suspended" });
+        expect(suspended.headers.get("cache-control")).toBe("private, no-store");
+      }
+      noRepositoryCall();
+
+      billing.assertWritable.mockRejectedValue(new BillingReadOnly("read_only"));
+      for (const [pathName, body] of [
+        [REPLY_PATH, replyBody()],
+        [CLOSE_PATH, idBody()],
+      ] as const) {
+        const both = await call(pathName, body);
+        expect(both.status).toBe(402);
+        expect(await both.text()).toBe("");
+      }
+      noRepositoryCall();
+    });
+
+    it("pin 56: get still answers 200 when the organisation is read-only or the community suspended", async () => {
+      billing.assertWritable.mockRejectedValue(new BillingReadOnly("read_only"));
+      expect((await call(GET_PATH, idBody())).status).toBe(200);
+      billing.assertWritable.mockResolvedValue(undefined);
+      tenancy.isCommunitySuspended.mockResolvedValue(true);
+      expect((await call(GET_PATH, idBody())).status).toBe(200);
+      expect(support.getRequest).toHaveBeenCalledTimes(2);
     });
 
     it("pin 56: list still answers 200 when the organisation is read-only or the community suspended", async () => {
@@ -709,8 +1110,22 @@ describe("support routes unit tests", () => {
       answers.push(await call(CREATE_PATH, createBody())); // 429
       support.listRequests.mockRejectedValueOnce(new Error("FATAL: connection terminated"));
       answers.push(await call(LIST_PATH, { communitySlug: SLUG })); // 500
+      answers.push(await call(GET_PATH, idBody())); // 200
+      answers.push(await call(REPLY_PATH, replyBody())); // 201
+      answers.push(await call(CLOSE_PATH, idBody())); // 204
+      support.getRequest.mockRejectedValueOnce(new SupportError("not_found"));
+      answers.push(await call(GET_PATH, idBody())); // 404
+      support.addMessage.mockRejectedValueOnce(new SupportError("request_closed"));
+      answers.push(await call(REPLY_PATH, replyBody())); // 409
+      support.addMessage.mockRejectedValueOnce(new SupportError("rate_limited"));
+      answers.push(await call(REPLY_PATH, replyBody())); // 429
+      support.closeRequest.mockRejectedValueOnce(new Error("select * from app.support_requests"));
+      answers.push(await call(CLOSE_PATH, idBody())); // 500
+      answers.push(await call(REPLY_PATH, replyBody({ confirmedNoPersonalDetails: false }))); // 400
+      answers.push(await call(CLOSE_PATH, idBody(), { authorization: "" })); // 401
       expect(answers.map((answer) => answer.status)).toEqual([
-        201, 200, 400, 401, 404, 404, 403, 403, 402, 423, 429, 500,
+        201, 200, 400, 401, 404, 404, 403, 403, 402, 423, 429, 500, 200, 201, 204, 404, 409, 429,
+        500, 400, 401,
       ]);
       for (const answer of answers) {
         expect(answer.headers.get("cache-control")).toBe("private, no-store");
@@ -786,6 +1201,47 @@ describe("support routes unit tests", () => {
           },
         },
       ];
+      cases.push(
+        {
+          status: 409,
+          body: JSON.stringify({ code: "request_closed" }),
+          run: async () => {
+            support.addMessage.mockRejectedValueOnce(new SupportError("request_closed"));
+            return call(REPLY_PATH, replyBody());
+          },
+        },
+        {
+          status: 404,
+          body: "",
+          run: async () => {
+            support.closeRequest.mockRejectedValueOnce(new SupportError("not_found"));
+            return call(CLOSE_PATH, idBody());
+          },
+        },
+        {
+          status: 204,
+          body: "",
+          run: () => call(CLOSE_PATH, idBody()),
+        },
+        {
+          status: 500,
+          body: "",
+          run: async () => {
+            support.getRequest.mockRejectedValueOnce(
+              new Error(`FATAL: relation app.support_requests ${SUBJECT_SENTINEL}`),
+            );
+            return call(GET_PATH, idBody());
+          },
+        },
+        {
+          status: 500,
+          body: "",
+          run: async () => {
+            support.addMessage.mockRejectedValueOnce(new Error(MESSAGE_SENTINEL));
+            return call(REPLY_PATH, replyBody());
+          },
+        },
+      );
       for (const entry of cases) {
         const response = await entry.run();
         expect(response.status).toBe(entry.status);
@@ -825,13 +1281,52 @@ describe("support routes unit tests", () => {
       });
     });
 
+    it("pin 59: a log spy sees no subject, message, address or name across get, reply and close, including the refusals", async () => {
+      identity.readSession.mockResolvedValue({ userId: USER, name: NAME_SENTINEL });
+      await call(GET_PATH, idBody());
+      await call(REPLY_PATH, replyBody());
+      await call(CLOSE_PATH, idBody());
+      support.getRequest.mockRejectedValueOnce(new SupportError("not_found"));
+      await call(GET_PATH, idBody());
+      support.addMessage.mockRejectedValueOnce(new SupportError("request_closed"));
+      await call(REPLY_PATH, replyBody());
+      support.addMessage.mockRejectedValueOnce(
+        new Error(`${SUBJECT_SENTINEL} ${MESSAGE_SENTINEL} ${SENDER_ADDRESS}`),
+      );
+      await call(REPLY_PATH, replyBody());
+      support.closeRequest.mockRejectedValueOnce(new Error(`${NAME_SENTINEL}`));
+      await call(CLOSE_PATH, idBody());
+      expect(logCalls.length).toBe(7);
+      const logged = JSON.stringify(logCalls);
+      for (const secret of [
+        SUBJECT_SENTINEL,
+        MESSAGE_SENTINEL,
+        NAME_SENTINEL,
+        SENDER_ADDRESS,
+        OTHER_ADDRESS,
+        SLUG,
+        TOKEN,
+        SUPPORT_ID,
+      ]) {
+        expect(logged).not.toContain(secret);
+      }
+      expect(logCalls.map((entry) => entry.fields?.status)).toEqual([
+        200, 201, 204, 404, 409, 500, 500,
+      ]);
+    });
+
     it("pin 73: a query string on the URL never reaches a log", async () => {
       const query = `?subject=${SUBJECT_SENTINEL}&q=${MESSAGE_SENTINEL}`;
       await call(CREATE_PATH, createBody(), { query });
       await call(LIST_PATH, { communitySlug: SLUG }, { query });
       expect(logCalls.length).toBeGreaterThan(0);
+      await call(GET_PATH, idBody(), { query });
+      await call(REPLY_PATH, replyBody(), { query });
+      await call(CLOSE_PATH, idBody(), { query });
       for (const entry of logCalls) {
-        expect(entry.fields?.path).toMatch(/^\/v1\/support\/requests\/(create|list)$/);
+        expect(entry.fields?.path).toMatch(
+          /^\/v1\/support\/requests\/(create|list|get|reply|close)$/,
+        );
       }
       const logged = JSON.stringify(logCalls);
       expect(logged).not.toContain(SUBJECT_SENTINEL);
@@ -842,6 +1337,106 @@ describe("support routes unit tests", () => {
 
   describe("the request body cap (amendment A1)", () => {
     const PORT = 18553;
+
+    it("pin 74: a reply body of a 5,000-code-point message of 4-byte characters goes through the real server and is accepted", async () => {
+      const server = startServer({ env: envFor(PORT + 1), routes: supportRoutes(makeDeps()) });
+      try {
+        if (!server.listening) {
+          await new Promise<void>((resolve, reject) => {
+            server.once("listening", () => resolve());
+            server.once("error", reject);
+          });
+        }
+        const message = "\u{1F600}".repeat(5000);
+        const payload = JSON.stringify(replyBody({ message }));
+        const bytes = Buffer.byteLength(payload, "utf8");
+        expect(bytes).toBeGreaterThan(4096);
+        expect(bytes).toBeLessThan(32_768);
+
+        const response = await fetch(`http://127.0.0.1:${PORT + 1}${REPLY_PATH}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${TOKEN}`,
+            "x-community-hub-hostname": API_HOSTNAME,
+          },
+          body: payload,
+        });
+        expect(response.status).toBe(201);
+        expect(support.addMessage).toHaveBeenCalledTimes(1);
+        const input = support.addMessage.mock.calls[0]?.[2] as { message: string };
+        expect(Array.from(input.message)).toHaveLength(5000);
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        });
+      }
+    });
+
+    it("pin 75: a reply body over 32 KiB answers 413 with an empty body and never reaches the handler", async () => {
+      const server = startServer({ env: envFor(PORT + 2), routes: supportRoutes(makeDeps()) });
+      try {
+        if (!server.listening) {
+          await new Promise<void>((resolve, reject) => {
+            server.once("listening", () => resolve());
+            server.once("error", reject);
+          });
+        }
+        const response = await fetch(`http://127.0.0.1:${PORT + 2}${REPLY_PATH}`, {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            authorization: `Bearer ${TOKEN}`,
+            "x-community-hub-hostname": API_HOSTNAME,
+          },
+          body: "a".repeat(32_769),
+        });
+        expect(response.status).toBe(413);
+        expect(await response.text()).toBe("");
+        expect(support.addMessage).not.toHaveBeenCalled();
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        });
+      }
+    });
+
+    it("pin 76: get and close keep the 4 KiB cap and answer 400 over it", async () => {
+      const server = startServer({ env: envFor(PORT + 3), routes: supportRoutes(makeDeps()) });
+      try {
+        if (!server.listening) {
+          await new Promise<void>((resolve, reject) => {
+            server.once("listening", () => resolve());
+            server.once("error", reject);
+          });
+        }
+        for (const pathName of [GET_PATH, CLOSE_PATH]) {
+          const response = await fetch(`http://127.0.0.1:${PORT + 3}${pathName}`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              authorization: `Bearer ${TOKEN}`,
+              "x-community-hub-hostname": API_HOSTNAME,
+            },
+            body: "a".repeat(4097),
+          });
+          expect(response.status).toBe(400);
+          expect(await response.text()).toBe("");
+        }
+        expect(support.getRequest).not.toHaveBeenCalled();
+        expect(support.closeRequest).not.toHaveBeenCalled();
+        // The server refused the body itself: the route's handler never ran, so it logged nothing.
+        expect(logCalls).toEqual([]);
+        expect(identity.readSession).not.toHaveBeenCalled();
+      } finally {
+        server.closeAllConnections();
+        await new Promise<void>((resolve) => {
+          server.close(() => resolve());
+        });
+      }
+    });
 
     it("pin 74: a create body of a 5,000-code-point message of 4-byte characters goes through the real server and is accepted", async () => {
       const server = startServer({ env: envFor(PORT), routes: supportRoutes(makeDeps()) });

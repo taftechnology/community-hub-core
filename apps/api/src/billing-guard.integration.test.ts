@@ -20,7 +20,10 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
-import { rejectingSupportReceiptMail } from "@community-hub/support";
+import {
+  createRequest as createSupportRequest,
+  rejectingSupportReceiptMail,
+} from "@community-hub/support";
 import { addMember as addGroupMember, archiveGroup, createGroup } from "@community-hub/groups";
 import { rejectingSecondFactorNotice, type OtpMail } from "@community-hub/identity";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
@@ -304,6 +307,56 @@ describe("billing guard against a real database", () => {
         return rows[0]!.n;
       },
     );
+  }
+
+  async function countSupportMessages(setup: OrgSetup): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select count(*)::int as n
+          from app.support_request_messages
+        `;
+        return rows[0]!.n;
+      },
+    );
+  }
+
+  async function countClosedSupportRequests(setup: OrgSetup): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select count(*)::int as n
+          from app.support_requests
+          where status = 'closed'
+        `;
+        return rows[0]!.n;
+      },
+    );
+  }
+
+  // A request the owner sent earlier, written through the repository so it exists in every state.
+  async function ownerSupportRequest(setup: OrgSetup): Promise<string> {
+    const created = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, { orgId: setup.orgId, communityId: setup.communityId }, (tx) =>
+        createSupportRequest(
+          tx,
+          {
+            orgId: setup.orgId,
+            communityId: setup.communityId,
+            userId: setup.ownerUserId,
+            kms,
+            keyArn: KEY_ARN,
+            now: setup.now,
+          },
+          { category: "question", subject: "An earlier question", message: "Sent earlier." },
+        ),
+      ),
+    );
+    return created.id;
   }
 
   async function suspendCommunity(setup: OrgSetup): Promise<void> {
@@ -987,6 +1040,37 @@ describe("billing guard against a real database", () => {
               confirmedNoPersonalDetails: true,
             },
             count: () => countSupportRequests(setup),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/support/requests/reply",
+      {
+        path: "/v1/support/requests/reply",
+        prepare: async (setup) => {
+          const requestId = await ownerSupportRequest(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              requestId,
+              message: "A follow-up about the guard.",
+              confirmedNoPersonalDetails: true,
+            },
+            count: () => countSupportMessages(setup),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/support/requests/close",
+      {
+        path: "/v1/support/requests/close",
+        prepare: async (setup) => {
+          const requestId = await ownerSupportRequest(setup);
+          return {
+            body: { communitySlug: setup.slug, requestId },
+            count: () => countClosedSupportRequests(setup),
           };
         },
       },

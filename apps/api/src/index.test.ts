@@ -818,6 +818,9 @@ describe("api boot wiring of the billing adapter and logger", () => {
       const expectedSupportRoutes = [
         { method: "POST", pattern: "/v1/support/requests/create", billing: "write" },
         { method: "POST", pattern: "/v1/support/requests/list", billing: "read" },
+        { method: "POST", pattern: "/v1/support/requests/get", billing: "read" },
+        { method: "POST", pattern: "/v1/support/requests/reply", billing: "write" },
+        { method: "POST", pattern: "/v1/support/requests/close", billing: "write" },
       ];
 
       for (const expected of [
@@ -896,7 +899,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(155);
+    expect(routes).toHaveLength(158);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -963,6 +966,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/engagement/bulletins/open", "read"],
         ["POST /v1/engagement/bulletins/download", "read"],
         ["POST /v1/support/requests/list", "read"],
+        ["POST /v1/support/requests/get", "read"],
         ["POST /v1/entitlements/list", "read"],
         ["POST /v1/access/grants", "write"],
         ["POST /v1/access/grants/revoke", "write"],
@@ -1007,6 +1011,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/engagement/bulletins/duplicate", "write"],
         ["POST /v1/engagement/bulletins/delete", "write"],
         ["POST /v1/support/requests/create", "write"],
+        ["POST /v1/support/requests/reply", "write"],
+        ["POST /v1/support/requests/close", "write"],
         ["POST /v1/files/uploads", "write"],
         ["POST /v1/files/uploads/complete", "write"],
         ["POST /v1/entitlements/toggle", "write"],
@@ -1071,6 +1077,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
       "POST /v1/engagement/service-times/save": "content",
       "POST /v1/engagement/bulletins/save": "bulletin",
       "POST /v1/support/requests/create": "support",
+      "POST /v1/support/requests/reply": "support",
     });
 
     const invalidContentRoutes = routes.filter(

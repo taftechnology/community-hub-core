@@ -1,18 +1,29 @@
 import { holdsAnyGrant } from "@community-hub/access";
 import {
+  supportCloseBody,
   supportCreateBody,
+  supportGetBody,
   supportListBody,
+  supportReplyBody,
+  type SupportCloseBody,
   type SupportCreateBody,
   type SupportCreateResponse,
+  type SupportGetBody,
+  type SupportGetResponse,
   type SupportListBody,
   type SupportListResponse,
+  type SupportReplyBody,
+  type SupportReplyResponse,
 } from "@community-hub/contracts/support";
-import { withAppTransaction } from "@community-hub/db";
+import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 import { readSession, readUserEmails } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import type { LogFields } from "@community-hub/observability";
 import {
+  addMessage,
+  closeRequest,
   createRequest,
+  getRequest,
   listRequests,
   SupportError,
   type RequestSummary,
@@ -113,6 +124,13 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
       }
       if (error.code === "rate_limited") {
         return empty(429);
+      }
+      if (error.code === "request_closed") {
+        // A follow-up on a closed request: the one body that carries a code.
+        return Response.json({ code: "request_closed" }, { status: 409 });
+      }
+      if (error.code === "not_found") {
+        return empty(404);
       }
     }
     return empty(500);
@@ -215,6 +233,43 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
     }
   }
 
+  // What a route that names a request finds inside its transaction.
+  type Named<T> = { kind: "no_grant" } | { kind: "not_found" } | { kind: "found"; value: T };
+
+  // Runs one repository call on a request named in the body, in the person's own transaction. The
+  // repository writes the denial audit row for a colleague's request and then throws not_found; the
+  // throw is caught here, inside the transaction callback, and returned as a value, so the
+  // transaction commits and the row is kept. Any other throw rolls everything back.
+  async function onNamedRequest<T>(
+    scope: Scope,
+    userId: string,
+    run: (tx: AppTransaction) => Promise<T>,
+  ): Promise<Named<T>> {
+    return deps.checkout("app", (sql) =>
+      withAppTransaction(sql, scope, async (tx): Promise<Named<T>> => {
+        // Holding any grant here is the one door, for the sender's own requests too; a person
+        // without one gets 403 and no audit row.
+        if (!(await holdsAnyGrant(tx, userId))) {
+          return { kind: "no_grant" };
+        }
+        try {
+          return { kind: "found", value: await run(tx) };
+        } catch (error) {
+          if (error instanceof SupportError && error.code === "not_found") {
+            return { kind: "not_found" };
+          }
+          throw error;
+        }
+      }),
+    );
+  }
+
+  // The answer when the repository call did not go through: 403 for a person holding no grant, and
+  // one bare 404 for a missing id, another community's or organisation's and a colleague's.
+  function refusal(request: Request, named: Exclude<Named<unknown>, { kind: "found" }>): Response {
+    return finish(request, empty(named.kind === "no_grant" ? 403 : 404));
+  }
+
   async function create(request: Request, context: RouteContext): Promise<Response> {
     try {
       const prep = await prepare<SupportCreateBody>(request, context, supportCreateBody);
@@ -287,6 +342,89 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
     }
   }
 
+  async function get(request: Request, context: RouteContext): Promise<Response> {
+    try {
+      const prep = await prepare<SupportGetBody>(request, context, supportGetBody);
+      if (!prep.ok) {
+        return prep.response;
+      }
+      const { body, actor, scope } = prep;
+
+      const named = await onNamedRequest(scope, actor.userId, (tx) =>
+        getRequest(tx, contextFor(scope, actor.userId), { requestId: body.requestId }),
+      );
+      if (named.kind !== "found") {
+        return refusal(request, named);
+      }
+
+      const { request: detail, messages } = named.value;
+      const answer: SupportGetResponse = {
+        request: {
+          ...summaryBody(detail),
+          closedAt: detail.closedAt === null ? null : iso(detail.closedAt),
+        },
+        messages: messages.map((message) => ({
+          id: message.id,
+          body: message.body,
+          createdAt: iso(message.createdAt),
+        })),
+      };
+      return finish(request, Response.json(answer));
+    } catch (error) {
+      return finish(request, answerFor(error));
+    }
+  }
+
+  async function reply(request: Request, context: RouteContext): Promise<Response> {
+    try {
+      const prep = await prepare<SupportReplyBody>(request, context, supportReplyBody);
+      if (!prep.ok) {
+        return prep.response;
+      }
+      const { body, actor, scope } = prep;
+
+      const named = await onNamedRequest(scope, actor.userId, (tx) =>
+        addMessage(tx, contextFor(scope, actor.userId), {
+          requestId: body.requestId,
+          message: body.message,
+        }),
+      );
+      if (named.kind !== "found") {
+        return refusal(request, named);
+      }
+
+      // No receipt for a follow-up: the sender already has the reference.
+      const answer: SupportReplyResponse = {
+        id: named.value.id,
+        createdAt: iso(named.value.createdAt),
+      };
+      return finish(request, Response.json(answer, { status: 201 }));
+    } catch (error) {
+      return finish(request, answerFor(error));
+    }
+  }
+
+  async function close(request: Request, context: RouteContext): Promise<Response> {
+    try {
+      const prep = await prepare<SupportCloseBody>(request, context, supportCloseBody);
+      if (!prep.ok) {
+        return prep.response;
+      }
+      const { body, actor, scope } = prep;
+
+      const named = await onNamedRequest(scope, actor.userId, (tx) =>
+        closeRequest(tx, contextFor(scope, actor.userId), { requestId: body.requestId }),
+      );
+      if (named.kind !== "found") {
+        return refusal(request, named);
+      }
+      // Closing a closed request is a 204 too, and sends no mail.
+      return finish(request, empty(204));
+    } catch (error) {
+      return finish(request, answerFor(error));
+    }
+  }
+
   return [
     {
       method: "POST",
@@ -303,6 +441,29 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
       surface: "tenant",
       billing: "read",
       handle: (request, context) => list(request, context),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/support/requests/get",
+      surface: "tenant",
+      billing: "read",
+      handle: (request, context) => get(request, context),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/support/requests/reply",
+      surface: "tenant",
+      billing: "write",
+      // The same 32 KiB body as create: a 5,000-code-point message can be 20,000 bytes.
+      largeBody: "support",
+      handle: (request, context) => reply(request, context),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/support/requests/close",
+      surface: "tenant",
+      billing: "write",
+      handle: (request, context) => close(request, context),
     },
   ];
 }

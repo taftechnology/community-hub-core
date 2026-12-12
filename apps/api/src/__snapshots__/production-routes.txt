@@ -102,6 +102,9 @@ POST /v1/engagement/bulletins/duplicate tenant write
 POST /v1/engagement/bulletins/delete tenant write
 POST /v1/support/requests/create tenant write
 POST /v1/support/requests/list tenant read
+POST /v1/support/requests/get tenant read
+POST /v1/support/requests/reply tenant write
+POST /v1/support/requests/close tenant write
 POST /v1/entitlements/list tenant read
 POST /v1/entitlements/toggle tenant write
 POST /v1/stripe/webhook tenant exempt
