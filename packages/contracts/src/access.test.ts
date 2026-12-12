@@ -139,6 +139,7 @@ describe("access bodies", () => {
           entitlements,
           roles,
           suspended: false,
+          supportRequests: false,
         }).success,
       ).toBe(true);
       expect(CAPABILITIES_ALLOW_LIST.permissions).toContain("people.delete");
@@ -152,6 +153,7 @@ describe("access bodies", () => {
           entitlements,
           roles,
           suspended: false,
+          supportRequests: false,
         }).success,
       ).toBe(false);
       expect(
@@ -161,6 +163,7 @@ describe("access bodies", () => {
           entitlements,
           roles,
           suspended: false,
+          supportRequests: false,
         }).success,
       ).toBe(false);
     });
@@ -186,11 +189,55 @@ describe("access bodies", () => {
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
       };
-      expect(capabilitiesResponse.safeParse({ ...base, suspended: true }).success).toBe(true);
-      expect(capabilitiesResponse.safeParse({ ...base, suspended: false }).success).toBe(true);
+      const withSupport = { ...base, supportRequests: false };
+      expect(capabilitiesResponse.safeParse({ ...withSupport, suspended: true }).success).toBe(
+        true,
+      );
+      expect(capabilitiesResponse.safeParse({ ...withSupport, suspended: false }).success).toBe(
+        true,
+      );
+      expect(capabilitiesResponse.safeParse(withSupport).success).toBe(false);
+      expect(capabilitiesResponse.safeParse({ ...withSupport, suspended: "yes" }).success).toBe(
+        false,
+      );
+      expect(capabilitiesResponse.safeParse({ ...withSupport, suspended: null }).success).toBe(
+        false,
+      );
+    });
+
+    it("capabilities response carries supportRequests as a required boolean", () => {
+      const base = {
+        userId: "00000000-0000-4000-8000-000000000002",
+        permissions: {
+          "people.view": true,
+          "people.manage": false,
+          "people.restricted.read": true,
+          "service_times.manage": true,
+          "people.delete": false,
+          "bulletins.manage": true,
+          "groups.manage": true,
+          "groups.export": false,
+        },
+        entitlements: {
+          "people.directory": true,
+          "people.households": false,
+          "module.engagement": true,
+          "groups.basic": false,
+        },
+        roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
+        suspended: false,
+      };
+      expect(capabilitiesResponse.safeParse({ ...base, supportRequests: true }).success).toBe(true);
+      expect(capabilitiesResponse.safeParse({ ...base, supportRequests: false }).success).toBe(
+        true,
+      );
       expect(capabilitiesResponse.safeParse(base).success).toBe(false);
-      expect(capabilitiesResponse.safeParse({ ...base, suspended: "yes" }).success).toBe(false);
-      expect(capabilitiesResponse.safeParse({ ...base, suspended: null }).success).toBe(false);
+      expect(capabilitiesResponse.safeParse({ ...base, supportRequests: "true" }).success).toBe(
+        false,
+      );
+      expect(capabilitiesResponse.safeParse({ ...base, supportRequests: null }).success).toBe(
+        false,
+      );
     });
 
     it("matches the allow-list exactly and rejects unknown keys in response", () => {
@@ -214,6 +261,7 @@ describe("access bodies", () => {
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
+        supportRequests: false,
       };
 
       const parsed = capabilitiesResponse.safeParse(validResponse);
@@ -465,6 +513,7 @@ describe("access bodies", () => {
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
+        supportRequests: false,
       };
 
       expect(capabilitiesResponse.safeParse(base).success).toBe(true);

@@ -136,6 +136,7 @@ function buildEnv(): ServiceEnv {
       IDENTITY_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity",
       PLATFORM_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform",
       // Synthetic names so the files routes exist and answer 401 before any S3 call.
+      SUPPORT_REQUESTS_ENABLED: "true",
       FILES_BUCKET: "synthetic-private-files",
       PUBLIC_FILES_BUCKET: "synthetic-public-files",
       PUBLIC_FILES_BASE_URL: "https://files.example.test",
@@ -725,6 +726,20 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       body: { communitySlug: slug, key: "people.directory", enabled: true },
     },
   ],
+  [
+    "POST /v1/support/requests/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        category: "question",
+        subject: "A question",
+        message: "A question about the gate.",
+        confirmedNoPersonalDetails: true,
+      },
+    },
+  ],
+  ["POST /v1/support/requests/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
 ]);
 
 describe("second-factor route gate", () => {

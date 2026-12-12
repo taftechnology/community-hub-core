@@ -20,6 +20,7 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { rejectingSupportReceiptMail } from "@community-hub/support";
 import { addMember as addGroupMember, archiveGroup, createGroup } from "@community-hub/groups";
 import { rejectingSecondFactorNotice, type OtpMail } from "@community-hub/identity";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
@@ -58,6 +59,7 @@ import { groupsRoutes } from "./groups-routes.js";
 import { householdRoutes } from "./household-routes.js";
 import { lifeEventRoutes } from "./life-event-routes.js";
 import { peopleRoutes } from "./people-routes.js";
+import { supportRoutes } from "./support-routes.js";
 import { invitationRoutes } from "./invitation-routes.js";
 import { identityInvitationAddresses } from "./invitation-addresses.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
@@ -284,6 +286,20 @@ describe("billing guard against a real database", () => {
         const rows = await tx<{ n: number }[]>`
           select count(*)::int as n
           from app.community_role_grants
+        `;
+        return rows[0]!.n;
+      },
+    );
+  }
+
+  async function countSupportRequests(setup: OrgSetup): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select count(*)::int as n
+          from app.support_requests
         `;
         return rows[0]!.n;
       },
@@ -953,6 +969,24 @@ describe("billing guard against a real database", () => {
               invitationId,
             },
             count: () => countPendingInvitations(setup),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/support/requests/create",
+      {
+        path: "/v1/support/requests/create",
+        prepare: async (setup) => {
+          return {
+            body: {
+              communitySlug: setup.slug,
+              category: "question",
+              subject: "A question about the guard",
+              message: "How does the guard work?",
+              confirmedNoPersonalDetails: true,
+            },
+            count: () => countSupportRequests(setup),
           };
         },
       },
@@ -1927,6 +1961,17 @@ describe("billing guard against a real database", () => {
         apiHostname: API_HOSTNAME,
         log: () => undefined,
         guardLog: () => undefined,
+      }),
+      ...supportRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        enabled: true,
+        receiptMail: rejectingSupportReceiptMail,
       }),
     ];
 

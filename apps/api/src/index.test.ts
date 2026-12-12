@@ -4,6 +4,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createLogger } from "@community-hub/observability";
 import { OtpMailUnavailable } from "@community-hub/identity";
+import { SupportReceiptMailUnavailable } from "@community-hub/support";
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager";
 import { BillingReadOnly, BillingUnavailable } from "@community-hub/billing";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -442,6 +443,49 @@ describe("api boot wiring of the ses mail adapter", () => {
     expect(logger.getDroppedFieldCount()).toBe(0);
   });
 
+  it("pin 65: the support receipt client is built in ap-southeast-2 and sends through it", async () => {
+    const written: string[] = [];
+    const logger = createLogger({ write: (line) => written.push(line) });
+    const e = envWithMail();
+    const bound = bindServices(e, pem, logger);
+
+    await bound.support.receiptMail.send({
+      to: "sender@example.test",
+      reference: "SR-7KQ4-M2XD-9H3W",
+    });
+
+    expect(sesInstances).toHaveLength(1);
+    const instance = sesInstances[0]!;
+    expect(instance.options).toEqual({ region: "ap-southeast-2", maxAttempts: 1 });
+    expect(e.AWS_REGION).toBe("ap-southeast-2");
+    expect(instance.send).toHaveBeenCalledTimes(1);
+    expect(written).toHaveLength(1);
+    expect(JSON.parse(written[0] ?? "{}")).toEqual({
+      level: "info",
+      message: "mail",
+      operation: "send_email",
+      outcome: "ok",
+    });
+    expect(logger.getDroppedFieldCount()).toBe(0);
+  });
+
+  it("without the mail variables the support receipt is refused and no client is built", async () => {
+    const bound = bindServices(envWithoutMail(), pem);
+    await expect(
+      bound.support.receiptMail.send({ to: "sender@example.test", reference: "SR-7KQ4-M2XD-9H3W" }),
+    ).rejects.toBeInstanceOf(SupportReceiptMailUnavailable);
+    expect(sesInstances).toHaveLength(0);
+  });
+
+  it("the support setting reaches both the support routes and the capabilities answer", () => {
+    const off = bindServices(envWithoutMail(), pem);
+    expect(off.support.enabled).toBe(false);
+    expect(off.access.supportRequestsEnabled).toBe(false);
+    const on = bindServices({ ...envWithoutMail(), SUPPORT_REQUESTS_ENABLED: true }, pem);
+    expect(on.support.enabled).toBe(true);
+    expect(on.access.supportRequestsEnabled).toBe(true);
+  });
+
   it("without the variables, auth.mail.send rejects with OtpMailUnavailable and spy constructor was never called", async () => {
     const bound = bindServices(envWithoutMail(), pem);
 
@@ -771,11 +815,17 @@ describe("api boot wiring of the billing adapter and logger", () => {
         { method: "POST", pattern: "/v1/engagement/service-times/save", billing: "write" },
       ];
 
+      const expectedSupportRoutes = [
+        { method: "POST", pattern: "/v1/support/requests/create", billing: "write" },
+        { method: "POST", pattern: "/v1/support/requests/list", billing: "read" },
+      ];
+
       for (const expected of [
         ...expectedLifeEventRoutes,
         ...expectedMinorViewRoutes,
         ...expectedHouseholdRoutes,
         ...expectedEngagementRoutes,
+        ...expectedSupportRoutes,
       ]) {
         const found = passedRoutes.find(
           (r: { method: string; pattern: string }) =>
@@ -846,7 +896,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(153);
+    expect(routes).toHaveLength(155);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -912,6 +962,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/engagement/bulletins/view", "read"],
         ["POST /v1/engagement/bulletins/open", "read"],
         ["POST /v1/engagement/bulletins/download", "read"],
+        ["POST /v1/support/requests/list", "read"],
         ["POST /v1/entitlements/list", "read"],
         ["POST /v1/access/grants", "write"],
         ["POST /v1/access/grants/revoke", "write"],
@@ -955,6 +1006,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/engagement/bulletins/set-status", "write"],
         ["POST /v1/engagement/bulletins/duplicate", "write"],
         ["POST /v1/engagement/bulletins/delete", "write"],
+        ["POST /v1/support/requests/create", "write"],
         ["POST /v1/files/uploads", "write"],
         ["POST /v1/files/uploads/complete", "write"],
         ["POST /v1/entitlements/toggle", "write"],
@@ -1018,6 +1070,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
       "POST /v1/stripe/webhook": "webhooks",
       "POST /v1/engagement/service-times/save": "content",
       "POST /v1/engagement/bulletins/save": "bulletin",
+      "POST /v1/support/requests/create": "support",
     });
 
     const invalidContentRoutes = routes.filter(
@@ -1025,7 +1078,10 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (r.largeBody === "content" &&
           (r.method !== "POST" || r.pattern !== "/v1/engagement/service-times/save")) ||
         (r.largeBody === "bulletin" &&
-          (r.method !== "POST" || r.pattern !== "/v1/engagement/bulletins/save")),
+          (r.method !== "POST" || r.pattern !== "/v1/engagement/bulletins/save")) ||
+        (r.largeBody === "support" &&
+          (r.method !== "POST" ||
+            !["/v1/support/requests/create", "/v1/support/requests/reply"].includes(r.pattern))),
     );
     expect(invalidContentRoutes).toEqual([]);
   });

@@ -232,6 +232,9 @@ export const capabilitiesResponse = z
     // True while an operator has suspended this community (spec D3): staff can look but every
     // write answers 423. The admin shows its suspended banner from this.
     suspended: z.boolean(),
+    // True while the service has Help & Support switched on (SUPPORT_REQUESTS_ENABLED). The admin
+    // shows the menu item and the screens only while it is true; absent is read as off.
+    supportRequests: z.boolean(),
   })
   .strict();
 

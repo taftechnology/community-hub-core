@@ -144,6 +144,8 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     BILLING_SECRET_ARN,
     ADMIN_ORIGIN: `https://${hostnames.admin}`,
     PROOF_INBOX_DOMAIN: LOCAL_PROOF_INBOX_DOMAIN,
+    // Help & Support ships switched off; the local stack leaves it off.
+    SUPPORT_REQUESTS_ENABLED: false,
   };
   return { env, hostnames };
 }

@@ -32,6 +32,7 @@ import { lifeEventRoutes, type LifeEventDeps } from "./life-event-routes.js";
 import { minorViewRoutes, type MinorViewDeps } from "./minor-view-routes.js";
 import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
+import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
 import { createCloudFrontCdn, createCloudFrontClient } from "./files/cloudfront-cdn.js";
 import { createS3Client, createS3ObjectStore } from "./files/s3-object-store.js";
@@ -55,6 +56,8 @@ import { createAwsKmsPort } from "./kms/aws-kms-adapter.js";
 import { createSesOtpMail } from "./mail/ses-otp-mail.js";
 import { createSesSecondFactorNotice } from "./mail/ses-second-factor-notice.js";
 import { createSesInvitationMail } from "./mail/ses-invitation-mail.js";
+import { createSesSupportReceipt } from "./mail/ses-support-receipt.js";
+import { rejectingSupportReceiptMail, type SupportReceiptMail } from "@community-hub/support";
 import { rejectingInvitationMail, type InvitationMail } from "@community-hub/access";
 import { invitationRoutes, type InvitationRouteDeps } from "./invitation-routes.js";
 import { loadOpsStatic, StaticRejected } from "./ops-static.js";
@@ -175,6 +178,7 @@ export type ServiceOverrides = {
   readonly otpMail?: OtpMail;
   readonly secondFactorNotice?: SecondFactorNotice;
   readonly invitationMail?: InvitationMail;
+  readonly supportReceiptMail?: SupportReceiptMail;
   readonly stripeBilling?: StripeBilling;
   readonly objectStore?: ObjectStore;
   readonly publicFileCdn?: PublicFileCdn;
@@ -193,6 +197,7 @@ export type BoundServices = {
   engagement: EngagementDeps;
   files: FilesRouteDeps;
   bulletins: BulletinRouteDeps;
+  support: SupportDeps;
   entitlements: EntitlementDeps;
   billing: BillingDeps;
   ops: OpsDeps;
@@ -301,6 +306,23 @@ export function bindServices(
           },
         })
       : rejectingInvitationMail);
+
+  // The receipt for a support request is sent from this region, through the same lazily built client.
+  const supportReceiptMail: SupportReceiptMail =
+    overrides?.supportReceiptMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesSupportReceipt({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : rejectingSupportReceiptMail);
 
   // The files clients are built on first use. Without the four files variables there are none.
   let filesStore: ObjectStore | undefined;
@@ -439,6 +461,7 @@ export function bindServices(
       },
       notice,
       adminOrigin: env.ADMIN_ORIGIN,
+      supportRequestsEnabled: env.SUPPORT_REQUESTS_ENABLED,
     },
     account: {
       checkout: shared.checkout,
@@ -561,6 +584,23 @@ export function bindServices(
       },
       ports: bulletinPorts,
     },
+    support: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: (message, fields) => {
+        logger.info(message, fields);
+      },
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      enabled: env.SUPPORT_REQUESTS_ENABLED,
+      receiptMail: supportReceiptMail,
+    },
     entitlements: {
       checkout: shared.checkout,
       get kms() {
@@ -634,6 +674,7 @@ export function buildRoutes(
     ...engagementRoutes(bound.engagement),
     ...filesRoutes(bound.files),
     ...bulletinRoutes(bound.bulletins),
+    ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),
     ...billingRoutes(bound.billing),
