@@ -1001,6 +1001,32 @@ describe("access routes", () => {
   });
 
   describe("POST /v1/access/capabilities (pins 17-19)", () => {
+    it("pin 75: the capabilities answer reports each notice permission as the caller holds it: an admin both, a content editor manage only, staff neither", async () => {
+      const held: Record<string, string[]> = {
+        admin: ["notices.manage", "notices.approve"],
+        contentEditor: ["notices.manage"],
+        staff: [],
+      };
+      for (const [who, keys] of Object.entries(held)) {
+        access.holdsAnyGrant.mockResolvedValueOnce(true);
+        access.holdsPermission.mockImplementation(
+          async (_tx: unknown, _userId: string, perm: string) => keys.includes(perm),
+        );
+        const res = await route("/v1/access/capabilities").handle(
+          request(
+            "/v1/access/capabilities",
+            API_HOSTNAME,
+            { communitySlug: "parish" },
+            `Bearer ${TOKEN}`,
+          ),
+        );
+        expect(res.status, who).toBe(200);
+        const data = (await res.json()) as CapabilitiesResponse;
+        expect(data.permissions["notices.manage"], who).toBe(keys.includes("notices.manage"));
+        expect(data.permissions["notices.approve"], who).toBe(keys.includes("notices.approve"));
+      }
+    });
+
     it("returns 200 with all permissions and entitlements when caller has grants", async () => {
       access.holdsAnyGrant.mockResolvedValueOnce(true);
       access.holdsPermission.mockResolvedValue(true);
