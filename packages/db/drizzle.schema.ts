@@ -110,6 +110,7 @@ const engagementRows = engagementTables(appNamespace, { files });
 
 export const serviceTimes = engagementRows.serviceTimes;
 export const bulletins = engagementRows.bulletins;
+export const notices = engagementRows.notices;
 
 const supportRows = supportTables(appNamespace, { encryptedColumn });
 

@@ -123,6 +123,8 @@ describe("access bodies", () => {
         "bulletins.manage": true,
         "groups.manage": false,
         "groups.export": false,
+        "notices.manage": false,
+        "notices.approve": false,
       };
       const entitlements = {
         "people.directory": true,
@@ -180,6 +182,8 @@ describe("access bodies", () => {
           "bulletins.manage": true,
           "groups.manage": true,
           "groups.export": false,
+          "notices.manage": false,
+          "notices.approve": false,
         },
         entitlements: {
           "people.directory": true,
@@ -217,6 +221,8 @@ describe("access bodies", () => {
           "bulletins.manage": true,
           "groups.manage": true,
           "groups.export": false,
+          "notices.manage": false,
+          "notices.approve": false,
         },
         entitlements: {
           "people.directory": true,
@@ -252,6 +258,8 @@ describe("access bodies", () => {
           "bulletins.manage": true,
           "groups.manage": true,
           "groups.export": false,
+          "notices.manage": false,
+          "notices.approve": false,
         },
         entitlements: {
           "people.directory": true,
@@ -278,6 +286,8 @@ describe("access bodies", () => {
           "bulletins.manage",
           "groups.manage",
           "groups.export",
+          "notices.manage",
+          "notices.approve",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
@@ -292,6 +302,8 @@ describe("access bodies", () => {
         "bulletins.manage",
         "groups.manage",
         "groups.export",
+        "notices.manage",
+        "notices.approve",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
@@ -492,6 +504,54 @@ describe("access bodies", () => {
       ).toBe(false);
     });
 
+    it("capabilities response parses both notice permissions and refuses one missing either (pin 13)", () => {
+      const base = {
+        userId: USER,
+        permissions: {
+          "people.view": false,
+          "people.manage": false,
+          "people.restricted.read": false,
+          "service_times.manage": false,
+          "people.delete": false,
+          "bulletins.manage": false,
+          "groups.manage": false,
+          "groups.export": false,
+          "notices.manage": true,
+          "notices.approve": false,
+        },
+        entitlements: {
+          "people.directory": false,
+          "people.households": false,
+          "module.engagement": true,
+          "groups.basic": false,
+        },
+        roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+        suspended: false,
+        supportRequests: false,
+      };
+      const parsed = capabilitiesResponse.safeParse(base);
+      expect(parsed.success).toBe(true);
+      expect(parsed.success && parsed.data.permissions["notices.manage"]).toBe(true);
+      expect(parsed.success && parsed.data.permissions["notices.approve"]).toBe(false);
+
+      for (const key of ["notices.manage", "notices.approve"]) {
+        const missing: Record<string, boolean> = { ...base.permissions };
+        delete missing[key];
+        expect(capabilitiesResponse.safeParse({ ...base, permissions: missing }).success, key).toBe(
+          false,
+        );
+        expect(
+          capabilitiesResponse.safeParse({
+            ...base,
+            permissions: { ...base.permissions, [key]: "true" },
+          }).success,
+          key,
+        ).toBe(false);
+      }
+      expect(CAPABILITIES_ALLOW_LIST.permissions).toContain("notices.manage");
+      expect(CAPABILITIES_ALLOW_LIST.permissions).toContain("notices.approve");
+    });
+
     it("capabilities response accepts groups keys and stays strict", () => {
       const base = {
         userId: USER,
@@ -504,6 +564,8 @@ describe("access bodies", () => {
           "bulletins.manage": false,
           "groups.manage": true,
           "groups.export": true,
+          "notices.manage": false,
+          "notices.approve": false,
         },
         entitlements: {
           "people.directory": false,

@@ -260,6 +260,13 @@
       "when": 1796913606506,
       "tag": "0036_short_nebula",
       "breakpoints": true
+    },
+    {
+      "idx": 37,
+      "version": "7",
+      "when": 1797082071237,
+      "tag": "0037_notices",
+      "breakpoints": true
     }
   ]
 }

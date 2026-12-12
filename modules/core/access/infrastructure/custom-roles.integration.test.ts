@@ -900,6 +900,41 @@ describe("custom roles", () => {
     }
   });
 
+  it("notice board pin 13: a custom role can hold notices.manage and notices.approve, and the CHECK refuses an unknown notice key", async () => {
+    await withParish("cr-notices-perms", async (tx) => {
+      const owner = newId();
+      await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+      const created = await createCustomRole(tx, {
+        now: NOW,
+        key: "notice_desk",
+        name: "Notice Desk",
+        description: "Writes and approves notices",
+        permissions: ["notices.manage", "notices.approve"],
+        actorUserId: owner,
+      });
+      const rows = await tx<{ permission: string }[]>`
+        select permission
+        from app.custom_role_permissions
+        where custom_role_id = ${created.customRoleId}::uuid
+        order by permission
+      `;
+      expect(rows).toEqual([{ permission: "notices.approve" }, { permission: "notices.manage" }]);
+
+      // Both permissions are in the catalogue the role editor checks against, and a key that is
+      // not (the same name with a different verb) is refused before it reaches the database.
+      await expect(
+        createCustomRole(tx, {
+          now: NOW,
+          key: "notice_bad",
+          name: "Bad Desk",
+          description: "Unknown verb",
+          permissions: ["notices.delete"],
+          actorUserId: owner,
+        }),
+      ).rejects.toMatchObject({ code: "invalid_permission" });
+    });
+  });
+
   it("b2b pin 29: updateCustomRole replaces name, description, and permissions in one transaction and writes audit row with customRoleId only", async () => {
     await withParish("cr-update-basic", async (tx) => {
       const owner = newId();

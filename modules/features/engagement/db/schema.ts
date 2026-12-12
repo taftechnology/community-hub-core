@@ -1,8 +1,10 @@
 import { sql, type SQL } from "drizzle-orm";
 import {
+  boolean,
   check,
   date,
   foreignKey,
+  index,
   integer,
   pgPolicy,
   primaryKey,
@@ -101,8 +103,86 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
     )
     .enableRLS();
 
+  const notices = app
+    .table(
+      "notices",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        title: text("title").notNull(),
+        bodyHtml: text("body_html").notNull(),
+        link: text("link"),
+        category: text("category").notNull(),
+        priority: text("priority").notNull(),
+        publishDate: date("publish_date", { mode: "string" }).notNull(),
+        expiryDate: date("expiry_date", { mode: "string" }),
+        isActive: boolean("is_active").notNull(),
+        approvalStatus: text("approval_status").notNull(),
+        // Identity user IDs, kept as they are. No foreign key: the list shows "Unknown" when the
+        // user no longer resolves.
+        approvedBy: uuid("approved_by"),
+        approvedAt: timestamp("approved_at", { withTimezone: true, mode: "date" }),
+        rejectReason: text("reject_reason"),
+        pinnedAt: timestamp("pinned_at", { withTimezone: true, mode: "date" }),
+        authorUserId: uuid("author_user_id").notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        // Counted by the view route only, never taken from a request body.
+        views: integer("views").default(0).notNull(),
+        // The version used by update, approve and reject. Pin, unpin and a counted view leave it.
+        updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        index("notices_list_idx").on(
+          t.orgId,
+          t.communityId,
+          t.publishDate.desc().nullsFirst(),
+          t.id,
+        ),
+        check("notices_title_len", sql`char_length(${t.title}) between 1 and 30`),
+        check("notices_body_html_len", sql`char_length(${t.bodyHtml}) between 1 and 20000`),
+        check("notices_link_https", sql`${t.link} is null or ${t.link} like 'https://%'`),
+        check("notices_link_len", sql`${t.link} is null or char_length(${t.link}) <= 2048`),
+        check(
+          "notices_category",
+          sql`${t.category} in ('announcement', 'ministry', 'facility', 'event', 'general', 'emergency')`,
+        ),
+        check("notices_priority", sql`${t.priority} in ('high', 'medium', 'low')`),
+        check(
+          "notices_approval_status",
+          sql`${t.approvalStatus} in ('pending', 'approved', 'rejected')`,
+        ),
+        check(
+          "notices_expiry_after_publish",
+          sql`${t.expiryDate} is null or ${t.expiryDate} >= ${t.publishDate}`,
+        ),
+        check(
+          "notices_approved_by",
+          sql`(${t.approvalStatus} = 'approved') = (${t.approvedBy} is not null)`,
+        ),
+        check("notices_approved_stamp", sql`(${t.approvedBy} is null) = (${t.approvedAt} is null)`),
+        check(
+          "notices_reject_reason",
+          sql`${t.rejectReason} is null or ${t.approvalStatus} = 'rejected'`,
+        ),
+        check(
+          "notices_reject_reason_len",
+          sql`${t.rejectReason} is null or char_length(${t.rejectReason}) between 1 and 500`,
+        ),
+        check("notices_views", sql`${t.views} >= 0`),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
   return {
     serviceTimes,
     bulletins,
+    notices,
   };
 }

@@ -347,6 +347,8 @@ describe("access flow", () => {
           "bulletins.manage": true,
           "groups.manage": true,
           "groups.export": true,
+          "notices.manage": true,
+          "notices.approve": true,
         },
         entitlements: {
           "people.directory": true,
@@ -384,6 +386,8 @@ describe("access flow", () => {
           "bulletins.manage": true,
           "groups.manage": true,
           "groups.export": true,
+          "notices.manage": true,
+          "notices.approve": true,
         },
         entitlements: {
           "people.directory": true,
@@ -424,6 +428,8 @@ describe("access flow", () => {
           "bulletins.manage": false,
           "groups.manage": false,
           "groups.export": false,
+          "notices.manage": false,
+          "notices.approve": false,
         },
         entitlements: {
           "people.directory": true,

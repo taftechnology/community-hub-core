@@ -451,6 +451,8 @@ describe("access routes", () => {
       "bulletins.manage",
       "groups.manage",
       "groups.export",
+      "notices.manage",
+      "notices.approve",
     ]);
     expect(body.grants).toEqual([
       {
@@ -1027,6 +1029,8 @@ describe("access routes", () => {
           "bulletins.manage": true,
           "groups.manage": true,
           "groups.export": true,
+          "notices.manage": true,
+          "notices.approve": true,
         },
         entitlements: {
           "people.directory": true,
@@ -1233,6 +1237,8 @@ describe("access routes", () => {
         "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
+        "notices.manage": false,
+        "notices.approve": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
@@ -1331,6 +1337,8 @@ describe("access routes", () => {
         "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
+        "notices.manage": false,
+        "notices.approve": false,
       });
 
       // only people.manage
@@ -1356,6 +1364,8 @@ describe("access routes", () => {
         "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
+        "notices.manage": false,
+        "notices.approve": false,
       });
 
       // only people.restricted.read
@@ -1381,6 +1391,8 @@ describe("access routes", () => {
         "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
+        "notices.manage": false,
+        "notices.approve": false,
       });
 
       // only service_times.manage
@@ -1406,6 +1418,8 @@ describe("access routes", () => {
         "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
+        "notices.manage": false,
+        "notices.approve": false,
       });
 
       // only people.delete
@@ -1431,6 +1445,8 @@ describe("access routes", () => {
         "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": false,
+        "notices.manage": false,
+        "notices.approve": false,
       });
 
       // only groups.manage
@@ -1456,6 +1472,8 @@ describe("access routes", () => {
         "bulletins.manage": false,
         "groups.manage": true,
         "groups.export": false,
+        "notices.manage": false,
+        "notices.approve": false,
       });
 
       // only groups.export
@@ -1481,7 +1499,38 @@ describe("access routes", () => {
         "bulletins.manage": false,
         "groups.manage": false,
         "groups.export": true,
+        "notices.manage": false,
+        "notices.approve": false,
       });
+
+      // only notices.manage (a content editor), then only notices.approve
+      for (const only of ["notices.manage", "notices.approve"] as const) {
+        access.holdsPermission.mockImplementation(
+          async (_tx: unknown, _userId: string, perm: string) => perm === only,
+        );
+        const resNotices = await route("/v1/access/capabilities").handle(
+          request(
+            "/v1/access/capabilities",
+            API_HOSTNAME,
+            { communitySlug: "parish" },
+            `Bearer ${TOKEN}`,
+          ),
+        );
+        expect(resNotices.status).toBe(200);
+        const dataNotices = (await resNotices.json()) as CapabilitiesResponse;
+        expect(dataNotices.permissions).toEqual({
+          "people.view": false,
+          "people.manage": false,
+          "people.restricted.read": false,
+          "service_times.manage": false,
+          "people.delete": false,
+          "bulletins.manage": false,
+          "groups.manage": false,
+          "groups.export": false,
+          "notices.manage": only === "notices.manage",
+          "notices.approve": only === "notices.approve",
+        });
+      }
 
       // Entitlements toggles
       access.holdsPermission.mockResolvedValue(true);
