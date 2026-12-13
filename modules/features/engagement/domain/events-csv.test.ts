@@ -39,7 +39,7 @@ function rsvpRow(overrides: Partial<RsvpCsvRow> = {}): RsvpCsvRow {
     kind: "contact",
     name: "Sam Example",
     appliedAt: "2026-03-08",
-    phone: "0412 345 678",
+    phone: "0491 570 156",
     email: "sam@example.test",
     status: "attending",
     ...overrides,
@@ -156,14 +156,14 @@ describe("rsvpsCsv", () => {
         rsvpRow({
           kind: "removed",
           name: "Removed contact",
-          phone: "0400 000 000",
+          phone: "0491 570 006",
           email: "hidden@example.test",
           status: "maybe",
         }),
       ]),
     ).toBe(
       RSVP_HEADER_LINE +
-        '"Sam Example","2026-03-08","0412 345 678","sam@example.test","Attending"\n' +
+        '"Sam Example","2026-03-08","0491 570 156","sam@example.test","Attending"\n' +
         '"","2026-03-08","","","Maybe"\n',
     );
 

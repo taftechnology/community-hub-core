@@ -17,7 +17,7 @@ function contact(overrides: Partial<RsvpSearchRow> = {}): RsvpSearchRow {
     kind: "contact",
     name: "Sam Example",
     email: "sam.example@example.test",
-    phone: "0412 345 678",
+    phone: "0491 570 156",
     ...overrides,
   };
 }
@@ -94,18 +94,18 @@ describe("matchRsvp", () => {
     expect(matchRsvp(sam, "SAM.EXAMPLE@EXAMPLE.TEST")).toBe(true);
     expect(matchRsvp(sam, "example.test")).toBe(true);
 
-    // Phone typed with spaces, without spaces, or with dashes/parens against stored "0412 345 678"
-    expect(matchRsvp(sam, "0412 345 678")).toBe(true);
-    expect(matchRsvp(sam, "0412345678")).toBe(true);
-    expect(matchRsvp(sam, "(0412) 345-678")).toBe(true);
-    expect(matchRsvp(sam, "345 67")).toBe(true);
+    // Phone typed with spaces, without spaces, or with dashes/parens against stored "0491 570 156"
+    expect(matchRsvp(sam, "0491 570 156")).toBe(true);
+    expect(matchRsvp(sam, "0491570156")).toBe(true);
+    expect(matchRsvp(sam, "(0491) 570-156")).toBe(true);
+    expect(matchRsvp(sam, "570 15")).toBe(true);
 
     // Stored phone without spaces matches typed spaces
-    expect(matchRsvp(contact({ phone: "0412345678" }), "0412 345")).toBe(true);
+    expect(matchRsvp(contact({ phone: "0491570156" }), "0491 570")).toBe(true);
 
     // Non-matches
     expect(matchRsvp(sam, "someone else")).toBe(false);
-    expect(matchRsvp(sam, "0499")).toBe(false);
+    expect(matchRsvp(sam, "0491 570 157")).toBe(false);
     expect(matchRsvp(sam, "---")).toBe(false);
     expect(matchRsvp(contact({ email: null, phone: null }), "example.test")).toBe(false);
 
