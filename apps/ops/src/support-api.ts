@@ -34,33 +34,6 @@ export function nameOrSlug(name: string | null, slug: string | null): string {
   return name ?? slug ?? "—";
 }
 
-const SHORT_DATE = new Intl.DateTimeFormat("en-AU", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "Australia/Sydney",
-});
-
-const DATE_TIME = new Intl.DateTimeFormat("en-AU", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  hour: "numeric",
-  minute: "2-digit",
-  hour12: true,
-  timeZone: "Australia/Sydney",
-});
-
-export function formatDate(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : SHORT_DATE.format(date);
-}
-
-export function formatDateTime(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? "" : DATE_TIME.format(date).replace(/\s/g, " ");
-}
-
 // The characters of a message as the server counts them: code points of the trimmed text, with
 // "\r\n" as one.
 export function messageLength(value: string): number {

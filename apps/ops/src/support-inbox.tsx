@@ -50,7 +50,8 @@ import {
   SUPPORT_STATUS_LABELS,
   SUPPORT_TABLE_LABEL,
 } from "./messages.js";
-import { formatDate, nameOrSlug, SUPPORT_PATHS, supportRequestPath } from "./support-api.js";
+import { formatDate } from "./dates.js";
+import { nameOrSlug, SUPPORT_PATHS, supportRequestPath } from "./support-api.js";
 
 type StatusFilter = "open" | "answered" | "closed" | "all";
 

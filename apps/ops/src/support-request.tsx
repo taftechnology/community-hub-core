@@ -62,9 +62,8 @@ import {
 } from "./messages.js";
 import { NoticeAlert, errorProp, useNotice } from "./notice.js";
 import { runPasskeyStep, type PasskeyAssertion } from "./passkey-step.js";
+import { formatDate, formatDateTime } from "./dates.js";
 import {
-  formatDate,
-  formatDateTime,
   messageLength,
   nameOrSlug,
   passkeyStepMessage,
