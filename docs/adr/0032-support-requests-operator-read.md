@@ -43,6 +43,12 @@ Architecture §11.4 and `docs/ops-console.md` say no tenant data is browsed outs
 
 **Residual.** The database cannot tell an operator from any other unscoped `app` caller. Any future code that runs outside a tenant scope could call the three functions. The controls are that they return no ciphertext and nothing from messages, only `app` can execute them, they refuse when a tenant scope is set, and the module exports them only through a separate entry, `@community-hub/support/ops`. A boundary test fails if any file other than `apps/api/src/ops-support-routes.ts` imports that entry or names the functions. The boundary is kept by code, not by the database.
 
+A second residual: the `support_requests_definer_read` policy lets `migrator` read every row of `app.support_requests`, ciphertext included, not only the metadata the three functions return. `migrator` owns the schema and is used only by the migration runner, which already owns these tables, so this adds no new reader in practice.
+
+### Residency (O6)
+
+AGENTS.md §1 rule 1 lets personal data leave Australia when a support operator reads it under a grant or break-glass. An operator may be outside Australia when they open a support request. On the same basis as O4, the project owner decided on 2026-12-13 (O6) that a support request a community sent counts as a grant for that request only, and amended rule 1 and architecture §7.3 to say so. Nothing else in the community leaves Australia by this route, and the text stays stored and processed in `ap-southeast-2`.
+
 ### Rollback
 
 Revert the pull request only before any request has been answered or any text removed. The migration is expand-only, but once staging holds an answered request or removed text, the earlier code cannot read those rows (its schemas refuse `answered`, `operator` and null text). After that, fix forward.
@@ -55,6 +61,7 @@ Revert the pull request only before any request has been answered or any text re
 - **Staff can purge while suspended.** The exception in point 6 lets a suspended or read-only community delete its own support text. It deletes data only.
 - **Retention is unchanged.** Kept 24 months after close and deleted by the §12.4 job when it ships (ADR 0031 point 13). Remove text is the immediate remedy.
 - **The move tool (§6.4).** Its table list keeps both support tables. The new columns move with their rows and nothing is re-encrypted.
+- **A future audit view.** The tenant audit row for an operator's action holds the operator's user id with `actorKind: "support"`. No tenant screen reads audit rows today. A future audit view must show such rows as "Community Hub support" and must not resolve the id to a name or address.
 - **No new cost, resource or subprocessor.** At most one extra SES email per operator answer.
 - **Known gaps in the console.** The request page does not read metadata before **Show request** on a direct load, and the thread is a plain ordered list.
 

@@ -65,6 +65,8 @@ Use it for personal details, as above, or when a staff member asks you to remove
 2. Choose **Remove text** beside the subject or a message, confirm, and approve your passkey prompt.
 3. The thread shows "Text removed by Community Hub support" with the date. The staff member sees the same. Removing text that is already removed does nothing.
 
+Remove text deletes the stored text at once. Copies already in the database's internal history and in the Sydney backups age out with them; they are not read by any screen.
+
 ## What staff see
 
 Under **Help & Support** the staff member sees the status (Open, Answered or Closed), your answers labelled "Community Hub support", and "Text removed by Community Hub support" where you removed text. They never see your name, address or id. They can reply to an answered request, close their request, and remove their own text, including while their community is suspended or read-only for billing.
