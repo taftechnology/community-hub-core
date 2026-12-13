@@ -227,6 +227,7 @@ describe("Audit page", () => {
     // A console revoke: the actor is the operator who did it; the subject is the grant's person.
     const consoleRow = rowOf("req-console");
     expect(within(consoleRow).getByTitle(ME_ID)).not.toBeNull();
+    expect(within(consoleRow).getByTitle(ME_ID).textContent).toBe("11111111-111");
     expect(within(consoleRow).getByTitle(SUBJECT_ID)).not.toBeNull();
     expect(within(consoleRow).queryByText(AUDIT_NOT_FROM_CONSOLE)).toBeNull();
     expect(within(consoleRow).getByText("SUP-1234").className).toContain("whitespace-nowrap");

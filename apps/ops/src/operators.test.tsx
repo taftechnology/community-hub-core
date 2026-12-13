@@ -33,6 +33,7 @@ import {
   OPERATORS_YOU_LABEL,
   RESET_PASSKEY_FAILED_MESSAGE,
 } from "./messages.js";
+import { shortId } from "./short-id.js";
 import { renderAt, stored, stubDeps, watchStorage, type StubRoutes } from "./test-support.js";
 
 const LIST_PATH = "/v1/ops/operators/list";
@@ -137,7 +138,7 @@ function callsTo(deps: ReturnType<typeof stubDeps>, path: string) {
 }
 
 function rowOf(id: string): HTMLElement {
-  return screen.getByText(id.slice(0, 8)).closest("[role=row]") as HTMLElement;
+  return screen.getByText(shortId(id)).closest("[role=row]") as HTMLElement;
 }
 
 function fillGrant(email: string, ticket: string, roles: string[]) {
@@ -218,7 +219,16 @@ describe("Operators screen", () => {
     expect(within(other).getByRole("button", { name: /revoke/i })).not.toBeNull();
     // The full ID is on hover and in a copy button.
     expect(within(other).getByTitle(OTHER_ID)).not.toBeNull();
-    expect(within(other).getByRole("button", { name: /copy id/i })).not.toBeNull();
+    expect(within(other).getByTitle(OTHER_ID).textContent).toBe("22222222-222");
+    expect(within(other).getByRole("button", { name: "Copy ID of 22222222-222" })).not.toBeNull();
+  });
+
+  it("copies the full ID, not the short one", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await openScreen(stubDeps(routesFor(securityMe)));
+    fireEvent.click(within(rowOf(OTHER_ID)).getByRole("button", { name: /copy id/i }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(OTHER_ID));
   });
 
   it("hides the empty actions cell of your own row on narrow screens", async () => {

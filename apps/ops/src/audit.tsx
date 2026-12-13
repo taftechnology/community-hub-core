@@ -18,6 +18,7 @@ import {
 import { AUDIT_PATH } from "./api.js";
 import { useAuthState } from "./auth-state.js";
 import { formatDateTimeSeconds } from "./dates.js";
+import { shortId } from "./short-id.js";
 import { useFocusHeading } from "./focus.js";
 import {
   AUDIT_APPLY_LABEL,
@@ -65,7 +66,7 @@ function Id({ id }: { id: string | null }) {
   }
   return (
     <span title={id} className="font-mono">
-      {id.slice(0, 8)}
+      {shortId(id)}
     </span>
   );
 }

@@ -95,6 +95,7 @@ import {
   RESET_TICKET_INVALID_MESSAGE,
 } from "./messages.js";
 import { runPasskeyStep } from "./passkey-step.js";
+import { shortId } from "./short-id.js";
 
 type Row = OpsOperatorsListResponse["operators"][number];
 type RoleKey = (typeof OPERATOR_ROLE_KEYS)[number];
@@ -520,13 +521,13 @@ export function Operators({ deps }: OperatorsProps) {
       render: (row) => (
         <span className="flex flex-wrap items-center gap-2">
           <span title={row.userId} className="font-mono">
-            {row.userId.slice(0, 8)}
+            {shortId(row.userId)}
           </span>
           <Button
             type="button"
             variant="outline"
             size="sm"
-            aria-label={`${OPERATORS_COPY_LABEL} of ${row.userId.slice(0, 8)}`}
+            aria-label={`${OPERATORS_COPY_LABEL} of ${shortId(row.userId)}`}
             onClick={() => void copy(row.userId, () => setCopiedId(row.userId))}
           >
             {copiedId === row.userId ? OPERATORS_COPIED_MESSAGE : OPERATORS_COPY_LABEL}
@@ -595,7 +596,7 @@ export function Operators({ deps }: OperatorsProps) {
               variant="outline"
               size="sm"
               disabled={pending}
-              aria-label={`${OPERATORS_REVOKE_BUTTON_LABEL} operator ${row.userId.slice(0, 8)}`}
+              aria-label={`${OPERATORS_REVOKE_BUTTON_LABEL} operator ${shortId(row.userId)}`}
               onClick={() => startAction("revoke", row)}
             >
               {OPERATORS_REVOKE_BUTTON_LABEL}
@@ -606,7 +607,7 @@ export function Operators({ deps }: OperatorsProps) {
                 variant="outline"
                 size="sm"
                 disabled={pending}
-                aria-label={`${OPERATORS_RECOVER_BUTTON_LABEL} operator ${row.userId.slice(0, 8)}`}
+                aria-label={`${OPERATORS_RECOVER_BUTTON_LABEL} operator ${shortId(row.userId)}`}
                 onClick={() => startAction("recover", row)}
               >
                 {OPERATORS_RECOVER_BUTTON_LABEL}
@@ -792,7 +793,7 @@ export function Operators({ deps }: OperatorsProps) {
           >
             {action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING}
             {": "}
-            <span className="font-mono">{action.userId.slice(0, 8)}</span>
+            <span className="font-mono">{shortId(action.userId)}</span>
           </h2>
           {action.kind === "recover" && (
             <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
