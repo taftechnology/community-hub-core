@@ -1,4 +1,5 @@
 import { render, screen } from "@testing-library/react";
+import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
 
 import { AppSidebar, type SidebarItem } from "./app-sidebar";
@@ -417,6 +418,74 @@ describe("AppSidebar", () => {
       const slot = dialog.querySelector("[data-slot='community-name']");
       expect(slot?.textContent).toBe("Current community: St Mary's Parish");
       expect(dialog.querySelector("nav")?.lastElementChild).toBe(slot);
+    });
+  });
+
+  describe("ops options", () => {
+    const SIX_ROWS: SidebarItem[] = [
+      { id: "directory", label: "Directory", href: "/directory", heading: "Communities" },
+      {
+        id: "organisations",
+        label: "Organisations",
+        href: "/organisations",
+        heading: "Communities",
+      },
+      { id: "support", label: "Support requests", href: "/support", heading: "Support" },
+      { id: "plans", label: "Plans and prices", href: "/plans", heading: "Support" },
+      { id: "operators", label: "Operators", href: "/operators", heading: "Access" },
+      { id: "audit", label: "Audit", href: "/audit", heading: "Access" },
+    ];
+    const renderOps = (extra: Partial<Parameters<typeof AppSidebar>[0]> = {}, items = SIX_ROWS) =>
+      render(
+        <AppSidebar
+          siteTitle="Community Hub operations"
+          items={items}
+          footer={[]}
+          renderLink={(item, props) => (
+            <a href={item.href} {...props}>
+              {item.label}
+            </a>
+          )}
+          {...extra}
+        />,
+      );
+
+    it("shows the three headings in order on a 6-row fixture with showGroupHeadings", () => {
+      const { container } = renderOps({ showGroupHeadings: true });
+      const headings = [...container.querySelectorAll("[data-slot='nav-heading']")].map(
+        (el) => el.textContent,
+      );
+      expect(headings).toEqual(["Communities", "Support", "Access"]);
+    });
+
+    it("shows no headings on the same fixture without showGroupHeadings", () => {
+      const { container } = renderOps();
+      expect(container.querySelectorAll("[data-slot='nav-heading']")).toHaveLength(0);
+    });
+
+    it("does not render a heading that has no row under it", () => {
+      const { container } = renderOps(
+        { showGroupHeadings: true },
+        SIX_ROWS.filter((row) => row.heading !== "Support"),
+      );
+      const headings = [...container.querySelectorAll("[data-slot='nav-heading']")].map(
+        (el) => el.textContent,
+      );
+      expect(headings).toEqual(["Communities", "Access"]);
+    });
+
+    it("uses label as the accessible name of the navigation", () => {
+      renderOps({ label: "Operations" });
+      expect(screen.getByRole("navigation", { name: "Operations" })).toBeTruthy();
+      expect(screen.queryByRole("navigation", { name: "Admin" })).toBeNull();
+    });
+
+    it("passes axe with headings and a custom label", async () => {
+      const { container } = renderOps({ showGroupHeadings: true, label: "Operations" });
+      const results = await axe.run(container, {
+        rules: { "color-contrast": { enabled: false } },
+      });
+      expect(results.violations).toEqual([]);
     });
   });
 });

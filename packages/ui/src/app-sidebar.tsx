@@ -9,7 +9,7 @@ export interface SidebarItem {
   label: string;
   href?: string;
   children?: SidebarItem[];
-  heading?: "People" | "Outreach" | "Money";
+  heading?: "People" | "Outreach" | "Money" | "Communities" | "Support" | "Access";
 }
 
 export interface AppSidebarProps {
@@ -24,6 +24,10 @@ export interface AppSidebarProps {
     props: { className: string; "aria-current"?: "page" | undefined },
   ) => ReactNode;
   className?: string;
+  /** Accessible name of the navigation. Defaults to "Admin". */
+  label?: string;
+  /** Show group headings whatever the row count. Defaults to the 8-row rule. */
+  showGroupHeadings?: boolean;
 }
 
 function countRows(items: SidebarItem[]): number {
@@ -46,9 +50,11 @@ export function AppSidebar({
   communityName,
   renderLink,
   className,
+  label = "Admin",
+  showGroupHeadings = false,
 }: AppSidebarProps) {
   const middleRowCount = countRows(items);
-  const showHeadings = middleRowCount >= 8;
+  const showHeadings = showGroupHeadings || middleRowCount >= 8;
 
   function renderRow(item: SidebarItem, isChild = false) {
     const isActive = activeId === item.id;
@@ -85,7 +91,7 @@ export function AppSidebar({
 
   return (
     <nav
-      aria-label="Admin"
+      aria-label={label}
       className={cn(
         "bg-sidebar text-sidebar-foreground w-(--ch-size-sidebar) h-full flex flex-col min-h-0 border-r border-sidebar-border",
         className,
