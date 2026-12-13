@@ -16,6 +16,7 @@ import {
   packOptions,
   type CommunityType,
 } from "./community-data.js";
+import { formatDate } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
 import {
@@ -632,7 +633,7 @@ function CommunityCard({
           <>
             <dt className="text-muted-foreground">{SUSPENDED_SINCE_LABEL}</dt>
             <dd className="m-0">
-              {community.suspendedAt.slice(0, 10)} (
+              {formatDate(community.suspendedAt, community.suspendedAt)} (
               {SUSPENSION_REASON_LABELS[community.suspendedReason]})
             </dd>
           </>

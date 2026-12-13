@@ -362,3 +362,23 @@ describe("Organisation billing panel: writes", () => {
     expect(results.violations).toEqual([]);
   }, 30_000);
 });
+
+describe("Organisation billing date", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  it("shows the Sydney day for a set-up fee paid just before midnight in UTC", async () => {
+    // 14:30 UTC on the 6th is 1:30 am on the 7th in Sydney.
+    const deps = stubDeps(
+      routes(adminMe, {
+        status: 200,
+        body: { ...billing, setupFeePaidAt: "2026-12-06T14:30:00.000Z" },
+      }),
+    );
+    await openPage(deps);
+    const found = within(await panel());
+    expect(found.getByText("Paid on 7 Dec 2026")).not.toBeNull();
+  });
+});

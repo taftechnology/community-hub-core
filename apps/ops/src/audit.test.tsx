@@ -300,3 +300,24 @@ describe("Audit page", () => {
     expect(results.violations).toEqual([]);
   });
 });
+
+describe("Audit page dates", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  it("prints the time in Sydney with seconds, and keeps the exact UTC time in the title", async () => {
+    const late = event({
+      id: "20",
+      requestId: "req-late",
+      occurredAt: "2026-12-13T14:30:07.000Z",
+    });
+    const deps = stubDeps(routesFor({ [`POST ${AUDIT_PATH}`]: page([late]) }));
+    await openAudit(deps);
+    await screen.findByRole("table");
+    const row = rowOf("req-late");
+    const when = within(row).getByText("14 Dec 2026, 1:30:07 am");
+    expect(when.closest("[title]")!.getAttribute("title")).toBe("2026-12-13T14:30:07.000Z (UTC)");
+  });
+});

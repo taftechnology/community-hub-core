@@ -17,6 +17,7 @@ import {
 
 import { AUDIT_PATH } from "./api.js";
 import { useAuthState } from "./auth-state.js";
+import { formatDateTimeSeconds } from "./dates.js";
 import { useFocusHeading } from "./focus.js";
 import {
   AUDIT_APPLY_LABEL,
@@ -52,11 +53,6 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const GRANT_ACTIONS: ReadonlySet<string> = new Set(["granted", "revoked", "recovery_regrant"]);
 
 type Filters = { subjectId?: string; includeRoutine: boolean };
-
-function when(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
-}
 
 function utc(iso: string): string {
   const date = new Date(iso);
@@ -95,7 +91,7 @@ const columns: DataTableColumn<OpsAuditEvent>[] = [
     primary: true,
     render: (event) => (
       <time dateTime={event.occurredAt} title={utc(event.occurredAt)}>
-        {when(event.occurredAt)}
+        {formatDateTimeSeconds(event.occurredAt, event.occurredAt)}
       </time>
     ),
   },

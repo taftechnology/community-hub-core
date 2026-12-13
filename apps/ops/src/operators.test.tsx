@@ -499,3 +499,38 @@ describe("Operators screen", () => {
     expect(results.violations).toEqual([]);
   }, 30_000);
 });
+
+describe("Operators screen dates", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  it("prints sign-in and enrolment expiry in Sydney time, and the granted day", async () => {
+    // Each instant is 14:30 UTC, so it is already the next day in Sydney.
+    const late = {
+      operators: [
+        {
+          ...roster.operators[1]!,
+          roles: [
+            {
+              roleKey: "platform_support",
+              status: "pending",
+              enrolmentExpiresAt: "2026-12-12T14:30:00.000Z",
+            },
+          ],
+          lastSignedInAt: "2026-12-13T14:30:00.000Z",
+          grantedAt: "2026-11-30T14:30:00.000Z",
+        },
+      ],
+    };
+    const deps = stubDeps(
+      routesFor(adminMe, { [`POST ${LIST_PATH}`]: { status: 200, body: late } }),
+    );
+    await openScreen(deps);
+    const row = rowOf(OTHER_ID);
+    expect(within(row).getByText("14 Dec 2026, 1:30 am")).not.toBeNull();
+    expect(within(row).getByText(/until 13 Dec 2026, 1:30 am/)).not.toBeNull();
+    expect(within(row).getByText("1 Dec 2026")).not.toBeNull();
+  });
+});

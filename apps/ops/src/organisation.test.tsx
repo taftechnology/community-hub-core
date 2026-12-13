@@ -202,7 +202,7 @@ describe("Organisation screen", () => {
       expect(
         within(item).getByText("Suspended", { selector: "[data-slot=status-badge]" }),
       ).not.toBeNull();
-      expect(within(item).getByText(/2026-12-01/)).not.toBeNull();
+      expect(within(item).getByText(/1 Dec 2026/)).not.toBeNull();
       expect(within(item).getByText(/Non-payment/)).not.toBeNull();
     });
   });

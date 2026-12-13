@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { opsBillingSettingsGetResponse } from "@community-hub/contracts/ops";
 import { Alert, Button, Field, Input, Select } from "@community-hub/ui";
 
-import { bpsToPercent, formatDay, parsePercentToBps, type GstBasis } from "./amount-words.js";
+import { bpsToPercent, parsePercentToBps, type GstBasis } from "./amount-words.js";
 import { useAuthState } from "./auth-state.js";
 import { BillingDialog, restoreFocus, useBillingWriter } from "./billing-write.js";
+import { formatDate } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import {
   GST_BASIS_EXCLUSIVE_OPTION,
@@ -170,7 +171,9 @@ export function GstSettings({ deps, say, endSession, onBasis }: GstSettingsProps
             </dd>
             <dt className="text-muted-foreground">{GST_SINCE_LABEL}</dt>
             <dd className="m-0">
-              <time dateTime={state.settings.createdAt}>{formatDay(state.settings.createdAt)}</time>
+              <time dateTime={state.settings.createdAt}>
+                {formatDate(state.settings.createdAt, state.settings.createdAt)}
+              </time>
             </dd>
           </dl>
         ))}

@@ -311,3 +311,27 @@ describe("GST settings", () => {
     expect(results.violations).toEqual([]);
   }, 30_000);
 });
+
+describe("GST settings date", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  it("shows the Sydney day for settings made just before midnight in UTC", async () => {
+    // 14:30 UTC on the 6th is 1:30 am on the 7th in Sydney.
+    const deps = stubDeps(
+      pricesRoutes(adminMe, undefined, {
+        status: 200,
+        body: {
+          settings: { ...settingsExclusive.settings, createdAt: "2026-12-06T14:30:00.000Z" },
+        },
+      }),
+    );
+    await openPage(deps);
+    await waitFor(() => expect(within(section()).queryByText("Loading GST settings.")).toBeNull());
+    const gst = within(section());
+    expect(gst.getByText("7 Dec 2026")).not.toBeNull();
+    expect(gst.queryByText("6 Dec 2026")).toBeNull();
+  });
+});
