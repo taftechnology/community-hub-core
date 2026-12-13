@@ -299,8 +299,16 @@ describe("support routes unit tests", () => {
     });
     support.listRequests.mockResolvedValue({ requests: [summary()], nextCursor: null });
     support.getRequest.mockResolvedValue({
-      request: { ...summary(), closedAt: null },
-      messages: [{ id: MESSAGE_ID, body: MESSAGE_SENTINEL, createdAt: FIXED_NOW }],
+      request: { ...summary(), subjectRemoved: null, closedAt: null },
+      messages: [
+        {
+          id: MESSAGE_ID,
+          author: "you",
+          body: MESSAGE_SENTINEL,
+          removed: null,
+          createdAt: FIXED_NOW,
+        },
+      ],
     });
     support.addMessage.mockResolvedValue({ id: MESSAGE_ID, createdAt: FIXED_NOW });
     support.closeRequest.mockResolvedValue(undefined);
@@ -820,8 +828,17 @@ describe("support routes unit tests", () => {
           createdAt: FIXED_NOW.toISOString(),
           updatedAt: FIXED_NOW.toISOString(),
           closedAt: null,
+          subjectRemoved: null,
         },
-        messages: [{ id: MESSAGE_ID, body: MESSAGE_SENTINEL, createdAt: FIXED_NOW.toISOString() }],
+        messages: [
+          {
+            id: MESSAGE_ID,
+            author: "you",
+            body: MESSAGE_SENTINEL,
+            removed: null,
+            createdAt: FIXED_NOW.toISOString(),
+          },
+        ],
       });
       expect(db.withAppTransaction).toHaveBeenLastCalledWith(
         expect.anything(),
@@ -842,9 +859,45 @@ describe("support routes unit tests", () => {
       expect(send).not.toHaveBeenCalled();
     });
 
+    it("maps removed text and a support answer, with no user id anywhere", async () => {
+      support.getRequest.mockResolvedValue({
+        request: {
+          ...summary(),
+          subject: null,
+          subjectRemoved: { by: "staff", at: FIXED_NOW },
+          status: "answered",
+          closedAt: null,
+        },
+        messages: [
+          {
+            id: MESSAGE_ID,
+            author: "you",
+            body: null,
+            removed: { by: "support", at: FIXED_NOW },
+            createdAt: FIXED_NOW,
+          },
+          { id: SUPPORT_ID, author: "support", body: "Hello", removed: null, createdAt: FIXED_NOW },
+        ],
+      });
+      const answer = (await (await call(GET_PATH, idBody())).json()) as {
+        request: Record<string, unknown>;
+        messages: Record<string, unknown>[];
+      };
+      expect(answer.request).toMatchObject({
+        subject: null,
+        status: "answered",
+        subjectRemoved: { by: "you", at: FIXED_NOW.toISOString() },
+      });
+      expect(answer.messages.map((m) => [m.author, m.body, m.removed])).toEqual([
+        ["you", null, { by: "support", at: FIXED_NOW.toISOString() }],
+        ["support", "Hello", null],
+      ]);
+      expect(JSON.stringify(answer)).not.toMatch(/user/i);
+    });
+
     it("answers the closed time of a closed request", async () => {
       support.getRequest.mockResolvedValue({
-        request: { ...summary(), status: "closed", closedAt: FIXED_NOW },
+        request: { ...summary(), subjectRemoved: null, status: "closed", closedAt: FIXED_NOW },
         messages: [],
       });
       const response = await call(GET_PATH, idBody());

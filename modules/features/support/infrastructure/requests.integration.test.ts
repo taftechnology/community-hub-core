@@ -305,7 +305,7 @@ describe("create and read", () => {
     const read = await h.inScope(scope, (tx) =>
       getRequest(tx, h.ctx(scope, user, T0), { requestId: made.id }),
     );
-    expect(Array.from(read.request.subject)).toHaveLength(150);
+    expect(Array.from(read.request.subject ?? "")).toHaveLength(150);
     expect(Array.from(read.messages[0]?.body ?? "")).toHaveLength(5000);
   });
 

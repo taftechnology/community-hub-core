@@ -18,7 +18,7 @@ export const SUPPORT_CATEGORY_LABELS: Readonly<Record<SupportCategory, string>> 
 export const SUPPORT_SUBJECT_MAX = 150;
 export const SUPPORT_MESSAGE_MAX = 5000;
 
-export type SupportStatus = "open" | "closed";
+export type SupportStatus = "open" | "answered" | "closed";
 
 export type SupportRequestSummary = {
   id: string;
@@ -60,8 +60,8 @@ function readSummary(value: unknown): SupportRequestSummary | undefined {
     typeof value.id !== "string" ||
     typeof value.reference !== "string" ||
     !isCategory(value.category) ||
-    typeof value.subject !== "string" ||
-    (value.status !== "open" && value.status !== "closed") ||
+    (typeof value.subject !== "string" && value.subject !== null) ||
+    (value.status !== "open" && value.status !== "answered" && value.status !== "closed") ||
     typeof value.createdAt !== "string" ||
     typeof value.updatedAt !== "string"
   ) {
@@ -71,7 +71,8 @@ function readSummary(value: unknown): SupportRequestSummary | undefined {
     id: value.id,
     reference: value.reference,
     category: value.category,
-    subject: value.subject,
+    // A removed subject shows nothing for now; the screen work is a later task.
+    subject: value.subject ?? "",
     status: value.status,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
@@ -111,12 +112,12 @@ export function readSupportThread(body: unknown): SupportThread | undefined {
     if (
       !isRecord(entry) ||
       typeof entry.id !== "string" ||
-      typeof entry.body !== "string" ||
+      (typeof entry.body !== "string" && entry.body !== null) ||
       typeof entry.createdAt !== "string"
     ) {
       return undefined;
     }
-    messages.push({ id: entry.id, body: entry.body, createdAt: entry.createdAt });
+    messages.push({ id: entry.id, body: entry.body ?? "", createdAt: entry.createdAt });
   }
   return { request: { ...summary, closedAt }, messages };
 }

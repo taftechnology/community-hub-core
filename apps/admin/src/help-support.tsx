@@ -84,6 +84,7 @@ export const SUPPORT_TEXT = {
   columnSent: "Sent",
   columnUpdate: "Last update",
   open: "Open",
+  answered: "Answered",
   closed: "Closed",
 } as const;
 
@@ -91,11 +92,11 @@ export function categoryLabel(category: SupportCategory): string {
   return SUPPORT_CATEGORY_LABELS[category];
 }
 
-export function statusLabel(status: "open" | "closed"): string {
-  return status === "open" ? SUPPORT_TEXT.open : SUPPORT_TEXT.closed;
+export function statusLabel(status: "open" | "answered" | "closed"): string {
+  return SUPPORT_TEXT[status];
 }
 
-export function StatusLabel({ status }: { status: "open" | "closed" }) {
+export function StatusLabel({ status }: { status: "open" | "answered" | "closed" }) {
   return (
     <StatusBadge tone={status === "open" ? "success" : "neutral"}>
       {statusLabel(status)}

@@ -14,7 +14,7 @@ export const SUPPORT_SUBJECT_MAX = 150;
 export const SUPPORT_MESSAGE_MAX = 5000;
 export const SUPPORT_CURSOR_MAX = 1024;
 
-export const SUPPORT_STATUSES = ["open", "closed"] as const;
+export const SUPPORT_STATUSES = ["open", "answered", "closed"] as const;
 export type SupportStatus = (typeof SUPPORT_STATUSES)[number];
 
 // The length is counted in Unicode code points of the trimmed text, as the server stores it, so an
@@ -86,12 +86,16 @@ export const supportCreateResponse = z
   .strict();
 export type SupportCreateResponse = z.infer<typeof supportCreateResponse>;
 
+// Who removed a piece of text, as the staff member sees it.
+const removedMarker = z.object({ by: z.enum(["you", "support"]), at: isoInstant }).strict();
+
 const requestSummary = z
   .object({
     id: uuid,
     reference,
     category: z.enum(SUPPORT_CATEGORIES),
-    subject: z.string(),
+    // Null once the subject is removed.
+    subject: z.string().nullable(),
     status: z.enum(SUPPORT_STATUSES),
     createdAt: isoInstant,
     updatedAt: isoInstant,
@@ -108,8 +112,21 @@ export type SupportListResponse = z.infer<typeof supportListResponse>;
 
 export const supportGetResponse = z
   .object({
-    request: requestSummary.extend({ closedAt: isoInstant.nullable() }).strict(),
-    messages: z.array(z.object({ id: uuid, body: z.string(), createdAt: isoInstant }).strict()),
+    request: requestSummary
+      .extend({ closedAt: isoInstant.nullable(), subjectRemoved: removedMarker.nullable() })
+      .strict(),
+    // No user id in a message: the author is "you" or "support", never a person.
+    messages: z.array(
+      z
+        .object({
+          id: uuid,
+          author: z.enum(["you", "support"]),
+          body: z.string().nullable(),
+          removed: removedMarker.nullable(),
+          createdAt: isoInstant,
+        })
+        .strict(),
+    ),
   })
   .strict();
 export type SupportGetResponse = z.infer<typeof supportGetResponse>;

@@ -26,6 +26,7 @@ import {
   getRequest,
   listRequests,
   SupportError,
+  type RemovedMarker,
   type RequestSummary,
   type SupportContext,
   type SupportReceiptMail,
@@ -85,6 +86,12 @@ function errorClassOf(error: unknown): string {
 
 function iso(value: Date): string {
   return value.toISOString();
+}
+
+function removedBody(marker: RemovedMarker | null): { by: "you" | "support"; at: string } | null {
+  return marker === null
+    ? null
+    : { by: marker.by === "staff" ? "you" : "support", at: iso(marker.at) };
 }
 
 function summaryBody(row: RequestSummary): SupportListResponse["requests"][number] {
@@ -362,10 +369,13 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
         request: {
           ...summaryBody(detail),
           closedAt: detail.closedAt === null ? null : iso(detail.closedAt),
+          subjectRemoved: removedBody(detail.subjectRemoved),
         },
         messages: messages.map((message) => ({
           id: message.id,
+          author: message.author,
           body: message.body,
+          removed: removedBody(message.removed),
           createdAt: iso(message.createdAt),
         })),
       };
