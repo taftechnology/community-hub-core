@@ -19,6 +19,7 @@ import {
   createPlaintextIdentitySql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
+import { createNoticesRepository } from "@community-hub/engagement";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import {
   createRequest as createSupportRequest,
@@ -61,6 +62,7 @@ import { entitlementRoutes } from "./entitlement-routes.js";
 import { groupsRoutes } from "./groups-routes.js";
 import { householdRoutes } from "./household-routes.js";
 import { lifeEventRoutes } from "./life-event-routes.js";
+import { noticeRoutes } from "./notice-routes.js";
 import { peopleRoutes } from "./people-routes.js";
 import { supportRoutes } from "./support-routes.js";
 import { invitationRoutes } from "./invitation-routes.js";
@@ -98,6 +100,9 @@ function roleUrl(runtime: Runtime, role: "app" | "identity" | "platform"): strin
   const password = encodeURIComponent(runtime.passwords[role]);
   return `postgres://${role}:${password}@127.0.0.1:5432/hub_product_only`;
 }
+
+const NOTICE_ZONE = "Australia/Sydney";
+const NOTICE_EDITED_TITLE = "Edited by the guard test";
 
 const FILES_ROUTE_KEYS = ["POST /v1/files/uploads", "POST /v1/files/uploads/complete"];
 // The bulletin write routes also call S3 after the guard, so they are exercised up to the guard.
@@ -663,6 +668,60 @@ describe("billing guard against a real database", () => {
         },
       ),
     );
+  }
+
+  // A number that changes when the named notice write lands.
+  async function noticeMeasure(
+    setup: OrgSetup,
+    measure: "notices" | "approved" | "rejected" | "pinned" | "edited",
+  ): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select case ${measure}::text
+            when 'notices' then (select count(*) from app.notices)
+            when 'approved' then (select count(*) from app.notices where approval_status = 'approved')
+            when 'rejected' then (select count(*) from app.notices where approval_status = 'rejected')
+            when 'pinned' then (select count(*) from app.notices where pinned_at is not null)
+            else (select count(*) from app.notices where title = ${NOTICE_EDITED_TITLE})
+          end::int as n
+        `;
+        return rows[0]!.n;
+      },
+    );
+  }
+
+  // A synthetic notice written through the repository: Pending (as a user who cannot approve
+  // would leave it), or Approved, and optionally pinned.
+  async function seedNotice(
+    setup: OrgSetup,
+    options: { approved?: boolean; pinned?: boolean } = {},
+  ): Promise<{ id: string; updatedAt: string }> {
+    const repo = createNoticesRepository({ sql: app, now: () => setup.now });
+    const scope = { orgId: setup.orgId, communityId: setup.communityId };
+    const made = await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.create(
+        scope,
+        {
+          title: `Guard Notice ${newId().slice(-8)}`,
+          html: "<p>Synthetic notice</p>",
+          category: "general",
+          priority: "medium",
+          publishDate: "2026-10-19",
+          isActive: true,
+          timeZone: NOTICE_ZONE,
+        },
+        { userId: setup.ownerUserId, canApprove: options.approved === true },
+      ),
+    );
+    if (options.pinned === true) {
+      await withRequest({ requestId: REQUEST_ID }, () =>
+        repo.pin(scope, { id: made.id, timeZone: NOTICE_ZONE }),
+      );
+    }
+    return { id: made.id, updatedAt: made.updatedAt.toISOString() };
   }
 
   const fixtureMap = new Map<string, Fixture>([
@@ -1807,6 +1866,138 @@ describe("billing guard against a real database", () => {
       },
     ],
     [
+      "POST /v1/engagement/notices/create",
+      {
+        path: "/v1/engagement/notices/create",
+        prepare: async (setup) => ({
+          body: {
+            communitySlug: setup.slug,
+            timeZone: NOTICE_ZONE,
+            title: "Guard notice",
+            html: "<p>Synthetic notice</p>",
+            category: "general",
+            priority: "medium",
+            publishDate: "2026-10-19",
+            isActive: true,
+          },
+          count: () => noticeMeasure(setup, "notices"),
+        }),
+      },
+    ],
+    [
+      "POST /v1/engagement/notices/update",
+      {
+        path: "/v1/engagement/notices/update",
+        prepare: async (setup) => {
+          const seeded = await seedNotice(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              timeZone: NOTICE_ZONE,
+              id: seeded.id,
+              expectedUpdatedAt: seeded.updatedAt,
+              title: NOTICE_EDITED_TITLE,
+              html: "<p>Synthetic notice</p>",
+              category: "general",
+              priority: "medium",
+              publishDate: "2026-10-19",
+              isActive: true,
+            },
+            count: () => noticeMeasure(setup, "edited"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/notices/duplicate",
+      {
+        path: "/v1/engagement/notices/duplicate",
+        prepare: async (setup) => {
+          const seeded = await seedNotice(setup);
+          return {
+            body: { communitySlug: setup.slug, timeZone: NOTICE_ZONE, id: seeded.id },
+            count: () => noticeMeasure(setup, "notices"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/notices/delete",
+      {
+        path: "/v1/engagement/notices/delete",
+        prepare: async (setup) => {
+          const seeded = await seedNotice(setup);
+          return {
+            body: { communitySlug: setup.slug, ids: [seeded.id] },
+            count: () => noticeMeasure(setup, "notices"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/notices/approve",
+      {
+        path: "/v1/engagement/notices/approve",
+        prepare: async (setup) => {
+          const seeded = await seedNotice(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              timeZone: NOTICE_ZONE,
+              id: seeded.id,
+              expectedUpdatedAt: seeded.updatedAt,
+            },
+            count: () => noticeMeasure(setup, "approved"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/notices/reject",
+      {
+        path: "/v1/engagement/notices/reject",
+        prepare: async (setup) => {
+          const seeded = await seedNotice(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              timeZone: NOTICE_ZONE,
+              id: seeded.id,
+              expectedUpdatedAt: seeded.updatedAt,
+              reason: "Synthetic reason",
+            },
+            count: () => noticeMeasure(setup, "rejected"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/notices/pin",
+      {
+        path: "/v1/engagement/notices/pin",
+        prepare: async (setup) => {
+          const seeded = await seedNotice(setup, { approved: true });
+          return {
+            body: { communitySlug: setup.slug, timeZone: NOTICE_ZONE, id: seeded.id },
+            count: () => noticeMeasure(setup, "pinned"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/notices/unpin",
+      {
+        path: "/v1/engagement/notices/unpin",
+        prepare: async (setup) => {
+          const seeded = await seedNotice(setup, { approved: true, pinned: true });
+          return {
+            body: { communitySlug: setup.slug, timeZone: NOTICE_ZONE, id: seeded.id },
+            count: () => noticeMeasure(setup, "pinned"),
+          };
+        },
+      },
+    ],
+    [
       "POST /v1/groups/create",
       {
         path: "/v1/groups/create",
@@ -2036,6 +2227,19 @@ describe("billing guard against a real database", () => {
         ports: () => {
           throw new Error("no S3 in this test");
         },
+      }),
+      // The notice routes never reach S3, so every one is exercised in full.
+      ...noticeRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        ports: (sql) => ({
+          notices: createNoticesRepository({ sql: sql as typeof app, now: () => now }),
+        }),
       }),
       ...groupsRoutes({
         checkout,
