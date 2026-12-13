@@ -2,19 +2,24 @@ import { newId, withUnscopedAppTransaction } from "@community-hub/db";
 import { openCommunityField } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { inboxFind, inboxList, locateRequest } from "../ops/index.js";
+import {
+  inboxFind,
+  inboxList,
+  locateRequest,
+  operatorAddMessage,
+  operatorCloseRequest,
+  operatorGetRequest,
+  operatorRemoveText,
+  type OperatorContext,
+} from "../ops/index.js";
 import {
   addMessage,
   closeRequest,
   createRequest,
   getRequest,
   listRequests,
-  operatorAddMessage,
-  operatorCloseRequest,
-  operatorGetRequest,
-  removeText,
+  removeStaffText,
   SupportError,
-  type OperatorContext,
   type RemoveTextTarget,
 } from "../public/index.js";
 import {
@@ -342,14 +347,10 @@ describe("an operator reads a request", () => {
       ).toBe("not_found");
       expect(
         await codeOf(a1, (tx) =>
-          removeText(
+          operatorRemoveText(
             tx,
-            { ...a1, now: T0 },
-            {
-              actor: "operator",
-              userId: operator,
-              target: { kind: "subject", requestId: target },
-            },
+            { ...a1, now: T0, operatorUserId: operator },
+            { target: { kind: "subject", requestId: target } },
           ),
         ),
       ).toBe("not_found");
@@ -371,14 +372,10 @@ describe("an operator reads a request", () => {
     ).toBe("not_found");
     expect(
       await codeOf(scope, (tx) =>
-        removeText(
+        operatorRemoveText(
           tx,
-          { ...scope, now: T0 },
-          {
-            actor: "operator",
-            userId: operator,
-            target: { kind: "subject", requestId: newId() },
-          },
+          { ...scope, now: T0, operatorUserId: operator },
+          { target: { kind: "subject", requestId: newId() } },
         ),
       ),
     ).toBe("not_found");
@@ -570,6 +567,21 @@ describe("statuses", () => {
 });
 
 describe("remove text", () => {
+  it("the staff removal cannot be made to act as an operator: an actor passed in is ignored", async () => {
+    const scope = await h.newScope();
+    const sender = newId();
+    const stranger = newId();
+    const made = await create(scope, sender, T0);
+    const forged = { userId: stranger, actor: "operator", target: subjectTarget(made.id) };
+    expect(
+      await codeOf(scope, (tx) => removeStaffText(tx, { ...scope, now: at(1000) }, forged)),
+    ).toBe("not_found");
+    const [row] = await h.directSql<{ subject: unknown; subject_removed_at: Date | null }[]>`
+      select subject, subject_removed_at from app.support_requests where id = ${made.id}::uuid`;
+    expect(row?.subject_removed_at).toBeNull();
+    expect(row?.subject).not.toBeNull();
+  }, 60_000);
+
   const subjectTarget = (requestId: string): RemoveTextTarget => ({ kind: "subject", requestId });
   const messageTarget = (requestId: string, messageId: string): RemoveTextTarget => ({
     kind: "message",
@@ -584,25 +596,17 @@ describe("remove text", () => {
     const [first] = await messageRows(scope.orgId, made.id);
 
     const subject = await h.inScope(scope, (tx) =>
-      removeText(
+      removeStaffText(
         tx,
         { ...scope, now: at(1000) },
-        {
-          actor: "staff",
-          userId: staff,
-          target: subjectTarget(made.id),
-        },
+        { userId: staff, target: subjectTarget(made.id) },
       ),
     );
     const message = await h.inScope(scope, (tx) =>
-      removeText(
+      removeStaffText(
         tx,
         { ...scope, now: at(2000) },
-        {
-          actor: "staff",
-          userId: staff,
-          target: messageTarget(made.id, first?.id ?? ""),
-        },
+        { userId: staff, target: messageTarget(made.id, first?.id ?? "") },
       ),
     );
     expect(subject).toEqual({ alreadyRemoved: false });
@@ -684,7 +688,7 @@ describe("remove text", () => {
     ] as const) {
       expect(
         await h.inScope(scope, (tx) =>
-          removeText(tx, { ...scope, now }, { actor: "operator", userId: operator, target }),
+          operatorRemoveText(tx, { ...scope, now, operatorUserId: operator }, { target }),
         ),
       ).toEqual({ alreadyRemoved: false });
     }
@@ -725,27 +729,19 @@ describe("remove text", () => {
     );
     expect(
       await codeOf(scope, (tx) =>
-        removeText(
+        removeStaffText(
           tx,
           { ...scope, now: at(2000) },
-          {
-            actor: "staff",
-            userId: owner,
-            target: messageTarget(made.id, answer?.id ?? ""),
-          },
+          { userId: owner, target: messageTarget(made.id, answer?.id ?? "") },
         ),
       ),
     ).toBe("not_found");
     expect(
       await codeOf(scope, (tx) =>
-        removeText(
+        removeStaffText(
           tx,
           { ...scope, now: at(2000) },
-          {
-            actor: "staff",
-            userId: colleague,
-            target: subjectTarget(made.id),
-          },
+          { userId: colleague, target: subjectTarget(made.id) },
         ),
       ),
     ).toBe("not_found");
@@ -770,15 +766,17 @@ describe("remove text", () => {
     for (const actor of ["staff", "operator"] as const) {
       expect(
         await codeOf(scope, (tx) =>
-          removeText(
-            tx,
-            { ...scope, now: at(2000) },
-            {
-              actor,
-              userId: actor === "staff" ? staff : operator,
-              target: messageTarget(one.id, twoMessage?.id ?? ""),
-            },
-          ),
+          actor === "staff"
+            ? removeStaffText(
+                tx,
+                { ...scope, now: at(2000) },
+                { userId: staff, target: messageTarget(one.id, twoMessage?.id ?? "") },
+              )
+            : operatorRemoveText(
+                tx,
+                { ...scope, now: at(2000), operatorUserId: operator },
+                { target: messageTarget(one.id, twoMessage?.id ?? "") },
+              ),
         ),
       ).toBe("not_found");
     }
@@ -798,20 +796,20 @@ describe("remove text", () => {
     const target = messageTarget(made.id, first?.id ?? "");
     expect(
       await h.inScope(scope, (tx) =>
-        removeText(tx, { ...scope, now: at(1000) }, { actor: "staff", userId: staff, target }),
+        removeStaffText(tx, { ...scope, now: at(1000) }, { userId: staff, target: target }),
       ),
     ).toEqual({ alreadyRemoved: false });
     expect(
       await h.inScope(scope, (tx) =>
-        removeText(tx, { ...scope, now: at(2000) }, { actor: "staff", userId: staff, target }),
+        removeStaffText(tx, { ...scope, now: at(2000) }, { userId: staff, target: target }),
       ),
     ).toEqual({ alreadyRemoved: true });
     expect(
       await h.inScope(scope, (tx) =>
-        removeText(
+        operatorRemoveText(
           tx,
-          { ...scope, now: at(3000) },
-          { actor: "operator", userId: operator, target },
+          { ...scope, now: at(3000), operatorUserId: operator },
+          { target: target },
         ),
       ),
     ).toEqual({ alreadyRemoved: true });
@@ -826,18 +824,14 @@ describe("remove text", () => {
     // The subject too.
     const subject = subjectTarget(made.id);
     await h.inScope(scope, (tx) =>
-      removeText(
-        tx,
-        { ...scope, now: at(4000) },
-        { actor: "staff", userId: staff, target: subject },
-      ),
+      removeStaffText(tx, { ...scope, now: at(4000) }, { userId: staff, target: subject }),
     );
     expect(
       await h.inScope(scope, (tx) =>
-        removeText(
+        operatorRemoveText(
           tx,
-          { ...scope, now: at(5000) },
-          { actor: "operator", userId: operator, target: subject },
+          { ...scope, now: at(5000), operatorUserId: operator },
+          { target: subject },
         ),
       ),
     ).toEqual({ alreadyRemoved: true });
@@ -855,14 +849,10 @@ describe("remove text", () => {
     );
     expect(
       await h.inScope(scope, (tx) =>
-        removeText(
+        removeStaffText(
           tx,
           { ...scope, now: at(2000) },
-          {
-            actor: "staff",
-            userId: staff,
-            target: subjectTarget(made.id),
-          },
+          { userId: staff, target: subjectTarget(made.id) },
         ),
       ),
     ).toEqual({ alreadyRemoved: false });

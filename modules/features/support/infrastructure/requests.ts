@@ -708,7 +708,30 @@ export type RemoveTextTarget =
 // message); an operator may remove any text of a request in this community. A message must belong
 // to the named request. Text already removed changes nothing, writes no audit row and answers
 // alreadyRemoved. Allowed on a closed request. The request's status and updated_at are not touched.
-export async function removeText(
+//
+// Two entry points share one body: removeStaffText (staff, public entry) can only ever act as staff and
+// enforces ownership; operatorRemoveText (ops entry) acts as an operator. Neither takes the actor.
+export async function removeStaffText(
+  tx: AppTransaction,
+  ctx: Pick<SupportContext, "orgId" | "communityId" | "now">,
+  input: { userId: string; target: RemoveTextTarget },
+): Promise<{ alreadyRemoved: boolean }> {
+  return removeTextAs(tx, ctx, { actor: "staff", userId: input.userId, target: input.target });
+}
+
+export async function operatorRemoveText(
+  tx: AppTransaction,
+  ctx: Pick<OperatorContext, "orgId" | "communityId" | "operatorUserId" | "now">,
+  input: { target: RemoveTextTarget },
+): Promise<{ alreadyRemoved: boolean }> {
+  return removeTextAs(tx, ctx, {
+    actor: "operator",
+    userId: ctx.operatorUserId,
+    target: input.target,
+  });
+}
+
+async function removeTextAs(
   tx: AppTransaction,
   ctx: Pick<SupportContext, "orgId" | "communityId" | "now">,
   input: { actor: "staff" | "operator"; userId: string; target: RemoveTextTarget },

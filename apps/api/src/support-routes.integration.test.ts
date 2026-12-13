@@ -18,11 +18,8 @@ import {
 } from "@community-hub/db/plaintext";
 import { startEmailOtp, verifyEmailOtp, type OtpMail } from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
-import {
-  operatorAddMessage,
-  SupportReceiptMailUnavailable,
-  type SupportReceiptMail,
-} from "@community-hub/support";
+import { SupportReceiptMailUnavailable, type SupportReceiptMail } from "@community-hub/support";
+import { operatorAddMessage } from "@community-hub/support/ops";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Role } from "./checkout.js";

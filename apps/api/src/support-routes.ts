@@ -27,7 +27,7 @@ import {
   createRequest,
   getRequest,
   listRequests,
-  removeText,
+  removeStaffText,
   SupportError,
   type RemovedMarker,
   type RequestSummary,
@@ -452,8 +452,7 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
       const { body, actor, scope } = prep;
 
       const named = await onNamedRequest(scope, actor.userId, (tx) =>
-        removeText(tx, contextFor(scope, actor.userId), {
-          actor: "staff",
+        removeStaffText(tx, contextFor(scope, actor.userId), {
           userId: actor.userId,
           target:
             body.target.kind === "subject"

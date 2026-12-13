@@ -22,17 +22,22 @@ import {
 } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import {
-  operatorAddMessage,
-  operatorCloseRequest,
-  operatorGetRequest,
   parseMessage,
-  removeText,
   SupportError,
-  type OperatorContext,
   type RemovedMarker,
   type SupportReceiptMail,
 } from "@community-hub/support";
-import { inboxFind, inboxList, locateRequest, type InboxRow } from "@community-hub/support/ops";
+import {
+  inboxFind,
+  inboxList,
+  locateRequest,
+  operatorAddMessage,
+  operatorCloseRequest,
+  operatorGetRequest,
+  operatorRemoveText,
+  type InboxRow,
+  type OperatorContext,
+} from "@community-hub/support/ops";
 
 import type { Checkout } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
@@ -486,9 +491,7 @@ export function opsSupportRoutes(deps: OpsSupportDeps, guard: OpsGuardDeps): Gat
           const context = contextFor(located.scope, operator);
           await deps.appCheckout("app", (app) =>
             withAppTransaction(app, located.scope, (tx) =>
-              removeText(tx, context, {
-                actor: "operator",
-                userId: operator.userId,
+              operatorRemoveText(tx, context, {
                 target:
                   body.target.kind === "subject"
                     ? { kind: "subject", requestId: located.requestId }

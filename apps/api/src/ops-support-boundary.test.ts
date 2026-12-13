@@ -61,9 +61,14 @@ describe("the ops support import boundary", () => {
     expect(files.some((file) => file.path === ROUTE_FILE)).toBe(true);
   });
 
-  it("only the ops support route file imports @community-hub/support/ops", () => {
+  it("only the ops support route file imports @community-hub/support/ops (tests may seed through it)", () => {
     const importers = files
-      .filter((file) => file.path !== SELF && file.text.includes("@community-hub/support/ops"))
+      .filter(
+        (file) =>
+          file.path !== SELF &&
+          !TEST_FILE.test(file.path) &&
+          file.text.includes("@community-hub/support/ops"),
+      )
       .map((file) => file.path);
     expect(importers).toEqual([ROUTE_FILE]);
   });
