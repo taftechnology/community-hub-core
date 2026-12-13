@@ -17,32 +17,41 @@ import {
   Skeleton,
   StatCard,
   StatusBadge,
-  type StatusBadgeTone,
   Textarea,
 } from "@community-hub/ui";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { useCommunity } from "./community";
+import { NoticeForm } from "./notice-form";
+import { NoticeView } from "./notice-view";
 import {
+  APPROVAL_LABELS,
+  APPROVAL_TONES,
   approveNotice,
+  CATEGORY_LABELS,
+  codePoints,
   deleteNotices,
   duplicateNotice,
   exportNotices,
+  type Failure,
+  failureText,
+  formatNoticeDate,
   type IsCurrent,
   listNotices,
   NOTICE_CATEGORIES,
+  NOTICE_MESSAGES,
   NOTICE_REASON_MAX,
   NOTICE_STATUSES,
-  type NoticeApproval,
-  type NoticeCategory,
   type NoticeDetail,
-  type NoticePriority,
   type NoticeRow,
   type NoticesList,
-  type NoticeStatus,
   type Outcome,
   pinNotice,
+  PRIORITY_LABELS,
+  PRIORITY_TONES,
   rejectNotice,
+  STATUS_LABELS,
+  STATUS_TONES,
   unpinNotice,
   viewNotice,
 } from "./notices-api";
@@ -60,10 +69,7 @@ import { ScreenTitle } from "./screen-title";
 const TEXT = {
   title: "Notice Board",
   subtitle: "Manage community notices and announcements",
-  offline: "You seem to be offline. Check your connection and try again.",
-  stale: "This notice was changed by someone else. Reload to see the latest.",
-  forbidden: "You do not have permission to do that.",
-  gone: "This notice no longer exists.",
+  ...NOTICE_MESSAGES,
   tooMany: "Too many notices to export at once. Narrow the filters.",
   loadFailed: "Notices could not be loaded",
   exportFailed: "The notices could not be exported. Try again.",
@@ -71,87 +77,16 @@ const TEXT = {
   deleteFailed: "The notices could not be deleted. Try again.",
 } as const;
 
-const CATEGORY_LABELS: Readonly<Record<NoticeCategory, string>> = {
-  announcement: "Announcement",
-  ministry: "Ministry",
-  facility: "Facility",
-  event: "Event",
-  general: "General",
-  emergency: "Emergency",
-};
-
-const PRIORITY_LABELS: Readonly<Record<NoticePriority, string>> = {
-  high: "High",
-  medium: "Medium",
-  low: "Low",
-};
-
-const STATUS_LABELS: Readonly<Record<NoticeStatus, string>> = {
-  pending: "Pending",
-  rejected: "Rejected",
-  scheduled: "Scheduled",
-  live: "Live",
-  expired: "Expired",
-  inactive: "Inactive",
-};
-
-const APPROVAL_LABELS: Readonly<Record<NoticeApproval, string>> = {
-  pending: "Pending",
-  approved: "Approved",
-  rejected: "Rejected",
-};
-
-const STATUS_TONES: Readonly<Record<NoticeStatus, StatusBadgeTone>> = {
-  pending: "warning",
-  rejected: "danger",
-  scheduled: "neutral",
-  live: "success",
-  expired: "neutral",
-  inactive: "neutral",
-};
-
-const APPROVAL_TONES: Readonly<Record<NoticeApproval, StatusBadgeTone>> = {
-  pending: "warning",
-  approved: "success",
-  rejected: "danger",
-};
-
-const PRIORITY_TONES: Readonly<Record<NoticePriority, StatusBadgeTone>> = {
-  high: "danger",
-  medium: "warning",
-  low: "neutral",
-};
-
-const DATE_FORMAT = new Intl.DateTimeFormat("en-AU", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-  timeZone: "UTC",
-});
-
-/** "2026-01-05" reads "5 Jan 2026". The date has no time zone, so it is read as UTC and shown as UTC. */
-export function formatNoticeDate(value: string): string {
-  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
-  if (match === null) {
-    return value;
-  }
-  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
-  return Number.isNaN(date.getTime()) ? value : DATE_FORMAT.format(date);
-}
-
-function codePoints(value: string): number {
-  let length = 0;
-  for (const _ of value) {
-    void _;
-    length += 1;
-  }
-  return length;
-}
-
 type Mode =
   | { readonly kind: "list" }
-  | { readonly kind: "view"; readonly notice: NoticeDetail }
+  | { readonly kind: "view"; readonly notice: NoticeDetail; readonly message?: string }
   | { readonly kind: "form"; readonly editingId: string | null };
+
+// Which screen is showing belongs to one community: a mode held for another community is the list.
+interface ModeState {
+  readonly key: string;
+  readonly mode: Mode;
+}
 
 type LoadState =
   | { readonly kind: "loading" }
@@ -171,24 +106,6 @@ interface QueryState {
   readonly category: string;
   readonly status: string;
   readonly page: number;
-}
-
-type Failure = Extract<Outcome<unknown>, { kind: "failed" | "unavailable" }>;
-
-function failureText(outcome: Failure, fallback: string): string {
-  if (outcome.kind === "unavailable") {
-    return TEXT.offline;
-  }
-  if (outcome.status === 409 && outcome.error === "stale") {
-    return TEXT.stale;
-  }
-  if (outcome.status === 403) {
-    return TEXT.forbidden;
-  }
-  if (outcome.status === 404) {
-    return TEXT.gone;
-  }
-  return fallback;
 }
 
 // The notice changed, or went, or is no longer the caller's to change: what the screen shows is
@@ -237,7 +154,18 @@ export function NoticesPage() {
   const query = queryState.key === communityKey ? queryState : fresh;
 
   const [reloadKey, setReloadKey] = useState(0);
-  const [mode, setMode] = useState<Mode>({ kind: "list" });
+  const [modeState, setModeState] = useState<ModeState>({
+    key: communityKey,
+    mode: { kind: "list" },
+  });
+  // A screen held for another community is the list, in the very render that sees the change, so
+  // a form or a page for a notice of the old community is never mounted in the new one.
+  const mode: Mode = modeState.key === communityKey ? modeState.mode : { kind: "list" };
+  function setMode(next: Mode) {
+    setModeState({ key: communityKey, mode: next });
+  }
+  const titleRef = useRef<HTMLHeadingElement>(null);
+  const [titleFocus, setTitleFocus] = useState(0);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
@@ -274,7 +202,7 @@ export function NoticesPage() {
     generations.write += 1;
     generations.export += 1;
     generations.view += 1;
-    setMode({ kind: "list" });
+    setModeState({ key: communityKey, mode: { kind: "list" } });
     setLoad({ kind: "loading" });
     setSelected(new Set());
     setPendingDelete(null);
@@ -351,6 +279,14 @@ export function NoticesPage() {
   const reload = useCallback(() => {
     setReloadKey((key) => key + 1);
   }, []);
+
+  // After a save the list comes back and the page title takes focus, so a keyboard or screen
+  // reader user lands at the top of the screen they were sent to.
+  useEffect(() => {
+    if (titleFocus > 0) {
+      titleRef.current?.focus();
+    }
+  }, [titleFocus]);
 
   function changeQuery(patch: Partial<Omit<QueryState, "key">>) {
     setQueryState({ ...query, ...patch, key: communityKey });
@@ -544,24 +480,25 @@ export function NoticesPage() {
     return (
       <div className="flex flex-col gap-4">
         <ScreenTitle>{TEXT.title}</ScreenTitle>
-        <Panel title={mode.notice.title}>
-          <div className="flex flex-wrap items-center gap-2">
-            <StatusBadge tone={STATUS_TONES[mode.notice.status]}>
-              {STATUS_LABELS[mode.notice.status]}
-            </StatusBadge>
-          </div>
-          <dl className="m-0 grid gap-1">
-            <dt className="text-sm text-muted-foreground">Views</dt>
-            <dd className="m-0 text-base font-semibold text-foreground">
-              {String(mode.notice.views)}
-            </dd>
-          </dl>
-          <div>
-            <Button type="button" variant="outline" onClick={leaveMode}>
-              Back to notices
-            </Button>
-          </div>
-        </Panel>
+        <NoticeView
+          key={mode.notice.id}
+          communitySlug={communitySlug}
+          notice={mode.notice}
+          {...(mode.message !== undefined ? { message: mode.message } : {})}
+          canManage={canManage}
+          canApprove={canApprove}
+          onBack={leaveMode}
+          onEdit={(id) => {
+            setMode({ kind: "form", editingId: id });
+          }}
+          onOpen={(notice) => {
+            setMode({ kind: "view", notice, message: "Notice duplicated" });
+          }}
+          onDeleted={() => {
+            setMessage("Notice deleted");
+            leaveMode();
+          }}
+        />
       </div>
     );
   }
@@ -570,12 +507,19 @@ export function NoticesPage() {
     return (
       <div className="flex flex-col gap-4">
         <ScreenTitle>{TEXT.title}</ScreenTitle>
-        <p>The notice form is not available yet.</p>
-        <div>
-          <Button type="button" variant="outline" onClick={leaveMode}>
-            Back to notices
-          </Button>
-        </div>
+        <NoticeForm
+          key={mode.editingId ?? "new"}
+          communitySlug={communitySlug}
+          editingId={mode.editingId}
+          canApprove={canApprove}
+          onSaved={() => {
+            setProblem(null);
+            setMessage("Notice saved");
+            setTitleFocus((count) => count + 1);
+            leaveMode();
+          }}
+          onCancel={leaveMode}
+        />
       </div>
     );
   }
@@ -742,7 +686,7 @@ export function NoticesPage() {
 
   return (
     <div className="flex flex-col gap-4">
-      <ScreenTitle>{TEXT.title}</ScreenTitle>
+      <ScreenTitle ref={titleRef}>{TEXT.title}</ScreenTitle>
       <p className="m-0 text-sm text-muted-foreground">{TEXT.subtitle}</p>
 
       <div className="flex flex-wrap gap-2">

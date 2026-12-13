@@ -1,3 +1,5 @@
+import type { StatusBadgeTone } from "@community-hub/ui";
+
 import { post } from "./api";
 import { browserTimeZone } from "./bulletins-api";
 
@@ -31,6 +33,126 @@ export const NOTICE_STATUSES = [
 export type NoticeStatus = (typeof NOTICE_STATUSES)[number];
 
 export const NOTICE_REASON_MAX = 500;
+export const NOTICE_TITLE_MAX = 30;
+export const NOTICE_LINK_MAX = 2_048;
+/** The description after the editor has written it: what the database accepts. */
+export const NOTICE_HTML_MAX = 20_000;
+
+export const CATEGORY_LABELS: Readonly<Record<NoticeCategory, string>> = {
+  announcement: "Announcement",
+  ministry: "Ministry",
+  facility: "Facility",
+  event: "Event",
+  general: "General",
+  emergency: "Emergency",
+};
+
+export const PRIORITY_LABELS: Readonly<Record<NoticePriority, string>> = {
+  high: "High",
+  medium: "Medium",
+  low: "Low",
+};
+
+export const STATUS_LABELS: Readonly<Record<NoticeStatus, string>> = {
+  pending: "Pending",
+  rejected: "Rejected",
+  scheduled: "Scheduled",
+  live: "Live",
+  expired: "Expired",
+  inactive: "Inactive",
+};
+
+export const APPROVAL_LABELS: Readonly<Record<NoticeApproval, string>> = {
+  pending: "Pending",
+  approved: "Approved",
+  rejected: "Rejected",
+};
+
+export const STATUS_TONES: Readonly<Record<NoticeStatus, StatusBadgeTone>> = {
+  pending: "warning",
+  rejected: "danger",
+  scheduled: "neutral",
+  live: "success",
+  expired: "neutral",
+  inactive: "neutral",
+};
+
+export const APPROVAL_TONES: Readonly<Record<NoticeApproval, StatusBadgeTone>> = {
+  pending: "warning",
+  approved: "success",
+  rejected: "danger",
+};
+
+export const PRIORITY_TONES: Readonly<Record<NoticePriority, StatusBadgeTone>> = {
+  high: "danger",
+  medium: "warning",
+  low: "neutral",
+};
+
+/** Words every Notice Board screen shows for the answers every call can come back with. */
+export const NOTICE_MESSAGES = {
+  offline: "You seem to be offline. Check your connection and try again.",
+  stale: "This notice was changed by someone else. Reload to see the latest.",
+  forbidden: "You do not have permission to do that.",
+  gone: "This notice no longer exists.",
+} as const;
+
+const DATE_FORMAT = new Intl.DateTimeFormat("en-AU", {
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  timeZone: "UTC",
+});
+
+/** "2026-01-05" reads "5 Jan 2026". The date has no time zone, so it is read as UTC and shown as UTC. */
+export function formatNoticeDate(value: string): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (match === null) {
+    return value;
+  }
+  const date = new Date(Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3])));
+  return Number.isNaN(date.getTime()) ? value : DATE_FORMAT.format(date);
+}
+
+/** An instant (a created or approved time) as a date in the viewer's zone: "5 Jan 2026". */
+export function formatNoticeInstant(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat("en-AU", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    timeZone: browserTimeZone(),
+  }).format(date);
+}
+
+/** An instant with its time, in the viewer's zone: "5 Jan 2026, 3:04 pm". */
+export function formatNoticeMoment(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  return new Intl.DateTimeFormat("en-AU", {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZone: browserTimeZone(),
+  }).format(date);
+}
+
+/** Code points, the way the database counts a title. */
+export function codePoints(value: string): number {
+  let length = 0;
+  for (const _ of value) {
+    void _;
+    length += 1;
+  }
+  return length;
+}
 
 export interface NoticeRow {
   readonly id: string;
@@ -57,6 +179,18 @@ export interface NoticeDetail extends NoticeRow {
   readonly link: string | null;
   readonly approvedAt: string | null;
   readonly rejectReason: string | null;
+}
+
+/** What the form sends. There is no approval, status, author, pin or views field, by design. */
+export interface NoticeInput {
+  readonly title: string;
+  readonly html: string;
+  readonly link: string | null;
+  readonly category: NoticeCategory;
+  readonly priority: NoticePriority;
+  readonly publishDate: string;
+  readonly expiryDate: string | null;
+  readonly isActive: boolean;
 }
 
 export interface NoticeStats {
@@ -154,6 +288,25 @@ function isDeleted(value: unknown): value is { deleted: number } {
   return isRecord(value) && typeof value.deleted === "number";
 }
 
+export type Failure = Extract<Outcome<unknown>, { kind: "failed" | "unavailable" }>;
+
+/** The words for an answer that was not a success; `fallback` is for any other failure. */
+export function failureText(outcome: Failure, fallback: string): string {
+  if (outcome.kind === "unavailable") {
+    return NOTICE_MESSAGES.offline;
+  }
+  if (outcome.status === 409 && outcome.error === "stale") {
+    return NOTICE_MESSAGES.stale;
+  }
+  if (outcome.status === 403) {
+    return NOTICE_MESSAGES.forbidden;
+  }
+  if (outcome.status === 404) {
+    return NOTICE_MESSAGES.gone;
+  }
+  return fallback;
+}
+
 function errorCode(parsed: unknown): string | null {
   return isRecord(parsed) && typeof parsed.error === "string" ? parsed.error : null;
 }
@@ -212,6 +365,30 @@ export const listNotices = (
     "list",
     { communitySlug, timeZone: browserTimeZone(), ...filterFields(filters), page },
     isList,
+    isCurrent,
+  );
+
+/**
+ * Reads one notice and counts nothing: the edit form and every reload after a save, an approval or
+ * a pin use this. Only `viewNotice` (opening the page from the list) counts a view.
+ */
+export const getNotice = (communitySlug: string, id: string, isCurrent: IsCurrent) =>
+  call("get", { communitySlug, timeZone: browserTimeZone(), id }, isDetail, isCurrent);
+
+export const createNotice = (communitySlug: string, input: NoticeInput, isCurrent: IsCurrent) =>
+  call("create", { communitySlug, timeZone: browserTimeZone(), ...input }, isDetail, isCurrent);
+
+export const updateNotice = (
+  communitySlug: string,
+  id: string,
+  expectedUpdatedAt: string,
+  input: NoticeInput,
+  isCurrent: IsCurrent,
+) =>
+  call(
+    "update",
+    { communitySlug, timeZone: browserTimeZone(), id, expectedUpdatedAt, ...input },
+    isDetail,
     isCurrent,
   );
 
