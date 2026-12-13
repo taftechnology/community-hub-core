@@ -716,3 +716,8 @@ export const SUPPORT_PASSKEY_FAILED_MESSAGE = "That passkey check didn't work. T
 export const SUPPORT_NOT_FOUND_MESSAGE = "We couldn't find that request.";
 export const SUPPORT_NOT_OPENED_MESSAGE = "Open the request before removing its text.";
 export const SUPPORT_REQUEST_CLOSED_MESSAGE = "This request was closed. Reload to see it.";
+
+// The shell: sidebar, header and the menu on narrow screens (spec 2026-12-13-ops-console-restyle).
+export const SIDEBAR_LABEL = "Operations";
+export const SIDEBAR_SITE_TITLE = "Community Hub operations";
+export const MENU_BUTTON_LABEL = "Menu";

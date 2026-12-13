@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   createHashRouter,
+  Link,
   Navigate,
   Outlet,
   RouterProvider,
   useLocation,
   useParams,
 } from "react-router";
-import { Alert, Button } from "@community-hub/ui";
+import { Alert, AppShell, AppSidebar, Button, Drawer, type SidebarItem } from "@community-hub/ui";
 
 import { createApi } from "./api.js";
 import {
@@ -25,11 +26,15 @@ import {
   CHECKING_SESSION_MESSAGE,
   COMMUNITY_TYPES_HEADING,
   GENERIC_ERROR_MESSAGE,
+  MENU_BUTTON_LABEL,
   NAV_DIRECTORY_LABEL,
   OPERATORS_HEADING,
+  OPERATORS_ROLE_NAMES,
   PRICES_HEADING,
   RESET_HEADING,
   SESSION_ENDED_MESSAGE,
+  SIDEBAR_LABEL,
+  SIDEBAR_SITE_TITLE,
   SUPPORT_NAV_LABEL,
   SETUP_HEADING,
   SIGN_OUT_BUTTON_LABEL,
@@ -150,6 +155,39 @@ function canViewSupportFrom(body: unknown): boolean {
     switchedOn &&
     (grants(body, ADMIN_ROLE, "ops.support.view") || grants(body, SUPPORT_ROLE, "ops.support.view"))
   );
+}
+
+// The operator's platform roles, as `GET /v1/ops/me` lists them. Anything that is not a list of
+// strings reads as no roles.
+function rolesFrom(body: unknown): string[] {
+  if (typeof body !== "object" || body === null) {
+    return [];
+  }
+  const { roles } = body as { roles?: unknown };
+  return Array.isArray(roles) ? roles.filter((r): r is string => typeof r === "string") : [];
+}
+
+function roleNames(roles: readonly string[]): string {
+  return roles.map((role) => OPERATORS_ROLE_NAMES[role] ?? role).join(", ");
+}
+
+// The item that is current for a path: a screen reached from a list keeps that list's item.
+function activeIdFor(pathname: string): string | undefined {
+  const table: Array<[string, string]> = [
+    ["/community-types", "community-types"],
+    ["/billing/prices", "prices"],
+    ["/support", "support"],
+    ["/second-factor-reset", "reset"],
+    ["/second-factor-setup-code", "setup-code"],
+    ["/operators", "operators"],
+    ["/audit", "audit"],
+    ["/organisations", "directory"],
+    ["/communities", "directory"],
+  ];
+  if (pathname === "/") {
+    return "directory";
+  }
+  return table.find(([prefix]) => pathname === prefix || pathname.startsWith(`${prefix}/`))?.[1];
 }
 
 function NewCommunityRoute({ deps }: { deps: OpsDeps }) {
@@ -333,6 +371,8 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   const [operatorCaps, setOperatorCaps] = useState<OperatorCaps | undefined>(undefined);
   const [billingCaps, setBillingCaps] = useState<BillingCaps | undefined>(undefined);
   const [canViewSupport, setCanViewSupport] = useState<boolean | undefined>(undefined);
+  const [roles, setRoles] = useState<string[] | undefined>(undefined);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [isSignOutPending, setIsSignOutPending] = useState(false);
   const location = useLocation();
 
@@ -352,6 +392,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       setOperatorCaps(operatorCapsFrom(res.body));
       setBillingCaps(billingCapsFrom(res.body));
       setCanViewSupport(canViewSupportFrom(res.body));
+      setRoles(rolesFrom(res.body));
       setStatus("signed-in");
     } else if (res.kind === "ended" || (res.kind === "response" && res.status === 401)) {
       setStatus("signed-out");
@@ -380,6 +421,8 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     setOperatorCaps(undefined);
     setBillingCaps(undefined);
     setCanViewSupport(undefined);
+    setRoles(undefined);
+    setDrawerOpen(false);
   }, []);
 
   // After a sign-in the roles are not known yet: read them once. If they cannot be read, the reset
@@ -392,7 +435,8 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         communityCaps !== undefined &&
         operatorCaps !== undefined &&
         billingCaps !== undefined &&
-        canViewSupport !== undefined)
+        canViewSupport !== undefined &&
+        roles !== undefined)
     ) {
       return;
     }
@@ -406,6 +450,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         setOperatorCaps(ok ? operatorCapsFrom(res.body) : NO_OPERATOR_CAPS);
         setBillingCaps(ok ? billingCapsFrom(res.body) : NO_BILLING);
         setCanViewSupport(ok && canViewSupportFrom(res.body));
+        setRoles(ok ? rolesFrom(res.body) : []);
       }
     });
     return () => {
@@ -419,6 +464,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     operatorCaps,
     billingCaps,
     canViewSupport,
+    roles,
     sessionClient,
   ]);
 
@@ -483,80 +529,151 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     ],
   );
 
+  const checking =
+    (status === "unknown" || status === "checking") && location.pathname !== "/enrol";
+  const showOutlet =
+    (status !== "unknown" && status !== "checking" && status !== "failed") ||
+    location.pathname === "/enrol";
+
+  const items: SidebarItem[] = [
+    { id: "directory", label: NAV_DIRECTORY_LABEL, href: "/", heading: "Communities" },
+    {
+      id: "community-types",
+      label: COMMUNITY_TYPES_HEADING,
+      href: "/community-types",
+      heading: "Communities",
+    },
+    ...(billingCaps?.view === true
+      ? [
+          {
+            id: "prices",
+            label: PRICES_HEADING,
+            href: "/billing/prices",
+            heading: "Communities" as const,
+          },
+        ]
+      : []),
+    ...(canViewSupport === true
+      ? [{ id: "support", label: SUPPORT_NAV_LABEL, href: "/support", heading: "Support" as const }]
+      : []),
+    ...(canResetSecondFactor === true
+      ? [
+          {
+            id: "reset",
+            label: RESET_HEADING,
+            href: "/second-factor-reset",
+            heading: "Support" as const,
+          },
+        ]
+      : []),
+    ...(canIssueSetupCode === true
+      ? [
+          {
+            id: "setup-code",
+            label: SETUP_HEADING,
+            href: "/second-factor-setup-code",
+            heading: "Support" as const,
+          },
+        ]
+      : []),
+    ...(operatorCaps?.view === true
+      ? [
+          {
+            id: "operators",
+            label: OPERATORS_HEADING,
+            href: "/operators",
+            heading: "Access" as const,
+          },
+        ]
+      : []),
+    ...(operatorCaps?.audit === true
+      ? [{ id: "audit", label: AUDIT_HEADING, href: "/audit", heading: "Access" as const }]
+      : []),
+  ];
+  const activeId = activeIdFor(location.pathname);
+
+  const sidebar = (inDrawer: boolean) => (
+    <AppSidebar
+      items={items}
+      footer={[]}
+      {...(activeId !== undefined ? { activeId } : {})}
+      siteTitle={SIDEBAR_SITE_TITLE}
+      label={SIDEBAR_LABEL}
+      showGroupHeadings
+      renderLink={(item, props) => (
+        <Link
+          to={item.href!}
+          {...props}
+          {...(inDrawer ? { onClick: () => setDrawerOpen(false) } : {})}
+        >
+          {item.label}
+        </Link>
+      )}
+    />
+  );
+
+  const roleText = roles !== undefined && roles.length > 0 ? roleNames(roles) : "";
+
+  const topBar = (
+    <header className="flex min-h-(--ch-size-top-bar) items-center gap-3 border-b border-border bg-background px-4 py-2">
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        className="lg:hidden"
+        aria-expanded={drawerOpen}
+        onClick={() => setDrawerOpen(true)}
+      >
+        {MENU_BUTTON_LABEL}
+      </Button>
+      <span className="ml-auto truncate text-sm text-muted-foreground">{roleText}</span>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        disabled={isSignOutPending}
+        onClick={handleSignOut}
+      >
+        {SIGN_OUT_BUTTON_LABEL}
+      </Button>
+    </header>
+  );
+
+  const drawer = (
+    <Drawer
+      open={drawerOpen}
+      onOpenChange={setDrawerOpen}
+      label={MENU_BUTTON_LABEL}
+      finalFocus={() => document.querySelector<HTMLElement>("h1") ?? true}
+    >
+      {sidebar(true)}
+    </Drawer>
+  );
+
+  if (status === "signed-in") {
+    return (
+      <AuthProvider value={authValue}>
+        <AppShell sidebar={sidebar(false)} topBar={topBar} drawer={drawer}>
+          <div
+            className={`mx-auto w-full ${NARROW_PATHS.has(location.pathname) ? "max-w-lg" : "max-w-5xl"}`}
+          >
+            <Outlet />
+          </div>
+        </AppShell>
+      </AuthProvider>
+    );
+  }
+
   return (
     <AuthProvider value={authValue}>
       <div className="min-h-screen bg-background text-foreground">
         <header className="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-2">
-          <span className="font-semibold text-foreground">Community Hub operations</span>
-          {status === "signed-in" && (
-            <nav className="flex flex-wrap items-center gap-4">
-              <a href="#/" className="text-sm font-medium text-foreground hover:underline">
-                {NAV_DIRECTORY_LABEL}
-              </a>
-              <a
-                href="#/community-types"
-                className="text-sm font-medium text-foreground hover:underline"
-              >
-                {COMMUNITY_TYPES_HEADING}
-              </a>
-              {canViewSupport === true && (
-                <a href="#/support" className="text-sm font-medium text-foreground hover:underline">
-                  {SUPPORT_NAV_LABEL}
-                </a>
-              )}
-              {operatorCaps?.view === true && (
-                <a
-                  href="#/operators"
-                  className="text-sm font-medium text-foreground hover:underline"
-                >
-                  {OPERATORS_HEADING}
-                </a>
-              )}
-              {billingCaps?.view === true && (
-                <a
-                  href="#/billing/prices"
-                  className="text-sm font-medium text-foreground hover:underline"
-                >
-                  {PRICES_HEADING}
-                </a>
-              )}
-              {operatorCaps?.audit === true && (
-                <a href="#/audit" className="text-sm font-medium text-foreground hover:underline">
-                  {AUDIT_HEADING}
-                </a>
-              )}
-              {canResetSecondFactor === true && (
-                <a
-                  href="#/second-factor-reset"
-                  className="text-sm font-medium text-foreground hover:underline"
-                >
-                  {RESET_HEADING}
-                </a>
-              )}
-              {canIssueSetupCode === true && (
-                <a
-                  href="#/second-factor-setup-code"
-                  className="text-sm font-medium text-foreground hover:underline"
-                >
-                  {SETUP_HEADING}
-                </a>
-              )}
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={isSignOutPending}
-                onClick={handleSignOut}
-              >
-                {SIGN_OUT_BUTTON_LABEL}
-              </Button>
-            </nav>
-          )}
+          <span className="font-semibold text-foreground">{SIDEBAR_SITE_TITLE}</span>
         </header>
         <main
           className={`mx-auto p-6 ${NARROW_PATHS.has(location.pathname) ? "max-w-lg" : "max-w-5xl"}`}
         >
-          {(status === "unknown" || status === "checking") && location.pathname !== "/enrol" && (
+          {checking && (
             <p role="status" className="text-sm text-muted-foreground">
               {CHECKING_SESSION_MESSAGE}
             </p>
@@ -573,8 +690,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
               </div>
             </div>
           )}
-          {((status !== "unknown" && status !== "checking" && status !== "failed") ||
-            location.pathname === "/enrol") && <Outlet />}
+          {showOutlet && <Outlet />}
         </main>
       </div>
     </AuthProvider>
