@@ -32,7 +32,7 @@ const DATE_TIME_SECONDS = new Intl.DateTimeFormat("en-AU", {
 });
 
 // Some browsers put U+202F before "am"; one plain space everywhere.
-function plain(text: string): string {
+export function plain(text: string): string {
   return text.replace(/\s/g, " ");
 }
 

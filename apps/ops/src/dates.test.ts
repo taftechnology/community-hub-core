@@ -3,7 +3,7 @@
 process.env.TZ = "America/New_York";
 
 import { describe, expect, it } from "vitest";
-import { formatDate, formatDateTime, formatDateTimeSeconds } from "./dates.js";
+import { formatDate, formatDateTime, formatDateTimeSeconds, plain } from "./dates.js";
 
 const MORNING = "2026-12-13T00:41:01Z";
 const NEAR_MIDNIGHT = "2026-12-13T14:30:00Z";
@@ -32,6 +32,12 @@ describe("ops dates", () => {
       expect(text).toMatch(/ pm$/);
       expect(text).not.toMatch(/[^\S ]/);
     }
+  });
+
+  it("turns a narrow no-break space and a no-break space into a plain space", () => {
+    expect(plain("11:41\u202Fam")).toBe("11:41 am");
+    expect(plain("13\u00A0Dec")).toBe("13 Dec");
+    expect(plain("a b")).toBe("a b");
   });
 
   it("gives the fallback for an unreadable value, nothing by default", () => {
