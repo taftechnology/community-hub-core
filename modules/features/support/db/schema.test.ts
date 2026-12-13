@@ -74,6 +74,9 @@ describe("support schema", () => {
       "created_at",
       "updated_at",
       "closed_at",
+      // Added by 0038 (an operator can remove text; removal is one way).
+      "subject_removed_at",
+      "subject_removed_by_kind",
     ]);
     expect(messageNames).toEqual([
       "org_id",
@@ -84,15 +87,30 @@ describe("support schema", () => {
       "author_user_id",
       "body",
       "created_at",
+      "removed_at",
+      "removed_by_kind",
     ]);
+    expect(requests.subject.notNull).toBe(false);
+    expect(messages.body.notNull).toBe(false);
     expect(requests.subject.getSQLType()).toBe("bytea");
     expect(messages.body.getSQLType()).toBe("bytea");
     expect(labelOf(requests.subject)).toBe("support.requests.subject");
     expect(labelOf(messages.body)).toBe("support.request_messages.body");
 
     const sql = supportMigrationSql();
-    expect(columnNames(sql, "support_requests")).toEqual(requestNames);
-    expect(columnNames(sql, "support_request_messages")).toEqual(messageNames);
+    // 0036 created the first columns; 0038 appended the removal markers, so the created columns are
+    // the leading ones of the schema and the last ones are added by 0038.
+    expect(columnNames(sql, "support_requests")).toEqual(requestNames.slice(0, -2));
+    expect(columnNames(sql, "support_request_messages")).toEqual(messageNames.slice(0, -2));
+    const later = readFileSync(path.join(DRIZZLE, "0038_support_operator.sql"), "utf8");
+    for (const column of [
+      'ALTER TABLE "app"."support_requests" ADD COLUMN "subject_removed_at"',
+      'ALTER TABLE "app"."support_requests" ADD COLUMN "subject_removed_by_kind"',
+      'ALTER TABLE "app"."support_request_messages" ADD COLUMN "removed_at"',
+      'ALTER TABLE "app"."support_request_messages" ADD COLUMN "removed_by_kind"',
+    ]) {
+      expect(later).toContain(column);
+    }
   });
 
   it("gives no timestamp a default", () => {

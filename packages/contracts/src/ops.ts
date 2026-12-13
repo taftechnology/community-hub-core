@@ -520,6 +520,10 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   tax_settings_change: "GST settings changed",
   tax_rate_apply: "GST rate applied",
   setup_fee_mark_paid: "Setup fee marked paid",
+  support_request_open: "Support request opened",
+  support_request_answer: "Support request answered",
+  support_request_close: "Support request closed",
+  support_text_remove: "Support text removed",
 };
 
 export function operatorActionLabel(action: string): string {

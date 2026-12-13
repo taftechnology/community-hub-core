@@ -25,15 +25,6 @@ export interface SupportSchemaRefs {
 }
 
 export function supportTables(app: PgSchema, refs: SupportSchemaRefs) {
-  // The wrapper keeps .notNull() off the encrypted column in the table definitions, which the
-  // encrypted-column lint would otherwise report (the same workaround as life_events in people).
-  const requiredEncrypted = {
-    encryptedColumn: <TName extends string, TLabel extends string>(
-      name: TName,
-      config: { label: TLabel },
-    ) => refs.encryptedColumn(name, config).notNull(),
-  };
-
   const supportRequests = app
     .table(
       "support_requests",
@@ -47,13 +38,15 @@ export function supportTables(app: PgSchema, refs: SupportSchemaRefs) {
         category: text("category").notNull(),
         status: text("status").notNull(),
         // Sealed under the community key by the repository. Never filtered, sorted or aggregated.
-        subject: requiredEncrypted.encryptedColumn("subject", {
-          label: "support.requests.subject",
-        }),
+        // Null only once the text is removed (subject_removed_at is then set).
+        subject: refs.encryptedColumn("subject", { label: "support.requests.subject" }),
         // The repository writes every timestamp from its injected clock, so none has a default.
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
         updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
         closedAt: timestamp("closed_at", { withTimezone: true, mode: "date" }),
+        // Set when the subject is removed (the ciphertext is deleted, not hidden), from the injected clock.
+        subjectRemovedAt: timestamp("subject_removed_at", { withTimezone: true, mode: "date" }),
+        subjectRemovedByKind: text("subject_removed_by_kind"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -71,7 +64,7 @@ export function supportTables(app: PgSchema, refs: SupportSchemaRefs) {
           "support_requests_category",
           sql`${t.category} in ('question', 'problem', 'access', 'billing', 'other')`,
         ),
-        check("support_requests_status", sql`${t.status} in ('open', 'closed')`),
+        check("support_requests_status", sql`${t.status} in ('open', 'answered', 'closed')`),
         check(
           "support_requests_closed_at",
           sql`(${t.status} = 'closed') = (${t.closedAt} is not null)`,
@@ -81,6 +74,16 @@ export function supportTables(app: PgSchema, refs: SupportSchemaRefs) {
         check(
           "support_requests_subject_len",
           sql`octet_length(${sql.identifier("subject")}) <= 700`,
+        ),
+        // The text and its marker always agree: a value is null exactly when it was removed. The
+        // check names the column by its identifier, as the length checks do.
+        check(
+          "support_requests_subject_removed",
+          sql`(${sql.identifier("subject")} is null) = (${t.subjectRemovedAt} is not null)`,
+        ),
+        check(
+          "support_requests_subject_removed_by_kind",
+          sql`(${t.subjectRemovedByKind} is not null) = (${t.subjectRemovedAt} is not null) and (${t.subjectRemovedByKind} is null or ${t.subjectRemovedByKind} in ('staff', 'operator'))`,
         ),
         index("support_requests_sender_idx").on(
           t.orgId,
@@ -109,8 +112,11 @@ export function supportTables(app: PgSchema, refs: SupportSchemaRefs) {
         authorKind: text("author_kind").notNull(),
         authorUserId: uuid("author_user_id").notNull(),
         // Sealed under the community key by the repository. Never filtered, sorted or aggregated.
-        body: requiredEncrypted.encryptedColumn("body", { label: "support.request_messages.body" }),
+        // Null only once the text is removed (removed_at is then set).
+        body: refs.encryptedColumn("body", { label: "support.request_messages.body" }),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        removedAt: timestamp("removed_at", { withTimezone: true, mode: "date" }),
+        removedByKind: text("removed_by_kind"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -119,7 +125,18 @@ export function supportTables(app: PgSchema, refs: SupportSchemaRefs) {
           foreignColumns: [supportRequests.orgId, supportRequests.communityId, supportRequests.id],
           name: "support_request_messages_request_fk",
         }).onDelete("restrict"),
-        check("support_request_messages_author_kind", sql`${t.authorKind} = 'staff'`),
+        check(
+          "support_request_messages_author_kind",
+          sql`${t.authorKind} in ('staff', 'operator')`,
+        ),
+        check(
+          "support_request_messages_body_removed",
+          sql`(${sql.identifier("body")} is null) = (${t.removedAt} is not null)`,
+        ),
+        check(
+          "support_request_messages_removed_by_kind",
+          sql`(${t.removedByKind} is not null) = (${t.removedAt} is not null) and (${t.removedByKind} is null or ${t.removedByKind} in ('staff', 'operator'))`,
+        ),
         check(
           "support_request_messages_body_len",
           sql`octet_length(${sql.identifier("body")}) <= 20100`,

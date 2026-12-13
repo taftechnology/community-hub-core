@@ -4275,6 +4275,10 @@ describe("recordPlatformOperatorEvent", () => {
     { action: "tax_settings_change", org: false, community: false, ticket: true },
     { action: "tax_rate_apply", org: true, community: false, ticket: true },
     { action: "setup_fee_mark_paid", org: true, community: false, ticket: true },
+    { action: "support_request_open", org: true, community: true, ticket: true },
+    { action: "support_request_answer", org: true, community: true, ticket: true },
+    { action: "support_request_close", org: true, community: true, ticket: true },
+    { action: "support_text_remove", org: true, community: true, ticket: true },
   ];
 
   it.each(cases)("writes $action with its targets and nothing else", async (c) => {
@@ -4389,6 +4393,19 @@ describe("recordPlatformOperatorEvent", () => {
         ticketReference: "OPS-1234",
       },
       { action: "setup_fee_mark_paid", targetOrganisationId: newId(), ticketReference: "no" },
+      // the support request actions: ticket, organisation and community are all required
+      {
+        action: "support_request_open",
+        targetOrganisationId: newId(),
+        targetCommunityId: newId(),
+      },
+      { action: "support_request_answer", targetCommunityId: newId(), ticketReference: "SR-1234" },
+      {
+        action: "support_request_close",
+        targetOrganisationId: newId(),
+        ticketReference: "SR-1234",
+      },
+      { action: "support_text_remove", ticketReference: "SR-1234" },
     ];
     for (const input of bad) {
       let error: unknown;

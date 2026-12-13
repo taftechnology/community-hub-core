@@ -74,9 +74,13 @@ export type PlatformOperatorAction =
   | "price_sync"
   | "tax_settings_change"
   | "tax_rate_apply"
-  | "setup_fee_mark_paid";
+  | "setup_fee_mark_paid"
+  | "support_request_open"
+  | "support_request_answer"
+  | "support_request_close"
+  | "support_text_remove";
 
-// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031 and 0034).
+// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034 and 0038).
 const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
   "organisation_update",
@@ -92,6 +96,10 @@ const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "tax_settings_change",
   "tax_rate_apply",
   "setup_fee_mark_paid",
+  "support_request_open",
+  "support_request_answer",
+  "support_request_close",
+  "support_text_remove",
 ]);
 const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -102,12 +110,20 @@ const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperato
   "billing_reconcile",
   "tax_rate_apply",
   "setup_fee_mark_paid",
+  "support_request_open",
+  "support_request_answer",
+  "support_request_close",
+  "support_text_remove",
 ]);
 const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
   "community_update",
   "community_suspend",
   "community_unsuspend",
+  "support_request_open",
+  "support_request_answer",
+  "support_request_close",
+  "support_text_remove",
 ]);
 const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -121,6 +137,10 @@ const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAct
   "tax_settings_change",
   "tax_rate_apply",
   "setup_fee_mark_paid",
+  "support_request_open",
+  "support_request_answer",
+  "support_request_close",
+  "support_text_remove",
 ]);
 const TICKET_REGEX = /^[A-Za-z0-9-]{3,32}$/;
 

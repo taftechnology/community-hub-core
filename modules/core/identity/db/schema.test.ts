@@ -314,6 +314,10 @@ const PLATFORM_ACTIONS = {
   tax_settings_change: [false, false, true],
   tax_rate_apply: [true, false, true],
   setup_fee_mark_paid: [true, false, true],
+  support_request_open: [true, true, true],
+  support_request_answer: [true, true, true],
+  support_request_close: [true, true, true],
+  support_text_remove: [true, true, true],
 } as const;
 
 describe("operator events for platform actions in the database", () => {
