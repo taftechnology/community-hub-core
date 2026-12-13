@@ -838,6 +838,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         { method: "POST", pattern: "/v1/support/requests/get", billing: "read" },
         { method: "POST", pattern: "/v1/support/requests/reply", billing: "write" },
         { method: "POST", pattern: "/v1/support/requests/close", billing: "write" },
+        { method: "POST", pattern: "/v1/support/requests/remove-text", billing: "exempt" },
       ];
 
       for (const expected of [
@@ -916,10 +917,11 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(177);
+    expect(routes).toHaveLength(178);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
+        ["POST /v1/support/requests/remove-text", "exempt"],
         ["POST /v1/auth/email-otp/start", "exempt"],
         ["POST /v1/auth/email-otp/verify", "exempt"],
         ["POST /v1/auth/passkey/register/options", "exempt"],

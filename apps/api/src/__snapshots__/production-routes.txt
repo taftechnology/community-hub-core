@@ -117,6 +117,7 @@ POST /v1/support/requests/list tenant read
 POST /v1/support/requests/get tenant read
 POST /v1/support/requests/reply tenant write
 POST /v1/support/requests/close tenant write
+POST /v1/support/requests/remove-text tenant exempt
 POST /v1/entitlements/list tenant read
 POST /v1/entitlements/toggle tenant write
 POST /v1/stripe/webhook tenant exempt

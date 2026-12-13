@@ -124,6 +124,7 @@ const LIST_PATH = "/v1/support/requests/list";
 const GET_PATH = "/v1/support/requests/get";
 const REPLY_PATH = "/v1/support/requests/reply";
 const CLOSE_PATH = "/v1/support/requests/close";
+const REMOVE_PATH = "/v1/support/requests/remove-text";
 
 const pem = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), "../certs/rds-ap-southeast-2-bundle.pem"),
@@ -327,7 +328,7 @@ describe("support routes unit tests", () => {
   }
 
   describe("the route list", () => {
-    it("pin 73: has only POST routes with no query string in the pattern, marked write for create, reply and close and read for list and get", () => {
+    it("pin 73: has only POST routes with no query string in the pattern, marked write for create, reply and close, read for list and get, and exempt for remove-text", () => {
       const routes = supportRoutes(makeDeps());
       expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
         `POST ${CREATE_PATH}`,
@@ -335,6 +336,7 @@ describe("support routes unit tests", () => {
         `POST ${GET_PATH}`,
         `POST ${REPLY_PATH}`,
         `POST ${CLOSE_PATH}`,
+        `POST ${REMOVE_PATH}`,
       ]);
       for (const item of routes) {
         expect(item.method).toBe("POST");
@@ -346,6 +348,8 @@ describe("support routes unit tests", () => {
       expect(route(GET_PATH).billing).toBe("read");
       expect(route(REPLY_PATH).billing).toBe("write");
       expect(route(CLOSE_PATH).billing).toBe("write");
+      // A person can take their own text back in a read-only or suspended community.
+      expect(route(REMOVE_PATH).billing).toBe("exempt");
     });
 
     it("pin 74: only the create and reply routes carry the support body cap", () => {
@@ -356,6 +360,7 @@ describe("support routes unit tests", () => {
         [GET_PATH, undefined],
         [REPLY_PATH, "support"],
         [CLOSE_PATH, undefined],
+        [REMOVE_PATH, undefined],
       ]);
     });
   });
@@ -1383,7 +1388,7 @@ describe("support routes unit tests", () => {
       await call(CLOSE_PATH, idBody(), { query });
       for (const entry of logCalls) {
         expect(entry.fields?.path).toMatch(
-          /^\/v1\/support\/requests\/(create|list|get|reply|close)$/,
+          /^\/v1\/support\/requests\/(create|list|get|reply|close|remove-text)$/,
         );
       }
       const logged = JSON.stringify(logCalls);

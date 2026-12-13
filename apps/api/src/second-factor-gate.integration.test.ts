@@ -878,6 +878,17 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       body: { communitySlug: slug, requestId: "00000000-0000-4000-8000-0000000000a1" },
     },
   ],
+  [
+    "POST /v1/support/requests/remove-text",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        requestId: "00000000-0000-4000-8000-0000000000a1",
+        target: { kind: "subject" },
+      },
+    },
+  ],
 ]);
 
 describe("second-factor route gate", () => {
