@@ -317,7 +317,10 @@ describe("Audit page dates", () => {
     await openAudit(deps);
     await screen.findByRole("table");
     const row = rowOf("req-late");
-    const when = within(row).getByText("14 Dec 2026, 1:30:07 am");
+    const timePart = within(row).getByText("1:30:07 am");
+    expect(timePart.className).toContain("whitespace-nowrap");
+    const when = timePart.closest("time")!;
+    expect(when.textContent).toBe("14 Dec 2026, 1:30:07 am");
     expect(when.closest("[title]")!.getAttribute("title")).toBe("2026-12-13T14:30:07.000Z (UTC)");
   });
 });

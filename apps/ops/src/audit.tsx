@@ -89,11 +89,23 @@ const columns: DataTableColumn<OpsAuditEvent>[] = [
     key: "when",
     header: AUDIT_COLUMN_WHEN,
     primary: true,
-    render: (event) => (
-      <time dateTime={event.occurredAt} title={utc(event.occurredAt)}>
-        {formatDateTimeSeconds(event.occurredAt, event.occurredAt)}
-      </time>
-    ),
+    render: (event) => {
+      // A line break may fall after the comma, never between the time and its am or pm.
+      const text = formatDateTimeSeconds(event.occurredAt, event.occurredAt);
+      const at = text.indexOf(", ");
+      return (
+        <time dateTime={event.occurredAt} title={utc(event.occurredAt)}>
+          {at === -1 ? (
+            text
+          ) : (
+            <>
+              {text.slice(0, at + 2)}
+              <span className="whitespace-nowrap">{text.slice(at + 2)}</span>
+            </>
+          )}
+        </time>
+      );
+    },
   },
   {
     key: "action",
