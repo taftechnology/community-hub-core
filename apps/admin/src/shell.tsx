@@ -22,6 +22,7 @@ import { SignInPage } from "./sign-in";
 import { SupportRequestPage } from "./support-request";
 import { GeneralSettingsPage } from "./general-settings";
 import { ModuleTogglesPage } from "./module-toggles";
+import { NoticesPage } from "./notices";
 import { ServiceTimesPage } from "./service-times";
 import { UsersRolesPage } from "./users-roles";
 
@@ -137,6 +138,7 @@ export const router = createBrowserRouter([
       { path: "family-records", element: <FamilyRecordsPage /> },
       { path: "engagement/service-times", element: <ServiceTimesPage /> },
       { path: "engagement/bulletins", element: <BulletinsPage /> },
+      { path: "engagement/notices", element: <NoticesPage /> },
     ],
   },
 ]);
