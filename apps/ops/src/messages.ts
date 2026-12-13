@@ -641,3 +641,77 @@ export const BILLING_ERROR_MESSAGES: Record<string, string> = {
   not_found: "No billing record was found.",
   unavailable: "Community Hub could not do this just now. Try again.",
 };
+
+// Support requests (spec 2026-12-12-ops-support-requests, "Ops console: Support inbox" and
+// "Ops console: Support request").
+export const SUPPORT_NAV_LABEL = "Support requests";
+export const SUPPORT_HEADING = "Support requests";
+export const SUPPORT_REQUEST_HEADING = "Support request";
+export const SUPPORT_BACK_LABEL = "Back to Support requests";
+export const SUPPORT_STATUS_FILTER_LABEL = "Status";
+export const SUPPORT_FILTER_OPEN_LABEL = "Waiting on support";
+export const SUPPORT_FILTER_ANSWERED_LABEL = "Answered";
+export const SUPPORT_FILTER_CLOSED_LABEL = "Closed";
+export const SUPPORT_FILTER_ALL_LABEL = "All";
+export const SUPPORT_FIND_LABEL = "Find by reference";
+export const SUPPORT_FIND_HINT =
+  "For example SR-7KQ4-M2XD-9H3W. Spaces, dashes and case do not matter.";
+export const SUPPORT_FIND_BUTTON_LABEL = "Find";
+export const SUPPORT_FIND_CLEAR_LABEL = "Clear search";
+export const SUPPORT_FIND_NONE_MESSAGE = "No request has that reference.";
+export const SUPPORT_FIND_FORM_LABEL = "Find a request";
+export const SUPPORT_TABLE_LABEL = "Support requests";
+export const SUPPORT_COLUMN_REFERENCE = "Reference";
+export const SUPPORT_COLUMN_ORGANISATION = "Organisation";
+export const SUPPORT_COLUMN_COMMUNITY = "Community";
+export const SUPPORT_COLUMN_CATEGORY = "Category";
+export const SUPPORT_COLUMN_STATUS = "Status";
+export const SUPPORT_COLUMN_SENT = "Sent";
+export const SUPPORT_COLUMN_UPDATE = "Last update";
+export const SUPPORT_EMPTY_MESSAGE = "No support requests here.";
+export const SUPPORT_LOADING_MESSAGE = "Loading support requests…";
+export const SUPPORT_RETRY_LABEL = "Retry";
+export const SUPPORT_LOAD_MORE_LABEL = "Load more";
+export const SUPPORT_STATUS_LABELS = {
+  open: "Waiting on support",
+  answered: "Answered",
+  closed: "Closed",
+} as const;
+export const SUPPORT_CATEGORY_LABELS = {
+  question: "A question about using Community Hub",
+  problem: "Something isn't working",
+  access: "Sign-in, users and roles",
+  billing: "Billing and plan",
+  other: "Something else",
+} as const;
+
+export const SUPPORT_OPEN_NOTICE =
+  "Opening this request shows what the staff member wrote. If it contains a child's details or anyone else's personal details, remove that text first.";
+export const SUPPORT_SHOW_REQUEST_LABEL = "Show request";
+export const SUPPORT_SUBJECT_HEADING = "Subject";
+export const SUPPORT_THREAD_HEADING = "Messages";
+export const SUPPORT_AUTHOR_STAFF = "Staff member";
+export const SUPPORT_AUTHOR_SUPPORT = "Community Hub support";
+export const SUPPORT_REMOVED_BY_STAFF = "Text removed by the staff member";
+export const SUPPORT_REMOVED_BY_SUPPORT = "Text removed by Community Hub support";
+export const SUPPORT_REMOVE_TEXT_LABEL = "Remove text";
+export const SUPPORT_REMOVE_SUBJECT_ARIA = "Remove the subject text";
+export const SUPPORT_REMOVE_DIALOG_TITLE = "Remove this text?";
+export const SUPPORT_REMOVE_DIALOG_DESCRIPTION =
+  "The text is deleted for everyone and can't be brought back. The staff member sees that support removed it.";
+export const SUPPORT_REMOVE_KEEP_LABEL = "Keep text";
+export const SUPPORT_ANSWER_LABEL = "Message";
+export const SUPPORT_ANSWER_HELP =
+  "Don't include anyone's personal details. Staff see this as Community Hub support.";
+export const SUPPORT_ANSWER_SEND_LABEL = "Send answer";
+export const SUPPORT_ANSWER_EMPTY_MESSAGE = "Write a message to send.";
+export const SUPPORT_ANSWER_TOO_LONG_MESSAGE = "Keep the message to 5,000 characters or fewer.";
+export const SUPPORT_CLOSE_BUTTON_LABEL = "Close request";
+export const SUPPORT_CLOSE_DIALOG_TITLE = "Close this request?";
+export const SUPPORT_CLOSE_DIALOG_DESCRIPTION =
+  "The staff member can't reply to a closed request. They can send a new one.";
+export const SUPPORT_CLOSE_KEEP_LABEL = "Keep open";
+export const SUPPORT_CLOSED_NOTICE = "This request is closed.";
+export const SUPPORT_PASSKEY_FAILED_MESSAGE = "That passkey check didn't work. Try again.";
+export const SUPPORT_NOT_FOUND_MESSAGE = "We couldn't find that request.";
+export const SUPPORT_REQUEST_CLOSED_MESSAGE = "This request was closed. Reload to see it.";
