@@ -1,5 +1,8 @@
 import { createRequestHandler, type RequestLogFields } from "@community-hub/kernel";
 
+// The one ops route that takes a large body: a support answer of up to 5,000 characters.
+export const OPS_SUPPORT_ANSWER = "/v1/ops/support/requests/answer";
+
 export type Surface = "ops" | "tenant" | "all";
 export type BillingMarking = "write" | "read" | "exempt";
 
@@ -97,7 +100,8 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
         (route.largeBody === "support" &&
           route.method === "POST" &&
           (route.pattern === "/v1/support/requests/create" ||
-            route.pattern === "/v1/support/requests/reply")) ||
+            route.pattern === "/v1/support/requests/reply" ||
+            (route.pattern === OPS_SUPPORT_ANSWER && route.surface === "ops"))) ||
         (route.largeBody === "notice" &&
           route.method === "POST" &&
           (route.pattern === "/v1/engagement/notices/create" ||

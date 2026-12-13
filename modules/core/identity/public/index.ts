@@ -147,8 +147,10 @@ export {
 } from "../infrastructure/operator.js";
 export {
   findOperatorByEmail,
+  hasOperatorEvent,
   listOperatorEvents,
   listOperators,
+  type HasOperatorEventInput,
   type ListOperatorEventsInput,
   type ListOperatorEventsResult,
   type ListOperatorsInput,

@@ -8,7 +8,7 @@ import {
 
 import { createLogger } from "@community-hub/observability";
 
-import { createGate, type GateRoute } from "./gate.js";
+import { createGate, OPS_SUPPORT_ANSWER, type GateRoute } from "./gate.js";
 import type { ServiceEnv } from "./env.js";
 
 export const KEEP_ALIVE_TIMEOUT_MS = 65_000;
@@ -156,7 +156,9 @@ export function startServer(options: {
             isLargeBody = true;
           } else if (
             matchingRoute?.largeBody === "support" &&
-            presentedHost === options.env.API_HOSTNAME.toLowerCase()
+            (presentedHost === options.env.API_HOSTNAME.toLowerCase() ||
+              (presentedHost === options.env.OPS_HOSTNAME.toLowerCase() &&
+                pathname === OPS_SUPPORT_ANSWER))
           ) {
             maxBytes = SUPPORT_BODY_MAX_BYTES;
             isLargeBody = true;

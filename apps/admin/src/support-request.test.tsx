@@ -14,6 +14,7 @@ import {
   json,
   MESSAGE_ID_1,
   MESSAGE_ID_2,
+  message,
   MESSAGE_SENTINEL,
   REFERENCE,
   REQUEST_ID,
@@ -26,6 +27,7 @@ const GET_PATH = "/v1/support/requests/get";
 const REPLY_PATH = "/v1/support/requests/reply";
 const CLOSE_PATH = "/v1/support/requests/close";
 const LIST_PATH = "/v1/support/requests/list";
+const REMOVE_PATH = "/v1/support/requests/remove-text";
 
 function violationIds(results: axe.AxeResults): string[] {
   return results.violations.map((entry) => entry.id);
@@ -71,8 +73,20 @@ describe("Support request screen", () => {
             200,
             thread({
               messages: [
-                { id: MESSAGE_ID_1, body: "First message", createdAt: "2026-01-05T09:15:00.000Z" },
-                { id: MESSAGE_ID_2, body: "Second message", createdAt: "2026-01-06T10:30:00.000Z" },
+                {
+                  id: MESSAGE_ID_1,
+                  author: "you",
+                  removed: null,
+                  body: "First message",
+                  createdAt: "2026-01-05T09:15:00.000Z",
+                },
+                {
+                  id: MESSAGE_ID_2,
+                  author: "you",
+                  removed: null,
+                  body: "Second message",
+                  createdAt: "2026-01-06T10:30:00.000Z",
+                },
               ],
             }),
           ),
@@ -95,7 +109,7 @@ describe("Support request screen", () => {
     expect(terms).toEqual(["Subject", "Reference", "Category", "Status", "Sent", "Last update"]);
     const values = Array.from(container.querySelectorAll("dd")).map((dd) => dd.textContent);
     expect(values).toEqual([
-      SUBJECT_SENTINEL,
+      `${SUBJECT_SENTINEL}Remove text`,
       REFERENCE,
       "Something isn't working",
       "Open",
@@ -123,6 +137,8 @@ describe("Support request screen", () => {
               messages: [
                 {
                   id: MESSAGE_ID_1,
+                  author: "you",
+                  removed: null,
                   body: `${markup}\nline two <b>bold</b>`,
                   createdAt: "2026-01-05T09:15:00.000Z",
                 },
@@ -192,11 +208,15 @@ describe("Support request screen", () => {
                     messages: [
                       {
                         id: MESSAGE_ID_1,
+                        author: "you",
+                        removed: null,
                         body: MESSAGE_SENTINEL,
                         createdAt: "2026-01-05T09:15:00.000Z",
                       },
                       {
                         id: MESSAGE_ID_2,
+                        author: "you",
+                        removed: null,
                         body: "More detail",
                         createdAt: "2026-01-06T10:30:00.000Z",
                       },
@@ -542,5 +562,295 @@ describe("Support request screen", () => {
       rules: { "color-contrast": { enabled: false } },
     });
     expect(violationIds(results), "closed").toEqual([]);
+  });
+});
+
+const REMOVED_AT = "2026-01-08T02:00:00.000Z";
+const SUPPORT_TEXT_BODY = "SUPPORT-" + "ANSWER-1";
+
+const answeredThread = () =>
+  thread({
+    request: { status: "answered" },
+    messages: [
+      message(MESSAGE_ID_1, MESSAGE_SENTINEL),
+      message(MESSAGE_ID_2, SUPPORT_TEXT_BODY, {
+        author: "support",
+        createdAt: "2026-01-06T10:30:00.000Z",
+      }),
+    ],
+  });
+
+function messageItem(text: string): HTMLElement {
+  const item = screen.getByText(text).closest("li");
+  if (item === null) {
+    throw new Error("no message item");
+  }
+  return item;
+}
+
+async function axeClean(container: HTMLElement, label: string) {
+  for (const theme of ["light", "dark"] as const) {
+    document.documentElement.dataset.theme = theme;
+    const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(violationIds(results), `${label} ${theme}`).toEqual([]);
+  }
+}
+
+describe("Support request screen: answers and removing text", () => {
+  beforeEach(async () => {
+    vi.stubGlobal("localStorage", createStorage());
+    sessionStorage.clear();
+    signInTokens();
+    await router.navigate("/");
+  });
+
+  afterEach(() => {
+    cleanup();
+    sessionStorage.clear();
+    delete document.documentElement.dataset.theme;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("an answered request shows the Answered badge, labels each message You or Community Hub support, and keeps the follow-up form", async () => {
+    installSupportApi({ handlers: { [GET_PATH]: () => json(200, answeredThread()) } });
+    const { container } = await renderReady();
+
+    const badge = screen.getByText("Answered").closest('[data-slot="status-badge"]');
+    expect(badge).not.toBeNull();
+    const mine = messageItem(MESSAGE_SENTINEL);
+    expect(within(mine).getByText("You")).toBeTruthy();
+    const theirs = messageItem(SUPPORT_TEXT_BODY);
+    expect(within(theirs).getByText("Community Hub support")).toBeTruthy();
+    expect(within(theirs).queryByText("You")).toBeNull();
+    // Support's own text has no Remove text.
+    expect(within(theirs).queryByRole("button", { name: /Remove text/ })).toBeNull();
+    expect(within(mine).getByRole("button", { name: /Remove text/ })).toBeTruthy();
+    // Not closed: the form and Close are there, and no closed alert.
+    expect(screen.getByLabelText("Message")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Close request" })).toBeTruthy();
+    expect(screen.queryByText(/This request is closed/)).toBeNull();
+    await axeClean(container, "answered");
+  });
+
+  it("a follow-up on an answered request is sent and the request shows Open afterwards", async () => {
+    let gets = 0;
+    const { supportCalls } = installSupportApi({
+      handlers: {
+        [GET_PATH]: () => {
+          gets += 1;
+          return json(200, gets === 1 ? answeredThread() : thread());
+        },
+        [REPLY_PATH]: () => json(201, { id: MESSAGE_ID_2 }),
+      },
+    });
+    await renderReady();
+    expect(screen.getByText("Answered")).toBeTruthy();
+
+    fireEvent.change(screen.getByLabelText("Message"), { target: { value: "Thank you" } });
+    fireEvent.click(screen.getByLabelText(CONFIRM_LABEL));
+    fireEvent.click(screen.getByRole("button", { name: "Send message" }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("Answered")).toBeNull();
+    });
+    expect(screen.getByText("Open")).toBeTruthy();
+    expect(supportCalls().map((call) => call.path)).toEqual([GET_PATH, REPLY_PATH, GET_PATH]);
+  });
+
+  it("a removed subject shows Subject removed with no Remove text on it; removed messages show who removed them and when", async () => {
+    installSupportApi({
+      handlers: {
+        [GET_PATH]: () =>
+          json(
+            200,
+            thread({
+              request: {
+                subject: null,
+                subjectRemoved: { by: "support", at: REMOVED_AT },
+                status: "answered",
+              },
+              messages: [
+                message(MESSAGE_ID_1, null, { removed: { by: "you", at: REMOVED_AT } }),
+                message(MESSAGE_ID_2, null, {
+                  author: "support",
+                  removed: { by: "support", at: REMOVED_AT },
+                  createdAt: "2026-01-06T10:30:00.000Z",
+                }),
+              ],
+            }),
+          ),
+      },
+    });
+    const { container } = await renderReady();
+
+    const values = Array.from(container.querySelectorAll("dd")).map((dd) => dd.textContent);
+    expect(values[0]).toBe("Subject removed");
+    expect(screen.getAllByText(/Text removed by you, 8 Jan 2026/)).toHaveLength(1);
+    expect(screen.getAllByText(/Text removed by Community Hub support, 8 Jan 2026/)).toHaveLength(
+      1,
+    );
+    expect(screen.queryByRole("button", { name: /Remove text/ })).toBeNull();
+    await axeClean(container, "removed");
+  });
+
+  it("Remove text on the subject asks first, sends the subject target, shows Subject removed and keeps focus on the Request heading", async () => {
+    let gets = 0;
+    const { supportCalls } = installSupportApi({
+      handlers: {
+        [GET_PATH]: () => {
+          gets += 1;
+          return json(
+            200,
+            gets === 1
+              ? thread()
+              : thread({
+                  request: { subject: null, subjectRemoved: { by: "you", at: REMOVED_AT } },
+                }),
+          );
+        },
+        [REMOVE_PATH]: () => empty(204),
+      },
+    });
+    const { container } = await renderReady();
+
+    fireEvent.click(screen.getByRole("button", { name: /Remove text.*subject/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove this text?" });
+    expect(dialog.textContent).toContain(
+      "The text is deleted and can't be brought back. Community Hub support sees that you removed it.",
+    );
+    expect(within(dialog).getByRole("button", { name: "Keep text" })).toBeTruthy();
+    expect(supportCalls().map((call) => call.path)).toEqual([GET_PATH]);
+    await axeClean(document.body, "remove dialog");
+    delete document.documentElement.dataset.theme;
+
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove text" }));
+    await waitFor(() => {
+      expect(Array.from(container.querySelectorAll("dd"))[0]?.textContent).toBe("Subject removed");
+    });
+    expect(supportCalls().map((call) => [call.path, call.body])).toEqual([
+      [GET_PATH, { communitySlug: "parish", requestId: REQUEST_ID }],
+      [
+        REMOVE_PATH,
+        { communitySlug: "parish", requestId: REQUEST_ID, target: { kind: "subject" } },
+      ],
+      [GET_PATH, { communitySlug: "parish", requestId: REQUEST_ID }],
+    ]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    const heading = screen.getByRole("heading", { level: 2, name: "Request" });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+  });
+
+  it("Remove text on a message sends its id, shows the removed line and keeps focus on the Messages heading; Keep text sends nothing", async () => {
+    let gets = 0;
+    const { supportCalls } = installSupportApi({
+      handlers: {
+        [GET_PATH]: () => {
+          gets += 1;
+          return json(
+            200,
+            gets === 1
+              ? answeredThread()
+              : thread({
+                  request: { status: "answered" },
+                  messages: [
+                    message(MESSAGE_ID_1, null, { removed: { by: "you", at: REMOVED_AT } }),
+                    message(MESSAGE_ID_2, SUPPORT_TEXT_BODY, { author: "support" }),
+                  ],
+                }),
+          );
+        },
+        [REMOVE_PATH]: () => empty(204),
+      },
+    });
+    await renderReady();
+
+    const button = within(messageItem(MESSAGE_SENTINEL)).getByRole("button", {
+      name: /Remove text/,
+    });
+    fireEvent.click(button);
+    let dialog = await screen.findByRole("dialog", { name: "Remove this text?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Keep text" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(supportCalls().map((call) => call.path)).toEqual([GET_PATH]);
+
+    fireEvent.click(button);
+    dialog = await screen.findByRole("dialog", { name: "Remove this text?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove text" }));
+
+    await screen.findByText(/Text removed by you, 8 Jan 2026/);
+    expect(screen.queryByText(MESSAGE_SENTINEL)).toBeNull();
+    expect(supportCalls()[1]).toMatchObject({
+      path: REMOVE_PATH,
+      body: {
+        communitySlug: "parish",
+        requestId: REQUEST_ID,
+        target: { kind: "message", messageId: MESSAGE_ID_1 },
+      },
+    });
+    const heading = screen.getByRole("heading", { level: 2, name: "Messages" });
+    await waitFor(() => {
+      expect(document.activeElement).toBe(heading);
+    });
+  });
+
+  it("a remove that fails keeps the dialog open with the error and the text in place", async () => {
+    installSupportApi({
+      handlers: {
+        [GET_PATH]: () => json(200, thread()),
+        [REMOVE_PATH]: () => empty(500),
+      },
+    });
+    await renderReady();
+
+    fireEvent.click(screen.getByRole("button", { name: /Remove text.*message/i }));
+    const dialog = await screen.findByRole("dialog", { name: "Remove this text?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Remove text" }));
+    await within(dialog).findByText("Something went wrong. Try again.");
+    expect(screen.getByText(MESSAGE_SENTINEL)).toBeTruthy();
+  });
+
+  it("Remove text is still offered while read-only or suspended, where the follow-up form is replaced by the notice", async () => {
+    const cases = [
+      { billingState: "read_only" as const },
+      { billingState: "none" as const },
+      { suspended: true },
+    ];
+    for (const options of cases) {
+      installSupportApi({
+        ...options,
+        handlers: {
+          [GET_PATH]: () => json(200, answeredThread()),
+          [REMOVE_PATH]: () => empty(204),
+        },
+      });
+      const { container } = await renderReady();
+      await waitFor(() => {
+        expect(
+          screen.queryAllByText(/Read-only until billing|This community is suspended/).length,
+        ).toBeGreaterThan(0);
+      });
+      expect(screen.queryByLabelText("Message")).toBeNull();
+      expect(screen.getByRole("button", { name: /Remove text.*subject/i })).toBeTruthy();
+      expect(
+        within(messageItem(MESSAGE_SENTINEL)).getByRole("button", { name: /Remove text/ }),
+      ).toBeTruthy();
+      await axeClean(container, "read-only");
+      delete document.documentElement.dataset.theme;
+      cleanup();
+      vi.restoreAllMocks();
+      await router.navigate("/");
+    }
+  });
+
+  it("a closed request still lets you remove your own text", async () => {
+    installSupportApi({ handlers: { [GET_PATH]: () => json(200, closedThread()) } });
+    await renderReady();
+    expect(screen.getByRole("button", { name: /Remove text.*subject/i })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /Remove text.*message/i })).toBeTruthy();
   });
 });

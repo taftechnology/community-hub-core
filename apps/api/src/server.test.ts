@@ -486,6 +486,75 @@ describe("startServer", () => {
     expect(calls).toBe(0);
   });
 
+  function opsAnswerRoute(onCall: () => void): GateRoute {
+    return {
+      method: "POST",
+      pattern: "/v1/ops/support/requests/answer",
+      surface: "ops",
+      billing: "exempt",
+      largeBody: "support",
+      handle: () => {
+        onCall();
+        return new Response(null, { status: 204 });
+      },
+    };
+  }
+
+  it("pin 77: the ops support answer takes 32,768 bytes on the ops hostname, 32,769 gets 413, and another ops route still refuses 4,097 bytes", async () => {
+    const env = envFor(18553);
+    let calls = 0;
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        opsAnswerRoute(() => {
+          calls += 1;
+        }),
+        {
+          method: "POST",
+          pattern: "/v1/ops/support/requests/list",
+          surface: "ops",
+          billing: "exempt",
+          handle: () => {
+            calls += 1;
+            return new Response(null, { status: 204 });
+          },
+        },
+        supportRoute(() => {
+          calls += 1;
+        }),
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = (pathName: string, hostname: string, size: number) =>
+      fetch(`http://127.0.0.1:18553${pathName}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-community-hub-hostname": hostname },
+        body: "a".repeat(size),
+      });
+
+    const answer = "/v1/ops/support/requests/answer";
+    expect((await post(answer, env.OPS_HOSTNAME, 32_768)).status).toBe(204);
+    expect(calls).toBe(1);
+    const over = await post(answer, env.OPS_HOSTNAME, 32_769);
+    expect(over.status).toBe(413);
+    expect(await over.text()).toBe("");
+    expect(calls).toBe(1);
+
+    // Another ops route keeps the 4 KiB cap, and the answer route keeps it off the ops hostname.
+    const other = await post("/v1/ops/support/requests/list", env.OPS_HOSTNAME, 4097);
+    expect(other.status).toBe(400);
+    expect(await other.text()).toBe("");
+    const offHost = await post(answer, env.WEBHOOKS_HOSTNAME, 4097);
+    expect(offHost.status).toBe(400);
+    // The tenant support route does not get the large cap on the ops hostname either.
+    const tenantOnOps = await post("/v1/support/requests/create", env.OPS_HOSTNAME, 4097);
+    expect(tenantOnOps.status).toBe(400);
+    expect(calls).toBe(1);
+  });
+
   function noticeRoute(name: string, onCall: () => void, largeBody?: "notice"): GateRoute {
     return {
       method: "POST",

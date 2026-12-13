@@ -18,7 +18,12 @@ export default defineConfig({
     alias: {
       "@community-hub/db/plaintext": plaintext,
     },
-    include: ["domain/**/*.test.ts", "db/**/*.test.ts", "infrastructure/**/*.test.ts"],
+    include: [
+      "domain/**/*.test.ts",
+      "db/**/*.test.ts",
+      "infrastructure/**/*.test.ts",
+      "ops/**/*.test.ts",
+    ],
     globalSetup: path.resolve(root, "../../../packages/db/test/global-setup.ts"),
     fileParallelism: false,
   },

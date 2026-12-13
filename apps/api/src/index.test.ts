@@ -452,6 +452,7 @@ describe("api boot wiring of the ses mail adapter", () => {
     await bound.support.receiptMail.send({
       to: "sender@example.test",
       reference: "SR-7KQ4-M2XD-9H3W",
+      kind: "received",
     });
 
     expect(sesInstances).toHaveLength(1);
@@ -472,7 +473,11 @@ describe("api boot wiring of the ses mail adapter", () => {
   it("without the mail variables the support receipt is refused and no client is built", async () => {
     const bound = bindServices(envWithoutMail(), pem);
     await expect(
-      bound.support.receiptMail.send({ to: "sender@example.test", reference: "SR-7KQ4-M2XD-9H3W" }),
+      bound.support.receiptMail.send({
+        to: "sender@example.test",
+        reference: "SR-7KQ4-M2XD-9H3W",
+        kind: "received",
+      }),
     ).rejects.toBeInstanceOf(SupportReceiptMailUnavailable);
     expect(sesInstances).toHaveLength(0);
   });
@@ -833,6 +838,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         { method: "POST", pattern: "/v1/support/requests/get", billing: "read" },
         { method: "POST", pattern: "/v1/support/requests/reply", billing: "write" },
         { method: "POST", pattern: "/v1/support/requests/close", billing: "write" },
+        { method: "POST", pattern: "/v1/support/requests/remove-text", billing: "exempt" },
       ];
 
       for (const expected of [
@@ -911,10 +917,11 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(170);
+    expect(routes).toHaveLength(178);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
+        ["POST /v1/support/requests/remove-text", "exempt"],
         ["POST /v1/auth/email-otp/start", "exempt"],
         ["POST /v1/auth/email-otp/verify", "exempt"],
         ["POST /v1/auth/passkey/register/options", "exempt"],
@@ -1075,6 +1082,13 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/ops/billing/organisations/get", "exempt"],
         ["POST /v1/ops/billing/organisations/apply-tax-rate", "exempt"],
         ["POST /v1/ops/billing/organisations/setup-fee-paid", "exempt"],
+        ["POST /v1/ops/support/requests/list", "exempt"],
+        ["POST /v1/ops/support/requests/find", "exempt"],
+        ["POST /v1/ops/support/requests/options", "exempt"],
+        ["POST /v1/ops/support/requests/open", "exempt"],
+        ["POST /v1/ops/support/requests/answer", "exempt"],
+        ["POST /v1/ops/support/requests/close", "exempt"],
+        ["POST /v1/ops/support/requests/remove-text", "exempt"],
         ["POST /v1/ops/operators/options", "exempt"],
         ["POST /v1/ops/operators/grant", "exempt"],
         ["POST /v1/ops/operators/revoke", "exempt"],
@@ -1104,6 +1118,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
       "POST /v1/engagement/notices/update": "notice",
       "POST /v1/support/requests/create": "support",
       "POST /v1/support/requests/reply": "support",
+      "POST /v1/ops/support/requests/answer": "support",
     });
 
     const invalidContentRoutes = routes.filter(
@@ -1119,7 +1134,11 @@ describe("api boot wiring of the billing adapter and logger", () => {
             ))) ||
         (r.largeBody === "support" &&
           (r.method !== "POST" ||
-            !["/v1/support/requests/create", "/v1/support/requests/reply"].includes(r.pattern))),
+            ![
+              "/v1/support/requests/create",
+              "/v1/support/requests/reply",
+              "/v1/ops/support/requests/answer",
+            ].includes(r.pattern))),
     );
     expect(invalidContentRoutes).toEqual([]);
   });

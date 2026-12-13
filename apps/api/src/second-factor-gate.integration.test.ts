@@ -242,6 +242,13 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/billing/organisations/get",
   "POST /v1/ops/billing/organisations/apply-tax-rate",
   "POST /v1/ops/billing/organisations/setup-fee-paid",
+  "POST /v1/ops/support/requests/list",
+  "POST /v1/ops/support/requests/find",
+  "POST /v1/ops/support/requests/options",
+  "POST /v1/ops/support/requests/open",
+  "POST /v1/ops/support/requests/answer",
+  "POST /v1/ops/support/requests/close",
+  "POST /v1/ops/support/requests/remove-text",
   "POST /v1/ops/operators/options",
   "POST /v1/ops/operators/grant",
   "POST /v1/ops/operators/revoke",
@@ -869,6 +876,17 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     {
       hostname: API_HOSTNAME,
       body: { communitySlug: slug, requestId: "00000000-0000-4000-8000-0000000000a1" },
+    },
+  ],
+  [
+    "POST /v1/support/requests/remove-text",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        requestId: "00000000-0000-4000-8000-0000000000a1",
+        target: { kind: "subject" },
+      },
     },
   ],
 ]);

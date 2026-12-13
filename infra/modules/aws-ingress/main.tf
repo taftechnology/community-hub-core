@@ -495,6 +495,7 @@ resource "aws_ecs_task_definition" "this" {
         ],
         var.mail_from_address == null ? [] : [{ name = "MAIL_FROM_ADDRESS", value = var.mail_from_address }],
         var.ses_configuration_set == null ? [] : [{ name = "SES_CONFIGURATION_SET", value = var.ses_configuration_set }],
+        [{ name = "SUPPORT_REQUESTS_ENABLED", value = var.support_requests_enabled ? "true" : "false" }],
         [{ name = "ADMIN_ORIGIN", value = local.admin_origin }],
         var.files == null ? [] : [
           { name = "FILES_BUCKET", value = var.files.bucket },

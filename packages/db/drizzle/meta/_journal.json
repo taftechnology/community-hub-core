@@ -267,6 +267,13 @@
       "when": 1797082071237,
       "tag": "0037_notices",
       "breakpoints": true
+    },
+    {
+      "idx": 38,
+      "version": "7",
+      "when": 1797145250712,
+      "tag": "0038_support_operator",
+      "breakpoints": true
     }
   ]
 }

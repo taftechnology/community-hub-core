@@ -103,3 +103,9 @@ variable "github_repository_owner_id" {
   description = "GitHub repository owner id for the staging image-publish trust. Null outside staging."
   default     = null
 }
+
+variable "support_requests_enabled" {
+  type        = bool
+  default     = false
+  description = "Turns Help & Support on for the service task (SUPPORT_REQUESTS_ENABLED). Set in staging.tfvars only; production stays off until the proof."
+}

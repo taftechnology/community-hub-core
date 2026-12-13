@@ -666,6 +666,8 @@ export function bindServices(
       },
       notice,
       adminOrigin: env.ADMIN_ORIGIN,
+      supportRequestsEnabled: env.SUPPORT_REQUESTS_ENABLED,
+      supportMail: supportReceiptMail,
     },
     invitations: {
       checkout: shared.checkout,

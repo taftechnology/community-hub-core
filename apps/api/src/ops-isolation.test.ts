@@ -146,6 +146,8 @@ describe("the ops surface and people records (pin 82)", () => {
 // - The memberships function `app.user_role_communities` (ADR 0026): `listUserCommunities`, called
 //   from the memberships route's handler only. That route is the second place that opens
 //   `withUnscopedAppTransaction`, which loosens this check by exactly that one route.
+// - The support inbox (ADR 0032): `apps/api/src/ops-support-routes.ts` opens it once, in its own
+//   `unscoped` helper, for the three metadata reads that return no ciphertext.
 const UNSCOPED_HELPER = "withUnscopedAppTransaction";
 const RECORD_FUNCTION = "record_support_factor_reset";
 const SUPPORT_RESET_PATTERN = "/v1/ops/second-factor/reset";
@@ -245,14 +247,18 @@ describe("the unscoped app transaction and the record function (pin 40)", () => 
     );
     const record = files.flatMap(({ rel, text }) => recordFunctionUses(rel, text, RECORD_FUNCTION));
 
-    // The helper is named in two files, each by its import and its one call.
+    // The helper is named in three files. Two name it by its import and its one call, inside a
+    // route. The ops support routes file names it by its import, its type and its one call, which
+    // is the file's `unscoped` helper (the inbox, find and locate metadata reads, ADR 0032).
     expect([...new Set(helper.map((use) => use.file))].sort()).toEqual([
       "apps/api/src/access-routes.ts",
       "apps/api/src/ops-routes.ts",
+      "apps/api/src/ops-support-routes.ts",
     ]);
     expect([...helperCalls].sort((a, b) => a.file.localeCompare(b.file))).toEqual([
       { file: "apps/api/src/access-routes.ts", route: MEMBERSHIPS_PATTERN },
       { file: "apps/api/src/ops-routes.ts", route: SUPPORT_RESET_PATTERN },
+      { file: "apps/api/src/ops-support-routes.ts", route: undefined },
     ]);
     expect(record).toEqual([{ file: "apps/api/src/ops-routes.ts", route: SUPPORT_RESET_PATTERN }]);
   });

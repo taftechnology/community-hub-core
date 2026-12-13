@@ -236,6 +236,15 @@ run "staging_happy" {
   }
 
   assert {
+    condition = (
+      var.support_requests_enabled == false &&
+      length(regexall("(?m)^\\s*support_requests_enabled\\s*=\\s*true\\s*$", file("${path.module}/env/staging.tfvars"))) == 1 &&
+      !strcontains(file("${path.module}/env/prod.tfvars"), "support_requests_enabled")
+    )
+    error_message = "support_requests_enabled defaults to false, staging.tfvars turns it on, and prod.tfvars does not mention it"
+  }
+
+  assert {
     condition     = module.ingress.api_hostname == "au.api.communityhub-staging.net" && module.ingress.ecs_service_desired_count == 0
     error_message = "staging root attaches the staging names and plans no ECS service"
   }
@@ -650,6 +659,7 @@ run "staging_image_set" {
     desired_count              = 0
     service_image              = "123456789012.dkr.ecr.ap-southeast-2.amazonaws.com/ch-staging/service@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     github_repository_id       = "100000000001"
+    support_requests_enabled   = true
     github_repository_owner_id = "100000000002"
   }
 
@@ -877,6 +887,11 @@ run "staging_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["SUPPORT_REQUESTS_ENABLED"] == "true"
+    error_message = "the staging region passes support_requests_enabled through to SUPPORT_REQUESTS_ENABLED"
+  }
+
+  assert {
     condition = (
       module.ingress.service_environment["BILLING_SECRET_ARN"] == module.db_secrets.billing_secret_arn &&
       module.ingress.service_environment["ADMIN_ORIGIN"] == "https://admin.communityhub-staging.net"
@@ -1023,6 +1038,11 @@ run "prod_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["SUPPORT_REQUESTS_ENABLED"] == "false"
+    error_message = "a prod task carries SUPPORT_REQUESTS_ENABLED = false"
+  }
+
+  assert {
     condition     = !contains(keys(module.ingress.service_environment), "PROOF_INBOX_DOMAIN")
     error_message = "the prod service environment never carries PROOF_INBOX_DOMAIN"
   }
@@ -1039,11 +1059,11 @@ run "prod_image_set" {
 
   assert {
     condition = (
-      length(module.ingress.service_environment) == 24 &&
+      length(module.ingress.service_environment) == 25 &&
       !contains(keys(module.ingress.service_environment), "MAIL_FROM_ADDRESS") &&
       !contains(keys(module.ingress.service_environment), "SES_CONFIGURATION_SET")
     )
-    error_message = "prod service environment has 24 entries and neither mail variable"
+    error_message = "prod service environment has 25 entries and neither mail variable"
   }
 
   assert {

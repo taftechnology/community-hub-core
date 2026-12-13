@@ -4,6 +4,7 @@ import {
   supportCreateBody,
   supportGetBody,
   supportListBody,
+  supportRemoveTextBody,
   supportReplyBody,
   type SupportCloseBody,
   type SupportCreateBody,
@@ -12,6 +13,7 @@ import {
   type SupportGetResponse,
   type SupportListBody,
   type SupportListResponse,
+  type SupportRemoveTextBody,
   type SupportReplyBody,
   type SupportReplyResponse,
 } from "@community-hub/contracts/support";
@@ -25,7 +27,9 @@ import {
   createRequest,
   getRequest,
   listRequests,
+  removeStaffText,
   SupportError,
+  type RemovedMarker,
   type RequestSummary,
   type SupportContext,
   type SupportReceiptMail,
@@ -85,6 +89,12 @@ function errorClassOf(error: unknown): string {
 
 function iso(value: Date): string {
   return value.toISOString();
+}
+
+function removedBody(marker: RemovedMarker | null): { by: "you" | "support"; at: string } | null {
+  return marker === null
+    ? null
+    : { by: marker.by === "staff" ? "you" : "support", at: iso(marker.at) };
 }
 
 function summaryBody(row: RequestSummary): SupportListResponse["requests"][number] {
@@ -227,7 +237,7 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
         deps.log("support_receipt", { outcome: "failed", errorClass: "NoAddress" });
         return;
       }
-      await deps.receiptMail.send({ to, reference });
+      await deps.receiptMail.send({ to, reference, kind: "received" });
     } catch (error) {
       deps.log("support_receipt", { outcome: "failed", errorClass: errorClassOf(error) });
     }
@@ -362,10 +372,13 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
         request: {
           ...summaryBody(detail),
           closedAt: detail.closedAt === null ? null : iso(detail.closedAt),
+          subjectRemoved: removedBody(detail.subjectRemoved),
         },
         messages: messages.map((message) => ({
           id: message.id,
+          author: message.author,
           body: message.body,
+          removed: removedBody(message.removed),
           createdAt: iso(message.createdAt),
         })),
       };
@@ -425,6 +438,38 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
     }
   }
 
+  // Removes the sender's own subject or one of their own messages. The module writes the one
+  // support.text.removed audit row itself (actorKind "user") and none for text already removed.
+  // Billing is exempt on purpose: a person can take their own text back while the organisation is
+  // read-only or the community is suspended (ADR 0032, O5). The route is still a write, so the
+  // switch, host, session, grant and not-found rules are the ones `close` follows.
+  async function removeOwnText(request: Request, context: RouteContext): Promise<Response> {
+    try {
+      const prep = await prepare<SupportRemoveTextBody>(request, context, supportRemoveTextBody);
+      if (!prep.ok) {
+        return prep.response;
+      }
+      const { body, actor, scope } = prep;
+
+      const named = await onNamedRequest(scope, actor.userId, (tx) =>
+        removeStaffText(tx, contextFor(scope, actor.userId), {
+          userId: actor.userId,
+          target:
+            body.target.kind === "subject"
+              ? { kind: "subject", requestId: body.requestId }
+              : { kind: "message", requestId: body.requestId, messageId: body.target.messageId },
+        }),
+      );
+      if (named.kind !== "found") {
+        return refusal(request, named);
+      }
+      // Text already removed is a 204 too.
+      return finish(request, empty(204));
+    } catch (error) {
+      return finish(request, answerFor(error));
+    }
+  }
+
   return [
     {
       method: "POST",
@@ -464,6 +509,13 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
       surface: "tenant",
       billing: "write",
       handle: (request, context) => close(request, context),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/support/requests/remove-text",
+      surface: "tenant",
+      billing: "exempt",
+      handle: (request, context) => removeOwnText(request, context),
     },
   ];
 }

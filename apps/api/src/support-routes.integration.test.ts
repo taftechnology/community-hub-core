@@ -19,6 +19,7 @@ import {
 import { startEmailOtp, verifyEmailOtp, type OtpMail } from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import { SupportReceiptMailUnavailable, type SupportReceiptMail } from "@community-hub/support";
+import { operatorAddMessage } from "@community-hub/support/ops";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { Role } from "./checkout.js";
@@ -44,6 +45,7 @@ const LIST = "/v1/support/requests/list";
 const GET = "/v1/support/requests/get";
 const REPLY = "/v1/support/requests/reply";
 const CLOSE = "/v1/support/requests/close";
+const REMOVE = "/v1/support/requests/remove-text";
 // Split so no secret scanner matches a fixture.
 const SUBJECT_SENTINEL = "SUBJECT-" + "SENTINEL-1";
 const MESSAGE_SENTINEL = "MESSAGE-" + "SENTINEL-2";
@@ -328,6 +330,7 @@ describe("support routes against a real database", () => {
     [GET, idBody],
     [REPLY, (scope, id) => replyBody(scope, id)],
     [CLOSE, idBody],
+    [REMOVE, (scope, id) => ({ ...idBody(scope, id), target: { kind: "subject" } })],
   ];
 
   function createBody(scope: Scope, extra: Record<string, unknown> = {}): Record<string, unknown> {
@@ -966,7 +969,7 @@ describe("support routes against a real database", () => {
         text: "",
       });
     }
-    expect(expectedDenied).toBe(3);
+    expect(expectedDenied).toBe(4);
 
     // The denial rows hold ids only, and name the colleague's request.
     const rows = await inScope(a1, async (tx) => {
@@ -975,7 +978,7 @@ describe("support routes against a real database", () => {
         where action = 'support.permission.denied' and actor_id = ${asker.userId}::uuid
       `;
     });
-    expect(rows).toHaveLength(3);
+    expect(rows).toHaveLength(4);
     for (const row of rows) {
       expect(row.target_ids).toEqual([a1.orgId, a1.communityId, colleagueId]);
     }
@@ -1046,6 +1049,282 @@ describe("support routes against a real database", () => {
       expect(answer.request.subject).toBe("Written while open");
       expect(answer.messages).toHaveLength(1);
     }
+  });
+
+  // An operator's answer, written through the module as the ops route does (the ops entry is not
+  // imported here; the answer function is the tenant-safe public one).
+  async function operatorAnswers(
+    scope: Scope,
+    requestId: string,
+    text: string,
+    operatorUserId = newId(),
+  ): Promise<string> {
+    const created = await inScope(scope, (tx) =>
+      operatorAddMessage(
+        tx,
+        {
+          orgId: scope.orgId,
+          communityId: scope.communityId,
+          operatorUserId,
+          kms,
+          keyArn: KEY_ARN,
+          now,
+        },
+        { requestId, message: text },
+      ),
+    );
+    return created.id;
+  }
+
+  function removeBody(
+    scope: Scope,
+    requestId: string,
+    messageId?: string,
+  ): Record<string, unknown> {
+    return {
+      communitySlug: scope.slug,
+      requestId,
+      target: messageId === undefined ? { kind: "subject" } : { kind: "message", messageId },
+    };
+  }
+
+  async function countRemoved(scope: Scope, actorId?: string): Promise<number> {
+    return inScope(scope, async (tx) => {
+      const rows = await tx<{ n: number }[]>`
+        select count(*)::int as n from app.audit_events
+        where action = 'support.text.removed'
+          and (${actorId ?? null}::uuid is null or actor_id = ${actorId ?? null}::uuid)
+      `;
+      return rows[0]?.n ?? 0;
+    });
+  }
+
+  async function readThread(scope: Scope, user: Staff, requestId: string) {
+    const response = await post(GET, idBody(scope, requestId), { token: user.token });
+    expect(response.status).toBe(200);
+    return {
+      raw: JSON.stringify(await response.clone().json()),
+      parsed: supportGetResponse.parse(await response.json()),
+    };
+  }
+
+  it("remove-text on the sender's own subject answers 204, clears it, writes one user audit row, and a second call writes none", async () => {
+    const sender = await staffIn(a1, "rm-subject");
+    const id = await sendRequest(a1, sender, "Remove me " + SUBJECT_SENTINEL);
+    await expectEmpty(await post(REMOVE, removeBody(a1, id), { token: sender.token }), 204);
+    expect(await countRemoved(a1, sender.userId)).toBe(1);
+    const row = await inScope(a1, async (tx) => {
+      const rows = await tx<{ actor_kind: string; target_ids: string[] }[]>`
+        select actor_kind, target_ids::text[] as target_ids from app.audit_events
+        where action = 'support.text.removed' and actor_id = ${sender.userId}::uuid
+      `;
+      return rows[0];
+    });
+    expect(row).toEqual({ actor_kind: "user", target_ids: [a1.orgId, a1.communityId, id] });
+
+    const thread = await readThread(a1, sender, id);
+    expect(thread.parsed.request.subject).toBeNull();
+    expect(thread.parsed.request.subjectRemoved?.by).toBe("you");
+    expect(thread.parsed.messages[0]!.body).toBe(MESSAGE_SENTINEL);
+
+    // Again: still 204, nothing new written.
+    await expectEmpty(await post(REMOVE, removeBody(a1, id), { token: sender.token }), 204);
+    expect(await countRemoved(a1, sender.userId)).toBe(1);
+  });
+
+  it("remove-text on the sender's own message answers 204 and the thread shows it removed by you", async () => {
+    const sender = await staffIn(a1, "rm-message");
+    const id = await sendRequest(a1, sender, "Keep subject");
+    const first = (await readThread(a1, sender, id)).parsed.messages[0]!.id;
+    await expectEmpty(await post(REMOVE, removeBody(a1, id, first), { token: sender.token }), 204);
+    expect(await countRemoved(a1, sender.userId)).toBe(1);
+    const thread = await readThread(a1, sender, id);
+    expect(thread.parsed.request.subject).toBe("Keep subject");
+    expect(thread.parsed.messages[0]!.body).toBeNull();
+    expect(thread.parsed.messages[0]!.removed?.by).toBe("you");
+    expect(thread.raw).not.toContain(MESSAGE_SENTINEL);
+    await expectEmpty(await post(REMOVE, removeBody(a1, id, first), { token: sender.token }), 204);
+    expect(await countRemoved(a1, sender.userId)).toBe(1);
+  });
+
+  it("staff remove-text on a support message is 404, changes nothing and writes no row", async () => {
+    const sender = await staffIn(a1, "rm-support");
+    const id = await sendRequest(a1, sender);
+    // The operator is the same person as the sender: only the author kind tells the two apart.
+    const answerId = await operatorAnswers(
+      a1,
+      id,
+      "From support " + MESSAGE_SENTINEL,
+      sender.userId,
+    );
+    const deniedBefore = await countDenied(a1, sender.userId);
+    await expectEmpty(
+      await post(REMOVE, removeBody(a1, id, answerId), { token: sender.token }),
+      404,
+    );
+    expect(await countRemoved(a1, sender.userId)).toBe(0);
+    expect(await countDenied(a1, sender.userId)).toBe(deniedBefore);
+    const thread = await readThread(a1, sender, id);
+    const answer = thread.parsed.messages.find((message) => message.id === answerId);
+    expect(answer?.body).toBe("From support " + MESSAGE_SENTINEL);
+    expect(answer?.removed).toBeNull();
+  });
+
+  it("remove-text with a message id from another request is 404 and writes no removal row", async () => {
+    const sender = await staffIn(a1, "rm-cross");
+    const mine = await sendRequest(a1, sender);
+    const other = await sendRequest(a1, sender);
+    const otherMessage = (await readThread(a1, sender, other)).parsed.messages[0]!.id;
+    await expectEmpty(
+      await post(REMOVE, removeBody(a1, mine, otherMessage), { token: sender.token }),
+      404,
+    );
+    expect(await countRemoved(a1, sender.userId)).toBe(0);
+    expect((await readThread(a1, sender, other)).parsed.messages[0]!.body).toBe(MESSAGE_SENTINEL);
+  });
+
+  it("remove-text on a colleague's request is 404 with one denial row and the text untouched", async () => {
+    const asker = await staffIn(a1, "rm-asker");
+    const colleague = await staffIn(a1, "rm-colleague");
+    const theirs = await sendRequest(a1, colleague, "Theirs");
+    const message = (await readThread(a1, colleague, theirs)).parsed.messages[0]!.id;
+    const before = await countDenied(a1, asker.userId);
+    await expectEmpty(await post(REMOVE, removeBody(a1, theirs), { token: asker.token }), 404);
+    await expectEmpty(
+      await post(REMOVE, removeBody(a1, theirs, message), { token: asker.token }),
+      404,
+    );
+    expect(await countDenied(a1, asker.userId)).toBe(before + 2);
+    expect(await countRemoved(a1, asker.userId)).toBe(0);
+    const thread = await readThread(a1, colleague, theirs);
+    expect(thread.parsed.request.subject).toBe("Theirs");
+    expect(thread.parsed.messages[0]!.body).toBe(MESSAGE_SENTINEL);
+  });
+
+  it("remove-text answers 400 for a body the contract refuses and writes nothing", async () => {
+    const sender = await staffIn(a1, "rm-bad");
+    const id = await sendRequest(a1, sender);
+    for (const body of [
+      { ...removeBody(a1, id), userId: sender.userId },
+      { ...removeBody(a1, id), target: { kind: "subject", messageId: id } },
+      { ...removeBody(a1, id), target: { kind: "message" } },
+      { communitySlug: a1.slug, requestId: id },
+    ]) {
+      await expectEmpty(await post(REMOVE, body, { token: sender.token }), 400);
+    }
+    expect(await countRemoved(a1, sender.userId)).toBe(0);
+  });
+
+  it("remove-text is allowed in a read-only organisation, a suspended community and both (billing exempt: no 402, no 423), while reply stays refused", async () => {
+    const readOnlyLater = await makeScope("ok");
+    const suspendedLater = await makeScope("ok");
+    const bothLater = await makeScope("ok");
+    for (const scope of [readOnlyLater, suspendedLater, bothLater]) {
+      const sender = await staffIn(scope, "rm-refused");
+      const id = await sendRequest(scope, sender, "Written while open");
+      if (scope !== suspendedLater) {
+        await platform`
+          update platform.billing_accounts set stripe_status = 'canceled'
+          where organisation_id = ${scope.orgId}::uuid
+        `;
+      }
+      if (scope !== readOnlyLater) {
+        await platform`
+          update platform.communities
+          set suspended_at = now(), suspended_reason = 'other'
+          where id = ${scope.communityId}::uuid
+        `;
+      }
+      const first = (await readThread(scope, sender, id)).parsed.messages[0]!.id;
+      expect((await post(REPLY, replyBody(scope, id), { token: sender.token })).status).toBe(
+        scope === suspendedLater ? 423 : 402,
+      );
+      await expectEmpty(await post(REMOVE, removeBody(scope, id), { token: sender.token }), 204);
+      await expectEmpty(
+        await post(REMOVE, removeBody(scope, id, first), { token: sender.token }),
+        204,
+      );
+      expect(await countRemoved(scope, sender.userId)).toBe(2);
+      const thread = await readThread(scope, sender, id);
+      expect(thread.parsed.request.subject).toBeNull();
+      expect(thread.parsed.messages[0]!.body).toBeNull();
+    }
+  });
+
+  it("tenant get carries no operator id: an operator message reads author support and no user id", async () => {
+    const sender = await staffIn(a1, "get-support");
+    const id = await sendRequest(a1, sender);
+    const operatorUserId = newId();
+    await inScope(a1, (tx) =>
+      operatorAddMessage(
+        tx,
+        {
+          orgId: a1.orgId,
+          communityId: a1.communityId,
+          operatorUserId,
+          kms,
+          keyArn: KEY_ARN,
+          now,
+        },
+        { requestId: id, message: "Answer " + MESSAGE_SENTINEL },
+      ),
+    );
+    const thread = await readThread(a1, sender, id);
+    expect(thread.parsed.request.status).toBe("answered");
+    expect(thread.parsed.messages.map((message) => message.author)).toEqual(["you", "support"]);
+    expect(thread.raw).not.toContain(operatorUserId);
+    expect(thread.raw).not.toContain(sender.userId);
+    expect(thread.raw.toLowerCase()).not.toContain("userid");
+    expect(thread.raw.toLowerCase()).not.toContain("user_id");
+  });
+
+  it("reply on an answered request answers 201 and the request is open again", async () => {
+    const sender = await staffIn(a1, "reply-answered");
+    const id = await sendRequest(a1, sender);
+    await operatorAnswers(a1, id, "An answer");
+    expect((await stored(a1, id)).status).toBe("answered");
+    const replied = await post(REPLY, replyBody(a1, id), { token: sender.token });
+    expect(replied.status).toBe(201);
+    expect((await stored(a1, id)).status).toBe("open");
+  });
+
+  it("the switch off answers 404 with an empty body on remove-text, before anything else", async () => {
+    const off = supportRoutes({
+      checkout,
+      kms,
+      keyArn: KEY_ARN,
+      now: () => clock.value,
+      apiHostname: API_HOSTNAME,
+      log: () => undefined,
+      guardLog: () => undefined,
+      enabled: false,
+      receiptMail,
+    });
+    const route = off.find((candidate) => candidate.pattern === REMOVE);
+    expect(route).toBeDefined();
+    const response = await withRequest({ requestId: REQUEST_ID }, async () =>
+      route!.handle(
+        new Request(`http://127.0.0.1${REMOVE}`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(removeBody(a1, REQUEST_ID)),
+        }),
+        { billing: "exempt", pattern: REMOVE } as never,
+      ),
+    );
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
+  });
+
+  it("remove-text logs carry no subject, message, address or name", async () => {
+    const sender = await staffIn(a1, "rm-logs");
+    const id = await sendRequest(a1, sender);
+    await post(REMOVE, removeBody(a1, id), { token: sender.token });
+    const logged = captured.join("\n");
+    expect(logged).not.toContain(SUBJECT_SENTINEL);
+    expect(logged).not.toContain(MESSAGE_SENTINEL);
+    expect(logged).not.toContain(sender.email);
+    expect(logged).not.toContain(id);
   });
 
   it("logs and URLs carry no subject, message, address or name across get, reply and close", async () => {

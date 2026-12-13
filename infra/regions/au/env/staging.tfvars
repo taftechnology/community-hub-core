@@ -11,3 +11,4 @@ enable_database            = false
 enable_budgets             = true
 github_repository_id       = "1374054927"
 github_repository_owner_id = "41717792"
+support_requests_enabled   = true

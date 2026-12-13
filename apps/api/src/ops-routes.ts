@@ -41,6 +41,7 @@ import {
   type VerifyOperatorEnrolmentResult,
 } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
+import { rejectingSupportReceiptMail, type SupportReceiptMail } from "@community-hub/support";
 import { listDirectory } from "@community-hub/tenancy";
 
 import { adminRpIdFrom } from "./auth-routes.js";
@@ -50,6 +51,7 @@ import type { GateRoute } from "./gate.js";
 import { opsBillingRoutes } from "./ops-billing-routes.js";
 import { opsCommunityRoutes } from "./ops-community-routes.js";
 import { opsOperatorRoutes } from "./ops-operator-routes.js";
+import { opsSupportRoutes } from "./ops-support-routes.js";
 import {
   clearCookie,
   clearSessionCookies,
@@ -83,7 +85,9 @@ type AppSql = Parameters<typeof withUnscopedAppTransaction>[0];
 // reset nor the set-up code, so the operator who marks a first owner is never the one who issues
 // the code (spec "Rules touched", separation of duties). Billing: `platform_admin` and `platform_support`
 // view prices, GST settings and an organisation's billing; only `platform_admin` writes them (ops-plan-prices
-// setting 1).
+// setting 1). Support requests (inbox, open, answer, close, remove text) belong to `platform_support`
+// and `platform_admin`; `platform_security` holds neither support permission (spec
+// 2026-12-12-ops-support-requests, O2).
 export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map([
   [
     "platform_admin",
@@ -99,11 +103,20 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.audit.view",
       "ops.billing.view",
       "ops.billing.edit",
+      "ops.support.view",
+      "ops.support.answer",
     ],
   ],
   [
     "platform_support",
-    ["ops.directory.view", "ops.communities.view", "ops.audit.view", "ops.billing.view"],
+    [
+      "ops.directory.view",
+      "ops.communities.view",
+      "ops.audit.view",
+      "ops.billing.view",
+      "ops.support.view",
+      "ops.support.answer",
+    ],
   ],
   [
     "platform_security",
@@ -143,6 +156,10 @@ export type OpsDeps = {
   // still works; a reset with either missing answers 500 before it changes anything (fail closed).
   notice?: SecondFactorNotice | undefined;
   adminOrigin?: string | undefined;
+  // SUPPORT_REQUESTS_ENABLED. Off (or left out), the support request routes answer 404 and /me says
+  // so. The mail port carries the answer notice; without it a send is refused and only logged.
+  supportRequestsEnabled?: boolean | undefined;
+  supportMail?: SupportReceiptMail | undefined;
 };
 
 export function opsRoutes(deps: OpsDeps): GateRoute[] {
@@ -541,7 +558,10 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         if (session === null) {
           return empty(401);
         }
-        return jsonResponse(200, { roles: session.roles });
+        return jsonResponse(200, {
+          roles: session.roles,
+          supportRequests: deps.supportRequestsEnabled === true,
+        });
       },
     },
     {
@@ -840,6 +860,35 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get log() {
           return deps.log;
+        },
+      },
+      guard,
+    ),
+    ...opsSupportRoutes(
+      {
+        get checkout() {
+          return deps.checkout;
+        },
+        get appCheckout() {
+          return deps.appCheckout;
+        },
+        get kms() {
+          return deps.kms;
+        },
+        get keyArn() {
+          return deps.keyArn;
+        },
+        get now() {
+          return deps.now;
+        },
+        get log() {
+          return deps.log;
+        },
+        get enabled() {
+          return deps.supportRequestsEnabled === true;
+        },
+        get mail() {
+          return deps.supportMail ?? rejectingSupportReceiptMail;
         },
       },
       guard,

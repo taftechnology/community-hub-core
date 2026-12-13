@@ -12,6 +12,7 @@ import {
   supportGetResponse,
   supportListBody,
   supportListResponse,
+  supportRemoveTextBody,
   supportReplyBody,
   supportReplyResponse,
 } from "./support.js";
@@ -198,6 +199,14 @@ describe("support contracts", () => {
         status: "answered",
         createdAt: ISO,
       }).success,
+    ).toBe(true);
+    expect(
+      supportCreateResponse.safeParse({
+        id: REQUEST,
+        reference: REFERENCE,
+        status: "pending",
+        createdAt: ISO,
+      }).success,
     ).toBe(false);
 
     const summary = {
@@ -218,18 +227,102 @@ describe("support contracts", () => {
     ).toBe(false);
     expect(
       supportGetResponse.safeParse({
-        request: { ...summary, closedAt: ISO },
-        messages: [{ id: MESSAGE, body: "Hello", createdAt: ISO }],
+        request: { ...summary, closedAt: ISO, subjectRemoved: null },
+        messages: [
+          { id: MESSAGE, author: "you", body: "Hello", removed: null, createdAt: ISO },
+          { id: REQUEST, author: "support", body: "Hi", removed: null, createdAt: ISO },
+        ],
+      }).success,
+    ).toBe(true);
+    // Removed text: null subject and body with their markers.
+    const removed = { by: "support", at: ISO };
+    expect(
+      supportGetResponse.safeParse({
+        request: { ...summary, subject: null, closedAt: null, subjectRemoved: removed },
+        messages: [{ id: MESSAGE, author: "you", body: null, removed, createdAt: ISO }],
+      }).success,
+    ).toBe(true);
+    expect(
+      supportListResponse.safeParse({
+        requests: [{ ...summary, subject: null, status: "answered" }],
+        nextCursor: null,
       }).success,
     ).toBe(true);
     expect(
       supportGetResponse.safeParse({
-        request: { ...summary, closedAt: null },
-        messages: [{ id: MESSAGE, body: "Hello", createdAt: ISO, authorUserId: REQUEST }],
+        request: { ...summary, closedAt: null, subjectRemoved: null },
+        messages: [
+          {
+            id: MESSAGE,
+            author: "support",
+            body: "Hello",
+            removed: null,
+            createdAt: ISO,
+            authorUserId: REQUEST,
+          },
+        ],
       }).success,
     ).toBe(false);
+    // The message schema has no user-id field of any name.
+    const messageShape = (
+      supportGetResponse.shape.messages.element as unknown as { shape: Record<string, unknown> }
+    ).shape;
+    expect(Object.keys(messageShape).sort()).toEqual([
+      "author",
+      "body",
+      "createdAt",
+      "id",
+      "removed",
+    ]);
+    expect(Object.keys(messageShape).some((key) => /user/i.test(key))).toBe(false);
     expect(supportReplyResponse.safeParse({ id: MESSAGE, createdAt: ISO }).success).toBe(true);
     expect(supportReplyResponse.safeParse({ id: MESSAGE }).success).toBe(false);
+  });
+});
+
+describe("support remove text contract", () => {
+  const body = (extra: Record<string, unknown> = {}, target: unknown = { kind: "subject" }) => ({
+    communitySlug: "parish-of-st-mary",
+    requestId: REQUEST,
+    target,
+    ...extra,
+  });
+
+  it("accepts exactly the two target shapes", () => {
+    expect(supportRemoveTextBody.safeParse(body()).success).toBe(true);
+    expect(
+      supportRemoveTextBody.safeParse(body({}, { kind: "message", messageId: MESSAGE })).success,
+    ).toBe(true);
+    for (const target of [
+      { kind: "message" },
+      { kind: "message", messageId: "not-a-uuid" },
+      { kind: "subject", messageId: MESSAGE },
+      { kind: "request" },
+      { kind: "message", messageId: MESSAGE, extra: 1 },
+      {},
+      "subject",
+      null,
+    ]) {
+      expect(
+        supportRemoveTextBody.safeParse(body({}, target)).success,
+        JSON.stringify(target),
+      ).toBe(false);
+    }
+    const missing: Record<string, unknown> = body();
+    delete missing.target;
+    expect(supportRemoveTextBody.safeParse(missing).success).toBe(false);
+  });
+
+  it("is strict: no user, organisation, community, author or status in the body", () => {
+    for (const extra of [
+      { userId: REQUEST },
+      { orgId: REQUEST },
+      { communityId: REQUEST },
+      { authorKind: "operator" },
+      { status: "closed" },
+    ]) {
+      expect(supportRemoveTextBody.safeParse(body(extra)).success).toBe(false);
+    }
   });
 });
 

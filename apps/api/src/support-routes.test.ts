@@ -124,6 +124,7 @@ const LIST_PATH = "/v1/support/requests/list";
 const GET_PATH = "/v1/support/requests/get";
 const REPLY_PATH = "/v1/support/requests/reply";
 const CLOSE_PATH = "/v1/support/requests/close";
+const REMOVE_PATH = "/v1/support/requests/remove-text";
 
 const pem = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), "../certs/rds-ap-southeast-2-bundle.pem"),
@@ -299,8 +300,16 @@ describe("support routes unit tests", () => {
     });
     support.listRequests.mockResolvedValue({ requests: [summary()], nextCursor: null });
     support.getRequest.mockResolvedValue({
-      request: { ...summary(), closedAt: null },
-      messages: [{ id: MESSAGE_ID, body: MESSAGE_SENTINEL, createdAt: FIXED_NOW }],
+      request: { ...summary(), subjectRemoved: null, closedAt: null },
+      messages: [
+        {
+          id: MESSAGE_ID,
+          author: "you",
+          body: MESSAGE_SENTINEL,
+          removed: null,
+          createdAt: FIXED_NOW,
+        },
+      ],
     });
     support.addMessage.mockResolvedValue({ id: MESSAGE_ID, createdAt: FIXED_NOW });
     support.closeRequest.mockResolvedValue(undefined);
@@ -319,7 +328,7 @@ describe("support routes unit tests", () => {
   }
 
   describe("the route list", () => {
-    it("pin 73: has only POST routes with no query string in the pattern, marked write for create, reply and close and read for list and get", () => {
+    it("pin 73: has only POST routes with no query string in the pattern, marked write for create, reply and close, read for list and get, and exempt for remove-text", () => {
       const routes = supportRoutes(makeDeps());
       expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
         `POST ${CREATE_PATH}`,
@@ -327,6 +336,7 @@ describe("support routes unit tests", () => {
         `POST ${GET_PATH}`,
         `POST ${REPLY_PATH}`,
         `POST ${CLOSE_PATH}`,
+        `POST ${REMOVE_PATH}`,
       ]);
       for (const item of routes) {
         expect(item.method).toBe("POST");
@@ -338,6 +348,8 @@ describe("support routes unit tests", () => {
       expect(route(GET_PATH).billing).toBe("read");
       expect(route(REPLY_PATH).billing).toBe("write");
       expect(route(CLOSE_PATH).billing).toBe("write");
+      // A person can take their own text back in a read-only or suspended community.
+      expect(route(REMOVE_PATH).billing).toBe("exempt");
     });
 
     it("pin 74: only the create and reply routes carry the support body cap", () => {
@@ -348,6 +360,7 @@ describe("support routes unit tests", () => {
         [GET_PATH, undefined],
         [REPLY_PATH, "support"],
         [CLOSE_PATH, undefined],
+        [REMOVE_PATH, undefined],
       ]);
     });
   });
@@ -628,7 +641,7 @@ describe("support routes unit tests", () => {
       );
     });
 
-    it("pin 60: sends the receipt once, after the commit, with exactly the keys reference and to", async () => {
+    it("pin 60: sends the receipt once, after the commit, with exactly the keys kind, reference and to", async () => {
       const order: string[] = [];
       db.withAppTransaction.mockImplementation(async (_sql, _scope, callback) => {
         const result = await callback({} as never);
@@ -645,8 +658,9 @@ describe("support routes unit tests", () => {
       expect(response.status).toBe(201);
       expect(send).toHaveBeenCalledTimes(1);
       const input = send.mock.calls[0]?.[0] as Record<string, unknown>;
-      expect(Object.keys(input).sort()).toEqual(["reference", "to"]);
+      expect(Object.keys(input).sort()).toEqual(["kind", "reference", "to"]);
       expect(input.reference).toBe(REFERENCE);
+      expect(input.kind).toBe("received");
       expect(order).toEqual(["commit", "send"]);
     });
 
@@ -659,7 +673,11 @@ describe("support routes unit tests", () => {
         KEY_ARN,
         [USER],
       );
-      expect(send).toHaveBeenCalledWith({ to: SENDER_ADDRESS, reference: REFERENCE });
+      expect(send).toHaveBeenCalledWith({
+        to: SENDER_ADDRESS,
+        reference: REFERENCE,
+        kind: "received",
+      });
     });
 
     it("pin 62: no receipt is sent when the transaction fails, and the answer is a bare 500", async () => {
@@ -820,8 +838,17 @@ describe("support routes unit tests", () => {
           createdAt: FIXED_NOW.toISOString(),
           updatedAt: FIXED_NOW.toISOString(),
           closedAt: null,
+          subjectRemoved: null,
         },
-        messages: [{ id: MESSAGE_ID, body: MESSAGE_SENTINEL, createdAt: FIXED_NOW.toISOString() }],
+        messages: [
+          {
+            id: MESSAGE_ID,
+            author: "you",
+            body: MESSAGE_SENTINEL,
+            removed: null,
+            createdAt: FIXED_NOW.toISOString(),
+          },
+        ],
       });
       expect(db.withAppTransaction).toHaveBeenLastCalledWith(
         expect.anything(),
@@ -842,9 +869,45 @@ describe("support routes unit tests", () => {
       expect(send).not.toHaveBeenCalled();
     });
 
+    it("maps removed text and a support answer, with no user id anywhere", async () => {
+      support.getRequest.mockResolvedValue({
+        request: {
+          ...summary(),
+          subject: null,
+          subjectRemoved: { by: "staff", at: FIXED_NOW },
+          status: "answered",
+          closedAt: null,
+        },
+        messages: [
+          {
+            id: MESSAGE_ID,
+            author: "you",
+            body: null,
+            removed: { by: "support", at: FIXED_NOW },
+            createdAt: FIXED_NOW,
+          },
+          { id: SUPPORT_ID, author: "support", body: "Hello", removed: null, createdAt: FIXED_NOW },
+        ],
+      });
+      const answer = (await (await call(GET_PATH, idBody())).json()) as {
+        request: Record<string, unknown>;
+        messages: Record<string, unknown>[];
+      };
+      expect(answer.request).toMatchObject({
+        subject: null,
+        status: "answered",
+        subjectRemoved: { by: "you", at: FIXED_NOW.toISOString() },
+      });
+      expect(answer.messages.map((m) => [m.author, m.body, m.removed])).toEqual([
+        ["you", null, { by: "support", at: FIXED_NOW.toISOString() }],
+        ["support", "Hello", null],
+      ]);
+      expect(JSON.stringify(answer)).not.toMatch(/user/i);
+    });
+
     it("answers the closed time of a closed request", async () => {
       support.getRequest.mockResolvedValue({
-        request: { ...summary(), status: "closed", closedAt: FIXED_NOW },
+        request: { ...summary(), subjectRemoved: null, status: "closed", closedAt: FIXED_NOW },
         messages: [],
       });
       const response = await call(GET_PATH, idBody());
@@ -1325,7 +1388,7 @@ describe("support routes unit tests", () => {
       await call(CLOSE_PATH, idBody(), { query });
       for (const entry of logCalls) {
         expect(entry.fields?.path).toMatch(
-          /^\/v1\/support\/requests\/(create|list|get|reply|close)$/,
+          /^\/v1\/support\/requests\/(create|list|get|reply|close|remove-text)$/,
         );
       }
       const logged = JSON.stringify(logCalls);

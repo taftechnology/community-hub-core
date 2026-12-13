@@ -60,6 +60,9 @@ export type AuthContextValue = {
   // until then.
   canViewBilling?: boolean | undefined;
   canEditBilling?: boolean | undefined;
+  // Whether the operator may see support requests AND the switch is on (`supportRequests` in
+  // `GET /v1/ops/me`). Undefined until it has been read; the link and the screens wait for true.
+  canViewSupport?: boolean | undefined;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);

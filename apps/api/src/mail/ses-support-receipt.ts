@@ -36,7 +36,7 @@ export function createSesSupportReceipt(options: {
   const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
 
   return {
-    async send({ to, reference }): Promise<void> {
+    async send({ to, reference, kind }): Promise<void> {
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
 
@@ -51,11 +51,17 @@ export function createSesSupportReceipt(options: {
           Content: {
             Simple: {
               Subject: {
-                Data: `Your Community Hub support request ${reference}`,
+                Data:
+                  kind === "answered"
+                    ? `There's a reply to your Community Hub support request ${reference}`
+                    : `Your Community Hub support request ${reference}`,
               },
               Body: {
                 Text: {
-                  Data: `We've received your support request. Your reference is ${reference}. You can see it any time under Help & Support in Community Hub. Please don't reply to this email with personal details.`,
+                  Data:
+                    kind === "answered"
+                      ? `Community Hub support has replied to your request ${reference}. You can read it under Help & Support in Community Hub. Please don't reply to this email with personal details.`
+                      : `We've received your support request. Your reference is ${reference}. You can see it any time under Help & Support in Community Hub. Please don't reply to this email with personal details.`,
                 },
               },
             },

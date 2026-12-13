@@ -32,9 +32,13 @@ import {
   messageForSend,
   messageLength,
   readSupportThread,
+  removeSupportText,
   replySupportRequest,
   SUPPORT_MESSAGE_MAX,
   typedLength,
+  type RemoveTarget,
+  type SupportMessage,
+  type SupportRemoved,
   type SupportThread,
 } from "./support-api";
 
@@ -44,9 +48,18 @@ const TEXT = {
   notFound: "We couldn't find that request.",
   loading: "Loading the request…",
   detailsTitle: "Request",
-  messagesTitle: "Your messages",
+  messagesTitle: "Messages",
   noMessages: "There are no messages.",
-  author: "You",
+  authorYou: "You",
+  authorSupport: "Community Hub support",
+  subjectRemoved: "Subject removed",
+  removeText: "Remove text",
+  removeSubjectLabel: "Remove text of the subject",
+  removeMessageLabel: (when: string) => `Remove text of your message from ${when}`,
+  removeTitle: "Remove this text?",
+  removeDescription:
+    "The text is deleted and can't be brought back. Community Hub support sees that you removed it.",
+  keepText: "Keep text",
   replyTitle: "Add a message",
   messageLabel: "Message",
   messageEmpty: "Enter a message",
@@ -69,6 +82,27 @@ type Phase =
   | { kind: "missing" }
   | { kind: "error" }
   | { kind: "ready"; thread: SupportThread };
+
+function removedLine(removed: SupportRemoved): string {
+  const who = removed.by === "you" ? "you" : "Community Hub support";
+  return `Text removed by ${who}, ${formatShortDate(removed.at)}`;
+}
+
+function RemoveTextButton({ entry, onRemove }: { entry: SupportMessage; onRemove: () => void }) {
+  return (
+    <div>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label={TEXT.removeMessageLabel(formatLongDateTime(entry.createdAt))}
+        onClick={onRemove}
+      >
+        {TEXT.removeText}
+      </Button>
+    </div>
+  );
+}
 
 function counter(count: number, max: number): string {
   return `${count.toLocaleString("en-AU")} of ${max.toLocaleString("en-AU")} characters`;
@@ -93,6 +127,17 @@ function SupportRequestView({ requestId }: { requestId: string }) {
   const [closeOpen, setCloseOpen] = useState(false);
   const [closePending, setClosePending] = useState(false);
   const [closeError, setCloseError] = useState<string | undefined>(undefined);
+
+  const [removeTarget, setRemoveTarget] = useState<RemoveTarget | null>(null);
+  const [removePending, setRemovePending] = useState(false);
+  const [removeError, setRemoveError] = useState<string | undefined>(undefined);
+  const [focusRequest, setFocusRequest] = useState<{ kind: RemoveTarget["kind"]; n: number }>({
+    kind: "subject",
+    n: 0,
+  });
+  const removingRef = useRef(false);
+  const requestHeadingRef = useRef<HTMLHeadingElement>(null);
+  const messagesHeadingRef = useRef<HTMLHeadingElement>(null);
 
   const generation = useRef(0);
   const mountedRef = useRef(true);
@@ -158,6 +203,60 @@ function SupportRequestView({ requestId }: { requestId: string }) {
       messageRef.current?.focus();
     }
   }, [sentCount]);
+
+  // After a removal the control that was used is gone, so focus goes to the heading of the part of
+  // the page that changed.
+  useEffect(() => {
+    if (focusRequest.n === 0) {
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      (focusRequest.kind === "subject" ? requestHeadingRef : messagesHeadingRef).current?.focus();
+    }, 0);
+    return () => {
+      window.clearTimeout(timer);
+    };
+  }, [focusRequest]);
+
+  async function removeIt(): Promise<void> {
+    const target = removeTarget;
+    if (removingRef.current || target === null) {
+      return;
+    }
+    removingRef.current = true;
+    setRemovePending(true);
+    setRemoveError(undefined);
+    try {
+      const response = await removeSupportText({ communitySlug: slug, requestId, target });
+      if (!mountedRef.current) {
+        return;
+      }
+      if (response === "unavailable") {
+        setRemoveError(SUPPORT_TEXT.failed);
+        return;
+      }
+      if (response.status === 404) {
+        setRemoveTarget(null);
+        setPhase({ kind: "missing" });
+        return;
+      }
+      // 204 removed it; 409 means it was already removed. Either way, show the thread as it is now.
+      if (response.status === 204 || response.status === 409) {
+        setRemoveTarget(null);
+        await load(true);
+        if (mountedRef.current) {
+          setFocusRequest((current) => ({ kind: target.kind, n: current.n + 1 }));
+        }
+        return;
+      }
+      setRemoveError(SUPPORT_TEXT.failed);
+    } finally {
+      removingRef.current = false;
+      if (mountedRef.current) {
+        setRemovePending(false);
+      }
+    }
+  }
 
   async function sendMessage(): Promise<void> {
     if (sendingRef.current) {
@@ -347,17 +446,45 @@ function SupportRequestView({ requestId }: { requestId: string }) {
   }
 
   const { request, messages } = phase.thread;
-  const isOpen = request.status === "open";
+  // An answered request stays open to a follow-up, which sets it back to Open.
+  const canWrite = request.status !== "closed";
 
   return (
     <div className="flex flex-col gap-6 max-w-3xl">
       {heading}
       {back}
 
-      <Panel title={TEXT.detailsTitle} level={2}>
+      <Panel
+        title={TEXT.detailsTitle}
+        level={2}
+        headingRef={requestHeadingRef}
+        headingTabIndex={-1}
+      >
         <DescriptionList
           items={[
-            { term: "Subject", value: request.subject },
+            {
+              term: "Subject",
+              value:
+                request.subject === null ? (
+                  TEXT.subjectRemoved
+                ) : (
+                  <span className="flex flex-wrap items-center gap-2">
+                    <span className="break-words">{request.subject}</span>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label={TEXT.removeSubjectLabel}
+                      onClick={() => {
+                        setRemoveError(undefined);
+                        setRemoveTarget({ kind: "subject" });
+                      }}
+                    >
+                      {TEXT.removeText}
+                    </Button>
+                  </span>
+                ),
+            },
             { term: "Reference", value: request.reference },
             { term: "Category", value: categoryLabel(request.category) },
             { term: "Status", value: <StatusLabel status={request.status} /> },
@@ -367,7 +494,12 @@ function SupportRequestView({ requestId }: { requestId: string }) {
         />
       </Panel>
 
-      <Panel title={TEXT.messagesTitle} level={2}>
+      <Panel
+        title={TEXT.messagesTitle}
+        level={2}
+        headingRef={messagesHeadingRef}
+        headingTabIndex={-1}
+      >
         {messages.length === 0 ? (
           <p className="m-0 text-sm text-muted-foreground">{TEXT.noMessages}</p>
         ) : (
@@ -378,21 +510,38 @@ function SupportRequestView({ requestId }: { requestId: string }) {
                 className="grid gap-1 border-b border-border pb-3 last:border-b-0 last:pb-0"
               >
                 <p className="m-0 text-sm text-muted-foreground">
-                  <span className="font-semibold text-foreground">{TEXT.author}</span>
+                  <span className="font-semibold text-foreground">
+                    {entry.author === "you" ? TEXT.authorYou : TEXT.authorSupport}
+                  </span>
                   {", "}
                   <time dateTime={entry.createdAt}>{formatLongDateTime(entry.createdAt)}</time>
                 </p>
-                {/* Plain text, line breaks kept. Never markup. */}
-                <p className="m-0 whitespace-pre-wrap break-words text-base text-foreground">
-                  {entry.body}
-                </p>
+                {entry.body === null ? (
+                  <p className="m-0 text-sm italic text-muted-foreground">
+                    {entry.removed !== null ? removedLine(entry.removed) : null}
+                  </p>
+                ) : (
+                  /* Plain text, line breaks kept. Never markup. */
+                  <p className="m-0 whitespace-pre-wrap break-words text-base text-foreground">
+                    {entry.body}
+                  </p>
+                )}
+                {entry.author === "you" && entry.body !== null ? (
+                  <RemoveTextButton
+                    entry={entry}
+                    onRemove={() => {
+                      setRemoveError(undefined);
+                      setRemoveTarget({ kind: "message", messageId: entry.id });
+                    }}
+                  />
+                ) : null}
               </li>
             ))}
           </ol>
         )}
       </Panel>
 
-      {isOpen ? null : (
+      {canWrite ? null : (
         <Alert live="polite">
           {TEXT.closedBefore}
           <Link to="/help" className="text-primary-ink underline underline-offset-4">
@@ -402,7 +551,7 @@ function SupportRequestView({ requestId }: { requestId: string }) {
         </Alert>
       )}
 
-      {isOpen ? (
+      {canWrite ? (
         <Panel title={TEXT.replyTitle} level={2}>
           {sentCount > 0 ? (
             <p role="status" className="sr-only">
@@ -467,6 +616,26 @@ function SupportRequestView({ requestId }: { requestId: string }) {
           )}
         </Panel>
       ) : null}
+
+      <ConfirmDialog
+        open={removeTarget !== null}
+        onOpenChange={(next) => {
+          if (!next && !removePending) {
+            setRemoveTarget(null);
+            setRemoveError(undefined);
+          }
+        }}
+        title={TEXT.removeTitle}
+        description={TEXT.removeDescription}
+        confirmLabel={TEXT.removeText}
+        cancelLabel={TEXT.keepText}
+        tone="danger"
+        pending={removePending}
+        {...(removeError !== undefined ? { error: removeError } : {})}
+        onConfirm={() => {
+          void removeIt();
+        }}
+      />
 
       <ConfirmDialog
         open={closeOpen}

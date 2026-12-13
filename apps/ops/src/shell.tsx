@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
-import { createHashRouter, Navigate, Outlet, RouterProvider, useLocation } from "react-router";
+import {
+  createHashRouter,
+  Navigate,
+  Outlet,
+  RouterProvider,
+  useLocation,
+  useParams,
+} from "react-router";
 import { Alert, Button } from "@community-hub/ui";
 
 import { createApi } from "./api.js";
@@ -23,6 +30,7 @@ import {
   PRICES_HEADING,
   RESET_HEADING,
   SESSION_ENDED_MESSAGE,
+  SUPPORT_NAV_LABEL,
   SETUP_HEADING,
   SIGN_OUT_BUTTON_LABEL,
   SIGN_OUT_NETWORK_ERROR_MESSAGE,
@@ -41,6 +49,8 @@ import { CommunityTypes } from "./community-types.js";
 import { Operators } from "./operators.js";
 import { Audit } from "./audit.js";
 import { PlansAndPrices } from "./plans-and-prices.js";
+import { SupportInbox } from "./support-inbox.js";
+import { SupportRequest } from "./support-request.js";
 
 function DirectoryRoute() {
   const { status } = useAuthState();
@@ -128,6 +138,19 @@ function billingCapsFrom(body: unknown): BillingCaps {
 }
 
 const NO_BILLING: BillingCaps = { view: false, edit: false };
+
+// Support requests belong to `platform_admin` and `platform_support`, and only while the switch is
+// on: `GET /v1/ops/me` carries `supportRequests`, and anything but `true` hides them.
+function canViewSupportFrom(body: unknown): boolean {
+  const switchedOn =
+    typeof body === "object" &&
+    body !== null &&
+    (body as { supportRequests?: unknown }).supportRequests === true;
+  return (
+    switchedOn &&
+    (grants(body, ADMIN_ROLE, "ops.support.view") || grants(body, SUPPORT_ROLE, "ops.support.view"))
+  );
+}
 
 function NewCommunityRoute({ deps }: { deps: OpsDeps }) {
   const { status, communityCaps } = useAuthState();
@@ -251,6 +274,34 @@ function PricesRoute({ deps }: { deps: OpsDeps }) {
   return <PlansAndPrices deps={deps} />;
 }
 
+function SupportRoute({ children }: { children: ReactNode }) {
+  const { status, canViewSupport } = useAuthState();
+
+  if (status === "signed-out") {
+    return <Navigate to="/sign-in" replace />;
+  }
+  // An operator without the permission, or with the switch off, never sees the screen; they land on
+  // the directory.
+  if (canViewSupport === undefined) {
+    return null;
+  }
+  if (!canViewSupport) {
+    return <Navigate to="/" replace />;
+  }
+
+  return children;
+}
+
+// Each request gets its own instance, so the text opened for one is gone when another is opened.
+function SupportRequestRoute({ deps }: { deps: OpsDeps }) {
+  const { orgId, requestId } = useParams();
+  return (
+    <SupportRoute>
+      <SupportRequest key={`${orgId}/${requestId}`} deps={deps} />
+    </SupportRoute>
+  );
+}
+
 function SignInRoute({ deps }: { deps: OpsDeps }) {
   const { status } = useAuthState();
 
@@ -281,6 +332,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   const [communityCaps, setCommunityCaps] = useState<CommunityCaps | undefined>(undefined);
   const [operatorCaps, setOperatorCaps] = useState<OperatorCaps | undefined>(undefined);
   const [billingCaps, setBillingCaps] = useState<BillingCaps | undefined>(undefined);
+  const [canViewSupport, setCanViewSupport] = useState<boolean | undefined>(undefined);
   const [isSignOutPending, setIsSignOutPending] = useState(false);
   const location = useLocation();
 
@@ -299,6 +351,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       setCommunityCaps(communityCapsFrom(res.body));
       setOperatorCaps(operatorCapsFrom(res.body));
       setBillingCaps(billingCapsFrom(res.body));
+      setCanViewSupport(canViewSupportFrom(res.body));
       setStatus("signed-in");
     } else if (res.kind === "ended" || (res.kind === "response" && res.status === 401)) {
       setStatus("signed-out");
@@ -326,6 +379,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     setCommunityCaps(undefined);
     setOperatorCaps(undefined);
     setBillingCaps(undefined);
+    setCanViewSupport(undefined);
   }, []);
 
   // After a sign-in the roles are not known yet: read them once. If they cannot be read, the reset
@@ -337,7 +391,8 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         canIssueSetupCode !== undefined &&
         communityCaps !== undefined &&
         operatorCaps !== undefined &&
-        billingCaps !== undefined)
+        billingCaps !== undefined &&
+        canViewSupport !== undefined)
     ) {
       return;
     }
@@ -350,6 +405,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         setCommunityCaps(ok ? communityCapsFrom(res.body) : communityCapsFrom(undefined));
         setOperatorCaps(ok ? operatorCapsFrom(res.body) : NO_OPERATOR_CAPS);
         setBillingCaps(ok ? billingCapsFrom(res.body) : NO_BILLING);
+        setCanViewSupport(ok && canViewSupportFrom(res.body));
       }
     });
     return () => {
@@ -362,6 +418,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     communityCaps,
     operatorCaps,
     billingCaps,
+    canViewSupport,
     sessionClient,
   ]);
 
@@ -407,6 +464,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       operatorCaps,
       canViewBilling: billingCaps?.view,
       canEditBilling: billingCaps?.edit,
+      canViewSupport,
     }),
     [
       status,
@@ -421,6 +479,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       communityCaps,
       operatorCaps,
       billingCaps,
+      canViewSupport,
     ],
   );
 
@@ -440,6 +499,11 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
               >
                 {COMMUNITY_TYPES_HEADING}
               </a>
+              {canViewSupport === true && (
+                <a href="#/support" className="text-sm font-medium text-foreground hover:underline">
+                  {SUPPORT_NAV_LABEL}
+                </a>
+              )}
               {operatorCaps?.view === true && (
                 <a
                   href="#/operators"
@@ -537,6 +601,18 @@ export function createOpsRouter(deps: OpsDeps) {
         {
           path: "/community-types",
           element: <CommunityTypesRoute />,
+        },
+        {
+          path: "/support",
+          element: (
+            <SupportRoute>
+              <SupportInbox />
+            </SupportRoute>
+          ),
+        },
+        {
+          path: "/support/:orgId/:requestId",
+          element: <SupportRequestRoute deps={deps} />,
         },
         {
           path: "/operators",

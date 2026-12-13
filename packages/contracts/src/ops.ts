@@ -104,7 +104,12 @@ export const rolesResponse = z.strictObject({
 });
 export const opsRolesResponse = rolesResponse;
 export const meResponse = rolesResponse;
-export const opsMeResponse = rolesResponse;
+// The operator's own answer also says whether support requests are switched on, so the console can
+// hide the Support link while they are off (spec 2026-12-12-ops-support-requests).
+export const opsMeResponse = z.strictObject({
+  roles: z.array(z.string()),
+  supportRequests: z.boolean(),
+});
 
 export const directoryCommunitySchema = z.strictObject({
   id: z.string(),
@@ -520,6 +525,10 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   tax_settings_change: "GST settings changed",
   tax_rate_apply: "GST rate applied",
   setup_fee_mark_paid: "Setup fee marked paid",
+  support_request_open: "Support request opened",
+  support_request_answer: "Support request answered",
+  support_request_close: "Support request closed",
+  support_text_remove: "Support text removed",
 };
 
 export function operatorActionLabel(action: string): string {

@@ -29,6 +29,8 @@ describe("support manifest", () => {
         "support_requests.created_at": "internal",
         "support_requests.updated_at": "internal",
         "support_requests.closed_at": "internal",
+        "support_requests.subject_removed_at": "internal",
+        "support_requests.subject_removed_by_kind": "internal",
         "support_request_messages.org_id": "internal",
         "support_request_messages.community_id": "internal",
         "support_request_messages.id": "internal",
@@ -37,6 +39,8 @@ describe("support manifest", () => {
         "support_request_messages.author_user_id": "internal",
         "support_request_messages.body": "confidential",
         "support_request_messages.created_at": "internal",
+        "support_request_messages.removed_at": "internal",
+        "support_request_messages.removed_by_kind": "internal",
       },
     });
   });

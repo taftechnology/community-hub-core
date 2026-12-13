@@ -45,3 +45,43 @@ export function decodeCursor(value: unknown): ListCursor {
   }
   return decoded;
 }
+
+export interface InboxCursor {
+  updatedAt: Date;
+  id: string;
+}
+
+// The inbox pages on (updated_at, id). Its cursor is the same kind of opaque text, but it carries
+// "u" and not "c", so a list cursor is refused by the inbox and the other way round.
+export function encodeInboxCursor(cursor: InboxCursor): string {
+  const payload = JSON.stringify({ u: cursor.updatedAt.toISOString(), i: cursor.id });
+  return Buffer.from(payload, "utf8").toString("base64url");
+}
+
+export function decodeInboxCursor(value: unknown): InboxCursor {
+  if (typeof value !== "string" || !ENCODED_RE.test(value)) {
+    throw new SupportError("invalid_input");
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(Buffer.from(value, "base64url").toString("utf8"));
+  } catch {
+    throw new SupportError("invalid_input");
+  }
+  if (typeof parsed !== "object" || parsed === null) {
+    throw new SupportError("invalid_input");
+  }
+  const { u, i } = parsed as { u?: unknown; i?: unknown };
+  if (typeof u !== "string" || typeof i !== "string" || !ISO_RE.test(u) || !UUID_RE.test(i)) {
+    throw new SupportError("invalid_input");
+  }
+  const updatedAt = new Date(u);
+  if (Number.isNaN(updatedAt.getTime()) || updatedAt.toISOString() !== u) {
+    throw new SupportError("invalid_input");
+  }
+  const decoded = { updatedAt, id: i };
+  if (encodeInboxCursor(decoded) !== value) {
+    throw new SupportError("invalid_input");
+  }
+  return decoded;
+}

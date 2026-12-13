@@ -8,6 +8,12 @@ defineAuditAction("support.request.closed");
 defineAuditPurpose("support.request.closed");
 defineAuditAction("support.permission.denied");
 defineAuditPurpose("support.permission.denied");
+defineAuditAction("support.request.opened_by_support");
+defineAuditPurpose("support.request.opened_by_support");
+defineAuditAction("support.request.answered");
+defineAuditPurpose("support.request.answered");
+defineAuditAction("support.text.removed");
+defineAuditPurpose("support.text.removed");
 
 export { SupportError, type SupportErrorCode } from "../domain/error.js";
 export {
@@ -27,7 +33,14 @@ export {
   SUPPORT_CATEGORIES,
   type SupportCategory,
 } from "../domain/validate.js";
-export { decodeCursor, encodeCursor, type ListCursor } from "../domain/cursor.js";
+export {
+  decodeCursor,
+  decodeInboxCursor,
+  encodeCursor,
+  encodeInboxCursor,
+  type InboxCursor,
+  type ListCursor,
+} from "../domain/cursor.js";
 export {
   addMessage,
   closeRequest,
@@ -36,8 +49,12 @@ export {
   FOLLOW_UP_LIMIT_PER_HOUR,
   getRequest,
   listRequests,
+  removeStaffText,
   SUPPORT_PAGE_SIZE,
   type CreatedRequest,
+  type RemovedMarker,
+  type RemoveTextTarget,
+  type TextRemovedBy,
   type RequestDetail,
   type RequestPage,
   type RequestSummary,
@@ -47,5 +64,6 @@ export {
 export {
   rejectingSupportReceiptMail,
   SupportReceiptMailUnavailable,
+  type SupportMailKind,
   type SupportReceiptMail,
 } from "../domain/support-mail.js";
