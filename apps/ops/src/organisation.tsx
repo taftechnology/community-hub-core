@@ -633,7 +633,7 @@ function CommunityCard({
           <>
             <dt className="text-muted-foreground">{SUSPENDED_SINCE_LABEL}</dt>
             <dd className="m-0">
-              {formatDate(community.suspendedAt, community.suspendedAt)} (
+              {formatDate(community.suspendedAt, community.suspendedAt.slice(0, 10))} (
               {SUSPENSION_REASON_LABELS[community.suspendedReason]})
             </dd>
           </>
