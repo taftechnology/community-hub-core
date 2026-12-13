@@ -46,6 +46,7 @@ import {
   RECORD_DIALOG_TITLE,
   RECORD_DONE_MESSAGE,
   SESSION_ENDED_MESSAGE,
+  PRICES_TABLE_LABEL,
   SYNC_BUTTON_LABEL,
   SYNC_MATCH_MESSAGE,
   SYNC_NO_LOOKUP_KEY_MESSAGE,
@@ -310,6 +311,16 @@ describe("Plans and prices: reading", () => {
     const deps = stubDeps(pricesRoutes(adminMe, { status: 200, body: { prices: "x" } }));
     renderAt(HASH, deps);
     await screen.findByText(PRICES_LOAD_ERROR_MESSAGE);
+  });
+
+  it("holds Tag current Prices and Sync from Stripe in the header of the prices panel, for an admin", async () => {
+    await openPage(stubDeps(pricesRoutes(adminMe)));
+    const heading = screen.getByRole("heading", { level: 2, name: PRICES_TABLE_LABEL });
+    const panel = heading.closest("[data-slot=panel]") as HTMLElement;
+    expect(within(panel).getByRole("table", { name: PRICES_TABLE_LABEL })).not.toBeNull();
+    const head = panel.querySelector("[data-slot=panel-head]") as HTMLElement;
+    expect(within(head).getByRole("button", { name: TAG_PRICES_LABEL })).not.toBeNull();
+    expect(within(head).getByRole("button", { name: SYNC_BUTTON_LABEL })).not.toBeNull();
   });
 
   it("shows platform_support the table and no edit control", async () => {

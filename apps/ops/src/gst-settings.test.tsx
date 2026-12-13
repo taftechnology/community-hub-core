@@ -157,6 +157,14 @@ describe("GST settings", () => {
     await within(section()).findByText("10%");
   });
 
+  it("puts Change GST settings in the header of the GST panel, for an admin", async () => {
+    const deps = stubDeps(pricesRoutes(adminMe));
+    await openPage(deps);
+    await within(section()).findByText("10%");
+    const head = section().querySelector("[data-slot=panel-head]") as HTMLElement;
+    expect(within(head).getByRole("button", { name: GST_CHANGE_LABEL })).not.toBeNull();
+  });
+
   it("gives platform_support the settings and no Change button", async () => {
     const deps = stubDeps(pricesRoutes(supportMe));
     await openPage(deps);

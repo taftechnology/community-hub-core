@@ -5,7 +5,15 @@ import {
   opsBillingPricesSyncResponse,
   type OpsBillingPricesListResponse,
 } from "@community-hub/contracts/ops";
-import { Alert, Button, DataTable, Field, Input, type DataTableColumn } from "@community-hub/ui";
+import {
+  Alert,
+  Button,
+  DataTable,
+  Field,
+  Input,
+  Panel,
+  type DataTableColumn,
+} from "@community-hub/ui";
 
 import {
   amountInWords,
@@ -471,45 +479,47 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
         </div>
       )}
       {list.status === "loaded" && (
-        <DataTable
-          aria-label={PRICES_TABLE_LABEL}
-          columns={columns}
-          rows={list.rows}
-          rowKey={(row) => row.priceKey}
-        />
-      )}
-
-      {canEdit && list.status === "loaded" && (
-        <div className="flex flex-wrap gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={(event) => open({ kind: "tag" }, event.currentTarget)}
-          >
-            {TAG_PRICES_LABEL}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={syncing}
-            onClick={() => void readSync()}
-          >
-            {SYNC_BUTTON_LABEL}
-          </Button>
-        </div>
+        <Panel
+          title={PRICES_TABLE_LABEL}
+          actions={
+            canEdit ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={(event) => open({ kind: "tag" }, event.currentTarget)}
+                >
+                  {TAG_PRICES_LABEL}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={syncing}
+                  onClick={() => void readSync()}
+                >
+                  {SYNC_BUTTON_LABEL}
+                </Button>
+              </>
+            ) : undefined
+          }
+        >
+          <DataTable
+            aria-label={PRICES_TABLE_LABEL}
+            columns={columns}
+            rows={list.rows}
+            rowKey={(row) => row.priceKey}
+          />
+        </Panel>
       )}
 
       {sync !== undefined && (
-        <section aria-labelledby="sync-heading" className="flex flex-col gap-3">
-          <h2 id="sync-heading" className="m-0 text-lg font-semibold text-foreground">
-            {SYNC_HEADING}
-          </h2>
+        <Panel title={SYNC_HEADING}>
           {sync.status === "loading" ? (
             <p role="status" className="m-0 text-sm text-muted-foreground">
               {SYNC_LOADING_MESSAGE}
             </p>
           ) : (
-            <ul className="m-0 flex list-none flex-col gap-3 p-0">
+            <ul className="m-0 grid list-none gap-3 p-0 md:grid-cols-2 xl:grid-cols-3">
               {sync.rows.map((row) => (
                 <SyncItem
                   key={row.priceKey}
@@ -520,7 +530,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
               ))}
             </ul>
           )}
-        </section>
+        </Panel>
       )}
 
       <GstSettings deps={deps} say={say} endSession={endSession} onBasis={setBasis} />
@@ -604,7 +614,7 @@ function SyncItem({
     text = SYNC_MATCH_MESSAGE;
   }
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-border p-3">
+    <li className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
       <span className="text-sm font-semibold text-foreground">{plan}</span>
       <span className="text-sm text-foreground">{text}</span>
       {recordable && canEdit && (

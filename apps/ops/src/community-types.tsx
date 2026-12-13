@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { Alert, Button, Field, Input, Select } from "@community-hub/ui";
+import {
+  Alert,
+  Button,
+  DataTable,
+  EmptyState,
+  Field,
+  Input,
+  Panel,
+  Select,
+  type DataTableColumn,
+} from "@community-hub/ui";
 
 import { useAuthState } from "./auth-state.js";
 import { isCommunityTypeList, packOptions, type CommunityType } from "./community-data.js";
@@ -90,6 +100,17 @@ export function CommunityTypes() {
   }, [load]);
 
   const types = state.status === "loaded" ? state.types : [];
+  const canAdd = communityCaps?.manageTypes === true;
+  const columns: DataTableColumn<CommunityType>[] = [
+    { key: "key", header: COMMUNITY_TYPES_COLUMN_KEY, primary: true, render: (type) => type.key },
+    { key: "label", header: COMMUNITY_TYPES_COLUMN_LABEL, render: (type) => type.label },
+    {
+      key: "pack",
+      header: COMMUNITY_TYPES_COLUMN_PACK,
+      render: (type) => type.defaultVerticalPack,
+    },
+    { key: "count", header: COMMUNITY_TYPES_COLUMN_COUNT, render: (type) => type.communityCount },
+  ];
   const packs = packOptions(types);
   const chosenPack = pack === "" ? (packs[0] ?? "") : pack;
 
@@ -181,95 +202,81 @@ export function CommunityTypes() {
           </div>
         </div>
       )}
-      {state.status === "loaded" &&
-        (state.types.length === 0 ? (
-          <p className="text-sm text-muted-foreground">{NO_COMMUNITY_TYPES_MESSAGE}</p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <caption className="sr-only">{COMMUNITY_TYPES_TABLE_CAPTION}</caption>
-              <thead className="border-b border-border text-xs uppercase text-muted-foreground">
-                <tr>
-                  <th scope="col" className="py-2 pr-4">
-                    {COMMUNITY_TYPES_COLUMN_KEY}
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    {COMMUNITY_TYPES_COLUMN_LABEL}
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    {COMMUNITY_TYPES_COLUMN_PACK}
-                  </th>
-                  <th scope="col" className="py-2 pr-4">
-                    {COMMUNITY_TYPES_COLUMN_COUNT}
-                  </th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {state.types.map((type) => (
-                  <tr key={type.key}>
-                    <td className="py-2 pr-4 font-medium text-foreground">{type.key}</td>
-                    <td className="py-2 pr-4 text-foreground">{type.label}</td>
-                    <td className="py-2 pr-4 text-foreground">{type.defaultVerticalPack}</td>
-                    <td className="py-2 pr-4 text-foreground">{type.communityCount}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        ))}
-      {communityCaps?.manageTypes === true && state.status !== "loading" && (
-        <section aria-labelledby="add-type-heading" className="flex max-w-xl flex-col gap-3">
-          <h2 id="add-type-heading" className="m-0 text-lg font-semibold text-foreground">
-            {COMMUNITY_TYPES_ADD_HEADING}
-          </h2>
-          <form noValidate onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
-            <Field
-              label={COMMUNITY_TYPES_KEY_LABEL}
-              help={COMMUNITY_TYPES_KEY_HINT}
-              {...errorProp(errors.key)}
+      {state.status !== "loading" && (state.status === "loaded" || canAdd) && (
+        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+          {state.status === "loaded" && (
+            <Panel className={canAdd ? "" : "lg:col-span-2"}>
+              {state.types.length === 0 ? (
+                <EmptyState message={NO_COMMUNITY_TYPES_MESSAGE} />
+              ) : (
+                <DataTable
+                  aria-label={COMMUNITY_TYPES_TABLE_CAPTION}
+                  columns={columns}
+                  rows={state.types}
+                  rowKey={(type) => type.key}
+                />
+              )}
+            </Panel>
+          )}
+          {canAdd && (
+            <Panel
+              title={COMMUNITY_TYPES_ADD_HEADING}
+              className={state.status === "loaded" ? "" : "max-w-xl lg:col-span-2"}
             >
-              <Input
-                ref={keyRef}
-                type="text"
-                autoComplete="off"
-                autoCapitalize="none"
-                spellCheck={false}
-                value={key}
-                disabled={isPending}
-                onChange={(e) => setKey(e.target.value)}
-              />
-            </Field>
-            <Field label={COMMUNITY_TYPES_LABEL_LABEL} {...errorProp(errors.label)}>
-              <Input
-                ref={labelRef}
-                type="text"
-                autoComplete="off"
-                value={label}
-                disabled={isPending}
-                onChange={(e) => setLabel(e.target.value)}
-              />
-            </Field>
-            <Field label={COMMUNITY_TYPES_PACK_LABEL} {...errorProp(errors.pack)}>
-              <Select
-                ref={packRef}
-                value={chosenPack}
-                disabled={isPending}
-                onChange={(e) => setPack(e.target.value)}
+              <form
+                noValidate
+                onSubmit={(e) => void handleSubmit(e)}
+                className="flex flex-col gap-3"
               >
-                {packs.map((value) => (
-                  <option key={value} value={value}>
-                    {value}
-                  </option>
-                ))}
-              </Select>
-            </Field>
-            <div>
-              <Button type="submit" disabled={isPending}>
-                {COMMUNITY_TYPES_ADD_LABEL}
-              </Button>
-            </div>
-          </form>
-        </section>
+                <Field
+                  label={COMMUNITY_TYPES_KEY_LABEL}
+                  help={COMMUNITY_TYPES_KEY_HINT}
+                  {...errorProp(errors.key)}
+                >
+                  <Input
+                    ref={keyRef}
+                    type="text"
+                    autoComplete="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    value={key}
+                    disabled={isPending}
+                    onChange={(e) => setKey(e.target.value)}
+                  />
+                </Field>
+                <Field label={COMMUNITY_TYPES_LABEL_LABEL} {...errorProp(errors.label)}>
+                  <Input
+                    ref={labelRef}
+                    type="text"
+                    autoComplete="off"
+                    value={label}
+                    disabled={isPending}
+                    onChange={(e) => setLabel(e.target.value)}
+                  />
+                </Field>
+                <Field label={COMMUNITY_TYPES_PACK_LABEL} {...errorProp(errors.pack)}>
+                  <Select
+                    ref={packRef}
+                    value={chosenPack}
+                    disabled={isPending}
+                    onChange={(e) => setPack(e.target.value)}
+                  >
+                    {packs.map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+                <div>
+                  <Button type="submit" disabled={isPending}>
+                    {COMMUNITY_TYPES_ADD_LABEL}
+                  </Button>
+                </div>
+              </form>
+            </Panel>
+          )}
+        </div>
       )}
     </div>
   );

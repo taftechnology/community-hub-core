@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  COMMUNITY_TYPES_ADD_HEADING,
   COMMUNITY_TYPES_ADD_LABEL,
   COMMUNITY_TYPES_ADDED_MESSAGE,
   COMMUNITY_TYPES_COLUMN_COUNT,
@@ -90,6 +91,21 @@ describe("Community types screen", () => {
     expect(within(rows[1]!).getByText("faith-church")).not.toBeNull();
     expect(within(rows[1]!).getByText("3")).not.toBeNull();
     expect(within(rows[2]!).getByText("0")).not.toBeNull();
+  });
+
+  it("puts the list in a panel and Add a type in a panel beside it", async () => {
+    await open(stubDeps(routes({ status: 200, body: types })));
+    const table = await screen.findByRole("table");
+    const add = await screen.findByRole("heading", { level: 2, name: COMMUNITY_TYPES_ADD_HEADING });
+    const listPanel = table.closest("[data-slot=panel]");
+    const addPanel = add.closest("[data-slot=panel]");
+    expect(listPanel).not.toBeNull();
+    expect(addPanel).not.toBeNull();
+    expect(addPanel).not.toBe(listPanel);
+    expect(listPanel?.parentElement).toBe(addPanel?.parentElement);
+    expect(
+      within(addPanel as HTMLElement).getByLabelText(COMMUNITY_TYPES_KEY_LABEL),
+    ).not.toBeNull();
   });
 
   it("shows loading, the empty message, and an error with Try again", async () => {
