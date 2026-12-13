@@ -1171,3 +1171,33 @@ describe("Plans and prices: accessibility", () => {
     }
   }, 30_000);
 });
+
+describe("Plans and prices dates", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  it("shows the Sydney day for a price made just before midnight in UTC", async () => {
+    // 14:30 UTC on the 6th is 1:30 am on the 7th in Sydney.
+    const lateStarter = {
+      ...priceList.prices[0]!,
+      latest: { ...priceList.prices[0]!.latest, createdAt: "2026-12-06T14:30:00.000Z" },
+      history: [
+        { ...priceList.prices[0]!.history[0]!, createdAt: "2026-12-06T14:30:00.000Z" },
+        ...priceList.prices[0]!.history.slice(1),
+      ],
+    };
+    const deps = stubDeps(
+      pricesRoutes(adminMe, {
+        status: 200,
+        body: { prices: [lateStarter, ...priceList.prices.slice(1)] },
+      }),
+    );
+    await openPage(deps);
+    const starter = within(rowByPlan("Starter"));
+    await starter.findByText("AUD 200.00 a month, plus GST");
+    expect(starter.getAllByText("7 Dec 2026")).toHaveLength(2);
+    expect(starter.queryByText("6 Dec 2026")).toBeNull();
+  });
+});

@@ -6,9 +6,10 @@ import {
 } from "@community-hub/contracts/ops";
 import { Alert, Button } from "@community-hub/ui";
 
-import { formatDay, planAmountText, type GstBasis } from "./amount-words.js";
+import { planAmountText, type GstBasis } from "./amount-words.js";
 import { useAuthState } from "./auth-state.js";
 import { BillingDialog, restoreFocus, useBillingWriter } from "./billing-write.js";
+import { formatDate } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import {
   APPLY_GST_DIALOG_DESCRIPTION,
@@ -259,7 +260,7 @@ function Details({
             ORG_BILLING_SETUP_NOT_PAID
           ) : (
             <time dateTime={billing.setupFeePaidAt}>
-              {setupPaidText(formatDay(billing.setupFeePaidAt))}
+              {setupPaidText(formatDate(billing.setupFeePaidAt, billing.setupFeePaidAt))}
             </time>
           )}
         </dd>

@@ -17,6 +17,7 @@ import {
 
 import { AUDIT_PATH } from "./api.js";
 import { useAuthState } from "./auth-state.js";
+import { formatDateTimeSeconds } from "./dates.js";
 import { useFocusHeading } from "./focus.js";
 import {
   AUDIT_APPLY_LABEL,
@@ -53,11 +54,6 @@ const GRANT_ACTIONS: ReadonlySet<string> = new Set(["granted", "revoked", "recov
 
 type Filters = { subjectId?: string; includeRoutine: boolean };
 
-function when(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
-}
-
 function utc(iso: string): string {
   const date = new Date(iso);
   return Number.isNaN(date.getTime()) ? iso : `${date.toISOString()} (UTC)`;
@@ -93,11 +89,23 @@ const columns: DataTableColumn<OpsAuditEvent>[] = [
     key: "when",
     header: AUDIT_COLUMN_WHEN,
     primary: true,
-    render: (event) => (
-      <time dateTime={event.occurredAt} title={utc(event.occurredAt)}>
-        {when(event.occurredAt)}
-      </time>
-    ),
+    render: (event) => {
+      // A line break may fall after the comma, never between the time and its am or pm.
+      const text = formatDateTimeSeconds(event.occurredAt, event.occurredAt);
+      const at = text.indexOf(", ");
+      return (
+        <time dateTime={event.occurredAt} title={utc(event.occurredAt)}>
+          {at === -1 ? (
+            text
+          ) : (
+            <>
+              {text.slice(0, at + 2)}
+              <span className="whitespace-nowrap">{text.slice(at + 2)}</span>
+            </>
+          )}
+        </time>
+      );
+    },
   },
   {
     key: "action",

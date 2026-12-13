@@ -22,6 +22,7 @@ import {
 
 import { OPERATOR_PATHS } from "./api.js";
 import { useAuthState } from "./auth-state.js";
+import { formatDate, formatDateTime } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
 import { errorCode, looksLikeAddress, TICKET_PATTERN } from "./operator-form.js";
@@ -121,16 +122,6 @@ function inWords(keys: readonly string[]): string {
 // Keep the roles in the contract's order, so the request does not depend on the click order.
 const ordered = (keys: readonly string[]): RoleKey[] =>
   OPERATOR_ROLE_KEYS.filter((key) => keys.includes(key));
-
-function when(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
-}
-
-function day(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString();
-}
 
 const STATUS_TONE: Record<string, StatusBadgeTone> = {
   active: "success",
@@ -561,7 +552,7 @@ export function Operators({ deps }: OperatorsProps) {
               {role.status !== "active" && role.enrolmentExpiresAt !== null && (
                 <span className="text-[13px] text-muted-foreground">
                   {role.status === "pending" ? "until " : "ended "}
-                  {when(role.enrolmentExpiresAt)}
+                  {formatDateTime(role.enrolmentExpiresAt, role.enrolmentExpiresAt)}
                 </span>
               )}
             </li>
@@ -578,12 +569,14 @@ export function Operators({ deps }: OperatorsProps) {
       key: "last",
       header: OPERATORS_COLUMN_LAST_SIGNED_IN,
       render: (row) =>
-        row.lastSignedInAt === null ? OPERATORS_NEVER_SIGNED_IN : when(row.lastSignedInAt),
+        row.lastSignedInAt === null
+          ? OPERATORS_NEVER_SIGNED_IN
+          : formatDateTime(row.lastSignedInAt, row.lastSignedInAt),
     },
     {
       key: "granted",
       header: OPERATORS_COLUMN_GRANTED,
-      render: (row) => day(row.grantedAt),
+      render: (row) => formatDate(row.grantedAt, row.grantedAt),
     },
     {
       key: "actions",

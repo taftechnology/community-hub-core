@@ -10,7 +10,6 @@ import { Alert, Button, DataTable, Field, Input, type DataTableColumn } from "@c
 import {
   amountInWords,
   formatAud,
-  formatDay,
   parseDollarsToCents,
   planAmountText,
   type GstBasis,
@@ -23,6 +22,7 @@ import {
   useBillingWriter,
   type BillingWriteResult,
 } from "./billing-write.js";
+import { formatDate } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
 import { GstSettings } from "./gst-settings.js";
@@ -323,7 +323,9 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
       header: PRICES_COLUMN_SINCE,
       render: (row) =>
         row.latest === null ? null : (
-          <time dateTime={row.latest.createdAt}>{formatDay(row.latest.createdAt)}</time>
+          <time dateTime={row.latest.createdAt}>
+            {formatDate(row.latest.createdAt, row.latest.createdAt)}
+          </time>
         ),
     },
     {
@@ -564,7 +566,7 @@ function PriceHistory({ row, basis }: { row: PriceRow; basis: GstBasis | undefin
           <li key={`${entry.stripePriceId}:${entry.createdAt}`}>
             {planAmountText(row.priceKey, entry.amountMinor, basis)}.{" "}
             {priceReasonText(entry.reason)}.{" "}
-            <time dateTime={entry.createdAt}>{formatDay(entry.createdAt)}</time>.
+            <time dateTime={entry.createdAt}>{formatDate(entry.createdAt, entry.createdAt)}</time>.
           </li>
         ))}
       </ul>
