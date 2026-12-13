@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { DropdownMenu } from "./dropdown-menu";
@@ -20,13 +20,12 @@ describe("DropdownMenu focus", () => {
     trigger.focus();
     fireEvent.click(trigger);
     const edit = await screen.findByRole("menuitem", { name: "Edit" });
-    expect(document.activeElement).toBe(edit);
+    // Base UI moves focus into the menu after it opens, not in the same tick, so wait for it.
+    await waitFor(() => expect(document.activeElement).toBe(edit));
     fireEvent.keyDown(edit, { key: "Escape" });
     await waitFor(() => expect(screen.queryByRole("menu")).toBeNull());
-    // Let the menu finish unmounting before reading where focus settled.
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    });
-    expect(document.activeElement).toBe(trigger);
+    // Focus returns to the trigger once the menu has finished unmounting; wait for that rather
+    // than sleeping a fixed time, which a loaded machine can outrun.
+    await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
 });
