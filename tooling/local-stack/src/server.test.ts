@@ -64,6 +64,7 @@ describe("the stack refuses names that are not .localhost", () => {
     expect(env).toMatchObject({
       COMMUNITY_HUB_ENVIRONMENT: "staging",
       PROOF_INBOX_DOMAIN: "inbox.proof.localhost",
+      SUPPORT_REQUESTS_ENABLED: true,
       API_HOSTNAME: "api.localhost",
       ADMIN_ORIGIN: "https://admin.localhost",
       PGHOST: "localhost",

@@ -330,3 +330,9 @@ variable "proof_inbox_domain" {
     error_message = "proof_inbox_domain is null, or inbox.<lower-case zone> on staging only."
   }
 }
+
+variable "support_requests_enabled" {
+  type        = bool
+  default     = false
+  description = "Sets SUPPORT_REQUESTS_ENABLED on the task: true turns Help & Support (and the ops console support area) on. Staging only until the proof; production stays false."
+}
