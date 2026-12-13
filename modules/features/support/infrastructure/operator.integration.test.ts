@@ -566,6 +566,39 @@ describe("statuses", () => {
   }, 60_000);
 });
 
+describe("the staff follow-up limit", () => {
+  it("does not count answers the same person gave as an operator", async () => {
+    const scope = await h.newScope();
+    // One person who is a sender in this community and also an operator (their own id on both sides).
+    const person = newId();
+    const made = await create(scope, person, T0);
+    for (let i = 0; i < 5; i += 1) {
+      await h.inScope(scope, (tx) =>
+        operatorAddMessage(tx, opCtx(scope, person, at(500 + i)), {
+          requestId: made.id,
+          message: ANSWER,
+        }),
+      );
+    }
+    // Thirty follow-ups still fit; the answers above are not follow-ups.
+    for (let i = 0; i < 30; i += 1) {
+      expect(
+        await codeOf(scope, (tx) =>
+          addMessage(tx, h.ctx(scope, person, at(1000 + i)), {
+            requestId: made.id,
+            message: `${FOLLOW_UP} ${i}`,
+          }),
+        ),
+      ).toBe("none");
+    }
+    expect(
+      await codeOf(scope, (tx) =>
+        addMessage(tx, h.ctx(scope, person, at(5000)), { requestId: made.id, message: FOLLOW_UP }),
+      ),
+    ).toBe("rate_limited");
+  }, 60_000);
+});
+
 describe("remove text", () => {
   it("the staff removal cannot be made to act as an operator: an actor passed in is ignored", async () => {
     const scope = await h.newScope();

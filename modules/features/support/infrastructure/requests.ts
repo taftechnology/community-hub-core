@@ -479,13 +479,15 @@ export async function addMessage(
 
   await lockUser(tx, ctx.userId);
   // Every request starts with one message by its sender. Those belong to the create, so the
-  // follow-ups are this person's messages in the window less their requests in the window.
+  // follow-ups are this person's staff messages in the window (an answer they gave as an operator
+  // is not one) less their requests in the window.
   const since = windowStart(ctx.now);
   const messageCount = await tx<{ count: number }[]>`
     select count(*)::int as count
     from app.support_request_messages
     where org_id = ${ctx.orgId}::uuid
       and community_id = ${ctx.communityId}::uuid
+      and author_kind = 'staff'
       and author_user_id = ${ctx.userId}::uuid
       and created_at > ${since}
   `;
