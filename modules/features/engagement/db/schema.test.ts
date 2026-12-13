@@ -589,3 +589,107 @@ describe("engagement bulletins schema", () => {
     }
   });
 });
+
+function noticesMigrationSql(): string {
+  const files = readdirSync(DRIZZLE).filter((name) => name.endsWith(".sql"));
+  const matches = files.filter((name) =>
+    readFileSync(path.join(DRIZZLE, name), "utf8").includes('CREATE TABLE "app"."notices"'),
+  );
+  expect(matches).toHaveLength(1);
+  return readFileSync(path.join(DRIZZLE, matches[0] ?? ""), "utf8");
+}
+
+describe("engagement notices schema", () => {
+  it("has the spec's columns in order, and every column of the migration matches", () => {
+    const app = pgSchema("app");
+    const tables = engagementTables(app, filesRefs(app));
+    const columns = Object.values(getTableColumns(tables.notices)).map((c) => c.name);
+    expect(columns).toEqual([
+      "org_id",
+      "community_id",
+      "id",
+      "title",
+      "body_html",
+      "link",
+      "category",
+      "priority",
+      "publish_date",
+      "expiry_date",
+      "is_active",
+      "approval_status",
+      "approved_by",
+      "approved_at",
+      "reject_reason",
+      "pinned_at",
+      "author_user_id",
+      "created_at",
+      "views",
+      "updated_at",
+    ]);
+    const body = createBody(noticesMigrationSql(), "notices");
+    const sqlColumns = body
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line.startsWith('"') && !line.startsWith("CONSTRAINT"))
+      .map((line) => line.match(/^"([^"]+)"/)?.[1]);
+    expect(sqlColumns).toEqual(columns);
+  });
+
+  it("pins the primary key, the checks and the index in the migration", () => {
+    const sql = noticesMigrationSql();
+    const body = normalise(createBody(sql, "notices"));
+    expect(body).toContain('CONSTRAINT "notices_org_id_id_pk" PRIMARY KEY("org_id","id")');
+    expect(body).not.toContain("UNIQUE");
+    for (const fragment of [
+      'char_length("app"."notices"."title") between 1 and 30',
+      'char_length("app"."notices"."body_html") between 1 and 20000',
+      '"app"."notices"."views" >= 0',
+      "('announcement', 'ministry', 'facility', 'event', 'general', 'emergency')",
+      "in ('high', 'medium', 'low')",
+      "in ('pending', 'approved', 'rejected')",
+    ]) {
+      expect(body, fragment).toContain(fragment);
+    }
+    expect(normalise(sql)).toContain(
+      'CREATE INDEX "notices_list_idx" ON "app"."notices" USING btree ("org_id","community_id","publish_date" DESC NULLS FIRST,"id")',
+    );
+    expect(sql).not.toMatch(/REFERENCES "app"\."notices"/);
+    expect(createBody(sql, "notices")).not.toMatch(/REFERENCES/);
+  });
+
+  it("pins the policy text, RLS and FORCE RLS in the migration", () => {
+    const sql = noticesMigrationSql();
+    expect(sql).toContain('ALTER TABLE "app"."notices" ENABLE ROW LEVEL SECURITY;');
+    expect(sql).toContain('ALTER TABLE "app"."notices" FORCE ROW LEVEL SECURITY;');
+    const policies = policyStatements(sql, "notices");
+    expect(policies).toHaveLength(1);
+    const predicate = `"app"."notices"."org_id" = current_setting('app.org_id')::uuid and "app"."notices"."community_id" = current_setting('app.community_id')::uuid`;
+    expect(policies[0]).toBe(
+      `CREATE POLICY "community_isolation" ON "app"."notices" AS PERMISSIVE FOR ALL TO public USING (${predicate}) WITH CHECK (${predicate});`,
+    );
+  });
+
+  it("widens the custom_role_permissions check with both notice permissions", () => {
+    const sql = noticesMigrationSql();
+    expect(sql).toContain('DROP CONSTRAINT "custom_role_permissions_permission"');
+    expect(sql).toContain("'groups.manage', 'groups.export', 'notices.manage', 'notices.approve')");
+  });
+
+  it("has RLS and FORCE RLS on the live table", async () => {
+    const directSql = createPlaintextDirectSql(loadRuntime().productOnlyUrl);
+    try {
+      const [rel] = await directSql<{ relrowsecurity: boolean; relforcerowsecurity: boolean }[]>`
+        select c.relrowsecurity, c.relforcerowsecurity
+        from pg_class c join pg_namespace n on n.oid = c.relnamespace
+        where n.nspname = 'app' and c.relname = 'notices'
+      `;
+      expect(rel).toEqual({ relrowsecurity: true, relforcerowsecurity: true });
+    } finally {
+      await directSql.end({ timeout: 1 });
+    }
+  });
+
+  it("has no db value import in the schema source", () => {
+    expect(hasDbImportOrExport(readFileSync(SCHEMA, "utf8"))).toBe(false);
+  });
+});

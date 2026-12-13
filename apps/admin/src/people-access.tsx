@@ -23,6 +23,9 @@ export type PeopleAccess = {
     // The Groups keys: absent means not granted, so a caller built before the Groups screen fits.
     "groups.manage"?: boolean;
     "groups.export"?: boolean;
+    // The Notice Board keys: absent means not granted, so a caller built before this fits.
+    "notices.manage"?: boolean;
+    "notices.approve"?: boolean;
   };
   entitlements: {
     "people.directory": boolean;
@@ -60,6 +63,8 @@ export const defaultAccess: PeopleAccess = {
     "bulletins.manage": false,
     "groups.manage": false,
     "groups.export": false,
+    "notices.manage": false,
+    "notices.approve": false,
   },
   entitlements: {
     "people.directory": false,
@@ -116,6 +121,8 @@ export function parseAccess(value: unknown): PeopleAccess {
       "bulletins.manage": perms["bulletins.manage"] === true,
       "groups.manage": perms["groups.manage"] === true,
       "groups.export": perms["groups.export"] === true,
+      "notices.manage": perms["notices.manage"] === true,
+      "notices.approve": perms["notices.approve"] === true,
     },
     entitlements: {
       "people.directory": ents["people.directory"] === true,

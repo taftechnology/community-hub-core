@@ -129,4 +129,37 @@ describe("people-access groups keys", () => {
     expect(parseAccess({ suspended: false }).supportRequests).toBe(false);
     expect(parseAccess(null).supportRequests).toBe(false);
   });
+
+  it("defaultAccess has both Notice Board keys as false", () => {
+    expect(defaultAccess.permissions["notices.manage"]).toBe(false);
+    expect(defaultAccess.permissions["notices.approve"]).toBe(false);
+  });
+
+  it("parseAccess reads each Notice Board key only when it is true", () => {
+    const both = parseAccess({ permissions: { "notices.manage": true, "notices.approve": true } });
+    expect(both.permissions["notices.manage"]).toBe(true);
+    expect(both.permissions["notices.approve"]).toBe(true);
+    const manageOnly = parseAccess({ permissions: { "notices.manage": true } });
+    expect(manageOnly.permissions["notices.manage"]).toBe(true);
+    expect(manageOnly.permissions["notices.approve"]).toBe(false);
+    const approveOnly = parseAccess({ permissions: { "notices.approve": true } });
+    expect(approveOnly.permissions["notices.manage"]).toBe(false);
+    expect(approveOnly.permissions["notices.approve"]).toBe(true);
+    const refused = parseAccess({
+      permissions: { "notices.manage": "true", "notices.approve": 1 },
+    });
+    expect(refused.permissions["notices.manage"]).toBe(false);
+    expect(refused.permissions["notices.approve"]).toBe(false);
+  });
+
+  it("an answer that omits the Notice Board keys still parses, with both false", () => {
+    const parsed = parseAccess({
+      permissions: { "people.view": true, "bulletins.manage": true },
+      entitlements: { "module.engagement": true },
+    });
+    expect(parsed.permissions["people.view"]).toBe(true);
+    expect(parsed.permissions["notices.manage"]).toBe(false);
+    expect(parsed.permissions["notices.approve"]).toBe(false);
+    expect(parseAccess(null).permissions["notices.manage"]).toBe(false);
+  });
 });

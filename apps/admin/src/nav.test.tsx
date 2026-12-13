@@ -256,6 +256,82 @@ describe("AdminNav", () => {
     ).toBeNull();
   });
 
+  it("pin 76: shows Notice Board for either permission, and hides it for neither", () => {
+    for (const permissions of [
+      { "notices.manage": true },
+      { "notices.approve": true },
+      { "notices.manage": true, "notices.approve": true },
+    ]) {
+      const { unmount } = renderNav({ permissions, entitlements: { "module.engagement": true } });
+      expect(screen.getByText("Engagement")).toBeTruthy();
+      expect(screen.getByRole("link", { name: "Notice Board" }).getAttribute("href")).toBe(
+        "/engagement/notices",
+      );
+      unmount();
+    }
+    renderNav({
+      permissions: { "notices.manage": false, "notices.approve": false },
+      entitlements: { "module.engagement": true },
+    });
+    expect(screen.queryByRole("link", { name: "Notice Board" })).toBeNull();
+    expect(screen.queryByText("Engagement")).toBeNull();
+  });
+
+  it("pin 76: still shows Notice Board, which then shows the upgrade prompt, without module.engagement", () => {
+    renderNav({
+      permissions: { "notices.approve": true },
+      entitlements: { "module.engagement": false },
+    });
+    expect(screen.getByRole("link", { name: "Notice Board" }).getAttribute("href")).toBe(
+      "/engagement/notices",
+    );
+  });
+
+  it("pin 76: the Engagement items are in the frozen order: Bulletins, Notice Board, Mass Times", () => {
+    renderNav({
+      permissions: {
+        "bulletins.manage": true,
+        "notices.manage": true,
+        "service_times.manage": true,
+      },
+      entitlements: { "module.engagement": true },
+    });
+    const links = screen.getAllByRole("link").map((link) => link.textContent);
+    expect(links.slice(0, 4)).toEqual([
+      "Dashboard",
+      "Bulletins",
+      "Notice Board",
+      terminology("engagement.service_times").plural,
+    ]);
+  });
+
+  it("keeps Notice Board apart from Bulletins and Mass Times: each needs its own permission", () => {
+    renderNav({
+      permissions: { "notices.manage": true, "bulletins.manage": false },
+      entitlements: { "module.engagement": true },
+    });
+    expect(screen.getByRole("link", { name: "Notice Board" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Bulletins" })).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: terminology("engagement.service_times").plural }),
+    ).toBeNull();
+  });
+
+  it("findActiveId selects notices on /engagement/notices", () => {
+    const items = [
+      {
+        id: "engagement",
+        label: "Engagement",
+        children: [
+          { id: "bulletins", label: "Bulletins", href: "/engagement/bulletins" },
+          { id: "notices", label: "Notice Board", href: "/engagement/notices" },
+          { id: "service-times", label: "Mass Times", href: "/engagement/service-times" },
+        ],
+      },
+    ];
+    expect(findActiveId(items, [], "/engagement/notices")).toBe("notices");
+  });
+
   it("findActiveId selects bulletins on /engagement/bulletins", () => {
     const items = [
       {

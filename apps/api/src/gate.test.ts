@@ -894,6 +894,49 @@ describe("assertRoutes", () => {
     }
   });
 
+  it('pin 74: accepts largeBody: "notice" only on POST create and update of /v1/engagement/notices', () => {
+    const handle = () => new Response(null, { status: 204 });
+    for (const pattern of ["/v1/engagement/notices/create", "/v1/engagement/notices/update"]) {
+      expect(() =>
+        assertRoutes([
+          {
+            method: "POST",
+            pattern,
+            surface: "tenant",
+            billing: "write",
+            largeBody: "notice",
+            handle,
+          },
+        ]),
+      ).not.toThrow();
+    }
+    for (const [method, pattern, largeBody] of [
+      ["POST", "/v1/engagement/notices/list", "notice"],
+      ["POST", "/v1/engagement/notices/get", "notice"],
+      ["POST", "/v1/engagement/notices/view", "notice"],
+      ["POST", "/v1/engagement/notices/export", "notice"],
+      ["POST", "/v1/engagement/notices/duplicate", "notice"],
+      ["POST", "/v1/engagement/notices/delete", "notice"],
+      ["POST", "/v1/engagement/notices/approve", "notice"],
+      ["POST", "/v1/engagement/notices/reject", "notice"],
+      ["POST", "/v1/engagement/notices/pin", "notice"],
+      ["POST", "/v1/engagement/notices/unpin", "notice"],
+      ["GET", "/v1/engagement/notices/create", "notice"],
+      ["POST", "/v1/engagement/bulletins/save", "notice"],
+      ["POST", "/v1/engagement/service-times/save", "notice"],
+      ["POST", "/v1/support/requests/create", "notice"],
+      ["POST", "/v1/stripe/webhook", "notice"],
+      ["POST", "/v1/engagement/notices/create", "bulletin"],
+      ["POST", "/v1/engagement/notices/update", "support"],
+      ["POST", "/v1/engagement/notices/create", "content"],
+      ["POST", "/v1/engagement/notices/update", "webhooks"],
+    ] as const) {
+      expect(() =>
+        assertRoutes([{ method, pattern, surface: "tenant", billing: "write", largeBody, handle }]),
+      ).toThrow(RoutesRejected);
+    }
+  });
+
   it("rejects a route with no billing and with an unknown billing marking", () => {
     const handle = () => new Response(null, { status: 204 });
     expect(() =>

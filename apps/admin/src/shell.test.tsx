@@ -305,6 +305,65 @@ describe("Shell and ShellLayout", () => {
     );
   });
 
+  it("pin 76: with both Engagement permissions the sidebar lists Bulletins, Notice Board, Mass Times, in that order", () => {
+    const plural = terminology("engagement.service_times").plural;
+    const access: PeopleAccess = {
+      permissions: {
+        "people.view": true,
+        "people.manage": true,
+        "people.restricted.read": true,
+        "people.delete": false,
+        "service_times.manage": true,
+        "bulletins.manage": true,
+        "notices.manage": true,
+        "notices.approve": true,
+      },
+      entitlements: {
+        "people.directory": true,
+        "people.households": true,
+        "module.engagement": true,
+      },
+      userId: null,
+      roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+    };
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <PeopleAccessContext.Provider value={{ access }}>
+          <ShellLayout />
+        </PeopleAccessContext.Provider>
+      </MemoryRouter>,
+    );
+
+    const nav = screen.getByRole("navigation", { name: "Admin" });
+    expect(
+      within(nav)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual([
+      "Dashboard",
+      "Bulletins",
+      "Notice Board",
+      plural,
+      "All Contacts",
+      "Family Records",
+      "General Settings",
+      "Users & Roles",
+      "Security",
+      "Module Toggles",
+    ]);
+    expect(within(nav).getByRole("link", { name: "Notice Board" }).getAttribute("href")).toBe(
+      "/engagement/notices",
+    );
+  });
+
+  it("routes engagement/notices to the Notice Board", () => {
+    const root = router.routes.find((route) => route.path === "/");
+    const child = root?.children?.find((route) => route.path === "engagement/notices");
+    expect(child).toBeDefined();
+    expect(child?.element).toBeTruthy();
+  });
+
   it("theme toggle: clicking Dark mode sets data-theme to dark and stores it", () => {
     render(<Shell />);
 

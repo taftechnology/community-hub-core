@@ -59,6 +59,10 @@
       "types": "./dist/bulletins.d.ts",
       "import": "./dist/bulletins.js"
     },
+    "./notices": {
+      "types": "./dist/notices.d.ts",
+      "import": "./dist/notices.js"
+    },
     "./support": {
       "types": "./dist/support.d.ts",
       "import": "./dist/support.js"

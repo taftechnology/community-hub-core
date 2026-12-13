@@ -703,6 +703,111 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     { hostname: API_HOSTNAME, body: { communitySlug: slug, ids: [ZERO_UUID] } },
   ],
   [
+    "POST /v1/engagement/notices/list",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, timeZone: "Australia/Sydney" } },
+  ],
+  [
+    "POST /v1/engagement/notices/get",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/engagement/notices/view",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/engagement/notices/export",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, timeZone: "Australia/Sydney" } },
+  ],
+  [
+    "POST /v1/engagement/notices/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        title: "T",
+        html: "<p>x</p>",
+        category: "general",
+        priority: "medium",
+        publishDate: "2026-12-12",
+        isActive: true,
+        timeZone: "Australia/Sydney",
+      },
+    },
+  ],
+  [
+    "POST /v1/engagement/notices/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        id: ZERO_UUID,
+        expectedUpdatedAt: "2026-12-12T00:00:00.000Z",
+        title: "T",
+        html: "<p>x</p>",
+        category: "general",
+        priority: "medium",
+        publishDate: "2026-12-12",
+        isActive: true,
+        timeZone: "Australia/Sydney",
+      },
+    },
+  ],
+  [
+    "POST /v1/engagement/notices/duplicate",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/engagement/notices/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, ids: [ZERO_UUID] } },
+  ],
+  [
+    "POST /v1/engagement/notices/approve",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        timeZone: "Australia/Sydney",
+        id: ZERO_UUID,
+        expectedUpdatedAt: "2026-12-12T00:00:00.000Z",
+      },
+    },
+  ],
+  [
+    "POST /v1/engagement/notices/reject",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        timeZone: "Australia/Sydney",
+        id: ZERO_UUID,
+        expectedUpdatedAt: "2026-12-12T00:00:00.000Z",
+      },
+    },
+  ],
+  [
+    "POST /v1/engagement/notices/pin",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/engagement/notices/unpin",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
+    },
+  ],
+  [
     "POST /v1/files/uploads",
     {
       hostname: API_HOSTNAME,

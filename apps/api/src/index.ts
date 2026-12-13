@@ -32,11 +32,12 @@ import { lifeEventRoutes, type LifeEventDeps } from "./life-event-routes.js";
 import { minorViewRoutes, type MinorViewDeps } from "./minor-view-routes.js";
 import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
+import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
 import { createCloudFrontCdn, createCloudFrontClient } from "./files/cloudfront-cdn.js";
 import { createS3Client, createS3ObjectStore } from "./files/s3-object-store.js";
-import { createBulletinsRepository } from "@community-hub/engagement";
+import { createBulletinsRepository, createNoticesRepository } from "@community-hub/engagement";
 import {
   createFilesService,
   type FilesLogEvent,
@@ -197,6 +198,7 @@ export type BoundServices = {
   engagement: EngagementDeps;
   files: FilesRouteDeps;
   bulletins: BulletinRouteDeps;
+  notices: NoticeRouteDeps;
   support: SupportDeps;
   entitlements: EntitlementDeps;
   billing: BillingDeps;
@@ -584,6 +586,34 @@ export function bindServices(
       },
       ports: bulletinPorts,
     },
+    notices: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      ports: (sql) => ({
+        notices: createNoticesRepository({
+          sql: sql as unknown as Parameters<typeof createNoticesRepository>[0]["sql"],
+          now: shared.now,
+          logger: {
+            log: (event) => {
+              // The notice id, an outcome and an error class only: never a title, text, link or reason.
+              logger.info(event.event, {
+                ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
+                ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
+              });
+            },
+          },
+        }),
+      }),
+    },
     support: {
       checkout: shared.checkout,
       get kms() {
@@ -674,6 +704,7 @@ export function buildRoutes(
     ...engagementRoutes(bound.engagement),
     ...filesRoutes(bound.files),
     ...bulletinRoutes(bound.bulletins),
+    ...noticeRoutes(bound.notices),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

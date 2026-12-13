@@ -23,7 +23,7 @@ function actor(
 }
 
 describe("catalogue", () => {
-  it("lists the fourteen permissions in order", () => {
+  it("lists the sixteen permissions in order", () => {
     expect(catalogue()).toEqual([
       "access.users.view",
       "access.users.manage",
@@ -39,6 +39,8 @@ describe("catalogue", () => {
       "bulletins.manage",
       "groups.manage",
       "groups.export",
+      "notices.manage",
+      "notices.approve",
     ]);
   });
 
@@ -81,7 +83,11 @@ describe("bundle", () => {
     ]);
     expect(bundle("safeguarding_officer")).toEqual(["people.restricted.read", "access.users.view"]);
     expect(bundle("volunteer_coordinator")).toEqual(["access.users.view"]);
-    expect(bundle("content_editor")).toEqual(["service_times.manage", "bulletins.manage"]);
+    expect(bundle("content_editor")).toEqual([
+      "service_times.manage",
+      "bulletins.manage",
+      "notices.manage",
+    ]);
     expect(bundle("member")).toEqual([]);
   });
 
@@ -106,6 +112,34 @@ describe("bundle", () => {
       "volunteer_coordinator",
     ]) {
       expect(bundle(role) ?? [], role).not.toContain("bulletins.manage");
+    }
+  });
+
+  // Pin 14: the two Notice Board permissions in the built-in bundles.
+  it("grants notices.manage and notices.approve to org_owner, org_admin and community_admin", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      expect(bundle(role) ?? [], role).toContain("notices.manage");
+      expect(bundle(role) ?? [], role).toContain("notices.approve");
+    }
+  });
+
+  it("gives content_editor notices.manage and not notices.approve", () => {
+    expect(bundle("content_editor") ?? []).toContain("notices.manage");
+    expect(bundle("content_editor") ?? []).not.toContain("notices.approve");
+  });
+
+  it("gives staff, finance and member neither notice permission", () => {
+    for (const role of [
+      "staff",
+      "finance",
+      "member",
+      "org_billing",
+      "org_auditor",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+    ]) {
+      expect(bundle(role) ?? [], role).not.toContain("notices.manage");
+      expect(bundle(role) ?? [], role).not.toContain("notices.approve");
     }
   });
 

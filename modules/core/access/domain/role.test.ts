@@ -34,6 +34,11 @@ describe("permission lists", () => {
     expect(CATALOGUE_PERMISSIONS).toEqual(catalogue());
   });
 
+  it("ends with the two Notice Board permissions, the same sequence as the policy catalogue", () => {
+    expect(CATALOGUE_PERMISSIONS.slice(-2)).toEqual(["notices.manage", "notices.approve"]);
+    expect(CATALOGUE_PERMISSIONS).toHaveLength(16);
+  });
+
   it("returns a catalogue subset including people.view, people.manage and service_times.manage", () => {
     expect(parsePermissionList(["access.users.view", "people.restricted.read"])).toEqual([
       "access.users.view",
@@ -51,6 +56,10 @@ describe("permission lists", () => {
       "groups.export",
     ]);
     expect(parsePermissionList(["groups.export"])).toEqual(["groups.export"]);
+    expect(parsePermissionList(["notices.manage", "notices.approve"])).toEqual([
+      "notices.manage",
+      "notices.approve",
+    ]);
   });
 
   it("rejects an empty list, a duplicate, and a string outside the catalogue", () => {

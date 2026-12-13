@@ -813,6 +813,18 @@ describe("api boot wiring of the billing adapter and logger", () => {
       const expectedEngagementRoutes = [
         { method: "POST", pattern: "/v1/engagement/service-times/get", billing: "read" },
         { method: "POST", pattern: "/v1/engagement/service-times/save", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/notices/list", billing: "read" },
+        { method: "POST", pattern: "/v1/engagement/notices/get", billing: "read" },
+        { method: "POST", pattern: "/v1/engagement/notices/view", billing: "read" },
+        { method: "POST", pattern: "/v1/engagement/notices/export", billing: "read" },
+        { method: "POST", pattern: "/v1/engagement/notices/create", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/notices/update", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/notices/duplicate", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/notices/delete", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/notices/approve", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/notices/reject", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/notices/pin", billing: "write" },
+        { method: "POST", pattern: "/v1/engagement/notices/unpin", billing: "write" },
       ];
 
       const expectedSupportRoutes = [
@@ -899,7 +911,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(158);
+    expect(routes).toHaveLength(170);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -965,6 +977,10 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/engagement/bulletins/view", "read"],
         ["POST /v1/engagement/bulletins/open", "read"],
         ["POST /v1/engagement/bulletins/download", "read"],
+        ["POST /v1/engagement/notices/list", "read"],
+        ["POST /v1/engagement/notices/get", "read"],
+        ["POST /v1/engagement/notices/view", "read"],
+        ["POST /v1/engagement/notices/export", "read"],
         ["POST /v1/support/requests/list", "read"],
         ["POST /v1/support/requests/get", "read"],
         ["POST /v1/entitlements/list", "read"],
@@ -1010,6 +1026,14 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/engagement/bulletins/set-status", "write"],
         ["POST /v1/engagement/bulletins/duplicate", "write"],
         ["POST /v1/engagement/bulletins/delete", "write"],
+        ["POST /v1/engagement/notices/create", "write"],
+        ["POST /v1/engagement/notices/update", "write"],
+        ["POST /v1/engagement/notices/duplicate", "write"],
+        ["POST /v1/engagement/notices/delete", "write"],
+        ["POST /v1/engagement/notices/approve", "write"],
+        ["POST /v1/engagement/notices/reject", "write"],
+        ["POST /v1/engagement/notices/pin", "write"],
+        ["POST /v1/engagement/notices/unpin", "write"],
         ["POST /v1/support/requests/create", "write"],
         ["POST /v1/support/requests/reply", "write"],
         ["POST /v1/support/requests/close", "write"],
@@ -1076,6 +1100,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
       "POST /v1/stripe/webhook": "webhooks",
       "POST /v1/engagement/service-times/save": "content",
       "POST /v1/engagement/bulletins/save": "bulletin",
+      "POST /v1/engagement/notices/create": "notice",
+      "POST /v1/engagement/notices/update": "notice",
       "POST /v1/support/requests/create": "support",
       "POST /v1/support/requests/reply": "support",
     });
@@ -1086,6 +1112,11 @@ describe("api boot wiring of the billing adapter and logger", () => {
           (r.method !== "POST" || r.pattern !== "/v1/engagement/service-times/save")) ||
         (r.largeBody === "bulletin" &&
           (r.method !== "POST" || r.pattern !== "/v1/engagement/bulletins/save")) ||
+        (r.largeBody === "notice" &&
+          (r.method !== "POST" ||
+            !["/v1/engagement/notices/create", "/v1/engagement/notices/update"].includes(
+              r.pattern,
+            ))) ||
         (r.largeBody === "support" &&
           (r.method !== "POST" ||
             !["/v1/support/requests/create", "/v1/support/requests/reply"].includes(r.pattern))),

@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { BUILT_IN_ROLE_KEYS, customRoleName, roleLabel } from "./role-labels";
+import {
+  BUILT_IN_ROLE_KEYS,
+  customRoleName,
+  permissionDescription,
+  roleLabel,
+} from "./role-labels";
 
 describe("roleLabel", () => {
   it("gives every BUILT_IN key a non-empty label", () => {
@@ -56,5 +61,17 @@ describe("customRoleName", () => {
     );
     expect(customRoleName({ key: "usher", name: null })).toBe("usher");
     expect(customRoleName({ key: "usher" })).toBe("usher");
+  });
+});
+
+describe("permissionDescription", () => {
+  it("describes the two Notice Board permissions in the role editor's words", () => {
+    expect(permissionDescription("notices.approve")).toBe("Approve, reject and pin notices");
+    expect(permissionDescription("notices.manage")).toBe("Write and edit notices");
+  });
+
+  it("keeps the restricted-details description and has none for a permission that needs none", () => {
+    expect(permissionDescription("people.restricted.read")).toBe("Restricted details of adults");
+    expect(permissionDescription("bulletins.manage")).toBeUndefined();
   });
 });

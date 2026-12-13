@@ -47,9 +47,10 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
     reason:
       "allows() (pin 10f) ignores grants whose membership status is not active; loadDirectory keeps every grant and membership status for listing.",
   },
-  "apps/api/src/bulletin-routes.ts": {
+  "apps/api/src/author-names.ts": {
     classification: "display or data",
-    reason: "Maps user_links author user ids to person names for bulletin display.",
+    reason:
+      'Maps user_links author user ids to person names for bulletin and notice display; minors and unresolved links read "Unknown".',
   },
   "apps/api/src/people-routes.ts": {
     classification: "display or data",

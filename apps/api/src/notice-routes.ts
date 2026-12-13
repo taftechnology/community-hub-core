@@ -1,0 +1,731 @@
+import { holdsPermission } from "@community-hub/access";
+import {
+  noticesApproveBody,
+  noticesCreateBody,
+  noticesDeleteBody,
+  noticesDuplicateBody,
+  noticesExportBody,
+  noticesGetBody,
+  noticesListBody,
+  noticesPinBody,
+  noticesRejectBody,
+  noticesUnpinBody,
+  noticesUpdateBody,
+  noticesViewBody,
+  type NoticeDetail as NoticeDetailJson,
+  type NoticeRow,
+  type NoticesCreateBody,
+  type NoticesDeleteResponse,
+  type NoticesListResponse,
+} from "@community-hub/contracts/notices";
+import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import {
+  NoticesError,
+  noticesCsv,
+  recordNoticeUsage,
+  type CreateNoticeInput,
+  type NoticeDetail,
+  type NoticeListRow,
+  type NoticeFilters,
+  type NoticesRepository,
+} from "@community-hub/engagement";
+import { readSession } from "@community-hub/identity";
+import { getRequestContext } from "@community-hub/kernel";
+import { findCommunityBySlug } from "@community-hub/tenancy";
+
+import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
+import { guardWrite } from "./billing-guard.js";
+import type { Checkout } from "./checkout.js";
+import { guardEntitlement } from "./entitlement-guard.js";
+import type { GateRoute, RouteContext } from "./gate.js";
+import type { BillingLogFields } from "./index.js";
+import { empty } from "./people-routes.js";
+
+type NoticeSql = Parameters<typeof readSession>[0];
+
+const DENIED = "engagement.permission.denied";
+const MANAGE = "notices.manage";
+const APPROVE = "notices.approve";
+const ENGAGEMENT_ENTITLEMENT = "module.engagement";
+const BASE = "/v1/engagement/notices";
+const EXPORT_FILE_NAME = "notices.csv";
+
+const SAVED = "engagement.notice.saved";
+const APPROVED = "engagement.notice.approved";
+const REJECTED = "engagement.notice.rejected";
+const PINNED = "engagement.notice.pinned";
+const UNPINNED = "engagement.notice.unpinned";
+const DUPLICATED = "engagement.notice.duplicated";
+const DELETED = "engagement.notice.deleted";
+
+type Scope = { orgId: string; communityId: string };
+type Schema<T> = { safeParse(data: unknown): { success: true; data: T } | { success: false } };
+
+/** Which permission a route needs: one of the two, or either of them (the reads). */
+type Need = "manage" | "approve" | "either";
+
+/** What the routes need from a request's database connection. Built per request. */
+export type NoticePorts = {
+  notices: Pick<
+    NoticesRepository,
+    | "list"
+    | "listForExport"
+    | "get"
+    | "view"
+    | "create"
+    | "update"
+    | "approve"
+    | "reject"
+    | "pin"
+    | "unpin"
+    | "duplicate"
+    | "deleteMany"
+  >;
+};
+
+export type NoticeRouteDeps = {
+  checkout: Checkout<NoticeSql>;
+  kms: Parameters<typeof readSession>[1];
+  keyArn: string;
+  now: () => Date;
+  apiHostname: string;
+  log: (message: string, fields?: Record<string, unknown>) => void;
+  guardLog: (message: string, fields: BillingLogFields) => void;
+  ports: (sql: NoticeSql) => NoticePorts;
+};
+
+function presentedHostname(request: Request): string | undefined {
+  const raw = request.headers.get("x-community-hub-hostname");
+  if (raw === null || raw === "") {
+    return undefined;
+  }
+  return raw.toLowerCase();
+}
+
+function jsonMediaType(request: Request): boolean {
+  const raw = request.headers.get("content-type");
+  if (raw === null) {
+    return false;
+  }
+  return raw.split(";")[0]?.trim().toLowerCase() === "application/json";
+}
+
+function bearer(request: Request): string | undefined {
+  const raw = request.headers.get("authorization");
+  if (raw === null) {
+    return undefined;
+  }
+  return /^Bearer (\S+)$/i.exec(raw)?.[1];
+}
+
+function failure(status: number, error: string): Response {
+  return Response.json({ error }, { status });
+}
+
+function iso(value: Date | null): string | null {
+  return value === null ? null : value.toISOString();
+}
+
+function toRow(record: NoticeListRow | NoticeDetail, author: string): NoticeRow {
+  return {
+    id: record.id,
+    title: record.title,
+    excerpt: record.excerpt,
+    category: record.category,
+    priority: record.priority,
+    status: record.status,
+    approvalStatus: record.approval,
+    isActive: record.isActive,
+    pinned: record.pinnedAt !== null,
+    publishDate: record.publishDate,
+    expiryDate: record.expiryDate,
+    views: record.views,
+    author,
+    createdAt: record.createdAt.toISOString(),
+    updatedAt: record.updatedAt.toISOString(),
+  };
+}
+
+function toDetail(record: NoticeDetail, author: string): NoticeDetailJson {
+  return {
+    ...toRow(record, author),
+    html: record.html,
+    link: record.link,
+    approvedAt: iso(record.approvedAt),
+    rejectReason: record.rejectReason,
+  };
+}
+
+/** The fields the form sends, as the repository takes them. Nothing about approval. */
+function writeInput(body: NoticesCreateBody): CreateNoticeInput {
+  return {
+    title: body.title,
+    html: body.html,
+    ...(body.link === undefined ? {} : { link: body.link }),
+    category: body.category,
+    priority: body.priority,
+    publishDate: body.publishDate,
+    ...(body.expiryDate === undefined ? {} : { expiryDate: body.expiryDate }),
+    isActive: body.isActive,
+    timeZone: body.timeZone,
+  };
+}
+
+function filtersOf(body: {
+  timeZone: string;
+  search?: string | undefined;
+  category?: NoticeFilters["category"] | undefined;
+  status?: NoticeFilters["status"] | undefined;
+}): NoticeFilters {
+  return {
+    timeZone: body.timeZone,
+    ...(body.search === undefined ? {} : { search: body.search }),
+    ...(body.category === undefined ? {} : { category: body.category }),
+    ...(body.status === undefined ? {} : { status: body.status }),
+  };
+}
+
+export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
+  function finish(request: Request, response: Response): Response {
+    deps.log("request", {
+      path: new URL(request.url).pathname,
+      status: response.status,
+      requestId: getRequestContext().requestId,
+    });
+    return response;
+  }
+
+  async function sessionUser(request: Request): Promise<{ userId: string } | Response> {
+    const token = bearer(request);
+    if (token === undefined) {
+      return empty(401);
+    }
+    const session = await deps.checkout("identity", (sql) =>
+      readSession(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
+    );
+    if (session === null) {
+      return empty(401);
+    }
+    return { userId: session.userId };
+  }
+
+  async function communityScope(
+    slug: string,
+    context: RouteContext,
+    userId: string,
+  ): Promise<Scope | Response | null> {
+    const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
+    if (found === null) {
+      return null;
+    }
+    const scope = { orgId: found.organisationId, communityId: found.id };
+    const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
+    // The entitlement comes before the permission: a community without it learns nothing, and no
+    // denial row is written for it.
+    const blockedEntitlement = await guardEntitlement(guardDeps, scope, ENGAGEMENT_ENTITLEMENT);
+    if (blockedEntitlement !== null) {
+      return blockedEntitlement;
+    }
+    // guardWrite acts only on routes marked "write": a read is never blocked by a read-only or
+    // suspended community.
+    const blockedBilling = await guardWrite(guardDeps, scope, userId, context);
+    if (blockedBilling !== null) {
+      return blockedBilling;
+    }
+    return scope;
+  }
+
+  type Prepared<T> =
+    | {
+        ok: true;
+        body: T;
+        userId: string;
+        scope: Scope;
+        build: (sql: NoticeSql) => NoticePorts;
+      }
+    | { ok: false; response: Response };
+
+  async function prepare<T extends { communitySlug: string }>(
+    request: Request,
+    context: RouteContext,
+    schema: Schema<T>,
+  ): Promise<Prepared<T>> {
+    if (presentedHostname(request) !== deps.apiHostname.toLowerCase()) {
+      return { ok: false, response: finish(request, empty(404)) };
+    }
+    if (!jsonMediaType(request)) {
+      return { ok: false, response: finish(request, empty(415)) };
+    }
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return { ok: false, response: finish(request, empty(400)) };
+    }
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) {
+      return { ok: false, response: finish(request, empty(400)) };
+    }
+    const actor = await sessionUser(request);
+    if (actor instanceof Response) {
+      return { ok: false, response: finish(request, actor) };
+    }
+    const scope = await communityScope(parsed.data.communitySlug, context, actor.userId);
+    if (scope === null) {
+      return { ok: false, response: finish(request, empty(403)) };
+    }
+    if (scope instanceof Response) {
+      return { ok: false, response: finish(request, scope) };
+    }
+    return { ok: true, body: parsed.data, userId: actor.userId, scope, build: deps.ports };
+  }
+
+  function mapError(request: Request, error: unknown): Response {
+    if (error instanceof NoticesError) {
+      switch (error.code) {
+        case "invalid_input":
+        case "too_many":
+          return finish(request, empty(400));
+        case "not_found":
+          return finish(request, empty(404));
+        case "stale":
+          return finish(request, failure(409, "stale"));
+        case "too_many_rows":
+          return finish(request, failure(422, "too_many_rows"));
+      }
+    }
+    return finish(request, empty(500));
+  }
+
+  /**
+   * Writes one audit event and, when asked, one usage fact. Runs inside the repository's own
+   * transaction (its onCommitting hook), so a failure here rolls the change back.
+   */
+  async function record(
+    tx: AppTransaction,
+    userId: string,
+    action: string,
+    targetIds: readonly string[],
+    usage: boolean,
+  ): Promise<void> {
+    await appendAuditEvent(tx, {
+      actorKind: "user",
+      actorId: userId,
+      action,
+      purpose: action,
+      targetIds,
+    });
+    if (usage) {
+      await recordNoticeUsage(tx, deps.now());
+    }
+  }
+
+  async function permitted(tx: AppTransaction, userId: string, need: Need): Promise<boolean> {
+    switch (need) {
+      case "manage":
+        return holdsPermission(tx, userId, MANAGE);
+      case "approve":
+        return holdsPermission(tx, userId, APPROVE);
+      case "either":
+        return (
+          (await holdsPermission(tx, userId, MANAGE)) ||
+          (await holdsPermission(tx, userId, APPROVE))
+        );
+    }
+  }
+
+  /**
+   * The shared shape of every route: guards, the permission check (denials are audited), then the
+   * work. `canApprove` is asked of the database for the routes that need it, and never read from
+   * a request.
+   */
+  async function handle<T extends { communitySlug: string }>(
+    request: Request,
+    context: RouteContext,
+    schema: Schema<T>,
+    need: Need,
+    wantsCanApprove: boolean,
+    work: (input: {
+      body: T;
+      userId: string;
+      scope: Scope;
+      sql: NoticeSql;
+      ports: NoticePorts;
+      canApprove: boolean;
+    }) => Promise<Response>,
+  ): Promise<Response> {
+    const prep = await prepare(request, context, schema);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, userId, scope, build } = prep;
+    try {
+      const response = await deps.checkout("app", async (sql) => {
+        const decision = await withAppTransaction(sql, scope, async (tx) => {
+          const held = await permitted(tx, userId, need);
+          if (!held) {
+            await appendAuditEvent(tx, {
+              actorKind: "user",
+              actorId: userId,
+              action: DENIED,
+              purpose: DENIED,
+              targetIds: [scope.orgId, scope.communityId],
+            });
+            return { held: false, canApprove: false };
+          }
+          const canApprove = wantsCanApprove ? await holdsPermission(tx, userId, APPROVE) : false;
+          return { held: true, canApprove };
+        });
+        if (!decision.held) {
+          return empty(403);
+        }
+        return work({
+          body,
+          userId,
+          scope,
+          sql,
+          ports: build(sql),
+          canApprove: decision.canApprove,
+        });
+      });
+      return finish(request, response);
+    } catch (error) {
+      return mapError(request, error);
+    }
+  }
+
+  async function authorOf(
+    sql: NoticeSql,
+    scope: Scope,
+    userId: string,
+    authorUserId: string,
+  ): Promise<string> {
+    const names = await withAppTransaction(sql, scope, (tx) =>
+      authorNames(tx, deps, userId, [authorUserId]),
+    );
+    return names.get(authorUserId) ?? UNKNOWN_AUTHOR;
+  }
+
+  const list = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesListBody,
+      "either",
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const result = await ports.notices.list(scope, {
+          ...filtersOf(body),
+          ...(body.page === undefined ? {} : { page: body.page }),
+        });
+        const names = await withAppTransaction(sql, scope, (tx) =>
+          authorNames(
+            tx,
+            deps,
+            userId,
+            result.notices.map((row) => row.authorUserId),
+          ),
+        );
+        const answer: NoticesListResponse = {
+          notices: result.notices.map((row) =>
+            toRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
+          ),
+          page: result.page,
+          pageSize: result.pageSize,
+          total: result.total,
+          stats: result.stats,
+        };
+        return Response.json(answer);
+      },
+    );
+
+  const getOne = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesGetBody,
+      "either",
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const found = await ports.notices.get(scope, { id: body.id, timeZone: body.timeZone });
+        const author = await authorOf(sql, scope, userId, found.authorUserId);
+        return Response.json(toDetail(found, author));
+      },
+    );
+
+  const viewOne = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesViewBody,
+      "either",
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const found = await ports.notices.view(scope, { id: body.id, timeZone: body.timeZone });
+        const author = await authorOf(sql, scope, userId, found.authorUserId);
+        return Response.json(toDetail(found, author));
+      },
+    );
+
+  const exportAll = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesExportBody,
+      "either",
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const rows = await ports.notices.listForExport(scope, filtersOf(body));
+        const names = await withAppTransaction(sql, scope, (tx) =>
+          authorNames(
+            tx,
+            deps,
+            userId,
+            rows.map((row) => row.authorUserId),
+          ),
+        );
+        return new Response(noticesCsv(rows, names), {
+          status: 200,
+          headers: {
+            "content-type": "text/csv; charset=utf-8",
+            "cache-control": "private, no-store",
+            "content-disposition": `attachment; filename="${EXPORT_FILE_NAME}"`,
+          },
+        });
+      },
+    );
+
+  const create = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesCreateBody,
+      "manage",
+      true,
+      async ({ body, userId, scope, sql, ports, canApprove }) => {
+        const saved = await ports.notices.create(
+          scope,
+          writeInput(body),
+          { userId, canApprove },
+          { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id], true) },
+        );
+        const author = await authorOf(sql, scope, userId, saved.authorUserId);
+        return Response.json(toDetail(saved, author));
+      },
+    );
+
+  const update = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesUpdateBody,
+      "manage",
+      true,
+      async ({ body, userId, scope, sql, ports, canApprove }) => {
+        const saved = await ports.notices.update(
+          scope,
+          {
+            ...writeInput(body),
+            id: body.id,
+            expectedUpdatedAt: new Date(body.expectedUpdatedAt),
+          },
+          { userId, canApprove },
+          { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id], true) },
+        );
+        const author = await authorOf(sql, scope, userId, saved.authorUserId);
+        return Response.json(toDetail(saved, author));
+      },
+    );
+
+  const duplicate = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesDuplicateBody,
+      "manage",
+      true,
+      async ({ body, userId, scope, sql, ports, canApprove }) => {
+        const copy = await ports.notices.duplicate(
+          scope,
+          { id: body.id, timeZone: body.timeZone },
+          { userId, canApprove },
+          { onCommitting: (tx, row) => record(tx, userId, DUPLICATED, [row.id], true) },
+        );
+        const author = await authorOf(sql, scope, userId, copy.authorUserId);
+        return Response.json(toDetail(copy, author));
+      },
+    );
+
+  const remove = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesDeleteBody,
+      "manage",
+      false,
+      async ({ body, userId, scope, ports }) => {
+        const deleted = await ports.notices.deleteMany(scope, body.ids, {
+          onCommitting: (tx, ids) => record(tx, userId, DELETED, ids, false),
+        });
+        const answer: NoticesDeleteResponse = { deleted };
+        return Response.json(answer);
+      },
+    );
+
+  const approve = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesApproveBody,
+      "approve",
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const approved = await ports.notices.approve(
+          scope,
+          {
+            id: body.id,
+            expectedUpdatedAt: new Date(body.expectedUpdatedAt),
+            timeZone: body.timeZone,
+          },
+          { userId },
+          { onCommitting: (tx, row) => record(tx, userId, APPROVED, [row.id], false) },
+        );
+        const author = await authorOf(sql, scope, userId, approved.authorUserId);
+        return Response.json(toDetail(approved, author));
+      },
+    );
+
+  const reject = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesRejectBody,
+      "approve",
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const rejected = await ports.notices.reject(
+          scope,
+          {
+            id: body.id,
+            expectedUpdatedAt: new Date(body.expectedUpdatedAt),
+            timeZone: body.timeZone,
+            ...(body.reason === undefined ? {} : { reason: body.reason }),
+          },
+          { userId },
+          { onCommitting: (tx, row) => record(tx, userId, REJECTED, [row.id], false) },
+        );
+        const author = await authorOf(sql, scope, userId, rejected.authorUserId);
+        return Response.json(toDetail(rejected, author));
+      },
+    );
+
+  const pin = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesPinBody,
+      "approve",
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const pinned = await ports.notices.pin(
+          scope,
+          { id: body.id, timeZone: body.timeZone },
+          { onCommitting: (tx, row) => record(tx, userId, PINNED, [row.id], false) },
+        );
+        const author = await authorOf(sql, scope, userId, pinned.authorUserId);
+        return Response.json(toDetail(pinned, author));
+      },
+    );
+
+  const unpin = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      noticesUnpinBody,
+      "approve",
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const unpinned = await ports.notices.unpin(
+          scope,
+          { id: body.id, timeZone: body.timeZone },
+          { onCommitting: (tx, row) => record(tx, userId, UNPINNED, [row.id], false) },
+        );
+        const author = await authorOf(sql, scope, userId, unpinned.authorUserId);
+        return Response.json(toDetail(unpinned, author));
+      },
+    );
+
+  return [
+    { method: "POST", pattern: `${BASE}/list`, surface: "tenant", billing: "read", handle: list },
+    { method: "POST", pattern: `${BASE}/get`, surface: "tenant", billing: "read", handle: getOne },
+    // `view` is marked read, as Bulletins marks its own: it changes only the staff-only counter
+    // and no notice content, so it still answers, and counts, in a read-only or suspended
+    // community (spec, Billing).
+    {
+      method: "POST",
+      pattern: `${BASE}/view`,
+      surface: "tenant",
+      billing: "read",
+      handle: viewOne,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/export`,
+      surface: "tenant",
+      billing: "read",
+      handle: exportAll,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/create`,
+      surface: "tenant",
+      billing: "write",
+      largeBody: "notice",
+      handle: create,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/update`,
+      surface: "tenant",
+      billing: "write",
+      largeBody: "notice",
+      handle: update,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/duplicate`,
+      surface: "tenant",
+      billing: "write",
+      handle: duplicate,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/delete`,
+      surface: "tenant",
+      billing: "write",
+      handle: remove,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/approve`,
+      surface: "tenant",
+      billing: "write",
+      handle: approve,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/reject`,
+      surface: "tenant",
+      billing: "write",
+      handle: reject,
+    },
+    { method: "POST", pattern: `${BASE}/pin`, surface: "tenant", billing: "write", handle: pin },
+    {
+      method: "POST",
+      pattern: `${BASE}/unpin`,
+      surface: "tenant",
+      billing: "write",
+      handle: unpin,
+    },
+  ];
+}
