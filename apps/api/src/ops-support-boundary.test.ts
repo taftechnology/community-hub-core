@@ -87,4 +87,47 @@ describe("the ops support import boundary", () => {
       .map((file) => file.path);
     expect(offenders).toEqual([]);
   });
+
+  // Relative imports reach the same files without naming the package, so the rule is on the path
+  // too. Inside the support module only its own ops entry and its infrastructure may touch the
+  // inbox file or the ops entry (a module's tests sit in the same directories).
+  it("no file outside the support module's ops and infrastructure reaches the inbox or the ops entry by a relative import", () => {
+    const specifier = /(?:from|import|require)\s*\(?\s*["']([^"']+)["']/g;
+    const offenders: string[] = [];
+    for (const file of files) {
+      if (
+        file.path === SELF ||
+        file.path.startsWith("modules/features/support/ops/") ||
+        file.path.startsWith("modules/features/support/infrastructure/")
+      ) {
+        continue;
+      }
+      for (const match of file.text.matchAll(specifier)) {
+        const target = match[1] ?? "";
+        const reachesInbox = /infrastructure\/inbox(\.|$|\/)/.test(target);
+        const reachesOps =
+          target.startsWith(".") && /(^|\/)support\/ops(\/|$)|(^|\/)ops\/index(\.|$)/.test(target);
+        if (reachesInbox || reachesOps) {
+          offenders.push(`${file.path}: ${target}`);
+        }
+      }
+    }
+    expect(offenders).toEqual([]);
+  });
+
+  it("only the ops support route file and the support module name the inbox and operator functions", () => {
+    const names =
+      /\b(inboxList|inboxFind|locateRequest|operatorGetRequest|operatorAddMessage|operatorCloseRequest|operatorRemoveText)\b/;
+    const offenders = files
+      .filter(
+        (file) =>
+          file.path !== SELF &&
+          file.path !== ROUTE_FILE &&
+          !file.path.startsWith("modules/features/support/") &&
+          !TEST_FILE.test(file.path) &&
+          names.test(file.text),
+      )
+      .map((file) => file.path);
+    expect(offenders).toEqual([]);
+  });
 });
