@@ -1,6 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate } from "react-router";
-import { Alert, Button, Field, Select, StatusBadge } from "@community-hub/ui";
+import {
+  Alert,
+  Button,
+  EmptyState,
+  Field,
+  Input,
+  Select,
+  StatCard,
+  StatusBadge,
+} from "@community-hub/ui";
 
 import { useAuthState } from "./auth-state.js";
 import { kindLabel } from "./community-data.js";
@@ -20,6 +29,11 @@ import {
   DIRECTORY_NEW_COMMUNITY_LABEL,
   DIRECTORY_NO_MATCH_MESSAGE,
   DIRECTORY_NO_NAME_MESSAGE,
+  DIRECTORY_SEARCH_LABEL,
+  DIRECTORY_STAT_COMMUNITIES_LABEL,
+  DIRECTORY_STAT_ORGANISATIONS_LABEL,
+  DIRECTORY_STAT_SUSPENDED_LABEL,
+  DIRECTORY_STAT_TRUNCATED_HINT,
   DIRECTORY_STATUS_FILTER_ALL,
   DIRECTORY_STATUS_FILTER_LABEL,
   DIRECTORY_STATUS_FILTER_SUSPENDED,
@@ -104,6 +118,7 @@ export function Directory({ sessionClient: propSessionClient }: DirectoryProps =
   const [state, setState] = useState<DirectoryState>({ status: "loading" });
   const [typeFilter, setTypeFilter] = useState("");
   const [suspendedOnly, setSuspendedOnly] = useState(false);
+  const [search, setSearch] = useState("");
 
   const loadDirectory = useCallback(async () => {
     if (!sessionClient) {
@@ -178,6 +193,8 @@ export function Directory({ sessionClient: propSessionClient }: DirectoryProps =
           onTypeFilter={setTypeFilter}
           suspendedOnly={suspendedOnly}
           onSuspendedOnly={setSuspendedOnly}
+          search={search}
+          onSearch={setSearch}
         />
       )}
     </div>
@@ -190,6 +207,8 @@ type LoadedProps = {
   onTypeFilter: (value: string) => void;
   suspendedOnly: boolean;
   onSuspendedOnly: (value: boolean) => void;
+  search: string;
+  onSearch: (value: string) => void;
 };
 
 function LoadedDirectory({
@@ -198,34 +217,70 @@ function LoadedDirectory({
   onTypeFilter,
   suspendedOnly,
   onSuspendedOnly,
+  search,
+  onSearch,
 }: LoadedProps) {
-  // The filters work over the loaded list, in the browser.
+  // The search and the filters work over the loaded list, in the browser.
   const types = new Map<string, string>();
+  let communityCount = 0;
+  let suspendedCount = 0;
   for (const org of data.organisations) {
     for (const community of org.communities) {
       types.set(community.typeKey, community.typeLabel);
+      communityCount += 1;
+      if (community.suspended) suspendedCount += 1;
     }
   }
-  const filtering = typeFilter !== "" || suspendedOnly;
+  const needle = search.trim().toLowerCase();
   const rows = data.organisations
+    .filter(
+      (org) =>
+        needle === "" ||
+        (org.name ?? "").toLowerCase().includes(needle) ||
+        org.slug.toLowerCase().includes(needle),
+    )
     .map((org) => ({
       org,
       communities: org.communities.filter(
         (c) => (typeFilter === "" || c.typeKey === typeFilter) && (!suspendedOnly || c.suspended),
       ),
     }))
-    .filter((row) => !filtering || row.communities.length > 0);
+    .filter(
+      (row) =>
+        row.communities.length > 0 ||
+        (typeFilter === "" && !suspendedOnly && row.org.communities.length === 0),
+    );
+  const hintProps = data.truncated ? { hint: DIRECTORY_STAT_TRUNCATED_HINT } : {};
 
   return (
     <>
+      <div className="grid gap-4 sm:grid-cols-3">
+        <StatCard
+          label={DIRECTORY_STAT_ORGANISATIONS_LABEL}
+          value={data.organisations.length}
+          {...hintProps}
+        />
+        <StatCard label={DIRECTORY_STAT_COMMUNITIES_LABEL} value={communityCount} {...hintProps} />
+        <StatCard label={DIRECTORY_STAT_SUSPENDED_LABEL} value={suspendedCount} {...hintProps} />
+      </div>
       {data.truncated && (
         <p className="text-sm text-muted-foreground">{DIRECTORY_TRUNCATED_MESSAGE}</p>
       )}
       {data.organisations.length === 0 ? (
-        <p className="text-sm text-muted-foreground">{DIRECTORY_EMPTY_MESSAGE}</p>
+        <div className="rounded-lg border border-border bg-card">
+          <EmptyState message={DIRECTORY_EMPTY_MESSAGE} />
+        </div>
       ) : (
-        <>
-          <div className="flex flex-wrap items-end gap-4">
+        <div className="min-w-0 rounded-lg border border-border bg-card">
+          <div className="flex flex-wrap items-end gap-4 border-b border-border px-4 py-3">
+            <Field label={DIRECTORY_SEARCH_LABEL}>
+              <Input
+                type="search"
+                autoComplete="off"
+                value={search}
+                onChange={(e) => onSearch(e.target.value)}
+              />
+            </Field>
             <Field label={DIRECTORY_TYPE_FILTER_LABEL}>
               <Select value={typeFilter} onChange={(e) => onTypeFilter(e.target.value)}>
                 <option value="">{DIRECTORY_TYPE_FILTER_ALL}</option>
@@ -247,31 +302,31 @@ function LoadedDirectory({
             </Field>
           </div>
           {rows.length === 0 ? (
-            <p role="status" className="text-sm text-muted-foreground">
+            <p role="status" className="m-0 px-4 py-6 text-sm text-muted-foreground">
               {DIRECTORY_NO_MATCH_MESSAGE}
             </p>
           ) : (
             <div className="overflow-x-auto">
               <table className="w-full text-left text-sm">
                 <caption className="sr-only">{DIRECTORY_TABLE_CAPTION}</caption>
-                <thead className="border-b border-border text-xs uppercase text-muted-foreground">
+                <thead className="border-b border-border bg-muted text-xs uppercase text-muted-foreground">
                   <tr>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="px-4 py-2">
                       {DIRECTORY_COLUMN_ORGANISATION}
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="px-4 py-2">
                       {DIRECTORY_COLUMN_KIND}
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="px-4 py-2">
                       {DIRECTORY_COLUMN_REGION}
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="px-4 py-2">
                       {DIRECTORY_COLUMN_COMMUNITIES}
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="px-4 py-2">
                       {DIRECTORY_COLUMN_TYPE}
                     </th>
-                    <th scope="col" className="py-2 pr-4">
+                    <th scope="col" className="px-4 py-2">
                       {DIRECTORY_COLUMN_STATUS}
                     </th>
                   </tr>
@@ -281,13 +336,16 @@ function LoadedDirectory({
                   // screen readers only, so every cell still has its row's context.
                   const lines = communities.length > 0 ? communities : [null];
                   return (
-                    <tbody key={org.id} className="border-b border-border align-top">
+                    <tbody
+                      key={org.id}
+                      className="border-b border-border align-top last:border-b-0"
+                    >
                       {lines.map((c, index) => {
                         const first = index === 0;
                         const hide = first ? "" : "sr-only";
                         return (
                           <tr key={c?.id ?? "none"}>
-                            <td className="py-2 pr-4 font-medium text-foreground">
+                            <td className="px-4 py-2 font-medium text-foreground">
                               {first ? (
                                 <>
                                   <a href={`#/organisations/${org.id}`} className="underline">
@@ -301,13 +359,13 @@ function LoadedDirectory({
                                 <span className="sr-only">{org.name ?? org.slug}</span>
                               )}
                             </td>
-                            <td className="py-2 pr-4 text-foreground">
+                            <td className="px-4 py-2 text-foreground">
                               <span className={hide}>{kindLabel(org.kind)}</span>
                             </td>
-                            <td className="py-2 pr-4 text-foreground">
+                            <td className="px-4 py-2 text-foreground">
                               <span className={hide}>{org.region}</span>
                             </td>
-                            <td className="py-2 pr-4 text-foreground">
+                            <td className="px-4 py-2 text-foreground">
                               {c !== null && (
                                 <>
                                   <span className="font-medium">{c.name ?? c.slug}</span>
@@ -317,8 +375,8 @@ function LoadedDirectory({
                                 </>
                               )}
                             </td>
-                            <td className="py-2 pr-4 text-foreground">{c?.typeLabel}</td>
-                            <td className="py-2 pr-4 text-foreground">
+                            <td className="px-4 py-2 text-foreground">{c?.typeLabel}</td>
+                            <td className="px-4 py-2 text-foreground">
                               {c?.suspended === true && (
                                 <StatusBadge tone="warning">
                                   {DIRECTORY_SUSPENDED_LABEL}
@@ -334,7 +392,7 @@ function LoadedDirectory({
               </table>
             </div>
           )}
-        </>
+        </div>
       )}
     </>
   );

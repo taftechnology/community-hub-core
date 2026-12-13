@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Alert, Button, ConfirmDialog, Field, Input, Select, StatusBadge } from "@community-hub/ui";
+import {
+  Alert,
+  Button,
+  ConfirmDialog,
+  DescriptionList,
+  Field,
+  Input,
+  Panel,
+  Select,
+  StatusBadge,
+} from "@community-hub/ui";
 import type {
   OpsCommunitySuspendBody,
   OpsCommunityUnsuspendBody,
@@ -46,6 +56,8 @@ import {
   NO_NAME_YET_HINT,
   NOT_SUSPENDED_MESSAGE,
   NOTHING_TO_SAVE_MESSAGE,
+  OPERATORS_COPIED_MESSAGE,
+  OPERATORS_COPY_LABEL,
   ORGANISATION_BACK_LINK,
   ORGANISATION_COMMUNITIES_HEADING,
   ORGANISATION_EDIT_HEADING,
@@ -53,6 +65,7 @@ import {
   ORGANISATION_NAME_LABEL,
   ORGANISATION_NOT_FOUND_MESSAGE,
   ORGANISATION_SAVE_LABEL,
+  ORGANISATION_TERM_ID,
   ORGANISATION_TERM_KIND,
   ORGANISATION_TERM_REGION,
   ORGANISATION_TERM_SLUG,
@@ -99,6 +112,7 @@ import { OrganisationBilling } from "./organisation-billing.js";
 import { errorCode, TICKET_PATTERN } from "./operator-form.js";
 import { runPasskeyStep } from "./passkey-step.js";
 import type { SessionClient } from "./session.js";
+import { shortId } from "./short-id.js";
 
 const GET_PATH = "/v1/ops/organisations/get";
 const TYPES_PATH = "/v1/ops/community-types/list";
@@ -283,14 +297,16 @@ function Loaded({
 
   return (
     <>
-      <dl className="m-0 grid max-w-xl grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">{ORGANISATION_TERM_SLUG}</dt>
-        <dd className="m-0">{detail.slug}</dd>
-        <dt className="text-muted-foreground">{ORGANISATION_TERM_KIND}</dt>
-        <dd className="m-0">{kindLabel(detail.kind)}</dd>
-        <dt className="text-muted-foreground">{ORGANISATION_TERM_REGION}</dt>
-        <dd className="m-0">{detail.region}</dd>
-      </dl>
+      <Panel>
+        <DescriptionList
+          items={[
+            { term: ORGANISATION_TERM_ID, value: <OrganisationId id={detail.id} /> },
+            { term: ORGANISATION_TERM_SLUG, value: detail.slug },
+            { term: ORGANISATION_TERM_KIND, value: kindLabel(detail.kind) },
+            { term: ORGANISATION_TERM_REGION, value: detail.region },
+          ]}
+        />
+      </Panel>
 
       {detail.billingCollection !== null && (
         <BillingSection
@@ -318,10 +334,7 @@ function Loaded({
         />
       )}
 
-      <section aria-labelledby="communities-heading" className="flex flex-col gap-4">
-        <h2 id="communities-heading" className="m-0 text-lg font-semibold text-foreground">
-          {ORGANISATION_COMMUNITIES_HEADING}
-        </h2>
+      <Panel title={ORGANISATION_COMMUNITIES_HEADING}>
         <ul className="m-0 flex list-none flex-col gap-4 p-0">
           {detail.communities.map((community) => (
             <li
@@ -340,8 +353,36 @@ function Loaded({
             </li>
           ))}
         </ul>
-      </section>
+      </Panel>
     </>
+  );
+}
+
+function OrganisationId({ id }: { id: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopied(true);
+    } catch {
+      // No clipboard: the ID stays on the screen to read.
+    }
+  };
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <span title={id} className="font-mono">
+        {shortId(id)}
+      </span>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label={`${OPERATORS_COPY_LABEL} of ${shortId(id)}`}
+        onClick={() => void copy()}
+      >
+        {copied ? OPERATORS_COPIED_MESSAGE : OPERATORS_COPY_LABEL}
+      </Button>
+    </span>
   );
 }
 
@@ -443,16 +484,13 @@ function BillingSection({
   };
 
   return (
-    <section aria-labelledby="billing-heading" className="flex max-w-xl flex-col gap-3">
-      <h2 id="billing-heading" className="m-0 text-lg font-semibold text-foreground">
-        {BILLING_HEADING}
-      </h2>
-      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">{BILLING_EXPECTED_LABEL}</dt>
-        <dd className="m-0">{BILLING_STATE_LABELS[billing.expected]}</dd>
-        <dt className="text-muted-foreground">{BILLING_ACTUAL_LABEL}</dt>
-        <dd className="m-0">{BILLING_STATE_LABELS[billing.actual]}</dd>
-      </dl>
+    <Panel title={BILLING_HEADING}>
+      <DescriptionList
+        items={[
+          { term: BILLING_EXPECTED_LABEL, value: BILLING_STATE_LABELS[billing.expected] },
+          { term: BILLING_ACTUAL_LABEL, value: BILLING_STATE_LABELS[billing.actual] },
+        ]}
+      />
       {mismatch && (
         <Alert role="alert" variant="warning">
           {BILLING_MISMATCH_MESSAGE}
@@ -491,7 +529,7 @@ function BillingSection({
         pending={isPending}
         onConfirm={() => void run()}
       />
-    </section>
+    </Panel>
   );
 }
 
@@ -564,10 +602,7 @@ function OrganisationEditForm({ detail, shared }: { detail: Detail; shared: Shar
   };
 
   return (
-    <section aria-labelledby="edit-heading" className="flex max-w-xl flex-col gap-3">
-      <h2 id="edit-heading" className="m-0 text-lg font-semibold text-foreground">
-        {ORGANISATION_EDIT_HEADING}
-      </h2>
+    <Panel title={ORGANISATION_EDIT_HEADING}>
       <form noValidate onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
         <Field label={ORGANISATION_NAME_LABEL} {...errorProp(error?.text)}>
           <Input
@@ -585,7 +620,7 @@ function OrganisationEditForm({ detail, shared }: { detail: Detail; shared: Shar
           </Button>
         </div>
       </form>
-    </section>
+    </Panel>
   );
 }
 
@@ -617,28 +652,31 @@ function CommunityCard({
         <h3 className="m-0 text-base font-semibold text-foreground">{label}</h3>
         {suspended && <StatusBadge tone="warning">{DIRECTORY_SUSPENDED_LABEL}</StatusBadge>}
       </div>
-      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">{ORGANISATION_TERM_SLUG}</dt>
-        <dd className="m-0">
-          {community.slug}
-          {community.name === null && (
-            <span className="ml-2 text-muted-foreground">{DIRECTORY_NO_NAME_MESSAGE}</span>
-          )}
-        </dd>
-        <dt className="text-muted-foreground">{COMMUNITY_TYPE_LABEL}</dt>
-        <dd className="m-0">{community.typeLabel}</dd>
-        <dt className="text-muted-foreground">{COMMUNITY_PACK_LABEL}</dt>
-        <dd className="m-0">{community.verticalPack}</dd>
-        {community.suspendedAt !== null && community.suspendedReason !== null && (
-          <>
-            <dt className="text-muted-foreground">{SUSPENDED_SINCE_LABEL}</dt>
-            <dd className="m-0">
-              {formatDate(community.suspendedAt, community.suspendedAt.slice(0, 10))} (
-              {SUSPENSION_REASON_LABELS[community.suspendedReason]})
-            </dd>
-          </>
-        )}
-      </dl>
+      <DescriptionList
+        items={[
+          {
+            term: ORGANISATION_TERM_SLUG,
+            value: (
+              <>
+                {community.slug}
+                {community.name === null && (
+                  <span className="ml-2 text-muted-foreground">{DIRECTORY_NO_NAME_MESSAGE}</span>
+                )}
+              </>
+            ),
+          },
+          { term: COMMUNITY_TYPE_LABEL, value: community.typeLabel },
+          { term: COMMUNITY_PACK_LABEL, value: community.verticalPack },
+          ...(community.suspendedAt !== null && community.suspendedReason !== null
+            ? [
+                {
+                  term: SUSPENDED_SINCE_LABEL,
+                  value: `${formatDate(community.suspendedAt, community.suspendedAt.slice(0, 10))} (${SUSPENSION_REASON_LABELS[community.suspendedReason]})`,
+                },
+              ]
+            : []),
+        ]}
+      />
       {caps.edit && (
         <CommunityEditForm
           key={`${community.id}:${community.name ?? ""}:${community.typeKey}:${community.verticalPack}`}

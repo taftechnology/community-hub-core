@@ -4,7 +4,7 @@ import {
   opsBillingSettingsGetResponse,
   type OpsBillingOrganisationGetResponse,
 } from "@community-hub/contracts/ops";
-import { Alert, Button } from "@community-hub/ui";
+import { Alert, Button, DescriptionList, Panel } from "@community-hub/ui";
 
 import { planAmountText, type GstBasis } from "./amount-words.js";
 import { useAuthState } from "./auth-state.js";
@@ -169,10 +169,7 @@ export function OrganisationBilling({
   };
 
   return (
-    <section aria-labelledby="org-billing-heading" className="flex max-w-xl flex-col gap-3">
-      <h2 id="org-billing-heading" className="m-0 text-lg font-semibold text-foreground">
-        {ORG_BILLING_HEADING}
-      </h2>
+    <Panel title={ORG_BILLING_HEADING}>
       {state.status === "loading" && (
         <p role="status" className="m-0 text-sm text-muted-foreground">
           {ORG_BILLING_LOADING_MESSAGE}
@@ -207,7 +204,7 @@ export function OrganisationBilling({
           onCancel={cancel}
         />
       )}
-    </section>
+    </Panel>
   );
 }
 
@@ -235,36 +232,45 @@ function Details({
   const paid = billing.setupFeePaidAt !== null;
   return (
     <>
-      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">{ORG_BILLING_STATE_LABEL}</dt>
-        <dd className="m-0">{ORG_BILLING_STATE_WORDS[billing.state] ?? billing.state}</dd>
-        <dt className="text-muted-foreground">{ORG_BILLING_MODE_LABEL}</dt>
-        <dd className="m-0">{ORG_BILLING_MODE_WORDS[billing.mode] ?? billing.mode}</dd>
-        <dt className="text-muted-foreground">{ORG_BILLING_PLAN_LABEL}</dt>
-        <dd className="m-0">
-          {billing.planKey === null
-            ? ORG_BILLING_NONE
-            : (PRICE_PLAN_NAMES[billing.planKey] ?? billing.planKey)}
-        </dd>
-        <dt className="text-muted-foreground">{ORG_BILLING_QUANTITY_LABEL}</dt>
-        <dd className="m-0">{billing.quantity === null ? ORG_BILLING_NONE : billing.quantity}</dd>
-        <dt className="text-muted-foreground">{ORG_BILLING_PRICE_LABEL}</dt>
-        <dd className="m-0">{priceText(billing, basis)}</dd>
-        <dt className="text-muted-foreground">{ORG_BILLING_GST_LABEL}</dt>
-        <dd className="m-0">
-          {billing.taxRateCurrent ? ORG_BILLING_GST_CURRENT : ORG_BILLING_GST_OLD}
-        </dd>
-        <dt className="text-muted-foreground">{ORG_BILLING_SETUP_LABEL}</dt>
-        <dd className="m-0">
-          {billing.setupFeePaidAt === null ? (
-            ORG_BILLING_SETUP_NOT_PAID
-          ) : (
-            <time dateTime={billing.setupFeePaidAt}>
-              {setupPaidText(formatDate(billing.setupFeePaidAt, billing.setupFeePaidAt))}
-            </time>
-          )}
-        </dd>
-      </dl>
+      <DescriptionList
+        items={[
+          {
+            term: ORG_BILLING_STATE_LABEL,
+            value: ORG_BILLING_STATE_WORDS[billing.state] ?? billing.state,
+          },
+          {
+            term: ORG_BILLING_MODE_LABEL,
+            value: ORG_BILLING_MODE_WORDS[billing.mode] ?? billing.mode,
+          },
+          {
+            term: ORG_BILLING_PLAN_LABEL,
+            value:
+              billing.planKey === null
+                ? ORG_BILLING_NONE
+                : (PRICE_PLAN_NAMES[billing.planKey] ?? billing.planKey),
+          },
+          {
+            term: ORG_BILLING_QUANTITY_LABEL,
+            value: billing.quantity === null ? ORG_BILLING_NONE : billing.quantity,
+          },
+          { term: ORG_BILLING_PRICE_LABEL, value: priceText(billing, basis) },
+          {
+            term: ORG_BILLING_GST_LABEL,
+            value: billing.taxRateCurrent ? ORG_BILLING_GST_CURRENT : ORG_BILLING_GST_OLD,
+          },
+          {
+            term: ORG_BILLING_SETUP_LABEL,
+            value:
+              billing.setupFeePaidAt === null ? (
+                ORG_BILLING_SETUP_NOT_PAID
+              ) : (
+                <time dateTime={billing.setupFeePaidAt}>
+                  {setupPaidText(formatDate(billing.setupFeePaidAt, billing.setupFeePaidAt))}
+                </time>
+              ),
+          },
+        ]}
+      />
       {canEdit && (
         <div className="flex flex-wrap gap-3">
           <Button

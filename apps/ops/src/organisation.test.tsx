@@ -15,10 +15,13 @@ import {
   KIND_SEVERAL_LABEL,
   NAME_INVALID_MESSAGE,
   NOTHING_TO_SAVE_MESSAGE,
+  OPERATORS_COPIED_MESSAGE,
+  OPERATORS_COPY_LABEL,
   ORGANISATION_LOAD_ERROR_MESSAGE,
   ORGANISATION_NAME_LABEL,
   ORGANISATION_NOT_FOUND_MESSAGE,
   ORGANISATION_SAVE_LABEL,
+  ORGANISATION_TERM_ID,
   PASSKEY_FAILED_MESSAGE,
   RECONCILE_BUTTON_LABEL,
   RECONCILE_DIALOG_CONFIRM_LABEL,
@@ -176,6 +179,25 @@ describe("Organisation screen", () => {
       expect(call.url).toBe(GET);
       expect(screen.getByText(KIND_SEVERAL_LABEL)).not.toBeNull();
       expect(screen.getByText("diocese-one")).not.toBeNull();
+    });
+
+    it("shows the organisation ID in the details, short on screen and in full on a copy button", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const deps = stubDeps(routes(ok(detail([mary]))));
+      await openPage(deps);
+
+      const term = screen.getByText(ORGANISATION_TERM_ID);
+      expect(term.tagName).toBe("DT");
+      const shown = screen.getByTitle(ORG_ID);
+      expect(shown.textContent).toBe(ORG_ID.slice(0, 12));
+      expect(term.closest("section")?.contains(shown)).toBe(true);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: `${OPERATORS_COPY_LABEL} of ${ORG_ID.slice(0, 12)}` }),
+      );
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(ORG_ID));
+      expect(await screen.findByText(OPERATORS_COPIED_MESSAGE)).not.toBeNull();
     });
 
     it("shows not found for an unknown organisation", async () => {
@@ -535,8 +557,9 @@ describe("Organisation screen", () => {
       await openPage(deps);
       expect(screen.getByText(BILLING_MISMATCH_MESSAGE)).not.toBeNull();
 
-      const section = screen.getByRole("heading", { level: 2, name: "Stripe collection" })
-        .parentElement as HTMLElement;
+      const section = screen
+        .getByRole("heading", { level: 2, name: "Stripe collection" })
+        .closest("section") as HTMLElement;
       fireEvent.click(within(section).getByRole("button", { name: RECONCILE_BUTTON_LABEL }));
       await within(section).findByText(TICKET_INVALID_MESSAGE);
       expect(callsTo(deps, RECONCILE)).toHaveLength(0);
@@ -565,8 +588,9 @@ describe("Organisation screen", () => {
           }),
         );
         const view = await openPage(deps);
-        const section = screen.getByRole("heading", { level: 2, name: "Stripe collection" })
-          .parentElement as HTMLElement;
+        const section = screen
+          .getByRole("heading", { level: 2, name: "Stripe collection" })
+          .closest("section") as HTMLElement;
         fireEvent.change(within(section).getByLabelText(TICKET_LABEL), {
           target: { value: TICKET },
         });

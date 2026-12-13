@@ -16,6 +16,11 @@ import {
   DIRECTORY_NEW_COMMUNITY_LABEL,
   DIRECTORY_NO_MATCH_MESSAGE,
   DIRECTORY_NO_NAME_MESSAGE,
+  DIRECTORY_SEARCH_LABEL,
+  DIRECTORY_STAT_COMMUNITIES_LABEL,
+  DIRECTORY_STAT_ORGANISATIONS_LABEL,
+  DIRECTORY_STAT_SUSPENDED_LABEL,
+  DIRECTORY_STAT_TRUNCATED_HINT,
   DIRECTORY_STATUS_FILTER_LABEL,
   DIRECTORY_SUSPENDED_LABEL,
   DIRECTORY_TABLE_CAPTION,
@@ -191,6 +196,108 @@ describe("Directory screen", () => {
     expect(within(table).getAllByRole("row")).toHaveLength(2);
     expect(within(table).getByText(DIRECTORY_SUSPENDED_LABEL)).not.toBeNull();
     expect(directoryCalls()).toBe(1);
+  });
+
+  it("counts organisations, communities and suspended communities from the loaded list", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    const value = (label: string) =>
+      within(screen.getByRole("group", { name: label })).getByText(/^\d+$/).textContent;
+    expect(value(DIRECTORY_STAT_ORGANISATIONS_LABEL)).toBe("2");
+    expect(value(DIRECTORY_STAT_COMMUNITIES_LABEL)).toBe("2");
+    expect(value(DIRECTORY_STAT_SUSPENDED_LABEL)).toBe("1");
+    for (const label of [
+      DIRECTORY_STAT_ORGANISATIONS_LABEL,
+      DIRECTORY_STAT_COMMUNITIES_LABEL,
+      DIRECTORY_STAT_SUSPENDED_LABEL,
+    ]) {
+      expect(
+        within(screen.getByRole("group", { name: label })).queryByText(
+          DIRECTORY_STAT_TRUNCATED_HINT,
+        ),
+      ).toBeNull();
+    }
+
+    // The counts do not change with the filters.
+    fireEvent.change(screen.getByLabelText(DIRECTORY_TYPE_FILTER_LABEL), {
+      target: { value: "school" },
+    });
+    expect(value(DIRECTORY_STAT_COMMUNITIES_LABEL)).toBe("2");
+  });
+
+  it("truncated: each stat card adds 'of the first 500'", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: { ...sampleDirectory, truncated: true } },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    for (const label of [
+      DIRECTORY_STAT_ORGANISATIONS_LABEL,
+      DIRECTORY_STAT_COMMUNITIES_LABEL,
+      DIRECTORY_STAT_SUSPENDED_LABEL,
+    ]) {
+      expect(
+        within(screen.getByRole("group", { name: label })).getByText(DIRECTORY_STAT_TRUNCATED_HINT),
+      ).not.toBeNull();
+    }
+    expect(screen.getByText(DIRECTORY_TRUNCATED_MESSAGE)).not.toBeNull();
+  });
+
+  it("searches by organisation name or slug, ignoring case, together with both filters", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    const search = screen.getByLabelText(DIRECTORY_SEARCH_LABEL);
+
+    // By name, in another case: org-alpha's two communities, not org-beta.
+    fireEvent.change(search, { target: { value: "ALPHA parish" } });
+    let table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    expect(within(table).queryByRole("link", { name: "org-beta" })).toBeNull();
+
+    // By slug: org-beta only.
+    fireEvent.change(search, { target: { value: "Org-Beta" } });
+    table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).getByRole("link", { name: "org-beta" })).not.toBeNull();
+
+    // With the status filter: org-alpha's suspended community only.
+    fireEvent.change(search, { target: { value: "alpha" } });
+    fireEvent.change(screen.getByLabelText(DIRECTORY_STATUS_FILTER_LABEL), {
+      target: { value: "suspended" },
+    });
+    table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).getByText("community-two")).not.toBeNull();
+    expect(within(table).queryByText("community-one")).toBeNull();
+
+    // With the type filter: nothing matches.
+    fireEvent.change(screen.getByLabelText(DIRECTORY_STATUS_FILTER_LABEL), {
+      target: { value: "" },
+    });
+    fireEvent.change(search, { target: { value: "beta" } });
+    fireEvent.change(screen.getByLabelText(DIRECTORY_TYPE_FILTER_LABEL), {
+      target: { value: "church" },
+    });
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText(DIRECTORY_NO_MATCH_MESSAGE)).not.toBeNull();
+
+    // A search that matches nothing.
+    fireEvent.change(screen.getByLabelText(DIRECTORY_TYPE_FILTER_LABEL), {
+      target: { value: "" },
+    });
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText(DIRECTORY_NO_MATCH_MESSAGE)).not.toBeNull();
+    expect(deps.calls.filter((c) => c.path === "/v1/ops/directory")).toHaveLength(1);
   });
 
   it("shows New community to platform_admin only", async () => {
