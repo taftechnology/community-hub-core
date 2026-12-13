@@ -13,7 +13,10 @@ const RealDateTimeFormat = Intl.DateTimeFormat;
 beforeAll(async () => {
   // A browser whose own language is not Australian English: a formatter built with no locale gets
   // en-US. dates.ts is loaded after this, so one that dropped "en-AU" would print "Dec 13, 2026".
-  Intl.DateTimeFormat = function (locale?: string | string[], options?: Intl.DateTimeFormatOptions) {
+  Intl.DateTimeFormat = function (
+    locale?: string | string[],
+    options?: Intl.DateTimeFormatOptions,
+  ) {
     return new RealDateTimeFormat(locale ?? "en-US", options);
   } as unknown as typeof Intl.DateTimeFormat;
   dates = await import("./dates.js");
