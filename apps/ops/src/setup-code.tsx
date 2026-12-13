@@ -1,13 +1,17 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { Alert, Button, ConfirmDialog, Field, Input } from "@community-hub/ui";
+import { Alert, Button, ConfirmDialog, Field, Input, Panel } from "@community-hub/ui";
 
 import { useAuthState } from "./auth-state.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
 import { errorCode, issuedCode, looksLikeAddress, TICKET_PATTERN } from "./operator-form.js";
 import {
+  BEFORE_YOU_START_HEADING,
+  BEFORE_YOU_START_STEPS,
   GENERIC_ERROR_MESSAGE,
+  SETUP_BEFORE_EXTRA_STEP,
+  SETUP_PANEL_TITLE,
   RESET_EMAIL_INVALID_MESSAGE,
   RESET_LOST_MESSAGE,
   RESET_NOT_FOUND_MESSAGE,
@@ -294,60 +298,73 @@ export function SetupCode({ deps }: SetupCodeProps) {
           {notice.text}
         </Alert>
       )}
-      {code !== undefined && (
-        <div className="flex flex-col gap-2">
-          <Alert
-            ref={codeRef}
-            tabIndex={-1}
-            role="status"
-            className="outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-          >
-            <p className="m-0">{SETUP_CODE_INSTRUCTION}</p>
-            <p className="m-0 mt-2 text-sm font-semibold">{SETUP_CODE_LABEL}</p>
-            <p className="m-0 font-mono text-xl font-bold tracking-widest select-all">{code}</p>
-          </Alert>
-          <div>
-            <Button type="button" variant="outline" onClick={hideCode}>
-              {SETUP_CODE_HIDE_LABEL}
-            </Button>
-          </div>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,560px)_minmax(0,320px)]">
+        <div className="flex min-w-0 flex-col gap-4">
+          {code !== undefined && (
+            <div className="flex flex-col gap-2">
+              <Alert
+                ref={codeRef}
+                tabIndex={-1}
+                role="status"
+                className="outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+              >
+                <p className="m-0">{SETUP_CODE_INSTRUCTION}</p>
+                <p className="m-0 mt-2 text-sm font-semibold">{SETUP_CODE_LABEL}</p>
+                <p className="m-0 font-mono text-xl font-bold tracking-widest select-all">{code}</p>
+              </Alert>
+              <div>
+                <Button type="button" variant="outline" onClick={hideCode}>
+                  {SETUP_CODE_HIDE_LABEL}
+                </Button>
+              </div>
+            </div>
+          )}
+          <Panel title={SETUP_PANEL_TITLE} level={2}>
+            <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
+              <Field label={SETUP_EMAIL_LABEL}>
+                <Input
+                  ref={emailRef}
+                  type="email"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={email}
+                  disabled={isPending}
+                  aria-invalid={notice?.field === "email" ? true : undefined}
+                  aria-describedby={describedBy("email")}
+                  onChange={(e) => setEmail(e.target.value)}
+                />
+              </Field>
+              <Field label={SETUP_TICKET_LABEL} help={SETUP_TICKET_HINT}>
+                <Input
+                  ref={ticketRef}
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={ticket}
+                  disabled={isPending}
+                  aria-invalid={notice?.field === "ticket" ? true : undefined}
+                  aria-describedby={describedBy("ticket")}
+                  onChange={(e) => setTicket(e.target.value)}
+                />
+              </Field>
+              <div>
+                <Button type="submit" disabled={isPending}>
+                  {SETUP_BUTTON_LABEL}
+                </Button>
+              </div>
+            </form>
+          </Panel>
         </div>
-      )}
-      <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
-        <Field label={SETUP_EMAIL_LABEL}>
-          <Input
-            ref={emailRef}
-            type="email"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={email}
-            disabled={isPending}
-            aria-invalid={notice?.field === "email" ? true : undefined}
-            aria-describedby={describedBy("email")}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </Field>
-        <Field label={SETUP_TICKET_LABEL} help={SETUP_TICKET_HINT}>
-          <Input
-            ref={ticketRef}
-            type="text"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={ticket}
-            disabled={isPending}
-            aria-invalid={notice?.field === "ticket" ? true : undefined}
-            aria-describedby={describedBy("ticket")}
-            onChange={(e) => setTicket(e.target.value)}
-          />
-        </Field>
-        <div>
-          <Button type="submit" disabled={isPending}>
-            {SETUP_BUTTON_LABEL}
-          </Button>
-        </div>
-      </form>
+        <Panel title={BEFORE_YOU_START_HEADING} level={2}>
+          <ol className="m-0 flex list-decimal flex-col gap-2 pl-5 text-sm text-muted-foreground">
+            {[...BEFORE_YOU_START_STEPS, SETUP_BEFORE_EXTRA_STEP].map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        </Panel>
+      </div>
       <ConfirmDialog
         open={dialogOpen}
         onOpenChange={(open) => {

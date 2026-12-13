@@ -56,6 +56,21 @@ export const DIRECTORY_LOADING_MESSAGE = "Loading organisations…";
 export const DIRECTORY_LOAD_ERROR_MESSAGE = "Could not load the directory.";
 export const TRY_AGAIN_BUTTON_LABEL = "Try again";
 
+// The "Before you start" checklist beside the second-factor reset and set-up code forms. The four
+// steps repeat "Check who is asking" in docs/runbooks/ops-second-factor-reset.md.
+export const BEFORE_YOU_START_HEADING = "Before you start";
+export const BEFORE_YOU_START_STEPS = [
+  "Call back on the number on record. Never use a number from the request or the ticket.",
+  "Where there is another staff member, ask them to confirm, on a different channel.",
+  "If you cannot verify the request, stop.",
+  "Use the ticket system's id as the ticket reference.",
+] as const;
+export const RESET_BEFORE_EXTRA_STEP =
+  "Ask the parish to revoke any pending Community Admin invitation to the person first. See the runbook.";
+export const SETUP_BEFORE_EXTRA_STEP = "Read the code out on that call. Never email or message it.";
+export const RESET_PANEL_TITLE = "Reset a person's two-factor";
+export const SETUP_PANEL_TITLE = "Issue a set-up code";
+
 // U16: the second-factor reset screen (spec "Support reset (ops console)")
 export const RESET_HEADING = "Second-factor reset";
 export const RESET_INTRO_MESSAGE =

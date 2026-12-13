@@ -4,6 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { decode } from "./base64url.js";
 import {
+  BEFORE_YOU_START_HEADING,
+  BEFORE_YOU_START_STEPS,
+  SETUP_BEFORE_EXTRA_STEP,
+  SETUP_PANEL_TITLE,
   GENERIC_ERROR_MESSAGE,
   RESET_EMAIL_INVALID_MESSAGE,
   RESET_HEADING,
@@ -139,6 +143,28 @@ describe("Issue set-up code screen", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })),
     );
+  });
+
+  it("puts the form in a panel with a Before you start checklist: four steps and the read-out step", async () => {
+    await openScreen(stubDeps(routesFor(issued)));
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 2, name: SETUP_PANEL_TITLE })).not.toBeNull();
+    const heading = screen.getByRole("heading", { level: 2, name: BEFORE_YOU_START_HEADING });
+    const panel = heading.closest("section") as HTMLElement;
+    const items = within(panel)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(items).toEqual([...BEFORE_YOU_START_STEPS, SETUP_BEFORE_EXTRA_STEP]);
+    expect(within(panel).queryByText(/pending Community Admin invitation/i)).toBeNull();
+  });
+
+  it("keeps the code above the form panel", async () => {
+    await runIssue(stubDeps(routesFor(issued)));
+    const live = await screen.findByRole("status");
+    const formPanel = screen
+      .getByRole("heading", { level: 2, name: SETUP_PANEL_TITLE })
+      .closest("section") as HTMLElement;
+    expect(live.compareDocumentPosition(formPanel) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("asks to confirm first, restating the effect, and sends nothing until then", async () => {
