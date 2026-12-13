@@ -790,3 +790,66 @@ describe("Help & Support screen", () => {
     expect(violationIds(results)).toEqual([]);
   });
 });
+
+describe("Help & Support: answered and removed subjects in the list", () => {
+  beforeEach(async () => {
+    vi.stubGlobal("localStorage", createStorage());
+    sessionStorage.clear();
+    signInTokens();
+    await router.navigate("/");
+  });
+
+  afterEach(() => {
+    cleanup();
+    sessionStorage.clear();
+    delete document.documentElement.dataset.theme;
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("shows an Answered badge, and Subject removed for a request whose subject was removed", async () => {
+    installSupportApi({
+      handlers: {
+        [LIST_PATH]: listAnswer([
+          summary({ status: "answered" }),
+          summary({
+            id: OTHER_ID,
+            reference: "SR-AAAA-BBBB-CCCC",
+            subject: null,
+            status: "open",
+          }),
+        ]),
+      },
+    });
+    const { container } = await renderHelp();
+
+    const table = await screen.findByRole("table", { name: "Your support requests" });
+    const rows = within(table).getAllByRole("row").slice(1);
+    const answered = within(rows[0]!).getByText("Answered");
+    expect(answered.closest('[data-slot="status-badge"]')).not.toBeNull();
+    expect(
+      within(rows[0]!)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toContain(SUBJECT_SENTINEL);
+    expect(
+      within(rows[1]!)
+        .getAllByRole("cell")
+        .map((cell) => cell.textContent),
+    ).toEqual([
+      "SR-AAAA-BBBB-CCCC",
+      "Subject removed",
+      "Something isn't working",
+      "Open",
+      "5 Jan 2026",
+      "6 Jan 2026",
+    ]);
+
+    for (const theme of ["light", "dark"] as const) {
+      document.documentElement.dataset.theme = theme;
+      const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+      expect(violationIds(results), theme).toEqual([]);
+    }
+    delete document.documentElement.dataset.theme;
+  });
+});

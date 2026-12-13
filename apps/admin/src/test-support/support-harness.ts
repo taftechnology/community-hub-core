@@ -100,14 +100,24 @@ export function summary(overrides: Record<string, unknown> = {}) {
   };
 }
 
+// One message as the service sends it: written by you, with its text and no removal.
+export function message(id: string, body: string | null, overrides: Record<string, unknown> = {}) {
+  return {
+    id,
+    author: "you",
+    body,
+    removed: null,
+    createdAt: "2026-01-05T09:15:00.000Z",
+    ...overrides,
+  };
+}
+
 export function thread(
   overrides: { request?: Record<string, unknown>; messages?: unknown[] } = {},
 ): { request: Record<string, unknown>; messages: unknown[] } {
   return {
-    request: { ...summary(), closedAt: null, ...overrides.request },
-    messages: overrides.messages ?? [
-      { id: MESSAGE_ID_1, body: MESSAGE_SENTINEL, createdAt: "2026-01-05T09:15:00.000Z" },
-    ],
+    request: { ...summary(), closedAt: null, subjectRemoved: null, ...overrides.request },
+    messages: overrides.messages ?? [message(MESSAGE_ID_1, MESSAGE_SENTINEL)],
   };
 }
 

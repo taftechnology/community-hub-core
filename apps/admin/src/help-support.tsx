@@ -86,6 +86,7 @@ export const SUPPORT_TEXT = {
   open: "Open",
   answered: "Answered",
   closed: "Closed",
+  subjectRemoved: "Subject removed",
 } as const;
 
 export function categoryLabel(category: SupportCategory): string {
@@ -572,7 +573,11 @@ function RequestsPanel({ reloadKey }: { reloadKey: number }) {
           row.reference
         ),
     },
-    { key: "subject", header: SUPPORT_TEXT.columnSubject, render: (row) => row.subject },
+    {
+      key: "subject",
+      header: SUPPORT_TEXT.columnSubject,
+      render: (row) => row.subject ?? SUPPORT_TEXT.subjectRemoved,
+    },
     {
       key: "category",
       header: SUPPORT_TEXT.columnCategory,

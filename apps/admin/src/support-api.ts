@@ -24,15 +24,29 @@ export type SupportRequestSummary = {
   id: string;
   reference: string;
   category: SupportCategory;
-  subject: string;
+  // Null once the subject has been removed.
+  subject: string | null;
   status: SupportStatus;
   createdAt: string;
   updatedAt: string;
 };
 
-export type SupportRequestDetail = SupportRequestSummary & { closedAt: string | null };
+// Who removed a piece of text, as the staff member sees it, and when.
+export type SupportRemoved = { by: "you" | "support"; at: string };
 
-export type SupportMessage = { id: string; body: string; createdAt: string };
+export type SupportRequestDetail = SupportRequestSummary & {
+  closedAt: string | null;
+  subjectRemoved: SupportRemoved | null;
+};
+
+export type SupportMessage = {
+  id: string;
+  author: "you" | "support";
+  // Null once the text has been removed.
+  body: string | null;
+  removed: SupportRemoved | null;
+  createdAt: string;
+};
 
 export type SupportPage = { requests: SupportRequestSummary[]; nextCursor: string | null };
 
@@ -54,6 +68,20 @@ function isCategory(value: unknown): value is SupportCategory {
   return SUPPORT_CATEGORIES.some((category) => category === value);
 }
 
+function readRemoved(value: unknown): SupportRemoved | null | undefined {
+  if (value === null) {
+    return null;
+  }
+  if (
+    !isRecord(value) ||
+    (value.by !== "you" && value.by !== "support") ||
+    typeof value.at !== "string"
+  ) {
+    return undefined;
+  }
+  return { by: value.by, at: value.at };
+}
+
 function readSummary(value: unknown): SupportRequestSummary | undefined {
   if (
     !isRecord(value) ||
@@ -71,8 +99,7 @@ function readSummary(value: unknown): SupportRequestSummary | undefined {
     id: value.id,
     reference: value.reference,
     category: value.category,
-    // A removed subject shows nothing for now; the screen work is a later task.
-    subject: value.subject ?? "",
+    subject: value.subject,
     status: value.status,
     createdAt: value.createdAt,
     updatedAt: value.updatedAt,
@@ -107,19 +134,34 @@ export function readSupportThread(body: unknown): SupportThread | undefined {
   if (closedAt !== null && typeof closedAt !== "string") {
     return undefined;
   }
+  const subjectRemoved = readRemoved(body.request.subjectRemoved);
+  if (subjectRemoved === undefined) {
+    return undefined;
+  }
   const messages: SupportMessage[] = [];
   for (const entry of body.messages as unknown[]) {
     if (
       !isRecord(entry) ||
       typeof entry.id !== "string" ||
+      (entry.author !== "you" && entry.author !== "support") ||
       (typeof entry.body !== "string" && entry.body !== null) ||
       typeof entry.createdAt !== "string"
     ) {
       return undefined;
     }
-    messages.push({ id: entry.id, body: entry.body ?? "", createdAt: entry.createdAt });
+    const removed = readRemoved(entry.removed);
+    if (removed === undefined) {
+      return undefined;
+    }
+    messages.push({
+      id: entry.id,
+      author: entry.author,
+      body: entry.body,
+      removed,
+      createdAt: entry.createdAt,
+    });
   }
-  return { request: { ...summary, closedAt }, messages };
+  return { request: { ...summary, closedAt, subjectRemoved }, messages };
 }
 
 export function readSupportCreated(body: unknown): SupportCreated | undefined {
@@ -194,6 +236,21 @@ export async function closeSupportRequest(input: {
   return postNoStore("/v1/support/requests/close", {
     communitySlug: input.communitySlug,
     requestId: input.requestId,
+  });
+}
+
+// Removes the text of the sender's own subject or one of their own messages. The answer is 204.
+export type RemoveTarget = { kind: "subject" } | { kind: "message"; messageId: string };
+
+export async function removeSupportText(input: {
+  communitySlug: string;
+  requestId: string;
+  target: RemoveTarget;
+}): Promise<Response | "unavailable"> {
+  return postNoStore("/v1/support/requests/remove-text", {
+    communitySlug: input.communitySlug,
+    requestId: input.requestId,
+    target: input.target,
   });
 }
 
