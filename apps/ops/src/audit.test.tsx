@@ -8,6 +8,7 @@ import {
   AUDIT_FILTER_ID_INVALID_MESSAGE,
   AUDIT_FILTER_ID_LABEL,
   AUDIT_HEADING,
+  AUDIT_FILTER_FORM_LABEL,
   AUDIT_LOAD_MORE_LABEL,
   AUDIT_NOT_FROM_CONSOLE,
   AUDIT_ROUTINE_LABEL,
@@ -190,6 +191,20 @@ describe("Audit page", () => {
     // The first page stays, and with no cursor left there is no more button.
     expect(screen.getByText("Operator access revoked")).not.toBeNull();
     expect(screen.queryByRole("button", { name: AUDIT_LOAD_MORE_LABEL })).toBeNull();
+  });
+
+  it("holds the filters, the table and Load more in one card, in that order", async () => {
+    const deps = stubDeps(routesFor({ [`POST ${AUDIT_PATH}`]: page([consoleRevoke], "cursor-1") }));
+    await openAudit(deps);
+    const table = await screen.findByRole("table");
+    const form = screen.getByRole("form", { name: AUDIT_FILTER_FORM_LABEL });
+    const more = screen.getByRole("button", { name: AUDIT_LOAD_MORE_LABEL });
+    const card = form.parentElement!;
+    expect(card.contains(table)).toBe(true);
+    expect(card.contains(more)).toBe(true);
+    expect(form.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(table.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
   it("keeps the filters on Load more", async () => {

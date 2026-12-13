@@ -15,6 +15,7 @@ import {
   DataTable,
   Field,
   Input,
+  Panel,
   StatusBadge,
   type DataTableColumn,
   type StatusBadgeTone,
@@ -692,152 +693,160 @@ export function Operators({ deps }: OperatorsProps) {
         </Alert>
       )}
       {roster !== undefined && (
-        <DataTable
-          aria-label={OPERATORS_TABLE_LABEL}
-          columns={columns}
-          rows={roster}
-          rowKey={(row) => row.userId}
-        />
-      )}
-
-      <form
-        noValidate
-        aria-label={OPERATORS_FIND_HEADING}
-        onSubmit={(event) => void findByEmail(event)}
-        className="flex flex-col gap-3"
-      >
-        <h2 className="m-0 text-lg font-semibold text-foreground">{OPERATORS_FIND_HEADING}</h2>
-        <Field label={OPERATORS_FIND_LABEL}>
-          <Input
-            type="email"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={findEmail}
-            disabled={findPending}
-            onChange={(e) => setFindEmail(e.target.value)}
+        <div className="min-w-0 rounded-lg border border-border bg-card p-4">
+          <DataTable
+            aria-label={OPERATORS_TABLE_LABEL}
+            columns={columns}
+            rows={roster}
+            rowKey={(row) => row.userId}
           />
-        </Field>
-        <div>
-          <Button type="submit" variant="outline" disabled={findPending}>
-            {OPERATORS_FIND_BUTTON_LABEL}
-          </Button>
         </div>
-      </form>
-
-      {canManage && (
-        <form
-          noValidate
-          aria-label={OPERATORS_GRANT_HEADING}
-          onSubmit={submitGrant}
-          className="flex flex-col gap-3"
-        >
-          <h2 className="m-0 text-lg font-semibold text-foreground">{OPERATORS_GRANT_HEADING}</h2>
-          <Field label={OPERATORS_GRANT_EMAIL_LABEL}>
-            <Input
-              type="email"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={grantEmail}
-              disabled={pending}
-              onChange={(e) => setGrantEmail(e.target.value)}
-            />
-          </Field>
-          <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-            <legend className="mb-1 p-0 text-sm font-medium text-foreground">
-              {OPERATORS_ROLES_LEGEND}
-            </legend>
-            {grantable.map((key) => (
-              <Checkbox
-                key={key}
-                label={roleName(key)}
-                checked={grantRoles.includes(key)}
-                disabled={pending}
-                onChange={() => setGrantRoles((list) => toggle(list, key))}
-              />
-            ))}
-          </fieldset>
-          <Field label={OPERATORS_TICKET_LABEL} help={OPERATORS_TICKET_HINT}>
-            <Input
-              type="text"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={grantTicket}
-              disabled={pending}
-              onChange={(e) => setGrantTicket(e.target.value)}
-            />
-          </Field>
-          <div>
-            <Button type="submit" disabled={pending}>
-              {OPERATORS_GRANT_BUTTON_LABEL}
-            </Button>
-          </div>
-        </form>
       )}
+
+      <div className="grid items-start gap-6 lg:grid-cols-2">
+        <Panel title={OPERATORS_FIND_HEADING} level={2}>
+          <form
+            noValidate
+            aria-label={OPERATORS_FIND_HEADING}
+            onSubmit={(event) => void findByEmail(event)}
+            className="flex flex-col gap-3"
+          >
+            <Field label={OPERATORS_FIND_LABEL}>
+              <Input
+                type="email"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={findEmail}
+                disabled={findPending}
+                onChange={(e) => setFindEmail(e.target.value)}
+              />
+            </Field>
+            <div>
+              <Button type="submit" variant="outline" disabled={findPending}>
+                {OPERATORS_FIND_BUTTON_LABEL}
+              </Button>
+            </div>
+          </form>
+        </Panel>
+
+        {canManage && (
+          <Panel title={OPERATORS_GRANT_HEADING} level={2}>
+            <form
+              noValidate
+              aria-label={OPERATORS_GRANT_HEADING}
+              onSubmit={submitGrant}
+              className="flex flex-col gap-3"
+            >
+              <Field label={OPERATORS_GRANT_EMAIL_LABEL}>
+                <Input
+                  type="email"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={grantEmail}
+                  disabled={pending}
+                  onChange={(e) => setGrantEmail(e.target.value)}
+                />
+              </Field>
+              <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+                <legend className="mb-1 p-0 text-sm font-medium text-foreground">
+                  {OPERATORS_ROLES_LEGEND}
+                </legend>
+                {grantable.map((key) => (
+                  <Checkbox
+                    key={key}
+                    label={roleName(key)}
+                    checked={grantRoles.includes(key)}
+                    disabled={pending}
+                    onChange={() => setGrantRoles((list) => toggle(list, key))}
+                  />
+                ))}
+              </fieldset>
+              <Field label={OPERATORS_TICKET_LABEL} help={OPERATORS_TICKET_HINT}>
+                <Input
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={grantTicket}
+                  disabled={pending}
+                  onChange={(e) => setGrantTicket(e.target.value)}
+                />
+              </Field>
+              <div>
+                <Button type="submit" disabled={pending}>
+                  {OPERATORS_GRANT_BUTTON_LABEL}
+                </Button>
+              </div>
+            </form>
+          </Panel>
+        )}
+      </div>
 
       {action && (
-        <form
-          noValidate
-          aria-label={
-            action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING
-          }
-          onSubmit={submitAction}
-          className="flex flex-col gap-3"
-        >
-          <h2
-            ref={actionHeadingRef}
-            tabIndex={-1}
-            className="m-0 text-lg font-semibold text-foreground outline-none"
+        <Panel>
+          <form
+            noValidate
+            aria-label={
+              action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING
+            }
+            onSubmit={submitAction}
+            className="flex flex-col gap-3"
           >
-            {action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING}
-            {": "}
-            <span className="font-mono">{shortId(action.userId)}</span>
-          </h2>
-          {action.kind === "recover" && (
-            <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-              <legend className="mb-1 p-0 text-sm font-medium text-foreground">
-                {OPERATORS_ROLES_LEGEND}
-              </legend>
-              {grantable.map((key) => (
-                <Checkbox
-                  key={key}
-                  label={roleName(key)}
-                  checked={action.roles.includes(key)}
-                  disabled={pending}
-                  onChange={() => setAction({ ...action, roles: toggle(action.roles, key) })}
-                />
-              ))}
-            </fieldset>
-          )}
-          <Field label={OPERATORS_TICKET_LABEL} help={OPERATORS_TICKET_HINT}>
-            <Input
-              type="text"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={actionTicket}
-              disabled={pending}
-              onChange={(e) => setActionTicket(e.target.value)}
-            />
-          </Field>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="destructive" disabled={pending}>
-              {action.kind === "revoke"
-                ? OPERATORS_REVOKE_SUBMIT_LABEL
-                : OPERATORS_RECOVER_SUBMIT_LABEL}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending}
-              onClick={() => setAction(undefined)}
+            <h2
+              ref={actionHeadingRef}
+              tabIndex={-1}
+              className="m-0 text-lg font-semibold text-foreground outline-none"
             >
-              {OPERATORS_ACTION_CANCEL_LABEL}
-            </Button>
-          </div>
-        </form>
+              {action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING}
+              {": "}
+              <span className="font-mono">{shortId(action.userId)}</span>
+            </h2>
+            {action.kind === "recover" && (
+              <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+                <legend className="mb-1 p-0 text-sm font-medium text-foreground">
+                  {OPERATORS_ROLES_LEGEND}
+                </legend>
+                {grantable.map((key) => (
+                  <Checkbox
+                    key={key}
+                    label={roleName(key)}
+                    checked={action.roles.includes(key)}
+                    disabled={pending}
+                    onChange={() => setAction({ ...action, roles: toggle(action.roles, key) })}
+                  />
+                ))}
+              </fieldset>
+            )}
+            <Field label={OPERATORS_TICKET_LABEL} help={OPERATORS_TICKET_HINT}>
+              <Input
+                type="text"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={actionTicket}
+                disabled={pending}
+                onChange={(e) => setActionTicket(e.target.value)}
+              />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" variant="destructive" disabled={pending}>
+                {action.kind === "revoke"
+                  ? OPERATORS_REVOKE_SUBMIT_LABEL
+                  : OPERATORS_RECOVER_SUBMIT_LABEL}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => setAction(undefined)}
+              >
+                {OPERATORS_ACTION_CANCEL_LABEL}
+              </Button>
+            </div>
+          </form>
+        </Panel>
       )}
 
       <ConfirmDialog

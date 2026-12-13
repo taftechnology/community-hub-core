@@ -249,68 +249,72 @@ export function Audit() {
       </h1>
       <p className="m-0 text-sm text-muted-foreground">{AUDIT_INTRO_MESSAGE}</p>
 
-      <form
-        noValidate
-        aria-label={AUDIT_FILTER_FORM_LABEL}
-        onSubmit={apply}
-        className="flex flex-col gap-3"
-      >
-        <Field
-          label={AUDIT_FILTER_ID_LABEL}
-          help={AUDIT_FILTER_ID_HINT}
-          {...(idInvalid ? { error: AUDIT_FILTER_ID_INVALID_MESSAGE } : {})}
+      <div className="min-w-0 rounded-lg border border-border bg-card">
+        <form
+          noValidate
+          aria-label={AUDIT_FILTER_FORM_LABEL}
+          onSubmit={apply}
+          className="flex flex-col gap-3 border-b border-border p-4 sm:max-w-xl"
         >
-          <Input
-            type="text"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={idDraft}
-            onChange={(e) => setIdDraft(e.target.value)}
+          <Field
+            label={AUDIT_FILTER_ID_LABEL}
+            help={AUDIT_FILTER_ID_HINT}
+            {...(idInvalid ? { error: AUDIT_FILTER_ID_INVALID_MESSAGE } : {})}
+          >
+            <Input
+              type="text"
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+              value={idDraft}
+              onChange={(e) => setIdDraft(e.target.value)}
+            />
+          </Field>
+          <Checkbox
+            label={AUDIT_ROUTINE_LABEL}
+            checked={routineDraft}
+            onChange={(e) => setRoutineDraft(e.target.checked)}
           />
-        </Field>
-        <Checkbox
-          label={AUDIT_ROUTINE_LABEL}
-          checked={routineDraft}
-          onChange={(e) => setRoutineDraft(e.target.checked)}
-        />
-        <div>
-          <Button type="submit" variant="outline">
-            {AUDIT_APPLY_LABEL}
-          </Button>
-        </div>
-      </form>
+          <div>
+            <Button type="submit" variant="outline">
+              {AUDIT_APPLY_LABEL}
+            </Button>
+          </div>
+        </form>
 
-      {events === undefined && !failed && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {AUDIT_LOADING_MESSAGE}
-        </p>
-      )}
-      {failed && (
-        <Alert role="alert" variant="destructive">
-          {GENERIC_ERROR_MESSAGE}
-        </Alert>
-      )}
-      {events !== undefined && events.length === 0 && (
-        <p role="status" className="m-0 text-sm text-foreground">
-          {AUDIT_EMPTY_MESSAGE}
-        </p>
-      )}
-      {events !== undefined && events.length > 0 && (
-        <DataTable
-          aria-label={AUDIT_TABLE_LABEL}
-          columns={columns}
-          rows={events}
-          rowKey={(event) => event.id}
-        />
-      )}
-      {nextCursor !== null && events !== undefined && (
-        <div>
-          <Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>
-            {AUDIT_LOAD_MORE_LABEL}
-          </Button>
+        <div className="flex flex-col gap-3 p-4">
+          {events === undefined && !failed && (
+            <p role="status" className="text-sm text-muted-foreground">
+              {AUDIT_LOADING_MESSAGE}
+            </p>
+          )}
+          {failed && (
+            <Alert role="alert" variant="destructive">
+              {GENERIC_ERROR_MESSAGE}
+            </Alert>
+          )}
+          {events !== undefined && events.length === 0 && (
+            <p role="status" className="m-0 text-sm text-foreground">
+              {AUDIT_EMPTY_MESSAGE}
+            </p>
+          )}
+          {events !== undefined && events.length > 0 && (
+            <DataTable
+              aria-label={AUDIT_TABLE_LABEL}
+              columns={columns}
+              rows={events}
+              rowKey={(event) => event.id}
+            />
+          )}
+          {nextCursor !== null && events !== undefined && (
+            <div>
+              <Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>
+                {AUDIT_LOAD_MORE_LABEL}
+              </Button>
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
