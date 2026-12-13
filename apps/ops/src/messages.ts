@@ -61,12 +61,12 @@ export const TRY_AGAIN_BUTTON_LABEL = "Try again";
 export const BEFORE_YOU_START_HEADING = "Before you start";
 export const BEFORE_YOU_START_STEPS = [
   "Call back on the number on record. Never use a number from the request or the ticket.",
-  "Where there is another staff member, ask them to confirm, on a different channel.",
+  "Where there is another staff member, ask them to confirm, on a channel other than the one the request arrived on.",
   "If you cannot verify the request, stop.",
   "Use the ticket system's id as the ticket reference.",
 ] as const;
 export const RESET_BEFORE_EXTRA_STEP =
-  "Ask the parish to revoke any pending Community Admin invitation to the person first. See the runbook.";
+  "Ask every organisation the person belongs to, on its number on record, to revoke any pending Community Admin invitation to them, and not to send a new one until they have set up their new factor. See the runbook.";
 export const SETUP_BEFORE_EXTRA_STEP = "Read the code out on that call. Never email or message it.";
 export const RESET_PANEL_TITLE = "Reset a person's two-factor";
 export const SETUP_PANEL_TITLE = "Issue a set-up code";

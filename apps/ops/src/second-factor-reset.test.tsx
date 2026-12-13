@@ -145,6 +145,8 @@ describe("Second-factor reset screen", () => {
       .getAllByRole("listitem")
       .map((li) => li.textContent);
     expect(items).toEqual([...BEFORE_YOU_START_STEPS, RESET_BEFORE_EXTRA_STEP]);
+    expect(panel.textContent).toContain("every organisation the person belongs to");
+    expect(panel.textContent).toContain("not to send a new one");
     expect(within(panel).queryByText(/read the code out/i)).toBeNull();
   });
 
