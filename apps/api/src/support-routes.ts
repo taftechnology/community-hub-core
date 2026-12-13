@@ -234,7 +234,7 @@ export function supportRoutes(deps: SupportDeps): GateRoute[] {
         deps.log("support_receipt", { outcome: "failed", errorClass: "NoAddress" });
         return;
       }
-      await deps.receiptMail.send({ to, reference });
+      await deps.receiptMail.send({ to, reference, kind: "received" });
     } catch (error) {
       deps.log("support_receipt", { outcome: "failed", errorClass: errorClassOf(error) });
     }

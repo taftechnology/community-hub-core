@@ -69,5 +69,6 @@ export {
 export {
   rejectingSupportReceiptMail,
   SupportReceiptMailUnavailable,
+  type SupportMailKind,
   type SupportReceiptMail,
 } from "../domain/support-mail.js";

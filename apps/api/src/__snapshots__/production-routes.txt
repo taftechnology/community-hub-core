@@ -161,6 +161,13 @@ POST /v1/ops/billing/settings/change ops exempt
 POST /v1/ops/billing/organisations/get ops exempt
 POST /v1/ops/billing/organisations/apply-tax-rate ops exempt
 POST /v1/ops/billing/organisations/setup-fee-paid ops exempt
+POST /v1/ops/support/requests/list ops exempt
+POST /v1/ops/support/requests/find ops exempt
+POST /v1/ops/support/requests/options ops exempt
+POST /v1/ops/support/requests/open ops exempt
+POST /v1/ops/support/requests/answer ops exempt
+POST /v1/ops/support/requests/close ops exempt
+POST /v1/ops/support/requests/remove-text ops exempt
 POST /v1/ops/operators/options ops exempt
 POST /v1/ops/operators/grant ops exempt
 POST /v1/ops/operators/revoke ops exempt

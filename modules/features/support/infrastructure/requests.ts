@@ -52,7 +52,7 @@ export interface RemovedMarker {
 }
 
 // What every operator function needs. The transaction is scoped to the organisation and community
-// that support_locate named. The operator's id is the audit actor and the answer's author id; it
+// that the located lookup named. The operator's id is the audit actor and the answer's author id; it
 // is never returned.
 export interface OperatorContext {
   orgId: string;

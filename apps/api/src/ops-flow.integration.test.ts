@@ -1540,13 +1540,13 @@ describe("ops flow integration", () => {
       signInCookies.find((c) => c.startsWith("__Host-ops_rt="))!,
     )![1]!;
 
-    // 6. GET /v1/ops/me -> { roles: ["platform_admin"] } only
+    // 6. GET /v1/ops/me -> the roles and whether support requests are on (off in this suite)
     const meRes = await opsFetch(PORT, "/v1/ops/me", {
       method: "GET",
       cookie: `__Host-ops_at=${at1}`,
     });
     expect(meRes.status).toBe(200);
-    expect(await meRes.json()).toEqual({ roles: ["platform_admin"] });
+    expect(await meRes.json()).toEqual({ roles: ["platform_admin"], supportRequests: false });
 
     // 7. GET /v1/ops/directory -> 200
     const dirRes = await opsFetch(PORT, "/v1/ops/directory", {

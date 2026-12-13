@@ -894,6 +894,68 @@ describe("assertRoutes", () => {
     }
   });
 
+  it('pin 77: accepts largeBody: "support" on the ops support answer, on the ops surface only', () => {
+    const handle = () => new Response(null, { status: 204 });
+    const answer = "/v1/ops/support/requests/answer";
+    expect(() =>
+      assertRoutes([
+        {
+          method: "POST",
+          pattern: answer,
+          surface: "ops",
+          billing: "exempt",
+          largeBody: "support",
+          handle,
+        },
+      ]),
+    ).not.toThrow();
+    for (const surface of ["tenant", "all"] as const) {
+      expect(() =>
+        assertRoutes([
+          {
+            method: "POST",
+            pattern: answer,
+            surface,
+            billing: "exempt",
+            largeBody: "support",
+            handle,
+          },
+        ]),
+      ).toThrow(RoutesRejected);
+    }
+    for (const pattern of [
+      "/v1/ops/support/requests/list",
+      "/v1/ops/support/requests/open",
+      "/v1/ops/support/requests/close",
+      "/v1/ops/support/requests/remove-text",
+    ]) {
+      expect(() =>
+        assertRoutes([
+          {
+            method: "POST",
+            pattern,
+            surface: "ops",
+            billing: "exempt",
+            largeBody: "support",
+            handle,
+          },
+        ]),
+      ).toThrow(RoutesRejected);
+    }
+    expect(() =>
+      assertRoutes([
+        {
+          method: "POST",
+          pattern: answer,
+          surface: "ops",
+          billing: "exempt",
+          largeBody: "notice",
+          handle,
+        },
+      ]),
+    ).toThrow(RoutesRejected);
+  });
+
   it('pin 74: accepts largeBody: "notice" only on POST create and update of /v1/engagement/notices', () => {
     const handle = () => new Response(null, { status: 204 });
     for (const pattern of ["/v1/engagement/notices/create", "/v1/engagement/notices/update"]) {

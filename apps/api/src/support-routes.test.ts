@@ -636,7 +636,7 @@ describe("support routes unit tests", () => {
       );
     });
 
-    it("pin 60: sends the receipt once, after the commit, with exactly the keys reference and to", async () => {
+    it("pin 60: sends the receipt once, after the commit, with exactly the keys kind, reference and to", async () => {
       const order: string[] = [];
       db.withAppTransaction.mockImplementation(async (_sql, _scope, callback) => {
         const result = await callback({} as never);
@@ -653,8 +653,9 @@ describe("support routes unit tests", () => {
       expect(response.status).toBe(201);
       expect(send).toHaveBeenCalledTimes(1);
       const input = send.mock.calls[0]?.[0] as Record<string, unknown>;
-      expect(Object.keys(input).sort()).toEqual(["reference", "to"]);
+      expect(Object.keys(input).sort()).toEqual(["kind", "reference", "to"]);
       expect(input.reference).toBe(REFERENCE);
+      expect(input.kind).toBe("received");
       expect(order).toEqual(["commit", "send"]);
     });
 
@@ -667,7 +668,11 @@ describe("support routes unit tests", () => {
         KEY_ARN,
         [USER],
       );
-      expect(send).toHaveBeenCalledWith({ to: SENDER_ADDRESS, reference: REFERENCE });
+      expect(send).toHaveBeenCalledWith({
+        to: SENDER_ADDRESS,
+        reference: REFERENCE,
+        kind: "received",
+      });
     });
 
     it("pin 62: no receipt is sent when the transaction fails, and the answer is a bare 500", async () => {

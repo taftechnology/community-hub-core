@@ -52,7 +52,11 @@ describe("createSesSupportReceipt", () => {
 
     // A caller that hands over the whole request must still get a receipt with the reference only:
     // the adapter reads the recipient and the reference and nothing else of its input.
-    await mail.send({ to, reference, ...scope } as { to: string; reference: string });
+    await mail.send({ to, reference, kind: "received", ...scope } as {
+      to: string;
+      reference: string;
+      kind: "received";
+    });
 
     expect(commands).toHaveLength(1);
     const cmd = commands[0];
@@ -94,6 +98,47 @@ describe("createSesSupportReceipt", () => {
     expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
   });
 
+  it("the answered kind sends the reply notice: the reference in subject and body, and nothing else", async () => {
+    const commands: SendEmailCommand[] = [];
+    const client: SesClientLike = {
+      send: vi.fn(async (command) => {
+        commands.push(command);
+        return { MessageId: "msg-support-answered" };
+      }),
+    };
+    const mail = createSesSupportReceipt({
+      client: () => client,
+      from,
+      configurationSet,
+      info: () => undefined,
+    });
+
+    await mail.send({ to, reference, kind: "answered" });
+
+    expect(commands).toHaveLength(1);
+    const input = commands[0]?.input;
+    expect(input).toEqual({
+      FromEmailAddress: from,
+      Destination: { ToAddresses: [to] },
+      ConfigurationSetName: configurationSet,
+      Content: {
+        Simple: {
+          Subject: {
+            Data: `There's a reply to your Community Hub support request ${reference}`,
+          },
+          Body: {
+            Text: {
+              Data:
+                `Community Hub support has replied to your request ${reference}. ` +
+                "You can read it under Help & Support in Community Hub. " +
+                "Please don't reply to this email with personal details.",
+            },
+          },
+        },
+      },
+    });
+  });
+
   it("a provider error becomes SupportReceiptMailUnavailable with no recipient, body or reference, and logs the error class only", async () => {
     const infoCalls: SesInfoFields[] = [];
     const consoleSpies = (["log", "info", "warn", "error"] as const).map((method) =>
@@ -120,7 +165,7 @@ describe("createSesSupportReceipt", () => {
     });
 
     try {
-      const failure = await mail.send({ to, reference }).then(
+      const failure = await mail.send({ to, reference, kind: "received" }).then(
         () => undefined,
         (error: unknown) => error,
       );
@@ -161,7 +206,7 @@ describe("createSesSupportReceipt", () => {
       info: (fields) => infoCalls.push(fields),
     });
 
-    await expect(mail.send({ to, reference })).rejects.toBeInstanceOf(
+    await expect(mail.send({ to, reference, kind: "received" })).rejects.toBeInstanceOf(
       SupportReceiptMailUnavailable,
     );
     expect(infoCalls).toEqual([{ operation: "send_email", outcome: "failed" }]);
@@ -178,7 +223,7 @@ describe("createSesSupportReceipt", () => {
       info: (fields) => infoCalls.push(fields),
     });
 
-    await expect(mail.send({ to, reference })).rejects.toBeInstanceOf(
+    await expect(mail.send({ to, reference, kind: "received" })).rejects.toBeInstanceOf(
       SupportReceiptMailUnavailable,
     );
     expect(infoCalls).toEqual([
@@ -206,7 +251,7 @@ describe("createSesSupportReceipt", () => {
       info: (fields) => infoCalls.push(fields),
     });
 
-    const settled = mail.send({ to, reference }).then(
+    const settled = mail.send({ to, reference, kind: "received" }).then(
       () => undefined,
       (error: unknown) => error,
     );
