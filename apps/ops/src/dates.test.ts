@@ -1,5 +1,6 @@
 // A zone that is not Sydney, set before any date is built, so a module that fell back to the
 // browser's own zone would print the wrong day here.
+const ORIGINAL_TZ = process.env.TZ;
 process.env.TZ = "America/New_York";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -7,7 +8,6 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 type Dates = typeof import("./dates.js");
 let dates: Dates;
 
-const ORIGINAL_TZ = process.env.TZ;
 const RealDateTimeFormat = Intl.DateTimeFormat;
 
 beforeAll(async () => {
