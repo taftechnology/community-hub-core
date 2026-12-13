@@ -1017,6 +1017,174 @@ describe("Notice Board list", () => {
     });
   });
 
+  describe("focus after a row action", () => {
+    function actionsButton(title: string): HTMLElement {
+      return screen.getByRole("button", { name: `Actions for ${title}` });
+    }
+    function listHeading(): HTMLElement {
+      return screen.getByRole("heading", { name: "Notice Board" });
+    }
+    /** The first list answer is immediate; every later one waits until release() is called. */
+    function heldReload(answer: () => Response) {
+      const gate = deferred<void>();
+      let calls = 0;
+      const handler: Handler = async () => {
+        calls += 1;
+        if (calls > 1) {
+          await gate.promise;
+        }
+        return answer();
+      };
+      return { handler, release: () => gate.resolve() };
+    }
+
+    it("A1: Pin from the row menu puts focus on that row's Actions button once the list is back", async () => {
+      const rows = threeRows();
+      let pinned = false;
+      const held = heldReload(() =>
+        json(
+          200,
+          listBody(rows.map((row) => (row.title === "Roof Repairs" ? { ...row, pinned } : row))),
+        ),
+      );
+      const api = installApi({
+        [LIST]: held.handler,
+        [PIN]: () => {
+          pinned = true;
+          return json(200, detailOf({ ...rows[1]!, pinned: true }));
+        },
+      });
+      renderNotices();
+      await screen.findByText("Roof Repairs");
+      await chooseItem("Roof Repairs", "Pin");
+      await screen.findByText("Notice pinned");
+      await settle();
+      held.release();
+      await waitFor(() => expect(within(rowOf("Roof Repairs")).getByText("Pinned")).toBeTruthy());
+      await waitFor(() => expect(document.activeElement).toBe(actionsButton("Roof Repairs")));
+      expect(api.count(LIST)).toBe(2);
+    });
+
+    it("A1: Reject with a reason puts focus on that row's Actions button once the list is back", async () => {
+      const rows = threeRows();
+      const held = heldReload(() => json(200, listBody(rows)));
+      installApi({
+        [LIST]: held.handler,
+        [REJECT]: () => json(200, detailOf(rows[1]!)),
+      });
+      renderNotices();
+      await screen.findByText("Roof Repairs");
+      await chooseItem("Roof Repairs", "Reject");
+      const dialog = await screen.findByRole("dialog", { name: "Reject notice" });
+      fireEvent.change(within(dialog).getByLabelText("Reason (shown to staff)"), {
+        target: { value: "Dates are wrong" },
+      });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Reject notice" }));
+      await screen.findByText("Notice rejected");
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await settle();
+      held.release();
+      await waitFor(() => expect(document.activeElement).toBe(actionsButton("Roof Repairs")));
+    });
+
+    it("A1: Duplicate puts focus on the source row's Actions button once the list is back", async () => {
+      const rows = threeRows();
+      const held = heldReload(() => json(200, listBody(rows)));
+      const api = installApi({
+        [LIST]: held.handler,
+        [DUPLICATE]: () => json(200, detailOf(rows[0]!)),
+      });
+      renderNotices();
+      await screen.findByText("Fete Update");
+      await chooseItem("Fete Update", "Duplicate");
+      await screen.findByText("Notice duplicated");
+      await waitFor(() => expect(api.count(LIST)).toBe(2));
+      await settle();
+      held.release();
+      await waitFor(() => expect(screen.getAllByRole("table")).toHaveLength(1));
+      await waitFor(() => expect(document.activeElement).toBe(actionsButton("Fete Update")));
+    });
+
+    it("A1: deleting one notice puts focus on the list heading once the list is back", async () => {
+      const rows = threeRows();
+      let remaining = rows;
+      const held = heldReload(() => json(200, listBody(remaining)));
+      installApi({
+        [LIST]: held.handler,
+        [DELETE]: () => {
+          remaining = rows.slice(1);
+          return json(200, { deleted: 1 });
+        },
+      });
+      renderNotices();
+      await screen.findByText("Fete Update");
+      await chooseItem("Fete Update", "Delete");
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      await screen.findByText("Notice deleted");
+      await settle();
+      held.release();
+      await waitFor(() => expect(screen.getByText("Roof Repairs")).toBeTruthy());
+      await waitFor(() => expect(screen.queryByText("Fete Update")).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(listHeading()));
+    });
+
+    it("A1: bulk delete puts focus on the list heading once the list is back", async () => {
+      const rows = threeRows();
+      let remaining = rows;
+      const held = heldReload(() => json(200, listBody(remaining)));
+      installApi({
+        [LIST]: held.handler,
+        [DELETE]: () => {
+          remaining = [rows[2]!];
+          return json(200, { deleted: 2 });
+        },
+      });
+      renderNotices();
+      await screen.findByText("Fete Update");
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select Fete Update" }));
+      fireEvent.click(screen.getByRole("checkbox", { name: "Select Roof Repairs" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+      const dialog = await screen.findByRole("dialog", { name: "Delete 2 notices?" });
+      fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+      await screen.findByText("2 notices deleted");
+      await settle();
+      held.release();
+      await waitFor(() => expect(screen.getByText("Choir Rehearsal")).toBeTruthy());
+      await waitFor(() => expect(screen.queryByText("Fete Update")).toBeNull());
+      await waitFor(() => expect(document.activeElement).toBe(listHeading()));
+    });
+
+    it("A1: a failed pin does not move focus to the heading and sends no second list request", async () => {
+      const rows = threeRows();
+      const api = installApi({
+        [LIST]: () => json(200, listBody(rows)),
+        [PIN]: () => json(500, { error: "internal" }),
+      });
+      renderNotices();
+      await screen.findByText("Roof Repairs");
+      await chooseItem("Roof Repairs", "Pin");
+      await screen.findByText("The notice could not be pinned. Try again.");
+      await settle();
+      expect(document.activeElement).not.toBe(listHeading());
+      expect(api.count(LIST)).toBe(1);
+    });
+
+    it("A1: the first load and a filter change leave focus where it is", async () => {
+      installApi({ [LIST]: () => json(200, listBody(threeRows())) });
+      renderNotices();
+      await screen.findByText("Fete Update");
+      await settle();
+      expect(document.activeElement).not.toBe(listHeading());
+      const status = screen.getByRole("combobox", { name: "Status" });
+      status.focus();
+      fireEvent.change(status, { target: { value: "live" } });
+      await screen.findByText("Fete Update");
+      await settle();
+      expect(document.activeElement).toBe(status);
+    });
+  });
+
   describe("stale responses", () => {
     // Each case holds an older request open, lets a newer one finish first, releases the older
     // one and checks that the screen still shows the newer answer.

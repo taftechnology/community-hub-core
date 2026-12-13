@@ -303,6 +303,8 @@ Checks, at 1280 and 375 pixels wide, in light and dark:
 
 Results and screenshots go in `.superpowers/browser-check/` (not committed) and are linked in the pull request body. A fix is its own commit, with its own test, and is reported as an amendment.
 
+**Amendment A1 (2026-12-13).** The browser check found that after a row action completes (Pin, Unpin, Approve, Reject, Duplicate, Delete and Delete selected) the list reloads and keyboard focus falls to the page body, because the control that was used is gone (WCAG 2.4.3). Rule: once the list is back after a successful write, focus goes to the acted-on row's "Actions for <title>" button, found again by the notice id, when that row is still listed (pin, unpin, approve, reject, duplicate); otherwise (delete, bulk delete, or the row left the filter or page) it goes to the list heading. Focus does not move on the first load, on a filter or page change, or when the write fails. This is the pattern of `focusAfterChange` in `apps/admin/src/all-contacts.tsx`. Tests in `notices.test.tsx`, all named "A1: ...": Pin, Reject and Duplicate land on the row button, Delete and bulk Delete land on the heading, a failed pin does not move focus to the heading, and the first load and a filter change leave focus alone. The write tests hold the reload back until the focus the menu or dialog hands back has settled, as a slow network does.
+
 ## Task 9: documentation and roadmap (last commit)
 
 **Files**

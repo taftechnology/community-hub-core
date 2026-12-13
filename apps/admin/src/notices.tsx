@@ -94,6 +94,10 @@ type LoadState =
   | { readonly kind: "offline" }
   | { readonly kind: "ready"; readonly data: NoticesList };
 
+// Where focus goes once the list is back after a write: the Actions button of the row that was
+// acted on (found again by its id), or the screen title when that row is gone.
+type FocusAfter = { readonly kind: "row"; readonly id: string } | { readonly kind: "heading" };
+
 type PendingDelete =
   { readonly kind: "one"; readonly row: NoticeRow } | { readonly kind: "selected" };
 
@@ -166,6 +170,10 @@ export function NoticesPage() {
   }
   const titleRef = useRef<HTMLHeadingElement>(null);
   const [titleFocus, setTitleFocus] = useState(0);
+  const [focusAfter, setFocusAfter] = useState<FocusAfter | null>(null);
+  // The list that was on screen when a write finished is not the list that comes back: focus waits
+  // until the new request has started (loading) and then finished.
+  const focusSawLoading = useRef(false);
   const [load, setLoad] = useState<LoadState>({ kind: "loading" });
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
@@ -214,6 +222,8 @@ export function NoticesPage() {
     setProblem(null);
     setDialogError(undefined);
     setReloadKey(0);
+    setFocusAfter(null);
+    focusSawLoading.current = false;
   }, [communityKey]);
 
   function guard(kind: "load" | "write" | "export" | "view"): IsCurrent {
@@ -288,6 +298,43 @@ export function NoticesPage() {
     }
   }, [titleFocus]);
 
+  // After a write the list reloads and the control that was used is gone. Focus returns to the
+  // Actions button of the same notice if it is still listed, and to the title if it is not (deleted,
+  // or no longer in this filter or page). A failed write sets nothing, so focus stays where it is.
+  useEffect(() => {
+    if (focusAfter === null) {
+      return;
+    }
+    if (load.kind === "loading") {
+      focusSawLoading.current = true;
+      return;
+    }
+    if (!focusSawLoading.current) {
+      return;
+    }
+    if (load.kind !== "ready") {
+      focusSawLoading.current = false;
+      setFocusAfter(null);
+      return;
+    }
+    if (pendingDelete !== null || rejecting !== null || mode.kind !== "list") {
+      return;
+    }
+    const trigger =
+      focusAfter.kind === "row"
+        ? Array.from(document.querySelectorAll<HTMLElement>("[data-notice-actions]"))
+            .find((element) => element.dataset.noticeActions === focusAfter.id)
+            ?.querySelector("button")
+        : null;
+    if (trigger?.isConnected) {
+      trigger.focus();
+    } else {
+      titleRef.current?.focus();
+    }
+    focusSawLoading.current = false;
+    setFocusAfter(null);
+  }, [focusAfter, load.kind, pendingDelete, rejecting, mode.kind]);
+
   function changeQuery(patch: Partial<Omit<QueryState, "key">>) {
     setQueryState({ ...query, ...patch, key: communityKey });
   }
@@ -323,6 +370,7 @@ export function NoticesPage() {
   // A write: one request, then the list again. Anything that comes back after a newer write or a
   // community change is dropped by the generation inside the API call.
   async function mutate<T>(
+    rowId: string,
     action: (isCurrent: IsCurrent) => Promise<Outcome<T>>,
     success: string,
     fallback: string,
@@ -338,6 +386,8 @@ export function NoticesPage() {
     setBusy(false);
     if (outcome.kind === "ok") {
       setMessage(success);
+      focusSawLoading.current = false;
+      setFocusAfter({ kind: "row", id: rowId });
       reload();
       return;
     }
@@ -349,6 +399,7 @@ export function NoticesPage() {
 
   function approve(row: NoticeRow) {
     void mutate(
+      row.id,
       (isCurrent) => approveNotice(communitySlug, row.id, row.updatedAt, isCurrent),
       "Notice approved",
       "The notice could not be approved. Try again.",
@@ -357,6 +408,7 @@ export function NoticesPage() {
 
   function pin(row: NoticeRow) {
     void mutate(
+      row.id,
       (isCurrent) =>
         row.pinned
           ? unpinNotice(communitySlug, row.id, isCurrent)
@@ -370,6 +422,7 @@ export function NoticesPage() {
 
   function duplicate(row: NoticeRow) {
     void mutate(
+      row.id,
       (isCurrent) => duplicateNotice(communitySlug, row.id, isCurrent),
       "Notice duplicated",
       "The notice could not be duplicated. Try again.",
@@ -392,6 +445,8 @@ export function NoticesPage() {
     if (outcome.kind === "ok") {
       setRejecting(null);
       setMessage("Notice rejected");
+      focusSawLoading.current = false;
+      setFocusAfter({ kind: "row", id: row.id });
       reload();
       return;
     }
@@ -428,6 +483,8 @@ export function NoticesPage() {
     setMessage(
       outcome.data.deleted === 1 ? "Notice deleted" : `${plural(outcome.data.deleted)} deleted`,
     );
+    focusSawLoading.current = false;
+    setFocusAfter({ kind: "heading" });
     reload();
   }
 
@@ -669,11 +726,13 @@ export function NoticesPage() {
       header: "Actions",
       srHeader: true,
       render: (row) => (
-        <DropdownMenu
-          triggerLabel={`Actions for ${row.title}`}
-          trigger={<span aria-hidden="true">&#8943;</span>}
-          items={menuFor(row)}
-        />
+        <span data-notice-actions={row.id} className="inline-flex">
+          <DropdownMenu
+            triggerLabel={`Actions for ${row.title}`}
+            trigger={<span aria-hidden="true">&#8943;</span>}
+            items={menuFor(row)}
+          />
+        </span>
       ),
     },
   ];
