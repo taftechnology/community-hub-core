@@ -12,9 +12,9 @@ import {
   DataTable,
   Field,
   Input,
-  Select,
   Skeleton,
   StatusBadge,
+  Tabs,
   type DataTableColumn,
   type StatusBadgeTone,
 } from "@community-hub/ui";
@@ -252,91 +252,96 @@ export function SupportInbox() {
         {SUPPORT_HEADING}
       </h1>
 
-      <div className="flex flex-wrap items-start gap-6">
-        <div className="w-full max-w-xs">
-          <Field label={SUPPORT_STATUS_FILTER_LABEL}>
-            <Select value={filter} onChange={(e) => changeFilter(e.target.value as StatusFilter)}>
-              <option value="open">{SUPPORT_FILTER_OPEN_LABEL}</option>
-              <option value="answered">{SUPPORT_FILTER_ANSWERED_LABEL}</option>
-              <option value="closed">{SUPPORT_FILTER_CLOSED_LABEL}</option>
-              <option value="all">{SUPPORT_FILTER_ALL_LABEL}</option>
-            </Select>
-          </Field>
-        </div>
-        <form
-          noValidate
-          aria-label={SUPPORT_FIND_FORM_LABEL}
-          onSubmit={(e) => void find(e)}
-          className="flex w-full max-w-md flex-col gap-2"
-        >
-          <Field label={SUPPORT_FIND_LABEL} help={SUPPORT_FIND_HINT}>
-            <Input
-              type="text"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={referenceDraft}
-              onChange={(e) => setReferenceDraft(e.target.value)}
-            />
-          </Field>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="outline">
-              {SUPPORT_FIND_BUTTON_LABEL}
-            </Button>
-            {found !== undefined && (
-              <Button type="button" variant="outline" onClick={clearFind}>
-                {SUPPORT_FIND_CLEAR_LABEL}
+      <div className="min-w-0 rounded-lg border border-border bg-card">
+        <div className="flex flex-col gap-4 border-b border-border px-4 pt-2 pb-4">
+          <Tabs
+            label={SUPPORT_STATUS_FILTER_LABEL}
+            items={[
+              { value: "open", label: SUPPORT_FILTER_OPEN_LABEL },
+              { value: "answered", label: SUPPORT_FILTER_ANSWERED_LABEL },
+              { value: "closed", label: SUPPORT_FILTER_CLOSED_LABEL },
+              { value: "all", label: SUPPORT_FILTER_ALL_LABEL },
+            ]}
+            value={filter}
+            onValueChange={(next) => changeFilter(next as StatusFilter)}
+          />
+          <form
+            noValidate
+            aria-label={SUPPORT_FIND_FORM_LABEL}
+            onSubmit={(e) => void find(e)}
+            className="flex w-full max-w-md flex-col gap-2"
+          >
+            <Field label={SUPPORT_FIND_LABEL} help={SUPPORT_FIND_HINT}>
+              <Input
+                type="text"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={referenceDraft}
+                onChange={(e) => setReferenceDraft(e.target.value)}
+              />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" variant="outline">
+                {SUPPORT_FIND_BUTTON_LABEL}
               </Button>
-            )}
-          </div>
-        </form>
-      </div>
+              {found !== undefined && (
+                <Button type="button" variant="outline" onClick={clearFind}>
+                  {SUPPORT_FIND_CLEAR_LABEL}
+                </Button>
+              )}
+            </div>
+          </form>
+        </div>
 
-      {findFailed && (
-        <Alert role="alert" variant="destructive">
-          {GENERIC_ERROR_MESSAGE}
-        </Alert>
-      )}
-      {shown === undefined && !failed && (
-        <>
-          <p role="status" className="sr-only">
-            {SUPPORT_LOADING_MESSAGE}
-          </p>
-          <Skeleton lines={5} />
-        </>
-      )}
-      {found === undefined && failed && (
-        <div className="flex flex-col gap-3">
-          <Alert role="alert" variant="destructive">
-            {GENERIC_ERROR_MESSAGE}
-          </Alert>
-          <div>
-            <Button type="button" onClick={retry}>
-              {SUPPORT_RETRY_LABEL}
-            </Button>
-          </div>
+        <div className="flex flex-col gap-3 p-4">
+          {findFailed && (
+            <Alert role="alert" variant="destructive">
+              {GENERIC_ERROR_MESSAGE}
+            </Alert>
+          )}
+          {shown === undefined && !failed && (
+            <>
+              <p role="status" className="sr-only">
+                {SUPPORT_LOADING_MESSAGE}
+              </p>
+              <Skeleton lines={5} />
+            </>
+          )}
+          {found === undefined && failed && (
+            <div className="flex flex-col gap-3">
+              <Alert role="alert" variant="destructive">
+                {GENERIC_ERROR_MESSAGE}
+              </Alert>
+              <div>
+                <Button type="button" onClick={retry}>
+                  {SUPPORT_RETRY_LABEL}
+                </Button>
+              </div>
+            </div>
+          )}
+          {shown !== undefined && shown.length === 0 && (
+            <p role="status" className="m-0 text-sm text-foreground">
+              {found !== undefined ? SUPPORT_FIND_NONE_MESSAGE : SUPPORT_EMPTY_MESSAGE}
+            </p>
+          )}
+          {shown !== undefined && shown.length > 0 && (
+            <DataTable
+              aria-label={SUPPORT_TABLE_LABEL}
+              columns={columns}
+              rows={shown}
+              rowKey={(row) => `${row.orgId}/${row.id}`}
+            />
+          )}
+          {found === undefined && nextCursor !== null && rows !== undefined && (
+            <div>
+              <Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>
+                {SUPPORT_LOAD_MORE_LABEL}
+              </Button>
+            </div>
+          )}
         </div>
-      )}
-      {shown !== undefined && shown.length === 0 && (
-        <p role="status" className="m-0 text-sm text-foreground">
-          {found !== undefined ? SUPPORT_FIND_NONE_MESSAGE : SUPPORT_EMPTY_MESSAGE}
-        </p>
-      )}
-      {shown !== undefined && shown.length > 0 && (
-        <DataTable
-          aria-label={SUPPORT_TABLE_LABEL}
-          columns={columns}
-          rows={shown}
-          rowKey={(row) => `${row.orgId}/${row.id}`}
-        />
-      )}
-      {found === undefined && nextCursor !== null && rows !== undefined && (
-        <div>
-          <Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>
-            {SUPPORT_LOAD_MORE_LABEL}
-          </Button>
-        </div>
-      )}
+      </div>
     </div>
   );
 }

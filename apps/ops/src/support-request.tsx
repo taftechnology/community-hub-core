@@ -45,6 +45,7 @@ import {
   SUPPORT_COLUMN_SENT,
   SUPPORT_COLUMN_STATUS,
   SUPPORT_COLUMN_UPDATE,
+  SUPPORT_DETAILS_HEADING,
   SUPPORT_OPEN_NOTICE,
   SUPPORT_REMOVE_DIALOG_DESCRIPTION,
   SUPPORT_REMOVE_DIALOG_TITLE,
@@ -363,7 +364,7 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
   const length = messageLength(answer);
 
   return (
-    <div className="flex max-w-3xl flex-col gap-6">
+    <div className="flex flex-col gap-6">
       <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
         {SUPPORT_REQUEST_HEADING}
       </h1>
@@ -375,142 +376,166 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
 
       <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
 
-      {row && <Details row={row} />}
-
-      {phase.kind !== "shown" && (
-        <div className="flex flex-col gap-3">
-          <Alert live="polite">{SUPPORT_OPEN_NOTICE}</Alert>
-          <div>
-            <Button
-              type="button"
-              disabled={isPending || phase.kind === "opening"}
-              onClick={() => void showRequest()}
-            >
-              {SUPPORT_SHOW_REQUEST_LABEL}
-            </Button>
-          </div>
-          {phase.kind === "opening" && <Skeleton lines={3} />}
-        </div>
-      )}
-
-      {shown && (
-        <>
-          <Panel
-            title={SUPPORT_SUBJECT_HEADING}
-            level={2}
-            headingRef={register("subject")}
-            headingTabIndex={-1}
-          >
-            {shown.request.subject === null ? (
-              shown.request.subjectRemoved && <RemovedLine removed={shown.request.subjectRemoved} />
-            ) : (
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                {/* Plain text, line breaks kept. Never markup. */}
-                <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-base text-foreground">
-                  {shown.request.subject}
-                </p>
+      <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
+        <div className="flex min-w-0 flex-col gap-6">
+          {phase.kind !== "shown" && (
+            <div className="flex flex-col gap-3">
+              <Alert live="polite">{SUPPORT_OPEN_NOTICE}</Alert>
+              <div>
                 <Button
                   type="button"
-                  variant="outline"
-                  size="sm"
-                  aria-label={SUPPORT_REMOVE_SUBJECT_ARIA}
-                  disabled={isPending}
-                  onClick={() => setRemoveTarget({ kind: "subject" })}
+                  disabled={isPending || phase.kind === "opening"}
+                  onClick={() => void showRequest()}
                 >
-                  {SUPPORT_REMOVE_TEXT_LABEL}
+                  {SUPPORT_SHOW_REQUEST_LABEL}
                 </Button>
               </div>
-            )}
-          </Panel>
+              {phase.kind === "opening" && <Skeleton lines={3} />}
+            </div>
+          )}
 
-          <Panel title={SUPPORT_THREAD_HEADING} level={2}>
-            <ol className="m-0 grid list-none gap-3 p-0">
-              {shown.messages.map((message) => (
-                <li
-                  key={message.id}
-                  ref={register(`message-${message.id}`)}
-                  tabIndex={-1}
-                  className="grid gap-1 border-b border-border pb-3 outline-none last:border-b-0 last:pb-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-                >
-                  <p className="m-0 text-sm text-muted-foreground">
-                    <span className="font-semibold text-foreground">
-                      {message.author === "staff" ? SUPPORT_AUTHOR_STAFF : SUPPORT_AUTHOR_SUPPORT}
-                    </span>
-                    {", "}
-                    <time dateTime={message.createdAt}>{formatDateTime(message.createdAt)}</time>
-                  </p>
-                  {message.body === null ? (
-                    message.removed && <RemovedLine removed={message.removed} />
-                  ) : (
-                    <>
-                      {/* Plain text, line breaks kept. Never markup. */}
-                      <p className="m-0 whitespace-pre-wrap break-words text-base text-foreground">
-                        {message.body}
+          {shown && (
+            <>
+              <Panel
+                title={SUPPORT_SUBJECT_HEADING}
+                level={2}
+                headingRef={register("subject")}
+                headingTabIndex={-1}
+              >
+                {shown.request.subject === null ? (
+                  shown.request.subjectRemoved && (
+                    <RemovedLine removed={shown.request.subjectRemoved} />
+                  )
+                ) : (
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    {/* Plain text, line breaks kept. Never markup. */}
+                    <p className="m-0 min-w-0 whitespace-pre-wrap break-words text-base text-foreground">
+                      {shown.request.subject}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      aria-label={SUPPORT_REMOVE_SUBJECT_ARIA}
+                      disabled={isPending}
+                      onClick={() => setRemoveTarget({ kind: "subject" })}
+                    >
+                      {SUPPORT_REMOVE_TEXT_LABEL}
+                    </Button>
+                  </div>
+                )}
+              </Panel>
+
+              <Panel title={SUPPORT_THREAD_HEADING} level={2}>
+                <ol className="m-0 grid list-none gap-3 p-0">
+                  {shown.messages.map((message) => (
+                    <li
+                      key={message.id}
+                      ref={register(`message-${message.id}`)}
+                      tabIndex={-1}
+                      className="grid gap-1 border-b border-border pb-3 outline-none last:border-b-0 last:pb-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                    >
+                      <p className="m-0 text-sm text-muted-foreground">
+                        <span className="font-semibold text-foreground">
+                          {message.author === "staff"
+                            ? SUPPORT_AUTHOR_STAFF
+                            : SUPPORT_AUTHOR_SUPPORT}
+                        </span>
+                        {", "}
+                        <time dateTime={message.createdAt}>
+                          {formatDateTime(message.createdAt)}
+                        </time>
                       </p>
-                      <div>
+                      {message.body === null ? (
+                        message.removed && <RemovedLine removed={message.removed} />
+                      ) : (
+                        <>
+                          {/* Plain text, line breaks kept. Never markup. */}
+                          <p className="m-0 whitespace-pre-wrap break-words text-base text-foreground">
+                            {message.body}
+                          </p>
+                          <div>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              aria-label={`${SUPPORT_REMOVE_TEXT_LABEL}: ${message.author === "staff" ? SUPPORT_AUTHOR_STAFF : SUPPORT_AUTHOR_SUPPORT}, ${formatDateTime(message.createdAt)}`}
+                              disabled={isPending}
+                              onClick={() =>
+                                setRemoveTarget({ kind: "message", messageId: message.id })
+                              }
+                            >
+                              {SUPPORT_REMOVE_TEXT_LABEL}
+                            </Button>
+                          </div>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ol>
+              </Panel>
+
+              {shown.request.status === "closed" ? (
+                <Alert
+                  live="polite"
+                  tabIndex={-1}
+                  ref={register("closed")}
+                  className="outline-none"
+                >
+                  {SUPPORT_CLOSED_NOTICE}
+                </Alert>
+              ) : (
+                <>
+                  <Panel>
+                    <form
+                      noValidate
+                      onSubmit={(e) => void sendAnswer(e)}
+                      className="flex flex-col gap-3"
+                    >
+                      <Field
+                        label={SUPPORT_ANSWER_LABEL}
+                        help={SUPPORT_ANSWER_HELP}
+                        {...errorProp(answerError)}
+                      >
+                        <Textarea
+                          ref={answerRef}
+                          rows={6}
+                          value={answer}
+                          disabled={isPending}
+                          onChange={(e) => setAnswer(e.target.value)}
+                        />
+                      </Field>
+                      <p
+                        className={`m-0 text-sm ${length > MESSAGE_MAX ? "text-destructive-ink" : "text-muted-foreground"}`}
+                      >
+                        {length.toLocaleString("en-AU")} / {MESSAGE_MAX.toLocaleString("en-AU")}
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <Button type="submit" disabled={isPending}>
+                          {SUPPORT_ANSWER_SEND_LABEL}
+                        </Button>
                         <Button
                           type="button"
                           variant="outline"
-                          size="sm"
-                          aria-label={`${SUPPORT_REMOVE_TEXT_LABEL}: ${message.author === "staff" ? SUPPORT_AUTHOR_STAFF : SUPPORT_AUTHOR_SUPPORT}, ${formatDateTime(message.createdAt)}`}
                           disabled={isPending}
-                          onClick={() =>
-                            setRemoveTarget({ kind: "message", messageId: message.id })
-                          }
+                          onClick={() => setCloseOpen(true)}
                         >
-                          {SUPPORT_REMOVE_TEXT_LABEL}
+                          {SUPPORT_CLOSE_BUTTON_LABEL}
                         </Button>
                       </div>
-                    </>
-                  )}
-                </li>
-              ))}
-            </ol>
-          </Panel>
-
-          {shown.request.status === "closed" ? (
-            <Alert live="polite" tabIndex={-1} ref={register("closed")} className="outline-none">
-              {SUPPORT_CLOSED_NOTICE}
-            </Alert>
-          ) : (
-            <>
-              <form noValidate onSubmit={(e) => void sendAnswer(e)} className="flex flex-col gap-3">
-                <Field
-                  label={SUPPORT_ANSWER_LABEL}
-                  help={SUPPORT_ANSWER_HELP}
-                  {...errorProp(answerError)}
-                >
-                  <Textarea
-                    ref={answerRef}
-                    rows={6}
-                    value={answer}
-                    disabled={isPending}
-                    onChange={(e) => setAnswer(e.target.value)}
-                  />
-                </Field>
-                <p
-                  className={`m-0 text-sm ${length > MESSAGE_MAX ? "text-destructive-ink" : "text-muted-foreground"}`}
-                >
-                  {length.toLocaleString("en-AU")} / {MESSAGE_MAX.toLocaleString("en-AU")}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  <Button type="submit" disabled={isPending}>
-                    {SUPPORT_ANSWER_SEND_LABEL}
-                  </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={isPending}
-                    onClick={() => setCloseOpen(true)}
-                  >
-                    {SUPPORT_CLOSE_BUTTON_LABEL}
-                  </Button>
-                </div>
-              </form>
+                    </form>
+                  </Panel>
+                </>
+              )}
             </>
           )}
-        </>
-      )}
+        </div>
+        {row && (
+          <Panel title={SUPPORT_DETAILS_HEADING} level={2}>
+            <Details row={row} />
+          </Panel>
+        )}
+      </div>
 
       <ConfirmDialog
         open={removeTarget !== undefined}

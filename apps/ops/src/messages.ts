@@ -653,6 +653,7 @@ export const BILLING_ERROR_MESSAGES: Record<string, string> = {
 export const SUPPORT_NAV_LABEL = "Support requests";
 export const SUPPORT_HEADING = "Support requests";
 export const SUPPORT_REQUEST_HEADING = "Support request";
+export const SUPPORT_DETAILS_HEADING = "Details";
 export const SUPPORT_BACK_LABEL = "Back to Support requests";
 export const SUPPORT_STATUS_FILTER_LABEL = "Status";
 export const SUPPORT_FILTER_OPEN_LABEL = "Waiting on support";
