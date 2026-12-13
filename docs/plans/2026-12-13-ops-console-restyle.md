@@ -57,7 +57,7 @@ Rollback: revert the merge commit. No data, contract or stored value changes, so
 - Change:
   - Keep the `roles` list from `GET /v1/ops/me` alongside today's booleans.
   - Signed in:
-    - `AppSidebar` with `label` "Operations", `showGroupHeadings`, site title "Community Hub operations", the items and headings from the spec, and links through react-router.
+    - `AppSidebar` with `label` "Operations", `showGroupHeadings`, site title "Operations" beside the logo (the full name is cut off at the sidebar width; the signed-out header keeps "Community Hub operations"), the items and headings from the spec, and links through react-router.
     - A header bar with the roles text (names from `OPERATORS_ROLE_NAMES`, joined) and **Sign out**.
     - Each screen keeps its own single `h1`.
   - Below 1024px: a **Menu** button opens a `Drawer` holding the same sidebar, and choosing an item closes it.
