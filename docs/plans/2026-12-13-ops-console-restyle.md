@@ -159,6 +159,78 @@ Rollback: revert the merge commit. No data, contract or stored value changes, so
   - Work split: lane A gets row A17 for this chunk, marked done. Lane A also gets row A18, "Ops console data gaps": directory billing columns and filter, organisation created date and period, recent operator actions by organisation, support tab counts, request activity, operator Revoked status, Change roles, a new enrolment link, and the audit action filter.
 - Check, recorded in the PR and not committed: `pnpm dev:local`, every screen at 1280px and 375px, with screenshots in the PR.
 
+## Design-fidelity tasks (added 2026-12-14, after the chunk owner's check)
+
+The reference is the canvas. Screenshots of every board are in the reviewer's scratch at `canvas-refs/`, and the `.dc.html` source is in `canvas-ops/project/`. Wording, behaviour and data stay as the console has them. New strings go in `messages.ts`.
+
+### Task 11: Shell to the canvas
+
+- Files: `packages/ui/src/app-sidebar.tsx` and its test; `apps/ops/src/shell.tsx`, `shell.test.tsx`, `messages.ts`, `index.css`, `build.test.ts`, and a small page-title module.
+- **Sidebar** (`packages/ui`, additive):
+  - Add an optional `icon` on `SidebarItem`, rendered before the label.
+  - Add opt-in props for sentence-case headings and a site title that wraps to two lines.
+  - The admin app is unchanged.
+  - Ops passes the canvas icons from `lucide-react`: folder, columns-3, tag, circle-help, key-round, lock, shield, clipboard-list. The title is "Community Hub operations".
+- **Top bar:**
+  - The screen title is the only `h1`, on the left. Screens set it through a small page-title context and no longer render their own `h1`. Focus still moves to the `h1` after navigation.
+  - The roles show as a `StatusBadge` (info tone, shield icon) in the canvas's short form: "Platform admin, support, security".
+  - Sign out has the log-out icon.
+  - Below 1024px, Menu is an icon button with the menu icon.
+- **Content:** full width, with padding 20px 24px 32px and gaps of 16px. No centred `max-w` box.
+- **Font:** import `@community-hub/ui/fonts.css` in `index.css`. Update `build.test.ts` to allow hashed `assets/*.woff2` files. CSS `url(` may point only to those same-origin font files. `data:` and `://` stay forbidden.
+- **Must-fail runs:**
+  - Add `url(https://example.com/x.woff2)` to `index.css`; the build test must fail.
+  - Add a `data:` URL; the build test must fail.
+
+### Task 12: Directory, Organisation, Community types, Plans and prices
+
+- **Directory:**
+  - An intro line.
+  - Stat cards with icon and tone: organisations (folder, teal), communities (users-round, blue), suspended (circle-alert, rose).
+  - A list card titled "Organisations (n)" with **New community** (plus icon) in its header.
+  - `FilterBar` search with an icon and placeholder, and the type and status selects inline with `aria-label`s.
+  - Table headers styled as the canvas. Org name bold, slug in mono.
+- **Organisation:**
+  - The title "Organisation", then **Back to the directory**.
+  - A name row with the status badge, the slug in mono and **Copy slug** (copy icon), keeping the organisation ID copy in Details.
+  - Details and Billing panels side by side on wide screens, with billing actions in the Billing panel header.
+  - A Communities card "Communities (n)": Suspend in the destructive style, Resume in outline.
+- **Community types:** the "Types (n)" card, and **Add a type** as a narrow right-hand panel described "Platform admin only." with a plus icon on its button.
+- **Plans and prices:**
+  - Icon buttons in the header (tag, refresh-cw).
+  - The GST panel with its description line.
+- **Status badges:** use the canvas icons (circle-check for active, circle-alert for suspended, clock for waiting).
+
+### Task 13: Support, Operators, Audit, Reset, Set-up code
+
+- **Support requests:**
+  - An info `Alert`: "The inbox never shows a subject or a message. Open a request and show it with your passkey to read it."
+  - A card titled with the current tab and its rows, for example "Waiting on support (n)", with the tabs in the card header on the right.
+  - **Find by reference** with a search icon.
+  - Reference links in mono.
+- **Support request:**
+  - **Back to Support requests**.
+  - The subject, message and answer panels on the left.
+  - The right panel titled "Request".
+- **Operators:**
+  - A card titled "Operators (n)".
+  - **Find by email** and **Grant operator** panels with their description lines.
+  - **Find** with a search icon.
+  - **Copy ID** with a copy icon.
+- **Audit:**
+  - A card titled "Events (n)", with the ID filter (search icon) and the routine sign-ins checkbox on one row.
+  - **Load more** centred, with a chevron-down icon.
+- **Second-factor reset:** **Reset two-factor** in the destructive style with the key-round icon.
+- **Issue set-up code:**
+  - The code panel with a primary-colour border.
+  - **Done, hide the code** with the eye-off icon.
+  - **Issue set-up code** with the lock icon.
+- The checklists keep the runbook wording.
+
+### Task 14: Side-by-side check
+
+On the local stack, take a screenshot of every screen at 1440px and 375px and compare each with its canvas board. Any remaining layout difference is fixed, or listed in the PR with its reason (data gap in A18, or console wording).
+
 ## Security settings the spec names, and the test that pins each
 
 | Setting                         | Test                                             | Must-fail change                                          |
