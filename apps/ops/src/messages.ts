@@ -714,4 +714,5 @@ export const SUPPORT_CLOSE_KEEP_LABEL = "Keep open";
 export const SUPPORT_CLOSED_NOTICE = "This request is closed.";
 export const SUPPORT_PASSKEY_FAILED_MESSAGE = "That passkey check didn't work. Try again.";
 export const SUPPORT_NOT_FOUND_MESSAGE = "We couldn't find that request.";
+export const SUPPORT_NOT_OPENED_MESSAGE = "Open the request before removing its text.";
 export const SUPPORT_REQUEST_CLOSED_MESSAGE = "This request was closed. Reload to see it.";

@@ -211,6 +211,43 @@ function microsText(date: Date): string {
   return date.toISOString().replace(/\.(\d{3})Z$/, ".$1000Z");
 }
 
+const TICKET_PATTERN = /^[A-Za-z0-9-]{3,32}$/;
+
+export type HasOperatorEventInput = {
+  operatorUserId: string;
+  action: OperatorAction;
+  targetOrganisationId: string;
+  targetCommunityId: string;
+  ticketReference: string;
+};
+
+/**
+ * Whether this operator has an event of this action on this ticket in this organisation and community,
+ * at any time. One existence read; it returns a yes or no and no row. A malformed id or
+ * ticket throws IdentityError("invalid_input").
+ */
+export async function hasOperatorEvent(sql: Sql, input: HasOperatorEventInput): Promise<boolean> {
+  if (
+    !UUID_REGEX.test(input.operatorUserId) ||
+    !UUID_REGEX.test(input.targetOrganisationId) ||
+    !UUID_REGEX.test(input.targetCommunityId) ||
+    !TICKET_PATTERN.test(input.ticketReference)
+  ) {
+    throw new IdentityError("invalid_input");
+  }
+  const rows = await sql<{ found: number }[]>`
+    select 1 as found
+    from identity.operator_events e
+    where e.user_id = ${input.operatorUserId}::uuid
+      and e.action = ${input.action}
+      and e.target_organisation_id = ${input.targetOrganisationId}::uuid
+      and e.target_community_id = ${input.targetCommunityId}::uuid
+      and e.ticket_reference = ${input.ticketReference}
+    limit 1
+  `;
+  return rows.length > 0;
+}
+
 /**
  * Operator events, newest first, by keyset on (occurred_at, id) descending (index operator_events_occurred_at_id_idx).
  * The first page covers the last 30 days; a cursor goes further back without a window.

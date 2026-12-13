@@ -15,6 +15,7 @@ import {
 import type { KmsPort } from "@community-hub/crypto";
 import { withAppTransaction, withUnscopedAppTransaction } from "@community-hub/db";
 import {
+  hasOperatorEvent,
   readUserEmails,
   recordPlatformOperatorEvent,
   type PlatformOperatorAction,
@@ -117,6 +118,7 @@ function removedBody(marker: RemovedMarker | null): { by: "staff" | "support"; a
 //   0 the switch (404, empty, before everything)  1 Origin  2 operator session and permission
 //   3 strict body  4 the operator's passkey assertion  5 the role read again
 //   6 where the request is (the locate lookup; 404 and no event when there is no such request)
+//   6b (remove text only) this operator has opened this request: 403 not_opened, nothing written
 //   7 the operator event, in its own identity transaction  8 the tenant work, in ONE transaction
 //   scoped to the located community, with the tenant audit row (actor kind "support")
 //   9 (answer only) the email, after the commit.
@@ -246,6 +248,10 @@ export function opsSupportRoutes(deps: OpsSupportDeps, guard: OpsGuardDeps): Gat
     action: PlatformOperatorAction,
     schema: { safeParse(data: unknown): { success: true; data: B } | { success: false } },
     precheck: (body: B) => boolean,
+    // Runs after the passkey and the locate, before this route's own operator event; an answer
+    // stops the request with nothing written.
+    beforeEvent:
+      ((input: { operator: OpsOperator; located: Located }) => Promise<Response | null>) | null,
     run: (input: { operator: OpsOperator; body: B; located: Located }) => Promise<Response>,
   ): (request: Request) => Promise<Response> {
     return async (request) => {
@@ -280,6 +286,14 @@ export function opsSupportRoutes(deps: OpsSupportDeps, guard: OpsGuardDeps): Gat
         const located = await readLocated(scope, body.requestId);
         if (located === null) {
           return empty(404);
+        }
+
+        if (beforeEvent !== null) {
+          stage = "precondition";
+          const refused = await beforeEvent({ operator, located });
+          if (refused !== null) {
+            return refused;
+          }
         }
 
         stage = "event";
@@ -370,6 +384,7 @@ export function opsSupportRoutes(deps: OpsSupportDeps, guard: OpsGuardDeps): Gat
         "support_request_open",
         opsSupportOpenBody,
         () => true,
+        null,
         async ({ operator, located }) => {
           // The names and slugs come from the inbox read for this reference, narrowed to this
           // organisation and request. Metadata only; the text is read in the transaction below.
@@ -432,6 +447,7 @@ export function opsSupportRoutes(deps: OpsSupportDeps, guard: OpsGuardDeps): Gat
             return false;
           }
         },
+        null,
         async ({ operator, body, located }) => {
           let created: { id: string; createdAt: Date };
           try {
@@ -467,6 +483,7 @@ export function opsSupportRoutes(deps: OpsSupportDeps, guard: OpsGuardDeps): Gat
         "support_request_close",
         opsSupportCloseBody,
         () => true,
+        null,
         async ({ operator, located }) => {
           await deps.appCheckout("app", (app) =>
             withAppTransaction(app, located.scope, (tx) =>
@@ -487,6 +504,21 @@ export function opsSupportRoutes(deps: OpsSupportDeps, guard: OpsGuardDeps): Gat
         "support_text_remove",
         opsSupportRemoveTextBody,
         () => true,
+        // ADR 0032 point 6: an operator removes text only in a request they have opened. The open is
+        // the operator's own event for this ticket in this organisation and community; another
+        // operator's open, or this operator's open of another request, does not count.
+        async ({ operator, located }) => {
+          const opened = await deps.checkout("identity", (sql) =>
+            hasOperatorEvent(sql, {
+              operatorUserId: operator.userId,
+              action: "support_request_open",
+              targetOrganisationId: located.scope.orgId,
+              targetCommunityId: located.scope.communityId,
+              ticketReference: located.reference,
+            }),
+          );
+          return opened ? null : jsonResponse(403, { code: "not_opened" });
+        },
         async ({ operator, body, located }) => {
           const context = contextFor(located.scope, operator);
           await deps.appCheckout("app", (app) =>

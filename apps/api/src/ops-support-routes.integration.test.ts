@@ -1117,6 +1117,8 @@ describe("the ops support request routes against Postgres", () => {
       const staff = await staffUser("remove");
       const created = await seed(scope, staff.userId);
       const [firstMessage] = await messageRows(scope.orgId, created.id);
+      // Removing text needs the request opened first, by this operator.
+      expect((await openAs(support, scope, created.id)).status).toBe(200);
       const removeAs = async (target: unknown) =>
         post(`${P}/remove-text`, support, {
           orgId: scope.orgId,
@@ -1165,6 +1167,7 @@ describe("the ops support request routes against Postgres", () => {
       const one = await seed(scope, staff.userId);
       const two = await seed(scope, staff.userId);
       const [otherMessage] = await messageRows(scope.orgId, two.id);
+      expect((await openAs(support, scope, one.id)).status).toBe(200);
       const answer = await post(`${P}/remove-text`, support, {
         orgId: scope.orgId,
         requestId: one.id,
@@ -1202,6 +1205,80 @@ describe("the ops support request routes against Postgres", () => {
           (e) => e.target_community_id === scope.communityId,
         ),
       ).toEqual([]);
+    });
+
+    describe("needs the request opened by this operator", () => {
+      const removeSubject = async (operator: Operator, scope: Scope, requestId: string) =>
+        post(`${P}/remove-text`, operator, {
+          orgId: scope.orgId,
+          requestId,
+          target: { kind: "subject" },
+          assertion: await fresh(operator),
+        });
+
+      async function expectRefused(answer: Answer, scope: Scope, requestId: string, by: Operator) {
+        expect(answer.status).toBe(403);
+        expect(JSON.parse(answer.text)).toEqual({ code: "not_opened" });
+        // Nothing written: no remove event, no tenant audit row, the subject still stored.
+        expect(
+          (await operatorEvents("support_text_remove", by.userId)).filter(
+            (e) => e.target_community_id === scope.communityId,
+          ),
+        ).toEqual([]);
+        expect(
+          (await auditRows(scope.orgId)).filter((r) => r.action === "support.text.removed"),
+        ).toEqual([]);
+        const [row] = await direct<{ subject_removed_at: Date | null }[]>`
+          select subject_removed_at from app.support_requests where id = ${requestId}::uuid`;
+        expect(row?.subject_removed_at).toBeNull();
+      }
+
+      it("is 403 not_opened when the operator never opened the request", async () => {
+        const scope = await newOrg("remove-unopened");
+        const staff = await staffUser("remove-unopened");
+        const created = await seed(scope, staff.userId);
+        await expectRefused(
+          await removeSubject(support, scope, created.id),
+          scope,
+          created.id,
+          support,
+        );
+      });
+
+      it("does not count another operator's open", async () => {
+        const scope = await newOrg("remove-other-open");
+        const staff = await staffUser("remove-other-open");
+        const created = await seed(scope, staff.userId);
+        expect((await openAs(admin, scope, created.id)).status).toBe(200);
+        await expectRefused(
+          await removeSubject(support, scope, created.id),
+          scope,
+          created.id,
+          support,
+        );
+      });
+
+      it("does not count this operator's open of a different request", async () => {
+        const scope = await newOrg("remove-other-request");
+        const staff = await staffUser("remove-other-request");
+        const opened = await seed(scope, staff.userId);
+        const other = await seed(scope, staff.userId);
+        expect((await openAs(support, scope, opened.id)).status).toBe(200);
+        await expectRefused(
+          await removeSubject(support, scope, other.id),
+          scope,
+          other.id,
+          support,
+        );
+      });
+
+      it("works once this operator has opened the request", async () => {
+        const scope = await newOrg("remove-opened");
+        const staff = await staffUser("remove-opened");
+        const created = await seed(scope, staff.userId);
+        expect((await openAs(support, scope, created.id)).status).toBe(200);
+        expect((await removeSubject(support, scope, created.id)).status).toBe(204);
+      });
     });
 
     it("refuses a body that names a community or has an unknown field", async () => {

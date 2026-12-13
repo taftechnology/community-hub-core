@@ -5,6 +5,7 @@ import {
   FORBIDDEN_MESSAGE,
   GENERIC_ERROR_MESSAGE,
   SUPPORT_NOT_FOUND_MESSAGE,
+  SUPPORT_NOT_OPENED_MESSAGE,
   SUPPORT_PASSKEY_FAILED_MESSAGE,
   SUPPORT_REQUEST_CLOSED_MESSAGE,
 } from "./messages.js";
@@ -83,6 +84,9 @@ export function supportErrorMessage(res: Exclude<SessionResult, { kind: "ended" 
     return GENERIC_ERROR_MESSAGE;
   }
   if (res.status === 403) {
+    if (issuedCode(res.body) === "not_opened") {
+      return SUPPORT_NOT_OPENED_MESSAGE;
+    }
     return errorCode(res.body) === "fresh_required"
       ? SUPPORT_PASSKEY_FAILED_MESSAGE
       : FORBIDDEN_MESSAGE;

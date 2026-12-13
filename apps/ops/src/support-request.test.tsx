@@ -16,6 +16,7 @@ import {
   SUPPORT_CLOSE_KEEP_LABEL,
   SUPPORT_CLOSED_NOTICE,
   SUPPORT_NOT_FOUND_MESSAGE,
+  SUPPORT_NOT_OPENED_MESSAGE,
   SUPPORT_OPEN_NOTICE,
   SUPPORT_PASSKEY_FAILED_MESSAGE,
   SUPPORT_REMOVE_DIALOG_DESCRIPTION,
@@ -606,9 +607,10 @@ describe("Support request", () => {
       expect(screen.getByText(SUBJECT)).not.toBeNull();
     });
 
-    it("shows the words for a refused passkey, a 404 and a 5xx, and the text stays", async () => {
+    it("shows the words for a refused passkey, a request not opened, a 404 and a 5xx, and the text stays", async () => {
       for (const [answer, message] of [
         [{ status: 403, body: { error: "fresh_required" } }, SUPPORT_PASSKEY_FAILED_MESSAGE],
+        [{ status: 403, body: { code: "not_opened" } }, SUPPORT_NOT_OPENED_MESSAGE],
         [{ status: 404 }, SUPPORT_NOT_FOUND_MESSAGE],
         [{ status: 503 }, GENERIC_ERROR_MESSAGE],
       ] as const) {
