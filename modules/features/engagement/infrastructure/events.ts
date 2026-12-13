@@ -1,0 +1,1509 @@
+import type { Sql } from "postgres";
+
+import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+
+import {
+  EVENT_ACTIONS,
+  EVENT_EXPORT_MAX,
+  EVENT_LIFECYCLES,
+  EVENT_PAGE_SIZE,
+  EVENT_STATUSES,
+  RSVP_LIMIT,
+  RSVP_PAGE_SIZE,
+  RSVP_STATUSES,
+  dateInZone,
+  decideDuplicate,
+  decidePublish,
+  decideUnpublish,
+  eventLifecycle,
+  eventStatus,
+  isValidTimeZone,
+  todayInZone,
+  validateDraft,
+  validatePublish,
+  type EventAction,
+  type EventInput,
+  type EventLifecycle,
+  type EventLocationType,
+  type EventPublishDecision,
+  type EventStatus,
+  type EventStoredStatus,
+  type NormalizedEvent,
+  type RsvpStatus,
+} from "../domain/events.js";
+import type { EventCsvRow, RsvpCsvRow } from "../domain/events-csv.js";
+import { EventsError } from "../domain/events-error.js";
+import {
+  capacityAllowed,
+  matchRsvp,
+  seatsLeft,
+  wouldExceedCapacity,
+} from "../domain/events-rsvps.js";
+import type { EventRsvpPeoplePort } from "./event-rsvp-people.js";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const PAGE_MAX = 100_000;
+const CATEGORIES_LIST_MAX = 200;
+const DEFAULT_TIME_ZONE = "Australia/Sydney";
+
+/**
+ * The derived status as SQL, matching `eventStatus`. Reads `app.events` as `e` and the injected
+ * clock instant as `t.now`:
+ * `from app.events e cross join (select $1::timestamptz as now, $2::date as today) t`.
+ */
+export const EVENT_STATUS_CASE_SQL = `case
+  when e.status = 'draft' then 'draft'
+  when e.publish_at is not null and e.publish_at > t.now then 'scheduled'
+  else 'published'
+end`;
+
+/**
+ * The derived lifecycle as SQL, matching `eventLifecycle`. Reads `app.events` as `e` and today's
+ * calendar date in the viewer's time zone as `t.today`.
+ */
+export const EVENT_LIFECYCLE_CASE_SQL = `case
+  when e.status = 'draft' or e.start_date is null or e.end_date is null then null
+  when e.start_date > t.today then 'upcoming'
+  when e.end_date < t.today then 'completed'
+  else 'ongoing'
+end`;
+
+export interface EventScope {
+  readonly orgId: string;
+  readonly communityId: string;
+}
+
+/** Log fields: opaque ids, outcome and error class only. Never a title, name, email, phone or link. */
+export interface EventsLogEvent {
+  readonly event: string;
+  readonly eventId?: string;
+  readonly rsvpId?: string;
+  readonly outcome?: string;
+  readonly errorClass?: string;
+  readonly count?: number;
+}
+
+export interface EventsLogger {
+  log(event: EventsLogEvent): void;
+}
+
+export interface EventsRepositoryDeps {
+  readonly sql: Sql;
+  readonly people: EventRsvpPeoplePort;
+  readonly logger?: EventsLogger;
+  readonly now?: () => Date;
+  readonly rsvpLimit?: number;
+}
+
+export interface EventDetail {
+  readonly id: string;
+  readonly title: string;
+  readonly description: string | null;
+  readonly categories: string[];
+  readonly tags: string[];
+  readonly status: EventStatus;
+  readonly lifecycle: EventLifecycle | null;
+  readonly startDate: string | null;
+  readonly startTime: string | null;
+  readonly endDate: string | null;
+  readonly endTime: string | null;
+  readonly locationType: EventLocationType;
+  readonly address: string | null;
+  readonly city: string | null;
+  readonly state: string | null;
+  readonly postcode: string | null;
+  readonly onlinePlatform: string | null;
+  readonly meetingLink: string | null;
+  readonly capacity: number | null;
+  readonly requireRsvp: boolean;
+  readonly externalTicketingUrl: string | null;
+  readonly videoUrl: string | null;
+  readonly publishAt: Date | null;
+  readonly seatsTaken: number;
+  readonly rsvpTotal: number;
+  readonly views: number;
+  readonly authorUserId: string;
+  readonly createdAt: Date;
+  readonly updatedAt: Date;
+}
+
+export type EventListRow = Omit<
+  EventDetail,
+  | "description"
+  | "tags"
+  | "postcode"
+  | "meetingLink"
+  | "requireRsvp"
+  | "externalTicketingUrl"
+  | "videoUrl"
+  | "publishAt"
+>;
+
+export interface EventStats {
+  readonly total: number;
+  readonly upcoming: number;
+  readonly draft: number;
+  readonly completed: number;
+}
+
+export interface EventList {
+  readonly events: EventListRow[];
+  readonly page: number;
+  readonly pageSize: number;
+  readonly total: number;
+  readonly stats: EventStats;
+  readonly categories: string[];
+}
+
+export interface EventFilters {
+  readonly timeZone: string;
+  readonly search?: string;
+  readonly category?: string;
+  readonly status?: EventStatus;
+  readonly lifecycle?: EventLifecycle;
+}
+
+export interface EventListQuery extends EventFilters {
+  readonly page?: number;
+}
+
+export interface CreateEventInput extends EventInput {
+  readonly action: EventAction;
+  readonly publishAt?: Date | null;
+  readonly timeZone: string;
+}
+
+export interface UpdateEventInput extends CreateEventInput {
+  readonly id: string;
+  readonly expectedUpdatedAt: Date;
+}
+
+export interface EventActor {
+  readonly actorUserId: string;
+}
+
+export interface EventWriteHooks {
+  readonly onCommitting?: (tx: AppTransaction, record: EventDetail) => Promise<void>;
+  readonly afterRead?: (tx: AppTransaction) => Promise<void>;
+}
+
+export interface EventDeleteHooks {
+  readonly onCommitting?: (tx: AppTransaction, deletedId: string) => Promise<void>;
+  readonly afterRead?: (tx: AppTransaction) => Promise<void>;
+}
+
+export interface RsvpListRow {
+  readonly id: string;
+  readonly kind: "contact" | "removed";
+  readonly name: string | null;
+  readonly email: string | null;
+  readonly phone: string | null;
+  readonly status: RsvpStatus;
+  readonly appliedAt: string;
+}
+
+export interface RsvpStats {
+  readonly total: number;
+  readonly attending: number;
+  readonly pending: number;
+  readonly maybe: number;
+  readonly declined: number;
+  readonly seatsLeft: number | null;
+}
+
+export interface RsvpList {
+  readonly event: EventDetail;
+  readonly stats: RsvpStats;
+  readonly rsvps: RsvpListRow[];
+  readonly page: number;
+  readonly pageSize: number;
+  readonly total: number;
+}
+
+export interface RsvpFilters {
+  readonly eventId: string;
+  readonly status?: RsvpStatus;
+  readonly search?: string;
+  readonly timeZone: string;
+  readonly actorUserId: string;
+}
+
+export interface RsvpListQuery extends RsvpFilters {
+  readonly page?: number;
+}
+
+export interface AddRsvpInput {
+  readonly eventId: string;
+  readonly personId: string;
+  readonly status: RsvpStatus;
+  readonly timeZone?: string;
+}
+
+export interface RsvpWriteHooks {
+  readonly onCommitting?: (tx: AppTransaction, record: RsvpListRow) => Promise<void>;
+  readonly afterRead?: (tx: AppTransaction) => Promise<void>;
+}
+
+export interface RsvpDeleteHooks {
+  readonly onCommitting?: (tx: AppTransaction, deletedId: string) => Promise<void>;
+}
+
+export interface RsvpListHooks {
+  readonly onCommitting?: (tx: AppTransaction, result: RsvpList) => Promise<void>;
+}
+
+export interface RsvpExportHooks {
+  readonly onCommitting?: (tx: AppTransaction, rows: RsvpCsvRow[]) => Promise<void>;
+}
+
+interface EventDbRow {
+  id: string;
+  title: string;
+  description: string | null;
+  categories: string[];
+  tags: string[];
+  start_date: string | null;
+  start_time: string | null;
+  end_date: string | null;
+  end_time: string | null;
+  location_type: EventLocationType;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  postcode: string | null;
+  online_platform: string | null;
+  meeting_link: string | null;
+  capacity: number | null;
+  require_rsvp: boolean;
+  external_ticketing_url: string | null;
+  video_url: string | null;
+  status: EventStoredStatus;
+  publish_at: Date | null;
+  views: number;
+  author_user_id: string;
+  created_at: Date;
+  updated_at: Date;
+}
+
+interface RsvpDbRow {
+  id: string;
+  person_id: string;
+  status: RsvpStatus;
+  created_at: Date;
+}
+
+interface RsvpCounts {
+  readonly seatsTaken: number;
+  readonly rsvpTotal: number;
+}
+
+function columns(prefix = ""): string {
+  return [
+    `${prefix}id`,
+    `${prefix}title`,
+    `${prefix}description`,
+    `${prefix}categories`,
+    `${prefix}tags`,
+    `${prefix}start_date::text as start_date`,
+    `to_char(${prefix}start_time, 'HH24:MI') as start_time`,
+    `${prefix}end_date::text as end_date`,
+    `to_char(${prefix}end_time, 'HH24:MI') as end_time`,
+    `${prefix}location_type`,
+    `${prefix}address`,
+    `${prefix}city`,
+    `${prefix}state`,
+    `${prefix}postcode`,
+    `${prefix}online_platform`,
+    `${prefix}meeting_link`,
+    `${prefix}capacity`,
+    `${prefix}require_rsvp`,
+    `${prefix}external_ticketing_url`,
+    `${prefix}video_url`,
+    `${prefix}status`,
+    `${prefix}publish_at`,
+    `${prefix}views`,
+    `${prefix}author_user_id`,
+    `${prefix}created_at`,
+    `${prefix}updated_at`,
+  ].join(", ");
+}
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_RE.test(value);
+}
+
+function errorClass(error: unknown): string {
+  return error instanceof Error ? error.name : "unknown";
+}
+
+function assertScope(scope: EventScope): void {
+  if (!isUuid(scope.orgId) || !isUuid(scope.communityId)) {
+    throw new EventsError("invalid_input");
+  }
+}
+
+function assertId(id: unknown): asserts id is string {
+  if (!isUuid(id)) {
+    throw new EventsError("invalid_input");
+  }
+}
+
+function assertZone(timeZone: unknown): asserts timeZone is string {
+  if (typeof timeZone !== "string" || !isValidTimeZone(timeZone)) {
+    throw new EventsError("invalid_input");
+  }
+}
+
+function assertVersion(version: unknown): asserts version is Date {
+  if (!(version instanceof Date) || Number.isNaN(version.getTime())) {
+    throw new EventsError("invalid_input");
+  }
+}
+
+function inList<T extends string>(list: readonly T[], value: unknown): value is T {
+  return typeof value === "string" && (list as readonly string[]).includes(value);
+}
+
+function parsePage(page: number | undefined): number {
+  if (page === undefined) {
+    return 1;
+  }
+  if (!Number.isInteger(page) || page < 1 || page > PAGE_MAX) {
+    throw new EventsError("invalid_input");
+  }
+  return page;
+}
+
+function likePattern(term: string): string {
+  return `%${term.replace(/[\\%_]/g, "\\$&")}%`;
+}
+
+function validateWritePayload(input: CreateEventInput): {
+  readonly normalized: NormalizedEvent;
+  readonly action: EventAction;
+  readonly publishAt: Date | null;
+} {
+  assertZone(input.timeZone);
+  if (!inList(EVENT_ACTIONS, input.action)) {
+    throw new EventsError("invalid_input");
+  }
+  const publishAt = input.publishAt ?? null;
+  if (publishAt !== null && (!(publishAt instanceof Date) || Number.isNaN(publishAt.getTime()))) {
+    throw new EventsError("invalid_input");
+  }
+  const normalized = input.action === "publish" ? validatePublish(input) : validateDraft(input);
+  return { normalized, action: input.action, publishAt };
+}
+
+function toNormalized(row: EventDbRow): NormalizedEvent {
+  return {
+    title: row.title,
+    description: row.description,
+    categories: [...row.categories],
+    tags: [...row.tags],
+    startDate: row.start_date,
+    startTime: row.start_time,
+    endDate: row.end_date,
+    endTime: row.end_time,
+    locationType: row.location_type,
+    address: row.address,
+    city: row.city,
+    state: row.state,
+    postcode: row.postcode,
+    onlinePlatform: row.online_platform,
+    meetingLink: row.meeting_link,
+    capacity: row.capacity,
+    requireRsvp: row.require_rsvp,
+    externalTicketingUrl: row.external_ticketing_url,
+    videoUrl: row.video_url,
+  };
+}
+
+function arraysEqual(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function isEventUnchanged(
+  existing: EventDbRow,
+  next: NormalizedEvent,
+  decision: EventPublishDecision,
+): boolean {
+  return (
+    existing.title === next.title &&
+    existing.description === next.description &&
+    arraysEqual(existing.categories, next.categories) &&
+    arraysEqual(existing.tags, next.tags) &&
+    existing.start_date === next.startDate &&
+    existing.start_time === next.startTime &&
+    existing.end_date === next.endDate &&
+    existing.end_time === next.endTime &&
+    existing.location_type === next.locationType &&
+    existing.address === next.address &&
+    existing.city === next.city &&
+    existing.state === next.state &&
+    existing.postcode === next.postcode &&
+    existing.online_platform === next.onlinePlatform &&
+    existing.meeting_link === next.meetingLink &&
+    existing.capacity === next.capacity &&
+    existing.require_rsvp === next.requireRsvp &&
+    existing.external_ticketing_url === next.externalTicketingUrl &&
+    existing.video_url === next.videoUrl &&
+    existing.status === decision.status &&
+    (existing.publish_at?.getTime() ?? null) === (decision.publishAt?.getTime() ?? null)
+  );
+}
+
+function deriveState(row: EventDbRow, at: Date, today: string) {
+  const status = eventStatus({ status: row.status, publishAt: row.publish_at }, at);
+  const lifecycle = eventLifecycle(
+    { startDate: row.start_date, endDate: row.end_date },
+    status,
+    today,
+  );
+  return { status, lifecycle };
+}
+
+function toDetail(row: EventDbRow, at: Date, today: string, counts: RsvpCounts): EventDetail {
+  const { status, lifecycle } = deriveState(row, at, today);
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    categories: [...row.categories],
+    tags: [...row.tags],
+    status,
+    lifecycle,
+    startDate: row.start_date,
+    startTime: row.start_time,
+    endDate: row.end_date,
+    endTime: row.end_time,
+    locationType: row.location_type,
+    address: row.address,
+    city: row.city,
+    state: row.state,
+    postcode: row.postcode,
+    onlinePlatform: row.online_platform,
+    meetingLink: row.meeting_link,
+    capacity: row.capacity,
+    requireRsvp: row.require_rsvp,
+    externalTicketingUrl: row.external_ticketing_url,
+    videoUrl: row.video_url,
+    publishAt: row.publish_at,
+    seatsTaken: counts.seatsTaken,
+    rsvpTotal: counts.rsvpTotal,
+    views: row.views,
+    authorUserId: row.author_user_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+function toListRow(row: EventDbRow, at: Date, today: string, counts: RsvpCounts): EventListRow {
+  const { status, lifecycle } = deriveState(row, at, today);
+  return {
+    id: row.id,
+    title: row.title,
+    categories: [...row.categories],
+    status,
+    lifecycle,
+    startDate: row.start_date,
+    startTime: row.start_time,
+    endDate: row.end_date,
+    endTime: row.end_time,
+    locationType: row.location_type,
+    address: row.address,
+    city: row.city,
+    state: row.state,
+    onlinePlatform: row.online_platform,
+    capacity: row.capacity,
+    seatsTaken: counts.seatsTaken,
+    rsvpTotal: counts.rsvpTotal,
+    views: row.views,
+    authorUserId: row.author_user_id,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  };
+}
+
+interface ParsedEventFilters {
+  readonly timeZone: string;
+  readonly search: string | undefined;
+  readonly titlePattern: string;
+  readonly category: string | undefined;
+  readonly status: EventStatus | undefined;
+  readonly lifecycle: EventLifecycle | undefined;
+}
+
+function parseEventFilters(query: EventFilters): ParsedEventFilters {
+  assertZone(query.timeZone);
+  if (query.search !== undefined && typeof query.search !== "string") {
+    throw new EventsError("invalid_input");
+  }
+  if (query.category !== undefined && typeof query.category !== "string") {
+    throw new EventsError("invalid_input");
+  }
+  if (query.status !== undefined && !inList(EVENT_STATUSES, query.status)) {
+    throw new EventsError("invalid_input");
+  }
+  if (query.lifecycle !== undefined && !inList(EVENT_LIFECYCLES, query.lifecycle)) {
+    throw new EventsError("invalid_input");
+  }
+  const searchTrimmed = query.search?.trim();
+  const search =
+    searchTrimmed === undefined || searchTrimmed.length === 0 ? undefined : searchTrimmed;
+  const catTrimmed = query.category?.trim();
+  const category = catTrimmed === undefined || catTrimmed.length === 0 ? undefined : catTrimmed;
+  return {
+    timeZone: query.timeZone,
+    search,
+    titlePattern: likePattern(search ?? ""),
+    category,
+    status: query.status,
+    lifecycle: query.lifecycle,
+  };
+}
+
+function eventFilterSql(tx: AppTransaction, f: ParsedEventFilters) {
+  return tx`
+    ${f.search === undefined ? tx`` : tx`and e.title ilike ${f.titlePattern} escape '\\'`}
+    ${f.category === undefined ? tx`` : tx`and ${f.category} = any(e.categories)`}
+    ${f.status === undefined ? tx`` : tx`and ${tx.unsafe(EVENT_STATUS_CASE_SQL)} = ${f.status}`}
+    ${f.lifecycle === undefined ? tx`` : tx`and ${tx.unsafe(EVENT_LIFECYCLE_CASE_SQL)} = ${f.lifecycle}`}
+  `;
+}
+
+interface ParsedRsvpFilters {
+  readonly eventId: string;
+  readonly status: RsvpStatus | undefined;
+  readonly search: string | undefined;
+  readonly timeZone: string;
+  readonly actorUserId: string;
+}
+
+function parseRsvpFilters(query: RsvpFilters): ParsedRsvpFilters {
+  assertId(query.eventId);
+  assertZone(query.timeZone);
+  assertId(query.actorUserId);
+  if (query.status !== undefined && !inList(RSVP_STATUSES, query.status)) {
+    throw new EventsError("invalid_input");
+  }
+  if (query.search !== undefined && typeof query.search !== "string") {
+    throw new EventsError("invalid_input");
+  }
+  const trimmed = query.search?.trim();
+  const search = trimmed === undefined || trimmed.length === 0 ? undefined : trimmed;
+  return {
+    eventId: query.eventId,
+    status: query.status,
+    search,
+    timeZone: query.timeZone,
+    actorUserId: query.actorUserId,
+  };
+}
+
+async function selectEventById(
+  tx: AppTransaction,
+  scope: EventScope,
+  id: string,
+  lock: boolean,
+): Promise<EventDbRow | null> {
+  const rows = lock
+    ? await tx<EventDbRow[]>`
+        select ${tx.unsafe(columns())}
+        from app.events
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and id = ${id}::uuid
+        for update
+      `
+    : await tx<EventDbRow[]>`
+        select ${tx.unsafe(columns())}
+        from app.events
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and id = ${id}::uuid
+      `;
+  return rows[0] ?? null;
+}
+
+async function selectRsvpCountsForEvents(
+  tx: AppTransaction,
+  scope: EventScope,
+  eventIds: readonly string[],
+): Promise<Map<string, RsvpCounts>> {
+  const map = new Map<string, RsvpCounts>();
+  if (eventIds.length === 0) {
+    return map;
+  }
+  const rows = await tx<{ event_id: string; seats_taken: number; rsvp_total: number }[]>`
+    select
+      event_id,
+      (count(*) filter (where status <> 'declined'))::int as seats_taken,
+      count(*)::int as rsvp_total
+    from app.event_rsvps
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and event_id = any(${[...eventIds]}::uuid[])
+    group by event_id
+  `;
+  for (const row of rows) {
+    map.set(row.event_id, {
+      seatsTaken: row.seats_taken,
+      rsvpTotal: row.rsvp_total,
+    });
+  }
+  return map;
+}
+
+interface NewEventRow {
+  readonly id: string;
+  readonly event: NormalizedEvent;
+  readonly status: EventStoredStatus;
+  readonly publishAt: Date | null;
+  readonly authorUserId: string;
+  readonly at: Date;
+}
+
+async function insertEventRow(
+  tx: AppTransaction,
+  scope: EventScope,
+  row: NewEventRow,
+): Promise<EventDbRow> {
+  const { event } = row;
+  const rows = await tx<EventDbRow[]>`
+    insert into app.events (
+      org_id, community_id, id, title, description, categories, tags,
+      start_date, start_time, end_date, end_time, location_type,
+      address, city, state, postcode, online_platform, meeting_link,
+      capacity, require_rsvp, external_ticketing_url, video_url,
+      status, publish_at, views, author_user_id, created_at, updated_at
+    ) values (
+      ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${row.id}::uuid,
+      ${event.title}, ${event.description},
+      ${[...event.categories]}::text[], ${[...event.tags]}::text[],
+      ${event.startDate}::date, ${event.startTime}::time,
+      ${event.endDate}::date, ${event.endTime}::time,
+      ${event.locationType}, ${event.address}, ${event.city}, ${event.state}, ${event.postcode},
+      ${event.onlinePlatform}, ${event.meetingLink}, ${event.capacity}, ${event.requireRsvp},
+      ${event.externalTicketingUrl}, ${event.videoUrl},
+      ${row.status}, ${row.publishAt}, 0,
+      ${row.authorUserId}::uuid, ${row.at}, ${row.at}
+    )
+    returning ${tx.unsafe(columns())}
+  `;
+  const inserted = rows[0];
+  if (inserted === undefined) {
+    throw new EventsError("not_found");
+  }
+  return inserted;
+}
+
+async function readEventRsvpStats(
+  tx: AppTransaction,
+  scope: EventScope,
+  eventId: string,
+  capacity: number | null,
+): Promise<{ readonly stats: RsvpStats; readonly seatsTaken: number }> {
+  const rows = await tx<
+    {
+      total: number;
+      attending: number;
+      pending: number;
+      maybe: number;
+      declined: number;
+    }[]
+  >`
+    select
+      count(*)::int as total,
+      (count(*) filter (where status = 'attending'))::int as attending,
+      (count(*) filter (where status = 'pending'))::int as pending,
+      (count(*) filter (where status = 'maybe'))::int as maybe,
+      (count(*) filter (where status = 'declined'))::int as declined
+    from app.event_rsvps
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and event_id = ${eventId}::uuid
+  `;
+  const counts = rows[0] ?? { total: 0, attending: 0, pending: 0, maybe: 0, declined: 0 };
+  const taken = counts.total - counts.declined;
+  return {
+    seatsTaken: taken,
+    stats: {
+      total: counts.total,
+      attending: counts.attending,
+      pending: counts.pending,
+      maybe: counts.maybe,
+      declined: counts.declined,
+      seatsLeft: seatsLeft(capacity, taken),
+    },
+  };
+}
+
+async function hydrateRsvps(
+  tx: AppTransaction,
+  people: EventRsvpPeoplePort,
+  rows: readonly RsvpDbRow[],
+  actorUserId: string,
+  timeZone: string,
+): Promise<RsvpListRow[]> {
+  if (rows.length === 0) {
+    return [];
+  }
+  const personIds = [...new Set(rows.map((r) => r.person_id))];
+  const contacts = await people.adultContacts(tx, {
+    personIds,
+    actorUserId,
+    withDetails: true,
+  });
+  return rows.map((row): RsvpListRow => {
+    const contact = contacts.get(row.person_id);
+    const appliedAt = dateInZone(row.created_at, timeZone);
+    if (contact === undefined) {
+      return {
+        id: row.id,
+        kind: "removed",
+        name: null,
+        email: null,
+        phone: null,
+        status: row.status,
+        appliedAt,
+      };
+    }
+    return {
+      id: row.id,
+      kind: "contact",
+      name: contact.name,
+      email: contact.email,
+      phone: contact.phone,
+      status: row.status,
+      appliedAt,
+    };
+  });
+}
+
+export function createEventsRepository(deps: EventsRepositoryDeps) {
+  const { sql, people } = deps;
+  const now = deps.now ?? (() => new Date());
+  const rsvpLimit = deps.rsvpLimit ?? RSVP_LIMIT;
+
+  function log(event: EventsLogEvent): void {
+    try {
+      deps.logger?.log(event);
+    } catch {
+      // Logging never breaks an event operation.
+    }
+  }
+
+  async function run<T>(
+    event: string,
+    ids: { eventId?: unknown; rsvpId?: unknown },
+    kind: "read" | "write",
+    work: () => Promise<T>,
+  ): Promise<T> {
+    const safeIds: { eventId?: string; rsvpId?: string } = {};
+    if (isUuid(ids.eventId)) {
+      safeIds.eventId = ids.eventId;
+    }
+    if (isUuid(ids.rsvpId)) {
+      safeIds.rsvpId = ids.rsvpId;
+    }
+    try {
+      const result = await work();
+      if (kind === "write") {
+        log({ event, ...safeIds, outcome: "ok" });
+      }
+      return result;
+    } catch (error) {
+      log({
+        event,
+        ...safeIds,
+        outcome: error instanceof EventsError ? "refused" : "error",
+        errorClass: errorClass(error),
+      });
+      throw error;
+    }
+  }
+
+  function list(scope: EventScope, query: EventListQuery): Promise<EventList> {
+    return run("events.list", {}, "read", async () => {
+      assertScope(scope);
+      const f = parseEventFilters(query);
+      const page = parsePage(query.page);
+      const at = now();
+      const today = todayInZone(at, f.timeZone);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const counted = await tx<{ total: number }[]>`
+          select count(*)::int as total
+          from app.events e cross join (select ${at}::timestamptz as now, ${today}::date as today) t
+          where e.org_id = ${scope.orgId}::uuid
+            and e.community_id = ${scope.communityId}::uuid
+            ${eventFilterSql(tx, f)}
+        `;
+        const rows = await tx<EventDbRow[]>`
+          select ${tx.unsafe(columns("e."))}
+          from app.events e cross join (select ${at}::timestamptz as now, ${today}::date as today) t
+          where e.org_id = ${scope.orgId}::uuid
+            and e.community_id = ${scope.communityId}::uuid
+            ${eventFilterSql(tx, f)}
+          order by e.start_date desc nulls first, e.start_time desc nulls last, e.created_at desc, e.id desc
+          limit ${EVENT_PAGE_SIZE} offset ${(page - 1) * EVENT_PAGE_SIZE}
+        `;
+        const statsRows = await tx<
+          {
+            total: number;
+            upcoming: number;
+            draft: number;
+            completed: number;
+          }[]
+        >`
+          select
+            count(*)::int as total,
+            (count(*) filter (where ${tx.unsafe(EVENT_LIFECYCLE_CASE_SQL)} = 'upcoming'))::int as upcoming,
+            (count(*) filter (where e.status = 'draft'))::int as draft,
+            (count(*) filter (where ${tx.unsafe(EVENT_LIFECYCLE_CASE_SQL)} = 'completed'))::int as completed
+          from app.events e cross join (select ${at}::timestamptz as now, ${today}::date as today) t
+          where e.org_id = ${scope.orgId}::uuid
+            and e.community_id = ${scope.communityId}::uuid
+        `;
+        const categoryRows = await tx<{ cat: string }[]>`
+          select distinct cat
+          from app.events, unnest(categories) as cat
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+          order by cat asc
+          limit ${CATEGORIES_LIST_MAX}
+        `;
+        const countsByEvent = await selectRsvpCountsForEvents(
+          tx,
+          scope,
+          rows.map((r) => r.id),
+        );
+        const stats = statsRows[0];
+        return {
+          events: rows.map((row) =>
+            toListRow(row, at, today, countsByEvent.get(row.id) ?? { seatsTaken: 0, rsvpTotal: 0 }),
+          ),
+          page,
+          pageSize: EVENT_PAGE_SIZE,
+          total: counted[0]?.total ?? 0,
+          stats: {
+            total: stats?.total ?? 0,
+            upcoming: stats?.upcoming ?? 0,
+            draft: stats?.draft ?? 0,
+            completed: stats?.completed ?? 0,
+          },
+          categories: categoryRows.map((c) => c.cat),
+        };
+      });
+    });
+  }
+
+  function listForExport(scope: EventScope, query: EventFilters): Promise<EventCsvRow[]> {
+    return run("events.export", {}, "read", async () => {
+      assertScope(scope);
+      const f = parseEventFilters(query);
+      const at = now();
+      const today = todayInZone(at, f.timeZone);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const counted = await tx<{ total: number }[]>`
+          select count(*)::int as total
+          from app.events e cross join (select ${at}::timestamptz as now, ${today}::date as today) t
+          where e.org_id = ${scope.orgId}::uuid
+            and e.community_id = ${scope.communityId}::uuid
+            ${eventFilterSql(tx, f)}
+        `;
+        if ((counted[0]?.total ?? 0) > EVENT_EXPORT_MAX) {
+          throw new EventsError("too_many_rows");
+        }
+        const rows = await tx<EventDbRow[]>`
+          select ${tx.unsafe(columns("e."))}
+          from app.events e cross join (select ${at}::timestamptz as now, ${today}::date as today) t
+          where e.org_id = ${scope.orgId}::uuid
+            and e.community_id = ${scope.communityId}::uuid
+            ${eventFilterSql(tx, f)}
+          order by e.start_date desc nulls first, e.start_time desc nulls last, e.created_at desc, e.id desc
+        `;
+        const countsByEvent = await selectRsvpCountsForEvents(
+          tx,
+          scope,
+          rows.map((r) => r.id),
+        );
+        return rows.map((row): EventCsvRow => ({
+          title: row.title,
+          categories: [...row.categories],
+          status: eventStatus({ status: row.status, publishAt: row.publish_at }, at),
+          startDate: row.start_date,
+          startTime: row.start_time,
+          endDate: row.end_date,
+          endTime: row.end_time,
+          locationType: row.location_type,
+          address: row.address,
+          onlinePlatform: row.online_platform,
+          seatsTaken: countsByEvent.get(row.id)?.seatsTaken ?? 0,
+          capacity: row.capacity,
+          authorUserId: row.author_user_id,
+        }));
+      });
+    });
+  }
+
+  function get(scope: EventScope, input: { id: string; timeZone: string }): Promise<EventDetail> {
+    return run("events.get", { eventId: input.id }, "read", async () => {
+      assertScope(scope);
+      assertId(input.id);
+      assertZone(input.timeZone);
+      const at = now();
+      const today = todayInZone(at, input.timeZone);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const row = await selectEventById(tx, scope, input.id, false);
+        if (row === null) {
+          throw new EventsError("not_found");
+        }
+        const countsMap = await selectRsvpCountsForEvents(tx, scope, [row.id]);
+        return toDetail(row, at, today, countsMap.get(row.id) ?? { seatsTaken: 0, rsvpTotal: 0 });
+      });
+    });
+  }
+
+  function view(scope: EventScope, input: { id: string; timeZone: string }): Promise<EventDetail> {
+    return run("events.view", { eventId: input.id }, "read", async () => {
+      assertScope(scope);
+      assertId(input.id);
+      assertZone(input.timeZone);
+      const at = now();
+      const today = todayInZone(at, input.timeZone);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const rows = await tx<EventDbRow[]>`
+          update app.events
+          set views = views + 1
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${input.id}::uuid
+          returning ${tx.unsafe(columns())}
+        `;
+        const row = rows[0];
+        if (row === undefined) {
+          throw new EventsError("not_found");
+        }
+        const countsMap = await selectRsvpCountsForEvents(tx, scope, [row.id]);
+        return toDetail(row, at, today, countsMap.get(row.id) ?? { seatsTaken: 0, rsvpTotal: 0 });
+      });
+    });
+  }
+
+  function create(
+    scope: EventScope,
+    input: CreateEventInput,
+    actor: EventActor,
+    hooks?: EventWriteHooks,
+  ): Promise<EventDetail> {
+    const id = newId();
+    return run("events.create", { eventId: id }, "write", async () => {
+      assertScope(scope);
+      assertId(actor.actorUserId);
+      const { normalized, action, publishAt } = validateWritePayload(input);
+      const at = now();
+      const today = todayInZone(at, input.timeZone);
+      const decision = decidePublish(at, { action, publishAt }, null);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const row = await insertEventRow(tx, scope, {
+          id,
+          event: normalized,
+          status: decision.status,
+          publishAt: decision.publishAt,
+          authorUserId: actor.actorUserId,
+          at,
+        });
+        const record = toDetail(row, at, today, { seatsTaken: 0, rsvpTotal: 0 });
+        await hooks?.onCommitting?.(tx, record);
+        return record;
+      });
+    });
+  }
+
+  function update(
+    scope: EventScope,
+    input: UpdateEventInput,
+    hooks?: EventWriteHooks,
+  ): Promise<EventDetail> {
+    return run("events.update", { eventId: input.id }, "write", async () => {
+      assertScope(scope);
+      assertId(input.id);
+      assertVersion(input.expectedUpdatedAt);
+      const { normalized, action, publishAt } = validateWritePayload(input);
+      const at = now();
+      const today = todayInZone(at, input.timeZone);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const existing = await selectEventById(tx, scope, input.id, true);
+        if (existing === null) {
+          throw new EventsError("not_found");
+        }
+        const expected = input.expectedUpdatedAt;
+        if (existing.updated_at.getTime() !== expected.getTime()) {
+          throw new EventsError("stale");
+        }
+        await hooks?.afterRead?.(tx);
+        const countsMap = await selectRsvpCountsForEvents(tx, scope, [existing.id]);
+        const counts = countsMap.get(existing.id) ?? { seatsTaken: 0, rsvpTotal: 0 };
+        if (!capacityAllowed(normalized.capacity, counts.seatsTaken)) {
+          throw new EventsError("capacity_below_seats");
+        }
+        const decision = decidePublish(
+          at,
+          { action, publishAt },
+          { status: existing.status, publishAt: existing.publish_at },
+        );
+        if (isEventUnchanged(existing, normalized, decision)) {
+          return toDetail(existing, at, today, counts);
+        }
+        const rows = await tx<EventDbRow[]>`
+          update app.events
+          set title = ${normalized.title},
+              description = ${normalized.description},
+              categories = ${[...normalized.categories]}::text[],
+              tags = ${[...normalized.tags]}::text[],
+              start_date = ${normalized.startDate}::date,
+              start_time = ${normalized.startTime}::time,
+              end_date = ${normalized.endDate}::date,
+              end_time = ${normalized.endTime}::time,
+              location_type = ${normalized.locationType},
+              address = ${normalized.address},
+              city = ${normalized.city},
+              state = ${normalized.state},
+              postcode = ${normalized.postcode},
+              online_platform = ${normalized.onlinePlatform},
+              meeting_link = ${normalized.meetingLink},
+              capacity = ${normalized.capacity},
+              require_rsvp = ${normalized.requireRsvp},
+              external_ticketing_url = ${normalized.externalTicketingUrl},
+              video_url = ${normalized.videoUrl},
+              status = ${decision.status},
+              publish_at = ${decision.publishAt},
+              updated_at = ${at}
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${input.id}::uuid
+            and updated_at = ${expected}
+          returning ${tx.unsafe(columns())}
+        `;
+        const written = rows[0];
+        if (written === undefined) {
+          throw new EventsError("stale");
+        }
+        const record = toDetail(written, at, today, counts);
+        await hooks?.onCommitting?.(tx, record);
+        return record;
+      });
+    });
+  }
+
+  function unpublish(
+    scope: EventScope,
+    input: { id: string; expectedUpdatedAt: Date; timeZone: string },
+    hooks?: EventWriteHooks,
+  ): Promise<EventDetail> {
+    return run("events.unpublish", { eventId: input.id }, "write", async () => {
+      assertScope(scope);
+      assertId(input.id);
+      assertVersion(input.expectedUpdatedAt);
+      assertZone(input.timeZone);
+      const at = now();
+      const today = todayInZone(at, input.timeZone);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const existing = await selectEventById(tx, scope, input.id, true);
+        if (existing === null) {
+          throw new EventsError("not_found");
+        }
+        const expected = input.expectedUpdatedAt;
+        const decision = decideUnpublish(
+          {
+            status: existing.status,
+            publishAt: existing.publish_at,
+            updatedAt: existing.updated_at,
+          },
+          expected,
+        );
+        await hooks?.afterRead?.(tx);
+        const countsMap = await selectRsvpCountsForEvents(tx, scope, [existing.id]);
+        const counts = countsMap.get(existing.id) ?? { seatsTaken: 0, rsvpTotal: 0 };
+        if (existing.status === "draft" && existing.publish_at === null) {
+          return toDetail(existing, at, today, counts);
+        }
+        const rows = await tx<EventDbRow[]>`
+          update app.events
+          set status = ${decision.status},
+              publish_at = ${decision.publishAt},
+              updated_at = ${at}
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${input.id}::uuid
+            and updated_at = ${expected}
+          returning ${tx.unsafe(columns())}
+        `;
+        const written = rows[0];
+        if (written === undefined) {
+          throw new EventsError("stale");
+        }
+        const record = toDetail(written, at, today, counts);
+        await hooks?.onCommitting?.(tx, record);
+        return record;
+      });
+    });
+  }
+
+  function duplicate(
+    scope: EventScope,
+    input: { id: string; timeZone: string },
+    actor: EventActor,
+    hooks?: EventWriteHooks,
+  ): Promise<EventDetail> {
+    return run("events.duplicate", { eventId: input.id }, "write", async () => {
+      assertScope(scope);
+      assertId(input.id);
+      assertZone(input.timeZone);
+      assertId(actor.actorUserId);
+      const at = now();
+      const today = todayInZone(at, input.timeZone);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const source = await selectEventById(tx, scope, input.id, true);
+        if (source === null) {
+          throw new EventsError("not_found");
+        }
+        await hooks?.afterRead?.(tx);
+        const copy = decideDuplicate(
+          {
+            ...toNormalized(source),
+            status: source.status,
+            publishAt: source.publish_at,
+            views: source.views,
+            authorUserId: source.author_user_id,
+          },
+          actor.actorUserId,
+          at,
+        );
+        const row = await insertEventRow(tx, scope, {
+          id: newId(),
+          event: copy,
+          status: copy.status,
+          publishAt: copy.publishAt,
+          authorUserId: copy.authorUserId,
+          at,
+        });
+        const record = toDetail(row, at, today, { seatsTaken: 0, rsvpTotal: 0 });
+        await hooks?.onCommitting?.(tx, record);
+        return record;
+      });
+    });
+  }
+
+  function deleteEvent(
+    scope: EventScope,
+    input: { id: string },
+    hooks?: EventDeleteHooks,
+  ): Promise<{ readonly deleted: 1 }> {
+    return run("events.delete", { eventId: input.id }, "write", async () => {
+      assertScope(scope);
+      assertId(input.id);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const locked = await tx<{ id: string }[]>`
+          select id
+          from app.events
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${input.id}::uuid
+          for update
+        `;
+        if (locked[0] === undefined) {
+          throw new EventsError("not_found");
+        }
+        await hooks?.afterRead?.(tx);
+        await tx`
+          delete from app.event_rsvps
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and event_id = ${input.id}::uuid
+        `;
+        const deleted = await tx<{ id: string }[]>`
+          delete from app.events
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and id = ${input.id}::uuid
+          returning id
+        `;
+        const removed = deleted[0];
+        if (removed === undefined) {
+          throw new EventsError("not_found");
+        }
+        await hooks?.onCommitting?.(tx, removed.id);
+        return { deleted: 1 } as const;
+      });
+    });
+  }
+
+  function listRsvps(
+    scope: EventScope,
+    query: RsvpListQuery,
+    hooks?: RsvpListHooks,
+  ): Promise<RsvpList> {
+    return run("events.rsvps.list", { eventId: query.eventId }, "read", async () => {
+      assertScope(scope);
+      const f = parseRsvpFilters(query);
+      const page = parsePage(query.page);
+      const at = now();
+      const today = todayInZone(at, f.timeZone);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const eventRow = await selectEventById(tx, scope, f.eventId, false);
+        if (eventRow === null) {
+          throw new EventsError("not_found");
+        }
+        const { stats, seatsTaken } = await readEventRsvpStats(
+          tx,
+          scope,
+          f.eventId,
+          eventRow.capacity,
+        );
+        const event = toDetail(eventRow, at, today, {
+          seatsTaken,
+          rsvpTotal: stats.total,
+        });
+
+        let total: number;
+        let rsvps: RsvpListRow[];
+
+        if (f.search === undefined) {
+          total = f.status === undefined ? stats.total : stats[f.status];
+          const rows = await tx<RsvpDbRow[]>`
+            select id, person_id, status, created_at
+            from app.event_rsvps
+            where org_id = ${scope.orgId}::uuid
+              and community_id = ${scope.communityId}::uuid
+              and event_id = ${f.eventId}::uuid
+              ${f.status === undefined ? tx`` : tx`and status = ${f.status}`}
+            order by created_at desc, id desc
+            limit ${RSVP_PAGE_SIZE} offset ${(page - 1) * RSVP_PAGE_SIZE}
+          `;
+          rsvps = await hydrateRsvps(tx, people, rows, f.actorUserId, f.timeZone);
+        } else {
+          const allRows = await tx<RsvpDbRow[]>`
+            select id, person_id, status, created_at
+            from app.event_rsvps
+            where org_id = ${scope.orgId}::uuid
+              and community_id = ${scope.communityId}::uuid
+              and event_id = ${f.eventId}::uuid
+              ${f.status === undefined ? tx`` : tx`and status = ${f.status}`}
+            order by created_at desc, id desc
+            limit ${rsvpLimit}
+          `;
+          const hydrated = await hydrateRsvps(tx, people, allRows, f.actorUserId, f.timeZone);
+          const term = f.search;
+          const matched = hydrated.filter((row) => matchRsvp(row, term));
+          total = matched.length;
+          const offset = (page - 1) * RSVP_PAGE_SIZE;
+          rsvps = matched.slice(offset, offset + RSVP_PAGE_SIZE);
+        }
+
+        const result: RsvpList = {
+          event,
+          stats,
+          rsvps,
+          page,
+          pageSize: RSVP_PAGE_SIZE,
+          total,
+        };
+        await hooks?.onCommitting?.(tx, result);
+        return result;
+      });
+    });
+  }
+
+  function listRsvpsForExport(
+    scope: EventScope,
+    query: RsvpFilters,
+    hooks?: RsvpExportHooks,
+  ): Promise<RsvpCsvRow[]> {
+    return run("events.rsvps.export", { eventId: query.eventId }, "read", async () => {
+      assertScope(scope);
+      const f = parseRsvpFilters(query);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const eventRow = await selectEventById(tx, scope, f.eventId, false);
+        if (eventRow === null) {
+          throw new EventsError("not_found");
+        }
+        const rows = await tx<RsvpDbRow[]>`
+          select id, person_id, status, created_at
+          from app.event_rsvps
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and event_id = ${f.eventId}::uuid
+            ${f.status === undefined ? tx`` : tx`and status = ${f.status}`}
+          order by created_at desc, id desc
+          limit ${rsvpLimit}
+        `;
+        const hydrated = await hydrateRsvps(tx, people, rows, f.actorUserId, f.timeZone);
+        const filtered =
+          f.search === undefined
+            ? hydrated
+            : hydrated.filter((row) => matchRsvp(row, f.search as string));
+        const csvRows: RsvpCsvRow[] = filtered.map((row) => ({
+          kind: row.kind,
+          name: row.name,
+          appliedAt: row.appliedAt,
+          phone: row.phone,
+          email: row.email,
+          status: row.status,
+        }));
+        await hooks?.onCommitting?.(tx, csvRows);
+        return csvRows;
+      });
+    });
+  }
+
+  function addRsvp(
+    scope: EventScope,
+    input: AddRsvpInput,
+    actor: EventActor,
+    hooks?: RsvpWriteHooks,
+  ): Promise<RsvpListRow> {
+    const rsvpId = newId();
+    return run("events.rsvps.add", { eventId: input.eventId, rsvpId }, "write", async () => {
+      assertScope(scope);
+      assertId(input.eventId);
+      assertId(input.personId);
+      assertId(actor.actorUserId);
+      if (!inList(RSVP_STATUSES, input.status)) {
+        throw new EventsError("invalid_input");
+      }
+      const timeZone = input.timeZone ?? DEFAULT_TIME_ZONE;
+      assertZone(timeZone);
+      const personId = input.personId.toLowerCase();
+      const at = now();
+
+      return withAppTransaction(sql, scope, async (tx) => {
+        // 1. Lock the event row and ensure it exists and is not a draft.
+        const eventRow = await selectEventById(tx, scope, input.eventId, true);
+        if (eventRow === null) {
+          throw new EventsError("not_found");
+        }
+        if (eventRow.status === "draft") {
+          throw new EventsError("not_open");
+        }
+
+        // 2. Read the adult contact FOR SHARE without details; minor/hidden/foreign answers not_found.
+        const contacts = await people.adultContacts(tx, {
+          personIds: [personId],
+          actorUserId: actor.actorUserId,
+          withDetails: false,
+          lock: "share",
+        });
+        const contact = contacts.get(personId);
+        if (contact === undefined) {
+          throw new EventsError("not_found");
+        }
+
+        await hooks?.afterRead?.(tx);
+
+        // 3 & 4. Enforce the per-event RSVP limit and seat capacity under the event lock.
+        const { stats, seatsTaken } = await readEventRsvpStats(
+          tx,
+          scope,
+          input.eventId,
+          eventRow.capacity,
+        );
+        if (stats.total >= rsvpLimit) {
+          throw new EventsError("limit");
+        }
+        if (wouldExceedCapacity(eventRow.capacity, seatsTaken, input.status)) {
+          throw new EventsError("full");
+        }
+
+        // 5. Insert atomically; the unique index decides duplicates.
+        const inserted = await tx<{ id: string }[]>`
+          insert into app.event_rsvps (
+            org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at
+          ) values (
+            ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${rsvpId}::uuid,
+            ${input.eventId}::uuid, ${personId}::uuid, ${input.status},
+            ${actor.actorUserId}::uuid, ${at}
+          )
+          on conflict (org_id, event_id, person_id) do nothing
+          returning id
+        `;
+        const row = inserted[0];
+        if (row === undefined) {
+          throw new EventsError("duplicate");
+        }
+
+        const record: RsvpListRow = {
+          id: row.id,
+          kind: "contact",
+          name: contact.name,
+          email: null,
+          phone: null,
+          status: input.status,
+          appliedAt: dateInZone(at, timeZone),
+        };
+        await hooks?.onCommitting?.(tx, record);
+        return record;
+      });
+    });
+  }
+
+  function deleteRsvp(
+    scope: EventScope,
+    input: { eventId: string; rsvpId: string },
+    hooks?: RsvpDeleteHooks,
+  ): Promise<{ readonly deleted: 1 }> {
+    return run(
+      "events.rsvps.delete",
+      { eventId: input.eventId, rsvpId: input.rsvpId },
+      "write",
+      async () => {
+        assertScope(scope);
+        assertId(input.eventId);
+        assertId(input.rsvpId);
+        return withAppTransaction(sql, scope, async (tx) => {
+          const deleted = await tx<{ id: string }[]>`
+            delete from app.event_rsvps
+            where org_id = ${scope.orgId}::uuid
+              and community_id = ${scope.communityId}::uuid
+              and event_id = ${input.eventId}::uuid
+              and id = ${input.rsvpId}::uuid
+            returning id
+          `;
+          const removed = deleted[0];
+          if (removed === undefined) {
+            throw new EventsError("not_found");
+          }
+          await hooks?.onCommitting?.(tx, removed.id);
+          return { deleted: 1 } as const;
+        });
+      },
+    );
+  }
+
+  return {
+    list,
+    listForExport,
+    get,
+    view,
+    create,
+    update,
+    unpublish,
+    duplicate,
+    delete: deleteEvent,
+    listRsvps,
+    listRsvpsForExport,
+    addRsvp,
+    deleteRsvp,
+  };
+}
+
+export type EventsRepository = ReturnType<typeof createEventsRepository>;

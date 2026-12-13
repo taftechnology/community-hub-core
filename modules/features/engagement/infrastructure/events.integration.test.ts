@@ -1,0 +1,2504 @@
+import { randomUUID } from "node:crypto";
+import type { Sql } from "postgres";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+
+import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
+import {
+  createPlaintextAppSql,
+  createPlaintextDirectSql,
+  createPlaintextPlatformSql,
+} from "@community-hub/db/plaintext";
+import { withRequest } from "@community-hub/kernel";
+import { isAuditAction, isAuditPurpose } from "@community-hub/kernel/module";
+
+import {
+  EVENT_CAPACITY_MAX,
+  EVENT_EXPORT_MAX,
+  EVENT_LIFECYCLES,
+  EVENT_PAGE_SIZE,
+  EVENT_STATUSES,
+  EVENT_TITLE_MAX,
+  RSVP_LIMIT,
+  RSVP_PAGE_SIZE,
+  RSVP_STATUSES,
+  eventLifecycle,
+  eventStatus,
+  todayInZone,
+  type EventAction,
+  type EventLifecycle,
+  type EventLocationType,
+  type EventStatus,
+  type EventStoredStatus,
+  type RsvpStatus,
+} from "../domain/events.js";
+import { EventsError } from "../domain/events-error.js";
+import { createFakePeoplePort, type FakePeoplePort } from "../test/fixtures/fake-people.js";
+import { cleanScope, createScope, loadRuntime, roleUrl } from "../test/fixtures/real-scope.js";
+import {
+  createEventsRepository,
+  type CreateEventInput,
+  type EventDeleteHooks,
+  type EventDetail,
+  type EventsLogEvent,
+  type EventsRepository,
+  type EventWriteHooks,
+  type RsvpDeleteHooks,
+  type RsvpWriteHooks,
+} from "./events.js";
+import { recordEventUsage } from "./events-usage.js";
+import * as engagementPublic from "../public/index.js";
+
+// One fixed instant, injected everywhere.
+// 2026-06-10T16:00:00.000Z is 2026-06-11 02:00 AEST in Sydney and 2026-06-10 09:00 PDT in Los Angeles.
+const T0 = new Date("2026-06-10T16:00:00.000Z");
+const SYDNEY = "Australia/Sydney";
+const LOS_ANGELES = "America/Los_Angeles";
+const TODAY = todayInZone(T0, SYDNEY);
+const LOS_ANGELES_TODAY = todayInZone(T0, LOS_ANGELES);
+
+function shift(date: string, days: number): string {
+  const d = new Date(`${date}T00:00:00.000Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+const YESTERDAY = shift(TODAY, -1);
+const TOMORROW = shift(TODAY, 1);
+const ONE_MS_BEFORE = new Date(T0.getTime() - 1);
+const ONE_MS_AFTER = new Date(T0.getTime() + 1);
+const EARLIER = new Date(T0.getTime() - 3_600_000);
+const LATER = new Date(T0.getTime() + 3_600_000);
+
+const ACTOR_A = randomUUID();
+const ACTOR_B = randomUUID();
+const actorA = { actorUserId: ACTOR_A };
+const actorB = { actorUserId: ACTOR_B };
+
+type Scope = { orgId: string; communityId: string };
+
+let platform: ReturnType<typeof createPlaintextPlatformSql>;
+let app: ReturnType<typeof createPlaintextAppSql>;
+let direct: ReturnType<typeof createPlaintextDirectSql>;
+let probe: ReturnType<typeof createPlaintextDirectSql>;
+let a1: Scope;
+let a2: Scope;
+let b1: Scope;
+let clock: Date;
+let logs: EventsLogEvent[];
+let fakePeople: FakePeoplePort;
+let repo: EventsRepository;
+
+beforeAll(async () => {
+  const runtime = loadRuntime();
+  const migration = createPlaintextDirectSql(runtime.productOnlyUrl);
+  try {
+    await applyProductMigrations(migration);
+  } finally {
+    await migration.end({ timeout: 1 });
+  }
+});
+
+function build(sql: Sql, peoplePort: FakePeoplePort = fakePeople): EventsRepository {
+  return createEventsRepository({
+    sql,
+    people: peoplePort,
+    now: () => clock,
+    logger: { log: (event) => logs.push(event) },
+  });
+}
+
+beforeEach(async () => {
+  const runtime = loadRuntime();
+  platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+  app = createPlaintextAppSql(roleUrl(runtime, "app"));
+  direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+  probe = createPlaintextDirectSql(runtime.productOnlyUrl);
+  a1 = await createScope(platform);
+  b1 = await createScope(platform);
+  const secondId = newId();
+  await platform`
+    insert into platform.communities (id, organisation_id, slug, region)
+    values (${secondId}, ${a1.orgId}, ${`scope-${secondId}`}, 'au')
+  `;
+  a2 = { orgId: a1.orgId, communityId: secondId };
+  clock = new Date(T0);
+  logs = [];
+  fakePeople = createFakePeoplePort();
+  repo = build(app, fakePeople);
+});
+
+afterEach(async () => {
+  try {
+    await direct`delete from app.event_rsvps where org_id = any(${[a1.orgId, b1.orgId]}::uuid[])`;
+    await direct`delete from app.events where org_id = any(${[a1.orgId, b1.orgId]}::uuid[])`;
+    await direct`delete from app.persons where org_id = any(${[a1.orgId, b1.orgId]}::uuid[])`;
+    await direct`delete from app.households where org_id = any(${[a1.orgId, b1.orgId]}::uuid[])`;
+    await cleanScope(direct, a1);
+    await cleanScope(direct, b1);
+  } finally {
+    await platform.end({ timeout: 1 });
+    await app.end({ timeout: 1 });
+    await direct.end({ timeout: 1 });
+    await probe.end({ timeout: 1 });
+  }
+});
+
+function tick(ms = 60_000): Date {
+  clock = new Date(clock.getTime() + ms);
+  return clock;
+}
+
+function inRequest<T>(fn: () => Promise<T>): Promise<T> {
+  return withRequest({ requestId: newId() }, fn);
+}
+
+function fields(over: Partial<CreateEventInput> = {}): CreateEventInput {
+  return {
+    title: "Parish Picnic",
+    description: "Bring a plate to share.",
+    categories: ["Community", "Social"],
+    tags: ["family", "outdoor"],
+    startDate: TOMORROW,
+    startTime: "11:30",
+    endDate: TOMORROW,
+    endTime: "14:30",
+    locationType: "physical",
+    address: "12 Church St",
+    city: "Sydney",
+    state: "NSW",
+    postcode: "2000",
+    onlinePlatform: null,
+    meetingLink: null,
+    capacity: 50,
+    requireRsvp: true,
+    externalTicketingUrl: null,
+    videoUrl: null,
+    action: "publish",
+    publishAt: null,
+    timeZone: SYDNEY,
+    ...over,
+  };
+}
+
+interface SeedEvent {
+  id?: string;
+  title?: string;
+  description?: string | null;
+  categories?: string[];
+  tags?: string[];
+  startDate?: string | null;
+  startTime?: string | null;
+  endDate?: string | null;
+  endTime?: string | null;
+  locationType?: EventLocationType;
+  address?: string | null;
+  city?: string | null;
+  state?: string | null;
+  postcode?: string | null;
+  onlinePlatform?: string | null;
+  meetingLink?: string | null;
+  capacity?: number | null;
+  requireRsvp?: boolean;
+  externalTicketingUrl?: string | null;
+  videoUrl?: string | null;
+  status?: EventStoredStatus;
+  publishAt?: Date | null;
+  views?: number;
+  authorUserId?: string;
+  createdAt?: Date;
+  updatedAt?: Date;
+}
+
+async function seedEvent(scope: Scope, o: SeedEvent = {}): Promise<string> {
+  const id = o.id ?? newId();
+  const status: EventStoredStatus = o.status ?? "published";
+  const publishAt = status === "published" ? (o.publishAt ?? clock) : null;
+  const createdAt = o.createdAt ?? clock;
+  const updatedAt = o.updatedAt ?? createdAt;
+  const startDate =
+    o.startDate === undefined ? (status === "draft" ? null : TOMORROW) : o.startDate;
+  const startTime = o.startTime === undefined ? (status === "draft" ? null : "11:30") : o.startTime;
+  const endDate = o.endDate === undefined ? (status === "draft" ? null : TOMORROW) : o.endDate;
+  const endTime = o.endTime === undefined ? (status === "draft" ? null : "14:30") : o.endTime;
+  const description =
+    o.description === undefined ? (status === "draft" ? null : "Seeded event.") : o.description;
+  const categories = o.categories ?? (status === "draft" ? [] : ["Community"]);
+  const tags = o.tags ?? [];
+  const locationType = o.locationType ?? "physical";
+
+  await withAppTransaction(app, scope, async (tx) => {
+    await tx`
+      insert into app.events (
+        org_id, community_id, id, title, description, categories, tags,
+        start_date, start_time, end_date, end_time, location_type,
+        address, city, state, postcode, online_platform, meeting_link,
+        capacity, require_rsvp, external_ticketing_url, video_url,
+        status, publish_at, views, author_user_id, created_at, updated_at
+      ) values (
+        ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid,
+        ${o.title ?? "Seeded Event"}, ${description}, ${categories}::text[], ${tags}::text[],
+        ${startDate}::date, ${startTime}::time, ${endDate}::date, ${endTime}::time,
+        ${locationType},
+        ${o.address === undefined ? (locationType === "online" ? null : "10 Main Rd") : o.address},
+        ${o.city === undefined ? (locationType === "online" ? null : "Sydney") : o.city},
+        ${o.state === undefined ? (locationType === "online" ? null : "NSW") : o.state},
+        ${o.postcode === undefined ? (locationType === "online" ? null : "2000") : o.postcode},
+        ${o.onlinePlatform === undefined ? (locationType === "physical" ? null : "Zoom") : o.onlinePlatform},
+        ${o.meetingLink === undefined ? (locationType === "physical" ? null : "https://example.org/meet") : o.meetingLink},
+        ${o.capacity === undefined ? null : o.capacity},
+        ${o.requireRsvp ?? true},
+        ${o.externalTicketingUrl ?? null},
+        ${o.videoUrl ?? null},
+        ${status}, ${publishAt}, ${o.views ?? 0},
+        ${o.authorUserId ?? ACTOR_A}::uuid, ${createdAt}, ${updatedAt}
+      )
+    `;
+  });
+  return id;
+}
+
+async function seedPerson(
+  scope: Scope,
+  opts: {
+    id?: string;
+    name?: string;
+    email?: string | null;
+    phone?: string | null;
+    kind?: "adult" | "minor" | "hidden" | "foreign";
+    registerInFake?: boolean;
+  } = {},
+): Promise<string> {
+  const personId = opts.id ?? newId();
+  const isMinor = opts.kind === "minor";
+  const givenName = isMinor ? null : "Sam";
+  const familyName = isMinor ? null : "Example";
+
+  if (isMinor) {
+    const householdId = newId();
+    const fakeEnc = Buffer.from("0123456789abcdef0123456789abcdef");
+    await withAppTransaction(direct, scope, async (tx) => {
+      await tx`
+        insert into app.households (id, org_id, community_id)
+        values (${householdId}, ${scope.orgId}, ${scope.communityId})
+      `;
+      await tx`
+        insert into app.persons (
+          id, org_id, community_id, household_id, version, is_minor, age_basis,
+          given_name_restricted, family_name_restricted
+        ) values (
+          ${personId}, ${scope.orgId}, ${scope.communityId}, ${householdId}, 1, true, 'unknown',
+          ${fakeEnc}, ${fakeEnc}
+        )
+      `;
+    });
+  } else {
+    await withAppTransaction(direct, scope, async (tx) => {
+      await tx`
+        insert into app.persons (
+          id, org_id, community_id, version, is_minor, age_basis, given_name, family_name
+        ) values (
+          ${personId}, ${scope.orgId}, ${scope.communityId}, 1, false, 'declared_adult',
+          ${givenName}, ${familyName}
+        )
+      `;
+    });
+  }
+
+  if (opts.registerInFake !== false) {
+    fakePeople.set({
+      id: personId,
+      name: opts.name ?? "Sam Example",
+      email: opts.email === undefined ? `${personId.slice(0, 8)}@example.test` : opts.email,
+      phone: opts.phone === undefined ? "0491 570 001" : opts.phone,
+      kind: opts.kind ?? "adult",
+    });
+  }
+  return personId;
+}
+
+async function seedRsvp(
+  scope: Scope,
+  opts: {
+    id?: string;
+    eventId: string;
+    personId: string;
+    status?: RsvpStatus;
+    createdAt?: Date;
+  },
+): Promise<string> {
+  const id = opts.id ?? newId();
+  const createdAt = opts.createdAt ?? clock;
+  await withAppTransaction(app, scope, async (tx) => {
+    await tx`
+      insert into app.event_rsvps (
+        org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at
+      ) values (
+        ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid,
+        ${opts.eventId}::uuid, ${opts.personId}::uuid, ${opts.status ?? "attending"},
+        ${ACTOR_A}::uuid, ${createdAt}
+      )
+    `;
+  });
+  return id;
+}
+
+async function seedManyEvents(scope: Scope, count: number): Promise<void> {
+  await withAppTransaction(app, scope, async (tx) => {
+    await tx`
+      insert into app.events (
+        org_id, community_id, id, title, description, categories, tags,
+        start_date, start_time, end_date, end_time, location_type,
+        address, city, state, postcode, status, publish_at, views,
+        author_user_id, created_at, updated_at
+      )
+      select
+        ${scope.orgId}::uuid, ${scope.communityId}::uuid, gen_random_uuid(),
+        'Event ' || n, 'Bulk description', array['Community']::text[], array[]::text[],
+        ${TODAY}::date + ((n % 10) * interval '1 day'), '10:00'::time,
+        ${TODAY}::date + ((n % 10) * interval '1 day'), '12:00'::time,
+        'physical', '10 Main Rd', 'Sydney', 'NSW', '2000',
+        'published', ${clock}, 0, ${ACTOR_A}::uuid,
+        ${clock}::timestamptz + (n || ' seconds')::interval, ${clock}
+      from generate_series(1, ${count}::int) as n
+    `;
+  });
+}
+
+async function seedManyRsvps(scope: Scope, eventId: string, count: number): Promise<string[]> {
+  const personRows = await withAppTransaction(direct, scope, async (tx) => {
+    const insertedPersons = await tx<{ id: string }[]>`
+      insert into app.persons (
+        id, org_id, community_id, version, is_minor, age_basis, given_name, family_name
+      )
+      select
+        gen_random_uuid(), ${scope.orgId}::uuid, ${scope.communityId}::uuid, 1,
+        false, 'declared_adult', 'Contact', 'No ' || n
+      from generate_series(1, ${count}::int) as n
+      returning id::text as id
+    `;
+    const personIds = insertedPersons.map((p) => p.id);
+    await tx`
+      insert into app.event_rsvps (
+        org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at
+      )
+      select
+        ${scope.orgId}::uuid, ${scope.communityId}::uuid, gen_random_uuid(),
+        ${eventId}::uuid, p.id, 'attending', ${ACTOR_A}::uuid,
+        ${clock}::timestamptz + (p.ord || ' milliseconds')::interval
+      from unnest(${personIds}::uuid[]) with ordinality as p(id, ord)
+    `;
+    return personIds;
+  });
+
+  for (let i = 0; i < personRows.length; i += 1) {
+    const pid = personRows[i]!;
+    const suffix = String((i % 900) + 100);
+    fakePeople.set({
+      id: pid,
+      name: `Contact ${i + 1}`,
+      email: `contact-${i + 1}@example.test`,
+      phone: `0491 570 ${suffix}`,
+      kind: "adult",
+    });
+  }
+  return personRows;
+}
+
+interface RawEventRow {
+  id: string;
+  org_id: string;
+  community_id: string;
+  title: string;
+  description: string | null;
+  categories: string[];
+  tags: string[];
+  start_date: string | null;
+  start_time: string | null;
+  end_date: string | null;
+  end_time: string | null;
+  location_type: EventLocationType;
+  address: string | null;
+  city: string | null;
+  state: string | null;
+  postcode: string | null;
+  online_platform: string | null;
+  meeting_link: string | null;
+  capacity: number | null;
+  require_rsvp: boolean;
+  external_ticketing_url: string | null;
+  video_url: string | null;
+  status: EventStoredStatus;
+  publish_at: Date | null;
+  views: number;
+  author_user_id: string;
+  created_at: Date;
+  updated_at: Date;
+}
+
+async function rawEvent(id: string): Promise<RawEventRow | undefined> {
+  const rows = await direct<RawEventRow[]>`
+    select id, org_id, community_id, title, description, categories, tags,
+           start_date::text as start_date, to_char(start_time, 'HH24:MI') as start_time,
+           end_date::text as end_date, to_char(end_time, 'HH24:MI') as end_time,
+           location_type, address, city, state, postcode, online_platform, meeting_link,
+           capacity, require_rsvp, external_ticketing_url, video_url,
+           status, publish_at, views, author_user_id, created_at, updated_at
+    from app.events
+    where id = ${id}::uuid
+  `;
+  return rows[0];
+}
+
+interface RawRsvpRow {
+  id: string;
+  org_id: string;
+  community_id: string;
+  event_id: string;
+  person_id: string;
+  status: RsvpStatus;
+  added_by_user_id: string;
+  created_at: Date;
+}
+
+async function rawRsvp(id: string): Promise<RawRsvpRow | undefined> {
+  const rows = await direct<RawRsvpRow[]>`
+    select id, org_id, community_id, event_id, person_id, status, added_by_user_id, created_at
+    from app.event_rsvps
+    where id = ${id}::uuid
+  `;
+  return rows[0];
+}
+
+async function snapshot(): Promise<string> {
+  const events = await direct<{ j: unknown }[]>`
+    select to_jsonb(e) as j from app.events e
+    where org_id = any(${[a1.orgId, b1.orgId]}::uuid[])
+    order by id
+  `;
+  const rsvps = await direct<{ j: unknown }[]>`
+    select to_jsonb(r) as j from app.event_rsvps r
+    where org_id = any(${[a1.orgId, b1.orgId]}::uuid[])
+    order by id
+  `;
+  return JSON.stringify({
+    events: events.map((r) => r.j),
+    rsvps: rsvps.map((r) => r.j),
+  });
+}
+
+async function usageCount(scope: Scope): Promise<number> {
+  const rows = await direct<{ n: string }[]>`
+    select coalesce(sum(success_count), 0)::text as n
+    from app.usage_facts_daily
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and feature_key = 'engagement.events'
+  `;
+  return Number(rows[0]?.n);
+}
+
+function updateOf(item: EventDetail, over: Partial<CreateEventInput> = {}) {
+  const action: EventAction = item.status === "draft" ? "draft" : "publish";
+  return {
+    ...fields({
+      title: item.title,
+      description: item.description,
+      categories: [...item.categories],
+      tags: [...item.tags],
+      startDate: item.startDate,
+      startTime: item.startTime,
+      endDate: item.endDate,
+      endTime: item.endTime,
+      locationType: item.locationType,
+      address: item.address,
+      city: item.city,
+      state: item.state,
+      postcode: item.postcode,
+      onlinePlatform: item.onlinePlatform,
+      meetingLink: item.meetingLink,
+      capacity: item.capacity,
+      requireRsvp: item.requireRsvp,
+      externalTicketingUrl: item.externalTicketingUrl,
+      videoUrl: item.videoUrl,
+      action,
+      publishAt: item.publishAt,
+      timeZone: SYDNEY,
+    }),
+    id: item.id,
+    expectedUpdatedAt: item.updatedAt,
+    ...over,
+  };
+}
+
+function failingEventHook(): EventWriteHooks {
+  return { onCommitting: () => Promise.reject(new Error("audit down")) };
+}
+
+function failingDeleteHook(): EventDeleteHooks {
+  return { onCommitting: () => Promise.reject(new Error("audit down")) };
+}
+
+function failingRsvpHook(): RsvpWriteHooks {
+  return { onCommitting: () => Promise.reject(new Error("audit down")) };
+}
+
+function failingRsvpDeleteHook(): RsvpDeleteHooks {
+  return { onCommitting: () => Promise.reject(new Error("audit down")) };
+}
+
+const SENTINEL_TITLE = "TITLE-" + "SENTINEL";
+const SENTINEL_DESC = "DESC-" + "SENTINEL";
+const SENTINEL_LINK = "https://example.org/link-" + "sentinel";
+const SENTINEL_NAME = "NAME-" + "SENTINEL";
+const SENTINEL_EMAIL = "sentinel@example.test";
+const SENTINEL_PHONE = "0491 570 999";
+
+// ---------------------------------------------------------------------------------------------
+
+describe("round trip, location clearing, and validation", () => {
+  it("round-trips every field through create and get, canonicalising links and clearing inapplicable location fields", async () => {
+    const hybrid = await repo.create(
+      a1,
+      fields({
+        title: "  Hybrid Gathering  ",
+        description: "  Come in person or online.  ",
+        categories: [" Worship ", "worship", "Community"],
+        tags: ["Youth", "youth", "  Easter  "],
+        startDate: TOMORROW,
+        startTime: "09:15",
+        endDate: shift(TOMORROW, 1),
+        endTime: "16:45",
+        locationType: "hybrid",
+        address: "10 Main St",
+        city: "Sydney",
+        state: "NSW",
+        postcode: "2000",
+        onlinePlatform: "Zoom",
+        meetingLink: "https://example.org",
+        capacity: 120,
+        requireRsvp: false,
+        externalTicketingUrl: "https://example.org/tickets?a=1",
+        videoUrl: "https://example.org/watch",
+        action: "publish",
+        publishAt: LATER,
+      }),
+      actorA,
+    );
+
+    expect(hybrid).toEqual({
+      id: hybrid.id,
+      title: "Hybrid Gathering",
+      description: "Come in person or online.",
+      categories: ["Worship", "Community"],
+      tags: ["Youth", "Easter"],
+      status: "scheduled",
+      lifecycle: "upcoming",
+      startDate: TOMORROW,
+      startTime: "09:15",
+      endDate: shift(TOMORROW, 1),
+      endTime: "16:45",
+      locationType: "hybrid",
+      address: "10 Main St",
+      city: "Sydney",
+      state: "NSW",
+      postcode: "2000",
+      onlinePlatform: "Zoom",
+      meetingLink: "https://example.org/",
+      capacity: 120,
+      requireRsvp: false,
+      externalTicketingUrl: "https://example.org/tickets?a=1",
+      videoUrl: "https://example.org/watch",
+      publishAt: LATER,
+      seatsTaken: 0,
+      rsvpTotal: 0,
+      views: 0,
+      authorUserId: ACTOR_A,
+      createdAt: T0,
+      updatedAt: T0,
+    });
+    expect(await repo.get(a1, { id: hybrid.id, timeZone: SYDNEY })).toEqual(hybrid);
+
+    // Online event clears physical address fields on create and update
+    const online = await repo.create(
+      a1,
+      fields({
+        title: "Online Prayer",
+        locationType: "online",
+        address: "Should be cleared",
+        city: "Sydney",
+        state: "NSW",
+        postcode: "2000",
+        onlinePlatform: "Zoom",
+        meetingLink: "https://example.org/zoom",
+      }),
+      actorA,
+    );
+    expect(online).toMatchObject({
+      locationType: "online",
+      address: null,
+      city: null,
+      state: null,
+      postcode: null,
+      onlinePlatform: "Zoom",
+      meetingLink: "https://example.org/zoom",
+    });
+
+    tick();
+    const switchedToPhysical = await repo.update(
+      a1,
+      updateOf(online, {
+        locationType: "physical",
+        address: "55 King St",
+        city: "Parramatta",
+        state: "NSW",
+        postcode: "2150",
+        onlinePlatform: "Zoom",
+        meetingLink: "https://example.org/leftover",
+      }),
+    );
+    expect(switchedToPhysical).toMatchObject({
+      locationType: "physical",
+      address: "55 King St",
+      city: "Parramatta",
+      state: "NSW",
+      postcode: "2150",
+      onlinePlatform: null,
+      meetingLink: null,
+    });
+  });
+
+  it("refuses invalid input before any database write and never accepts views from input", async () => {
+    const badInputs: Partial<CreateEventInput>[] = [
+      { title: "   " },
+      { title: "a".repeat(EVENT_TITLE_MAX + 1) },
+      { meetingLink: "http://example.org/insecure" },
+      { externalTicketingUrl: "http://example.org/tickets" },
+      { videoUrl: "javascript:alert(1)" },
+      { startDate: TOMORROW, endDate: TODAY },
+      { startDate: TODAY, startTime: "14:00", endDate: TODAY, endTime: "13:00" },
+      { capacity: 0 },
+      { capacity: EVENT_CAPACITY_MAX + 1 },
+      { description: null, action: "publish" },
+      { categories: [], action: "publish" },
+      { timeZone: "Mars/Olympus" },
+      { action: "archived" as never },
+    ];
+    for (const over of badInputs) {
+      await expect(repo.create(a1, fields(over), actorA)).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+    }
+    await expect(
+      repo.create({ orgId: "not-a-uuid", communityId: a1.communityId }, fields(), actorA),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(repo.create(a1, fields(), { actorUserId: "not-a-uuid" })).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+
+    const created = await repo.create(a1, { ...fields(), views: 99 } as never, actorA);
+    expect(created.views).toBe(0);
+    expect((await repo.list(a1, { timeZone: SYDNEY })).total).toBe(1);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("isolation and mismatched scope", () => {
+  async function assertCrossScopeBlocked(
+    ownScope: Scope,
+    foreignScope: Scope,
+    label: string,
+  ): Promise<void> {
+    const personOwn = await seedPerson(ownScope, { name: "Own Adult" });
+    const personOwn2 = await seedPerson(ownScope, { name: "Own Adult 2" });
+    const personForeign = await seedPerson(foreignScope, { name: `${label} Adult` });
+
+    const ownEvent = await repo.create(
+      ownScope,
+      fields({ title: "Own Event", categories: ["OwnCat"] }),
+      actorA,
+    );
+    const foreignEvent = await repo.create(
+      foreignScope,
+      fields({ title: `${label} Event`, categories: [`${label}Cat`] }),
+      actorB,
+    );
+    const foreignDraft = await repo.create(
+      foreignScope,
+      fields({ title: `${label} Draft`, action: "draft" }),
+      actorB,
+    );
+
+    const ownRsvp = await repo.addRsvp(
+      ownScope,
+      { eventId: ownEvent.id, personId: personOwn, status: "attending" },
+      actorA,
+    );
+    const foreignRsvp = await repo.addRsvp(
+      foreignScope,
+      { eventId: foreignEvent.id, personId: personForeign, status: "attending" },
+      actorB,
+    );
+
+    // Positive controls on ownScope
+    expect((await repo.get(ownScope, { id: ownEvent.id, timeZone: SYDNEY })).id).toBe(ownEvent.id);
+    expect((await repo.view(ownScope, { id: ownEvent.id, timeZone: SYDNEY })).views).toBe(1);
+    expect((await repo.list(ownScope, { timeZone: SYDNEY })).events.map((e) => e.id)).toEqual([
+      ownEvent.id,
+    ]);
+    expect((await repo.list(ownScope, { timeZone: SYDNEY })).categories).toEqual(["OwnCat"]);
+    expect((await repo.listForExport(ownScope, { timeZone: SYDNEY })).map((e) => e.title)).toEqual([
+      "Own Event",
+    ]);
+    expect(
+      (
+        await repo.listRsvps(ownScope, {
+          eventId: ownEvent.id,
+          timeZone: SYDNEY,
+          actorUserId: ACTOR_A,
+        })
+      ).rsvps.map((r) => r.id),
+    ).toEqual([ownRsvp.id]);
+    expect(
+      await repo.listRsvpsForExport(ownScope, {
+        eventId: ownEvent.id,
+        timeZone: SYDNEY,
+        actorUserId: ACTOR_A,
+      }),
+    ).toHaveLength(1);
+    tick();
+    const updatedOwn = await repo.update(
+      ownScope,
+      updateOf(await repo.get(ownScope, { id: ownEvent.id, timeZone: SYDNEY }), {
+        title: "Own Updated",
+      }),
+    );
+    const copyOwn = await repo.duplicate(ownScope, { id: ownEvent.id, timeZone: SYDNEY }, actorA);
+    expect(copyOwn.status).toBe("draft");
+    tick();
+    const unpublishedOwn = await repo.unpublish(ownScope, {
+      id: updatedOwn.id,
+      expectedUpdatedAt: updatedOwn.updatedAt,
+      timeZone: SYDNEY,
+    });
+    expect(unpublishedOwn.status).toBe("draft");
+    const extraRsvp = await repo
+      .addRsvp(ownScope, { eventId: copyOwn.id, personId: personOwn2, status: "pending" }, actorA)
+      .catch((e) => e);
+    expect(extraRsvp).toMatchObject({ code: "not_open" });
+    await repo.deleteRsvp(ownScope, { eventId: ownEvent.id, rsvpId: ownRsvp.id });
+    await repo.delete(ownScope, { id: copyOwn.id });
+
+    // Cross-scope attempts from ownScope targeting foreignScope's rows
+    const foreignRawBefore = await rawEvent(foreignEvent.id);
+    const foreignRsvpBefore = await rawRsvp(foreignRsvp.id);
+
+    await expect(
+      repo.get(ownScope, { id: foreignEvent.id, timeZone: SYDNEY }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      repo.view(ownScope, { id: foreignEvent.id, timeZone: SYDNEY }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      repo.update(ownScope, updateOf(foreignEvent, { title: "Tampered" })),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      repo.unpublish(ownScope, {
+        id: foreignEvent.id,
+        expectedUpdatedAt: foreignEvent.updatedAt,
+        timeZone: SYDNEY,
+      }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      repo.duplicate(ownScope, { id: foreignEvent.id, timeZone: SYDNEY }, actorA),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(repo.delete(ownScope, { id: foreignEvent.id })).rejects.toMatchObject({
+      code: "not_found",
+    });
+    await expect(
+      repo.listRsvps(ownScope, {
+        eventId: foreignEvent.id,
+        timeZone: SYDNEY,
+        actorUserId: ACTOR_A,
+      }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      repo.listRsvpsForExport(ownScope, {
+        eventId: foreignEvent.id,
+        timeZone: SYDNEY,
+        actorUserId: ACTOR_A,
+      }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      repo.addRsvp(
+        ownScope,
+        { eventId: foreignEvent.id, personId: personOwn, status: "attending" },
+        actorA,
+      ),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      repo.deleteRsvp(ownScope, { eventId: foreignEvent.id, rsvpId: foreignRsvp.id }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(
+      repo.deleteRsvp(ownScope, { eventId: ownEvent.id, rsvpId: foreignRsvp.id }),
+    ).rejects.toMatchObject({ code: "not_found" });
+
+    // List and export never include foreign rows
+    const listedIds = (await repo.list(ownScope, { timeZone: SYDNEY })).events.map((e) => e.id);
+    expect(listedIds).not.toContain(foreignEvent.id);
+    expect(listedIds).not.toContain(foreignDraft.id);
+    expect((await repo.list(ownScope, { timeZone: SYDNEY })).categories).not.toContain(
+      `${label}Cat`,
+    );
+    expect(
+      (await repo.listForExport(ownScope, { timeZone: SYDNEY })).map((e) => e.title),
+    ).not.toContain(`${label} Event`);
+
+    expect(await rawEvent(foreignEvent.id)).toEqual(foreignRawBefore);
+    expect(await rawRsvp(foreignRsvp.id)).toEqual(foreignRsvpBefore);
+  }
+
+  it("pin 37: every event and RSVP repository function isolates organisations (positive control first)", () =>
+    assertCrossScopeBlocked(a1, b1, "OtherOrg"));
+
+  it("pin 38: every event and RSVP repository function isolates communities within an organisation (positive control first)", () =>
+    assertCrossScopeBlocked(a1, a2, "OtherComm"));
+
+  it("pin 39: a mismatched organisation and community pair on the RLS-bypassing connection changes nothing and answers not_found", async () => {
+    const unsafe = build(direct);
+    const pA1 = await seedPerson(a1);
+    const pA2 = await seedPerson(a2);
+    const pB1 = await seedPerson(b1);
+
+    const own = await seedEvent(a1, { title: "Own" });
+    const sameOrgOtherComm = await seedEvent(a2, { title: "OtherComm", status: "published" });
+    const otherOrg = await seedEvent(b1, { title: "OtherOrg", status: "published" });
+
+    const rsvpOwn = await seedRsvp(a1, { eventId: own, personId: pA1 });
+    const rsvpA2 = await seedRsvp(a2, { eventId: sameOrgOtherComm, personId: pA2 });
+    const rsvpB1 = await seedRsvp(b1, { eventId: otherOrg, personId: pB1 });
+
+    // Positive control on bypassing connection
+    expect((await unsafe.get(a1, { id: own, timeZone: SYDNEY })).id).toBe(own);
+    expect(
+      (
+        await unsafe.listRsvps(a1, { eventId: own, timeZone: SYDNEY, actorUserId: ACTOR_A })
+      ).rsvps.map((r) => r.id),
+    ).toEqual([rsvpOwn]);
+
+    const mismatches: { scope: Scope; eventId: string; rsvpId: string; version: Date }[] = [
+      {
+        scope: { orgId: a1.orgId, communityId: b1.communityId },
+        eventId: otherOrg,
+        rsvpId: rsvpB1,
+        version: (await rawEvent(otherOrg))!.updated_at,
+      },
+      {
+        scope: a1,
+        eventId: sameOrgOtherComm,
+        rsvpId: rsvpA2,
+        version: (await rawEvent(sameOrgOtherComm))!.updated_at,
+      },
+      {
+        scope: { orgId: b1.orgId, communityId: a2.communityId },
+        eventId: sameOrgOtherComm,
+        rsvpId: rsvpA2,
+        version: (await rawEvent(sameOrgOtherComm))!.updated_at,
+      },
+    ];
+
+    const before = await snapshot();
+    tick();
+    for (const { scope, eventId, rsvpId, version } of mismatches) {
+      await expect(unsafe.get(scope, { id: eventId, timeZone: SYDNEY })).rejects.toMatchObject({
+        code: "not_found",
+      });
+      await expect(unsafe.view(scope, { id: eventId, timeZone: SYDNEY })).rejects.toMatchObject({
+        code: "not_found",
+      });
+      await expect(
+        unsafe.update(scope, {
+          ...fields({ title: "Tampered" }),
+          id: eventId,
+          expectedUpdatedAt: version,
+        }),
+      ).rejects.toMatchObject({ code: "not_found" });
+      await expect(
+        unsafe.unpublish(scope, { id: eventId, expectedUpdatedAt: version, timeZone: SYDNEY }),
+      ).rejects.toMatchObject({ code: "not_found" });
+      await expect(
+        unsafe.duplicate(scope, { id: eventId, timeZone: SYDNEY }, actorA),
+      ).rejects.toMatchObject({ code: "not_found" });
+      await expect(unsafe.delete(scope, { id: eventId })).rejects.toMatchObject({
+        code: "not_found",
+      });
+      await expect(
+        unsafe.listRsvps(scope, { eventId, timeZone: SYDNEY, actorUserId: ACTOR_A }),
+      ).rejects.toMatchObject({ code: "not_found" });
+      await expect(
+        unsafe.listRsvpsForExport(scope, { eventId, timeZone: SYDNEY, actorUserId: ACTOR_A }),
+      ).rejects.toMatchObject({ code: "not_found" });
+      await expect(
+        unsafe.addRsvp(scope, { eventId, personId: pA1, status: "attending" }, actorA),
+      ).rejects.toMatchObject({ code: "not_found" });
+      await expect(unsafe.deleteRsvp(scope, { eventId, rsvpId })).rejects.toMatchObject({
+        code: "not_found",
+      });
+    }
+    expect(await snapshot()).toBe(before);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("paging, filters, stats, and order", () => {
+  it("pin 40: server paging returns 25 events and 50 RSVPs per page with exact totals", async () => {
+    await seedManyEvents(a1, 61);
+    const p1 = await repo.list(a1, { timeZone: SYDNEY });
+    expect(p1.page).toBe(1);
+    expect(p1.pageSize).toBe(25);
+    expect(p1.pageSize).toBe(EVENT_PAGE_SIZE);
+    expect(p1.total).toBe(61);
+    expect(p1.events).toHaveLength(25);
+
+    const p2 = await repo.list(a1, { timeZone: SYDNEY, page: 2 });
+    expect(p2.events).toHaveLength(25);
+    const p3 = await repo.list(a1, { timeZone: SYDNEY, page: 3 });
+    expect(p3.events).toHaveLength(11);
+    const p4 = await repo.list(a1, { timeZone: SYDNEY, page: 4 });
+    expect(p4.events).toEqual([]);
+    expect(p4.total).toBe(61);
+    const pFar = await repo.list(a1, { timeZone: SYDNEY, page: 99_999 });
+    expect(pFar.events).toEqual([]);
+    expect(new Set([...p1.events, ...p2.events, ...p3.events].map((e) => e.id)).size).toBe(61);
+
+    await expect(repo.list(a1, { timeZone: SYDNEY, page: 0 })).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+    await expect(repo.list(a1, { timeZone: SYDNEY, page: 1.5 })).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+
+    // Report paging: 120 RSVPs -> 50, 50, 20
+    const ev = await seedEvent(a1, { title: "Paged RSVPs" });
+    await seedManyRsvps(a1, ev, 120);
+    const r1 = await repo.listRsvps(a1, { eventId: ev, timeZone: SYDNEY, actorUserId: ACTOR_A });
+    expect(r1.page).toBe(1);
+    expect(r1.pageSize).toBe(50);
+    expect(r1.pageSize).toBe(RSVP_PAGE_SIZE);
+    expect(r1.total).toBe(120);
+    expect(r1.rsvps).toHaveLength(50);
+
+    const r2 = await repo.listRsvps(a1, {
+      eventId: ev,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+      page: 2,
+    });
+    expect(r2.rsvps).toHaveLength(50);
+    const r3 = await repo.listRsvps(a1, {
+      eventId: ev,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+      page: 3,
+    });
+    expect(r3.rsvps).toHaveLength(20);
+    const r4 = await repo.listRsvps(a1, {
+      eventId: ev,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+      page: 4,
+    });
+    expect(r4.rsvps).toEqual([]);
+    expect(r4.total).toBe(120);
+    expect(new Set([...r1.rsvps, ...r2.rsvps, ...r3.rsvps].map((r) => r.id)).size).toBe(120);
+
+    await expect(
+      repo.listRsvps(a1, { eventId: ev, timeZone: SYDNEY, actorUserId: ACTOR_A, page: 0 }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
+  it("pin 41: search escapes wildcards, category matches element, and status and lifecycle filters agree with domain over 14 rows", async () => {
+    // 1. Search wildcards
+    const pct = await seedEvent(a1, { title: "Discount 50% off", categories: ["Music & Arts"] });
+    const underscore = await seedEvent(a1, { title: "Room a_b", categories: ["Music"] });
+    const slash = await seedEvent(a1, { title: "Path c\\d", categories: ["Arts"] });
+    await seedEvent(a1, { title: "Discount 5000 off", categories: ["Other"] });
+    await seedEvent(a1, { title: "Room axb" });
+    await seedEvent(a1, { title: "Path cd" });
+
+    expect(
+      (await repo.list(a1, { timeZone: SYDNEY, search: "50%" })).events.map((e) => e.id),
+    ).toEqual([pct]);
+    expect(
+      (await repo.list(a1, { timeZone: SYDNEY, search: "a_b" })).events.map((e) => e.id),
+    ).toEqual([underscore]);
+    expect(
+      (await repo.list(a1, { timeZone: SYDNEY, search: "c\\d" })).events.map((e) => e.id),
+    ).toEqual([slash]);
+    expect(
+      (await repo.list(a1, { timeZone: SYDNEY, search: "DISCOUNT 50%" })).events.map((e) => e.id),
+    ).toEqual([pct]);
+    expect((await repo.list(a1, { timeZone: SYDNEY, search: "   " })).total).toBe(6);
+
+    // 2. Category exact element match
+    const catHit = await repo.list(a1, { timeZone: SYDNEY, category: "Music & Arts" });
+    expect(catHit.events.map((e) => e.id)).toEqual([pct]);
+    expect(catHit.categories).toEqual(["Arts", "Community", "Music", "Music & Arts", "Other"]);
+    expect((await repo.list(a1, { timeZone: SYDNEY, category: "Art" })).total).toBe(0);
+
+    // Clear fixtures before the 14-row SQL vs domain agreement test
+    await direct`delete from app.events where org_id = ${a1.orgId}::uuid`;
+
+    interface SpecRow {
+      name: string;
+      status: EventStoredStatus;
+      publishAt: Date | null;
+      startDate: string | null;
+      endDate: string | null;
+    }
+
+    const fixture: SpecRow[] = [
+      { name: "draft-null", status: "draft", publishAt: null, startDate: null, endDate: null },
+      {
+        name: "draft-future",
+        status: "draft",
+        publishAt: null,
+        startDate: TOMORROW,
+        endDate: TOMORROW,
+      },
+      {
+        name: "draft-past",
+        status: "draft",
+        publishAt: null,
+        startDate: YESTERDAY,
+        endDate: YESTERDAY,
+      },
+      {
+        name: "sched-upcoming",
+        status: "published",
+        publishAt: ONE_MS_AFTER,
+        startDate: TOMORROW,
+        endDate: shift(TODAY, 2),
+      },
+      {
+        name: "sched-ongoing-start-today",
+        status: "published",
+        publishAt: LATER,
+        startDate: TODAY,
+        endDate: TOMORROW,
+      },
+      {
+        name: "sched-ongoing-end-today",
+        status: "published",
+        publishAt: LATER,
+        startDate: YESTERDAY,
+        endDate: TODAY,
+      },
+      {
+        name: "sched-completed",
+        status: "published",
+        publishAt: LATER,
+        startDate: shift(TODAY, -3),
+        endDate: YESTERDAY,
+      },
+      {
+        name: "pub-exact-t0-upcoming",
+        status: "published",
+        publishAt: T0,
+        startDate: TOMORROW,
+        endDate: TOMORROW,
+      },
+      {
+        name: "pub-1ms-before-upcoming",
+        status: "published",
+        publishAt: ONE_MS_BEFORE,
+        startDate: shift(TODAY, 5),
+        endDate: shift(TODAY, 6),
+      },
+      {
+        name: "pub-ongoing-single-today",
+        status: "published",
+        publishAt: EARLIER,
+        startDate: TODAY,
+        endDate: TODAY,
+      },
+      {
+        name: "pub-ongoing-end-today",
+        status: "published",
+        publishAt: EARLIER,
+        startDate: shift(TODAY, -2),
+        endDate: TODAY,
+      },
+      {
+        name: "pub-ongoing-start-today",
+        status: "published",
+        publishAt: EARLIER,
+        startDate: TODAY,
+        endDate: TOMORROW,
+      },
+      {
+        name: "pub-completed-span",
+        status: "published",
+        publishAt: EARLIER,
+        startDate: shift(TODAY, -2),
+        endDate: YESTERDAY,
+      },
+      {
+        name: "pub-completed-single",
+        status: "published",
+        publishAt: EARLIER,
+        startDate: YESTERDAY,
+        endDate: YESTERDAY,
+      },
+    ];
+    expect(fixture).toHaveLength(14);
+
+    const byId = new Map<string, SpecRow>();
+    for (const row of fixture) {
+      const id = await seedEvent(a1, { title: row.name, ...row });
+      byId.set(id, row);
+    }
+
+    const domainStatus = (r: SpecRow): EventStatus =>
+      eventStatus({ status: r.status, publishAt: r.publishAt }, T0);
+    const domainLifecycle = (r: SpecRow): EventLifecycle | null =>
+      eventLifecycle({ startDate: r.startDate, endDate: r.endDate }, domainStatus(r), TODAY);
+
+    // Every status filter agrees with eventStatus
+    for (const status of EVENT_STATUSES) {
+      const expected = [...byId.entries()]
+        .filter(([, row]) => domainStatus(row) === status)
+        .map(([id]) => id)
+        .sort();
+      expect(expected.length).toBeGreaterThan(0);
+      const listed = await repo.list(a1, { timeZone: SYDNEY, status });
+      expect(listed.events.map((e) => e.id).sort()).toEqual(expected);
+      expect(listed.total).toBe(expected.length);
+      const exported = await repo.listForExport(a1, { timeZone: SYDNEY, status });
+      expect(exported).toHaveLength(expected.length);
+    }
+
+    // Every lifecycle filter agrees with eventLifecycle (drafts excluded)
+    for (const lifecycle of EVENT_LIFECYCLES) {
+      const expected = [...byId.entries()]
+        .filter(([, row]) => domainLifecycle(row) === lifecycle)
+        .map(([id]) => id)
+        .sort();
+      expect(expected.length).toBeGreaterThan(0);
+      const listed = await repo.list(a1, { timeZone: SYDNEY, lifecycle });
+      expect(listed.events.map((e) => e.id).sort()).toEqual(expected);
+      expect(listed.total).toBe(expected.length);
+      for (const ev of listed.events) {
+        expect(ev.status).not.toBe("draft");
+      }
+      const exported = await repo.listForExport(a1, { timeZone: SYDNEY, lifecycle });
+      expect(exported).toHaveLength(expected.length);
+    }
+
+    // Combined status + lifecycle filters
+    for (const status of EVENT_STATUSES) {
+      for (const lifecycle of EVENT_LIFECYCLES) {
+        const expected = [...byId.entries()]
+          .filter(([, row]) => domainStatus(row) === status && domainLifecycle(row) === lifecycle)
+          .map(([id]) => id)
+          .sort();
+        const listed = await repo.list(a1, { timeZone: SYDNEY, status, lifecycle });
+        expect(listed.events.map((e) => e.id).sort()).toEqual(expected);
+        expect(listed.total).toBe(expected.length);
+      }
+    }
+
+    // Every row in unfiltered list matches domain status and lifecycle
+    const all = await repo.list(a1, { timeZone: SYDNEY });
+    expect(all.total).toBe(14);
+    for (const ev of all.events) {
+      const specRow = byId.get(ev.id)!;
+      expect(ev.status).toBe(domainStatus(specRow));
+      expect(ev.lifecycle).toBe(domainLifecycle(specRow));
+    }
+
+    await expect(
+      repo.list(a1, { timeZone: SYDNEY, status: "archived" as never }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      repo.list(a1, { timeZone: SYDNEY, lifecycle: "past" as never }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
+  it("pin 42: stats count the whole community with a filter set and Upcoming is not capped at 5", async () => {
+    for (let i = 0; i < 12; i += 1) {
+      await seedEvent(a1, {
+        title: `Upcoming ${i}`,
+        categories: i === 0 ? ["Target"] : ["Other"],
+        startDate: TOMORROW,
+        endDate: TOMORROW,
+        status: "published",
+        publishAt: i % 4 === 0 ? LATER : EARLIER,
+      });
+    }
+    await seedEvent(a1, { title: "Draft 1", status: "draft", categories: [] });
+    await seedEvent(a1, { title: "Draft 2", status: "draft", categories: [] });
+    await seedEvent(a1, {
+      title: "Ongoing 1",
+      startDate: TODAY,
+      endDate: TODAY,
+      categories: ["Other"],
+    });
+    await seedEvent(a1, {
+      title: "Completed 1",
+      startDate: YESTERDAY,
+      endDate: YESTERDAY,
+      categories: ["Other"],
+    });
+    // Foreign scopes must not affect a1 stats
+    await seedEvent(a2, { title: "A2 Upcoming", startDate: TOMORROW, endDate: TOMORROW });
+    await seedEvent(b1, { title: "B1 Upcoming", startDate: TOMORROW, endDate: TOMORROW });
+
+    const filtered = await repo.list(a1, {
+      timeZone: SYDNEY,
+      category: "Target",
+      status: "scheduled",
+      lifecycle: "upcoming",
+      search: "Upcoming 0",
+    });
+    expect(filtered.total).toBe(1);
+    expect(filtered.stats).toEqual({
+      total: 16,
+      upcoming: 12,
+      draft: 2,
+      completed: 1,
+    });
+    expect((await repo.list(a1, { timeZone: SYDNEY })).stats).toEqual(filtered.stats);
+  });
+
+  it("pin 43: order sorts drafts with no date first, then start date, start time, and creation", async () => {
+    const draftNoDateOlder = await seedEvent(a1, {
+      title: "Draft no date older",
+      status: "draft",
+      startDate: null,
+      endDate: null,
+      createdAt: EARLIER,
+    });
+    const draftNoDateNewer = await seedEvent(a1, {
+      title: "Draft no date newer",
+      status: "draft",
+      startDate: null,
+      endDate: null,
+      createdAt: T0,
+    });
+    const futureLateTime = await seedEvent(a1, {
+      title: "Future 18:00",
+      startDate: shift(TODAY, 3),
+      startTime: "18:00",
+      endDate: shift(TODAY, 3),
+      endTime: "19:00",
+      createdAt: EARLIER,
+    });
+    const futureEarlyTime = await seedEvent(a1, {
+      title: "Future 09:00",
+      startDate: shift(TODAY, 3),
+      startTime: "09:00",
+      endDate: shift(TODAY, 3),
+      endTime: "10:00",
+      createdAt: T0,
+    });
+    const futureNullTime = await seedEvent(a1, {
+      title: "Future null time",
+      startDate: shift(TODAY, 3),
+      startTime: null,
+      endDate: shift(TODAY, 3),
+      endTime: null,
+      createdAt: T0,
+    });
+    const tomorrowCreatedLater = await seedEvent(a1, {
+      title: "Tomorrow created later",
+      startDate: TOMORROW,
+      startTime: "10:00",
+      endDate: TOMORROW,
+      endTime: "11:00",
+      createdAt: T0,
+    });
+    const tomorrowCreatedEarlier = await seedEvent(a1, {
+      title: "Tomorrow created earlier",
+      startDate: TOMORROW,
+      startTime: "10:00",
+      endDate: TOMORROW,
+      endTime: "11:00",
+      createdAt: EARLIER,
+    });
+
+    const expectedOrder = [
+      draftNoDateNewer,
+      draftNoDateOlder,
+      futureLateTime,
+      futureEarlyTime,
+      futureNullTime,
+      tomorrowCreatedLater,
+      tomorrowCreatedEarlier,
+    ];
+    const listed = await repo.list(a1, { timeZone: SYDNEY });
+    expect(listed.events.map((e) => e.id)).toEqual(expectedOrder);
+    const exported = await repo.listForExport(a1, { timeZone: SYDNEY });
+    expect(exported.map((e) => e.title)).toEqual([
+      "Draft no date newer",
+      "Draft no date older",
+      "Future 18:00",
+      "Future 09:00",
+      "Future null time",
+      "Tomorrow created later",
+      "Tomorrow created earlier",
+    ]);
+  });
+
+  it("listForExport returns all matching rows without paging and refuses more than 5,000 rows", async () => {
+    await seedManyEvents(a1, 60);
+    const exported = await repo.listForExport(a1, { timeZone: SYDNEY });
+    expect(exported).toHaveLength(60);
+
+    expect(EVENT_EXPORT_MAX).toBe(5_000);
+    await seedManyEvents(a1, EVENT_EXPORT_MAX - 60 + 1);
+    await expect(repo.listForExport(a1, { timeZone: SYDNEY })).rejects.toMatchObject({
+      code: "too_many_rows",
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("views, update, unpublish, duplicate, and locking", () => {
+  it("pin 44: views increments only on view in its scope without touching updated_at, while get, list and export count nothing", async () => {
+    const created = await repo.create(a1, fields({ title: "Viewed" }), actorA);
+    const otherComm = await seedEvent(a2, { title: "A2", views: 4 });
+    const otherOrg = await seedEvent(b1, { title: "B1", views: 5 });
+
+    await repo.get(a1, { id: created.id, timeZone: SYDNEY });
+    await repo.list(a1, { timeZone: SYDNEY });
+    await repo.listForExport(a1, { timeZone: SYDNEY });
+    expect((await rawEvent(created.id))?.views).toBe(0);
+
+    tick();
+    expect((await repo.view(a1, { id: created.id, timeZone: SYDNEY })).views).toBe(1);
+    expect((await repo.view(a1, { id: created.id, timeZone: SYDNEY })).views).toBe(2);
+    const stored = await rawEvent(created.id);
+    expect(stored?.views).toBe(2);
+    expect(stored?.updated_at).toEqual(T0);
+
+    await expect(repo.view(a1, { id: otherComm, timeZone: SYDNEY })).rejects.toMatchObject({
+      code: "not_found",
+    });
+    await expect(repo.view(a1, { id: otherOrg, timeZone: SYDNEY })).rejects.toMatchObject({
+      code: "not_found",
+    });
+
+    const unsafe = build(direct);
+    await expect(
+      unsafe.view(
+        { orgId: a1.orgId, communityId: b1.communityId },
+        { id: otherOrg, timeZone: SYDNEY },
+      ),
+    ).rejects.toMatchObject({ code: "not_found" });
+    await expect(unsafe.view(a1, { id: otherComm, timeZone: SYDNEY })).rejects.toMatchObject({
+      code: "not_found",
+    });
+
+    expect((await rawEvent(otherComm))?.views).toBe(4);
+    expect((await rawEvent(otherOrg))?.views).toBe(5);
+  });
+
+  it("pin 45: update refuses a stale version and a no-op writes nothing", async () => {
+    const created = await repo.create(a1, fields({ title: "Initial" }), actorA);
+    const staleVersion = created.updatedAt;
+    const beforeNoOp = await rawEvent(created.id);
+
+    tick();
+    let calls = 0;
+    const unchanged = await repo.update(a1, updateOf(created), {
+      onCommitting: () => {
+        calls += 1;
+        return Promise.resolve();
+      },
+    });
+    expect(unchanged.updatedAt).toEqual(T0);
+    expect(calls).toBe(0);
+    expect(await rawEvent(created.id)).toEqual(beforeNoOp);
+
+    tick();
+    const saved = await repo.update(a1, updateOf(created, { title: "Updated" }));
+    expect(saved.title).toBe("Updated");
+    expect(saved.updatedAt).toEqual(clock);
+
+    const afterSave = await rawEvent(created.id);
+    await expect(
+      repo.update(a1, {
+        ...updateOf(saved, { title: "Stale write" }),
+        expectedUpdatedAt: staleVersion,
+      }),
+    ).rejects.toMatchObject({ code: "stale" });
+    expect(await rawEvent(created.id)).toEqual(afterSave);
+  });
+
+  async function competingEventUpdate(id: string): Promise<string> {
+    try {
+      await probe.begin(async (t) => {
+        await t`set local lock_timeout = '200ms'`;
+        await t`update app.events set title = 'Competing' where id = ${id}::uuid`;
+      });
+      return "updated";
+    } catch (error) {
+      return (error as { code?: string }).code ?? "unknown";
+    }
+  }
+
+  it("pin 46: update holds a row lock for the whole read, check and write", async () => {
+    const created = await repo.create(a1, fields({ title: "Locked" }), actorA);
+    tick();
+    let outcome = "never ran";
+    const updated = await repo.update(a1, updateOf(created, { title: "Mine" }), {
+      afterRead: async () => {
+        outcome = await competingEventUpdate(created.id);
+      },
+    });
+    expect(outcome).toBe("55P03");
+    expect(updated.title).toBe("Mine");
+    expect((await rawEvent(created.id))?.title).toBe("Mine");
+  });
+
+  it("pin 47: unpublish holds a row lock for the whole read, check and write", async () => {
+    const created = await repo.create(a1, fields({ title: "Locked" }), actorA);
+    tick();
+    let outcome = "never ran";
+    const unpublished = await repo.unpublish(
+      a1,
+      { id: created.id, expectedUpdatedAt: created.updatedAt, timeZone: SYDNEY },
+      {
+        afterRead: async () => {
+          outcome = await competingEventUpdate(created.id);
+        },
+      },
+    );
+    expect(outcome).toBe("55P03");
+    expect(unpublished.status).toBe("draft");
+    expect((await rawEvent(created.id))?.title).toBe("Locked");
+  });
+
+  it("pin 53: update refuses setting capacity below the seats already taken", async () => {
+    const p1 = await seedPerson(a1);
+    const p2 = await seedPerson(a1);
+    const p3 = await seedPerson(a1);
+    const ev = await repo.create(a1, fields({ capacity: 5 }), actorA);
+    await repo.addRsvp(a1, { eventId: ev.id, personId: p1, status: "attending" }, actorA);
+    await repo.addRsvp(a1, { eventId: ev.id, personId: p2, status: "maybe" }, actorA);
+    // Declined does not count as a seat taken
+    await repo.addRsvp(a1, { eventId: ev.id, personId: p3, status: "declined" }, actorA);
+
+    tick();
+    const raised = await repo.update(a1, updateOf(ev, { capacity: 10 }));
+    expect(raised.capacity).toBe(10);
+    expect(raised.seatsTaken).toBe(2);
+    expect(raised.rsvpTotal).toBe(3);
+
+    const beforeFail = await rawEvent(ev.id);
+    await expect(repo.update(a1, updateOf(raised, { capacity: 1 }))).rejects.toMatchObject({
+      code: "capacity_below_seats",
+    });
+    expect(await rawEvent(ev.id)).toEqual(beforeFail);
+
+    tick();
+    const exact = await repo.update(a1, updateOf(raised, { capacity: 2 }));
+    expect(exact.capacity).toBe(2);
+  });
+
+  it("pin 65: unpublish returns a published or scheduled event to draft, keeps RSVPs, and checks expectedUpdatedAt", async () => {
+    const p1 = await seedPerson(a1);
+    const pub = await repo.create(a1, fields({ title: "Live", action: "publish" }), actorA);
+    const rsvp = await repo.addRsvp(
+      a1,
+      { eventId: pub.id, personId: p1, status: "attending" },
+      actorA,
+    );
+    const staleVersion = pub.updatedAt;
+
+    tick();
+    const renamed = await repo.update(a1, updateOf(pub, { title: "Live 2" }));
+    await expect(
+      repo.unpublish(a1, { id: pub.id, expectedUpdatedAt: staleVersion, timeZone: SYDNEY }),
+    ).rejects.toMatchObject({ code: "stale" });
+    expect((await rawEvent(pub.id))?.status).toBe("published");
+
+    tick();
+    const draft = await repo.unpublish(a1, {
+      id: pub.id,
+      expectedUpdatedAt: renamed.updatedAt,
+      timeZone: SYDNEY,
+    });
+    expect(draft.status).toBe("draft");
+    expect(draft.publishAt).toBeNull();
+    expect(draft.lifecycle).toBeNull();
+    expect(draft.seatsTaken).toBe(1);
+    expect(draft.rsvpTotal).toBe(1);
+    expect(await rawRsvp(rsvp.id)).toBeDefined();
+
+    // Also works on a scheduled event
+    const sched = await repo.create(
+      a1,
+      fields({ title: "Sched", action: "publish", publishAt: LATER }),
+      actorA,
+    );
+    tick();
+    const schedDraft = await repo.unpublish(a1, {
+      id: sched.id,
+      expectedUpdatedAt: sched.updatedAt,
+      timeZone: SYDNEY,
+    });
+    expect(schedDraft.status).toBe("draft");
+    expect(schedDraft.publishAt).toBeNull();
+  });
+
+  it("duplicate produces a draft with truncated title, views 0, actor as author, and no RSVPs", async () => {
+    const p1 = await seedPerson(a1);
+    const source = await repo.create(
+      a1,
+      fields({
+        title: "A".repeat(EVENT_TITLE_MAX),
+        action: "publish",
+        publishAt: LATER,
+      }),
+      actorA,
+    );
+    await repo.view(a1, { id: source.id, timeZone: SYDNEY });
+    await repo.addRsvp(a1, { eventId: source.id, personId: p1, status: "attending" }, actorA);
+
+    tick();
+    const copy = await repo.duplicate(a1, { id: source.id, timeZone: SYDNEY }, actorB);
+    expect(copy.id).not.toBe(source.id);
+    expect(copy.title).toBe(`${"A".repeat(248)} (Copy)`);
+    expect(copy.status).toBe("draft");
+    expect(copy.lifecycle).toBeNull();
+    expect(copy.publishAt).toBeNull();
+    expect(copy.views).toBe(0);
+    expect(copy.seatsTaken).toBe(0);
+    expect(copy.rsvpTotal).toBe(0);
+    expect(copy.authorUserId).toBe(ACTOR_B);
+    expect(copy.createdAt).toEqual(clock);
+    expect(copy.updatedAt).toEqual(clock);
+
+    expect((await rawEvent(source.id))?.views).toBe(1);
+    expect(
+      (await repo.listRsvps(a1, { eventId: copy.id, timeZone: SYDNEY, actorUserId: ACTOR_B }))
+        .total,
+    ).toBe(0);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("RSVPs: capacity, locking, duplicates, limit, contacts, report, and delete", () => {
+  it("pin 48: a full event refuses seat-taking RSVPs, accepts Declined, and unlimited capacity never fills", async () => {
+    const p1 = await seedPerson(a1);
+    const p2 = await seedPerson(a1);
+    const p3 = await seedPerson(a1);
+    const p4 = await seedPerson(a1);
+
+    const capped = await repo.create(a1, fields({ capacity: 2 }), actorA);
+    const r1 = await repo.addRsvp(
+      a1,
+      { eventId: capped.id, personId: p1, status: "attending" },
+      actorA,
+    );
+    await repo.addRsvp(a1, { eventId: capped.id, personId: p2, status: "attending" }, actorA);
+
+    for (const status of ["attending", "maybe", "pending"] as const) {
+      await expect(
+        repo.addRsvp(a1, { eventId: capped.id, personId: p3, status }, actorA),
+      ).rejects.toMatchObject({ code: "full" });
+    }
+
+    // Declined does not take a seat
+    const declined = await repo.addRsvp(
+      a1,
+      { eventId: capped.id, personId: p3, status: "declined" },
+      actorA,
+    );
+    expect(declined.status).toBe("declined");
+
+    // Deleting a seat-taking RSVP frees a seat
+    await repo.deleteRsvp(a1, { eventId: capped.id, rsvpId: r1.id });
+    const added = await repo.addRsvp(
+      a1,
+      { eventId: capped.id, personId: p4, status: "attending" },
+      actorA,
+    );
+    expect(added.status).toBe("attending");
+
+    // Null capacity never fills
+    const unlimited = await repo.create(a1, fields({ capacity: null }), actorA);
+    await repo.addRsvp(a1, { eventId: unlimited.id, personId: p1, status: "attending" }, actorA);
+    await repo.addRsvp(a1, { eventId: unlimited.id, personId: p2, status: "maybe" }, actorA);
+    await repo.addRsvp(a1, { eventId: unlimited.id, personId: p3, status: "pending" }, actorA);
+    expect((await repo.get(a1, { id: unlimited.id, timeZone: SYDNEY })).seatsTaken).toBe(3);
+  });
+
+  it("pin 49: addRsvp holds a row lock on the event for the whole count-and-insert", async () => {
+    const p1 = await seedPerson(a1);
+    const p2 = await seedPerson(a1);
+    const ev = await repo.create(a1, fields({ capacity: 1 }), actorA);
+
+    let competingOutcome = "never ran";
+    const added = await repo.addRsvp(
+      a1,
+      { eventId: ev.id, personId: p1, status: "attending" },
+      actorA,
+      {
+        afterRead: async () => {
+          try {
+            await probe.begin(async (t) => {
+              await t`set local lock_timeout = '200ms'`;
+              await t`
+                insert into app.event_rsvps (
+                  org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at
+                ) values (
+                  ${a1.orgId}::uuid, ${a1.communityId}::uuid, ${newId()}::uuid,
+                  ${ev.id}::uuid, ${p2}::uuid, 'attending', ${ACTOR_A}::uuid, ${clock}
+                )
+              `;
+            });
+            competingOutcome = "inserted";
+          } catch (error) {
+            competingOutcome = (error as { code?: string }).code ?? "unknown";
+          }
+        },
+      },
+    );
+
+    expect(competingOutcome).toBe("55P03");
+    expect(added.status).toBe("attending");
+    expect((await repo.get(a1, { id: ev.id, timeZone: SYDNEY })).rsvpTotal).toBe(1);
+  });
+
+  it("pin 50: one RSVP per contact per event answers duplicate via on conflict do nothing", async () => {
+    const p1 = await seedPerson(a1);
+    const p2 = await seedPerson(a1);
+    const ev1 = await repo.create(a1, fields({ title: "Event 1" }), actorA);
+    const ev2 = await repo.create(a1, fields({ title: "Event 2" }), actorA);
+
+    // Sequential duplicate reaches on conflict do nothing
+    await repo.addRsvp(a1, { eventId: ev1.id, personId: p1, status: "attending" }, actorA);
+    await expect(
+      repo.addRsvp(a1, { eventId: ev1.id, personId: p1, status: "maybe" }, actorA),
+    ).rejects.toMatchObject({ code: "duplicate" });
+
+    // Same contact on another event and another contact on same event succeed
+    await repo.addRsvp(a1, { eventId: ev2.id, personId: p1, status: "attending" }, actorA);
+    await repo.addRsvp(a1, { eventId: ev1.id, personId: p2, status: "attending" }, actorA);
+
+    // Interleaved duplicate insert via probe blocks on lock (55P03) while add holds lock, then following add answers duplicate
+    const p3 = await seedPerson(a1);
+    let hookOutcome = "never ran";
+    await repo.addRsvp(a1, { eventId: ev1.id, personId: p3, status: "attending" }, actorA, {
+      afterRead: async () => {
+        try {
+          await probe.begin(async (t) => {
+            await t`set local lock_timeout = '200ms'`;
+            await t`
+                insert into app.event_rsvps (
+                  org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at
+                ) values (
+                  ${a1.orgId}::uuid, ${a1.communityId}::uuid, ${newId()}::uuid,
+                  ${ev1.id}::uuid, ${p3}::uuid, 'attending', ${ACTOR_A}::uuid, ${clock}
+                )
+              `;
+          });
+          hookOutcome = "inserted";
+        } catch (error) {
+          hookOutcome = (error as { code?: string }).code ?? "unknown";
+        }
+      },
+    });
+    expect(hookOutcome).toBe("55P03");
+    await expect(
+      repo.addRsvp(a1, { eventId: ev1.id, personId: p3, status: "attending" }, actorA),
+    ).rejects.toMatchObject({ code: "duplicate" });
+  });
+
+  it("pin 51: addRsvp enforces the 5,000 RSVP limit per event and accepts after a delete", async () => {
+    expect(RSVP_LIMIT).toBe(5_000);
+    const ev = await seedEvent(a1, { title: "Huge Event", capacity: null });
+    await seedManyRsvps(a1, ev, RSVP_LIMIT);
+    const extra = await seedPerson(a1, { name: "Extra Contact" });
+
+    await expect(
+      repo.addRsvp(a1, { eventId: ev, personId: extra, status: "attending" }, actorA),
+    ).rejects.toMatchObject({ code: "limit" });
+
+    const page = await repo.listRsvps(a1, { eventId: ev, timeZone: SYDNEY, actorUserId: ACTOR_A });
+    const victimId = page.rsvps[0]!.id;
+    await repo.deleteRsvp(a1, { eventId: ev, rsvpId: victimId });
+
+    const added = await repo.addRsvp(
+      a1,
+      { eventId: ev, personId: extra, status: "attending" },
+      actorA,
+    );
+    expect(added.name).toBe("Extra Contact");
+  }, 60_000);
+
+  it("pin 52: addRsvp refuses a draft event with not_open and accepts a scheduled event", async () => {
+    const p1 = await seedPerson(a1);
+    const draft = await repo.create(a1, fields({ title: "Draft", action: "draft" }), actorA);
+    await expect(
+      repo.addRsvp(a1, { eventId: draft.id, personId: p1, status: "attending" }, actorA),
+    ).rejects.toMatchObject({ code: "not_open" });
+
+    const scheduled = await repo.create(
+      a1,
+      fields({ title: "Scheduled", action: "publish", publishAt: LATER }),
+      actorA,
+    );
+    expect(scheduled.status).toBe("scheduled");
+    const added = await repo.addRsvp(
+      a1,
+      { eventId: scheduled.id, personId: p1, status: "attending" },
+      actorA,
+    );
+    expect(added.status).toBe("attending");
+  });
+
+  it("pin 54: delete removes the event and its RSVPs in one transaction and leaves other events untouched", async () => {
+    const p1 = await seedPerson(a1);
+    const p2 = await seedPerson(a1);
+    const ev1 = await repo.create(a1, fields({ title: "To Delete" }), actorA);
+    const ev2 = await repo.create(a1, fields({ title: "Keep" }), actorA);
+
+    const r1 = await repo.addRsvp(
+      a1,
+      { eventId: ev1.id, personId: p1, status: "attending" },
+      actorA,
+    );
+    const r2 = await repo.addRsvp(a1, { eventId: ev1.id, personId: p2, status: "maybe" }, actorA);
+    const rKeep = await repo.addRsvp(
+      a1,
+      { eventId: ev2.id, personId: p1, status: "attending" },
+      actorA,
+    );
+
+    expect(await repo.delete(a1, { id: ev1.id })).toEqual({ deleted: 1 });
+    expect(await rawEvent(ev1.id)).toBeUndefined();
+    expect(await rawRsvp(r1.id)).toBeUndefined();
+    expect(await rawRsvp(r2.id)).toBeUndefined();
+
+    expect(await rawEvent(ev2.id)).toBeDefined();
+    expect(await rawRsvp(rKeep.id)).toBeDefined();
+
+    await expect(repo.delete(a1, { id: randomUUID() })).rejects.toMatchObject({
+      code: "not_found",
+    });
+  });
+
+  it("pin 55: deleteRsvp is scoped to the event, community and organisation", async () => {
+    const p1 = await seedPerson(a1);
+    const pA2 = await seedPerson(a2);
+    const pB1 = await seedPerson(b1);
+
+    const ev1 = await repo.create(a1, fields({ title: "Event 1" }), actorA);
+    const ev2 = await repo.create(a1, fields({ title: "Event 2" }), actorA);
+    const evA2 = await repo.create(a2, fields({ title: "A2 Event" }), actorA);
+    const evB1 = await repo.create(b1, fields({ title: "B1 Event" }), actorB);
+
+    const r1 = await repo.addRsvp(
+      a1,
+      { eventId: ev1.id, personId: p1, status: "attending" },
+      actorA,
+    );
+    const r2 = await repo.addRsvp(
+      a1,
+      { eventId: ev2.id, personId: p1, status: "attending" },
+      actorA,
+    );
+    const rA2 = await repo.addRsvp(
+      a2,
+      { eventId: evA2.id, personId: pA2, status: "attending" },
+      actorA,
+    );
+    const rB1 = await repo.addRsvp(
+      b1,
+      { eventId: evB1.id, personId: pB1, status: "attending" },
+      actorB,
+    );
+
+    // Wrong event in the same community
+    await expect(repo.deleteRsvp(a1, { eventId: ev1.id, rsvpId: r2.id })).rejects.toMatchObject({
+      code: "not_found",
+    });
+    expect(await rawRsvp(r2.id)).toBeDefined();
+
+    // Other community and other org
+    await expect(repo.deleteRsvp(a1, { eventId: evA2.id, rsvpId: rA2.id })).rejects.toMatchObject({
+      code: "not_found",
+    });
+    await expect(repo.deleteRsvp(a1, { eventId: evB1.id, rsvpId: rB1.id })).rejects.toMatchObject({
+      code: "not_found",
+    });
+
+    // Mismatched pair on RLS-bypassing connection
+    const unsafe = build(direct);
+    await expect(unsafe.deleteRsvp(a1, { eventId: evA2.id, rsvpId: rA2.id })).rejects.toMatchObject(
+      { code: "not_found" },
+    );
+    await expect(
+      unsafe.deleteRsvp(
+        { orgId: a1.orgId, communityId: b1.communityId },
+        { eventId: evB1.id, rsvpId: rB1.id },
+      ),
+    ).rejects.toMatchObject({ code: "not_found" });
+    expect(await rawRsvp(rA2.id)).toBeDefined();
+    expect(await rawRsvp(rB1.id)).toBeDefined();
+
+    // Positive control deletes own RSVP
+    expect(await repo.deleteRsvp(a1, { eventId: ev1.id, rsvpId: r1.id })).toEqual({ deleted: 1 });
+    expect(await rawRsvp(r1.id)).toBeUndefined();
+  });
+
+  it("pin 56: minor, hidden and foreign contacts are refused as not_found and a removed contact reads as removed", async () => {
+    const ev = await repo.create(a1, fields({ title: "Contacts Check" }), actorA);
+    const minorId = await seedPerson(a1, { name: "Ava Testchild, 4", kind: "minor" });
+    const hiddenId = await seedPerson(a1, { name: "Hidden Contact", kind: "hidden" });
+    const foreignId = await seedPerson(a2, { name: "Foreign Contact", kind: "foreign" });
+    const unknownId = randomUUID();
+
+    for (const id of [minorId, hiddenId, foreignId, unknownId]) {
+      await expect(
+        repo.addRsvp(a1, { eventId: ev.id, personId: id, status: "attending" }, actorA),
+      ).rejects.toMatchObject({ code: "not_found" });
+    }
+    expect((await repo.get(a1, { id: ev.id, timeZone: SYDNEY })).rsvpTotal).toBe(0);
+    const logText = JSON.stringify(logs);
+    expect(logText).not.toContain("Ava Testchild");
+
+    // Adult added, then removed from the directory (port returns absent)
+    const adultId = await seedPerson(a1, {
+      name: "Sam Example",
+      email: "sam@example.test",
+      phone: "0491 570 111",
+    });
+    await repo.addRsvp(a1, { eventId: ev.id, personId: adultId, status: "attending" }, actorA);
+    fakePeople.remove(adultId);
+
+    const listed = await repo.listRsvps(a1, {
+      eventId: ev.id,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(listed.stats).toEqual({
+      total: 1,
+      attending: 1,
+      pending: 0,
+      maybe: 0,
+      declined: 0,
+      seatsLeft: 49,
+    });
+    expect(listed.rsvps).toEqual([
+      {
+        id: listed.rsvps[0]!.id,
+        kind: "removed",
+        name: null,
+        email: null,
+        phone: null,
+        status: "attending",
+        appliedAt: TODAY,
+      },
+    ]);
+
+    const exported = await repo.listRsvpsForExport(a1, {
+      eventId: ev.id,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(exported).toEqual([
+      {
+        kind: "removed",
+        name: null,
+        email: null,
+        phone: null,
+        status: "attending",
+        appliedAt: TODAY,
+      },
+    ]);
+  });
+
+  it("pin 57: addRsvp calls adultContacts with lock share", async () => {
+    const ev = await repo.create(a1, fields({ title: "Lock Share" }), actorA);
+    const adultId = await seedPerson(a1);
+    fakePeople.clearCalls();
+
+    await repo.addRsvp(a1, { eventId: ev.id, personId: adultId, status: "attending" }, actorA);
+
+    expect(fakePeople.calls).toHaveLength(1);
+    expect(fakePeople.calls[0]).toEqual({
+      personIds: [adultId],
+      idCount: 1,
+      actorUserId: ACTOR_A,
+      withDetails: false,
+      lock: "share",
+    });
+  });
+
+  it("pin 58: listRsvps and listRsvpsForExport filter by status, search, and page on the server", async () => {
+    const ev = await repo.create(a1, fields({ title: "Report Filter", capacity: 5 }), actorA);
+    const p1 = await seedPerson(a1, {
+      name: "Alice Brown",
+      email: "alice@example.test",
+      phone: "0491 570 101",
+    });
+    const p2 = await seedPerson(a1, {
+      name: "Bob Carter",
+      email: "BOB.CARTER@example.test",
+      phone: "(04) 9157 0202",
+    });
+    const p3 = await seedPerson(a1, {
+      name: "Charlie Removed",
+      email: "charlie@example.test",
+      phone: "0491 570 303",
+    });
+    const p4 = await seedPerson(a1, {
+      name: "Diana Declined",
+      email: "diana@example.test",
+      phone: "0491 570 404",
+    });
+
+    await repo.addRsvp(a1, { eventId: ev.id, personId: p1, status: "attending" }, actorA);
+    tick();
+    await repo.addRsvp(a1, { eventId: ev.id, personId: p2, status: "maybe" }, actorA);
+    tick();
+    await repo.addRsvp(a1, { eventId: ev.id, personId: p3, status: "pending" }, actorA);
+    tick();
+    await repo.addRsvp(a1, { eventId: ev.id, personId: p4, status: "declined" }, actorA);
+
+    fakePeople.remove(p3);
+
+    // Status filter leaves stats reflecting whole event
+    const onlyMaybe = await repo.listRsvps(a1, {
+      eventId: ev.id,
+      status: "maybe",
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(onlyMaybe.stats).toEqual({
+      total: 4,
+      attending: 1,
+      pending: 1,
+      maybe: 1,
+      declined: 1,
+      seatsLeft: 2,
+    });
+    expect(onlyMaybe.total).toBe(1);
+    expect(onlyMaybe.rsvps.map((r) => r.name)).toEqual(["Bob Carter"]);
+
+    // Search by name part, email case-insensitive, phone with spaces
+    const byName = await repo.listRsvps(a1, {
+      eventId: ev.id,
+      search: "lice",
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(byName.rsvps.map((r) => r.name)).toEqual(["Alice Brown"]);
+
+    const byEmail = await repo.listRsvps(a1, {
+      eventId: ev.id,
+      search: "bob.carter@EXAMPLE.TEST",
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(byEmail.rsvps.map((r) => r.name)).toEqual(["Bob Carter"]);
+
+    const byPhone = await repo.listRsvps(a1, {
+      eventId: ev.id,
+      search: "0491 570 202",
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(byPhone.rsvps.map((r) => r.name)).toEqual(["Bob Carter"]);
+
+    // Removed row is excluded by non-empty search
+    const missRemoved = await repo.listRsvps(a1, {
+      eventId: ev.id,
+      search: "Charlie",
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(missRemoved.rsvps).toEqual([]);
+    expect(missRemoved.total).toBe(0);
+
+    // Export respects status and search filters
+    const exported = await repo.listRsvpsForExport(a1, {
+      eventId: ev.id,
+      status: "declined",
+      search: "diana",
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(exported.map((r) => r.name)).toEqual(["Diana Declined"]);
+
+    // Paging after search (60 matching rows -> 50, 10)
+    const evPaged = await seedEvent(a1, { title: "Search Paging" });
+    const ids = await seedManyRsvps(a1, evPaged, 65);
+    for (let i = 0; i < 60; i += 1) {
+      fakePeople.set({
+        id: ids[i]!,
+        name: `MatchMember ${i}`,
+        email: `match-${i}@example.test`,
+        phone: "0491 570 555",
+      });
+    }
+    for (let i = 60; i < 65; i += 1) {
+      fakePeople.set({
+        id: ids[i]!,
+        name: `OtherPerson ${i}`,
+        email: `other-${i}@example.test`,
+        phone: "0491 570 666",
+      });
+    }
+    const searchP1 = await repo.listRsvps(a1, {
+      eventId: evPaged,
+      search: "MatchMember",
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+      page: 1,
+    });
+    expect(searchP1.total).toBe(60);
+    expect(searchP1.rsvps).toHaveLength(50);
+    const searchP2 = await repo.listRsvps(a1, {
+      eventId: evPaged,
+      search: "MatchMember",
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+      page: 2,
+    });
+    expect(searchP2.total).toBe(60);
+    expect(searchP2.rsvps).toHaveLength(10);
+
+    // Unlimited capacity -> seatsLeft is null; over-capacity clamps seatsLeft to 0
+    const unlimited = await repo.create(a1, fields({ capacity: null }), actorA);
+    const unlimitedReport = await repo.listRsvps(a1, {
+      eventId: unlimited.id,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(unlimitedReport.stats.seatsLeft).toBeNull();
+
+    const overCap = await seedEvent(a1, { title: "Over Capacity", capacity: 1 });
+    await seedRsvp(a1, { eventId: overCap, personId: p1, status: "attending" });
+    await seedRsvp(a1, { eventId: overCap, personId: p2, status: "attending" });
+    const overReport = await repo.listRsvps(a1, {
+      eventId: overCap,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(overReport.stats.seatsLeft).toBe(0);
+  });
+
+  it("pin 59: addRsvp never asks for details and listRsvps asks only for the ids it needs", async () => {
+    const ev = await seedEvent(a1, { title: "Port Call Budget" });
+    const p1 = await seedPerson(a1);
+    fakePeople.clearCalls();
+
+    const added = await repo.addRsvp(
+      a1,
+      { eventId: ev, personId: p1, status: "attending" },
+      actorA,
+    );
+    expect(added.email).toBeNull();
+    expect(added.phone).toBeNull();
+    expect(fakePeople.calls).toHaveLength(1);
+    expect(fakePeople.calls[0]?.withDetails).toBe(false);
+
+    // Seed 119 more RSVPs (120 total); without search, listRsvps asks for only 50 ids
+    await seedManyRsvps(a1, ev, 119);
+    fakePeople.clearCalls();
+    const page1 = await repo.listRsvps(a1, {
+      eventId: ev,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+      page: 1,
+    });
+    expect(page1.rsvps).toHaveLength(50);
+    expect(fakePeople.calls).toHaveLength(1);
+    expect(fakePeople.calls[0]?.withDetails).toBe(true);
+    expect(fakePeople.calls[0]?.idCount).toBe(50);
+    expect(fakePeople.calls[0]?.lock).toBeUndefined();
+
+    // With search, asks once for all matching ids
+    fakePeople.clearCalls();
+    await repo.listRsvps(a1, {
+      eventId: ev,
+      search: "Contact 1",
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(fakePeople.calls).toHaveLength(1);
+    expect(fakePeople.calls[0]?.withDetails).toBe(true);
+    expect(fakePeople.calls[0]?.idCount).toBe(120);
+  });
+
+  it("pin 67: RSVP list order is created_at desc then id desc", async () => {
+    const ev = await seedEvent(a1, { title: "Order Test" });
+    const p1 = await seedPerson(a1, { name: "Alpha" });
+    const p2 = await seedPerson(a1, { name: "Beta" });
+    const p3 = await seedPerson(a1, { name: "Gamma" });
+
+    // Choose deterministic UUIDs where older row has higher UUID than newer row, plus tie-break
+    const idLow = "00000000-0000-4000-8000-000000000001";
+    const idMid = "00000000-0000-4000-8000-000000000002";
+    const idHigh = "00000000-0000-4000-8000-000000000003";
+
+    await seedRsvp(a1, { id: idHigh, eventId: ev, personId: p1, createdAt: EARLIER });
+    await seedRsvp(a1, { id: idLow, eventId: ev, personId: p2, createdAt: T0 });
+    await seedRsvp(a1, { id: idMid, eventId: ev, personId: p3, createdAt: T0 });
+
+    const listed = await repo.listRsvps(a1, {
+      eventId: ev,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    // T0 tie-broken by id desc (idMid > idLow), then EARLIER (idHigh)
+    expect(listed.rsvps.map((r) => r.id)).toEqual([idMid, idLow, idHigh]);
+
+    const exported = await repo.listRsvpsForExport(a1, {
+      eventId: ev,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    expect(exported.map((r) => r.name)).toEqual(["Gamma", "Beta", "Alpha"]);
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("hooks, usage, audit names, logs, and time", () => {
+  it("pin 60: usage facts are recorded on create, update and duplicate only", async () => {
+    const usageEventHook: EventWriteHooks = {
+      onCommitting: (tx) => recordEventUsage(tx, clock),
+    };
+    const noopEventHook: EventWriteHooks = { onCommitting: () => Promise.resolve() };
+    const noopRsvpHook: RsvpWriteHooks = { onCommitting: () => Promise.resolve() };
+    const noopRsvpDeleteHook: RsvpDeleteHooks = { onCommitting: () => Promise.resolve() };
+    const noopEventDeleteHook: EventDeleteHooks = { onCommitting: () => Promise.resolve() };
+
+    const p1 = await seedPerson(a1);
+    expect(await usageCount(a1)).toBe(0);
+
+    const created = await inRequest(() => repo.create(a1, fields(), actorA, usageEventHook));
+    expect(await usageCount(a1)).toBe(1);
+
+    tick();
+    const updated = await inRequest(() =>
+      repo.update(a1, updateOf(created, { title: "Edited" }), usageEventHook),
+    );
+    expect(await usageCount(a1)).toBe(2);
+
+    const copy = await inRequest(() =>
+      repo.duplicate(a1, { id: created.id, timeZone: SYDNEY }, actorA, usageEventHook),
+    );
+    expect(await usageCount(a1)).toBe(3);
+
+    // Operations that do NOT record usage
+    await repo.view(a1, { id: updated.id, timeZone: SYDNEY });
+    tick();
+    await inRequest(() =>
+      repo.unpublish(
+        a1,
+        { id: updated.id, expectedUpdatedAt: updated.updatedAt, timeZone: SYDNEY },
+        noopEventHook,
+      ),
+    );
+    const pub = await seedEvent(a1, { title: "For RSVP" });
+    const rsvp = await inRequest(() =>
+      repo.addRsvp(a1, { eventId: pub, personId: p1, status: "attending" }, actorA, noopRsvpHook),
+    );
+    await inRequest(() =>
+      repo.deleteRsvp(a1, { eventId: pub, rsvpId: rsvp.id }, noopRsvpDeleteHook),
+    );
+    await inRequest(() => repo.delete(a1, { id: copy.id }, noopEventDeleteHook));
+
+    expect(await usageCount(a1)).toBe(3);
+    expect(await usageCount(b1)).toBe(0);
+  });
+
+  it("pin 61: a throwing onCommitting hook rolls back every write", async () => {
+    const p1 = await seedPerson(a1);
+
+    // create
+    await expect(
+      repo.create(a1, fields({ title: "Rolled Back" }), actorA, failingEventHook()),
+    ).rejects.toThrow("audit down");
+    expect((await repo.list(a1, { timeZone: SYDNEY })).total).toBe(0);
+
+    // update
+    const ev = await repo.create(a1, fields({ title: "Kept" }), actorA);
+    tick();
+    await expect(
+      repo.update(a1, updateOf(ev, { title: "Never Written" }), failingEventHook()),
+    ).rejects.toThrow("audit down");
+    expect((await rawEvent(ev.id))?.title).toBe("Kept");
+
+    // unpublish
+    await expect(
+      repo.unpublish(
+        a1,
+        { id: ev.id, expectedUpdatedAt: ev.updatedAt, timeZone: SYDNEY },
+        failingEventHook(),
+      ),
+    ).rejects.toThrow("audit down");
+    expect((await rawEvent(ev.id))?.status).toBe("published");
+
+    // duplicate
+    await expect(
+      repo.duplicate(a1, { id: ev.id, timeZone: SYDNEY }, actorA, failingEventHook()),
+    ).rejects.toThrow("audit down");
+    expect((await repo.list(a1, { timeZone: SYDNEY })).total).toBe(1);
+
+    // addRsvp
+    await expect(
+      repo.addRsvp(
+        a1,
+        { eventId: ev.id, personId: p1, status: "attending" },
+        actorA,
+        failingRsvpHook(),
+      ),
+    ).rejects.toThrow("audit down");
+    expect((await repo.get(a1, { id: ev.id, timeZone: SYDNEY })).rsvpTotal).toBe(0);
+
+    // deleteRsvp
+    const rsvp = await repo.addRsvp(
+      a1,
+      { eventId: ev.id, personId: p1, status: "attending" },
+      actorA,
+    );
+    await expect(
+      repo.deleteRsvp(a1, { eventId: ev.id, rsvpId: rsvp.id }, failingRsvpDeleteHook()),
+    ).rejects.toThrow("audit down");
+    expect(await rawRsvp(rsvp.id)).toBeDefined();
+
+    // delete event
+    await expect(repo.delete(a1, { id: ev.id }, failingDeleteHook())).rejects.toThrow("audit down");
+    expect(await rawEvent(ev.id)).toBeDefined();
+    expect(await rawRsvp(rsvp.id)).toBeDefined();
+  });
+
+  it("pin 62: logs carry opaque ids, outcome and errorClass, never a title, name, email, phone or link", async () => {
+    const p1 = await seedPerson(a1, {
+      name: SENTINEL_NAME,
+      email: SENTINEL_EMAIL,
+      phone: SENTINEL_PHONE,
+    });
+    const created = await repo.create(
+      a1,
+      fields({
+        title: SENTINEL_TITLE,
+        description: SENTINEL_DESC,
+        locationType: "hybrid",
+        onlinePlatform: "Zoom",
+        meetingLink: SENTINEL_LINK,
+        externalTicketingUrl: SENTINEL_LINK,
+        videoUrl: SENTINEL_LINK,
+      }),
+      actorA,
+    );
+    tick();
+    await repo.update(a1, updateOf(created, { title: `${SENTINEL_TITLE}-2` }));
+    await repo
+      .update(a1, { ...updateOf(created, { title: "Stale" }), expectedUpdatedAt: EARLIER })
+      .catch(() => undefined);
+    await repo
+      .create(a1, fields({ title: "x".repeat(260) + SENTINEL_TITLE }), actorA)
+      .catch(() => undefined);
+    await repo
+      .create(a1, fields({ title: SENTINEL_TITLE }), actorA, {
+        onCommitting: () =>
+          Promise.reject(new Error(`audit down ${SENTINEL_TITLE} ${SENTINEL_NAME}`)),
+      })
+      .catch(() => undefined);
+
+    const current = await repo.get(a1, { id: created.id, timeZone: SYDNEY });
+    const rsvp = await repo.addRsvp(
+      a1,
+      { eventId: current.id, personId: p1, status: "attending" },
+      actorA,
+    );
+    await repo
+      .addRsvp(a1, { eventId: current.id, personId: p1, status: "attending" }, actorA)
+      .catch(() => undefined);
+    await repo.list(a1, { timeZone: SYDNEY, search: SENTINEL_TITLE });
+    await repo.listRsvps(a1, {
+      eventId: current.id,
+      search: SENTINEL_NAME,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    await repo.listRsvpsForExport(a1, {
+      eventId: current.id,
+      search: SENTINEL_EMAIL,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    await repo.deleteRsvp(a1, { eventId: current.id, rsvpId: rsvp.id });
+    await repo.unpublish(a1, {
+      id: current.id,
+      expectedUpdatedAt: current.updatedAt,
+      timeZone: SYDNEY,
+    });
+    await repo.duplicate(a1, { id: current.id, timeZone: SYDNEY }, actorA);
+    await repo.delete(a1, { id: current.id });
+    await repo.get(a1, { id: randomUUID(), timeZone: SYDNEY }).catch(() => undefined);
+
+    expect(logs.length).toBeGreaterThan(0);
+    const text = JSON.stringify(logs);
+    expect(text).not.toContain("SENTINEL");
+    expect(text).not.toContain("sentinel");
+    expect(text).not.toContain("0491 570 999");
+    expect(text).not.toContain("audit down");
+    expect(logs.some((l) => l.outcome === "ok" && l.eventId === created.id)).toBe(true);
+    expect(logs.some((l) => l.errorClass === "EventsError")).toBe(true);
+    expect(logs.some((l) => l.errorClass === "Error")).toBe(true);
+    for (const entry of logs) {
+      expect(
+        Object.keys(entry).every((k) =>
+          ["event", "eventId", "rsvpId", "outcome", "errorClass", "count"].includes(k),
+        ),
+      ).toBe(true);
+    }
+
+    // A logger that throws never breaks an operation
+    const noisy = createEventsRepository({
+      sql: app,
+      people: fakePeople,
+      now: () => clock,
+      logger: {
+        log: () => {
+          throw new Error("logger down");
+        },
+      },
+    });
+    const ok = await noisy.create(a1, fields({ title: "Survives noisy logger" }), actorA);
+    expect(ok.title).toBe("Survives noisy logger");
+  });
+
+  it("pin 63: moving the injected clock turns scheduled into published with no database write", async () => {
+    const created = await repo.create(
+      a1,
+      fields({ title: "Scheduled Event", action: "publish", publishAt: LATER }),
+      actorA,
+    );
+    const beforeRaw = await rawEvent(created.id);
+    expect(created.status).toBe("scheduled");
+
+    clock = new Date(LATER.getTime() + 1);
+    const got = await repo.get(a1, { id: created.id, timeZone: SYDNEY });
+    const listed = await repo.list(a1, { timeZone: SYDNEY, status: "published" });
+    const exported = await repo.listForExport(a1, { timeZone: SYDNEY, status: "published" });
+
+    expect(got.status).toBe("published");
+    expect(listed.events.map((e) => e.id)).toEqual([created.id]);
+    expect(exported.map((e) => e.status)).toEqual(["published"]);
+    expect(await rawEvent(created.id)).toEqual(beforeRaw);
+  });
+
+  it("pin 64: dates use the injected clock and the requested timeZone across two zones", async () => {
+    expect(TODAY).toBe("2026-06-11");
+    expect(LOS_ANGELES_TODAY).toBe("2026-06-10");
+
+    // Starts on 2026-06-11 (Sydney's today, Los Angeles's tomorrow)
+    const startsSydney = await seedEvent(a1, {
+      title: "Starts Sydney Day",
+      startDate: TODAY,
+      endDate: TODAY,
+      publishAt: EARLIER,
+    });
+    // Ends on 2026-06-10 (Sydney's yesterday, Los Angeles's today)
+    const endsLa = await seedEvent(a1, {
+      title: "Ends LA Day",
+      startDate: LOS_ANGELES_TODAY,
+      endDate: LOS_ANGELES_TODAY,
+      publishAt: EARLIER,
+    });
+
+    const sydneyList = await repo.list(a1, { timeZone: SYDNEY });
+    expect(sydneyList.events.find((e) => e.id === startsSydney)?.lifecycle).toBe("ongoing");
+    expect(sydneyList.events.find((e) => e.id === endsLa)?.lifecycle).toBe("completed");
+    expect(sydneyList.stats).toEqual({ total: 2, upcoming: 0, draft: 0, completed: 1 });
+
+    const laList = await repo.list(a1, { timeZone: LOS_ANGELES });
+    expect(laList.events.find((e) => e.id === startsSydney)?.lifecycle).toBe("upcoming");
+    expect(laList.events.find((e) => e.id === endsLa)?.lifecycle).toBe("ongoing");
+    expect(laList.stats).toEqual({ total: 2, upcoming: 1, draft: 0, completed: 0 });
+
+    expect(
+      (await repo.list(a1, { timeZone: LOS_ANGELES, lifecycle: "upcoming" })).events.map(
+        (e) => e.id,
+      ),
+    ).toEqual([startsSydney]);
+    expect(
+      (await repo.list(a1, { timeZone: SYDNEY, lifecycle: "completed" })).events.map((e) => e.id),
+    ).toEqual([endsLa]);
+
+    await expect(repo.list(a1, { timeZone: "Mars/Olympus" })).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+  });
+
+  it("pin 66: appliedAt formats RSVP created_at in the viewer's timeZone", async () => {
+    // At T0 = 2026-06-10T16:00:00.000Z: Sydney is 2026-06-11, Los Angeles is 2026-06-10
+    const ev = await repo.create(a1, fields({ title: "Zone Applied" }), actorA);
+    const p1 = await seedPerson(a1, { name: "Zone Contact" });
+    await repo.addRsvp(a1, { eventId: ev.id, personId: p1, status: "attending" }, actorA);
+
+    const sydneyReport = await repo.listRsvps(a1, {
+      eventId: ev.id,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    const laReport = await repo.listRsvps(a1, {
+      eventId: ev.id,
+      timeZone: LOS_ANGELES,
+      actorUserId: ACTOR_A,
+    });
+    expect(sydneyReport.rsvps[0]?.appliedAt).toBe("2026-06-11");
+    expect(laReport.rsvps[0]?.appliedAt).toBe("2026-06-10");
+
+    const sydneyExport = await repo.listRsvpsForExport(a1, {
+      eventId: ev.id,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    const laExport = await repo.listRsvpsForExport(a1, {
+      eventId: ev.id,
+      timeZone: LOS_ANGELES,
+      actorUserId: ACTOR_A,
+    });
+    expect(sydneyExport[0]?.appliedAt).toBe("2026-06-11");
+    expect(laExport[0]?.appliedAt).toBe("2026-06-10");
+  });
+
+  it("registers all eight audit actions and purposes and exposes expected public exports", () => {
+    expect(engagementPublic.EventsError).toBe(EventsError);
+    const names = [
+      "engagement.event.saved",
+      "engagement.event.unpublished",
+      "engagement.event.duplicated",
+      "engagement.event.deleted",
+      "engagement.event.rsvp_added",
+      "engagement.event.rsvp_deleted",
+      "engagement.event.rsvps_listed",
+      "engagement.event.rsvps_exported",
+    ];
+    for (const name of names) {
+      expect(name.split(".")).toHaveLength(3);
+      expect(isAuditAction(name), name).toBe(true);
+      expect(isAuditPurpose(name), name).toBe(true);
+    }
+    expect(engagementPublic.EVENT_TITLE_MAX).toBe(255);
+    expect(engagementPublic.RSVP_STATUSES).toEqual(RSVP_STATUSES);
+    expect(typeof engagementPublic.createEventsRepository).toBe("function");
+    expect(typeof engagementPublic.recordEventUsage).toBe("function");
+  });
+});

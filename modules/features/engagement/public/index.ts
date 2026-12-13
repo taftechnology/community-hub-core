@@ -26,6 +26,22 @@ defineAuditAction("engagement.notice.duplicated");
 defineAuditPurpose("engagement.notice.duplicated");
 defineAuditAction("engagement.notice.deleted");
 defineAuditPurpose("engagement.notice.deleted");
+defineAuditAction("engagement.event.saved");
+defineAuditPurpose("engagement.event.saved");
+defineAuditAction("engagement.event.unpublished");
+defineAuditPurpose("engagement.event.unpublished");
+defineAuditAction("engagement.event.duplicated");
+defineAuditPurpose("engagement.event.duplicated");
+defineAuditAction("engagement.event.deleted");
+defineAuditPurpose("engagement.event.deleted");
+defineAuditAction("engagement.event.rsvp_added");
+defineAuditPurpose("engagement.event.rsvp_added");
+defineAuditAction("engagement.event.rsvp_deleted");
+defineAuditPurpose("engagement.event.rsvp_deleted");
+defineAuditAction("engagement.event.rsvps_listed");
+defineAuditPurpose("engagement.event.rsvps_listed");
+defineAuditAction("engagement.event.rsvps_exported");
+defineAuditPurpose("engagement.event.rsvps_exported");
 
 export { sanitiseServiceTimesHtml } from "../domain/sanitise.js";
 export { ServiceTimesError, type ServiceTimesErrorCode } from "../domain/error.js";
@@ -125,3 +141,112 @@ export {
   type UpdateNoticeInput,
 } from "../infrastructure/notices.js";
 export { recordNoticeUsage } from "../infrastructure/notices-usage.js";
+export { EVENT_ERROR_CODES, EventsError, type EventsErrorCode } from "../domain/events-error.js";
+export {
+  EVENT_ACTIONS,
+  EVENT_ADDRESS_MAX,
+  EVENT_CAPACITY_MAX,
+  EVENT_CITY_MAX,
+  EVENT_DESCRIPTION_MAX,
+  EVENT_EXPORT_MAX,
+  EVENT_LIFECYCLES,
+  EVENT_LINK_MAX,
+  EVENT_LIST_ITEM_MAX,
+  EVENT_LIST_MAX,
+  EVENT_LOCATION_TYPES,
+  EVENT_ONLINE_PLATFORM_MAX,
+  EVENT_PAGE_SIZE,
+  EVENT_POSTCODE_MAX,
+  EVENT_STATE_MAX,
+  EVENT_STATUSES,
+  EVENT_STORED_STATUSES,
+  EVENT_TITLE_MAX,
+  RSVP_LIMIT,
+  RSVP_PAGE_SIZE,
+  RSVP_STATUSES,
+  clearInapplicableLocation,
+  dateInZone,
+  decideDuplicate as decideEventDuplicate,
+  decidePublish as decideEventPublish,
+  decideUnpublish,
+  eventLifecycle,
+  eventStatus,
+  isValidDate,
+  isValidTime,
+  isValidTimeZone,
+  todayInZone,
+  validateDraft,
+  validateLink,
+  validatePublish,
+  type EventAction,
+  type EventCopy,
+  type EventInput,
+  type EventLifecycle,
+  type EventLifecycleRow,
+  type EventLocationFields,
+  type EventLocationType,
+  type EventPublishDecision,
+  type EventPublishInput,
+  type EventStatus,
+  type EventStatusRow,
+  type EventStoredStatus,
+  type ExistingEventPublishState,
+  type NormalizedEvent,
+  type NormalizedPublishedEvent,
+  type RsvpStatus,
+} from "../domain/events.js";
+export {
+  EVENT_CSV_HEADER,
+  RSVP_CSV_HEADER,
+  eventsCsv,
+  rsvpsCsv,
+  type EventCsvRow,
+  type RsvpCsvRow,
+} from "../domain/events-csv.js";
+export {
+  capacityAllowed,
+  matchRsvp,
+  seatsLeft,
+  seatsTaken,
+  takesSeat,
+  wouldExceedCapacity,
+  type RsvpSearchRow,
+  type RsvpStatusRow,
+} from "../domain/events-rsvps.js";
+export type {
+  EventRsvpContact,
+  EventRsvpPeopleInput,
+  EventRsvpPeoplePort,
+} from "../infrastructure/event-rsvp-people.js";
+export {
+  EVENT_LIFECYCLE_CASE_SQL,
+  EVENT_STATUS_CASE_SQL,
+  createEventsRepository,
+  type AddRsvpInput,
+  type CreateEventInput,
+  type EventActor,
+  type EventDeleteHooks,
+  type EventDetail,
+  type EventFilters,
+  type EventList,
+  type EventListQuery,
+  type EventListRow,
+  type EventScope,
+  type EventStats,
+  type EventWriteHooks,
+  type EventsLogEvent,
+  type EventsLogger,
+  type EventsRepository,
+  type EventsRepositoryDeps,
+  type RsvpDeleteHooks,
+  type RsvpExportHooks,
+  type RsvpFilters,
+  type RsvpList,
+  type RsvpListHooks,
+  type RsvpListQuery,
+  type RsvpListRow,
+  type RsvpStats,
+  type RsvpWriteHooks,
+  type UpdateEventInput,
+} from "../infrastructure/events.js";
+export { recordEventUsage } from "../infrastructure/events-usage.js";
