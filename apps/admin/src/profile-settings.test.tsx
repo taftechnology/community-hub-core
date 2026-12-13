@@ -301,13 +301,16 @@ describe("Account menu and Profile Settings", () => {
 
     const input = (await screen.findByRole("textbox", { name: "Name" })) as HTMLInputElement;
     expect(input.value).toBe("");
+    // The page moves focus to its heading after it loads; let that settle first, or on a slow
+    // machine it lands after the save and takes focus back from the status.
+    await waitFor(() => expect(document.activeElement?.tagName).toBe("H1"));
 
     fireEvent.change(input, { target: { value: "  Grace Hopper  " } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
     const savedStatus = await screen.findByRole("status");
     expect(savedStatus.textContent).toBe("Saved.");
-    expect(document.activeElement).toBe(savedStatus);
+    await waitFor(() => expect(document.activeElement).toBe(savedStatus));
     expect(input.value).toBe("Grace Hopper");
 
     const updateCalls = calls.filter((c) => c.path === "/v1/account/profile/update");
