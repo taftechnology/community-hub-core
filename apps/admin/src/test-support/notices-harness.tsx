@@ -1,5 +1,5 @@
 import { cleanup, render, type RenderResult } from "@testing-library/react";
-import { StrictMode } from "react";
+import { type ReactNode, StrictMode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
 
@@ -193,6 +193,15 @@ function ChooseCommunityControls() {
   );
 }
 
+// The real shell shows the "loading your communities" screen until a community is ready and only
+// then mounts the screen. React runs the effects of a component twice when it MOUNTS in StrictMode,
+// not when it later updates, so a screen that is mounted before the community is known never has
+// its list effect run twice. This keeps the screen unmounted until the community is chosen.
+function MountWhenCommunityReady({ children }: { children: ReactNode }) {
+  const { status, slug } = useCommunity();
+  return status === "ready" && slug !== "" ? children : null;
+}
+
 export function renderNotices(
   access: PeopleAccess = both,
   options: { strict?: boolean } = {},
@@ -201,7 +210,17 @@ export function renderNotices(
   sessionStorage.setItem("community-hub.community", SLUG);
   const router = createMemoryRouter(
     [
-      { path: "/engagement/notices", element: <NoticesPage /> },
+      {
+        path: "/engagement/notices",
+        element:
+          options.strict === true ? (
+            <MountWhenCommunityReady>
+              <NoticesPage />
+            </MountWhenCommunityReady>
+          ) : (
+            <NoticesPage />
+          ),
+      },
       { path: "*", element: <div>Elsewhere</div> },
     ],
     { initialEntries: ["/engagement/notices"] },
