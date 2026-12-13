@@ -9,6 +9,7 @@ import {
   MENU_BUTTON_LABEL,
   OPERATORS_ROLE_NAMES,
   SIDEBAR_LABEL,
+  SIDEBAR_SITE_TITLE,
   SIGN_IN_BUTTON_LABEL,
   SIGN_OUT_BUTTON_LABEL,
   SIGN_OUT_NETWORK_ERROR_MESSAGE,
@@ -596,6 +597,36 @@ describe("Shell sidebar", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     });
     expect(window.location.hash).toBe("#/audit");
+  });
+
+  it("closes the drawer when the route changes without choosing a drawer link", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"], supportRequests: true }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    fireEvent.click(screen.getByRole("button", { name: MENU_BUTTON_LABEL }));
+    await screen.findByRole("dialog", { name: MENU_BUTTON_LABEL });
+
+    act(() => {
+      window.location.hash = "#/audit";
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  it("uses the wide container for the signed-in second-factor reset screen", async () => {
+    renderAt("#/second-factor-reset", navWith({ roles: ["platform_security"] }));
+    await screen.findByRole("heading", { level: 1 });
+    const container = screen.getByRole("heading", { level: 1 }).closest("div.mx-auto");
+    expect(container).not.toBeNull();
+    expect(container?.className).not.toContain("max-w-lg");
+  });
+
+  it("shows a short site title in the sidebar", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"] }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+    expect(within(nav).getByText(SIDEBAR_SITE_TITLE)).not.toBeNull();
+    expect(SIDEBAR_SITE_TITLE).toBe("Operations");
   });
 
   it("passes axe with the drawer open", async () => {

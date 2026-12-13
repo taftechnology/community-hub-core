@@ -741,5 +741,6 @@ export const SUPPORT_REQUEST_CLOSED_MESSAGE = "This request was closed. Reload t
 
 // The shell: sidebar, header and the menu on narrow screens (spec 2026-12-13-ops-console-restyle).
 export const SIDEBAR_LABEL = "Operations";
-export const SIDEBAR_SITE_TITLE = "Community Hub operations";
+export const SIDEBAR_SITE_TITLE = "Operations";
+export const SIGNED_OUT_SITE_TITLE = "Community Hub operations";
 export const MENU_BUTTON_LABEL = "Menu";

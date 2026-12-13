@@ -35,6 +35,7 @@ import {
   SESSION_ENDED_MESSAGE,
   SIDEBAR_LABEL,
   SIDEBAR_SITE_TITLE,
+  SIGNED_OUT_SITE_TITLE,
   SUPPORT_NAV_LABEL,
   SETUP_HEADING,
   SIGN_OUT_BUTTON_LABEL,
@@ -425,6 +426,12 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     setDrawerOpen(false);
   }, []);
 
+  // The drawer also closes on any route change that is not a click in it (back, forward, a typed
+  // address, a link in the screen).
+  useEffect(() => {
+    setDrawerOpen(false);
+  }, [location.pathname]);
+
   // After a sign-in the roles are not known yet: read them once. If they cannot be read, the reset
   // stays hidden.
   useEffect(() => {
@@ -654,9 +661,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     return (
       <AuthProvider value={authValue}>
         <AppShell sidebar={sidebar(false)} topBar={topBar} drawer={drawer}>
-          <div
-            className={`mx-auto w-full ${NARROW_PATHS.has(location.pathname) ? "max-w-lg" : "max-w-5xl"}`}
-          >
+          <div className="mx-auto w-full max-w-5xl">
             <Outlet />
           </div>
         </AppShell>
@@ -668,7 +673,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     <AuthProvider value={authValue}>
       <div className="min-h-screen bg-background text-foreground">
         <header className="flex min-h-14 flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-border px-4 py-2">
-          <span className="font-semibold text-foreground">{SIDEBAR_SITE_TITLE}</span>
+          <span className="font-semibold text-foreground">{SIGNED_OUT_SITE_TITLE}</span>
         </header>
         <main
           className={`mx-auto p-6 ${NARROW_PATHS.has(location.pathname) ? "max-w-lg" : "max-w-5xl"}`}
