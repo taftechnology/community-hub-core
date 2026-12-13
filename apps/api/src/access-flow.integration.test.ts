@@ -349,6 +349,7 @@ describe("access flow", () => {
           "groups.export": true,
           "notices.manage": true,
           "notices.approve": true,
+          "events.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -388,6 +389,7 @@ describe("access flow", () => {
           "groups.export": true,
           "notices.manage": true,
           "notices.approve": true,
+          "events.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -430,6 +432,7 @@ describe("access flow", () => {
           "groups.export": false,
           "notices.manage": false,
           "notices.approve": false,
+          "events.manage": false,
         },
         entitlements: {
           "people.directory": true,

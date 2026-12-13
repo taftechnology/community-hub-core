@@ -274,6 +274,13 @@
       "when": 1797145250712,
       "tag": "0038_support_operator",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1797178304501,
+      "tag": "0039_events",
+      "breakpoints": true
     }
   ]
 }
