@@ -266,7 +266,20 @@ describe("ops response schemas", () => {
     );
     expect(rolesResponse.safeParse({ roles: [] }).success).toBe(true);
     expect(opsRolesResponse.safeParse({ roles: ["platform_admin"] }).success).toBe(true);
-    expect(opsMeResponse.safeParse({ roles: ["platform_admin"] }).success).toBe(true);
+    expect(
+      opsMeResponse.safeParse({ roles: ["platform_admin"], supportRequests: false }).success,
+    ).toBe(true);
+    expect(
+      opsMeResponse.safeParse({ roles: ["platform_admin"], supportRequests: true }).success,
+    ).toBe(true);
+    // The switch value is required and must be a boolean; nothing else rides along.
+    expect(opsMeResponse.safeParse({ roles: ["platform_admin"] }).success).toBe(false);
+    expect(
+      opsMeResponse.safeParse({ roles: ["platform_admin"], supportRequests: "true" }).success,
+    ).toBe(false);
+    expect(opsMeResponse.safeParse({ roles: [], supportRequests: true, extra: 1 }).success).toBe(
+      false,
+    );
 
     expect(rolesResponse.safeParse({ roles: [], extra: 1 }).success).toBe(false);
     expect(rolesResponse.safeParse({}).success).toBe(false);

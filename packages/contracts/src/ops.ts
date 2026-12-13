@@ -104,7 +104,12 @@ export const rolesResponse = z.strictObject({
 });
 export const opsRolesResponse = rolesResponse;
 export const meResponse = rolesResponse;
-export const opsMeResponse = rolesResponse;
+// The operator's own answer also says whether support requests are switched on, so the console can
+// hide the Support link while they are off (spec 2026-12-12-ops-support-requests).
+export const opsMeResponse = z.strictObject({
+  roles: z.array(z.string()),
+  supportRequests: z.boolean(),
+});
 
 export const directoryCommunitySchema = z.strictObject({
   id: z.string(),

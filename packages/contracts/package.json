@@ -66,6 +66,10 @@
     "./support": {
       "types": "./dist/support.d.ts",
       "import": "./dist/support.js"
+    },
+    "./ops-support": {
+      "types": "./dist/ops-support.d.ts",
+      "import": "./dist/ops-support.js"
     }
   },
   "scripts": {

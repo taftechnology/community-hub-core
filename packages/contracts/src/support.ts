@@ -29,7 +29,7 @@ const subject = z.string().refine((value) => {
   return length >= 1 && length <= SUPPORT_SUBJECT_MAX;
 });
 
-const message = z.string().refine((value) => {
+export const supportMessageText = z.string().refine((value) => {
   const length = codePoints(value.replace(/\r\n/g, "\n").trim());
   return length >= 1 && length <= SUPPORT_MESSAGE_MAX;
 });
@@ -45,7 +45,7 @@ export const supportCreateBody = z
     communitySlug: slug,
     category: z.enum(SUPPORT_CATEGORIES),
     subject,
-    message,
+    message: supportMessageText,
     // The pre-submit confirmation: a literal true, so a missing, false or string value is refused.
     confirmedNoPersonalDetails: z.literal(true),
   })
@@ -67,7 +67,7 @@ export const supportReplyBody = z
   .object({
     communitySlug: slug,
     requestId: uuid,
-    message,
+    message: supportMessageText,
     confirmedNoPersonalDetails: z.literal(true),
   })
   .strict();
@@ -75,6 +75,18 @@ export type SupportReplyBody = z.infer<typeof supportReplyBody>;
 
 export const supportCloseBody = z.object({ communitySlug: slug, requestId: uuid }).strict();
 export type SupportCloseBody = z.infer<typeof supportCloseBody>;
+
+// What a removal names: the subject, or one message of the same request. Exactly these two shapes.
+export const supportRemoveTarget = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("subject") }).strict(),
+  z.object({ kind: z.literal("message"), messageId: uuid }).strict(),
+]);
+export type SupportRemoveTarget = z.infer<typeof supportRemoveTarget>;
+
+export const supportRemoveTextBody = z
+  .object({ communitySlug: slug, requestId: uuid, target: supportRemoveTarget })
+  .strict();
+export type SupportRemoveTextBody = z.infer<typeof supportRemoveTextBody>;
 
 export const supportCreateResponse = z
   .object({
