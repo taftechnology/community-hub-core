@@ -20,7 +20,15 @@ In:
 - The organisation's ID shown, with a copy button, on the Organisation screen. The API already returns it.
 - Directory: three stat cards counted from the list the screen already loads (organisations, communities, suspended communities), and search by organisation name or slug, kept in the browser. Today's table keeps its content: one row per community grouped under its organisation, the same columns, and the type and status filters. It moves into a card with the filters in the card header.
 - Support requests: status **Tabs** instead of the status `Select`, with the same four values. There are no counts on the tabs. `packages/ui` has no tabs component, so this chunk adds `Tabs`, built on `@base-ui/react/tabs`, which is already installed.
-- Support request: two columns, with the thread on the left and the existing **Details** in a side panel.
+- Support request: two columns, with the thread on the left and the existing details in a side panel titled **Request**, as on the canvas.
+
+- Design fidelity, added after the chunk owner compared the build with the canvas (2026-12-13). The console matches the canvas layout, not only its structure:
+  - **Sidebar:** an icon on every item, sentence-case group headings, and a site title that wraps to two lines.
+  - **Top bar:** the screen title as the `h1` on the left, the roles as an info badge with a shield icon, and Sign out with its icon.
+  - **Content:** full width with the canvas spacing.
+  - **Font:** Source Sans 3, served from the console's own origin (CSP `font-src 'self'` already allows it).
+  - **Cards and controls:** counts and actions in the card headers, search fields with an icon, and the canvas icons on buttons and status badges.
+  - Wording, behaviour and data stay as the console has them. Where the canvas shows data the console does not load, that item stays in row A18.
 
 Out (each needs data the API does not return; each becomes its own row in `docs/work-split.md`):
 
@@ -33,14 +41,6 @@ Out (each needs data the API does not return; each becomes its own row in `docs/
 - The audit **Action** filter.
 - Directory pages and one row per organisation, as drawn on the canvas. Today's directory shows every loaded organisation with its communities, and that stays.
 - Any change to `apps/api`, `packages/contracts`, the database, infra or the CSP.
-
-- Design fidelity, added after the chunk owner compared the build with the canvas (2026-12-14). The console matches the canvas layout, not only its structure:
-  - **Sidebar:** an icon on every item, sentence-case group headings, and a site title that wraps to two lines.
-  - **Top bar:** the screen title as the `h1` on the left, the roles as an info badge with a shield icon, and Sign out with its icon.
-  - **Content:** full width with the canvas spacing.
-  - **Font:** Source Sans 3, served from the console's own origin (CSP `font-src 'self'` already allows it).
-  - **Cards and controls:** counts and actions in the card headers, search fields with an icon, and the canvas icons on buttons and status badges.
-  - Wording, behaviour and data stay as the console has them. Where the canvas shows data the console does not load, that item stays in row A18.
 
 ## Behaviour
 

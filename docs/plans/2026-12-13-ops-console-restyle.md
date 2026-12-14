@@ -159,7 +159,7 @@ Rollback: revert the merge commit. No data, contract or stored value changes, so
   - Work split: lane A gets row A17 for this chunk, marked done. Lane A also gets row A18, "Ops console data gaps": directory billing columns and filter, organisation created date and period, recent operator actions by organisation, support tab counts, request activity, operator Revoked status, Change roles, a new enrolment link, and the audit action filter.
 - Check, recorded in the PR and not committed: `pnpm dev:local`, every screen at 1280px and 375px, with screenshots in the PR.
 
-## Design-fidelity tasks (added 2026-12-14, after the chunk owner's check)
+## Design-fidelity tasks (added 2026-12-13, after the chunk owner's check)
 
 The reference is the canvas. Screenshots of every board are in the reviewer's scratch at `canvas-refs/`, and the `.dc.html` source is in `canvas-ops/project/`. Wording, behaviour and data stay as the console has them. New strings go in `messages.ts`.
 
