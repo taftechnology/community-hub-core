@@ -170,6 +170,7 @@ module "envelope" {
   ]
   db_secrets_key_arn = module.db_secrets.key_arn
   billing_secret_arn = module.db_secrets.billing_secret_arn
+  giving_secret_arn  = module.db_secrets.giving_secret_arn
 }
 
 resource "aws_sns_topic" "alarms" {
@@ -252,6 +253,7 @@ module "ingress" {
   identity_secret_arn      = module.db_secrets.identity_secret_arn
   platform_secret_arn      = module.db_secrets.platform_secret_arn
   billing_secret_arn       = module.db_secrets.billing_secret_arn
+  giving_secret_arn        = module.db_secrets.giving_secret_arn
   mail_from_address        = local.ses_enabled ? local.mail_from : null
   proof_inbox_domain       = var.environment == "staging" ? local.proof_inbox_domain : null
   support_requests_enabled = var.support_requests_enabled

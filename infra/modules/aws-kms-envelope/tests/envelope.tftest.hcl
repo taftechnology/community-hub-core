@@ -55,6 +55,7 @@ run "happy" {
     ]
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
+    giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
   }
 
   override_resource {
@@ -411,8 +412,14 @@ run "happy" {
         Action   = ["secretsmanager:GetSecretValue"]
         Resource = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
       },
+      {
+        Sid      = "ReadGivingSecret"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
+      },
     ]
-    error_message = "task_secrets policy statements must match the exact expected four statements including ReadBillingSecret"
+    error_message = "task_secrets policy statements must match the exact expected five statements including ReadBillingSecret and ReadGivingSecret"
   }
 
   assert {
@@ -456,6 +463,11 @@ run "happy" {
   assert {
     condition     = !strcontains(aws_iam_role_policy.execution_secrets.policy, var.billing_secret_arn)
     error_message = "execution secrets policy must not contain the billing secret ARN"
+  }
+
+  assert {
+    condition     = !strcontains(aws_iam_role_policy.execution_secrets.policy, var.giving_secret_arn)
+    error_message = "execution secrets policy must not contain the giving secret ARN"
   }
 
   assert {
@@ -518,6 +530,7 @@ run "endpoint_on" {
     ]
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
+    giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
   }
 
   override_resource {
@@ -628,6 +641,7 @@ run "probe_create_grant" {
     ]
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
+    giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
   }
 
   expect_failures = [terraform_data.envelope_key_policy]
@@ -652,6 +666,7 @@ run "wrong_region" {
     ]
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
+    giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
   }
 
   expect_failures = [var.aws_region]
@@ -677,6 +692,7 @@ run "rotation_off" {
     ]
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
+    giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
   }
 
   expect_failures = [var.enable_key_rotation]
@@ -702,6 +718,7 @@ run "log_retention_zero" {
     ]
     db_secrets_key_arn = "arn:aws:kms:ap-southeast-2:123456789012:key/mock-secrets"
     billing_secret_arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-AbCdEf"
+    giving_secret_arn  = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-AbCdEf"
   }
 
   expect_failures = [var.log_retention_days]
