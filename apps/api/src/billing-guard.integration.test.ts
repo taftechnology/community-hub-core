@@ -58,6 +58,7 @@ import { authRoutes } from "./auth-routes.js";
 import type { Role } from "./checkout.js";
 import { engagementRoutes } from "./engagement-routes.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
+import { givingDonationRoutes } from "./giving-donation-routes.js";
 import { givingSettingsRoutes } from "./giving-settings-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
 import { filesRoutes } from "./files-routes.js";
@@ -121,6 +122,16 @@ const BULLETIN_WRITE_ROUTE_KEYS = [
 const GIVING_PROVIDER_WRITE_ROUTE_KEYS = [
   "POST /v1/giving/settings/onboarding-link",
   "POST /v1/giving/settings/refresh-status",
+];
+
+// The four donation write routes are refused in read_only before they reach a handler. Their
+// handlers spend a fresh second factor or call GivingJar or the mail provider, so they are
+// exercised up to the guard here and end to end in giving-donation-routes.integration.test.ts.
+const GIVING_DONATION_WRITE_ROUTE_KEYS = [
+  "POST /v1/giving/donations/refund",
+  "POST /v1/giving/donations/resend-receipt",
+  "POST /v1/giving/donations/delete",
+  "POST /v1/giving/recurring/cancel",
 ];
 
 function envFor(port: number): ServiceEnv {
@@ -2386,6 +2397,27 @@ describe("billing guard against a real database", () => {
           campaigns: createCampaignRepository({ sql: sql as typeof app, now: () => now }),
         }),
       }),
+      ...givingDonationRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        ports: () => ({
+          donations: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no donations repository in this test");
+            },
+          }),
+          finance: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no finance repository in this test");
+            },
+          }),
+        }),
+      }),
       ...givingSettingsRoutes({
         checkout,
         kms,
@@ -2469,7 +2501,8 @@ describe("billing guard against a real database", () => {
         .map((r) => `${r.method} ${r.pattern}`)
         .filter((key) => !FILES_ROUTE_KEYS.includes(key))
         .filter((key) => !BULLETIN_WRITE_ROUTE_KEYS.includes(key))
-        .filter((key) => !GIVING_PROVIDER_WRITE_ROUTE_KEYS.includes(key)),
+        .filter((key) => !GIVING_PROVIDER_WRITE_ROUTE_KEYS.includes(key))
+        .filter((key) => !GIVING_DONATION_WRITE_ROUTE_KEYS.includes(key)),
     );
 
     // Verify fixture map covers exactly all write routes
@@ -2570,6 +2603,30 @@ describe("billing guard against a real database", () => {
       );
       expect(response.status, route).toBe(402);
       expect(await response.text()).toBe("");
+    }
+  }, 30_000);
+
+  it("refuses the four giving donation write routes with 402 and an empty body in the read_only state, before any handler work", async () => {
+    const routes = productionRoutes(envFor(PORT), pem);
+    const present = routes
+      .filter((r) => (r as { billing?: string }).billing === "write")
+      .map((r) => `${r.method} ${r.pattern}`);
+    for (const key of GIVING_DONATION_WRITE_ROUTE_KEYS) {
+      expect(present).toContain(key);
+    }
+    const setup = await createFreshSetup("read_only");
+    const id = newId();
+    const bodies: Record<string, unknown> = {
+      "/v1/giving/donations/refund": { communitySlug: setup.slug, id, amountCents: 100 },
+      "/v1/giving/donations/resend-receipt": { communitySlug: setup.slug, id },
+      "/v1/giving/donations/delete": { communitySlug: setup.slug, ids: [id] },
+      "/v1/giving/recurring/cancel": { communitySlug: setup.slug, recurringId: id },
+    };
+    for (const key of GIVING_DONATION_WRITE_ROUTE_KEYS) {
+      const path = key.slice("POST ".length);
+      const response = await post(path, bodies[path], setup.token);
+      expect(response.status, path).toBe(402);
+      expect(await response.text(), path).toBe("");
     }
   }, 30_000);
 
