@@ -49,6 +49,7 @@ import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
 import type { Checkout } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
 import { opsBillingRoutes } from "./ops-billing-routes.js";
+import { opsEntitlementRoutes } from "./ops-entitlement-routes.js";
 import { opsGivingRoutes } from "./ops-giving-routes.js";
 import { opsCommunityRoutes } from "./ops-community-routes.js";
 import { opsOperatorRoutes } from "./ops-operator-routes.js";
@@ -863,6 +864,23 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get stripe() {
           return deps.stripe ?? rejectingStripeBilling;
+        },
+        get now() {
+          return deps.now;
+        },
+        get log() {
+          return deps.log;
+        },
+      },
+      guard,
+    ),
+    ...opsEntitlementRoutes(
+      {
+        get checkout() {
+          return deps.checkout;
+        },
+        get appCheckout() {
+          return deps.appCheckout;
         },
         get now() {
           return deps.now;

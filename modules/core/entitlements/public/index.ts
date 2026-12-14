@@ -23,6 +23,7 @@ export {
   upsertAddOn,
   upsertPlan,
 } from "../infrastructure/writes.js";
+export { readOrganisationModules, type OrganisationModules } from "../infrastructure/overview.js";
 export { readSnapshot } from "../infrastructure/snapshot.js";
 export { setToggle } from "../infrastructure/toggle.js";
 export {

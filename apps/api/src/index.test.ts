@@ -930,7 +930,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(217);
+    expect(routes).toHaveLength(228);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1085,6 +1085,17 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/giving/settings/onboarding-link", "write"],
         ["POST /v1/giving/settings/dashboard-link", "read"],
         ["POST /v1/giving/settings/refresh-status", "write"],
+        ["POST /v1/ops/entitlements/organisations/get", "exempt"],
+        ["POST /v1/ops/entitlements/plan/options", "exempt"],
+        ["POST /v1/ops/entitlements/add-ons/options", "exempt"],
+        ["POST /v1/ops/entitlements/exceptions/options", "exempt"],
+        ["POST /v1/ops/entitlements/allocations/options", "exempt"],
+        ["POST /v1/ops/entitlements/plan/set", "exempt"],
+        ["POST /v1/ops/entitlements/add-ons/set", "exempt"],
+        ["POST /v1/ops/entitlements/exceptions/grant", "exempt"],
+        ["POST /v1/ops/entitlements/exceptions/revoke", "exempt"],
+        ["POST /v1/ops/entitlements/allocations/set", "exempt"],
+        ["POST /v1/ops/entitlements/allocations/all", "exempt"],
         ["POST /v1/ops/giving/receipt-default/get", "exempt"],
         ["POST /v1/ops/giving/receipt-default/options", "exempt"],
         ["POST /v1/ops/giving/receipt-default/set", "exempt"],

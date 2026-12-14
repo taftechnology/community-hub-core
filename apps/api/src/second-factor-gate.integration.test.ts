@@ -210,6 +210,17 @@ const PRE_2FA_ROUTES = new Set<string>([
 ]);
 
 const OPS_ROUTES = new Set<string>([
+  "POST /v1/ops/entitlements/organisations/get",
+  "POST /v1/ops/entitlements/plan/options",
+  "POST /v1/ops/entitlements/add-ons/options",
+  "POST /v1/ops/entitlements/exceptions/options",
+  "POST /v1/ops/entitlements/allocations/options",
+  "POST /v1/ops/entitlements/plan/set",
+  "POST /v1/ops/entitlements/add-ons/set",
+  "POST /v1/ops/entitlements/exceptions/grant",
+  "POST /v1/ops/entitlements/exceptions/revoke",
+  "POST /v1/ops/entitlements/allocations/set",
+  "POST /v1/ops/entitlements/allocations/all",
   "POST /v1/ops/giving/receipt-default/get",
   "POST /v1/ops/giving/receipt-default/options",
   "POST /v1/ops/giving/receipt-default/set",

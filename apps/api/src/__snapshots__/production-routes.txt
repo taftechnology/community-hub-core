@@ -196,6 +196,17 @@ POST /v1/ops/billing/settings/change ops exempt
 POST /v1/ops/billing/organisations/get ops exempt
 POST /v1/ops/billing/organisations/apply-tax-rate ops exempt
 POST /v1/ops/billing/organisations/setup-fee-paid ops exempt
+POST /v1/ops/entitlements/organisations/get ops exempt
+POST /v1/ops/entitlements/plan/options ops exempt
+POST /v1/ops/entitlements/add-ons/options ops exempt
+POST /v1/ops/entitlements/exceptions/options ops exempt
+POST /v1/ops/entitlements/allocations/options ops exempt
+POST /v1/ops/entitlements/plan/set ops exempt
+POST /v1/ops/entitlements/add-ons/set ops exempt
+POST /v1/ops/entitlements/exceptions/grant ops exempt
+POST /v1/ops/entitlements/exceptions/revoke ops exempt
+POST /v1/ops/entitlements/allocations/set ops exempt
+POST /v1/ops/entitlements/allocations/all ops exempt
 POST /v1/ops/giving/receipt-default/get ops exempt
 POST /v1/ops/giving/receipt-default/options ops exempt
 POST /v1/ops/giving/receipt-default/set ops exempt
