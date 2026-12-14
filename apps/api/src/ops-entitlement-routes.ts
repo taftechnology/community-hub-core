@@ -144,7 +144,12 @@ function exceptionEnd(expiresOn: string, now: Date): Date | null {
 // ---- The routes ----------------------------------------------------------------------------------
 
 type PlannedEvent = { action: PlatformOperatorAction; subjectKey?: string; communityId?: string };
-type Planned = { events: PlannedEvent[]; run: (sql: never) => Promise<string[]> };
+type Planned = {
+  events: PlannedEvent[];
+  run: (sql: never) => Promise<string[]>;
+  // What a writer's `not_found` means on this route, when it is not the organisation.
+  notFound?: OpsEntitlementErrorCode;
+};
 type Prepared = Response | Planned;
 
 // Every write follows the ops write order (ADR 0023 point 8): Origin, operator session and role,
@@ -268,7 +273,12 @@ export function opsEntitlementRoutes(deps: OpsEntitlementDeps, guard: OpsGuardDe
       try {
         affected = await deps.checkout("platform", (sql) => prepared.run(sql as never));
       } catch (caught) {
-        const mapped = caught instanceof EntitlementError ? WRITER_ERRORS[caught.code] : undefined;
+        const mapped =
+          caught instanceof EntitlementError
+            ? caught.code === "not_found" && prepared.notFound !== undefined
+              ? { status: 404, code: prepared.notFound }
+              : WRITER_ERRORS[caught.code]
+            : undefined;
         if (mapped !== undefined) {
           return error(mapped.status, mapped.code);
         }
@@ -487,6 +497,7 @@ export function opsEntitlementRoutes(deps: OpsEntitlementDeps, guard: OpsGuardDe
             }
             const now = deps.now();
             return {
+              notFound: "community_not_found" as const,
               events: [
                 {
                   action: body.allocated

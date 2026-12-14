@@ -609,6 +609,26 @@ describe("ops entitlement routes", () => {
     expect(mAudit).not.toHaveBeenCalled();
   });
 
+  it("answers community_not_found when the writer refuses a community the route's own check let through", async () => {
+    // The route's ownership check is bypassed: the read lists the community, then the writer
+    // (which checks again under the lock) says it is gone.
+    mRead.mockResolvedValue(
+      modules({
+        communities: [
+          { id: OTHER_COMMUNITY, slug: "gone", name: null, allocated: [], switchedOff: [] },
+        ],
+      }),
+    );
+    mSetAllocation.mockRejectedValue(new EntitlementError("not_found"));
+    const answer = await call(`${P}/allocations/set`, {
+      ...ALLOCATION_BODY,
+      communityId: OTHER_COMMUNITY,
+    });
+    expect(answer.status).toBe(404);
+    expect(JSON.parse(answer.text)).toEqual({ error: "community_not_found" });
+    expect(mAudit).not.toHaveBeenCalled();
+  });
+
   it("answers 503 with no detail when a platform write throws", async () => {
     mAssignPlan.mockRejectedValue(new Error("secret detail"));
     const answer = await call(`${P}/plan/set`, PLAN_BODY);
