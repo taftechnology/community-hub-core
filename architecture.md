@@ -988,12 +988,18 @@ export interface PaymentProvider {
     accountRef: string,
     input: CheckoutInput,
   ): Promise<{ providerRef: string; url: string }>;
-  cancelRecurring(accountRef: string, providerRef: string): Promise<void>;
-  refund(accountRef: string, providerRef: string, amountMinor?: number): Promise<RefundResult>;
+  // recurringId and refundId are core's row ids; they make the idempotency key.
+  cancelRecurring(accountRef: string, providerRef: string, recurringId: string): Promise<void>;
+  refund(
+    accountRef: string,
+    providerRef: string,
+    refundId: string,
+    amountMinor?: number,
+  ): Promise<RefundResult>;
   getPayment(accountRef: string, providerRef: string): Promise<NormalisedPayment>;
   refundPlatformFee(accountRef: string, paymentIntentId: string): Promise<void>; // lost disputes
-  verifyWebhook(req: Request): Promise<NormalisedPaymentEvent[]>; // stays in core
 }
+// Webhook verification stays in core (apps/api), not on the port.
 ```
 
 Provider errors are mapped by the provider's `error.code`, never by HTTP status. Each known code has a named core code, and anything else is `provider_unavailable`. Every write carries an idempotency key, the base64url SHA-256 of `<action>:<id>` cut to 43 characters.

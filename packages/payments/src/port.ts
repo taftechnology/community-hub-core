@@ -94,7 +94,7 @@ export interface PaymentProvider {
   createCheckout(accountRef: string, input: CheckoutInput): Promise<CheckoutResult>;
   /**
    * Cancels a recurring gift now. `recurringId` is the recurring row's id, used for the idempotency
-   * key. (Architecture §14.2 shows two arguments. The key needs the id.)
+   * key.
    */
   cancelRecurring(accountRef: string, providerRef: string, recurringId: string): Promise<void>;
   /**
