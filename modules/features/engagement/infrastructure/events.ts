@@ -1413,9 +1413,23 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           throw new EventsError("not_found");
         }
 
+        // 3. A contact who already has an RSVP answers duplicate, even on a full event or at
+        // the limit. The event lock keeps the answer true until commit.
+        const existing = await tx<{ id: string }[]>`
+          select id
+          from app.event_rsvps
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and event_id = ${input.eventId}::uuid
+            and person_id = ${personId}::uuid
+        `;
+        if (existing[0] !== undefined) {
+          throw new EventsError("duplicate");
+        }
+
         await hooks?.afterRead?.(tx);
 
-        // 3 & 4. Enforce the per-event RSVP limit and seat capacity under the event lock.
+        // 4 & 5. Enforce the per-event RSVP limit and seat capacity under the event lock.
         const { stats, seatsTaken } = await readEventRsvpStats(
           tx,
           scope,
@@ -1429,7 +1443,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           throw new EventsError("full");
         }
 
-        // 5. Insert atomically; the unique index decides duplicates.
+        // 6. Insert atomically; the unique index is the backstop against a duplicate.
         const inserted = await tx<{ id: string }[]>`
           insert into app.event_rsvps (
             org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at

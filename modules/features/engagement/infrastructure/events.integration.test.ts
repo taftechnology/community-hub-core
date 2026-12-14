@@ -1719,6 +1719,62 @@ describe("RSVPs: capacity, locking, duplicates, limit, contacts, report, and del
     await expect(
       repo.addRsvp(a1, { eventId: ev1.id, personId: p3, status: "attending" }, actorA),
     ).rejects.toMatchObject({ code: "duplicate" });
+
+    // A row that appears after the early duplicate check (written here on the add's own
+    // transaction) reaches the insert, whose conflict answers duplicate
+    const p4 = await seedPerson(a1);
+    await expect(
+      repo.addRsvp(a1, { eventId: ev1.id, personId: p4, status: "attending" }, actorA, {
+        afterRead: async (tx) => {
+          await tx`
+            insert into app.event_rsvps (
+              org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at
+            ) values (
+              ${a1.orgId}::uuid, ${a1.communityId}::uuid, ${newId()}::uuid,
+              ${ev1.id}::uuid, ${p4}::uuid, 'attending', ${ACTOR_A}::uuid, ${clock}
+            )
+          `;
+        },
+      }),
+    ).rejects.toMatchObject({ code: "duplicate" });
+  });
+
+  it("pin mfix-1: re-adding a contact answers duplicate on a full event and at the RSVP limit", async () => {
+    const p1 = await seedPerson(a1);
+    const p2 = await seedPerson(a1);
+    const codeOf = (attempt: Promise<unknown>): Promise<string> =>
+      attempt.then(
+        () => "added",
+        (error: unknown) => (error as { code?: string }).code ?? "unknown",
+      );
+
+    // Full event: the contact already holds the only seat
+    const full = await repo.create(a1, fields({ capacity: 1 }), actorA);
+    const onFull = { eventId: full.id, personId: p1, status: "attending" } as const;
+    await repo.addRsvp(a1, onFull, actorA);
+
+    // At the RSVP limit, with a small limit through the repository dependency
+    const limited = createEventsRepository({
+      sql: app,
+      people: fakePeople,
+      now: () => clock,
+      logger: { log: (event) => logs.push(event) },
+      rsvpLimit: 1,
+    });
+    const open = await limited.create(a1, fields({ capacity: null }), actorA);
+    const onOpen = { eventId: open.id, personId: p1, status: "attending" } as const;
+    await limited.addRsvp(a1, onOpen, actorA);
+
+    expect([
+      await codeOf(repo.addRsvp(a1, onFull, actorA)),
+      await codeOf(limited.addRsvp(a1, onOpen, actorA)),
+    ]).toEqual(["duplicate", "duplicate"]);
+
+    // A contact with no RSVP is still told why they cannot be added
+    expect([
+      await codeOf(repo.addRsvp(a1, { ...onFull, personId: p2 }, actorA)),
+      await codeOf(limited.addRsvp(a1, { ...onOpen, personId: p2 }, actorA)),
+    ]).toEqual(["full", "limit"]);
   });
 
   it("pin 51: addRsvp enforces the 5,000 RSVP limit per event and accepts after a delete", async () => {
