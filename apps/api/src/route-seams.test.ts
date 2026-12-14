@@ -96,6 +96,40 @@ describe("notice routes in the production table", () => {
   });
 });
 
+describe("event routes in the production table", () => {
+  const eventRoutes = () =>
+    productionRoutes(serviceEnv(), pem).filter((r) =>
+      r.pattern.startsWith("/v1/engagement/events/"),
+    );
+
+  it("pin 106: the thirteen event routes are POST tenant routes, six reads and seven writes, with no id or path parameter", () => {
+    const routes = eventRoutes();
+    expect(routes.map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`)).toEqual([
+      "POST /v1/engagement/events/list tenant read",
+      "POST /v1/engagement/events/get tenant read",
+      "POST /v1/engagement/events/view tenant read",
+      "POST /v1/engagement/events/export tenant read",
+      "POST /v1/engagement/events/create tenant write",
+      "POST /v1/engagement/events/update tenant write",
+      "POST /v1/engagement/events/unpublish tenant write",
+      "POST /v1/engagement/events/duplicate tenant write",
+      "POST /v1/engagement/events/delete tenant write",
+      "POST /v1/engagement/events/rsvps/list tenant read",
+      "POST /v1/engagement/events/rsvps/export tenant read",
+      "POST /v1/engagement/events/rsvps/add tenant write",
+      "POST /v1/engagement/events/rsvps/delete tenant write",
+    ]);
+    expect(routes).toHaveLength(13);
+    for (const route of routes) {
+      expect(route.method, route.pattern).toBe("POST");
+      expect(route.pattern, route.pattern).toMatch(
+        /^\/v1\/engagement\/events\/(?:rsvps\/)?[a-z]+$/,
+      );
+      expect(route.pattern, route.pattern).not.toMatch(/[:{}]|[0-9a-f]{8}-/);
+    }
+  });
+});
+
 describe("buildRoutes", () => {
   it("holds the production list in the same order, with the static routes last", () => {
     const env = serviceEnv();

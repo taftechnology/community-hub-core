@@ -3,6 +3,7 @@ import http, { type IncomingMessage, ServerResponse } from "node:http";
 import net from "node:net";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { eventsCreateBody } from "@community-hub/contracts/events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { readServiceEnv, type ServiceEnv } from "./env.js";
@@ -653,6 +654,119 @@ describe("startServer", () => {
     expect(offHost.status).toBe(400);
     expect(await offHost.text()).toBe("");
     expect(calls).toBe(2);
+  });
+
+  function eventRoute(name: string, onCall: () => void, largeBody?: "event"): GateRoute {
+    return {
+      method: "POST",
+      pattern: `/v1/engagement/events/${name}`,
+      surface: "tenant",
+      billing: name === "list" ? "read" : "write",
+      ...(largeBody === undefined ? {} : { largeBody }),
+      handle: () => {
+        onCall();
+        return new Response(null, { status: 204 });
+      },
+    };
+  }
+
+  it("pin 107: an event create or update body of 65,536 bytes or 5,000 four-byte characters reaches the handler, 65,537 gets 413, and list/rsvps/add keep the 4 KiB cap", async () => {
+    const env = envFor(18556);
+    let calls = 0;
+    let parsedFourByte = false;
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        {
+          method: "POST",
+          pattern: "/v1/engagement/events/create",
+          surface: "tenant",
+          billing: "write",
+          largeBody: "event",
+          handle: async (request) => {
+            calls += 1;
+            const raw = await request.text();
+            if (raw.startsWith("{")) {
+              const parsed = eventsCreateBody.safeParse(JSON.parse(raw));
+              parsedFourByte = parsed.success;
+            }
+            return new Response(null, { status: 204 });
+          },
+        },
+        eventRoute(
+          "update",
+          () => {
+            calls += 1;
+          },
+          "event",
+        ),
+        eventRoute("list", () => {
+          calls += 1;
+        }),
+        eventRoute("rsvps/add", () => {
+          calls += 1;
+        }),
+      ],
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = (name: string, body: string, hostname = env.API_HOSTNAME) =>
+      fetch(`http://127.0.0.1:18556/v1/engagement/events/${name}`, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-community-hub-hostname": hostname,
+        },
+        body,
+      });
+
+    const fiveThousandFourByte = JSON.stringify({
+      communitySlug: "st-marys",
+      timeZone: "Australia/Sydney",
+      title: "Four-byte event",
+      description: "\u{1F600}".repeat(5_000),
+      action: "draft",
+    });
+    expect(Buffer.byteLength(fiveThousandFourByte, "utf8")).toBeGreaterThan(20_000);
+    expect(Buffer.byteLength(fiveThousandFourByte, "utf8")).toBeLessThan(65_536);
+
+    const bigCreate = await post("create", fiveThousandFourByte);
+    expect(bigCreate.status).toBe(204);
+    expect(parsedFourByte).toBe(true);
+    expect(calls).toBe(1);
+
+    for (const name of ["create", "update"]) {
+      const before = calls;
+      const atCap = await post(name, "a".repeat(65_536));
+      expect(atCap.status, name).toBe(204);
+      expect(calls, name).toBe(before + 1);
+
+      const over = await post(name, "a".repeat(65_537));
+      expect(over.status, name).toBe(413);
+      expect(over.headers.get("content-length")).toBe("0");
+      expect(await over.text()).toBe("");
+      expect(calls, name).toBe(before + 1);
+    }
+
+    for (const name of ["list", "rsvps/add"]) {
+      const before = calls;
+      const overOrdinary = await post(name, "a".repeat(4097));
+      expect(overOrdinary.status, name).toBe(400);
+      expect(await overOrdinary.text()).toBe("");
+      expect(calls, name).toBe(before);
+
+      const atOrdinary = await post(name, "a".repeat(4096));
+      expect(atOrdinary.status, name).toBe(204);
+      expect(calls, name).toBe(before + 1);
+    }
+
+    const callsBeforeOffHost = calls;
+    const offHost = await post("create", "a".repeat(4097), env.WEBHOOKS_HOSTNAME);
+    expect(offHost.status).toBe(400);
+    expect(await offHost.text()).toBe("");
+    expect(calls).toBe(callsBeforeOffHost);
   });
 
   it("a 10 KiB POST to the webhook path with the webhooks hostname header reaches the handler", async () => {

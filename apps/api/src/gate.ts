@@ -17,7 +17,7 @@ export type GateRoute = {
   surface: Surface;
   billing: BillingMarking;
   handle: (request: Request, context: RouteContext) => Response | Promise<Response>;
-  largeBody?: "webhooks" | "content" | "bulletin" | "support" | "notice";
+  largeBody?: "webhooks" | "content" | "bulletin" | "support" | "notice" | "event";
   static?: true;
 };
 
@@ -105,7 +105,11 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
         (route.largeBody === "notice" &&
           route.method === "POST" &&
           (route.pattern === "/v1/engagement/notices/create" ||
-            route.pattern === "/v1/engagement/notices/update"))
+            route.pattern === "/v1/engagement/notices/update")) ||
+        (route.largeBody === "event" &&
+          route.method === "POST" &&
+          (route.pattern === "/v1/engagement/events/create" ||
+            route.pattern === "/v1/engagement/events/update"))
       )
     ) {
       throw new RoutesRejected();

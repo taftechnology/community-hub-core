@@ -713,6 +713,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       pattern: `${BASE}/create`,
       surface: "tenant",
       billing: "write",
+      largeBody: "event",
       handle: create,
     },
     {
@@ -720,6 +721,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       pattern: `${BASE}/update`,
       surface: "tenant",
       billing: "write",
+      largeBody: "event",
       handle: update,
     },
     {

@@ -999,6 +999,52 @@ describe("assertRoutes", () => {
     }
   });
 
+  it('pin 107: accepts largeBody: "event" only on POST create and update of /v1/engagement/events', () => {
+    const handle = () => new Response(null, { status: 204 });
+    for (const pattern of ["/v1/engagement/events/create", "/v1/engagement/events/update"]) {
+      expect(() =>
+        assertRoutes([
+          {
+            method: "POST",
+            pattern,
+            surface: "tenant",
+            billing: "write",
+            largeBody: "event",
+            handle,
+          },
+        ]),
+      ).not.toThrow();
+    }
+    for (const [method, pattern, largeBody] of [
+      ["POST", "/v1/engagement/events/list", "event"],
+      ["POST", "/v1/engagement/events/get", "event"],
+      ["POST", "/v1/engagement/events/view", "event"],
+      ["POST", "/v1/engagement/events/export", "event"],
+      ["POST", "/v1/engagement/events/unpublish", "event"],
+      ["POST", "/v1/engagement/events/duplicate", "event"],
+      ["POST", "/v1/engagement/events/delete", "event"],
+      ["POST", "/v1/engagement/events/rsvps/list", "event"],
+      ["POST", "/v1/engagement/events/rsvps/export", "event"],
+      ["POST", "/v1/engagement/events/rsvps/add", "event"],
+      ["POST", "/v1/engagement/events/rsvps/delete", "event"],
+      ["GET", "/v1/engagement/events/create", "event"],
+      ["POST", "/v1/engagement/notices/create", "event"],
+      ["POST", "/v1/engagement/bulletins/save", "event"],
+      ["POST", "/v1/engagement/service-times/save", "event"],
+      ["POST", "/v1/support/requests/create", "event"],
+      ["POST", "/v1/stripe/webhook", "event"],
+      ["POST", "/v1/engagement/events/create", "notice"],
+      ["POST", "/v1/engagement/events/update", "bulletin"],
+      ["POST", "/v1/engagement/events/create", "support"],
+      ["POST", "/v1/engagement/events/update", "content"],
+      ["POST", "/v1/engagement/events/create", "webhooks"],
+    ] as const) {
+      expect(() =>
+        assertRoutes([{ method, pattern, surface: "tenant", billing: "write", largeBody, handle }]),
+      ).toThrow(RoutesRejected);
+    }
+  });
+
   it("rejects a route with no billing and with an unknown billing marking", () => {
     const handle = () => new Response(null, { status: 204 });
     expect(() =>

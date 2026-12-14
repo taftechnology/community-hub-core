@@ -19,7 +19,7 @@ import {
   createPlaintextIdentitySql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
-import { createNoticesRepository } from "@community-hub/engagement";
+import { createEventsRepository, createNoticesRepository } from "@community-hub/engagement";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import {
   createRequest as createSupportRequest,
@@ -56,6 +56,8 @@ import { accessRoutes } from "./access-routes.js";
 import { authRoutes } from "./auth-routes.js";
 import type { Role } from "./checkout.js";
 import { engagementRoutes } from "./engagement-routes.js";
+import { eventRoutes } from "./event-routes.js";
+import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
 import { filesRoutes } from "./files-routes.js";
 import { entitlementRoutes } from "./entitlement-routes.js";
@@ -103,6 +105,8 @@ function roleUrl(runtime: Runtime, role: "app" | "identity" | "platform"): strin
 
 const NOTICE_ZONE = "Australia/Sydney";
 const NOTICE_EDITED_TITLE = "Edited by the guard test";
+const EVENT_ZONE = "Australia/Sydney";
+const EVENT_EDITED_TITLE = "Edited event by the guard test";
 
 const FILES_ROUTE_KEYS = ["POST /v1/files/uploads", "POST /v1/files/uploads/complete"];
 // The bulletin write routes also call S3 after the guard, so they are exercised up to the guard.
@@ -722,6 +726,104 @@ describe("billing guard against a real database", () => {
       );
     }
     return { id: made.id, updatedAt: made.updatedAt.toISOString() };
+  }
+
+  // A number that changes when the named event or RSVP write lands.
+  async function eventMeasure(
+    setup: OrgSetup,
+    measure: "events" | "drafts" | "edited" | "rsvps",
+  ): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select case ${measure}::text
+            when 'events' then (select count(*) from app.events)
+            when 'drafts' then (select count(*) from app.events where status = 'draft')
+            when 'rsvps' then (select count(*) from app.event_rsvps)
+            else (select count(*) from app.events where title = ${EVENT_EDITED_TITLE})
+          end::int as n
+        `;
+        return rows[0]!.n;
+      },
+    );
+  }
+
+  async function seedEvent(
+    setup: OrgSetup,
+    options: { publish?: boolean; withPerson?: boolean; withRsvp?: boolean } = {},
+  ): Promise<{ id: string; updatedAt: string; personId?: string; rsvpId?: string }> {
+    const repo = createEventsRepository({
+      sql: app,
+      people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
+      now: () => setup.now,
+    });
+    const scope = { orgId: setup.orgId, communityId: setup.communityId };
+    const made = await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.create(
+        scope,
+        options.publish === true
+          ? {
+              title: `Guard Event ${newId().slice(-8)}`,
+              description: "Synthetic guard event",
+              categories: ["Social"],
+              startDate: "2026-10-20",
+              startTime: "10:00",
+              endDate: "2026-10-20",
+              endTime: "12:00",
+              locationType: "physical",
+              address: "12 Church St",
+              city: "Sydney",
+              state: "NSW",
+              postcode: "2000",
+              action: "publish",
+              timeZone: EVENT_ZONE,
+            }
+          : {
+              title: `Guard Event ${newId().slice(-8)}`,
+              action: "draft",
+              timeZone: EVENT_ZONE,
+            },
+        { actorUserId: setup.ownerUserId },
+      ),
+    );
+    let personId: string | undefined;
+    let rsvpId: string | undefined;
+    if (options.withPerson === true || options.withRsvp === true) {
+      const person = await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, scope, (tx) =>
+          createPerson(tx, kms, KEY_ARN, {
+            now: setup.now,
+            declaredAdult: true,
+            householdId: null,
+            dateOfBirth: null,
+            givenName: "Guard",
+            familyName: "EventAdult",
+            email: null,
+            phone: null,
+            actorUserId: setup.ownerUserId,
+          }),
+        ),
+      );
+      personId = person.personId;
+      if (options.withRsvp === true) {
+        const added = await withRequest({ requestId: REQUEST_ID }, () =>
+          repo.addRsvp(
+            scope,
+            { eventId: made.id, personId: person.personId, status: "attending" },
+            { actorUserId: setup.ownerUserId },
+          ),
+        );
+        rsvpId = added.id;
+      }
+    }
+    return {
+      id: made.id,
+      updatedAt: made.updatedAt.toISOString(),
+      ...(personId === undefined ? {} : { personId }),
+      ...(rsvpId === undefined ? {} : { rsvpId }),
+    };
   }
 
   const fixtureMap = new Map<string, Fixture>([
@@ -1998,6 +2100,120 @@ describe("billing guard against a real database", () => {
       },
     ],
     [
+      "POST /v1/engagement/events/create",
+      {
+        path: "/v1/engagement/events/create",
+        prepare: async (setup) => ({
+          body: {
+            communitySlug: setup.slug,
+            timeZone: EVENT_ZONE,
+            title: "Guard event",
+            action: "draft",
+          },
+          count: () => eventMeasure(setup, "events"),
+        }),
+      },
+    ],
+    [
+      "POST /v1/engagement/events/update",
+      {
+        path: "/v1/engagement/events/update",
+        prepare: async (setup) => {
+          const seeded = await seedEvent(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              timeZone: EVENT_ZONE,
+              id: seeded.id,
+              expectedUpdatedAt: seeded.updatedAt,
+              title: EVENT_EDITED_TITLE,
+              action: "draft",
+            },
+            count: () => eventMeasure(setup, "edited"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/events/unpublish",
+      {
+        path: "/v1/engagement/events/unpublish",
+        prepare: async (setup) => {
+          const seeded = await seedEvent(setup, { publish: true });
+          return {
+            body: {
+              communitySlug: setup.slug,
+              timeZone: EVENT_ZONE,
+              id: seeded.id,
+              expectedUpdatedAt: seeded.updatedAt,
+            },
+            count: () => eventMeasure(setup, "drafts"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/events/duplicate",
+      {
+        path: "/v1/engagement/events/duplicate",
+        prepare: async (setup) => {
+          const seeded = await seedEvent(setup);
+          return {
+            body: { communitySlug: setup.slug, timeZone: EVENT_ZONE, id: seeded.id },
+            count: () => eventMeasure(setup, "events"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/events/delete",
+      {
+        path: "/v1/engagement/events/delete",
+        prepare: async (setup) => {
+          const seeded = await seedEvent(setup);
+          return {
+            body: { communitySlug: setup.slug, id: seeded.id },
+            count: () => eventMeasure(setup, "events"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/events/rsvps/add",
+      {
+        path: "/v1/engagement/events/rsvps/add",
+        prepare: async (setup) => {
+          const seeded = await seedEvent(setup, { publish: true, withPerson: true });
+          return {
+            body: {
+              communitySlug: setup.slug,
+              eventId: seeded.id,
+              personId: seeded.personId,
+              status: "attending",
+            },
+            count: () => eventMeasure(setup, "rsvps"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/engagement/events/rsvps/delete",
+      {
+        path: "/v1/engagement/events/rsvps/delete",
+        prepare: async (setup) => {
+          const seeded = await seedEvent(setup, { publish: true, withRsvp: true });
+          return {
+            body: {
+              communitySlug: setup.slug,
+              eventId: seeded.id,
+              rsvpId: seeded.rsvpId,
+            },
+            count: () => eventMeasure(setup, "rsvps"),
+          };
+        },
+      },
+    ],
+    [
       "POST /v1/groups/create",
       {
         path: "/v1/groups/create",
@@ -2239,6 +2455,22 @@ describe("billing guard against a real database", () => {
         guardLog: () => undefined,
         ports: (sql) => ({
           notices: createNoticesRepository({ sql: sql as typeof app, now: () => now }),
+        }),
+      }),
+      ...eventRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        ports: (sql) => ({
+          events: createEventsRepository({
+            sql: sql as typeof app,
+            people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
+            now: () => now,
+          }),
         }),
       }),
       ...groupsRoutes({
