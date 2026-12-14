@@ -259,34 +259,6 @@ export async function setOrganisationAddOns(
   return communityIds;
 }
 
-export async function allocate(
-  sql: Sql,
-  input: { communityId: string; key: string },
-): Promise<void> {
-  const key = parseEntitlementKey(input.key);
-  const communities = await sql<{ id: string; organisation_id: string }[]>`
-    select id, organisation_id from platform.communities where id = ${input.communityId}::uuid
-  `;
-  const organisationId = communities[0]?.organisation_id;
-  if (organisationId === undefined) {
-    throw new EntitlementError("not_found");
-  }
-  const existing = await sql<{ community_id: string }[]>`
-    select community_id
-    from platform.community_allocations
-    where community_id = ${input.communityId}::uuid
-      and entitlement_key = ${key}
-  `;
-  if (existing.length > 0) {
-    throw new EntitlementError("duplicate_allocation");
-  }
-  await sql`
-    insert into platform.community_allocations (community_id, entitlement_key)
-    values (${input.communityId}::uuid, ${key})
-  `;
-  clearSnapshotPair(organisationId, input.communityId);
-}
-
 /**
  * Grants one contracted exception, or replaces the expiry of the one this key already has,
  * and allocates a newly entitled key to every community. Returns every community of the organisation.

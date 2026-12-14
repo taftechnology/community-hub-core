@@ -10,7 +10,6 @@ defineAuditPurpose("entitlements.operator.changed");
 
 export { EntitlementError } from "../domain/error.js";
 export {
-  allocate,
   allocateAll,
   allocateNewCommunity,
   assignPlan,

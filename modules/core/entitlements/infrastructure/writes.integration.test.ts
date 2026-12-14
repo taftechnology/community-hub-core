@@ -9,7 +9,6 @@ import { createImplicitOrganisation, listCommunityIds } from "@community-hub/ten
 import type { Sql } from "postgres";
 
 import {
-  allocate,
   assignPlan,
   grantOverride,
   setFeatureFlag,
@@ -286,28 +285,6 @@ describe("platform plan writes", () => {
       "people.directory",
       "people.households",
     ]);
-  });
-
-  it("rejects a second allocation and a missing community", async () => {
-    const slug = token("c");
-    const created = await createImplicitOrganisation(sql, {
-      organisationSlug: slug,
-      communitySlug: slug,
-    });
-    await allocate(sql, { communityId: created.communityId, key: "people.directory" });
-    await expect(
-      allocate(sql, { communityId: created.communityId, key: "people.directory" }),
-    ).rejects.toMatchObject({ code: "duplicate_allocation" });
-    const rows = await sql<{ entitlement_key: string }[]>`
-      select entitlement_key
-      from platform.community_allocations
-      where community_id = ${created.communityId}::uuid
-        and entitlement_key = 'people.directory'
-    `;
-    expect(rows).toHaveLength(1);
-    await expect(
-      allocate(sql, { communityId: newId(), key: "people.directory" }),
-    ).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("rejects an override that expires now and replaces a later one", async () => {
