@@ -69,4 +69,30 @@ describe("AppShell", () => {
     expect(main?.className).toContain("focus-visible:outline-2");
     expect(main?.className).toContain("focus-visible:outline-ring");
   });
+
+  it("adds mainClassName to the default classes", () => {
+    render(
+      <AppShell
+        sidebar={<div>Sidebar</div>}
+        topBar={<div>TopBar</div>}
+        mainClassName="px-6 pt-5 pb-8 lg:px-6 lg:pt-5 lg:pb-8"
+      >
+        <div>Content</div>
+      </AppShell>,
+    );
+    const main = screen.getByRole("main");
+    expect(main.className).toContain("pt-5");
+    expect(main.className).toContain("lg:pb-8");
+    expect(main.className).toContain("lg:pt-5");
+    expect(main.className).toContain("flex-1");
+  });
+
+  it("keeps the default padding when mainClassName is not given", () => {
+    render(
+      <AppShell sidebar={<div>Sidebar</div>} topBar={<div>TopBar</div>}>
+        <div>Content</div>
+      </AppShell>,
+    );
+    expect(screen.getByRole("main").className).toContain("lg:p-(--ch-space-6)");
+  });
 });

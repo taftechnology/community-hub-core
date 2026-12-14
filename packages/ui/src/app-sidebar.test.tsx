@@ -1,4 +1,4 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import axe from "axe-core";
 import { describe, expect, it, vi } from "vitest";
 
@@ -478,6 +478,71 @@ describe("AppSidebar", () => {
       renderOps({ label: "Operations" });
       expect(screen.getByRole("navigation", { name: "Operations" })).toBeTruthy();
       expect(screen.queryByRole("navigation", { name: "Admin" })).toBeNull();
+    });
+
+    it("keeps small-capitals headings unless sentenceCaseHeadings is set", () => {
+      const { container } = renderOps({ showGroupHeadings: true });
+      const before = container.querySelector("[data-slot='nav-heading']");
+      expect(before?.className).toContain("uppercase");
+      cleanup();
+      const next = renderOps({ showGroupHeadings: true, sentenceCaseHeadings: true });
+      const after = next.container.querySelector("[data-slot='nav-heading']");
+      expect(after?.textContent).toBe("Communities");
+      expect(after?.className).not.toContain("uppercase");
+    });
+
+    it("cuts the site title off unless wrapSiteTitle is set, which allows two lines", () => {
+      const { container } = renderOps();
+      const plain = container.querySelector("nav > div > span");
+      expect(plain?.className).toContain("truncate");
+      cleanup();
+      const wrapped = renderOps({ wrapSiteTitle: true });
+      const title = wrapped.container.querySelector("nav > div > span");
+      expect(title?.textContent).toBe("Community Hub operations");
+      expect(title?.className).toContain("line-clamp-2");
+      expect(title?.className).not.toContain("truncate");
+    });
+
+    it("shows a row's icon before its label when the row has no link", () => {
+      const { container } = renderOps({}, [
+        {
+          id: "group",
+          label: "Group",
+          icon: <svg data-testid="group-icon" aria-hidden="true" />,
+          children: [{ id: "child", label: "Child", href: "/child" }],
+        },
+      ]);
+      const row = container.querySelector("[data-slot='nav-label']");
+      expect(row?.firstElementChild?.getAttribute("data-testid")).toBe("group-icon");
+      expect(row?.textContent).toBe("Group");
+    });
+
+    it("leaves a link row's icon to renderLink and passes it in the item", () => {
+      const seen: SidebarItem[] = [];
+      renderOps(
+        {
+          renderLink: (item, props) => {
+            seen.push(item);
+            return (
+              <a href={item.href} {...props}>
+                {item.icon}
+                {item.label}
+              </a>
+            );
+          },
+        },
+        [
+          {
+            id: "directory",
+            label: "Directory",
+            href: "/directory",
+            icon: <svg data-testid="dir-icon" aria-hidden="true" />,
+          },
+        ],
+      );
+      const link = screen.getByRole("link", { name: "Directory" });
+      expect(link.firstElementChild?.getAttribute("data-testid")).toBe("dir-icon");
+      expect(seen[0]?.icon).toBeTruthy();
     });
 
     it("passes axe with headings and a custom label", async () => {
