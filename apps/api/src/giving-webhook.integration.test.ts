@@ -141,6 +141,7 @@ describe("giving Connect webhook real-database integration", { timeout: 180_000 
   const sealer = createDonorSealer({ kms: () => kms, keyArn: KEY_ARN });
   const logs: Logged[] = [];
   const paidCalls: PaidPayment[] = [];
+  const appliedScopes: { orgId: string; communityId: string }[] = [];
   let failNextPaid = false;
   let secretAvailable = true;
 
@@ -185,8 +186,8 @@ describe("giving Connect webhook real-database integration", { timeout: 180_000 
       log: (message, fields) => {
         logs.push({ message, fields });
       },
-      ledger: (sql) =>
-        createLedgerRepository({
+      ledger: (sql) => {
+        const repository = createLedgerRepository({
           sql: sql as typeof app,
           now,
           sealer,
@@ -200,7 +201,16 @@ describe("giving Connect webhook real-database integration", { timeout: 180_000 
               paidCalls.push(paid);
             },
           },
-        }),
+        });
+        // A spy on the scope the endpoint hands the ledger: it must come from the account alone.
+        return {
+          ...repository,
+          apply: (scope, ...rest) => {
+            appliedScopes.push({ orgId: scope.orgId, communityId: scope.communityId });
+            return repository.apply(scope, ...rest);
+          },
+        };
+      },
     });
 
   beforeAll(async () => {
@@ -577,6 +587,33 @@ describe("giving Connect webhook real-database integration", { timeout: 180_000 
     expect(await donationOf(owner.scope, gift.paymentId).then((d) => d?.donor_email)).toBeNull();
     expect(await eventCount(id)).toBe(0);
     expect(await eventRows(stranger.scope)).toEqual([]);
+  });
+
+  it("hands the ledger the scope of the account the event was signed for, whatever the payload names", async () => {
+    const a = await newCommunity("scopea");
+    const b = await newCommunity("scopeb");
+    const gift = await openGift(a.scope);
+    appliedScopes.length = 0;
+    paidCalls.length = 0;
+    // A paid event on A's account whose metadata names B's community in client_ref.
+    const id = eventId();
+    const answer = await send(
+      fx.stripeEvent(
+        "checkout.session.completed",
+        fx.checkoutSession({
+          reference: gift.reference,
+          clientRef: b.scope.communityId,
+          paymentIntent: "pi_synthscope1",
+        }),
+        { id, account: a.accountId },
+      ),
+    );
+    expect(answer.status).toBe(200);
+    // The scope handed to the ledger is A's, and only A's.
+    expect(appliedScopes).toEqual([a.scope]);
+    expect((await payment(a.scope, gift.reference))?.status).toBe("paid");
+    expect((await eventRows(a.scope)).map((r) => r.provider_event_id)).toEqual([id]);
+    expect(await eventRows(b.scope)).toEqual([]);
   });
 
   it("the ledger itself matches a reference only on the account that sold it", async () => {
