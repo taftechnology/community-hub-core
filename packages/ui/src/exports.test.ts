@@ -88,3 +88,11 @@ it("exports the group and contact components", async () => {
   expect(typeof ui.ActivityFeed).toBe("function");
   expect(Array.isArray(ui.TONE_KEYS)).toBe(true);
 });
+
+it("exports the event form and report components", async () => {
+  const ui = await import("./index.js");
+  expect(typeof ui.Stepper).toBe("function");
+  expect(typeof ui.ChipsInput).toBe("function");
+  expect(typeof ui.RadioCards).toBe("function");
+  expect(typeof ui.DonutChart).toBe("function");
+});

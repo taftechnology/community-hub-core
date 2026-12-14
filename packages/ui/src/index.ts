@@ -10,6 +10,7 @@ export { AppSidebar, type AppSidebarProps, type SidebarItem } from "./app-sideba
 export { Avatar, type AvatarProps, type AvatarTone, AVATAR_TONES } from "./avatar.js";
 export { Button, buttonVariants } from "./button.js";
 export { Checkbox, type CheckboxProps } from "./checkbox.js";
+export { ChipsInput, type ChipsInputProps } from "./chips-input.js";
 export {
   CommunitySwitcher,
   type Community,
@@ -24,6 +25,7 @@ export {
   type DescriptionListProps,
 } from "./description-list.js";
 export { Dialog, type DialogProps } from "./dialog.js";
+export { DonutChart, type DonutChartItem, type DonutChartProps } from "./donut-chart.js";
 export { DropdownMenu, type DropdownMenuEntry, type DropdownMenuProps } from "./dropdown-menu.js";
 export { ConfirmDialog, type ConfirmDialogProps } from "./confirm-dialog.js";
 export { Drawer, type DrawerProps } from "./drawer.js";
@@ -34,6 +36,7 @@ export { Input } from "./input.js";
 export { Logo, type LogoProps } from "./logo.js";
 export { Pagination, type PaginationProps } from "./pagination.js";
 export { Panel, type PanelProps } from "./panel.js";
+export { RadioCards, type RadioCardOption, type RadioCardsProps } from "./radio-cards.js";
 export { RestrictedValue, type RestrictedValueProps } from "./restricted-value.js";
 export {
   SearchableList,
@@ -44,6 +47,7 @@ export { Select, type SelectProps } from "./select.js";
 export { Skeleton, type SkeletonProps } from "./skeleton.js";
 export { StatCard, type StatCardProps } from "./stat-card.js";
 export { StatusBadge, type StatusBadgeProps, type StatusBadgeTone } from "./status-badge.js";
+export { Stepper, type StepperProps, type StepperStep } from "./stepper.js";
 export { Switch, type SwitchProps } from "./switch.js";
 export {
   Table,
