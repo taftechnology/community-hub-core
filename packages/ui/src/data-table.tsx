@@ -9,6 +9,8 @@ export interface DataTableColumn<T> {
   render: (row: T) => React.ReactNode;
   primary?: boolean;
   srHeader?: boolean;
+  // On a phone, the label sits above the content instead of beside it.
+  stacked?: boolean;
 }
 
 export interface DataTableProps<T> {
@@ -66,6 +68,7 @@ export function DataTable<T>({
                     column.primary && "font-semibold max-sm:text-[15px] max-sm:before:content-none",
                     // A header only a screen reader needs has no visible label on a phone either.
                     column.srHeader && "max-sm:before:content-none",
+                    column.stacked && "max-sm:flex-col max-sm:items-stretch max-sm:justify-start",
                     // A cell with nothing in it has no label on its own on a narrow screen.
                     empty && "max-sm:hidden",
                   )}

@@ -450,16 +450,18 @@ function PlanSection({
       ) : (
         <div className="flex flex-wrap items-end gap-3">
           <div className="w-56">
-            <Field label={MODULES_PLAN_LABEL}>
-              <Select value={selected} onChange={(e) => onChoice(e.target.value)}>
-                {current === null && <option value="">{MODULES_NO_PLAN}</option>}
-                {modules.plans.map((plan) => (
-                  <option key={plan.key} value={plan.key}>
-                    {planName(plan.key)}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+            <Select
+              aria-label={MODULES_PLAN_LABEL}
+              value={selected}
+              onChange={(e) => onChoice(e.target.value)}
+            >
+              {current === null && <option value="">{MODULES_NO_PLAN}</option>}
+              {modules.plans.map((plan) => (
+                <option key={plan.key} value={plan.key}>
+                  {planName(plan.key)}
+                </option>
+              ))}
+            </Select>
           </div>
           <Button
             type="button"
@@ -655,11 +657,12 @@ function AllocationSection({
                 ...keys.map((key) => ({
                   key,
                   header: moduleName(key),
+                  stacked: true,
                   render: (row: Row) => {
                     const state = cellState(row, key);
                     const label = moduleName(key);
                     return (
-                      <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2 sm:justify-start">
                         <span className="text-sm">
                           {state === "on"
                             ? MODULES_STATE_ON
