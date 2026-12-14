@@ -188,6 +188,14 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
           return finish(request, failure(409, "payments_not_set_up"));
         case "payments_not_ready":
           return finish(request, failure(409, "payments_not_ready"));
+        case "amount_too_large":
+        case "already_refunded":
+        case "refund_pending":
+        case "not_refundable":
+        case "not_cancellable":
+          return finish(request, failure(409, error.code));
+        case "export_too_large":
+          return finish(request, failure(413, "export_too_large"));
       }
     }
     if (error instanceof PaymentError) {

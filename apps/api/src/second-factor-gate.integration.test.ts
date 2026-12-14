@@ -714,6 +714,29 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/giving/campaigns/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
+  ["POST /v1/giving/donations/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/giving/donations/get",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/giving/donations/refund",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID, amountCents: 100 } },
+  ],
+  [
+    "POST /v1/giving/donations/resend-receipt",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/giving/donations/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, ids: [ZERO_UUID] } },
+  ],
+  ["POST /v1/giving/donations/export", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/giving/recurring/cancel",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, recurringId: ZERO_UUID } },
+  ],
+  ["POST /v1/giving/finance/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/giving/settings/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/giving/settings/save",

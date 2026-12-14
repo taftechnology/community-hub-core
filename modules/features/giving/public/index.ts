@@ -11,6 +11,16 @@ defineAuditAction("giving.settings.saved");
 defineAuditPurpose("giving.settings.saved");
 defineAuditAction("giving.payments.onboarding");
 defineAuditPurpose("giving.payments.onboarding");
+defineAuditAction("giving.donation.refunded");
+defineAuditPurpose("giving.donation.refunded");
+defineAuditAction("giving.donation.deleted");
+defineAuditPurpose("giving.donation.deleted");
+defineAuditAction("giving.donation.exported");
+defineAuditPurpose("giving.donation.exported");
+defineAuditAction("giving.recurring.cancelled");
+defineAuditPurpose("giving.recurring.cancelled");
+defineAuditAction("giving.receipt.resent");
+defineAuditPurpose("giving.receipt.resent");
 
 export { GivingError, type GivingErrorCode } from "../domain/error.js";
 export {
@@ -146,3 +156,44 @@ export {
   type ReceiptsRepository,
   type SendOutcome,
 } from "../infrastructure/receipts.js";
+export {
+  ANONYMOUS_LABEL,
+  BULK_DELETE_MAX,
+  CSV_COLUMNS,
+  DONATION_PAGE_SIZE,
+  DONATION_STATUSES,
+  EXPORT_MAX_ROWS,
+  buildCsv,
+  centsToDollars,
+  csvCell,
+  donationStatus,
+  receiptDisplayStatus,
+  type DonationFrequencyFilter,
+  type DonationStatus,
+  type ReceiptDisplayStatus,
+} from "../domain/donation.js";
+export {
+  createDonationsRepository,
+  type CancelHooks,
+  type DeleteHooks,
+  type DonationDetail,
+  type DonationFilters,
+  type DonationList,
+  type DonationProvider,
+  type DonationRow,
+  type DonationsDeps,
+  type DonationsRepository,
+  type ExportHooks,
+  type RecurringDetail,
+  type RefundHooks,
+  type RefundInput,
+  type RefundOutcome,
+  type RefundRecord,
+} from "../infrastructure/donations.js";
+export {
+  TOP_DONORS_MAX,
+  createFinanceRepository,
+  type FinanceDeps,
+  type FinanceRead,
+  type FinanceRepository,
+} from "../infrastructure/finance.js";

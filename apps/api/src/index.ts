@@ -34,8 +34,11 @@ import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
+import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
 import {
   createCampaignRepository,
+  createDonationsRepository,
+  createFinanceRepository,
   createLedgerRepository,
   createPaymentsRepository,
   createRateLimiter,
@@ -747,6 +750,28 @@ export function bindServices(
           sql: sql as unknown as Parameters<typeof createSettingsRepository>[0]["sql"],
           now: shared.now,
         }),
+        donations: createDonationsRepository({
+          sql: sql as unknown as Parameters<typeof createDonationsRepository>[0]["sql"],
+          now: shared.now,
+          sealer: donorSealer,
+          provider: givingProvider,
+          receipts: createReceiptsRepository({
+            sql: sql as unknown as Parameters<typeof createReceiptsRepository>[0]["sql"],
+            now: shared.now,
+            sealer: donorSealer,
+            mail: givingReceiptMail,
+            defaultWording: async () =>
+              (
+                await shared.checkout("platform", (platform) =>
+                  getGivingReceiptDefault(platform as never),
+                )
+              )?.wording ?? null,
+          }),
+        }),
+        finance: createFinanceRepository({
+          sql: sql as unknown as Parameters<typeof createFinanceRepository>[0]["sql"],
+          sealer: donorSealer,
+        }),
         campaigns: createCampaignRepository({
           sql: sql as unknown as Parameters<typeof createCampaignRepository>[0]["sql"],
           now: shared.now,
@@ -835,7 +860,7 @@ export function bindServices(
   };
 }
 
-export type GivingPorts = GivingCampaignPorts & GivingSettingsPorts;
+export type GivingPorts = GivingCampaignPorts & GivingSettingsPorts & GivingDonationPorts;
 
 export function buildRoutes(
   bound: BoundServices,
@@ -858,6 +883,7 @@ export function buildRoutes(
     ...bulletinRoutes(bound.bulletins),
     ...noticeRoutes(bound.notices),
     ...givingCampaignRoutes(bound.giving),
+    ...givingDonationRoutes(bound.giving),
     ...givingSettingsRoutes(bound.giving),
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingWebhookRoutes(bound.givingWebhook),

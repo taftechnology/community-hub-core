@@ -117,6 +117,14 @@ POST /v1/giving/campaigns/get tenant read
 POST /v1/giving/campaigns/create tenant write
 POST /v1/giving/campaigns/update tenant write
 POST /v1/giving/campaigns/delete tenant write
+POST /v1/giving/donations/list tenant read
+POST /v1/giving/donations/get tenant read
+POST /v1/giving/donations/refund tenant write
+POST /v1/giving/donations/resend-receipt tenant write
+POST /v1/giving/donations/delete tenant write
+POST /v1/giving/donations/export tenant read
+POST /v1/giving/recurring/cancel tenant write
+POST /v1/giving/finance/get tenant read
 POST /v1/giving/settings/get tenant read
 POST /v1/giving/settings/save tenant write
 POST /v1/giving/settings/onboarding-link tenant write

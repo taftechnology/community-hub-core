@@ -4,7 +4,13 @@ export type GivingErrorCode =
   | "stale"
   | "campaign_has_recurring_gifts"
   | "payments_not_set_up"
-  | "payments_not_ready";
+  | "payments_not_ready"
+  | "amount_too_large"
+  | "already_refunded"
+  | "refund_pending"
+  | "not_refundable"
+  | "not_cancellable"
+  | "export_too_large";
 
 /** A refusal of a Giving operation. Carries a code only, never a title, name, email or amount. */
 export class GivingError extends Error {

@@ -360,3 +360,249 @@ export const givingCheckoutReadResponse = z
   })
   .strict();
 export type GivingCheckoutReadResponse = z.infer<typeof givingCheckoutReadResponse>;
+
+// ---- Donations, refunds and Finance (spec "Donations") --------------------------------------
+//
+// Every route is a POST with the community slug in the body. No body carries an organisation, a
+// community id, an amount for a recurring gift or anything the server decides. A donor's name is
+// returned only where a person with `giving.view` may read it, and an anonymous gift shows the
+// label "Anonymous" in a list. The donor's email is returned only by the one-donation read.
+
+export const GIVING_DONATION_PAGE_SIZE = 25;
+export const GIVING_DONATION_BULK_MAX = 100;
+export const GIVING_EXPORT_MAX_ROWS = 50_000;
+
+export const GIVING_DONATION_STATUSES = [
+  "pending",
+  "paid",
+  "failed",
+  "refunded",
+  "partly_refunded",
+  "disputed",
+  "review",
+  "expired",
+] as const;
+export type GivingDonationStatus = (typeof GIVING_DONATION_STATUSES)[number];
+
+export const GIVING_DONATION_ERROR_CODES = [
+  ...GIVING_CAMPAIGN_ERROR_CODES,
+  "amount_too_large",
+  "already_refunded",
+  "refund_pending",
+  "not_refundable",
+  "not_cancellable",
+  "export_too_large",
+  "fresh_required",
+  "recovery_session",
+  "provider_unavailable",
+] as const;
+
+const donationFilterFields = {
+  status: z.enum(GIVING_DONATION_STATUSES).optional(),
+  campaignId: uuid.optional(),
+  frequency: z.enum(["once", "recurring"]).optional(),
+  method: z.enum(["card"]).optional(),
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+  /** An exact donor email. Matched through the blind index, never by a partial or a name. */
+  email: z.string().min(3).max(254).optional(),
+};
+
+export const givingDonationsListBody = z
+  .object({
+    communitySlug: slug,
+    ...donationFilterFields,
+    page: z.number().int().min(1).max(GIVING_CAMPAIGN_PAGE_MAX).optional(),
+  })
+  .strict();
+export type GivingDonationsListBody = z.infer<typeof givingDonationsListBody>;
+
+export const givingDonationsExportBody = z
+  .object({ communitySlug: slug, ...donationFilterFields })
+  .strict();
+export type GivingDonationsExportBody = z.infer<typeof givingDonationsExportBody>;
+
+export const givingDonationsGetBody = z.object({ communitySlug: slug, id: uuid }).strict();
+export const givingDonationsResendBody = givingDonationsGetBody;
+
+export const givingDonationsRefundBody = z
+  .object({
+    communitySlug: slug,
+    id: uuid,
+    /** In cents. A full refund sends the refundable amount the view returned. */
+    amountCents: z.number().int().min(1).max(GIVING_GIFT_MAX_CENTS),
+  })
+  .strict();
+export type GivingDonationsRefundBody = z.infer<typeof givingDonationsRefundBody>;
+
+export const givingDonationsDeleteBody = z
+  .object({
+    communitySlug: slug,
+    ids: z.array(uuid).min(1).max(GIVING_DONATION_BULK_MAX),
+  })
+  .strict();
+
+export const givingRecurringCancelBody = z
+  .object({ communitySlug: slug, recurringId: uuid })
+  .strict();
+
+export const givingFinanceBody = z.object({ communitySlug: slug }).strict();
+
+export const GIVING_RECEIPT_STATUSES = ["sent", "not_sent", "failed"] as const;
+
+export const givingDonationRow = z
+  .object({
+    id: uuid,
+    /** The donor's name, "Anonymous" for an anonymous gift, or null before Stripe sent it. */
+    donor: z.string().nullable(),
+    anonymous: z.boolean(),
+    campaignId: uuid,
+    campaignTitle: z.string(),
+    campaignDeleted: z.boolean(),
+    frequency: z.enum(GIVING_CHECKOUT_FREQUENCIES),
+    amountCents: z.number().int(),
+    refundedCents: z.number().int(),
+    status: z.enum(GIVING_DONATION_STATUSES),
+    createdAt: z.string(),
+    receiptStatus: z.enum(GIVING_RECEIPT_STATUSES),
+    receiptNumber: z.string().nullable(),
+  })
+  .strict();
+export type GivingDonationRow = z.infer<typeof givingDonationRow>;
+
+export const givingDonationsListResponse = z
+  .object({
+    donations: z.array(givingDonationRow),
+    page: z.number().int().min(1),
+    pageSize: z.number().int().min(1),
+    total: z.number().int().min(0),
+  })
+  .strict();
+export type GivingDonationsListResponse = z.infer<typeof givingDonationsListResponse>;
+
+export const givingRefundRow = z
+  .object({
+    id: uuid,
+    amountCents: z.number().int(),
+    status: z.enum(["pending", "done", "failed"]),
+    createdAt: z.string(),
+  })
+  .strict();
+
+export const givingRecurringDetail = z
+  .object({
+    id: uuid,
+    interval: z.enum(["week", "month", "year"]),
+    amountCents: z.number().int(),
+    status: z.enum(["pending", "active", "past_due", "cancelled"]),
+    nextPaymentAt: z.string().nullable(),
+    cancelledAt: z.string().nullable(),
+    payments: z.array(
+      z
+        .object({
+          donationId: uuid,
+          amountCents: z.number().int(),
+          status: z.enum(GIVING_DONATION_STATUSES),
+          createdAt: z.string(),
+        })
+        .strict(),
+    ),
+  })
+  .strict();
+
+export const givingDonationDetail = givingDonationRow
+  .extend({
+    donorName: z.string().nullable(),
+    donorEmail: z.string().nullable(),
+    reference: z.string(),
+    splits: z.array(z.object({ name: z.string(), cents: z.number().int() }).strict()),
+    receiptSentAt: z.string().nullable(),
+    refunds: z.array(givingRefundRow),
+    /** What can still be refunded: the amount less every refund already made. Zero when none. */
+    refundableCents: z.number().int().min(0),
+    /** A refund that was started and has not finished. A retry must use the same amount. */
+    pendingRefund: givingRefundRow.nullable(),
+    recurring: givingRecurringDetail.nullable(),
+  })
+  .strict();
+export type GivingDonationDetail = z.infer<typeof givingDonationDetail>;
+
+export const givingDonationsRefundResponse = z
+  .object({
+    refundId: uuid,
+    amountCents: z.number().int(),
+    refundedCents: z.number().int(),
+    status: z.enum(["refunded", "partly_refunded"]),
+  })
+  .strict();
+export type GivingDonationsRefundResponse = z.infer<typeof givingDonationsRefundResponse>;
+
+export const givingDonationsDeleteResponse = z
+  .object({ deleted: z.number().int().min(0) })
+  .strict();
+
+export const givingDonationsResendResponse = z
+  .object({ outcome: z.enum(["sent", "waiting", "failed", "skipped"]) })
+  .strict();
+
+export const givingRecurringCancelResponse = z.object({ cancelled: z.literal(true) }).strict();
+
+export const givingFinanceResponse = z
+  .object({
+    totals: z
+      .object({
+        grossCents: z.number().int(),
+        refundedCents: z.number().int(),
+        netCents: z.number().int(),
+        gifts: z.number().int(),
+        donors: z.number().int(),
+      })
+      .strict(),
+    byType: z
+      .object({
+        once: z.object({ netCents: z.number().int(), gifts: z.number().int() }).strict(),
+        recurring: z.object({ netCents: z.number().int(), gifts: z.number().int() }).strict(),
+      })
+      .strict(),
+    campaigns: z.array(
+      z
+        .object({
+          id: uuid,
+          title: z.string(),
+          goalCents: z.number().int().nullable(),
+          raisedCents: z.number().int(),
+          gifts: z.number().int(),
+        })
+        .strict(),
+    ),
+    topDonors: z.array(
+      z
+        .object({
+          /** "Anonymous" when any of the donor's gifts is anonymous. */
+          donor: z.string().nullable(),
+          netCents: z.number().int(),
+          gifts: z.number().int(),
+        })
+        .strict(),
+    ),
+    receipts: z
+      .object({
+        sent: z.number().int(),
+        notSent: z.number().int(),
+        failed: z.number().int(),
+        recent: z.array(
+          z
+            .object({
+              donationId: uuid,
+              number: z.string(),
+              status: z.enum(GIVING_RECEIPT_STATUSES),
+              amountCents: z.number().int(),
+              createdAt: z.string(),
+            })
+            .strict(),
+        ),
+      })
+      .strict(),
+  })
+  .strict();
+export type GivingFinanceResponse = z.infer<typeof givingFinanceResponse>;
