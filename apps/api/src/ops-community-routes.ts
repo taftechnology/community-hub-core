@@ -30,6 +30,7 @@ import {
   type PlatformOperatorAction,
   type startOperatorEnrolment,
 } from "@community-hub/identity";
+import { allocateNewCommunity } from "@community-hub/entitlements";
 import { getRequestContext } from "@community-hub/kernel";
 import {
   createCommunityType,
@@ -302,7 +303,8 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
       // The order of the checks:
       //   1 Origin  2 session, role, permission  3 body, address format  4 passkey
       //   5 role read again  6 read the slugs (platform only)  7 operator event
-      //   8 platform rows  9 the tenant audit row (existing organisation) or the first owner (new)
+      //   8 platform rows, then the community's modules  9 the tenant audit row (existing
+      //   organisation) or the first owner (new)
       // Steps 1 to 8 answer 503 when they fail. Step 9 answers 500 incomplete: the organisation and
       // community exist, and the same form sent again finishes the job.
       handle: async (request) => {
@@ -398,6 +400,18 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
             return error(RESOLVE_STATUS[resolved.error], resolved.error);
           }
           const scope = { orgId: resolved.organisationId, communityId: resolved.communityId };
+
+          // The community gets every key its organisation is entitled to. This is a separate write,
+          // because core/tenancy cannot call core/entitlements. It is idempotent and it also runs on
+          // a resumed create, so a retry after a failure here completes it.
+          stage = "allocate";
+          await deps.checkout("platform", (sql) =>
+            allocateNewCommunity(sql as unknown as Parameters<typeof allocateNewCommunity>[0], {
+              organisationId: resolved.organisationId,
+              communityId: resolved.communityId,
+              now: deps.now(),
+            }),
+          );
 
           if ("new" in body.organisation) {
             stage = "owner";
