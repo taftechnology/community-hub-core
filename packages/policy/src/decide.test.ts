@@ -31,7 +31,7 @@ const GIVING = [
 ] as const;
 
 describe("catalogue", () => {
-  it("lists the twenty-one permissions in order", () => {
+  it("lists the twenty-two permissions in order", () => {
     expect(catalogue()).toEqual([
       "access.users.view",
       "access.users.manage",
@@ -49,6 +49,7 @@ describe("catalogue", () => {
       "groups.export",
       "notices.manage",
       "notices.approve",
+      "events.manage",
       "giving.view",
       "giving.manage",
       "giving.refund",
@@ -105,6 +106,7 @@ describe("bundle", () => {
       "service_times.manage",
       "bulletins.manage",
       "notices.manage",
+      "events.manage",
     ]);
     expect(bundle("member")).toEqual([]);
   });
@@ -158,6 +160,23 @@ describe("bundle", () => {
     ]) {
       expect(bundle(role) ?? [], role).not.toContain("notices.manage");
       expect(bundle(role) ?? [], role).not.toContain("notices.approve");
+    }
+  });
+
+  it("pin 19: grants events.manage to org_owner, org_admin, community_admin and content_editor, and not to staff, finance or member", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin", "content_editor"]) {
+      expect(bundle(role) ?? [], role).toContain("events.manage");
+    }
+    for (const role of [
+      "staff",
+      "finance",
+      "member",
+      "org_billing",
+      "org_auditor",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+    ]) {
+      expect(bundle(role) ?? [], role).not.toContain("events.manage");
     }
   });
 

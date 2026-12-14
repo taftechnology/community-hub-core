@@ -9,8 +9,10 @@ import {
   pgPolicy,
   primaryKey,
   text,
+  time,
   timestamp,
   unique,
+  uniqueIndex,
   uuid,
   type PgColumn,
   type PgSchema,
@@ -24,6 +26,10 @@ export interface EngagementSchemaRefs {
   readonly files: {
     readonly orgId: PgColumn;
     readonly communityId: PgColumn;
+    readonly id: PgColumn;
+  };
+  readonly persons: {
+    readonly orgId: PgColumn;
     readonly id: PgColumn;
   };
 }
@@ -180,9 +186,155 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
     )
     .enableRLS();
 
+  const events = app
+    .table(
+      "events",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        title: text("title").notNull(),
+        description: text("description"),
+        categories: text("categories").array().default([]).notNull(),
+        tags: text("tags").array().default([]).notNull(),
+        startDate: date("start_date", { mode: "string" }),
+        startTime: time("start_time"),
+        endDate: date("end_date", { mode: "string" }),
+        endTime: time("end_time"),
+        locationType: text("location_type").default("physical").notNull(),
+        address: text("address"),
+        city: text("city"),
+        state: text("state"),
+        postcode: text("postcode"),
+        onlinePlatform: text("online_platform"),
+        meetingLink: text("meeting_link"),
+        capacity: integer("capacity"),
+        requireRsvp: boolean("require_rsvp").default(true).notNull(),
+        externalTicketingUrl: text("external_ticketing_url"),
+        videoUrl: text("video_url"),
+        status: text("status").notNull(),
+        publishAt: timestamp("publish_at", { withTimezone: true, mode: "date" }),
+        // Counted by the view route only, never taken from a request body.
+        views: integer("views").default(0).notNull(),
+        // The identity user ID, kept as is. No foreign key: the list shows "Unknown" when the
+        // user no longer resolves.
+        authorUserId: uuid("author_user_id").notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        updatedAt: timestamp("updated_at", { withTimezone: true, mode: "date" }).notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        unique("events_org_community_id_unique").on(t.orgId, t.communityId, t.id),
+        index("events_list_idx").on(t.orgId, t.communityId, t.startDate.desc().nullsFirst(), t.id),
+        check("events_title_len", sql`char_length(${t.title}) between 1 and 255`),
+        check(
+          "events_description_len",
+          sql`${t.description} is null or char_length(${t.description}) <= 5000`,
+        ),
+        check("events_categories_len", sql`cardinality(${t.categories}) <= 20`),
+        check("events_tags_len", sql`cardinality(${t.tags}) <= 20`),
+        check(
+          "events_end_after_start",
+          sql`${t.startDate} is null or ${t.endDate} is null or ${t.endDate} >= ${t.startDate}`,
+        ),
+        check("events_location_type", sql`${t.locationType} in ('physical', 'online', 'hybrid')`),
+        check("events_address_len", sql`${t.address} is null or char_length(${t.address}) <= 255`),
+        check("events_city_len", sql`${t.city} is null or char_length(${t.city}) <= 255`),
+        check("events_state_len", sql`${t.state} is null or char_length(${t.state}) <= 255`),
+        check(
+          "events_postcode_len",
+          sql`${t.postcode} is null or char_length(${t.postcode}) <= 20`,
+        ),
+        check(
+          "events_online_platform_len",
+          sql`${t.onlinePlatform} is null or char_length(${t.onlinePlatform}) <= 255`,
+        ),
+        check(
+          "events_meeting_link_https",
+          sql`${t.meetingLink} is null or ${t.meetingLink} like 'https://%'`,
+        ),
+        check(
+          "events_meeting_link_len",
+          sql`${t.meetingLink} is null or char_length(${t.meetingLink}) <= 2048`,
+        ),
+        check("events_capacity", sql`${t.capacity} is null or ${t.capacity} between 1 and 100000`),
+        check(
+          "events_external_ticketing_url_https",
+          sql`${t.externalTicketingUrl} is null or ${t.externalTicketingUrl} like 'https://%'`,
+        ),
+        check(
+          "events_external_ticketing_url_len",
+          sql`${t.externalTicketingUrl} is null or char_length(${t.externalTicketingUrl}) <= 2048`,
+        ),
+        check(
+          "events_video_url_https",
+          sql`${t.videoUrl} is null or ${t.videoUrl} like 'https://%'`,
+        ),
+        check(
+          "events_video_url_len",
+          sql`${t.videoUrl} is null or char_length(${t.videoUrl}) <= 2048`,
+        ),
+        check("events_status", sql`${t.status} in ('draft', 'published')`),
+        check("events_publish_at", sql`(${t.status} = 'published') = (${t.publishAt} is not null)`),
+        check(
+          "events_published_complete",
+          sql`${t.status} = 'draft' or (${t.startDate} is not null and ${t.endDate} is not null and ${t.description} is not null and cardinality(${t.categories}) >= 1)`,
+        ),
+        check("events_views", sql`${t.views} >= 0`),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
+  const eventRsvps = app
+    .table(
+      "event_rsvps",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        id: uuid("id").notNull(),
+        eventId: uuid("event_id").notNull(),
+        personId: uuid("person_id").notNull(),
+        status: text("status").notNull(),
+        addedByUserId: uuid("added_by_user_id").notNull(),
+        createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.id] }),
+        uniqueIndex("event_rsvps_event_person_unique").on(t.orgId, t.eventId, t.personId),
+        index("event_rsvps_event_status_idx").on(t.orgId, t.communityId, t.eventId, t.status),
+        foreignKey({
+          columns: [t.orgId, t.communityId, t.eventId],
+          foreignColumns: [events.orgId, events.communityId, events.id],
+          name: "event_rsvps_event_fk",
+        }).onDelete("restrict"),
+        foreignKey({
+          columns: [t.orgId, t.personId],
+          foreignColumns: [refs.persons.orgId, refs.persons.id],
+          name: "event_rsvps_person_fk",
+        }).onDelete("restrict"),
+        check(
+          "event_rsvps_status",
+          sql`${t.status} in ('attending', 'maybe', 'pending', 'declined')`,
+        ),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
   return {
     serviceTimes,
     bulletins,
     notices,
+    events,
+    eventRsvps,
   };
 }

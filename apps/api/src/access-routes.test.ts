@@ -453,6 +453,7 @@ describe("access routes", () => {
       "groups.export",
       "notices.manage",
       "notices.approve",
+      "events.manage",
       "giving.view",
       "giving.manage",
       "giving.refund",
@@ -1032,6 +1033,27 @@ describe("access routes", () => {
       }
     });
 
+    it("pin 99: reports events.manage true for community_admin and content_editor and false for staff", async () => {
+      for (const roleKey of ["community_admin", "content_editor", "staff"] as const) {
+        const held = new Set(bundle(roleKey) ?? []);
+        access.holdsAnyGrant.mockResolvedValueOnce(true);
+        access.holdsPermission.mockImplementation(
+          async (_tx: unknown, _userId: string, perm: string) => held.has(perm),
+        );
+        const res = await route("/v1/access/capabilities").handle(
+          request(
+            "/v1/access/capabilities",
+            API_HOSTNAME,
+            { communitySlug: "parish" },
+            `Bearer ${TOKEN}`,
+          ),
+        );
+        expect(res.status, roleKey).toBe(200);
+        const data = (await res.json()) as CapabilitiesResponse;
+        expect(data.permissions["events.manage"], roleKey).toBe(roleKey !== "staff");
+      }
+    });
+
     it("returns 200 with all permissions and entitlements when caller has grants", async () => {
       access.holdsAnyGrant.mockResolvedValueOnce(true);
       access.holdsPermission.mockResolvedValue(true);
@@ -1062,6 +1084,7 @@ describe("access routes", () => {
           "groups.export": true,
           "notices.manage": true,
           "notices.approve": true,
+          "events.manage": true,
           "giving.view": true,
           "giving.manage": true,
           "giving.refund": true,
@@ -1276,6 +1299,7 @@ describe("access routes", () => {
         "groups.export": false,
         "notices.manage": false,
         "notices.approve": false,
+        "events.manage": false,
         "giving.view": false,
         "giving.manage": false,
         "giving.refund": false,
@@ -1382,6 +1406,7 @@ describe("access routes", () => {
         "groups.export": false,
         "notices.manage": false,
         "notices.approve": false,
+        "events.manage": false,
         "giving.view": false,
         "giving.manage": false,
         "giving.refund": false,
@@ -1414,6 +1439,7 @@ describe("access routes", () => {
         "groups.export": false,
         "notices.manage": false,
         "notices.approve": false,
+        "events.manage": false,
         "giving.view": false,
         "giving.manage": false,
         "giving.refund": false,
@@ -1446,6 +1472,7 @@ describe("access routes", () => {
         "groups.export": false,
         "notices.manage": false,
         "notices.approve": false,
+        "events.manage": false,
         "giving.view": false,
         "giving.manage": false,
         "giving.refund": false,
@@ -1478,6 +1505,7 @@ describe("access routes", () => {
         "groups.export": false,
         "notices.manage": false,
         "notices.approve": false,
+        "events.manage": false,
         "giving.view": false,
         "giving.manage": false,
         "giving.refund": false,
@@ -1510,6 +1538,7 @@ describe("access routes", () => {
         "groups.export": false,
         "notices.manage": false,
         "notices.approve": false,
+        "events.manage": false,
         "giving.view": false,
         "giving.manage": false,
         "giving.refund": false,
@@ -1542,6 +1571,7 @@ describe("access routes", () => {
         "groups.export": false,
         "notices.manage": false,
         "notices.approve": false,
+        "events.manage": false,
         "giving.view": false,
         "giving.manage": false,
         "giving.refund": false,
@@ -1574,6 +1604,7 @@ describe("access routes", () => {
         "groups.export": true,
         "notices.manage": false,
         "notices.approve": false,
+        "events.manage": false,
         "giving.view": false,
         "giving.manage": false,
         "giving.refund": false,
@@ -1607,6 +1638,7 @@ describe("access routes", () => {
           "groups.export": false,
           "notices.manage": only === "notices.manage",
           "notices.approve": only === "notices.approve",
+          "events.manage": false,
           "giving.view": false,
           "giving.manage": false,
           "giving.refund": false,
@@ -1614,6 +1646,39 @@ describe("access routes", () => {
           "giving.settings": false,
         });
       }
+
+      // only events.manage
+      access.holdsPermission.mockImplementation(
+        async (_tx: unknown, _userId: string, perm: string) => perm === "events.manage",
+      );
+      const resEvents = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(resEvents.status).toBe(200);
+      const dataEvents = (await resEvents.json()) as CapabilitiesResponse;
+      expect(dataEvents.permissions).toEqual({
+        "people.view": false,
+        "people.manage": false,
+        "people.restricted.read": false,
+        "service_times.manage": false,
+        "people.delete": false,
+        "bulletins.manage": false,
+        "groups.manage": false,
+        "groups.export": false,
+        "notices.manage": false,
+        "notices.approve": false,
+        "events.manage": true,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
+      });
 
       // Entitlements toggles
       access.holdsPermission.mockResolvedValue(true);

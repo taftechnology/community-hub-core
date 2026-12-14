@@ -28,6 +28,7 @@ const CONTENT_BODY_MAX_BYTES = 131_072;
 const BULLETIN_BODY_MAX_BYTES = 1_048_576;
 const SUPPORT_BODY_MAX_BYTES = 32_768;
 const NOTICE_BODY_MAX_BYTES = 262_144;
+const EVENT_BODY_MAX_BYTES = 65_536;
 // A campaign: a description of up to 10,000 characters and up to eight splits.
 const GIVING_BODY_MAX_BYTES = 131_072;
 
@@ -169,6 +170,12 @@ export function startServer(options: {
             presentedHost === options.env.API_HOSTNAME.toLowerCase()
           ) {
             maxBytes = NOTICE_BODY_MAX_BYTES;
+            isLargeBody = true;
+          } else if (
+            matchingRoute?.largeBody === "event" &&
+            presentedHost === options.env.API_HOSTNAME.toLowerCase()
+          ) {
+            maxBytes = EVENT_BODY_MAX_BYTES;
             isLargeBody = true;
           } else if (
             matchingRoute?.largeBody === "giving" &&

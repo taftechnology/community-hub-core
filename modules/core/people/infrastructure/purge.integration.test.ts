@@ -858,4 +858,138 @@ describe("purgeDeletedPersons", () => {
       }
     });
   });
+
+  it("pin 15: purge deletes only the purged contacts' RSVPs in the scoped community", async () => {
+    const orgId = newId();
+    const comm1Id = newId();
+    const comm2Id = newId();
+    await platform.begin(async (tx) => {
+      await tx`
+        insert into platform.organisations (id, slug, region, kind)
+        values (${orgId}, ${`rsvp-purge-${orgId}`}, 'au', 'implicit')
+      `;
+      await tx`
+        insert into platform.communities (id, organisation_id, slug, region)
+        values (${comm1Id}, ${orgId}, ${`rsvp-purge-1-${comm1Id}`}, 'au'),
+               (${comm2Id}, ${orgId}, ${`rsvp-purge-2-${comm2Id}`}, 'au')
+      `;
+    });
+
+    const scopeA1 = { orgId, communityId: comm1Id };
+    const scopeA2 = { orgId, communityId: comm2Id };
+
+    const purgedContact = await insertAdult(scopeA1, "Purged", "RsvpContact");
+    await agePerson(scopeA1, purgedContact, 721);
+    const keptContact = await insertAdult(scopeA1, "Kept", "RsvpContact");
+    const contactA2 = await insertAdult(scopeA2, "Other", "CommunityContact");
+
+    const event1 = newId();
+    const event2 = newId();
+    const eventA2 = newId();
+    const rsvpKept = newId();
+    const rsvpA2 = newId();
+
+    await withAppTransaction(migrator, scopeA1, async (tx) => {
+      await tx`
+        insert into app.events (
+          org_id, community_id, id, title, description, categories,
+          start_date, end_date, location_type, status, publish_at,
+          author_user_id, created_at, updated_at
+        ) values
+          (${orgId}, ${comm1Id}, ${event1}, 'Purge Event 1', 'Desc', ${["General"]}, '2026-12-14', '2026-12-14', 'physical', 'published', now(), ${newId()}, now(), now()),
+          (${orgId}, ${comm1Id}, ${event2}, 'Purge Event 2', 'Desc', ${["General"]}, '2026-12-15', '2026-12-15', 'physical', 'published', now(), ${newId()}, now(), now())
+      `;
+      await tx`
+        insert into app.event_rsvps (org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at)
+        values
+          (${orgId}, ${comm1Id}, ${newId()}, ${event1}, ${purgedContact}, 'attending', ${newId()}, now()),
+          (${orgId}, ${comm1Id}, ${newId()}, ${event2}, ${purgedContact}, 'maybe', ${newId()}, now()),
+          (${orgId}, ${comm1Id}, ${rsvpKept}, ${event1}, ${keptContact}, 'attending', ${newId()}, now())
+      `;
+    });
+
+    await withAppTransaction(migrator, scopeA2, async (tx) => {
+      await tx`
+        insert into app.events (
+          org_id, community_id, id, title, description, categories,
+          start_date, end_date, location_type, status, publish_at,
+          author_user_id, created_at, updated_at
+        ) values
+          (${orgId}, ${comm2Id}, ${eventA2}, 'A2 Event', 'Desc', ${["General"]}, '2026-12-14', '2026-12-14', 'physical', 'published', now(), ${newId()}, now(), now())
+      `;
+      await tx`
+        insert into app.event_rsvps (org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at)
+        values
+          (${orgId}, ${comm2Id}, ${rsvpA2}, ${eventA2}, ${contactA2}, 'attending', ${newId()}, now())
+      `;
+    });
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeA1, async (tx) => {
+        await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([purgedContact]);
+      }),
+    );
+
+    expect(await getPerson(scopeA1, purgedContact)).toBeUndefined();
+
+    const purgedRsvps = await withAppTransaction(
+      migrator,
+      scopeA1,
+      async (tx) =>
+        tx<{ id: string }[]>`
+          select id::text as id
+          from app.event_rsvps
+          where org_id = ${orgId}
+            and community_id = ${comm1Id}
+            and person_id = ${purgedContact}
+        `,
+    );
+    expect(purgedRsvps).toEqual([]);
+
+    const a1Rows = await withAppTransaction(
+      migrator,
+      scopeA1,
+      async (tx) =>
+        tx<{ id: string; person_id: string }[]>`
+          select id::text as id, person_id::text as person_id
+          from app.event_rsvps
+          where org_id = ${orgId}
+            and community_id = ${comm1Id}
+          order by id
+        `,
+    );
+    expect(a1Rows).toEqual([{ id: rsvpKept, person_id: keptContact }]);
+
+    const a2Rows = await withAppTransaction(
+      migrator,
+      scopeA2,
+      async (tx) =>
+        tx<{ id: string; person_id: string }[]>`
+          select id::text as id, person_id::text as person_id
+          from app.event_rsvps
+          where org_id = ${orgId}
+            and community_id = ${comm2Id}
+        `,
+    );
+    expect(a2Rows).toEqual([{ id: rsvpA2, person_id: contactA2 }]);
+  });
+
+  it("redefined purge requires tenant scope and rejects limits outside 1..50", async () => {
+    const scope = await setupTenant("purge-guards");
+    await expect(migrator`select app.purge_deleted_persons(1)`).rejects.toThrow(
+      /tenant scope required/,
+    );
+
+    await expect(
+      withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, scope, (tx) => purgeDeletedPersons(tx, 0)),
+      ),
+    ).rejects.toThrow(/limit must be between 1 and 50/);
+
+    await expect(
+      withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, scope, (tx) => purgeDeletedPersons(tx, 51)),
+      ),
+    ).rejects.toThrow(/limit must be between 1 and 50/);
+  });
 });

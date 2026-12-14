@@ -40,6 +40,7 @@ export const CATALOGUE_PERMISSIONS = [
   "groups.export",
   "notices.manage",
   "notices.approve",
+  "events.manage",
   "giving.view",
   "giving.manage",
   "giving.refund",

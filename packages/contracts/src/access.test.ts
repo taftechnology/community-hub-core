@@ -125,6 +125,7 @@ describe("access bodies", () => {
         "groups.export": false,
         "notices.manage": false,
         "notices.approve": false,
+        "events.manage": false,
         "giving.view": false,
         "giving.manage": false,
         "giving.refund": false,
@@ -190,6 +191,7 @@ describe("access bodies", () => {
           "groups.export": false,
           "notices.manage": false,
           "notices.approve": false,
+          "events.manage": false,
           "giving.view": false,
           "giving.manage": false,
           "giving.refund": false,
@@ -235,6 +237,7 @@ describe("access bodies", () => {
           "groups.export": false,
           "notices.manage": false,
           "notices.approve": false,
+          "events.manage": false,
           "giving.view": false,
           "giving.manage": false,
           "giving.refund": false,
@@ -278,6 +281,7 @@ describe("access bodies", () => {
           "groups.export": false,
           "notices.manage": false,
           "notices.approve": false,
+          "events.manage": false,
           "giving.view": false,
           "giving.manage": false,
           "giving.refund": false,
@@ -312,6 +316,7 @@ describe("access bodies", () => {
           "groups.export",
           "notices.manage",
           "notices.approve",
+          "events.manage",
           "giving.view",
           "giving.manage",
           "giving.refund",
@@ -339,6 +344,7 @@ describe("access bodies", () => {
         "groups.export",
         "notices.manage",
         "notices.approve",
+        "events.manage",
         "giving.view",
         "giving.manage",
         "giving.refund",
@@ -567,6 +573,7 @@ describe("access bodies", () => {
             "groups.export",
             "notices.manage",
             "notices.approve",
+            "events.manage",
             ...keys,
           ].map((key) => [key, key === "giving.refund"]),
         ),
@@ -615,6 +622,7 @@ describe("access bodies", () => {
           "groups.export": false,
           "notices.manage": true,
           "notices.approve": false,
+          "events.manage": false,
           "giving.view": false,
           "giving.manage": false,
           "giving.refund": false,
@@ -669,6 +677,7 @@ describe("access bodies", () => {
           "groups.export": true,
           "notices.manage": false,
           "notices.approve": false,
+          "events.manage": false,
           "giving.view": false,
           "giving.manage": false,
           "giving.refund": false,
@@ -712,6 +721,54 @@ describe("access bodies", () => {
           permissions: { ...base.permissions, "groups.view": true },
         }).success,
       ).toBe(false);
+    });
+
+    it("pin 18: capabilities response parses events.manage and refuses one missing it", () => {
+      const base = {
+        userId: USER,
+        permissions: {
+          "people.view": false,
+          "people.manage": false,
+          "people.restricted.read": false,
+          "service_times.manage": false,
+          "people.delete": false,
+          "bulletins.manage": false,
+          "groups.manage": false,
+          "groups.export": false,
+          "notices.manage": false,
+          "notices.approve": false,
+          "events.manage": true,
+          "giving.view": false,
+          "giving.manage": false,
+          "giving.refund": false,
+          "giving.export": false,
+          "giving.settings": false,
+        },
+        entitlements: {
+          "people.directory": false,
+          "people.households": false,
+          "module.engagement": true,
+          "groups.basic": false,
+          "module.giving": false,
+        },
+        roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+        suspended: false,
+        supportRequests: false,
+      };
+      const parsed = capabilitiesResponse.safeParse(base);
+      expect(parsed.success).toBe(true);
+      expect(parsed.success && parsed.data.permissions["events.manage"]).toBe(true);
+
+      const missing: Record<string, boolean> = { ...base.permissions };
+      delete missing["events.manage"];
+      expect(capabilitiesResponse.safeParse({ ...base, permissions: missing }).success).toBe(false);
+      expect(
+        capabilitiesResponse.safeParse({
+          ...base,
+          permissions: { ...base.permissions, "events.manage": "true" },
+        }).success,
+      ).toBe(false);
+      expect(CAPABILITIES_ALLOW_LIST.permissions).toContain("events.manage");
     });
   });
 

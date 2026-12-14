@@ -1,5 +1,5 @@
 {
-  "id": "c417d00f-0460-4941-bb6f-3ff9db368297",
+  "id": "64cd256c-eded-48d1-9341-d7bb81661fe4",
   "prevId": "010a65b2-a562-4c86-93bf-5e4683d68151",
   "version": "7",
   "dialect": "postgresql",
@@ -1541,7 +1541,7 @@
       "checkConstraints": {
         "custom_role_permissions_permission": {
           "name": "custom_role_permissions_permission",
-          "value": "\"app\".\"custom_role_permissions\".\"permission\" in ('access.users.view', 'access.users.manage', 'access.roles.view', 'access.roles.manage', 'people.view', 'people.manage', 'people.restricted.read', 'entitlements.view', 'entitlements.manage', 'service_times.manage', 'people.delete', 'bulletins.manage', 'groups.manage', 'groups.export', 'notices.manage', 'notices.approve', 'giving.view', 'giving.manage', 'giving.refund', 'giving.export', 'giving.settings')"
+          "value": "\"app\".\"custom_role_permissions\".\"permission\" in ('access.users.view', 'access.users.manage', 'access.roles.view', 'access.roles.manage', 'people.view', 'people.manage', 'people.restricted.read', 'entitlements.view', 'entitlements.manage', 'service_times.manage', 'people.delete', 'bulletins.manage', 'groups.manage', 'groups.export', 'notices.manage', 'notices.approve', 'events.manage')"
         }
       },
       "isRLSEnabled": true
@@ -1662,264 +1662,6 @@
         "custom_roles_description": {
           "name": "custom_roles_description",
           "value": "\"app\".\"custom_roles\".\"description\" is null or char_length(\"app\".\"custom_roles\".\"description\") between 1 and 500"
-        }
-      },
-      "isRLSEnabled": true
-    },
-    "app.donations": {
-      "name": "donations",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "campaign_id": {
-          "name": "campaign_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "payment_id": {
-          "name": "payment_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "frequency": {
-          "name": "frequency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "recurring_id": {
-          "name": "recurring_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "splits": {
-          "name": "splits",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "anonymous": {
-          "name": "anonymous",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "donor_name": {
-          "name": "donor_name",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "donor_email": {
-          "name": "donor_email",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "donor_email_bidx": {
-          "name": "donor_email_bidx",
-          "type": "bytea",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "deleted_by": {
-          "name": "deleted_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "donations_campaign_idx": {
-          "name": "donations_campaign_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "campaign_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "donations_email_idx": {
-          "name": "donations_email_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "donor_email_bidx",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "where": "\"app\".\"donations\".\"donor_email_bidx\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "donations_campaign_fk": {
-          "name": "donations_campaign_fk",
-          "tableFrom": "donations",
-          "tableTo": "giving_campaigns",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "campaign_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "donations_payment_fk": {
-          "name": "donations_payment_fk",
-          "tableFrom": "donations",
-          "tableTo": "payments",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "payment_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        },
-        "donations_recurring_fk": {
-          "name": "donations_recurring_fk",
-          "tableFrom": "donations",
-          "tableTo": "giving_recurring",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "recurring_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "donations_org_id_id_pk": {
-          "name": "donations_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "donations_payment_unique": {
-          "name": "donations_payment_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "org_id",
-            "payment_id"
-          ]
-        }
-      },
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"donations\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"donations\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"donations\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"donations\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "donations_frequency": {
-          "name": "donations_frequency",
-          "value": "\"app\".\"donations\".\"frequency\" in ('once', 'week', 'month', 'year')"
-        },
-        "donations_recurring_frequency": {
-          "name": "donations_recurring_frequency",
-          "value": "\"app\".\"donations\".\"frequency\" <> 'once' or \"app\".\"donations\".\"recurring_id\" is null"
-        },
-        "donations_email_pair": {
-          "name": "donations_email_pair",
-          "value": "(\"donor_email\" is null) = (\"app\".\"donations\".\"donor_email_bidx\" is null)"
-        },
-        "donations_email_bidx_len": {
-          "name": "donations_email_bidx_len",
-          "value": "\"app\".\"donations\".\"donor_email_bidx\" is null or octet_length(\"app\".\"donations\".\"donor_email_bidx\") = 32"
-        },
-        "donations_deleted": {
-          "name": "donations_deleted",
-          "value": "(\"app\".\"donations\".\"deleted_at\" is null) = (\"app\".\"donations\".\"deleted_by\" is null)"
         }
       },
       "isRLSEnabled": true
@@ -2115,6 +1857,525 @@
         }
       },
       "isRLSEnabled": false
+    },
+    "app.event_rsvps": {
+      "name": "event_rsvps",
+      "schema": "app",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "community_id": {
+          "name": "community_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "event_id": {
+          "name": "event_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "person_id": {
+          "name": "person_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "added_by_user_id": {
+          "name": "added_by_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "event_rsvps_event_person_unique": {
+          "name": "event_rsvps_event_person_unique",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "person_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "event_rsvps_event_status_idx": {
+          "name": "event_rsvps_event_status_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "community_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "event_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "status",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "event_rsvps_event_fk": {
+          "name": "event_rsvps_event_fk",
+          "tableFrom": "event_rsvps",
+          "tableTo": "events",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "org_id",
+            "community_id",
+            "event_id"
+          ],
+          "columnsTo": [
+            "org_id",
+            "community_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        },
+        "event_rsvps_person_fk": {
+          "name": "event_rsvps_person_fk",
+          "tableFrom": "event_rsvps",
+          "tableTo": "persons",
+          "schemaTo": "app",
+          "columnsFrom": [
+            "org_id",
+            "person_id"
+          ],
+          "columnsTo": [
+            "org_id",
+            "id"
+          ],
+          "onDelete": "restrict",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "event_rsvps_org_id_id_pk": {
+          "name": "event_rsvps_org_id_id_pk",
+          "columns": [
+            "org_id",
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {
+        "community_isolation": {
+          "name": "community_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "\"app\".\"event_rsvps\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"event_rsvps\".\"community_id\" = current_setting('app.community_id')::uuid",
+          "withCheck": "\"app\".\"event_rsvps\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"event_rsvps\".\"community_id\" = current_setting('app.community_id')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "event_rsvps_status": {
+          "name": "event_rsvps_status",
+          "value": "\"app\".\"event_rsvps\".\"status\" in ('attending', 'maybe', 'pending', 'declined')"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "app.events": {
+      "name": "events",
+      "schema": "app",
+      "columns": {
+        "org_id": {
+          "name": "org_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "community_id": {
+          "name": "community_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "title": {
+          "name": "title",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "description": {
+          "name": "description",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "categories": {
+          "name": "categories",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
+        },
+        "tags": {
+          "name": "tags",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'{}'"
+        },
+        "start_date": {
+          "name": "start_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "start_time": {
+          "name": "start_time",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "end_date": {
+          "name": "end_date",
+          "type": "date",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "end_time": {
+          "name": "end_time",
+          "type": "time",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "location_type": {
+          "name": "location_type",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'physical'"
+        },
+        "address": {
+          "name": "address",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "city": {
+          "name": "city",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "postcode": {
+          "name": "postcode",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "online_platform": {
+          "name": "online_platform",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "meeting_link": {
+          "name": "meeting_link",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "capacity": {
+          "name": "capacity",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "require_rsvp": {
+          "name": "require_rsvp",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "external_ticketing_url": {
+          "name": "external_ticketing_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "video_url": {
+          "name": "video_url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "status": {
+          "name": "status",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "publish_at": {
+          "name": "publish_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "views": {
+          "name": "views",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
+        },
+        "author_user_id": {
+          "name": "author_user_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "updated_at": {
+          "name": "updated_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "events_list_idx": {
+          "name": "events_list_idx",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "community_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "start_date",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "first"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {},
+      "compositePrimaryKeys": {
+        "events_org_id_id_pk": {
+          "name": "events_org_id_id_pk",
+          "columns": [
+            "org_id",
+            "id"
+          ]
+        }
+      },
+      "uniqueConstraints": {
+        "events_org_community_id_unique": {
+          "name": "events_org_community_id_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "org_id",
+            "community_id",
+            "id"
+          ]
+        }
+      },
+      "policies": {
+        "community_isolation": {
+          "name": "community_isolation",
+          "as": "PERMISSIVE",
+          "for": "ALL",
+          "to": [
+            "public"
+          ],
+          "using": "\"app\".\"events\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"events\".\"community_id\" = current_setting('app.community_id')::uuid",
+          "withCheck": "\"app\".\"events\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"events\".\"community_id\" = current_setting('app.community_id')::uuid"
+        }
+      },
+      "checkConstraints": {
+        "events_title_len": {
+          "name": "events_title_len",
+          "value": "char_length(\"app\".\"events\".\"title\") between 1 and 255"
+        },
+        "events_description_len": {
+          "name": "events_description_len",
+          "value": "\"app\".\"events\".\"description\" is null or char_length(\"app\".\"events\".\"description\") <= 5000"
+        },
+        "events_categories_len": {
+          "name": "events_categories_len",
+          "value": "cardinality(\"app\".\"events\".\"categories\") <= 20"
+        },
+        "events_tags_len": {
+          "name": "events_tags_len",
+          "value": "cardinality(\"app\".\"events\".\"tags\") <= 20"
+        },
+        "events_end_after_start": {
+          "name": "events_end_after_start",
+          "value": "\"app\".\"events\".\"start_date\" is null or \"app\".\"events\".\"end_date\" is null or \"app\".\"events\".\"end_date\" >= \"app\".\"events\".\"start_date\""
+        },
+        "events_location_type": {
+          "name": "events_location_type",
+          "value": "\"app\".\"events\".\"location_type\" in ('physical', 'online', 'hybrid')"
+        },
+        "events_address_len": {
+          "name": "events_address_len",
+          "value": "\"app\".\"events\".\"address\" is null or char_length(\"app\".\"events\".\"address\") <= 255"
+        },
+        "events_city_len": {
+          "name": "events_city_len",
+          "value": "\"app\".\"events\".\"city\" is null or char_length(\"app\".\"events\".\"city\") <= 255"
+        },
+        "events_state_len": {
+          "name": "events_state_len",
+          "value": "\"app\".\"events\".\"state\" is null or char_length(\"app\".\"events\".\"state\") <= 255"
+        },
+        "events_postcode_len": {
+          "name": "events_postcode_len",
+          "value": "\"app\".\"events\".\"postcode\" is null or char_length(\"app\".\"events\".\"postcode\") <= 20"
+        },
+        "events_online_platform_len": {
+          "name": "events_online_platform_len",
+          "value": "\"app\".\"events\".\"online_platform\" is null or char_length(\"app\".\"events\".\"online_platform\") <= 255"
+        },
+        "events_meeting_link_https": {
+          "name": "events_meeting_link_https",
+          "value": "\"app\".\"events\".\"meeting_link\" is null or \"app\".\"events\".\"meeting_link\" like 'https://%'"
+        },
+        "events_meeting_link_len": {
+          "name": "events_meeting_link_len",
+          "value": "\"app\".\"events\".\"meeting_link\" is null or char_length(\"app\".\"events\".\"meeting_link\") <= 2048"
+        },
+        "events_capacity": {
+          "name": "events_capacity",
+          "value": "\"app\".\"events\".\"capacity\" is null or \"app\".\"events\".\"capacity\" between 1 and 100000"
+        },
+        "events_external_ticketing_url_https": {
+          "name": "events_external_ticketing_url_https",
+          "value": "\"app\".\"events\".\"external_ticketing_url\" is null or \"app\".\"events\".\"external_ticketing_url\" like 'https://%'"
+        },
+        "events_external_ticketing_url_len": {
+          "name": "events_external_ticketing_url_len",
+          "value": "\"app\".\"events\".\"external_ticketing_url\" is null or char_length(\"app\".\"events\".\"external_ticketing_url\") <= 2048"
+        },
+        "events_video_url_https": {
+          "name": "events_video_url_https",
+          "value": "\"app\".\"events\".\"video_url\" is null or \"app\".\"events\".\"video_url\" like 'https://%'"
+        },
+        "events_video_url_len": {
+          "name": "events_video_url_len",
+          "value": "\"app\".\"events\".\"video_url\" is null or char_length(\"app\".\"events\".\"video_url\") <= 2048"
+        },
+        "events_status": {
+          "name": "events_status",
+          "value": "\"app\".\"events\".\"status\" in ('draft', 'published')"
+        },
+        "events_publish_at": {
+          "name": "events_publish_at",
+          "value": "(\"app\".\"events\".\"status\" = 'published') = (\"app\".\"events\".\"publish_at\" is not null)"
+        },
+        "events_published_complete": {
+          "name": "events_published_complete",
+          "value": "\"app\".\"events\".\"status\" = 'draft' or (\"app\".\"events\".\"start_date\" is not null and \"app\".\"events\".\"end_date\" is not null and \"app\".\"events\".\"description\" is not null and cardinality(\"app\".\"events\".\"categories\") >= 1)"
+        },
+        "events_views": {
+          "name": "events_views",
+          "value": "\"app\".\"events\".\"views\" >= 0"
+        }
+      },
+      "isRLSEnabled": true
     },
     "platform.feature_flags": {
       "name": "feature_flags",
@@ -2352,869 +2613,6 @@
         "files_status": {
           "name": "files_status",
           "value": "\"app\".\"files\".\"status\" in ('pending', 'checked', 'ready', 'discarded')"
-        }
-      },
-      "isRLSEnabled": true
-    },
-    "platform.giving_accounts": {
-      "name": "giving_accounts",
-      "schema": "platform",
-      "columns": {
-        "provider_account_id": {
-          "name": "provider_account_id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "stripe_emails_off_confirmed_at": {
-          "name": "stripe_emails_off_confirmed_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "stripe_emails_off_confirmed_by": {
-          "name": "stripe_emails_off_confirmed_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "giving_accounts_community_id_communities_id_fk": {
-          "name": "giving_accounts_community_id_communities_id_fk",
-          "tableFrom": "giving_accounts",
-          "tableTo": "communities",
-          "schemaTo": "platform",
-          "columnsFrom": [
-            "community_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
-          "onDelete": "no action",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {
-        "giving_accounts_community_unique": {
-          "name": "giving_accounts_community_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "community_id"
-          ]
-        }
-      },
-      "policies": {},
-      "checkConstraints": {
-        "giving_accounts_account_id": {
-          "name": "giving_accounts_account_id",
-          "value": "\"platform\".\"giving_accounts\".\"provider_account_id\" ~ '^[A-Za-z0-9_]{1,64}$'"
-        },
-        "giving_accounts_stripe_emails_pair": {
-          "name": "giving_accounts_stripe_emails_pair",
-          "value": "(\"platform\".\"giving_accounts\".\"stripe_emails_off_confirmed_at\" is null) = (\"platform\".\"giving_accounts\".\"stripe_emails_off_confirmed_by\" is null)"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "app.giving_campaigns": {
-      "name": "giving_campaigns",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "title": {
-          "name": "title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "slug": {
-          "name": "slug",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "goal_cents": {
-          "name": "goal_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "start_date": {
-          "name": "start_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "end_date": {
-          "name": "end_date",
-          "type": "date",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "preset_amounts_cents": {
-          "name": "preset_amounts_cents",
-          "type": "integer[]",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'{}'::integer[]"
-        },
-        "allow_recurring": {
-          "name": "allow_recurring",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "show_goal": {
-          "name": "show_goal",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "show_raised": {
-          "name": "show_raised",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "splits": {
-          "name": "splits",
-          "type": "jsonb",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'[]'::jsonb"
-        },
-        "author_user_id": {
-          "name": "author_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "deleted_at": {
-          "name": "deleted_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "giving_campaigns_slug_unique": {
-          "name": "giving_campaigns_slug_unique",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "slug",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"app\".\"giving_campaigns\".\"deleted_at\" is null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "giving_campaigns_list_idx": {
-          "name": "giving_campaigns_list_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": false,
-              "nulls": "first"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "giving_campaigns_org_id_id_pk": {
-          "name": "giving_campaigns_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "giving_campaigns_community_id_unique": {
-          "name": "giving_campaigns_community_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "org_id",
-            "community_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"giving_campaigns\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"giving_campaigns\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"giving_campaigns\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"giving_campaigns\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "giving_campaigns_title_len": {
-          "name": "giving_campaigns_title_len",
-          "value": "char_length(\"app\".\"giving_campaigns\".\"title\") between 1 and 120"
-        },
-        "giving_campaigns_title_no_personal_data": {
-          "name": "giving_campaigns_title_no_personal_data",
-          "value": "\"app\".\"giving_campaigns\".\"title\" !~ '@' and \"app\".\"giving_campaigns\".\"title\" !~ '://' and \"app\".\"giving_campaigns\".\"title\" !~ '[0-9]{7}'"
-        },
-        "giving_campaigns_description_len": {
-          "name": "giving_campaigns_description_len",
-          "value": "char_length(\"app\".\"giving_campaigns\".\"description\") between 1 and 10000"
-        },
-        "giving_campaigns_slug_format": {
-          "name": "giving_campaigns_slug_format",
-          "value": "\"app\".\"giving_campaigns\".\"slug\" ~ '^[a-z0-9]+(-[a-z0-9]+)*$' and char_length(\"app\".\"giving_campaigns\".\"slug\") <= 120"
-        },
-        "giving_campaigns_status": {
-          "name": "giving_campaigns_status",
-          "value": "\"app\".\"giving_campaigns\".\"status\" in ('active', 'inactive')"
-        },
-        "giving_campaigns_goal": {
-          "name": "giving_campaigns_goal",
-          "value": "\"app\".\"giving_campaigns\".\"goal_cents\" is null or \"app\".\"giving_campaigns\".\"goal_cents\" between 100 and 1000000000"
-        },
-        "giving_campaigns_dates": {
-          "name": "giving_campaigns_dates",
-          "value": "\"app\".\"giving_campaigns\".\"start_date\" is null or \"app\".\"giving_campaigns\".\"end_date\" is null or \"app\".\"giving_campaigns\".\"end_date\" >= \"app\".\"giving_campaigns\".\"start_date\""
-        },
-        "giving_campaigns_presets": {
-          "name": "giving_campaigns_presets",
-          "value": "cardinality(\"app\".\"giving_campaigns\".\"preset_amounts_cents\") <= 8 and 100 <= all(\"app\".\"giving_campaigns\".\"preset_amounts_cents\") and 10000000 >= all(\"app\".\"giving_campaigns\".\"preset_amounts_cents\")"
-        },
-        "giving_campaigns_splits": {
-          "name": "giving_campaigns_splits",
-          "value": "jsonb_typeof(\"app\".\"giving_campaigns\".\"splits\") = 'array' and jsonb_array_length(\"app\".\"giving_campaigns\".\"splits\") <= 8"
-        }
-      },
-      "isRLSEnabled": true
-    },
-    "platform.giving_receipt_default": {
-      "name": "giving_receipt_default",
-      "schema": "platform",
-      "columns": {
-        "singleton": {
-          "name": "singleton",
-          "type": "boolean",
-          "primaryKey": true,
-          "notNull": true,
-          "default": true
-        },
-        "wording": {
-          "name": "wording",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_by": {
-          "name": "updated_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "policies": {},
-      "checkConstraints": {
-        "giving_receipt_default_singleton": {
-          "name": "giving_receipt_default_singleton",
-          "value": "\"platform\".\"giving_receipt_default\".\"singleton\""
-        },
-        "giving_receipt_default_wording_len": {
-          "name": "giving_receipt_default_wording_len",
-          "value": "char_length(\"platform\".\"giving_receipt_default\".\"wording\") between 1 and 2000"
-        }
-      },
-      "isRLSEnabled": false
-    },
-    "app.giving_receipts": {
-      "name": "giving_receipts",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "payment_id": {
-          "name": "payment_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "number": {
-          "name": "number",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "sent_at": {
-          "name": "sent_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "attempts": {
-          "name": "attempts",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "giving_receipts_payment_fk": {
-          "name": "giving_receipts_payment_fk",
-          "tableFrom": "giving_receipts",
-          "tableTo": "payments",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "payment_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "giving_receipts_org_id_id_pk": {
-          "name": "giving_receipts_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "giving_receipts_payment_unique": {
-          "name": "giving_receipts_payment_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "org_id",
-            "payment_id"
-          ]
-        },
-        "giving_receipts_number_unique": {
-          "name": "giving_receipts_number_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "community_id",
-            "number"
-          ]
-        }
-      },
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"giving_receipts\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"giving_receipts\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"giving_receipts\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"giving_receipts\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "giving_receipts_number_len": {
-          "name": "giving_receipts_number_len",
-          "value": "char_length(\"app\".\"giving_receipts\".\"number\") between 1 and 40"
-        },
-        "giving_receipts_status": {
-          "name": "giving_receipts_status",
-          "value": "\"app\".\"giving_receipts\".\"status\" in ('pending', 'sent', 'failed')"
-        },
-        "giving_receipts_sent_at": {
-          "name": "giving_receipts_sent_at",
-          "value": "(\"app\".\"giving_receipts\".\"status\" = 'sent') = (\"app\".\"giving_receipts\".\"sent_at\" is not null)"
-        },
-        "giving_receipts_attempts": {
-          "name": "giving_receipts_attempts",
-          "value": "\"app\".\"giving_receipts\".\"attempts\" >= 0"
-        }
-      },
-      "isRLSEnabled": true
-    },
-    "app.giving_recurring": {
-      "name": "giving_recurring",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "campaign_id": {
-          "name": "campaign_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider_subscription_id": {
-          "name": "provider_subscription_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "interval": {
-          "name": "interval",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount_cents": {
-          "name": "amount_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "next_payment_at": {
-          "name": "next_payment_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "cancelled_at": {
-          "name": "cancelled_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "giving_recurring_subscription_unique": {
-          "name": "giving_recurring_subscription_unique",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "provider_subscription_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"app\".\"giving_recurring\".\"provider_subscription_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "giving_recurring_campaign_idx": {
-          "name": "giving_recurring_campaign_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "campaign_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "status",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "giving_recurring_campaign_fk": {
-          "name": "giving_recurring_campaign_fk",
-          "tableFrom": "giving_recurring",
-          "tableTo": "giving_campaigns",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "campaign_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "giving_recurring_org_id_id_pk": {
-          "name": "giving_recurring_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "giving_recurring_community_id_unique": {
-          "name": "giving_recurring_community_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "org_id",
-            "community_id",
-            "id"
-          ]
-        }
-      },
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"giving_recurring\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"giving_recurring\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"giving_recurring\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"giving_recurring\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "giving_recurring_interval": {
-          "name": "giving_recurring_interval",
-          "value": "\"app\".\"giving_recurring\".\"interval\" in ('week', 'month', 'year')"
-        },
-        "giving_recurring_amount": {
-          "name": "giving_recurring_amount",
-          "value": "\"app\".\"giving_recurring\".\"amount_cents\" between 100 and 10000000"
-        },
-        "giving_recurring_status": {
-          "name": "giving_recurring_status",
-          "value": "\"app\".\"giving_recurring\".\"status\" in ('pending', 'active', 'past_due', 'cancelled')"
-        },
-        "giving_recurring_cancelled_at": {
-          "name": "giving_recurring_cancelled_at",
-          "value": "(\"app\".\"giving_recurring\".\"status\" = 'cancelled') = (\"app\".\"giving_recurring\".\"cancelled_at\" is not null)"
-        }
-      },
-      "isRLSEnabled": true
-    },
-    "app.giving_settings": {
-      "name": "giving_settings",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider_account_id": {
-          "name": "provider_account_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "account_status": {
-          "name": "account_status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'not_set_up'"
-        },
-        "requirements_due": {
-          "name": "requirements_due",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "status_checked_at": {
-          "name": "status_checked_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "legal_name": {
-          "name": "legal_name",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "abn": {
-          "name": "abn",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "is_dgr": {
-          "name": "is_dgr",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": false
-        },
-        "receipt_prefix": {
-          "name": "receipt_prefix",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'R'"
-        },
-        "receipt_next_number": {
-          "name": "receipt_next_number",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "wording": {
-          "name": "wording",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "use_default_wording": {
-          "name": "use_default_wording",
-          "type": "boolean",
-          "primaryKey": false,
-          "notNull": true,
-          "default": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "giving_settings_org_id_community_id_pk": {
-          "name": "giving_settings_org_id_community_id_pk",
-          "columns": [
-            "org_id",
-            "community_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"giving_settings\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"giving_settings\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"giving_settings\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"giving_settings\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "giving_settings_account_status": {
-          "name": "giving_settings_account_status",
-          "value": "\"app\".\"giving_settings\".\"account_status\" in ('not_set_up', 'in_progress', 'ready', 'restricted')"
-        },
-        "giving_settings_requirements_due": {
-          "name": "giving_settings_requirements_due",
-          "value": "\"app\".\"giving_settings\".\"requirements_due\" >= 0"
-        },
-        "giving_settings_legal_name_len": {
-          "name": "giving_settings_legal_name_len",
-          "value": "\"app\".\"giving_settings\".\"legal_name\" is null or char_length(\"app\".\"giving_settings\".\"legal_name\") between 1 and 120"
-        },
-        "giving_settings_abn": {
-          "name": "giving_settings_abn",
-          "value": "\"app\".\"giving_settings\".\"abn\" is null or \"app\".\"giving_settings\".\"abn\" ~ '^[0-9]{11}$'"
-        },
-        "giving_settings_dgr_needs_abn": {
-          "name": "giving_settings_dgr_needs_abn",
-          "value": "not \"app\".\"giving_settings\".\"is_dgr\" or \"app\".\"giving_settings\".\"abn\" is not null"
-        },
-        "giving_settings_receipt_prefix": {
-          "name": "giving_settings_receipt_prefix",
-          "value": "\"app\".\"giving_settings\".\"receipt_prefix\" ~ '^[A-Za-z0-9]{1,10}$'"
-        },
-        "giving_settings_receipt_next_number": {
-          "name": "giving_settings_receipt_next_number",
-          "value": "\"app\".\"giving_settings\".\"receipt_next_number\" >= 1"
-        },
-        "giving_settings_wording_len": {
-          "name": "giving_settings_wording_len",
-          "value": "\"app\".\"giving_settings\".\"wording\" is null or char_length(\"app\".\"giving_settings\".\"wording\") between 1 and 2000"
-        },
-        "giving_settings_wording_chosen": {
-          "name": "giving_settings_wording_chosen",
-          "value": "\"app\".\"giving_settings\".\"use_default_wording\" or \"app\".\"giving_settings\".\"wording\" is not null"
         }
       },
       "isRLSEnabled": true
@@ -5871,576 +5269,6 @@
         }
       },
       "isRLSEnabled": false
-    },
-    "app.payment_events": {
-      "name": "payment_events",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "payment_id": {
-          "name": "payment_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "provider_event_id": {
-          "name": "provider_event_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "type": {
-          "name": "type",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "received_at": {
-          "name": "received_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "payment_events_payment_idx": {
-          "name": "payment_events_payment_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "payment_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "payment_events_payment_fk": {
-          "name": "payment_events_payment_fk",
-          "tableFrom": "payment_events",
-          "tableTo": "payments",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "payment_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "payment_events_org_id_provider_event_id_pk": {
-          "name": "payment_events_org_id_provider_event_id_pk",
-          "columns": [
-            "org_id",
-            "provider_event_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"payment_events\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"payment_events\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"payment_events\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"payment_events\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "payment_events_provider_event_id_len": {
-          "name": "payment_events_provider_event_id_len",
-          "value": "char_length(\"app\".\"payment_events\".\"provider_event_id\") between 1 and 255"
-        },
-        "payment_events_type_len": {
-          "name": "payment_events_type_len",
-          "value": "char_length(\"app\".\"payment_events\".\"type\") between 1 and 100"
-        }
-      },
-      "isRLSEnabled": true
-    },
-    "app.payment_refunds": {
-      "name": "payment_refunds",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "payment_id": {
-          "name": "payment_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount_cents": {
-          "name": "amount_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "provider_refund_id": {
-          "name": "provider_refund_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "requested_by": {
-          "name": "requested_by",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {
-        "payment_refunds_one_pending": {
-          "name": "payment_refunds_one_pending",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "payment_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"app\".\"payment_refunds\".\"status\" = 'pending'",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "payment_refunds_payment_idx": {
-          "name": "payment_refunds_payment_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "payment_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {
-        "payment_refunds_payment_fk": {
-          "name": "payment_refunds_payment_fk",
-          "tableFrom": "payment_refunds",
-          "tableTo": "payments",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "payment_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "payment_refunds_org_id_id_pk": {
-          "name": "payment_refunds_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {},
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"payment_refunds\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"payment_refunds\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"payment_refunds\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"payment_refunds\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "payment_refunds_amount": {
-          "name": "payment_refunds_amount",
-          "value": "\"app\".\"payment_refunds\".\"amount_cents\" between 1 and 10000000"
-        },
-        "payment_refunds_status": {
-          "name": "payment_refunds_status",
-          "value": "\"app\".\"payment_refunds\".\"status\" in ('pending', 'done', 'failed')"
-        },
-        "payment_refunds_done": {
-          "name": "payment_refunds_done",
-          "value": "\"app\".\"payment_refunds\".\"status\" <> 'done' or \"app\".\"payment_refunds\".\"provider_refund_id\" is not null"
-        }
-      },
-      "isRLSEnabled": true
-    },
-    "app.payments": {
-      "name": "payments",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "id": {
-          "name": "id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "reference": {
-          "name": "reference",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "purpose": {
-          "name": "purpose",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "purpose_id": {
-          "name": "purpose_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "amount_cents": {
-          "name": "amount_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "currency": {
-          "name": "currency",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'aud'"
-        },
-        "provider": {
-          "name": "provider",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "default": "'givingjar'"
-        },
-        "provider_account_id": {
-          "name": "provider_account_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "checkout_session_id": {
-          "name": "checkout_session_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "payment_intent_id": {
-          "name": "payment_intent_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "settled_at": {
-          "name": "settled_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "refunded_cents": {
-          "name": "refunded_cents",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 0
-        },
-        "review_reason": {
-          "name": "review_reason",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        }
-      },
-      "indexes": {
-        "payments_payment_intent_unique": {
-          "name": "payments_payment_intent_unique",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "payment_intent_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"app\".\"payments\".\"payment_intent_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "payments_checkout_session_unique": {
-          "name": "payments_checkout_session_unique",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "checkout_session_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": true,
-          "where": "\"app\".\"payments\".\"checkout_session_id\" is not null",
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        },
-        "payments_list_idx": {
-          "name": "payments_list_idx",
-          "columns": [
-            {
-              "expression": "org_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "community_id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            },
-            {
-              "expression": "created_at",
-              "isExpression": false,
-              "asc": false,
-              "nulls": "first"
-            },
-            {
-              "expression": "id",
-              "isExpression": false,
-              "asc": true,
-              "nulls": "last"
-            }
-          ],
-          "isUnique": false,
-          "concurrently": false,
-          "method": "btree",
-          "with": {}
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {
-        "payments_org_id_id_pk": {
-          "name": "payments_org_id_id_pk",
-          "columns": [
-            "org_id",
-            "id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "payments_community_id_unique": {
-          "name": "payments_community_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "org_id",
-            "community_id",
-            "id"
-          ]
-        },
-        "payments_reference_unique": {
-          "name": "payments_reference_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "org_id",
-            "reference"
-          ]
-        }
-      },
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"payments\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"payments\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"payments\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"payments\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "payments_reference_len": {
-          "name": "payments_reference_len",
-          "value": "char_length(\"app\".\"payments\".\"reference\") between 8 and 64"
-        },
-        "payments_purpose": {
-          "name": "payments_purpose",
-          "value": "\"app\".\"payments\".\"purpose\" = 'donation'"
-        },
-        "payments_amount": {
-          "name": "payments_amount",
-          "value": "\"app\".\"payments\".\"amount_cents\" between 100 and 10000000"
-        },
-        "payments_currency": {
-          "name": "payments_currency",
-          "value": "\"app\".\"payments\".\"currency\" = 'aud'"
-        },
-        "payments_provider": {
-          "name": "payments_provider",
-          "value": "\"app\".\"payments\".\"provider\" = 'givingjar'"
-        },
-        "payments_status": {
-          "name": "payments_status",
-          "value": "\"app\".\"payments\".\"status\" in ('pending', 'paid', 'failed', 'expired', 'review', 'disputed', 'dispute_lost')"
-        },
-        "payments_refunded": {
-          "name": "payments_refunded",
-          "value": "\"app\".\"payments\".\"refunded_cents\" >= 0 and \"app\".\"payments\".\"refunded_cents\" <= \"app\".\"payments\".\"amount_cents\""
-        },
-        "payments_review_reason": {
-          "name": "payments_review_reason",
-          "value": "(\"app\".\"payments\".\"status\" = 'review') = (\"app\".\"payments\".\"review_reason\" is not null)"
-        }
-      },
-      "isRLSEnabled": true
     },
     "app.person_activity": {
       "name": "person_activity",

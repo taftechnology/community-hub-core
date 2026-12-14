@@ -34,17 +34,23 @@ describe("permission lists", () => {
     expect(CATALOGUE_PERMISSIONS).toEqual(catalogue());
   });
 
-  it("has the two Notice Board permissions, then the five Giving permissions, in the policy catalogue's sequence", () => {
-    expect(CATALOGUE_PERMISSIONS.slice(-7)).toEqual([
+  it("ends with the Notice Board and Events permissions, then the five Giving permissions, the same sequence as the policy catalogue", () => {
+    expect(CATALOGUE_PERMISSIONS.slice(-8)).toEqual([
       "notices.manage",
       "notices.approve",
+      "events.manage",
       "giving.view",
       "giving.manage",
       "giving.refund",
       "giving.export",
       "giving.settings",
     ]);
-    expect(CATALOGUE_PERMISSIONS).toHaveLength(21);
+    expect(CATALOGUE_PERMISSIONS).toHaveLength(22);
+  });
+
+  it("pin 18: CATALOGUE_PERMISSIONS includes events.manage and parsePermissionList accepts it", () => {
+    expect(CATALOGUE_PERMISSIONS).toContain("events.manage");
+    expect(parsePermissionList(["events.manage"])).toEqual(["events.manage"]);
   });
 
   it("returns a catalogue subset including people.view, people.manage and service_times.manage", () => {

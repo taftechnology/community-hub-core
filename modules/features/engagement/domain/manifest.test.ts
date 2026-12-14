@@ -52,12 +52,68 @@ const NOTICE_CLASSES = {
   "notices.updated_at": "internal",
 };
 
+const EVENT_CLASSES = {
+  "events.org_id": "internal",
+  "events.community_id": "internal",
+  "events.id": "internal",
+  "events.title": "public",
+  "events.description": "public",
+  "events.categories": "public",
+  "events.tags": "public",
+  "events.start_date": "public",
+  "events.start_time": "public",
+  "events.end_date": "public",
+  "events.end_time": "public",
+  "events.location_type": "public",
+  "events.address": "public",
+  "events.city": "public",
+  "events.state": "public",
+  "events.postcode": "public",
+  "events.online_platform": "public",
+  "events.meeting_link": "public",
+  "events.capacity": "public",
+  "events.require_rsvp": "public",
+  "events.external_ticketing_url": "public",
+  "events.video_url": "public",
+  "events.status": "internal",
+  "events.publish_at": "internal",
+  "events.views": "internal",
+  "events.author_user_id": "internal",
+  "events.created_at": "internal",
+  "events.updated_at": "internal",
+};
+
+const EVENT_RSVP_CLASSES = {
+  "event_rsvps.org_id": "internal",
+  "event_rsvps.community_id": "internal",
+  "event_rsvps.id": "internal",
+  "event_rsvps.event_id": "internal",
+  "event_rsvps.person_id": "internal",
+  "event_rsvps.status": "internal",
+  "event_rsvps.added_by_user_id": "internal",
+  "event_rsvps.created_at": "internal",
+};
+
+function engagementTestRefs(app: ReturnType<typeof pgSchema>) {
+  return {
+    files: app.table("files", {
+      orgId: uuid("org_id").notNull(),
+      communityId: uuid("community_id").notNull(),
+      id: uuid("id").notNull(),
+    }),
+    persons: app.table("persons", {
+      orgId: uuid("org_id").notNull(),
+      id: uuid("id").notNull(),
+    }),
+  };
+}
+
 describe("engagement manifest", () => {
   it("declares the engagement module manifest with all data classes (pin 25)", () => {
     expect(engagementModule).toEqual({
       key: "engagement",
       version: 1,
-      requires: ["core.usage", "core.files"],
+      requires: ["core.usage", "core.files", "core.people"],
       publishes: [],
       subscribes: [],
       ports: [],
@@ -67,9 +123,15 @@ describe("engagement manifest", () => {
         "bulletins.manage",
         "notices.manage",
         "notices.approve",
+        "events.manage",
       ],
       website: {
-        collections: ["engagement.service_times", "engagement.bulletins", "engagement.notices"],
+        collections: [
+          "engagement.service_times",
+          "engagement.bulletins",
+          "engagement.notices",
+          "engagement.events",
+        ],
       },
       dataClasses: {
         "service_times.org_id": "internal",
@@ -80,6 +142,8 @@ describe("engagement manifest", () => {
         "service_times.updated_at": "internal",
         ...BULLETIN_CLASSES,
         ...NOTICE_CLASSES,
+        ...EVENT_CLASSES,
+        ...EVENT_RSVP_CLASSES,
       },
     });
   });
@@ -94,6 +158,8 @@ describe("engagement manifest", () => {
       "service_times.updated_at",
       ...Object.keys(BULLETIN_CLASSES),
       ...Object.keys(NOTICE_CLASSES),
+      ...Object.keys(EVENT_CLASSES),
+      ...Object.keys(EVENT_RSVP_CLASSES),
     ];
     expect(Object.keys(engagementModule.dataClasses ?? {}).sort()).toEqual(expectedColumns.sort());
   });
@@ -101,13 +167,8 @@ describe("engagement manifest", () => {
   // Pin 12: every column of the notices table is classified, with the class the spec gives.
   it("classifies every column of app.notices as the spec says (pin 12)", () => {
     const app = pgSchema("app");
-    const tables = engagementTables(app, {
-      files: app.table("files", {
-        orgId: uuid("org_id").notNull(),
-        communityId: uuid("community_id").notNull(),
-        id: uuid("id").notNull(),
-      }),
-    });
+    const refs = engagementTestRefs(app);
+    const tables = engagementTables(app, refs);
     const columns = Object.values(getTableColumns(tables.notices)).map(
       (column) => `notices.${column.name}`,
     );
@@ -128,6 +189,61 @@ describe("engagement manifest", () => {
       "notices.priority",
       "notices.publish_date",
     ]);
+  });
+
+  it("pin 17: classifies every column of app.events and app.event_rsvps as the spec says, keeping events.views internal", () => {
+    const app = pgSchema("app");
+    const refs = engagementTestRefs(app);
+    const tables = engagementTables(app, refs);
+    const classes = engagementModule.dataClasses ?? {};
+
+    const eventCols = Object.values(getTableColumns(tables.events)).map(
+      (column) => `events.${column.name}`,
+    );
+    expect(eventCols.length).toBe(28);
+    for (const column of eventCols) {
+      expect(classes[column], column).toBe(
+        (EVENT_CLASSES as Record<string, string>)[column] ?? "missing",
+      );
+    }
+    expect(Object.keys(EVENT_CLASSES).sort()).toEqual([...eventCols].sort());
+    expect(eventCols.filter((column) => classes[column] === "public")).toEqual([
+      "events.title",
+      "events.description",
+      "events.categories",
+      "events.tags",
+      "events.start_date",
+      "events.start_time",
+      "events.end_date",
+      "events.end_time",
+      "events.location_type",
+      "events.address",
+      "events.city",
+      "events.state",
+      "events.postcode",
+      "events.online_platform",
+      "events.meeting_link",
+      "events.capacity",
+      "events.require_rsvp",
+      "events.external_ticketing_url",
+      "events.video_url",
+    ]);
+    expect(classes["events.views"]).toBe("internal");
+
+    const rsvpCols = Object.values(getTableColumns(tables.eventRsvps)).map(
+      (column) => `event_rsvps.${column.name}`,
+    );
+    expect(rsvpCols.length).toBe(8);
+    for (const column of rsvpCols) {
+      expect(classes[column], column).toBe("internal");
+    }
+    expect(Object.keys(EVENT_RSVP_CLASSES).sort()).toEqual([...rsvpCols].sort());
+  });
+
+  it("pin 20: declares events.manage, engagement.events collection and core.people in requires", () => {
+    expect(engagementModule.permissions).toContain("events.manage");
+    expect(engagementModule.website?.collections).toContain("engagement.events");
+    expect(engagementModule.requires).toContain("core.people");
   });
 
   // Pin 93 (manifest half): the view counter is internal, never public.

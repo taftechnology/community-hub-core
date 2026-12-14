@@ -10,12 +10,16 @@ import { createPlaintextAppSql, createPlaintextDirectSql } from "@community-hub/
 
 import { engagementTables } from "./schema.js";
 
-// The files table lives in core.files; the engagement schema only needs its key columns.
+// The files and persons tables live in core modules; the engagement schema only needs their key columns.
 function filesRefs(app: ReturnType<typeof pgSchema>) {
   return {
     files: app.table("files", {
       orgId: uuid("org_id").notNull(),
       communityId: uuid("community_id").notNull(),
+      id: uuid("id").notNull(),
+    }),
+    persons: app.table("persons", {
+      orgId: uuid("org_id").notNull(),
       id: uuid("id").notNull(),
     }),
   };
@@ -687,6 +691,130 @@ describe("engagement notices schema", () => {
     } finally {
       await directSql.end({ timeout: 1 });
     }
+  });
+
+  it("has no db value import in the schema source", () => {
+    expect(hasDbImportOrExport(readFileSync(SCHEMA, "utf8"))).toBe(false);
+  });
+});
+
+function eventsMigrationSql(): string {
+  const files = readdirSync(DRIZZLE).filter((name) => name.endsWith(".sql"));
+  const matches = files.filter((name) =>
+    readFileSync(path.join(DRIZZLE, name), "utf8").includes('CREATE TABLE "app"."events"'),
+  );
+  expect(matches).toHaveLength(1);
+  return readFileSync(path.join(DRIZZLE, matches[0] ?? ""), "utf8");
+}
+
+describe("engagement events and event_rsvps schema", () => {
+  it("has the spec's columns in order for events and event_rsvps, and every column of the migration matches", () => {
+    const app = pgSchema("app");
+    const tables = engagementTables(app, filesRefs(app));
+
+    const eventColumns = Object.values(getTableColumns(tables.events)).map((c) => c.name);
+    expect(eventColumns).toEqual([
+      "org_id",
+      "community_id",
+      "id",
+      "title",
+      "description",
+      "categories",
+      "tags",
+      "start_date",
+      "start_time",
+      "end_date",
+      "end_time",
+      "location_type",
+      "address",
+      "city",
+      "state",
+      "postcode",
+      "online_platform",
+      "meeting_link",
+      "capacity",
+      "require_rsvp",
+      "external_ticketing_url",
+      "video_url",
+      "status",
+      "publish_at",
+      "views",
+      "author_user_id",
+      "created_at",
+      "updated_at",
+    ]);
+
+    const rsvpColumns = Object.values(getTableColumns(tables.eventRsvps)).map((c) => c.name);
+    expect(rsvpColumns).toEqual([
+      "org_id",
+      "community_id",
+      "id",
+      "event_id",
+      "person_id",
+      "status",
+      "added_by_user_id",
+      "created_at",
+    ]);
+
+    const sql = eventsMigrationSql();
+    for (const [tableName, expected] of [
+      ["events", eventColumns],
+      ["event_rsvps", rsvpColumns],
+    ] as const) {
+      const body = createBody(sql, tableName);
+      const sqlColumns = body
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.startsWith('"') && !line.startsWith("CONSTRAINT"))
+        .map((line) => line.match(/^"([^"]+)"/)?.[1]);
+      expect(sqlColumns, tableName).toEqual(expected);
+    }
+  });
+
+  it("pins keys, checks, indexes, foreign keys, RLS, FORCE RLS, policy, purge and recovery note in 0039", () => {
+    const sql = eventsMigrationSql();
+    const eventsBody = normalise(createBody(sql, "events"));
+    expect(eventsBody).toContain('CONSTRAINT "events_org_id_id_pk" PRIMARY KEY("org_id","id")');
+    expect(eventsBody).toContain(
+      'CONSTRAINT "events_org_community_id_unique" UNIQUE("org_id","community_id","id")',
+    );
+    expect(normalise(sql)).toContain(
+      'CREATE INDEX "events_list_idx" ON "app"."events" USING btree ("org_id","community_id","start_date" DESC NULLS FIRST,"id")',
+    );
+
+    const rsvpsBody = normalise(createBody(sql, "event_rsvps"));
+    expect(rsvpsBody).toContain('CONSTRAINT "event_rsvps_org_id_id_pk" PRIMARY KEY("org_id","id")');
+    expect(normalise(sql)).toContain(
+      'CREATE UNIQUE INDEX "event_rsvps_event_person_unique" ON "app"."event_rsvps" USING btree ("org_id","event_id","person_id")',
+    );
+    expect(normalise(sql)).toContain(
+      'CREATE INDEX "event_rsvps_event_status_idx" ON "app"."event_rsvps" USING btree ("org_id","community_id","event_id","status")',
+    );
+    expect(normalise(sql)).toContain(
+      'ALTER TABLE "app"."event_rsvps" ADD CONSTRAINT "event_rsvps_event_fk" FOREIGN KEY ("org_id","community_id","event_id") REFERENCES "app"."events"("org_id","community_id","id") ON DELETE restrict',
+    );
+    expect(normalise(sql)).toContain(
+      'ALTER TABLE "app"."event_rsvps" ADD CONSTRAINT "event_rsvps_person_fk" FOREIGN KEY ("org_id","person_id") REFERENCES "app"."persons"("org_id","id") ON DELETE restrict',
+    );
+
+    for (const table of ["events", "event_rsvps"] as const) {
+      expect(sql).toContain(`ALTER TABLE "app"."${table}" ENABLE ROW LEVEL SECURITY;`);
+      expect(sql).toContain(`ALTER TABLE "app"."${table}" FORCE ROW LEVEL SECURITY;`);
+      const policies = policyStatements(sql, table);
+      expect(policies, table).toHaveLength(1);
+      const predicate = `"app"."${table}"."org_id" = current_setting('app.org_id')::uuid and "app"."${table}"."community_id" = current_setting('app.community_id')::uuid`;
+      expect(policies[0]).toBe(
+        `CREATE POLICY "community_isolation" ON "app"."${table}" AS PERMISSIVE FOR ALL TO public USING (${predicate}) WITH CHECK (${predicate});`,
+      );
+    }
+
+    expect(sql).toContain('DROP CONSTRAINT "custom_role_permissions_permission"');
+    expect(sql).toContain("'notices.manage', 'notices.approve', 'events.manage')");
+    expect(sql).toContain("CREATE OR REPLACE FUNCTION app.purge_deleted_persons(p_limit integer)");
+    expect(sql).toContain("DELETE FROM app.event_rsvps");
+    expect(sql).toContain("REVOKE ALL ON FUNCTION app.purge_deleted_persons(integer) FROM PUBLIC;");
+    expect(sql).toContain("GRANT EXECUTE ON FUNCTION app.purge_deleted_persons(integer) TO app;");
+    expect(sql).toContain("-- Recovery note:");
   });
 
   it("has no db value import in the schema source", () => {

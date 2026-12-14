@@ -109,11 +109,13 @@ const fileRows = filesTables(appNamespace);
 export const files = fileRows.files;
 export const publicFileRemovals = fileRows.publicFileRemovals;
 
-const engagementRows = engagementTables(appNamespace, { files });
+const engagementRows = engagementTables(appNamespace, { files, persons });
 
 export const serviceTimes = engagementRows.serviceTimes;
 export const bulletins = engagementRows.bulletins;
 export const notices = engagementRows.notices;
+export const events = engagementRows.events;
+export const eventRsvps = engagementRows.eventRsvps;
 
 const supportRows = supportTables(appNamespace, { encryptedColumn });
 

@@ -925,6 +925,110 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     },
   ],
   [
+    "POST /v1/engagement/events/list",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, timeZone: "Australia/Sydney" } },
+  ],
+  [
+    "POST /v1/engagement/events/get",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/engagement/events/view",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/engagement/events/export",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, timeZone: "Australia/Sydney" } },
+  ],
+  [
+    "POST /v1/engagement/events/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        timeZone: "Australia/Sydney",
+        title: "T",
+        action: "draft",
+      },
+    },
+  ],
+  [
+    "POST /v1/engagement/events/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        timeZone: "Australia/Sydney",
+        id: ZERO_UUID,
+        expectedUpdatedAt: "2026-12-12T00:00:00.000Z",
+        title: "T",
+        action: "draft",
+      },
+    },
+  ],
+  [
+    "POST /v1/engagement/events/unpublish",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        timeZone: "Australia/Sydney",
+        id: ZERO_UUID,
+        expectedUpdatedAt: "2026-12-12T00:00:00.000Z",
+      },
+    },
+  ],
+  [
+    "POST /v1/engagement/events/duplicate",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, timeZone: "Australia/Sydney", id: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/engagement/events/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/engagement/events/rsvps/list",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, timeZone: "Australia/Sydney", eventId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/engagement/events/rsvps/export",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, timeZone: "Australia/Sydney", eventId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/engagement/events/rsvps/add",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        eventId: ZERO_UUID,
+        personId: ZERO_UUID,
+        status: "attending",
+      },
+    },
+  ],
+  [
+    "POST /v1/engagement/events/rsvps/delete",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, eventId: ZERO_UUID, rsvpId: ZERO_UUID },
+    },
+  ],
+  [
     "POST /v1/files/uploads",
     {
       hostname: API_HOSTNAME,

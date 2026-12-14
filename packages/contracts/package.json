@@ -63,6 +63,10 @@
       "types": "./dist/notices.d.ts",
       "import": "./dist/notices.js"
     },
+    "./events": {
+      "types": "./dist/events.d.ts",
+      "import": "./dist/events.js"
+    },
     "./giving": {
       "types": "./dist/giving.d.ts",
       "import": "./dist/giving.js"

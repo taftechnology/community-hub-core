@@ -33,6 +33,8 @@ import { minorViewRoutes, type MinorViewDeps } from "./minor-view-routes.js";
 import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
+import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
+import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
 import {
@@ -62,7 +64,11 @@ import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
 import { createCloudFrontCdn, createCloudFrontClient } from "./files/cloudfront-cdn.js";
 import { createS3Client, createS3ObjectStore } from "./files/s3-object-store.js";
-import { createBulletinsRepository, createNoticesRepository } from "@community-hub/engagement";
+import {
+  createBulletinsRepository,
+  createEventsRepository,
+  createNoticesRepository,
+} from "@community-hub/engagement";
 import {
   createFilesService,
   type FilesLogEvent,
@@ -227,6 +233,7 @@ export type BoundServices = {
   files: FilesRouteDeps;
   bulletins: BulletinRouteDeps;
   notices: NoticeRouteDeps;
+  events: EventRouteDeps;
   giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
   givingCheckout: GivingCheckoutDeps;
   givingWebhook: GivingWebhookDeps;
@@ -677,6 +684,42 @@ export function bindServices(
         }),
       }),
     },
+    events: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      ports: (sql) => ({
+        events: createEventsRepository({
+          sql: sql as unknown as Parameters<typeof createEventsRepository>[0]["sql"],
+          people: createEventRsvpPeoplePort({
+            get kms() {
+              return shared.kms;
+            },
+            keyArn: shared.keyArn,
+          }),
+          now: shared.now,
+          logger: {
+            log: (event) => {
+              // Outcome and error class only: never log a title, name, email, phone or link.
+              logger.info(event.event, {
+                ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
+                ...(event.outcome === "refused" ? { outcome: "rejected" as const } : {}),
+                ...(event.outcome === "error" ? { outcome: "failed" as const } : {}),
+                ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
+              });
+            },
+          },
+        }),
+      }),
+    },
     givingCheckout: {
       checkout: shared.checkout,
       now: shared.now,
@@ -882,6 +925,7 @@ export function buildRoutes(
     ...filesRoutes(bound.files),
     ...bulletinRoutes(bound.bulletins),
     ...noticeRoutes(bound.notices),
+    ...eventRoutes(bound.events),
     ...givingCampaignRoutes(bound.giving),
     ...givingDonationRoutes(bound.giving),
     ...givingSettingsRoutes(bound.giving),

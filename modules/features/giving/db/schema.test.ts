@@ -52,7 +52,7 @@ function migrationSql(): string {
     ),
   );
   expect(matches).toHaveLength(1);
-  expect(matches[0]).toBe("0039_giving.sql");
+  expect(matches[0]).toBe("0040_giving.sql");
   return readFileSync(path.join(DRIZZLE, matches[0] ?? ""), "utf8");
 }
 
@@ -195,7 +195,7 @@ describe("giving schema", () => {
   });
 });
 
-describe("giving migration 0039", () => {
+describe("giving migration 0040", () => {
   it("creates the eight app tables with ENABLE and FORCE ROW LEVEL SECURITY and a community policy", () => {
     const sql = migrationSql();
     for (const table of APP_TABLES) {
@@ -232,7 +232,7 @@ describe("giving migration 0039", () => {
     const sql = migrationSql();
     expect(sql).toContain("custom_role_permissions_permission");
     expect(sql).toContain(
-      "'notices.manage', 'notices.approve', 'giving.view', 'giving.manage', 'giving.refund', 'giving.export', 'giving.settings'",
+      "'notices.approve', 'events.manage', 'giving.view', 'giving.manage', 'giving.refund', 'giving.export', 'giving.settings'",
     );
   });
 
@@ -246,8 +246,8 @@ describe("giving migration 0039", () => {
   });
 });
 
-describe("giving migration 0041", () => {
-  const sql = readFileSync(path.join(DRIZZLE, "0041_giving_rate_limits.sql"), "utf8");
+describe("giving migration 0042", () => {
+  const sql = readFileSync(path.join(DRIZZLE, "0042_giving_rate_limits.sql"), "utf8");
   const limitColumns = () =>
     Object.values(getTableColumns(tables().givingRateLimits)).map((column) => column.name);
 
