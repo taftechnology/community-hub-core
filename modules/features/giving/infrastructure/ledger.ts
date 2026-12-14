@@ -265,7 +265,16 @@ async function setIntent(ctx: Ctx, payment: PaymentRow, intentId: string | null)
 }
 
 /**
- * Moves a pending payment to paid, unless the amount Stripe took differs from the amount core
+ * A decline does not close a Stripe Checkout session: the donor can try another card and pay. So a
+ * paid event settles a payment that is pending or failed. Expired, review, paid and the refund
+ * states are final here.
+ */
+function isSettleable(status: string): boolean {
+  return status === "pending" || status === "failed";
+}
+
+/**
+ * Moves a pending (or declined) payment to paid, unless the amount Stripe took differs from the amount core
  * asked for: then it is held for review and is not counted (spec "Webhook").
  */
 async function settle(
@@ -281,7 +290,7 @@ async function settle(
       set status = 'review', review_reason = 'amount_mismatch',
           payment_intent_id = coalesce(payment_intent_id, ${intent})
       where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
-        and id = ${payment.id}::uuid and status = 'pending'
+        and id = ${payment.id}::uuid and status in ('pending', 'failed')
     `;
     return;
   }
@@ -290,7 +299,7 @@ async function settle(
     set status = 'paid', settled_at = ${ctx.now},
         payment_intent_id = coalesce(payment_intent_id, ${intent})
     where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
-      and id = ${payment.id}::uuid and status = 'pending'
+      and id = ${payment.id}::uuid and status in ('pending', 'failed')
   `;
   await ctx.deps.hooks?.onPaid?.(ctx.tx, ctx.scope, {
     paymentId: payment.id,
@@ -535,7 +544,7 @@ const handlers = {
           return;
         }
         await storeDonor(ctx, donation, e.donor);
-        if (payment.status === "pending" && e.paid) {
+        if (isSettleable(payment.status) && e.paid) {
           await settle(ctx, payment, e.paymentIntentId, e.amountCents);
         } else {
           await setIntent(ctx, payment, e.paymentIntentId);
@@ -643,7 +652,7 @@ const handlers = {
     return {
       paymentId: payment.id,
       run: async () => {
-        if (payment.status === "pending") {
+        if (isSettleable(payment.status)) {
           await settle(ctx, payment, e.paymentIntentId, e.amountCents);
         } else {
           await setIntent(ctx, payment, e.paymentIntentId);

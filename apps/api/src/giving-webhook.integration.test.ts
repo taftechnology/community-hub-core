@@ -781,6 +781,111 @@ describe("giving Connect webhook real-database integration", { timeout: 180_000 
     expect((await payment(scope, paid.reference))?.status).toBe("paid");
   });
 
+  it("a gift paid after a declined attempt settles once: a decline then the session completing", async () => {
+    const { scope, accountId } = await newCommunity("declineretry");
+    const gift = await openGift(scope);
+    paidCalls.length = 0;
+    await send(
+      fx.stripeEvent(
+        "payment_intent.payment_failed",
+        fx.paymentIntent({ id: "pi_synthdecl1", reference: gift.reference }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect((await payment(scope, gift.reference))?.status).toBe("failed");
+    await send(
+      fx.stripeEvent(
+        "checkout.session.completed",
+        fx.checkoutSession({ reference: gift.reference, paymentIntent: "pi_synthdecl2" }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect(await payment(scope, gift.reference)).toMatchObject({
+      status: "paid",
+      payment_intent_id: "pi_synthdecl2",
+    });
+    expect((await payment(scope, gift.reference))?.settled_at).not.toBeNull();
+    expect(paidCalls).toHaveLength(1);
+    expect(paidCalls[0]?.reference).toBe(gift.reference);
+  });
+
+  it("a gift paid after a declined attempt settles once: a decline then payment_intent.succeeded", async () => {
+    const { scope, accountId } = await newCommunity("declineretrypi");
+    const gift = await openGift(scope);
+    paidCalls.length = 0;
+    await send(
+      fx.stripeEvent(
+        "payment_intent.payment_failed",
+        fx.paymentIntent({ id: "pi_synthdecl3", reference: gift.reference }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect((await payment(scope, gift.reference))?.status).toBe("failed");
+    await send(
+      fx.stripeEvent(
+        "payment_intent.succeeded",
+        fx.paymentIntent({ id: "pi_synthdecl4", reference: gift.reference }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect(await payment(scope, gift.reference)).toMatchObject({ status: "paid" });
+    expect(paidCalls).toHaveLength(1);
+    // A late decline never moves a paid gift back.
+    await send(
+      fx.stripeEvent(
+        "payment_intent.payment_failed",
+        fx.paymentIntent({ id: "pi_synthdecl3", reference: gift.reference }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect((await payment(scope, gift.reference))?.status).toBe("paid");
+  });
+
+  it("a declined gift that is later paid with another amount goes to review, and an expired gift stays expired", async () => {
+    const { scope, accountId } = await newCommunity("declinemismatch");
+    const gift = await openGift(scope, { amount: 5000 });
+    const expired = await openGift(scope);
+    paidCalls.length = 0;
+    await send(
+      fx.stripeEvent(
+        "payment_intent.payment_failed",
+        fx.paymentIntent({ id: "pi_synthdecl5", reference: gift.reference }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    await send(
+      fx.stripeEvent(
+        "checkout.session.completed",
+        fx.checkoutSession({
+          reference: gift.reference,
+          amount: 4000,
+          paymentIntent: "pi_synthdecl6",
+        }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect(await payment(scope, gift.reference)).toMatchObject({
+      status: "review",
+      review_reason: "amount_mismatch",
+    });
+    await send(
+      fx.stripeEvent(
+        "checkout.session.expired",
+        fx.checkoutSession({ reference: expired.reference }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    await send(
+      fx.stripeEvent(
+        "checkout.session.completed",
+        fx.checkoutSession({ reference: expired.reference, paymentIntent: "pi_synthdecl7" }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect((await payment(scope, expired.reference))?.status).toBe("expired");
+    expect(paidCalls).toEqual([]);
+  });
+
   it("rolls the event row back with a failed effect, and the retry then succeeds", async () => {
     const { scope, accountId } = await newCommunity("retry");
     const gift = await openGift(scope);
