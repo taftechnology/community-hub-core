@@ -46,6 +46,22 @@ describe("Tabs", () => {
     expect(onValueChange.mock.calls[0]?.[0]).toBe("three");
   });
 
+  it("segmented variant puts the tabs on a muted track and still passes axe", async () => {
+    const { container } = render(
+      <Tabs
+        label="Sections"
+        variant="segmented"
+        items={ITEMS}
+        value="two"
+        onValueChange={() => {}}
+      />,
+    );
+    expect(screen.getByRole("tablist", { name: "Sections" }).className).toContain("bg-muted");
+    expect(screen.getByRole("tab", { name: "Two" }).className).toContain("rounded-md");
+    const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations).toEqual([]);
+  });
+
   it("passes axe", async () => {
     const { container } = render(
       <Tabs label="Sections" items={ITEMS} value="two" onValueChange={() => {}} />,
