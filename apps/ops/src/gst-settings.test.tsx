@@ -16,6 +16,7 @@ import {
   GST_BASIS_FIELD_LABEL,
   GST_CHANGE_LABEL,
   GST_CHANGED_MESSAGE,
+  GST_DESCRIPTION,
   GST_DIALOG_TITLE,
   GST_EXCLUSIVE_WORDS,
   GST_HEADING,
@@ -92,6 +93,12 @@ describe("GST settings", () => {
     expect(callsTo(deps, BILLING_PATHS.settingsGet)[0]!.body).toEqual({});
   });
 
+  it("describes the panel in its head", async () => {
+    await openPage(stubDeps(pricesRoutes(adminMe)));
+    const head = (await waitForData()).querySelector("[data-slot=panel-head]") as HTMLElement;
+    expect(within(head).getByText(GST_DESCRIPTION)).not.toBeNull();
+  });
+
   async function waitForData(): Promise<HTMLElement> {
     await waitFor(() => expect(within(section()).queryByText("Loading GST settings.")).toBeNull());
     return section();
@@ -155,6 +162,14 @@ describe("GST settings", () => {
     expect(screen.getByRole("table", { name: "Prices by plan" })).not.toBeNull();
     fireEvent.click(within(section()).getByRole("button", { name: TRY_AGAIN_BUTTON_LABEL }));
     await within(section()).findByText("10%");
+  });
+
+  it("puts Change GST settings in the header of the GST panel, for an admin", async () => {
+    const deps = stubDeps(pricesRoutes(adminMe));
+    await openPage(deps);
+    await within(section()).findByText("10%");
+    const head = section().querySelector("[data-slot=panel-head]") as HTMLElement;
+    expect(within(head).getByRole("button", { name: GST_CHANGE_LABEL })).not.toBeNull();
   });
 
   it("gives platform_support the settings and no Change button", async () => {

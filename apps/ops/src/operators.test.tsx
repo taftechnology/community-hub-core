@@ -3,18 +3,23 @@ import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  OPERATORS_ACTION_CANCEL_LABEL,
   OPERATORS_ALREADY_OPERATOR_MESSAGE,
   OPERATORS_CODE_HIDE_LABEL,
   OPERATORS_CODE_INSTRUCTION,
   OPERATORS_ENROLMENT_OPEN_MESSAGE,
   OPERATORS_FIND_BUTTON_LABEL,
+  OPERATORS_FIND_DESCRIPTION,
+  OPERATORS_FIND_HEADING,
   OPERATORS_FIND_LABEL,
   OPERATORS_FIND_NONE_MESSAGE,
   OPERATORS_FORBIDDEN_MESSAGE,
   OPERATORS_GRANT_BUTTON_LABEL,
+  OPERATORS_GRANT_DESCRIPTION,
   OPERATORS_GRANT_DIALOG_CONFIRM_LABEL,
   OPERATORS_GRANT_DIALOG_TITLE,
   OPERATORS_GRANT_EMAIL_LABEL,
+  OPERATORS_GRANT_HEADING,
   OPERATORS_HEADING,
   OPERATORS_LAST_HOLDER_MESSAGE,
   OPERATORS_LOST_MESSAGE,
@@ -24,6 +29,7 @@ import {
   OPERATORS_REVOKE_DIALOG_CONFIRM_LABEL,
   OPERATORS_REVOKE_DIALOG_DESCRIPTION,
   OPERATORS_REVOKE_DIALOG_TITLE,
+  OPERATORS_REVOKE_HEADING,
   OPERATORS_REVOKE_SUBMIT_LABEL,
   OPERATORS_SELF_MESSAGE,
   OPERATORS_STATUS_ACTIVE,
@@ -33,6 +39,7 @@ import {
   OPERATORS_YOU_LABEL,
   RESET_PASSKEY_FAILED_MESSAGE,
 } from "./messages.js";
+import { shortId } from "./short-id.js";
 import { renderAt, stored, stubDeps, watchStorage, type StubRoutes } from "./test-support.js";
 
 const LIST_PATH = "/v1/ops/operators/list";
@@ -137,7 +144,7 @@ function callsTo(deps: ReturnType<typeof stubDeps>, path: string) {
 }
 
 function rowOf(id: string): HTMLElement {
-  return screen.getByText(id.slice(0, 8)).closest("[role=row]") as HTMLElement;
+  return screen.getByText(shortId(id)).closest("[role=row]") as HTMLElement;
 }
 
 function fillGrant(email: string, ticket: string, roles: string[]) {
@@ -218,7 +225,16 @@ describe("Operators screen", () => {
     expect(within(other).getByRole("button", { name: /revoke/i })).not.toBeNull();
     // The full ID is on hover and in a copy button.
     expect(within(other).getByTitle(OTHER_ID)).not.toBeNull();
-    expect(within(other).getByRole("button", { name: /copy id/i })).not.toBeNull();
+    expect(within(other).getByTitle(OTHER_ID).textContent).toBe("22222222-222");
+    expect(within(other).getByRole("button", { name: "Copy ID of 22222222-222" })).not.toBeNull();
+  });
+
+  it("copies the full ID, not the short one", async () => {
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+    await openScreen(stubDeps(routesFor(securityMe)));
+    fireEvent.click(within(rowOf(OTHER_ID)).getByRole("button", { name: /copy id/i }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith(OTHER_ID));
   });
 
   it("hides the empty actions cell of your own row on narrow screens", async () => {
@@ -238,6 +254,52 @@ describe("Operators screen", () => {
     fireEvent.click(within(rowOf(WAITING_ID)).getByRole("button", { name: /recover/i }));
     const recoverForm = await screen.findByRole("form", { name: "Recover operator" });
     expect(recoverForm.contains(document.activeElement)).toBe(true);
+  });
+
+  it("puts the roster in a card, with Find by email and Grant operator side by side", async () => {
+    await openScreen(stubDeps(routesFor(securityMe)));
+    const find = screen.getByRole("heading", { level: 2, name: OPERATORS_FIND_HEADING });
+    const grant = screen.getByRole("heading", { level: 2, name: OPERATORS_GRANT_HEADING });
+    const findPanel = find.closest("section")!;
+    const grantPanel = grant.closest("section")!;
+    expect(findPanel.parentElement).toBe(grantPanel.parentElement);
+    expect(within(findPanel).getByRole("form", { name: OPERATORS_FIND_HEADING })).not.toBeNull();
+    expect(within(grantPanel).getByRole("form", { name: OPERATORS_GRANT_HEADING })).not.toBeNull();
+    // The roster is in its own card, apart from the two panels.
+    const table = screen.getByRole("table");
+    expect(findPanel.contains(table)).toBe(false);
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("titles the roster Operators (n), describes the two panels and puts icons on the actions", async () => {
+    await openScreen(stubDeps(routesFor(securityMe)));
+    expect(
+      screen.getByRole("heading", { level: 2, name: `Operators (${roster.operators.length})` }),
+    ).not.toBeNull();
+
+    const findPanel = screen
+      .getByRole("heading", { level: 2, name: OPERATORS_FIND_HEADING })
+      .closest("section")!;
+    const grantPanel = screen
+      .getByRole("heading", { level: 2, name: OPERATORS_GRANT_HEADING })
+      .closest("section")!;
+    expect(within(findPanel).getByText(OPERATORS_FIND_DESCRIPTION)).not.toBeNull();
+    expect(within(grantPanel).getByText(OPERATORS_GRANT_DESCRIPTION)).not.toBeNull();
+    expect(
+      within(findPanel)
+        .getByRole("button", { name: OPERATORS_FIND_BUTTON_LABEL })
+        .querySelector("svg"),
+    ).not.toBeNull();
+
+    // Copy ID has a copy icon, and the active and waiting badges have icons.
+    const other = rowOf(OTHER_ID);
+    expect(
+      within(other)
+        .getByRole("button", { name: /copy id/i })
+        .querySelector("svg"),
+    ).not.toBeNull();
+    expect(within(other).getByText(OPERATORS_STATUS_ACTIVE).querySelector("svg")).not.toBeNull();
+    expect(within(other).getByText(OPERATORS_STATUS_WAITING).querySelector("svg")).not.toBeNull();
   });
 
   it("shows Recover to platform_security and not to platform_admin", async () => {
@@ -485,6 +547,12 @@ describe("Operators screen", () => {
     const { container } = await openScreen(deps);
     let results = await axe.run(container, options);
     expect(results.violations).toEqual([]);
+
+    fireEvent.click(within(rowOf(OTHER_ID)).getByRole("button", { name: /revoke/i }));
+    await screen.findByRole("form", { name: OPERATORS_REVOKE_HEADING });
+    results = await axe.run(container, options);
+    expect(results.violations).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: OPERATORS_ACTION_CANCEL_LABEL }));
 
     fillGrant(ADDRESS, TICKET, ["Platform support"]);
     const dialog = await submitGrant();

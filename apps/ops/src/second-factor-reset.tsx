@@ -1,12 +1,18 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { Alert, Button, Checkbox, ConfirmDialog, Field, Input } from "@community-hub/ui";
+import { KeyRound } from "lucide-react";
+import { Alert, Button, Checkbox, ConfirmDialog, Field, Input, Panel } from "@community-hub/ui";
 
 import { useAuthState } from "./auth-state.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import { errorCode, looksLikeAddress, TICKET_PATTERN } from "./operator-form.js";
 import {
+  BEFORE_YOU_START_HEADING,
+  BEFORE_YOU_START_STEPS,
+  RESET_BEFORE_EXTRA_STEP,
+  RESET_PANEL_TITLE,
   RESET_BUTTON_LABEL,
   RESET_DIALOG_CANCEL_LABEL,
   RESET_DIALOG_CONFIRM_LABEL,
@@ -53,6 +59,7 @@ export type SecondFactorResetProps = {
 export function SecondFactorReset({ deps }: SecondFactorResetProps) {
   const { sessionClient, ended } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(RESET_HEADING);
   useFocusHeading();
 
   const [email, setEmail] = useState("");
@@ -244,9 +251,6 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {RESET_HEADING}
-      </h1>
       <p className="text-sm text-muted-foreground">{RESET_INTRO_MESSAGE}</p>
       {notice && (
         <Alert
@@ -261,53 +265,65 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
           {notice.text}
         </Alert>
       )}
-      <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
-        <Field label={RESET_EMAIL_LABEL}>
-          <Input
-            ref={emailRef}
-            type="email"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={email}
-            disabled={isPending}
-            aria-invalid={notice?.field === "email" ? true : undefined}
-            aria-describedby={describedBy("email")}
-            onChange={(e) => setEmail(e.target.value)}
-          />
-        </Field>
-        <Field label={RESET_TICKET_LABEL} help={RESET_TICKET_HINT}>
-          <Input
-            ref={ticketRef}
-            type="text"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={ticket}
-            disabled={isPending}
-            aria-invalid={notice?.field === "ticket" ? true : undefined}
-            aria-describedby={describedBy("ticket")}
-            onChange={(e) => setTicket(e.target.value)}
-          />
-        </Field>
-        <div className="flex flex-col gap-1">
-          <Checkbox
-            label={RESET_MARK_LABEL}
-            checked={markForSetupCode}
-            disabled={isPending}
-            aria-describedby={markHelpId}
-            onChange={(e) => setMarkForSetupCode(e.target.checked)}
-          />
-          <p id={markHelpId} className="m-0 text-[13px] leading-[18px] text-muted-foreground">
-            {RESET_MARK_HELP}
-          </p>
-        </div>
-        <div>
-          <Button type="submit" disabled={isPending}>
-            {RESET_BUTTON_LABEL}
-          </Button>
-        </div>
-      </form>
+      <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,560px)_minmax(0,320px)]">
+        <Panel title={RESET_PANEL_TITLE} level={2}>
+          <form noValidate onSubmit={handleSubmit} className="flex flex-col gap-4">
+            <Field label={RESET_EMAIL_LABEL}>
+              <Input
+                ref={emailRef}
+                type="email"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={email}
+                disabled={isPending}
+                aria-invalid={notice?.field === "email" ? true : undefined}
+                aria-describedby={describedBy("email")}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+            </Field>
+            <Field label={RESET_TICKET_LABEL} help={RESET_TICKET_HINT}>
+              <Input
+                ref={ticketRef}
+                type="text"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={ticket}
+                disabled={isPending}
+                aria-invalid={notice?.field === "ticket" ? true : undefined}
+                aria-describedby={describedBy("ticket")}
+                onChange={(e) => setTicket(e.target.value)}
+              />
+            </Field>
+            <div className="flex flex-col gap-1">
+              <Checkbox
+                label={RESET_MARK_LABEL}
+                checked={markForSetupCode}
+                disabled={isPending}
+                aria-describedby={markHelpId}
+                onChange={(e) => setMarkForSetupCode(e.target.checked)}
+              />
+              <p id={markHelpId} className="m-0 text-[13px] leading-[18px] text-muted-foreground">
+                {RESET_MARK_HELP}
+              </p>
+            </div>
+            <div>
+              <Button type="submit" variant="destructive" disabled={isPending}>
+                <KeyRound aria-hidden="true" />
+                {RESET_BUTTON_LABEL}
+              </Button>
+            </div>
+          </form>
+        </Panel>
+        <Panel title={BEFORE_YOU_START_HEADING} level={2}>
+          <ol className="m-0 flex list-decimal flex-col gap-2 pl-5 text-sm text-muted-foreground">
+            {[...BEFORE_YOU_START_STEPS, RESET_BEFORE_EXTRA_STEP].map((step) => (
+              <li key={step}>{step}</li>
+            ))}
+          </ol>
+        </Panel>
+      </div>
       <ConfirmDialog
         open={dialogOpen}
         onOpenChange={(open) => {

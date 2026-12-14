@@ -25,6 +25,7 @@ import {
   ENROL_STEP_4_HEADING,
   ENROL_VERIFY_BUTTON_LABEL,
   ENROL_WRONG_CODES_MESSAGE,
+  MENU_BUTTON_LABEL,
   SESSION_ENDED_MESSAGE,
   SIGN_IN_BUTTON_LABEL,
   SIGN_IN_NOT_ACCEPTED_MESSAGE,
@@ -518,6 +519,25 @@ describe("No injected styles across every screen (pin 3)", () => {
       fireEvent.click(screen.getByRole("button", { name: "Suspend…" }));
       await screen.findByRole("dialog");
       unmountOrganisation();
+
+      // State 11b: signed-in shell with the drawer open
+      const { unmount: unmountDrawer } = renderAt(
+        "#/",
+        stubDeps({
+          "GET /v1/ops/me": {
+            status: 200,
+            body: { roles: ["platform_admin", "platform_security"], supportRequests: true },
+          },
+          "GET /v1/ops/directory": {
+            status: 200,
+            body: { organisations: [], truncated: false },
+          },
+        }),
+      );
+      await screen.findByRole("heading", { level: 1, name: "Directory" });
+      fireEvent.click(screen.getByRole("button", { name: MENU_BUTTON_LABEL }));
+      await screen.findByRole("dialog", { name: MENU_BUTTON_LABEL });
+      unmountDrawer();
 
       // State 12: Error boundary after a child throws
       const containerBomb = document.createElement("div");

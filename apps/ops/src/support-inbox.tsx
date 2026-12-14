@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useNavigate } from "react-router";
+import { ChevronDown, CircleCheck, Clock, Info } from "lucide-react";
 import {
   normaliseSupportReference,
   opsSupportFindResponse,
@@ -11,16 +12,18 @@ import {
   Button,
   DataTable,
   Field,
-  Input,
-  Select,
+  Panel,
   Skeleton,
   StatusBadge,
+  Tabs,
   type DataTableColumn,
   type StatusBadgeTone,
 } from "@community-hub/ui";
 
 import { useAuthState } from "./auth-state.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
+import { SearchInput } from "./search-input.js";
 import {
   GENERIC_ERROR_MESSAGE,
   SUPPORT_CATEGORY_LABELS,
@@ -43,12 +46,15 @@ import {
   SUPPORT_FIND_LABEL,
   SUPPORT_FIND_NONE_MESSAGE,
   SUPPORT_HEADING,
+  SUPPORT_INBOX_NOTICE,
   SUPPORT_LOAD_MORE_LABEL,
   SUPPORT_LOADING_MESSAGE,
   SUPPORT_RETRY_LABEL,
   SUPPORT_STATUS_FILTER_LABEL,
   SUPPORT_STATUS_LABELS,
   SUPPORT_TABLE_LABEL,
+  supportListHeading,
+  supportSearchHeading,
 } from "./messages.js";
 import { formatDate } from "./dates.js";
 import { nameOrSlug, SUPPORT_PATHS, supportRequestPath } from "./support-api.js";
@@ -61,6 +67,22 @@ const STATUS_TONES: Record<OpsSupportRequestRow["status"], StatusBadgeTone> = {
   closed: "neutral",
 };
 
+const STATUS_ICONS: Record<OpsSupportRequestRow["status"], typeof Clock | undefined> = {
+  open: Clock,
+  answered: CircleCheck,
+  closed: undefined,
+};
+
+function StatusCell({ status }: { status: OpsSupportRequestRow["status"] }) {
+  const Icon = STATUS_ICONS[status];
+  return (
+    <StatusBadge tone={STATUS_TONES[status]}>
+      {Icon && <Icon aria-hidden="true" className="size-3.5" />}
+      {SUPPORT_STATUS_LABELS[status]}
+    </StatusBadge>
+  );
+}
+
 const columns: DataTableColumn<OpsSupportRequestRow>[] = [
   {
     key: "reference",
@@ -72,7 +94,7 @@ const columns: DataTableColumn<OpsSupportRequestRow>[] = [
       <Link
         to={supportRequestPath(row)}
         state={{ row }}
-        className="whitespace-nowrap font-medium text-primary-ink underline underline-offset-4"
+        className="whitespace-nowrap font-mono text-[13px] font-semibold text-primary-ink underline underline-offset-4"
       >
         {row.reference}
       </Link>
@@ -96,9 +118,7 @@ const columns: DataTableColumn<OpsSupportRequestRow>[] = [
   {
     key: "status",
     header: SUPPORT_COLUMN_STATUS,
-    render: (row) => (
-      <StatusBadge tone={STATUS_TONES[row.status]}>{SUPPORT_STATUS_LABELS[row.status]}</StatusBadge>
-    ),
+    render: (row) => <StatusCell status={row.status} />,
   },
   {
     key: "sent",
@@ -115,6 +135,7 @@ const columns: DataTableColumn<OpsSupportRequestRow>[] = [
 export function SupportInbox() {
   const { sessionClient, ended } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(SUPPORT_HEADING);
   useFocusHeading();
 
   const [filter, setFilter] = useState<StatusFilter>("open");
@@ -245,40 +266,57 @@ export function SupportInbox() {
   };
 
   const shown = found ?? rows;
+  const heading =
+    found !== undefined
+      ? supportSearchHeading(found.length)
+      : supportListHeading(filter, rows?.length);
 
   return (
-    <div className="flex flex-col gap-6">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {SUPPORT_HEADING}
-      </h1>
+    <div className="flex flex-col gap-4">
+      <Alert
+        role="note"
+        className="flex items-center gap-2 border-(--ch-info-border) bg-(--ch-info-tint) text-(--ch-info-ink)"
+      >
+        <Info aria-hidden="true" className="size-4 shrink-0" />
+        <span>{SUPPORT_INBOX_NOTICE}</span>
+      </Alert>
 
-      <div className="flex flex-wrap items-start gap-6">
-        <div className="w-full max-w-xs">
-          <Field label={SUPPORT_STATUS_FILTER_LABEL}>
-            <Select value={filter} onChange={(e) => changeFilter(e.target.value as StatusFilter)}>
-              <option value="open">{SUPPORT_FILTER_OPEN_LABEL}</option>
-              <option value="answered">{SUPPORT_FILTER_ANSWERED_LABEL}</option>
-              <option value="closed">{SUPPORT_FILTER_CLOSED_LABEL}</option>
-              <option value="all">{SUPPORT_FILTER_ALL_LABEL}</option>
-            </Select>
-          </Field>
-        </div>
+      <Panel
+        flush
+        title={heading}
+        actions={
+          <Tabs
+            variant="segmented"
+            label={SUPPORT_STATUS_FILTER_LABEL}
+            items={[
+              { value: "open", label: SUPPORT_FILTER_OPEN_LABEL },
+              { value: "answered", label: SUPPORT_FILTER_ANSWERED_LABEL },
+              { value: "closed", label: SUPPORT_FILTER_CLOSED_LABEL },
+              { value: "all", label: SUPPORT_FILTER_ALL_LABEL },
+            ]}
+            value={filter}
+            onValueChange={(next) => changeFilter(next as StatusFilter)}
+          />
+        }
+      >
         <form
           noValidate
           aria-label={SUPPORT_FIND_FORM_LABEL}
           onSubmit={(e) => void find(e)}
-          className="flex w-full max-w-md flex-col gap-2"
+          className="flex flex-wrap items-end gap-2 border-b border-border px-4 py-3"
         >
-          <Field label={SUPPORT_FIND_LABEL} help={SUPPORT_FIND_HINT}>
-            <Input
-              type="text"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={referenceDraft}
-              onChange={(e) => setReferenceDraft(e.target.value)}
-            />
-          </Field>
+          <div className="min-w-64 max-w-md flex-1">
+            <Field label={SUPPORT_FIND_LABEL} help={SUPPORT_FIND_HINT}>
+              <SearchInput
+                type="text"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={referenceDraft}
+                onChange={(e) => setReferenceDraft(e.target.value)}
+              />
+            </Field>
+          </div>
           <div className="flex flex-wrap gap-2">
             <Button type="submit" variant="outline">
               {SUPPORT_FIND_BUTTON_LABEL}
@@ -290,53 +328,61 @@ export function SupportInbox() {
             )}
           </div>
         </form>
-      </div>
 
-      {findFailed && (
-        <Alert role="alert" variant="destructive">
-          {GENERIC_ERROR_MESSAGE}
-        </Alert>
-      )}
-      {shown === undefined && !failed && (
-        <>
-          <p role="status" className="sr-only">
-            {SUPPORT_LOADING_MESSAGE}
-          </p>
-          <Skeleton lines={5} />
-        </>
-      )}
-      {found === undefined && failed && (
-        <div className="flex flex-col gap-3">
-          <Alert role="alert" variant="destructive">
-            {GENERIC_ERROR_MESSAGE}
-          </Alert>
-          <div>
-            <Button type="button" onClick={retry}>
-              {SUPPORT_RETRY_LABEL}
+        {(findFailed ||
+          (shown === undefined && !failed) ||
+          (found === undefined && failed) ||
+          (shown !== undefined && shown.length === 0)) && (
+          <div className="flex flex-col gap-3 p-4">
+            {findFailed && (
+              <Alert role="alert" variant="destructive">
+                {GENERIC_ERROR_MESSAGE}
+              </Alert>
+            )}
+            {shown === undefined && !failed && (
+              <>
+                <p role="status" className="sr-only">
+                  {SUPPORT_LOADING_MESSAGE}
+                </p>
+                <Skeleton lines={5} />
+              </>
+            )}
+            {found === undefined && failed && (
+              <div className="flex flex-col gap-3">
+                <Alert role="alert" variant="destructive">
+                  {GENERIC_ERROR_MESSAGE}
+                </Alert>
+                <div>
+                  <Button type="button" onClick={retry}>
+                    {SUPPORT_RETRY_LABEL}
+                  </Button>
+                </div>
+              </div>
+            )}
+            {shown !== undefined && shown.length === 0 && (
+              <p role="status" className="m-0 text-sm text-foreground">
+                {found !== undefined ? SUPPORT_FIND_NONE_MESSAGE : SUPPORT_EMPTY_MESSAGE}
+              </p>
+            )}
+          </div>
+        )}
+        {shown !== undefined && shown.length > 0 && (
+          <DataTable
+            aria-label={SUPPORT_TABLE_LABEL}
+            columns={columns}
+            rows={shown}
+            rowKey={(row) => `${row.orgId}/${row.id}`}
+          />
+        )}
+        {found === undefined && nextCursor !== null && rows !== undefined && (
+          <div className="flex justify-center border-t border-border p-3">
+            <Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>
+              <ChevronDown aria-hidden="true" />
+              {SUPPORT_LOAD_MORE_LABEL}
             </Button>
           </div>
-        </div>
-      )}
-      {shown !== undefined && shown.length === 0 && (
-        <p role="status" className="m-0 text-sm text-foreground">
-          {found !== undefined ? SUPPORT_FIND_NONE_MESSAGE : SUPPORT_EMPTY_MESSAGE}
-        </p>
-      )}
-      {shown !== undefined && shown.length > 0 && (
-        <DataTable
-          aria-label={SUPPORT_TABLE_LABEL}
-          columns={columns}
-          rows={shown}
-          rowKey={(row) => `${row.orgId}/${row.id}`}
-        />
-      )}
-      {found === undefined && nextCursor !== null && rows !== undefined && (
-        <div>
-          <Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>
-            {SUPPORT_LOAD_MORE_LABEL}
-          </Button>
-        </div>
-      )}
+        )}
+      </Panel>
     </div>
   );
 }

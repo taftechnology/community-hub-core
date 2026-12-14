@@ -1,11 +1,20 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import { RefreshCw, Tag } from "lucide-react";
 import {
   opsBillingPricesListResponse,
   opsBillingPricesSyncResponse,
   type OpsBillingPricesListResponse,
 } from "@community-hub/contracts/ops";
-import { Alert, Button, DataTable, Field, Input, type DataTableColumn } from "@community-hub/ui";
+import {
+  Alert,
+  Button,
+  DataTable,
+  Field,
+  Input,
+  Panel,
+  type DataTableColumn,
+} from "@community-hub/ui";
 
 import {
   amountInWords,
@@ -25,6 +34,7 @@ import {
 import { formatDate } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import { GstSettings } from "./gst-settings.js";
 import {
   AMOUNT_HINT,
@@ -124,6 +134,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
   const { sessionClient, ended, canEditBilling } = useAuthState();
   const canEdit = canEditBilling === true;
   const navigate = useNavigate();
+  usePageTitle(PRICES_HEADING);
   useFocusHeading();
   const { notice, say, noticeId, noticeRef } = useNotice();
   const { pending, write } = useBillingWriter(sessionClient, deps);
@@ -442,10 +453,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {PRICES_HEADING}
-      </h1>
-      <p className="m-0 text-sm text-muted-foreground">{PRICES_INTRO_MESSAGE}</p>
+      <p className="m-0 max-w-3xl text-sm text-muted-foreground">{PRICES_INTRO_MESSAGE}</p>
       <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
 
       {noneTagged && (
@@ -471,45 +479,50 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
         </div>
       )}
       {list.status === "loaded" && (
-        <DataTable
-          aria-label={PRICES_TABLE_LABEL}
-          columns={columns}
-          rows={list.rows}
-          rowKey={(row) => row.priceKey}
-        />
-      )}
-
-      {canEdit && list.status === "loaded" && (
-        <div className="flex flex-wrap gap-3">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={(event) => open({ kind: "tag" }, event.currentTarget)}
-          >
-            {TAG_PRICES_LABEL}
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={syncing}
-            onClick={() => void readSync()}
-          >
-            {SYNC_BUTTON_LABEL}
-          </Button>
-        </div>
+        <Panel
+          flush
+          title={PRICES_TABLE_LABEL}
+          actions={
+            canEdit ? (
+              <>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={(event) => open({ kind: "tag" }, event.currentTarget)}
+                >
+                  <Tag aria-hidden="true" />
+                  {TAG_PRICES_LABEL}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={syncing}
+                  onClick={() => void readSync()}
+                >
+                  <RefreshCw aria-hidden="true" />
+                  {SYNC_BUTTON_LABEL}
+                </Button>
+              </>
+            ) : undefined
+          }
+        >
+          <DataTable
+            aria-label={PRICES_TABLE_LABEL}
+            columns={columns}
+            rows={list.rows}
+            rowKey={(row) => row.priceKey}
+          />
+        </Panel>
       )}
 
       {sync !== undefined && (
-        <section aria-labelledby="sync-heading" className="flex flex-col gap-3">
-          <h2 id="sync-heading" className="m-0 text-lg font-semibold text-foreground">
-            {SYNC_HEADING}
-          </h2>
+        <Panel title={SYNC_HEADING}>
           {sync.status === "loading" ? (
             <p role="status" className="m-0 text-sm text-muted-foreground">
               {SYNC_LOADING_MESSAGE}
             </p>
           ) : (
-            <ul className="m-0 flex list-none flex-col gap-3 p-0">
+            <ul className="m-0 grid list-none gap-3 p-0 md:grid-cols-2 xl:grid-cols-3">
               {sync.rows.map((row) => (
                 <SyncItem
                   key={row.priceKey}
@@ -520,7 +533,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
               ))}
             </ul>
           )}
-        </section>
+        </Panel>
       )}
 
       <GstSettings deps={deps} say={say} endSession={endSession} onBasis={setBasis} />
@@ -604,7 +617,7 @@ function SyncItem({
     text = SYNC_MATCH_MESSAGE;
   }
   return (
-    <li className="flex flex-col gap-2 rounded-lg border border-border p-3">
+    <li className="flex flex-col gap-2 rounded-lg border border-border bg-card p-3">
       <span className="text-sm font-semibold text-foreground">{plan}</span>
       <span className="text-sm text-foreground">{text}</span>
       {recordable && canEdit && (

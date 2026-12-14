@@ -81,8 +81,8 @@ function routes(
 
 async function openPage(deps: Deps) {
   const view = renderAt(HASH, deps);
-  await screen.findByRole("heading", { level: 1, name: "Diocese One" });
-  await screen.findByRole("heading", { level: 2, name: "Communities" });
+  await screen.findByRole("heading", { level: 2, name: "Diocese One" });
+  await screen.findByRole("heading", { level: 2, name: /^Communities \(\d+\)$/ });
   return view;
 }
 
@@ -122,6 +122,19 @@ describe("Organisation billing panel: reading", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.body).toEqual({ organisationId: ORG_ID });
     expect(sent[0]!.url).toBe(BILLING_PATHS.orgGet);
+  });
+
+  it("holds the billing actions in the Billing panel header, for an admin only", async () => {
+    await openPage(stubDeps(routes(adminMe)));
+    const found = await panel();
+    const head = found.querySelector("[data-slot=panel-head]") as HTMLElement;
+    expect(within(head).getByRole("button", { name: APPLY_GST_LABEL })).not.toBeNull();
+    expect(within(head).getByRole("button", { name: SETUP_PAID_LABEL })).not.toBeNull();
+    expect(
+      within(found)
+        .getAllByRole("button")
+        .every((button) => head.contains(button)),
+    ).toBe(true);
   });
 
   it("says 'including GST' when the current settings include GST", async () => {

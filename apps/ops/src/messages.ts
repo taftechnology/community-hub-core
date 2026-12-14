@@ -56,6 +56,21 @@ export const DIRECTORY_LOADING_MESSAGE = "Loading organisations…";
 export const DIRECTORY_LOAD_ERROR_MESSAGE = "Could not load the directory.";
 export const TRY_AGAIN_BUTTON_LABEL = "Try again";
 
+// The "Before you start" checklist beside the second-factor reset and set-up code forms. The four
+// steps repeat "Check who is asking" in docs/runbooks/ops-second-factor-reset.md.
+export const BEFORE_YOU_START_HEADING = "Before you start";
+export const BEFORE_YOU_START_STEPS = [
+  "Call back on the number on record. Never use a number from the request or the ticket.",
+  "Where there is another staff member, ask them to confirm, on a channel other than the one the request arrived on.",
+  "If you cannot verify the request, stop.",
+  "Use the ticket system's id as the ticket reference.",
+] as const;
+export const RESET_BEFORE_EXTRA_STEP =
+  "Ask every organisation the person belongs to, on its number on record, to revoke any pending Community Admin invitation to them, and not to send a new one until they have set up their new factor. See the runbook.";
+export const SETUP_BEFORE_EXTRA_STEP = "Read the code out on that call. Never email or message it.";
+export const RESET_PANEL_TITLE = "Reset a person's two-factor";
+export const SETUP_PANEL_TITLE = "Issue a set-up code";
+
 // U16: the second-factor reset screen (spec "Support reset (ops console)")
 export const RESET_HEADING = "Second-factor reset";
 export const RESET_INTRO_MESSAGE =
@@ -143,12 +158,17 @@ export const OPERATORS_ROLE_NAMES: Readonly<Record<string, string>> = {
 export const OPERATORS_STATUS_ACTIVE = "Active";
 export const OPERATORS_STATUS_WAITING = "Waiting for enrolment";
 export const OPERATORS_STATUS_CLOSED = "Enrolment window closed";
+export const operatorsListHeading = (count: number): string => `Operators (${count})`;
 export const OPERATORS_FIND_HEADING = "Find by email";
+export const OPERATORS_FIND_DESCRIPTION =
+  "Shows the operator's ID. The address isn't stored in the audit log.";
 export const OPERATORS_FIND_LABEL = "Email address of the operator";
 export const OPERATORS_FIND_BUTTON_LABEL = "Find";
 export const OPERATORS_FIND_FOUND_MESSAGE = "Found. The matching row is marked.";
 export const OPERATORS_FIND_NONE_MESSAGE = "No operator has this address.";
 export const OPERATORS_GRANT_HEADING = "Grant operator";
+export const OPERATORS_GRANT_DESCRIPTION =
+  "They enrol with a code you give them. Every grant needs a ticket reference.";
 export const OPERATORS_GRANT_EMAIL_LABEL = "Email address of the new operator";
 export const OPERATORS_ROLES_LEGEND = "Roles";
 export const OPERATORS_TICKET_LABEL = "Ticket reference";
@@ -223,6 +243,16 @@ export const DIRECTORY_STATUS_FILTER_SUSPENDED = "Suspended only";
 export const DIRECTORY_NO_MATCH_MESSAGE = "No communities match the filters.";
 export const DIRECTORY_NO_NAME_MESSAGE = "No name yet";
 export const DIRECTORY_SUSPENDED_LABEL = "Suspended";
+export const DIRECTORY_SEARCH_LABEL = "Search";
+export const DIRECTORY_SEARCH_PLACEHOLDER = "Search by organisation or community name or slug";
+export const DIRECTORY_INTRO_MESSAGE =
+  "Every organisation and community in the Australian region. Names and slugs only: the ops console never shows people's details.";
+export const DIRECTORY_ACTIVE_LABEL = "Active";
+export const directoryListHeading = (count: number): string => `Organisations (${count})`;
+export const DIRECTORY_STAT_ORGANISATIONS_LABEL = "Organisations";
+export const DIRECTORY_STAT_COMMUNITIES_LABEL = "Communities";
+export const DIRECTORY_STAT_SUSPENDED_LABEL = "Suspended communities";
+export const DIRECTORY_STAT_TRUNCATED_HINT = "of the first 500";
 export const KIND_SINGLE_LABEL = "Single community";
 export const KIND_SEVERAL_LABEL = "Several communities";
 export const SUSPENSION_REASON_LABELS: Record<string, string> = {
@@ -292,11 +322,17 @@ export const NEW_COMMUNITY_LOST_MESSAGE =
 // The organisation screen
 export const ORGANISATION_NOT_FOUND_MESSAGE = "This organisation was not found.";
 export const ORGANISATION_LOAD_ERROR_MESSAGE = "Could not load this organisation.";
+export const ORGANISATION_HEADING = "Organisation";
 export const ORGANISATION_BACK_LINK = "Back to the directory";
+export const ORGANISATION_TERM_ID = "Organisation ID";
 export const ORGANISATION_TERM_SLUG = "Slug";
 export const ORGANISATION_TERM_KIND = "Kind";
 export const ORGANISATION_TERM_REGION = "Region";
 export const ORGANISATION_COMMUNITIES_HEADING = "Communities";
+export const organisationCommunitiesHeading = (count: number): string => `Communities (${count})`;
+export const ORGANISATION_DETAILS_HEADING = "Details";
+export const ORGANISATION_COPY_SLUG_LABEL = "Copy slug";
+export const ORGANISATION_SLUG_COPIED_MESSAGE = "Slug copied.";
 export const ORGANISATION_EDIT_HEADING = "Edit";
 export const ORGANISATION_NAME_LABEL = "Organisation name";
 export const ORGANISATION_SAVE_LABEL = "Save organisation";
@@ -370,6 +406,10 @@ export const COMMUNITY_TYPES_COLUMN_LABEL = "Label";
 export const COMMUNITY_TYPES_COLUMN_PACK = "Default pack";
 export const COMMUNITY_TYPES_COLUMN_COUNT = "Communities";
 export const COMMUNITY_TYPES_ADD_HEADING = "Add a type";
+export const COMMUNITY_TYPES_ADD_DESCRIPTION = "Platform admin only.";
+export const COMMUNITY_TYPES_INTRO_MESSAGE =
+  "A community type sets which vertical pack a new community starts with. Types can be added but not renamed here.";
+export const communityTypesListHeading = (count: number): string => `Types (${count})`;
 export const COMMUNITY_TYPES_KEY_LABEL = "Key";
 export const COMMUNITY_TYPES_KEY_HINT =
   "Lower-case letters, digits and dashes, starting with a letter";
@@ -403,6 +443,8 @@ export function unsuspendDialogDescription(community: string, withStripe: boolea
 export const AUDIT_HEADING = "Audit";
 export const AUDIT_INTRO_MESSAGE =
   "What operators did, newest first. It shows the last 30 days; Load more goes further back. IDs only, never addresses.";
+export const auditEventsHeading = (count?: number): string =>
+  count === undefined ? "Events" : `Events (${count})`;
 export const AUDIT_TABLE_LABEL = "Operator events";
 export const AUDIT_COLUMN_WHEN = "When";
 export const AUDIT_COLUMN_ACTION = "Action";
@@ -553,6 +595,8 @@ export const RECORD_DONE_MESSAGE = "Done. The console now records Stripe's price
 export const RECORD_CURRENT_MESSAGE = "The console already records that price.";
 
 export const GST_HEADING = "GST settings";
+export const GST_DESCRIPTION =
+  "Applies to new subscriptions. Existing ones keep their rate until you apply it on each organisation's page.";
 export const GST_LOADING_MESSAGE = "Loading GST settings.";
 export const GST_LOAD_ERROR_MESSAGE = "Could not load the GST settings.";
 export const GST_NOT_SET_MESSAGE = "No GST settings yet.";
@@ -647,12 +691,31 @@ export const BILLING_ERROR_MESSAGES: Record<string, string> = {
 export const SUPPORT_NAV_LABEL = "Support requests";
 export const SUPPORT_HEADING = "Support requests";
 export const SUPPORT_REQUEST_HEADING = "Support request";
+export const SUPPORT_DETAILS_HEADING = "Request";
 export const SUPPORT_BACK_LABEL = "Back to Support requests";
 export const SUPPORT_STATUS_FILTER_LABEL = "Status";
 export const SUPPORT_FILTER_OPEN_LABEL = "Waiting on support";
 export const SUPPORT_FILTER_ANSWERED_LABEL = "Answered";
 export const SUPPORT_FILTER_CLOSED_LABEL = "Closed";
 export const SUPPORT_FILTER_ALL_LABEL = "All";
+export const SUPPORT_INBOX_NOTICE =
+  "The inbox never shows a subject or a message. Open a request and show it with your passkey to read it.";
+// The card title: the tab shown and how many rows the screen has loaded for it.
+export const supportListHeading = (
+  tab: "open" | "answered" | "closed" | "all",
+  count?: number,
+): string => {
+  const name =
+    tab === "open"
+      ? SUPPORT_FILTER_OPEN_LABEL
+      : tab === "answered"
+        ? SUPPORT_FILTER_ANSWERED_LABEL
+        : tab === "closed"
+          ? SUPPORT_FILTER_CLOSED_LABEL
+          : "All requests";
+  return count === undefined ? name : `${name} (${count})`;
+};
+export const supportSearchHeading = (count: number): string => `Search results (${count})`;
 export const SUPPORT_FIND_LABEL = "Find by reference";
 export const SUPPORT_FIND_HINT =
   "For example SR-7KQ4-M2XD-9H3W. Spaces, dashes and case do not matter.";
@@ -700,6 +763,7 @@ export const SUPPORT_REMOVE_DIALOG_TITLE = "Remove this text?";
 export const SUPPORT_REMOVE_DIALOG_DESCRIPTION =
   "The text is deleted for everyone and can't be brought back. The staff member sees that support removed it.";
 export const SUPPORT_REMOVE_KEEP_LABEL = "Keep text";
+export const SUPPORT_ANSWER_HEADING = "Answer";
 export const SUPPORT_ANSWER_LABEL = "Message";
 export const SUPPORT_ANSWER_HELP =
   "Don't include anyone's personal details. Staff see this as Community Hub support.";
@@ -716,3 +780,12 @@ export const SUPPORT_PASSKEY_FAILED_MESSAGE = "That passkey check didn't work. T
 export const SUPPORT_NOT_FOUND_MESSAGE = "We couldn't find that request.";
 export const SUPPORT_NOT_OPENED_MESSAGE = "Open the request before removing its text.";
 export const SUPPORT_REQUEST_CLOSED_MESSAGE = "This request was closed. Reload to see it.";
+
+// The shell: sidebar, header and the menu on narrow screens (spec 2026-12-13-ops-console-restyle).
+export const SIDEBAR_LABEL = "Operations";
+export const SIDEBAR_SITE_TITLE = "Community Hub operations";
+export const SIGNED_OUT_SITE_TITLE = "Community Hub operations";
+export const MENU_BUTTON_LABEL = "Menu";
+// The header badge names the roles as "Platform admin, support, security": the first in full, the
+// rest without this shared word.
+export const ROLE_BADGE_PREFIX = "Platform ";

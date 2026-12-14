@@ -15,6 +15,7 @@ import {
   SUPPORT_CLOSE_DIALOG_TITLE,
   SUPPORT_CLOSE_KEEP_LABEL,
   SUPPORT_CLOSED_NOTICE,
+  SUPPORT_DETAILS_HEADING,
   SUPPORT_NOT_FOUND_MESSAGE,
   SUPPORT_NOT_OPENED_MESSAGE,
   SUPPORT_OPEN_NOTICE,
@@ -189,6 +190,42 @@ describe("Support request", () => {
       expect(within(list).getByText("5 Dec 2026")).not.toBeNull();
       expect(within(list).getByText("6 Dec 2026")).not.toBeNull();
       expect(screen.queryByText(SUBJECT)).toBeNull();
+
+      // The seven fields sit in the side panel, apart from the Show request column.
+      const side = screen
+        .getByRole("heading", { level: 2, name: SUPPORT_DETAILS_HEADING })
+        .closest("section")!;
+      expect(within(side).getAllByRole("term")).toHaveLength(7);
+      expect(within(side).queryByRole("button", { name: SUPPORT_SHOW_REQUEST_LABEL })).toBeNull();
+      expect(screen.getByRole("button", { name: SUPPORT_SHOW_REQUEST_LABEL })).not.toBeNull();
+    });
+  });
+
+  describe("layout", () => {
+    it("titles the right panel Request, and the answer panel Answer, with icons on the actions", async () => {
+      const deps = stubDeps(routesFor({ [`POST ${OPEN}`]: { status: 200, body: opened() } }));
+      renderAt("#/support", deps);
+      fireEvent.click(await screen.findByRole("link", { name: REFERENCE }));
+      await screen.findByRole("heading", { level: 1, name: SUPPORT_REQUEST_HEADING });
+      expect(SUPPORT_DETAILS_HEADING).toBe("Request");
+      const side = screen
+        .getByRole("heading", { level: 2, name: "Request" })
+        .closest("section") as HTMLElement;
+      // The reference is mono, and the status badge has the clock icon.
+      expect(within(side).getByText(REFERENCE).className).toContain("font-mono");
+      const badge = within(side).getByText("Waiting on support");
+      expect(badge.querySelector("svg")).not.toBeNull();
+
+      fireEvent.click(await screen.findByRole("button", { name: SUPPORT_SHOW_REQUEST_LABEL }));
+      await screen.findByText(SUBJECT);
+      expect(screen.getByRole("heading", { level: 2, name: "Answer" })).not.toBeNull();
+      expect(
+        screen.getByRole("button", { name: SUPPORT_ANSWER_SEND_LABEL }).querySelector("svg"),
+      ).not.toBeNull();
+      for (const button of screen.getAllByRole("button", { name: /^Remove text/ })) {
+        expect(button.querySelector("svg")).not.toBeNull();
+      }
+      expect(document.querySelectorAll("h1")).toHaveLength(1);
     });
   });
 

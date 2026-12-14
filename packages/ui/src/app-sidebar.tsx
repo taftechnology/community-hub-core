@@ -9,7 +9,12 @@ export interface SidebarItem {
   label: string;
   href?: string;
   children?: SidebarItem[];
-  heading?: "People" | "Outreach" | "Money";
+  heading?: "People" | "Outreach" | "Money" | "Communities" | "Support" | "Access";
+  /**
+   * An optional icon, shown before the label. A row without `href` renders it here; for a row with
+   * `href`, `renderLink` renders `item.icon` before `item.label`, since it owns the link's content.
+   */
+  icon?: ReactNode;
 }
 
 export interface AppSidebarProps {
@@ -24,6 +29,14 @@ export interface AppSidebarProps {
     props: { className: string; "aria-current"?: "page" | undefined },
   ) => ReactNode;
   className?: string;
+  /** Accessible name of the navigation. Defaults to "Admin". */
+  label?: string;
+  /** Show group headings whatever the row count. Defaults to the 8-row rule. */
+  showGroupHeadings?: boolean;
+  /** Show group headings in sentence case instead of small capitals. Defaults to false. */
+  sentenceCaseHeadings?: boolean;
+  /** Let the site title wrap to two lines instead of being cut off. Defaults to false. */
+  wrapSiteTitle?: boolean;
 }
 
 function countRows(items: SidebarItem[]): number {
@@ -46,9 +59,13 @@ export function AppSidebar({
   communityName,
   renderLink,
   className,
+  label = "Admin",
+  showGroupHeadings = false,
+  sentenceCaseHeadings = false,
+  wrapSiteTitle = false,
 }: AppSidebarProps) {
   const middleRowCount = countRows(items);
-  const showHeadings = middleRowCount >= 8;
+  const showHeadings = showGroupHeadings || middleRowCount >= 8;
 
   function renderRow(item: SidebarItem, isChild = false) {
     const isActive = activeId === item.id;
@@ -73,6 +90,7 @@ export function AppSidebar({
         className={rowClass}
         {...(isActive ? { "aria-current": "page" as const } : {})}
       >
+        {item.icon}
         <span>{item.label}</span>
         {item.children && item.children.length > 0 && (
           <ChevronDown className="ml-auto size-4 shrink-0 text-sidebar-muted" aria-hidden="true" />
@@ -85,15 +103,20 @@ export function AppSidebar({
 
   return (
     <nav
-      aria-label="Admin"
+      aria-label={label}
       className={cn(
         "bg-sidebar text-sidebar-foreground w-(--ch-size-sidebar) h-full flex flex-col min-h-0 border-r border-sidebar-border",
         className,
       )}
     >
-      <div className="h-(--ch-size-top-bar) flex items-center gap-2 px-3 border-b border-sidebar-border shrink-0 font-bold text-base">
+      <div
+        className={cn(
+          "flex items-center gap-2 px-3 border-b border-sidebar-border shrink-0 font-bold text-base",
+          wrapSiteTitle ? "min-h-(--ch-size-top-bar) py-2" : "h-(--ch-size-top-bar)",
+        )}
+      >
         <Logo variant="outline-white" />
-        <span className="truncate">{siteTitle}</span>
+        <span className={wrapSiteTitle ? "line-clamp-2 leading-5" : "truncate"}>{siteTitle}</span>
       </div>
 
       {switcher && (
@@ -111,7 +134,10 @@ export function AppSidebar({
                 key={`heading-${item.heading}`}
                 role="presentation"
                 data-slot="nav-heading"
-                className="text-sidebar-heading px-2.5 pt-3 pb-1 text-xs font-semibold uppercase tracking-wider select-none"
+                className={cn(
+                  "text-sidebar-heading px-2.5 pt-3 pb-1 text-xs font-semibold select-none",
+                  !sentenceCaseHeadings && "uppercase tracking-wider",
+                )}
               >
                 {item.heading}
               </div>

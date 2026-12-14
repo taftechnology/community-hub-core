@@ -10,6 +10,7 @@ import {
   SUPPORT_FIND_LABEL,
   SUPPORT_FIND_NONE_MESSAGE,
   SUPPORT_HEADING,
+  SUPPORT_INBOX_NOTICE,
   SUPPORT_LOAD_MORE_LABEL,
   SUPPORT_NAV_LABEL,
   SUPPORT_RETRY_LABEL,
@@ -29,6 +30,11 @@ const REQ_2 = "00000000-0000-4000-8000-0000000000d2";
 const REQ_3 = "00000000-0000-4000-8000-0000000000d3";
 
 const REFERENCE = "SR-7KQ4-M2XD-9H3W";
+const OPEN = "/v1/ops/support/requests/open";
+
+// The text of a request. The inbox must never show it, however it got there.
+const SUBJECT = "Cannot find our rota";
+const MESSAGE_TEXT = "Where is the rota? It was here yesterday.";
 
 const axeOptions = { rules: { "color-contrast": { enabled: false } } };
 
@@ -126,6 +132,13 @@ describe("Support inbox", () => {
     it("starts on Waiting on support and shows metadata only", async () => {
       const deps = stubDeps(
         routesFor({
+          [`POST ${OPEN}`]: {
+            status: 200,
+            body: {
+              request: { ...row(), subject: SUBJECT, subjectRemoved: null, closedAt: null },
+              messages: [],
+            },
+          },
           [`POST ${LIST}`]: page([
             row(),
             row({
@@ -142,13 +155,20 @@ describe("Support inbox", () => {
 
       expect(callsTo(deps, LIST)).toHaveLength(1);
       expect(callsTo(deps, LIST)[0]!.body).toEqual({ status: "open" });
-      const filter = screen.getByLabelText(SUPPORT_STATUS_FILTER_LABEL) as HTMLSelectElement;
-      expect(filter.value).toBe("open");
-      expect(
-        within(filter)
-          .getAllByRole("option")
-          .map((o) => o.textContent),
-      ).toEqual(["Waiting on support", "Answered", "Closed", "All"]);
+      const filter = screen.getByRole("tablist", { name: SUPPORT_STATUS_FILTER_LABEL });
+      const tabs = within(filter).getAllByRole("tab");
+      expect(tabs.map((t) => t.textContent)).toEqual([
+        "Waiting on support",
+        "Answered",
+        "Closed",
+        "All",
+      ]);
+      expect(tabs.map((t) => t.getAttribute("aria-selected"))).toEqual([
+        "true",
+        "false",
+        "false",
+        "false",
+      ]);
 
       expect(screen.getAllByRole("columnheader").map((header) => header.textContent)).toEqual([
         "Reference",
@@ -171,6 +191,73 @@ describe("Support inbox", () => {
 
       const link = within(first).getByRole("link", { name: REFERENCE });
       expect(link.getAttribute("href")).toBe(`#/support/${ORG_A}/${REQ_1}`);
+
+      // No text: not the subject, not a message, and the request is never opened from the list.
+      expect(screen.queryByText(SUBJECT)).toBeNull();
+      expect(screen.queryByText(MESSAGE_TEXT)).toBeNull();
+      expect(document.body.textContent).not.toContain(SUBJECT);
+      expect(callsTo(deps, OPEN)).toHaveLength(0);
+    });
+
+    it("lays out the info note, a card titled by the tab and its rows, and the find box as the canvas does", async () => {
+      const deps = stubDeps(
+        routesFor({
+          [`POST ${LIST}`]: [
+            page([row(), row({ id: REQ_2, reference: "SR-AAAA-BBBB-CCCC" })], "next"),
+            page([row({ status: "answered" })]),
+          ],
+        }),
+      );
+      await openInbox(deps);
+      await screen.findByRole("table");
+
+      // The info note, and the card title with the count of the rows loaded for the tab.
+      const note = screen.getByRole("note");
+      expect(note.textContent).toBe(SUPPORT_INBOX_NOTICE);
+      expect(note.querySelector("svg")).not.toBeNull();
+      const card = screen
+        .getByRole("heading", { level: 2, name: "Waiting on support (2)" })
+        .closest("[data-slot=panel]") as HTMLElement;
+      // The tabs are in the card header, with no counts of their own.
+      const head = card.querySelector("[data-slot=panel-head]") as HTMLElement;
+      const tabs = within(head).getAllByRole("tab");
+      expect(tabs.map((t) => t.textContent)).toEqual([
+        "Waiting on support",
+        "Answered",
+        "Closed",
+        "All",
+      ]);
+      // Find by reference has a search icon inside the field.
+      const find = within(card).getByLabelText(SUPPORT_FIND_LABEL);
+      expect(find.parentElement?.querySelector("svg")).not.toBeNull();
+      // Reference links are mono, the status badge has an icon, Load more has a chevron.
+      expect(within(rowOf(REFERENCE)).getByRole("link").className).toContain("font-mono");
+      const badge = within(rowOf(REFERENCE)).getByText("Waiting on support");
+      expect(badge.getAttribute("data-tone")).toBe("warning");
+      expect(badge.querySelector("svg")).not.toBeNull();
+      expect(
+        within(card).getByRole("button", { name: SUPPORT_LOAD_MORE_LABEL }).querySelector("svg"),
+      ).not.toBeNull();
+
+      // The title follows the tab and the rows loaded for it.
+      fireEvent.click(screen.getByRole("tab", { name: "Answered" }));
+      expect(await screen.findByRole("heading", { level: 2, name: "Answered (1)" })).not.toBeNull();
+      expect(document.querySelectorAll("h1")).toHaveLength(1);
+    });
+
+    it("shows no subject or message even when the list answer carries one", async () => {
+      const deps = stubDeps(
+        routesFor({
+          [`POST ${LIST}`]: page([row({ subject: SUBJECT, message: MESSAGE_TEXT })]),
+        }),
+      );
+      await openInbox(deps);
+      await waitFor(() => expect(callsTo(deps, LIST)).toHaveLength(1));
+      await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+      expect(screen.queryByText(SUBJECT)).toBeNull();
+      expect(screen.queryByText(MESSAGE_TEXT)).toBeNull();
+      expect(document.body.textContent).not.toContain(SUBJECT);
+      expect(document.body.textContent).not.toContain(MESSAGE_TEXT);
     });
 
     it("asks for each of the other filters, and for all with no status", async () => {
@@ -186,17 +273,18 @@ describe("Support inbox", () => {
       );
       await openInbox(deps);
       await screen.findByRole("table");
-      const filter = screen.getByLabelText(SUPPORT_STATUS_FILTER_LABEL);
+      const tab = (name: string) => screen.getByRole("tab", { name });
 
-      fireEvent.change(filter, { target: { value: "answered" } });
+      fireEvent.click(tab("Answered"));
       await waitFor(() => expect(callsTo(deps, LIST)).toHaveLength(2));
       expect(callsTo(deps, LIST)[1]!.body).toEqual({ status: "answered" });
 
-      fireEvent.change(filter, { target: { value: "closed" } });
+      fireEvent.click(tab("Closed"));
+      expect(tab("Closed").getAttribute("aria-selected")).toBe("true");
       await waitFor(() => expect(callsTo(deps, LIST)).toHaveLength(3));
       expect(callsTo(deps, LIST)[2]!.body).toEqual({ status: "closed" });
 
-      fireEvent.change(filter, { target: { value: "all" } });
+      fireEvent.click(tab("All"));
       await waitFor(() => expect(callsTo(deps, LIST)).toHaveLength(4));
       expect(callsTo(deps, LIST)[3]!.body).toEqual({});
     });
@@ -288,6 +376,26 @@ describe("Support inbox", () => {
       );
       // The reference is in the body, never in the URL.
       expect(callsTo(deps, FIND).every((c) => !c.url.includes("SR-"))).toBe(true);
+    });
+
+    it("titles the card Search results (n) while a search shows, and returns to the tab title on Clear", async () => {
+      const deps = stubDeps(
+        routesFor({
+          [`POST ${LIST}`]: page([]),
+          [`POST ${FIND}`]: { status: 200, body: { requests: [row()] } },
+        }),
+      );
+      await openInbox(deps);
+      await screen.findByText(SUPPORT_EMPTY_MESSAGE);
+      fireEvent.change(screen.getByLabelText(SUPPORT_FIND_LABEL), { target: { value: REFERENCE } });
+      fireEvent.click(screen.getByRole("button", { name: SUPPORT_FIND_BUTTON_LABEL }));
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Search results (1)" }),
+      ).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: SUPPORT_FIND_CLEAR_LABEL }));
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Waiting on support (0)" }),
+      ).not.toBeNull();
     });
 
     it("says so when no request has that reference, and when the input cannot be one", async () => {
@@ -392,16 +500,12 @@ describe("Support inbox", () => {
     expect(results.violations).toEqual([]);
 
     fireEvent.click(screen.getByRole("button", { name: SUPPORT_FIND_CLEAR_LABEL }));
-    fireEvent.change(screen.getByLabelText(SUPPORT_STATUS_FILTER_LABEL), {
-      target: { value: "closed" },
-    });
+    fireEvent.click(screen.getByRole("tab", { name: "Closed" }));
     await screen.findByText(SUPPORT_EMPTY_MESSAGE);
     results = await axe.run(container, axeOptions);
     expect(results.violations).toEqual([]);
 
-    fireEvent.change(screen.getByLabelText(SUPPORT_STATUS_FILTER_LABEL), {
-      target: { value: "all" },
-    });
+    fireEvent.click(screen.getByRole("tab", { name: "All" }));
     await screen.findByRole("button", { name: SUPPORT_RETRY_LABEL });
     results = await axe.run(container, axeOptions);
     expect(results.violations).toEqual([]);

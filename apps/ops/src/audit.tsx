@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
+import { ChevronDown } from "lucide-react";
 import {
   operatorActionLabel,
   opsAuditEventsResponse,
@@ -11,14 +12,17 @@ import {
   Checkbox,
   DataTable,
   Field,
-  Input,
+  Panel,
   type DataTableColumn,
 } from "@community-hub/ui";
 
 import { AUDIT_PATH } from "./api.js";
 import { useAuthState } from "./auth-state.js";
 import { formatDateTimeSeconds } from "./dates.js";
+import { shortId } from "./short-id.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
+import { SearchInput } from "./search-input.js";
 import {
   AUDIT_APPLY_LABEL,
   AUDIT_COLUMN_ACTION,
@@ -43,6 +47,7 @@ import {
   AUDIT_TABLE_LABEL,
   GENERIC_ERROR_MESSAGE,
   OPERATORS_ROLE_NAMES,
+  auditEventsHeading,
 } from "./messages.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -65,7 +70,7 @@ function Id({ id }: { id: string | null }) {
   }
   return (
     <span title={id} className="font-mono">
-      {id.slice(0, 8)}
+      {shortId(id)}
     </span>
   );
 }
@@ -149,6 +154,7 @@ const columns: DataTableColumn<OpsAuditEvent>[] = [
 export function Audit() {
   const { sessionClient, ended } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(AUDIT_HEADING);
   useFocusHeading();
 
   const [events, setEvents] = useState<OpsAuditEvent[] | undefined>(undefined);
@@ -242,74 +248,84 @@ export function Audit() {
   };
 
   return (
-    <div className="flex flex-col gap-6">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {AUDIT_HEADING}
-      </h1>
-      <p className="m-0 text-sm text-muted-foreground">{AUDIT_INTRO_MESSAGE}</p>
+    <div className="flex flex-col gap-4">
+      <p className="m-0 max-w-3xl text-sm text-muted-foreground">{AUDIT_INTRO_MESSAGE}</p>
 
-      <form
-        noValidate
-        aria-label={AUDIT_FILTER_FORM_LABEL}
-        onSubmit={apply}
-        className="flex flex-col gap-3"
-      >
-        <Field
-          label={AUDIT_FILTER_ID_LABEL}
-          help={AUDIT_FILTER_ID_HINT}
-          {...(idInvalid ? { error: AUDIT_FILTER_ID_INVALID_MESSAGE } : {})}
+      <Panel flush title={auditEventsHeading(events?.length)} level={2}>
+        <form
+          noValidate
+          aria-label={AUDIT_FILTER_FORM_LABEL}
+          onSubmit={apply}
+          className="flex flex-wrap items-end gap-x-4 gap-y-3 border-b border-border px-4 py-3"
         >
-          <Input
-            type="text"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={idDraft}
-            onChange={(e) => setIdDraft(e.target.value)}
-          />
-        </Field>
-        <Checkbox
-          label={AUDIT_ROUTINE_LABEL}
-          checked={routineDraft}
-          onChange={(e) => setRoutineDraft(e.target.checked)}
-        />
-        <div>
-          <Button type="submit" variant="outline">
-            {AUDIT_APPLY_LABEL}
-          </Button>
-        </div>
-      </form>
+          <div className="min-w-64 max-w-md flex-1">
+            <Field
+              label={AUDIT_FILTER_ID_LABEL}
+              help={AUDIT_FILTER_ID_HINT}
+              {...(idInvalid ? { error: AUDIT_FILTER_ID_INVALID_MESSAGE } : {})}
+            >
+              <SearchInput
+                type="text"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={idDraft}
+                onChange={(e) => setIdDraft(e.target.value)}
+              />
+            </Field>
+          </div>
+          <div className="flex min-h-(--ch-size-control) items-center">
+            <Checkbox
+              label={AUDIT_ROUTINE_LABEL}
+              checked={routineDraft}
+              onChange={(e) => setRoutineDraft(e.target.checked)}
+            />
+          </div>
+          <div>
+            <Button type="submit" variant="outline">
+              {AUDIT_APPLY_LABEL}
+            </Button>
+          </div>
+        </form>
 
-      {events === undefined && !failed && (
-        <p role="status" className="text-sm text-muted-foreground">
-          {AUDIT_LOADING_MESSAGE}
-        </p>
-      )}
-      {failed && (
-        <Alert role="alert" variant="destructive">
-          {GENERIC_ERROR_MESSAGE}
-        </Alert>
-      )}
-      {events !== undefined && events.length === 0 && (
-        <p role="status" className="m-0 text-sm text-foreground">
-          {AUDIT_EMPTY_MESSAGE}
-        </p>
-      )}
-      {events !== undefined && events.length > 0 && (
-        <DataTable
-          aria-label={AUDIT_TABLE_LABEL}
-          columns={columns}
-          rows={events}
-          rowKey={(event) => event.id}
-        />
-      )}
-      {nextCursor !== null && events !== undefined && (
-        <div>
-          <Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>
-            {AUDIT_LOAD_MORE_LABEL}
-          </Button>
-        </div>
-      )}
+        {(events === undefined && !failed) ||
+        failed ||
+        (events !== undefined && events.length === 0) ? (
+          <div className="flex flex-col gap-3 p-4">
+            {events === undefined && !failed && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {AUDIT_LOADING_MESSAGE}
+              </p>
+            )}
+            {failed && (
+              <Alert role="alert" variant="destructive">
+                {GENERIC_ERROR_MESSAGE}
+              </Alert>
+            )}
+            {events !== undefined && events.length === 0 && (
+              <p role="status" className="m-0 text-sm text-foreground">
+                {AUDIT_EMPTY_MESSAGE}
+              </p>
+            )}
+          </div>
+        ) : null}
+        {events !== undefined && events.length > 0 && (
+          <DataTable
+            aria-label={AUDIT_TABLE_LABEL}
+            columns={columns}
+            rows={events}
+            rowKey={(event) => event.id}
+          />
+        )}
+        {nextCursor !== null && events !== undefined && (
+          <div className="flex justify-center border-t border-border p-3">
+            <Button type="button" variant="outline" disabled={loadingMore} onClick={loadMore}>
+              <ChevronDown aria-hidden="true" />
+              {AUDIT_LOAD_MORE_LABEL}
+            </Button>
+          </div>
+        )}
+      </Panel>
     </div>
   );
 }
