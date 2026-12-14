@@ -917,7 +917,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(178);
+    expect(routes).toHaveLength(183);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1041,6 +1041,11 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/engagement/notices/reject", "write"],
         ["POST /v1/engagement/notices/pin", "write"],
         ["POST /v1/engagement/notices/unpin", "write"],
+        ["POST /v1/giving/campaigns/list", "read"],
+        ["POST /v1/giving/campaigns/get", "read"],
+        ["POST /v1/giving/campaigns/create", "write"],
+        ["POST /v1/giving/campaigns/update", "write"],
+        ["POST /v1/giving/campaigns/delete", "write"],
         ["POST /v1/support/requests/create", "write"],
         ["POST /v1/support/requests/reply", "write"],
         ["POST /v1/support/requests/close", "write"],
@@ -1116,6 +1121,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
       "POST /v1/engagement/bulletins/save": "bulletin",
       "POST /v1/engagement/notices/create": "notice",
       "POST /v1/engagement/notices/update": "notice",
+      "POST /v1/giving/campaigns/create": "giving",
+      "POST /v1/giving/campaigns/update": "giving",
       "POST /v1/support/requests/create": "support",
       "POST /v1/support/requests/reply": "support",
       "POST /v1/ops/support/requests/answer": "support",
@@ -1132,6 +1139,9 @@ describe("api boot wiring of the billing adapter and logger", () => {
             !["/v1/engagement/notices/create", "/v1/engagement/notices/update"].includes(
               r.pattern,
             ))) ||
+        (r.largeBody === "giving" &&
+          (r.method !== "POST" ||
+            !["/v1/giving/campaigns/create", "/v1/giving/campaigns/update"].includes(r.pattern))) ||
         (r.largeBody === "support" &&
           (r.method !== "POST" ||
             ![

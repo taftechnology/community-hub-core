@@ -165,6 +165,9 @@ importers:
       '@community-hub/files':
         specifier: workspace:*
         version: link:../../modules/core/files
+      '@community-hub/giving':
+        specifier: workspace:*
+        version: link:../../modules/features/giving
       '@community-hub/groups':
         specifier: workspace:*
         version: link:../../modules/features/groups

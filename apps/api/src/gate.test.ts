@@ -782,6 +782,36 @@ describe("assertRoutes", () => {
     ).not.toThrow();
   });
 
+  it('accepts largeBody: "giving" only on POST create and update of /v1/giving/campaigns, on the tenant surface', () => {
+    const handle = () => new Response(null, { status: 204 });
+    for (const pattern of ["/v1/giving/campaigns/create", "/v1/giving/campaigns/update"]) {
+      expect(() =>
+        assertRoutes([
+          {
+            method: "POST",
+            pattern,
+            surface: "tenant",
+            billing: "write",
+            largeBody: "giving",
+            handle,
+          },
+        ]),
+      ).not.toThrow();
+    }
+    for (const [method, pattern, surface] of [
+      ["GET", "/v1/giving/campaigns/create", "tenant"],
+      ["POST", "/v1/giving/campaigns/list", "tenant"],
+      ["POST", "/v1/giving/campaigns/delete", "tenant"],
+      ["POST", "/v1/giving/campaigns/create", "ops"],
+      ["POST", "/v1/engagement/notices/create", "tenant"],
+    ] as const) {
+      // The notices route is valid for its own kind only.
+      expect(() =>
+        assertRoutes([{ method, pattern, surface, billing: "write", largeBody: "giving", handle }]),
+      ).toThrow(RoutesRejected);
+    }
+  });
+
   it('accepts largeBody: "content" only on POST /v1/engagement/service-times/save, and "bulletin" only on the bulletins save', () => {
     const handle = () => new Response(null, { status: 204 });
     expect(() =>

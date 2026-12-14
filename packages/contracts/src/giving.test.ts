@@ -1,0 +1,149 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  givingCampaignsCollectionItem,
+  givingCampaignsCreateBody,
+  givingCampaignsDeleteBody,
+  givingCampaignsGetBody,
+  givingCampaignsListBody,
+  givingCampaignsUpdateBody,
+} from "./giving.js";
+
+const ID = "00000000-0000-4000-8000-000000000001";
+
+const item = {
+  id: ID,
+  slug: "roof-appeal",
+  title: "Roof appeal",
+  description: "Fix the roof.",
+  presetAmountsCents: [2500],
+  allowRecurring: false,
+  splits: [{ name: "Tiles" }],
+  startDate: null,
+  endDate: null,
+  state: "active",
+} as const;
+
+const form = {
+  communitySlug: "st-marys",
+  title: "Roof appeal",
+  description: "Fix the roof.",
+  status: "active",
+  presetAmountsCents: [2500],
+  allowRecurring: false,
+  showGoal: true,
+  showRaised: true,
+  splits: [],
+} as const;
+
+describe("giving.campaigns collection item contract", () => {
+  it("is strict: stored status, author, deleted time and donor fields are refused", () => {
+    expect(givingCampaignsCollectionItem.safeParse(item).success).toBe(true);
+    for (const extra of [
+      "status",
+      "authorUserId",
+      "author",
+      "deletedAt",
+      "orgId",
+      "communityId",
+      "donorName",
+      "donorEmail",
+      "createdAt",
+    ]) {
+      expect(givingCampaignsCollectionItem.safeParse({ ...item, [extra]: "x" }).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("allows the goal and the amount raised, which the projection adds only when shown", () => {
+    expect(
+      givingCampaignsCollectionItem.safeParse({ ...item, goalCents: 1000, raisedCents: 10 })
+        .success,
+    ).toBe(true);
+  });
+
+  it("allows only the two states a campaign that takes gifts can be in", () => {
+    expect(givingCampaignsCollectionItem.safeParse({ ...item, state: "completed" }).success).toBe(
+      true,
+    );
+    for (const state of ["ended", "inactive", "deleted"]) {
+      expect(givingCampaignsCollectionItem.safeParse({ ...item, state }).success).toBe(false);
+    }
+  });
+});
+
+describe("giving campaign admin bodies", () => {
+  it("accept the form and refuse any field the server decides", () => {
+    expect(givingCampaignsCreateBody.safeParse(form).success).toBe(true);
+    for (const extra of [
+      "slug",
+      "authorUserId",
+      "orgId",
+      "communityId",
+      "raisedCents",
+      "deletedAt",
+    ]) {
+      expect(givingCampaignsCreateBody.safeParse({ ...form, [extra]: "x" }).success).toBe(false);
+    }
+  });
+
+  it("refuse a preset outside A$1 to A$100,000, nine presets and nine splits", () => {
+    expect(givingCampaignsCreateBody.safeParse({ ...form, presetAmountsCents: [99] }).success).toBe(
+      false,
+    );
+    expect(
+      givingCampaignsCreateBody.safeParse({ ...form, presetAmountsCents: [10_000_001] }).success,
+    ).toBe(false);
+    expect(
+      givingCampaignsCreateBody.safeParse({
+        ...form,
+        presetAmountsCents: Array.from({ length: 9 }, (_, i) => 100 + i),
+      }).success,
+    ).toBe(false);
+    expect(
+      givingCampaignsCreateBody.safeParse({
+        ...form,
+        splits: Array.from({ length: 9 }, (_, i) => ({ name: `S${i}` })),
+      }).success,
+    ).toBe(false);
+  });
+
+  it("refuse an end date before the start date and a goal over A$10,000,000", () => {
+    expect(
+      givingCampaignsCreateBody.safeParse({
+        ...form,
+        startDate: "2026-12-10",
+        endDate: "2026-12-09",
+      }).success,
+    ).toBe(false);
+    expect(givingCampaignsCreateBody.safeParse({ ...form, goalCents: 1_000_000_001 }).success).toBe(
+      false,
+    );
+  });
+
+  it("need the version for update, and an id for get and delete", () => {
+    expect(givingCampaignsUpdateBody.safeParse({ ...form, id: ID }).success).toBe(false);
+    expect(
+      givingCampaignsUpdateBody.safeParse({
+        ...form,
+        id: ID,
+        expectedUpdatedAt: "2026-12-14T02:00:00.000Z",
+      }).success,
+    ).toBe(true);
+    expect(givingCampaignsGetBody.safeParse({ communitySlug: "a", id: ID }).success).toBe(true);
+    expect(givingCampaignsDeleteBody.safeParse({ communitySlug: "a", id: "nope" }).success).toBe(
+      false,
+    );
+  });
+
+  it("limit the list's page and status", () => {
+    expect(givingCampaignsListBody.safeParse({ communitySlug: "a", page: 0 }).success).toBe(false);
+    expect(givingCampaignsListBody.safeParse({ communitySlug: "a", status: "gone" }).success).toBe(
+      false,
+    );
+    expect(
+      givingCampaignsListBody.safeParse({ communitySlug: "a", status: "ended", page: 2 }).success,
+    ).toBe(true);
+  });
+});

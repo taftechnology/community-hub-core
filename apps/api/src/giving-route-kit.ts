@@ -1,0 +1,247 @@
+import { holdsPermission } from "@community-hub/access";
+import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { GivingError } from "@community-hub/giving";
+import { readSession } from "@community-hub/identity";
+import { getRequestContext } from "@community-hub/kernel";
+import { findCommunityBySlug } from "@community-hub/tenancy";
+
+import { guardWrite } from "./billing-guard.js";
+import type { Checkout } from "./checkout.js";
+import { guardEntitlement } from "./entitlement-guard.js";
+import type { RouteContext } from "./gate.js";
+import type { BillingLogFields } from "./index.js";
+import { empty } from "./people-routes.js";
+
+export type GivingSql = Parameters<typeof readSession>[0];
+
+export const GIVING_DENIED = "giving.permission.denied";
+export const GIVING_ENTITLEMENT = "module.giving";
+
+export type Scope = { orgId: string; communityId: string };
+export type Schema<T> = {
+  safeParse(data: unknown): { success: true; data: T } | { success: false };
+};
+
+/** What every Giving route needs from its environment. `P` is the ports built for a request. */
+export type GivingRouteDeps<P> = {
+  checkout: Checkout<GivingSql>;
+  kms: Parameters<typeof readSession>[1];
+  keyArn: string;
+  now: () => Date;
+  apiHostname: string;
+  log: (message: string, fields?: Record<string, unknown>) => void;
+  guardLog: (message: string, fields: BillingLogFields) => void;
+  ports: (sql: GivingSql) => P;
+};
+
+function presentedHostname(request: Request): string | undefined {
+  const raw = request.headers.get("x-community-hub-hostname");
+  if (raw === null || raw === "") {
+    return undefined;
+  }
+  return raw.toLowerCase();
+}
+
+function jsonMediaType(request: Request): boolean {
+  const raw = request.headers.get("content-type");
+  if (raw === null) {
+    return false;
+  }
+  return raw.split(";")[0]?.trim().toLowerCase() === "application/json";
+}
+
+export function bearerOf(request: Request): string | undefined {
+  const raw = request.headers.get("authorization");
+  if (raw === null) {
+    return undefined;
+  }
+  return /^Bearer (\S+)$/i.exec(raw)?.[1];
+}
+
+export function failure(status: number, error: string): Response {
+  return Response.json({ error }, { status });
+}
+
+export type Prepared<T, P> =
+  | {
+      ok: true;
+      body: T;
+      userId: string;
+      token: string;
+      scope: Scope;
+      build: (sql: GivingSql) => P;
+    }
+  | { ok: false; response: Response };
+
+/**
+ * The shared shape of an admin Giving route: hostname, media type, body, session, community, the
+ * entitlement (before the permission, so a community without it learns nothing and no denial row
+ * is written for it), the billing guard on writes, then the permission check (a denial is audited)
+ * and the work.
+ */
+export function givingKit<P>(deps: GivingRouteDeps<P>) {
+  function finish(request: Request, response: Response): Response {
+    deps.log("request", {
+      path: new URL(request.url).pathname,
+      status: response.status,
+      requestId: getRequestContext().requestId,
+    });
+    return response;
+  }
+
+  async function sessionUser(
+    request: Request,
+  ): Promise<{ userId: string; token: string } | Response> {
+    const token = bearerOf(request);
+    if (token === undefined) {
+      return empty(401);
+    }
+    const session = await deps.checkout("identity", (sql) =>
+      readSession(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
+    );
+    if (session === null) {
+      return empty(401);
+    }
+    return { userId: session.userId, token };
+  }
+
+  async function communityScope(
+    slug: string,
+    context: RouteContext,
+    userId: string,
+  ): Promise<Scope | Response | null> {
+    const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
+    if (found === null) {
+      return null;
+    }
+    const scope = { orgId: found.organisationId, communityId: found.id };
+    const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
+    const blockedEntitlement = await guardEntitlement(guardDeps, scope, GIVING_ENTITLEMENT);
+    if (blockedEntitlement !== null) {
+      return blockedEntitlement;
+    }
+    // guardWrite acts only on routes marked "write": a read is never blocked by a read-only or
+    // suspended community.
+    const blockedBilling = await guardWrite(guardDeps, scope, userId, context);
+    if (blockedBilling !== null) {
+      return blockedBilling;
+    }
+    return scope;
+  }
+
+  async function prepare<T extends { communitySlug: string }>(
+    request: Request,
+    context: RouteContext,
+    schema: Schema<T>,
+  ): Promise<Prepared<T, P>> {
+    if (presentedHostname(request) !== deps.apiHostname.toLowerCase()) {
+      return { ok: false, response: finish(request, empty(404)) };
+    }
+    if (!jsonMediaType(request)) {
+      return { ok: false, response: finish(request, empty(415)) };
+    }
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return { ok: false, response: finish(request, empty(400)) };
+    }
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) {
+      return { ok: false, response: finish(request, empty(400)) };
+    }
+    const actor = await sessionUser(request);
+    if (actor instanceof Response) {
+      return { ok: false, response: finish(request, actor) };
+    }
+    const scope = await communityScope(parsed.data.communitySlug, context, actor.userId);
+    if (scope === null) {
+      return { ok: false, response: finish(request, empty(403)) };
+    }
+    if (scope instanceof Response) {
+      return { ok: false, response: finish(request, scope) };
+    }
+    return {
+      ok: true,
+      body: parsed.data,
+      userId: actor.userId,
+      token: actor.token,
+      scope,
+      build: deps.ports,
+    };
+  }
+
+  /** The error codes a Giving repository raises, as the answers the admin reads. */
+  function mapError(request: Request, error: unknown): Response {
+    if (error instanceof GivingError) {
+      switch (error.code) {
+        case "invalid_input":
+          return finish(request, empty(400));
+        case "not_found":
+          return finish(request, empty(404));
+        case "stale":
+          return finish(request, failure(409, "stale"));
+        case "campaign_has_recurring_gifts":
+          return finish(request, failure(409, "campaign_has_recurring_gifts"));
+      }
+    }
+    return finish(request, empty(500));
+  }
+
+  /** Writes one audit event: ids and amounts only, never a name or an address. */
+  async function record(
+    tx: AppTransaction,
+    userId: string,
+    action: string,
+    targetIds: readonly string[],
+  ): Promise<void> {
+    await appendAuditEvent(tx, {
+      actorKind: "user",
+      actorId: userId,
+      action,
+      purpose: action,
+      targetIds,
+    });
+  }
+
+  async function handle<T extends { communitySlug: string }>(
+    request: Request,
+    context: RouteContext,
+    schema: Schema<T>,
+    permission: string,
+    work: (input: {
+      body: T;
+      userId: string;
+      token: string;
+      scope: Scope;
+      sql: GivingSql;
+      ports: P;
+    }) => Promise<Response>,
+  ): Promise<Response> {
+    const prep = await prepare(request, context, schema);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, userId, token, scope, build } = prep;
+    try {
+      const response = await deps.checkout("app", async (sql) => {
+        const held = await withAppTransaction(sql, scope, async (tx) => {
+          if (await holdsPermission(tx, userId, permission)) {
+            return true;
+          }
+          await record(tx, userId, GIVING_DENIED, [scope.orgId, scope.communityId]);
+          return false;
+        });
+        if (!held) {
+          return empty(403);
+        }
+        return work({ body, userId, token, scope, sql, ports: build(sql) });
+      });
+      return finish(request, response);
+    } catch (error) {
+      return mapError(request, error);
+    }
+  }
+
+  return { finish, handle, record, mapError, prepare };
+}

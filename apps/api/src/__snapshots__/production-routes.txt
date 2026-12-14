@@ -112,6 +112,11 @@ POST /v1/engagement/notices/approve tenant write
 POST /v1/engagement/notices/reject tenant write
 POST /v1/engagement/notices/pin tenant write
 POST /v1/engagement/notices/unpin tenant write
+POST /v1/giving/campaigns/list tenant read
+POST /v1/giving/campaigns/get tenant read
+POST /v1/giving/campaigns/create tenant write
+POST /v1/giving/campaigns/update tenant write
+POST /v1/giving/campaigns/delete tenant write
 POST /v1/support/requests/create tenant write
 POST /v1/support/requests/list tenant read
 POST /v1/support/requests/get tenant read

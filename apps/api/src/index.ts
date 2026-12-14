@@ -33,6 +33,8 @@ import { minorViewRoutes, type MinorViewDeps } from "./minor-view-routes.js";
 import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
+import { givingCampaignRoutes, type GivingCampaignRouteDeps } from "./giving-campaign-routes.js";
+import { createCampaignRepository } from "@community-hub/giving";
 import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
 import { createCloudFrontCdn, createCloudFrontClient } from "./files/cloudfront-cdn.js";
@@ -199,6 +201,7 @@ export type BoundServices = {
   files: FilesRouteDeps;
   bulletins: BulletinRouteDeps;
   notices: NoticeRouteDeps;
+  giving: GivingCampaignRouteDeps;
   support: SupportDeps;
   entitlements: EntitlementDeps;
   billing: BillingDeps;
@@ -614,6 +617,34 @@ export function bindServices(
         }),
       }),
     },
+    giving: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      ports: (sql) => ({
+        campaigns: createCampaignRepository({
+          sql: sql as unknown as Parameters<typeof createCampaignRepository>[0]["sql"],
+          now: shared.now,
+          logger: {
+            log: (event) => {
+              // The campaign id, an outcome and an error class only: never a title or description.
+              logger.info(event.event, {
+                ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
+                ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
+              });
+            },
+          },
+        }),
+      }),
+    },
     support: {
       checkout: shared.checkout,
       get kms() {
@@ -707,6 +738,7 @@ export function buildRoutes(
     ...filesRoutes(bound.files),
     ...bulletinRoutes(bound.bulletins),
     ...noticeRoutes(bound.notices),
+    ...givingCampaignRoutes(bound.giving),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

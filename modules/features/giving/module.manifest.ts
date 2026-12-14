@@ -17,6 +17,9 @@ export default defineModule({
     "ops.giving.receipt_default.view",
     "ops.giving.receipt_default.edit",
   ],
+  website: {
+    collections: ["giving.campaigns"],
+  },
   dataClasses: {
     "giving_campaigns.org_id": "internal",
     "giving_campaigns.community_id": "internal",

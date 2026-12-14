@@ -22,6 +22,7 @@
     { "path": "../../modules/core/tenancy" },
     { "path": "../../modules/core/access" },
     { "path": "../../modules/core/billing" },
-    { "path": "../../modules/core/files" }
+    { "path": "../../modules/core/files" },
+    { "path": "../../modules/features/giving" }
   ]
 }
