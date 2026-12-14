@@ -1,5 +1,3 @@
-import { createHmac } from "node:crypto";
-
 import {
   givingJarProvider,
   parseGivingSecret,
@@ -25,8 +23,10 @@ export type GivingSecretOptions = {
  */
 export function lazyGivingSecret(options: GivingSecretOptions): {
   credentials: () => Promise<GivingSecretValues>;
-  /** A 32-byte key for keyed hashes of public callers, derived from the API key. It is never sent anywhere. */
+  /** The secret's own `rate_limit_key`, for keyed hashes of public callers. It is never sent anywhere. */
   rateLimitKey: () => Promise<Uint8Array>;
+  /** The secret's `return_origin`: the https origin donors come back to. */
+  returnOrigin: () => Promise<string>;
 } {
   let cached: { values: GivingSecretValues; at: number } | undefined;
 
@@ -44,13 +44,14 @@ export function lazyGivingSecret(options: GivingSecretOptions): {
   }
 
   async function rateLimitKey(): Promise<Uint8Array> {
-    const values = await credentials();
-    return createHmac("sha256", values.apiKey)
-      .update("community-hub/giving/rate-limit/v1")
-      .digest();
+    return (await credentials()).rateLimitKey;
   }
 
-  return { credentials, rateLimitKey };
+  async function returnOrigin(): Promise<string> {
+    return (await credentials()).returnOrigin;
+  }
+
+  return { credentials, rateLimitKey, returnOrigin };
 }
 
 /** The GivingJar provider over the lazy secret. */

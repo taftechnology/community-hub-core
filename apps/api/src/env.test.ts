@@ -446,36 +446,23 @@ describe("readServiceEnv", () => {
     });
   });
 
-  describe("public checkout variables (TURNSTILE_SECRET, GIVING_RETURN_ORIGIN)", () => {
-    it("are absent when unset or empty, and pass through when valid", () => {
+  describe("public checkout variable (TURNSTILE_SECRET)", () => {
+    it("is absent when unset or empty, and passes through when set", () => {
       const unset = readServiceEnv(complete(), pem);
       expect(unset.ok && "TURNSTILE_SECRET" in unset.env).toBe(false);
-      expect(unset.ok && "GIVING_RETURN_ORIGIN" in unset.env).toBe(false);
-      const empty = readServiceEnv(
-        { ...complete(), TURNSTILE_SECRET: "", GIVING_RETURN_ORIGIN: "" },
-        pem,
-      );
+      const empty = readServiceEnv({ ...complete(), TURNSTILE_SECRET: "" }, pem);
       expect(empty.ok && "TURNSTILE_SECRET" in empty.env).toBe(false);
-      const set = readServiceEnv(
-        {
-          ...complete(),
-          TURNSTILE_SECRET: "synthetic-secret",
-          GIVING_RETURN_ORIGIN: "https://parish.example.test",
-        },
-        pem,
-      );
-      expect(set.ok && set.env.GIVING_RETURN_ORIGIN).toBe("https://parish.example.test");
+      const set = readServiceEnv({ ...complete(), TURNSTILE_SECRET: "synthetic-secret" }, pem);
       expect(set.ok && set.env.TURNSTILE_SECRET).toBe("synthetic-secret");
     });
 
-    it.each(["http://parish.example.test", "https://parish.example.test/path", "parish"])(
-      "refuses the return origin %s",
-      (origin) => {
-        expect(readServiceEnv({ ...complete(), GIVING_RETURN_ORIGIN: origin }, pem)).toEqual({
-          ok: false,
-        });
-      },
-    );
+    it("no longer reads a return origin from the environment", () => {
+      const set = readServiceEnv(
+        { ...complete(), GIVING_RETURN_ORIGIN: "https://parish.example.test" },
+        pem,
+      );
+      expect(set.ok && "GIVING_RETURN_ORIGIN" in set.env).toBe(false);
+    });
   });
 
   describe("giving variable (GIVING_SECRET_ARN)", () => {

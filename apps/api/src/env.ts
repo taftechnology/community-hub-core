@@ -54,7 +54,7 @@ export type ServiceEnv = {
   SES_CONFIGURATION_SET?: string;
   BILLING_SECRET_ARN?: string;
   /**
-   * The `${name}-giving` secret: JSON with `base_url`, `api_key` and `webhook_secret` (see
+   * The `${name}-giving` secret: JSON with `base_url`, `api_key`, `webhook_secret`, `return_origin` and `rate_limit_key` (see
    * `parseGivingSecret` in `@community-hub/payments`). Only the ARN is in the environment; the
    * values are read lazily from Secrets Manager on the first giving call, as billing's are.
    */
@@ -64,11 +64,6 @@ export type ServiceEnv = {
    * answers 503 and takes no gift (it never skips the check).
    */
   TURNSTILE_SECRET?: string;
-  /**
-   * The one https origin the public checkout sends donors back to (`origin + return_path`). No
-   * per-community site origin is stored yet, so this is one value for the deployment.
-   */
-  GIVING_RETURN_ORIGIN?: string;
   ADMIN_ORIGIN?: string;
   OPS_STATIC_DIR?: string;
   /** Staging only: the domain whose mail the proof harness reads. */
@@ -238,10 +233,6 @@ export function readServiceEnv(
   }
 
   const turnstileSecret = text(source, "TURNSTILE_SECRET");
-  const givingReturnOrigin = text(source, "GIVING_RETURN_ORIGIN");
-  if (givingReturnOrigin !== undefined && !isValidAdminOrigin(givingReturnOrigin)) {
-    return { ok: false };
-  }
 
   const proofInboxDomain = text(source, "PROOF_INBOX_DOMAIN");
   if (proofInboxDomain !== undefined) {
@@ -350,10 +341,6 @@ export function readServiceEnv(
 
   if (turnstileSecret !== undefined) {
     env.TURNSTILE_SECRET = turnstileSecret;
-  }
-
-  if (givingReturnOrigin !== undefined) {
-    env.GIVING_RETURN_ORIGIN = givingReturnOrigin;
   }
 
   const opsStaticDir = text(source, "OPS_STATIC_DIR");

@@ -218,7 +218,10 @@ describe("giving public checkout real-database integration", { timeout: 120_000 
     provider,
     verifyTurnstile: async () => turnstile,
     rateLimitKey: async () => new Uint8Array(32).fill(9),
-    get returnOrigin() {
+    returnOrigin: async () => {
+      if (returnOrigin === undefined) {
+        throw new PaymentError("provider_unavailable");
+      }
       return returnOrigin;
     },
     ports: (sql: unknown) => ({
@@ -639,13 +642,13 @@ describe("giving public checkout real-database integration", { timeout: 120_000 
     ]);
   });
 
-  it("answers 503 and creates nothing when the deployment has no return origin", async () => {
+  it("answers 502 and creates nothing when the giving secret cannot give a return origin", async () => {
     const { scope } = await newCommunity("ro");
     const campaign = await newCampaign(scope);
     returnOrigin = undefined;
     try {
       const answer = await post(CREATE, body(scope.communityId, campaign.id), ipHeader());
-      expect(answer.status).toBe(503);
+      expect(answer.status).toBe(502);
     } finally {
       returnOrigin = RETURN_ORIGIN;
     }

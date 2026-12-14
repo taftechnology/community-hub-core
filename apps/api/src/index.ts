@@ -651,7 +651,7 @@ export function bindServices(
       provider: givingProvider,
       verifyTurnstile: createTurnstileVerifier({ secret: env.TURNSTILE_SECRET }),
       rateLimitKey: givingSecret.rateLimitKey,
-      returnOrigin: env.GIVING_RETURN_ORIGIN,
+      returnOrigin: givingSecret.returnOrigin,
       ports: (sql) => ({
         payments: createPaymentsRepository({
           sql: sql as unknown as Parameters<typeof createPaymentsRepository>[0]["sql"],

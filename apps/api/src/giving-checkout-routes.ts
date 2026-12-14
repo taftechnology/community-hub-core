@@ -38,8 +38,8 @@ export type GivingCheckoutDeps = {
   verifyTurnstile: TurnstileVerifier;
   /** The key the address is hashed under. Rejects when the giving secret cannot be read. */
   rateLimitKey: () => Promise<Uint8Array>;
-  /** `origin` of the site donors come back to. Undefined means the deployment has none yet. */
-  returnOrigin: string | undefined;
+  /** `origin` of the site donors come back to, from the giving secret. Rejects when it cannot be read. */
+  returnOrigin: () => Promise<string>;
 };
 
 const CLIENT_IP_HEADER = "x-community-hub-client-ip";
@@ -156,9 +156,7 @@ export function givingCheckoutRoutes(deps: GivingCheckoutDeps): GateRoute[] {
       if (!within) {
         return done(json(429, { error: "rate_limited" }, { "retry-after": "60" }));
       }
-      if (deps.returnOrigin === undefined) {
-        return done(json(503, { error: "unavailable" }));
-      }
+      const returnOrigin = await deps.returnOrigin();
       // 3 to 7. Campaign, payments, amount, frequency and splits; then the pending rows.
       const pending = await deps.checkout("app", (sql) =>
         deps.ports(sql).payments.openCheckout(scope, {
@@ -170,7 +168,7 @@ export function givingCheckoutRoutes(deps: GivingCheckoutDeps): GateRoute[] {
           stripeEmailsOff: account?.stripeEmailsOffConfirmedAt != null,
         }),
       );
-      const base = `${deps.returnOrigin}${body.return_path}`;
+      const base = `${returnOrigin}${body.return_path}`;
       try {
         const session = await deps.provider.createCheckout(pending.providerAccountId, {
           reference: pending.reference,
