@@ -935,6 +935,39 @@ describe("custom roles", () => {
     });
   });
 
+  it("events pin 18: a custom role can hold events.manage, and the CHECK refuses events.delete", async () => {
+    await withParish("cr-events-perm", async (tx) => {
+      const owner = newId();
+      await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+      const created = await createCustomRole(tx, {
+        now: NOW,
+        key: "event_desk",
+        name: "Event Desk",
+        description: "Manages community events",
+        permissions: ["events.manage"],
+        actorUserId: owner,
+      });
+      const rows = await tx<{ permission: string }[]>`
+        select permission
+        from app.custom_role_permissions
+        where custom_role_id = ${created.customRoleId}::uuid
+        order by permission
+      `;
+      expect(rows).toEqual([{ permission: "events.manage" }]);
+
+      await expect(
+        createCustomRole(tx, {
+          now: NOW,
+          key: "event_bad",
+          name: "Bad Event Desk",
+          description: "Unknown verb",
+          permissions: ["events.delete"],
+          actorUserId: owner,
+        }),
+      ).rejects.toMatchObject({ code: "invalid_permission" });
+    });
+  });
+
   it("b2b pin 29: updateCustomRole replaces name, description, and permissions in one transaction and writes audit row with customRoleId only", async () => {
     await withParish("cr-update-basic", async (tx) => {
       const owner = newId();

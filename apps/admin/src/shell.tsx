@@ -7,6 +7,7 @@ import { BulletinsPage } from "./bulletins";
 import { BillingStatusProvider } from "./billing-status";
 import { CommunityProvider } from "./community";
 import { readAccessToken } from "./directory";
+import { EventsPage } from "./events";
 import { getInviteToken } from "./invite-token";
 import { labels } from "./labels";
 import { HelpSupportPage } from "./help-support";
@@ -138,6 +139,7 @@ export const router = createBrowserRouter([
       { path: "family-records", element: <FamilyRecordsPage /> },
       { path: "engagement/service-times", element: <ServiceTimesPage /> },
       { path: "engagement/bulletins", element: <BulletinsPage /> },
+      { path: "engagement/events", element: <EventsPage /> },
       { path: "engagement/notices", element: <NoticesPage /> },
     ],
   },

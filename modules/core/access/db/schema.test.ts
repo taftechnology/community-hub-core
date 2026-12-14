@@ -214,7 +214,7 @@ describe("access grant tables", () => {
     );
     expect(match).not.toBeNull();
     const permissionsInCheck = [...(match?.[1] ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1]);
-    expect(permissionsInCheck).toHaveLength(16);
+    expect(permissionsInCheck).toHaveLength(17);
     expect(permissionsInCheck).toContain("service_times.manage");
     expect(permissionsInCheck).toContain("people.delete");
     expect(permissionsInCheck).toContain("bulletins.manage");
@@ -222,9 +222,34 @@ describe("access grant tables", () => {
     expect(permissionsInCheck).toContain("groups.export");
     expect(permissionsInCheck).toContain("notices.manage");
     expect(permissionsInCheck).toContain("notices.approve");
+    expect(permissionsInCheck).toContain("events.manage");
     // The same sequence as the policy catalogue, not only the same set.
     expect(permissionsInCheck).toEqual([...catalogue()]);
     expect(new Set(permissionsInCheck)).toEqual(new Set(catalogue()));
+  });
+
+  it("pin 18: schema custom_role_permissions CHECK includes events.manage and matches the policy catalogue", () => {
+    const schemaSource = readFileSync(
+      path.resolve(path.dirname(fileURLToPath(import.meta.url)), "schema.ts"),
+      "utf8",
+    );
+    const match = schemaSource.match(
+      /custom_role_permissions_permission["'],\s*sql`\$\{t\.permission\}\s+in\s*\(([^)]+)\)`/,
+    );
+    expect(match).not.toBeNull();
+    const permissionsInCheck = [...(match?.[1] ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(permissionsInCheck).toContain("events.manage");
+    expect(permissionsInCheck).toEqual([...catalogue()]);
+  });
+
+  it("widens the custom_role_permissions CHECK for events.manage in 0039", () => {
+    const files = readdirSync(DRIZZLE).filter(
+      (name) => name.startsWith("0039_") && name.endsWith(".sql"),
+    );
+    expect(files).toHaveLength(1);
+    const sql = readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
+    expect(sql).toContain("custom_role_permissions_permission");
+    expect(sql).toContain("'notices.approve', 'events.manage'");
   });
 
   it("widens the custom_role_permissions CHECK for the notice permissions in 0037", () => {
@@ -268,6 +293,7 @@ describe("access grant tables", () => {
       await sql`insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission) values (${orgId}, ${communityId}, ${customRoleId}, 'service_times.manage')`;
       await sql`insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission) values (${orgId}, ${communityId}, ${customRoleId}, 'groups.manage')`;
       await sql`insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission) values (${orgId}, ${communityId}, ${customRoleId}, 'groups.export')`;
+      await sql`insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission) values (${orgId}, ${communityId}, ${customRoleId}, 'events.manage')`;
 
       await expect(
         sql`insert into app.custom_role_permissions (org_id, community_id, custom_role_id, permission) values (${orgId}, ${communityId}, ${customRoleId}, 'bogus.permission')`,

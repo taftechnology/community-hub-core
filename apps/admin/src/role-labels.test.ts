@@ -70,6 +70,10 @@ describe("permissionDescription", () => {
     expect(permissionDescription("notices.manage")).toBe("Write and edit notices");
   });
 
+  it("describes the events.manage permission in the role editor's words", () => {
+    expect(permissionDescription("events.manage")).toBe("Create, edit and delete events");
+  });
+
   it("keeps the restricted-details description and has none for a permission that needs none", () => {
     expect(permissionDescription("people.restricted.read")).toBe("Restricted details of adults");
     expect(permissionDescription("bulletins.manage")).toBeUndefined();

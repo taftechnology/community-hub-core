@@ -182,6 +182,7 @@ export const CAPABILITIES_PERMISSIONS = [
   "groups.export",
   "notices.manage",
   "notices.approve",
+  "events.manage",
 ] as const;
 
 export const CAPABILITIES_ENTITLEMENTS = [
@@ -216,6 +217,7 @@ export const capabilitiesResponse = z
         "groups.export": z.boolean(),
         "notices.manage": z.boolean(),
         "notices.approve": z.boolean(),
+        "events.manage": z.boolean(),
       })
       .strict(),
     entitlements: z

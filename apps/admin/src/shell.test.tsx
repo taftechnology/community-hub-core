@@ -364,6 +364,67 @@ describe("Shell and ShellLayout", () => {
     expect(child?.element).toBeTruthy();
   });
 
+  it("pin 112: with all Engagement permissions the sidebar lists Bulletins, Events, Notice Board, Mass Times, in that order", () => {
+    const plural = terminology("engagement.service_times").plural;
+    const access: PeopleAccess = {
+      permissions: {
+        "people.view": true,
+        "people.manage": true,
+        "people.restricted.read": true,
+        "people.delete": false,
+        "service_times.manage": true,
+        "bulletins.manage": true,
+        "events.manage": true,
+        "notices.manage": true,
+        "notices.approve": true,
+      },
+      entitlements: {
+        "people.directory": true,
+        "people.households": true,
+        "module.engagement": true,
+      },
+      userId: null,
+      roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+    };
+
+    render(
+      <MemoryRouter initialEntries={["/"]}>
+        <PeopleAccessContext.Provider value={{ access }}>
+          <ShellLayout />
+        </PeopleAccessContext.Provider>
+      </MemoryRouter>,
+    );
+
+    const nav = screen.getByRole("navigation", { name: "Admin" });
+    expect(
+      within(nav)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual([
+      "Dashboard",
+      "Bulletins",
+      "Events",
+      "Notice Board",
+      plural,
+      "All Contacts",
+      "Family Records",
+      "General Settings",
+      "Users & Roles",
+      "Security",
+      "Module Toggles",
+    ]);
+    expect(within(nav).getByRole("link", { name: "Events" }).getAttribute("href")).toBe(
+      "/engagement/events",
+    );
+  });
+
+  it("routes engagement/events to Events", () => {
+    const root = router.routes.find((route) => route.path === "/");
+    const child = root?.children?.find((route) => route.path === "engagement/events");
+    expect(child).toBeDefined();
+    expect(child?.element).toBeTruthy();
+  });
+
   it("theme toggle: clicking Dark mode sets data-theme to dark and stores it", () => {
     render(<Shell />);
 
