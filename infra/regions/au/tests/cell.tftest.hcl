@@ -151,6 +151,14 @@ run "staging_happy" {
   }
 
   override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.giving
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving"
+    }
+    override_during = plan
+  }
+
+  override_resource {
     target = aws_s3_bucket.proof_inbox[0]
     values = {
       id  = "ch-staging-proof-inbox-2026"
@@ -171,6 +179,15 @@ run "staging_happy" {
       length(regexall("(?m)^\\s*billing_secret_arn\\s*=\\s*module\\.db_secrets\\.billing_secret_arn\\s*$", file("${path.module}/main.tf"))) == 2
     )
     error_message = "billing secret must exist, not be in db_secret_arns, and be passed to envelope and ingress"
+  }
+
+  assert {
+    condition = (
+      module.db_secrets.giving_secret_arn == "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving" &&
+      !strcontains(regex("db_secret_arns\\s*=\\s*\\[[^\\]]*\\]", file("${path.module}/main.tf")), "giving") &&
+      length(regexall("(?m)^\\s*giving_secret_arn\\s*=\\s*module\\.db_secrets\\.giving_secret_arn\\s*$", file("${path.module}/main.tf"))) == 2
+    )
+    error_message = "giving secret must exist, not be in db_secret_arns, and be passed to envelope and ingress"
   }
 
   assert {
@@ -506,6 +523,14 @@ run "prod_tfvars" {
     override_during = plan
   }
 
+  override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.giving
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving"
+    }
+    override_during = plan
+  }
+
   assert {
     condition     = length(regexall("(?m)^\\s*environment\\s*=\\s*\"prod\"", file("${path.module}/env/prod.tfvars"))) > 0
     error_message = "env/prod.tfvars must set environment = \"prod\""
@@ -518,6 +543,15 @@ run "prod_tfvars" {
       length(regexall("(?m)^\\s*billing_secret_arn\\s*=\\s*module\\.db_secrets\\.billing_secret_arn\\s*$", file("${path.module}/main.tf"))) == 2
     )
     error_message = "billing secret must exist, not be in db_secret_arns, and be passed to envelope and ingress"
+  }
+
+  assert {
+    condition = (
+      module.db_secrets.giving_secret_arn == "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving" &&
+      !strcontains(regex("db_secret_arns\\s*=\\s*\\[[^\\]]*\\]", file("${path.module}/main.tf")), "giving") &&
+      length(regexall("(?m)^\\s*giving_secret_arn\\s*=\\s*module\\.db_secrets\\.giving_secret_arn\\s*$", file("${path.module}/main.tf"))) == 2
+    )
+    error_message = "giving secret must exist, not be in db_secret_arns, and be passed to envelope and ingress"
   }
 
   assert {
@@ -712,6 +746,14 @@ run "staging_image_set" {
   }
 
   override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.giving
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving"
+    }
+    override_during = plan
+  }
+
+  override_resource {
     target = module.db_secrets.aws_kms_key.secrets
     values = {
       arn = "arn:aws:kms:ap-southeast-2:123456789012:key/role-secrets"
@@ -900,6 +942,11 @@ run "staging_image_set" {
   }
 
   assert {
+    condition     = module.ingress.service_environment["GIVING_SECRET_ARN"] == module.db_secrets.giving_secret_arn
+    error_message = "staging service environment contains GIVING_SECRET_ARN"
+  }
+
+  assert {
     condition = (
       module.ingress.service_environment["FILES_BUCKET"] == module.files.bucket_name &&
       module.ingress.service_environment["FILES_BUCKET"] == "ch-staging-files-20260101000000000000000001" &&
@@ -988,6 +1035,14 @@ run "prod_image_set" {
   }
 
   override_resource {
+    target = module.db_secrets.aws_secretsmanager_secret.giving
+    values = {
+      arn = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:giving"
+    }
+    override_during = plan
+  }
+
+  override_resource {
     target = module.db_secrets.aws_kms_key.secrets
     values = {
       arn = "arn:aws:kms:ap-southeast-2:123456789012:key/role-secrets"
@@ -1059,11 +1114,11 @@ run "prod_image_set" {
 
   assert {
     condition = (
-      length(module.ingress.service_environment) == 25 &&
+      length(module.ingress.service_environment) == 26 &&
       !contains(keys(module.ingress.service_environment), "MAIL_FROM_ADDRESS") &&
       !contains(keys(module.ingress.service_environment), "SES_CONFIGURATION_SET")
     )
-    error_message = "prod service environment has 25 entries and neither mail variable"
+    error_message = "prod service environment has 26 entries and neither mail variable"
   }
 
   assert {
@@ -1072,6 +1127,11 @@ run "prod_image_set" {
       module.ingress.service_environment["ADMIN_ORIGIN"] == "https://admin.communityhub.one"
     )
     error_message = "prod service environment contains BILLING_SECRET_ARN and ADMIN_ORIGIN"
+  }
+
+  assert {
+    condition     = module.ingress.service_environment["GIVING_SECRET_ARN"] == module.db_secrets.giving_secret_arn
+    error_message = "prod service environment contains GIVING_SECRET_ARN"
   }
 
   assert {

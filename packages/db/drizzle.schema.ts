@@ -10,6 +10,7 @@ import { peopleTables } from "../../modules/core/people/db/schema.js";
 import { platformTables } from "../../modules/core/tenancy/db/schema.js";
 import { usageTables } from "../../modules/core/usage/db/schema.js";
 import { engagementTables } from "../../modules/features/engagement/db/schema.js";
+import { givingTables } from "../../modules/features/giving/db/schema.js";
 import { groupsTables } from "../../modules/features/groups/db/schema.js";
 import { supportTables } from "../../modules/features/support/db/schema.js";
 import { blindIndexColumn, encryptedColumn } from "./src/columns.js";
@@ -23,6 +24,8 @@ export const organisations = platformRows.organisations;
 export const communities = platformRows.communities;
 export const communityTypes = platformRows.communityTypes;
 export const communitySuspensionEvents = platformRows.communitySuspensionEvents;
+export const givingAccounts = platformRows.givingAccounts;
+export const givingReceiptDefault = platformRows.givingReceiptDefault;
 
 rememberPlatformTables({
   organisationId: organisations.id,
@@ -118,3 +121,15 @@ const supportRows = supportTables(appNamespace, { encryptedColumn });
 
 export const supportRequests = supportRows.supportRequests;
 export const supportRequestMessages = supportRows.supportRequestMessages;
+
+const givingRows = givingTables(appNamespace, { encryptedColumn, blindIndexColumn });
+
+export const givingCampaigns = givingRows.givingCampaigns;
+export const payments = givingRows.payments;
+export const paymentRefunds = givingRows.paymentRefunds;
+export const paymentEvents = givingRows.paymentEvents;
+export const givingRecurring = givingRows.givingRecurring;
+export const donations = givingRows.donations;
+export const givingReceipts = givingRows.givingReceipts;
+export const givingSettings = givingRows.givingSettings;
+export const givingRateLimits = givingRows.givingRateLimits;

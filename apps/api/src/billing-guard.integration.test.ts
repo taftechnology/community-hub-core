@@ -20,6 +20,7 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { createEventsRepository, createNoticesRepository } from "@community-hub/engagement";
+import { createCampaignRepository, createSettingsRepository } from "@community-hub/giving";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import {
   createRequest as createSupportRequest,
@@ -58,6 +59,9 @@ import type { Role } from "./checkout.js";
 import { engagementRoutes } from "./engagement-routes.js";
 import { eventRoutes } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
+import { givingCampaignRoutes } from "./giving-campaign-routes.js";
+import { givingDonationRoutes } from "./giving-donation-routes.js";
+import { givingSettingsRoutes } from "./giving-settings-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
 import { filesRoutes } from "./files-routes.js";
 import { entitlementRoutes } from "./entitlement-routes.js";
@@ -115,6 +119,23 @@ const BULLETIN_WRITE_ROUTE_KEYS = [
   "POST /v1/engagement/bulletins/set-status",
   "POST /v1/engagement/bulletins/duplicate",
   "POST /v1/engagement/bulletins/delete",
+];
+
+// The two settings routes below call GivingJar after the guard, and no test here may reach it.
+// They are exercised up to the guard; the rest is in giving-settings-routes.integration.test.ts.
+const GIVING_PROVIDER_WRITE_ROUTE_KEYS = [
+  "POST /v1/giving/settings/onboarding-link",
+  "POST /v1/giving/settings/refresh-status",
+];
+
+// The four donation write routes are refused in read_only before they reach a handler. Their
+// handlers spend a fresh second factor or call GivingJar or the mail provider, so they are
+// exercised up to the guard here and end to end in giving-donation-routes.integration.test.ts.
+const GIVING_DONATION_WRITE_ROUTE_KEYS = [
+  "POST /v1/giving/donations/refund",
+  "POST /v1/giving/donations/resend-receipt",
+  "POST /v1/giving/donations/delete",
+  "POST /v1/giving/recurring/cancel",
 ];
 
 function envFor(port: number): ServiceEnv {
@@ -258,6 +279,7 @@ describe("billing guard against a real database", () => {
         { key: "people.households", limit: null },
         { key: "groups.basic", limit: null },
         { key: "module.engagement", limit: null },
+        { key: "module.giving", limit: null },
       ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now });
@@ -699,6 +721,67 @@ describe("billing guard against a real database", () => {
 
   // A synthetic notice written through the repository: Pending (as a user who cannot approve
   // would leave it), or Approved, and optionally pinned.
+  const CAMPAIGN_EDITED_TITLE = "Edited by the guard test";
+
+  function campaignInput(title: string) {
+    return {
+      title,
+      description: "Synthetic appeal",
+      status: "active" as const,
+      goalCents: 100_000,
+      startDate: null,
+      endDate: null,
+      presetAmountsCents: [2500, 5000],
+      allowRecurring: false,
+      showGoal: true,
+      showRaised: false,
+      splits: [{ name: "Tiles", description: null, iconFileId: null }],
+    };
+  }
+
+  async function seedCampaign(setup: OrgSetup): Promise<{ id: string; updatedAt: string }> {
+    const repo = createCampaignRepository({ sql: app, now: () => setup.now });
+    const scope = { orgId: setup.orgId, communityId: setup.communityId };
+    const made = await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.create(
+        scope,
+        campaignInput(`Guard Campaign ${newId().slice(-8).replace(/[0-9]/g, "x")}`),
+        {
+          userId: setup.ownerUserId,
+        },
+      ),
+    );
+    return { id: made.id, updatedAt: made.updatedAt.toISOString() };
+  }
+
+  async function campaignMeasure(setup: OrgSetup, edited = false): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = edited
+          ? await tx<{ n: number }[]>`
+              select count(*)::int as n from app.giving_campaigns
+              where title = ${CAMPAIGN_EDITED_TITLE} and deleted_at is null`
+          : await tx<{ n: number }[]>`
+              select count(*)::int as n from app.giving_campaigns where deleted_at is null`;
+        return rows[0]?.n ?? 0;
+      },
+    );
+  }
+
+  async function settingsMeasure(setup: OrgSetup): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select count(*)::int as n from app.giving_settings where receipt_prefix = 'GD'`;
+        return rows[0]?.n ?? 0;
+      },
+    );
+  }
+
   async function seedNotice(
     setup: OrgSetup,
     options: { approved?: boolean; pinned?: boolean } = {},
@@ -1968,6 +2051,65 @@ describe("billing guard against a real database", () => {
       },
     ],
     [
+      "POST /v1/giving/campaigns/create",
+      {
+        path: "/v1/giving/campaigns/create",
+        prepare: async (setup) => ({
+          body: { communitySlug: setup.slug, ...campaignInput("Guard campaign") },
+          count: () => campaignMeasure(setup),
+        }),
+      },
+    ],
+    [
+      "POST /v1/giving/campaigns/update",
+      {
+        path: "/v1/giving/campaigns/update",
+        prepare: async (setup) => {
+          const seeded = await seedCampaign(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              id: seeded.id,
+              expectedUpdatedAt: seeded.updatedAt,
+              ...campaignInput(CAMPAIGN_EDITED_TITLE),
+            },
+            count: () => campaignMeasure(setup, true),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/giving/campaigns/delete",
+      {
+        path: "/v1/giving/campaigns/delete",
+        prepare: async (setup) => {
+          const seeded = await seedCampaign(setup);
+          return {
+            body: { communitySlug: setup.slug, id: seeded.id },
+            count: () => campaignMeasure(setup),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/giving/settings/save",
+      {
+        path: "/v1/giving/settings/save",
+        prepare: async (setup) => ({
+          body: {
+            communitySlug: setup.slug,
+            legalName: "Guard Parish",
+            abn: null,
+            isDgr: false,
+            receiptPrefix: "GD",
+            useDefaultWording: true,
+            wording: null,
+          },
+          count: () => settingsMeasure(setup),
+        }),
+      },
+    ],
+    [
       "POST /v1/engagement/notices/create",
       {
         path: "/v1/engagement/notices/create",
@@ -2473,6 +2615,59 @@ describe("billing guard against a real database", () => {
           }),
         }),
       }),
+      // The settings routes that call GivingJar are only exercised up to the guard: the provider
+      // port throws if anything reaches it.
+      ...givingCampaignRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        ports: (sql) => ({
+          campaigns: createCampaignRepository({ sql: sql as typeof app, now: () => now }),
+        }),
+      }),
+      ...givingDonationRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        ports: () => ({
+          donations: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no donations repository in this test");
+            },
+          }),
+          finance: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no finance repository in this test");
+            },
+          }),
+        }),
+      }),
+      ...givingSettingsRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        adminOrigin: "https://admin.example.test",
+        log: () => undefined,
+        guardLog: () => undefined,
+        ports: (sql) => ({
+          settings: createSettingsRepository({ sql: sql as typeof app, now: () => now }),
+          payments: new Proxy({} as never, {
+            get: () => () => {
+              throw new Error("no GivingJar in this test");
+            },
+          }),
+        }),
+      }),
       ...groupsRoutes({
         checkout,
         kms,
@@ -2537,7 +2732,9 @@ describe("billing guard against a real database", () => {
         .filter((r) => (r as { billing?: string }).billing === "write")
         .map((r) => `${r.method} ${r.pattern}`)
         .filter((key) => !FILES_ROUTE_KEYS.includes(key))
-        .filter((key) => !BULLETIN_WRITE_ROUTE_KEYS.includes(key)),
+        .filter((key) => !BULLETIN_WRITE_ROUTE_KEYS.includes(key))
+        .filter((key) => !GIVING_PROVIDER_WRITE_ROUTE_KEYS.includes(key))
+        .filter((key) => !GIVING_DONATION_WRITE_ROUTE_KEYS.includes(key)),
     );
 
     // Verify fixture map covers exactly all write routes
@@ -2619,6 +2816,50 @@ describe("billing guard against a real database", () => {
     );
     expect(complete.status).toBe(402);
     expect(await complete.text()).toBe("");
+  }, 30_000);
+
+  it("refuses the two giving settings routes that call the provider with 402 and an empty body in the read_only state, before any provider call", async () => {
+    const routes = productionRoutes(envFor(PORT), pem);
+    const present = routes
+      .filter((r) => (r as { billing?: string }).billing === "write")
+      .map((r) => `${r.method} ${r.pattern}`);
+    for (const key of GIVING_PROVIDER_WRITE_ROUTE_KEYS) {
+      expect(present).toContain(key);
+    }
+    const setup = await createFreshSetup("read_only");
+    for (const route of ["onboarding-link", "refresh-status"]) {
+      const response = await post(
+        `/v1/giving/settings/${route}`,
+        { communitySlug: setup.slug },
+        setup.token,
+      );
+      expect(response.status, route).toBe(402);
+      expect(await response.text()).toBe("");
+    }
+  }, 30_000);
+
+  it("refuses the four giving donation write routes with 402 and an empty body in the read_only state, before any handler work", async () => {
+    const routes = productionRoutes(envFor(PORT), pem);
+    const present = routes
+      .filter((r) => (r as { billing?: string }).billing === "write")
+      .map((r) => `${r.method} ${r.pattern}`);
+    for (const key of GIVING_DONATION_WRITE_ROUTE_KEYS) {
+      expect(present).toContain(key);
+    }
+    const setup = await createFreshSetup("read_only");
+    const id = newId();
+    const bodies: Record<string, unknown> = {
+      "/v1/giving/donations/refund": { communitySlug: setup.slug, id, amountCents: 100 },
+      "/v1/giving/donations/resend-receipt": { communitySlug: setup.slug, id },
+      "/v1/giving/donations/delete": { communitySlug: setup.slug, ids: [id] },
+      "/v1/giving/recurring/cancel": { communitySlug: setup.slug, recurringId: id },
+    };
+    for (const key of GIVING_DONATION_WRITE_ROUTE_KEYS) {
+      const path = key.slice("POST ".length);
+      const response = await post(path, bodies[path], setup.token);
+      expect(response.status, path).toBe(402);
+      expect(await response.text(), path).toBe("");
+    }
   }, 30_000);
 
   it("refuses the four bulletin write routes with 402 and an empty body in the read_only state, before any S3 call", async () => {

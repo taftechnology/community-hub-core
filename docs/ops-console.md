@@ -246,23 +246,26 @@ Both plans include `module.engagement` (Mass Times), as Laravel does.
 
 ### 6. Default tax receipt wording
 
-**What operators can do (target).** Set and update the platform default tax receipt and DGR wording stored for `giving` to use when a parish has not set its own.
+**Built** in `giving` (spec `docs/specs/2026-12-14-giving.md`). The ops console **Receipt wording** page sets the platform default tax receipt and DGR wording. A parish uses it unless it sets its own wording in Giving settings in its admin.
 
-**What it replaces.** No one-off today (wording is configuration to be added).
+**Data.** `platform.giving_receipt_default`, one row, `internal` (not personal). No `org_id`; owned by `core/tenancy`.
 
-**Data.** **Proposed:** needs a platform settings row or column for default receipt text — classification in the spec (likely `internal`, not personal).
+**Routes.**
 
-**Routes (Proposed).**
+- `POST /v1/ops/giving/receipt-default/get`, `/options` and `/set`
+- `POST /v1/ops/giving/stripe-emails-off/options` and `/confirm`
 
-- `GET /v1/ops/giving/receipt-default`
-- `PUT /v1/ops/giving/receipt-default`
+**Permissions.**
 
-**Permissions (Proposed).**
-
-| Key                               | **Proposed** role holders            |
+| Key                               | Role holders                         |
 | --------------------------------- | ------------------------------------ |
 | `ops.giving.receipt_default.view` | `platform_admin`, `platform_support` |
 | `ops.giving.receipt_default.edit` | `platform_admin`                     |
+| `ops.giving.stripe_emails_off`    | `platform_admin`                     |
+
+`ops.giving.stripe_emails_off` records that Stripe's own donor emails are off for one community's connected account. It is on the community's card on the organisation page, as **Confirm Stripe emails are off**. A community takes gifts only after it is confirmed, so donors get one receipt, from the community. It is audited as `giving_stripe_emails_off` with the organisation and community, and the receipt wording change as `giving_receipt_default_update`. Both need a ticket reference and a passkey check.
+
+**Go-live, per parish.** Open the parish's connected account with **View Dashboard as this account** in Stripe, turn off **Successful payments** under Customer emails, then press **Confirm Stripe emails are off** here. GivingJar's deploy runbook lists the same step.
 
 **Audit.** Every change to default wording.
 

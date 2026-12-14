@@ -446,6 +446,64 @@ describe("readServiceEnv", () => {
     });
   });
 
+  describe("public checkout variable (TURNSTILE_SECRET)", () => {
+    it("is absent when unset or empty, and passes through when set", () => {
+      const unset = readServiceEnv(complete(), pem);
+      expect(unset.ok && "TURNSTILE_SECRET" in unset.env).toBe(false);
+      const empty = readServiceEnv({ ...complete(), TURNSTILE_SECRET: "" }, pem);
+      expect(empty.ok && "TURNSTILE_SECRET" in empty.env).toBe(false);
+      const set = readServiceEnv({ ...complete(), TURNSTILE_SECRET: "synthetic-secret" }, pem);
+      expect(set.ok && set.env.TURNSTILE_SECRET).toBe("synthetic-secret");
+    });
+
+    it("no longer reads a return origin from the environment", () => {
+      const set = readServiceEnv(
+        { ...complete(), GIVING_RETURN_ORIGIN: "https://parish.example.test" },
+        pem,
+      );
+      expect(set.ok && "GIVING_RETURN_ORIGIN" in set.env).toBe(false);
+    });
+  });
+
+  describe("giving variable (GIVING_SECRET_ARN)", () => {
+    const validGivingArn =
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-Ab12Cd";
+
+    it("is absent from the env when unset or empty", () => {
+      const unset = readServiceEnv(complete(), pem);
+      expect(unset.ok).toBe(true);
+      if (unset.ok) {
+        expect("GIVING_SECRET_ARN" in unset.env).toBe(false);
+      }
+      const empty = readServiceEnv({ ...complete(), GIVING_SECRET_ARN: "" }, pem);
+      expect(empty.ok).toBe(true);
+      if (empty.ok) {
+        expect("GIVING_SECRET_ARN" in empty.env).toBe(false);
+      }
+    });
+
+    it("passes a valid ARN through, with no need for ADMIN_ORIGIN or the billing ARN", () => {
+      const read = readServiceEnv({ ...complete(), GIVING_SECRET_ARN: validGivingArn }, pem);
+      expect(read.ok).toBe(true);
+      if (read.ok) {
+        expect(read.env.GIVING_SECRET_ARN).toBe(validGivingArn);
+        expect("BILLING_SECRET_ARN" in read.env).toBe(false);
+      }
+    });
+
+    it.each([
+      ["another region", validGivingArn.replace("ap-southeast-2", "us-east-1")],
+      ["a billing secret", validGivingArn.replace("-giving-", "-billing-")],
+      ["no six-character suffix", validGivingArn.replace("-Ab12Cd", "")],
+      ["a short account id", validGivingArn.replace("123456789012", "12345")],
+      ["a plain string", "ch-staging-giving"],
+    ])("rejects %s", (_label, arn) => {
+      expect(readServiceEnv({ ...complete(), GIVING_SECRET_ARN: arn }, pem)).toEqual({
+        ok: false,
+      });
+    });
+  });
+
   describe("OPS_STATIC_DIR", () => {
     it("sets OPS_STATIC_DIR when present, and omits it when unset or empty", () => {
       const unset = complete();

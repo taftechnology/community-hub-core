@@ -35,6 +35,31 @@ import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
+import { givingCampaignRoutes } from "./giving-campaign-routes.js";
+import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
+import {
+  createCampaignRepository,
+  createDonationsRepository,
+  createFinanceRepository,
+  createLedgerRepository,
+  createPaymentsRepository,
+  createRateLimiter,
+  createReceiptsRepository,
+  createSettingsRepository,
+  writeReceipt,
+  type ReceiptMail,
+  ReceiptMailUnavailable,
+} from "@community-hub/giving";
+import { getGivingReceiptDefault } from "@community-hub/tenancy";
+import type { PaymentProvider } from "@community-hub/payments";
+import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-settings-routes.js";
+import type { GivingRouteDeps } from "./giving-route-kit.js";
+import { lazyGivingProvider, lazyGivingSecret } from "./giving-provider.js";
+import { givingCheckoutRoutes, type GivingCheckoutDeps } from "./giving-checkout-routes.js";
+import { createTurnstileVerifier } from "./turnstile.js";
+import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js";
+import { createDonorSealer } from "./giving-donor-sealer.js";
+import type { GivingCampaignPorts } from "./giving-campaign-routes.js";
 import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
 import { createCloudFrontCdn, createCloudFrontClient } from "./files/cloudfront-cdn.js";
@@ -64,6 +89,7 @@ import { createSesOtpMail } from "./mail/ses-otp-mail.js";
 import { createSesSecondFactorNotice } from "./mail/ses-second-factor-notice.js";
 import { createSesInvitationMail } from "./mail/ses-invitation-mail.js";
 import { createSesSupportReceipt } from "./mail/ses-support-receipt.js";
+import { createSesGivingReceipt } from "./mail/ses-giving-receipt.js";
 import { rejectingSupportReceiptMail, type SupportReceiptMail } from "@community-hub/support";
 import { rejectingInvitationMail, type InvitationMail } from "@community-hub/access";
 import { invitationRoutes, type InvitationRouteDeps } from "./invitation-routes.js";
@@ -186,7 +212,9 @@ export type ServiceOverrides = {
   readonly secondFactorNotice?: SecondFactorNotice;
   readonly invitationMail?: InvitationMail;
   readonly supportReceiptMail?: SupportReceiptMail;
+  readonly givingReceiptMail?: ReceiptMail;
   readonly stripeBilling?: StripeBilling;
+  readonly givingProvider?: PaymentProvider;
   readonly objectStore?: ObjectStore;
   readonly publicFileCdn?: PublicFileCdn;
   readonly readSecret?: SecretReader;
@@ -206,6 +234,9 @@ export type BoundServices = {
   bulletins: BulletinRouteDeps;
   notices: NoticeRouteDeps;
   events: EventRouteDeps;
+  giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
+  givingCheckout: GivingCheckoutDeps;
+  givingWebhook: GivingWebhookDeps;
   support: SupportDeps;
   entitlements: EntitlementDeps;
   billing: BillingDeps;
@@ -267,6 +298,9 @@ export function bindServices(
     now: () => new Date(),
     log: () => undefined,
   };
+
+  // The donor's name and email are sealed and opened through the people module's field helpers.
+  const donorSealer = createDonorSealer({ kms: () => shared.kms, keyArn: shared.keyArn });
   let sesClient: SESv2Client | undefined;
   const mail: OtpMail =
     overrides?.otpMail ??
@@ -332,6 +366,26 @@ export function bindServices(
           },
         })
       : rejectingSupportReceiptMail);
+
+  // A giving receipt goes out from this region through the same client. With no mail configured
+  // every send is refused, so the receipt is marked Failed and the admin can resend.
+  const givingReceiptMail: ReceiptMail =
+    overrides?.givingReceiptMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesGivingReceipt({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : {
+          send: () => Promise.reject(new ReceiptMailUnavailable()),
+        });
 
   // The files clients are built on first use. Without the four files variables there are none.
   let filesStore: ObjectStore | undefined;
@@ -413,6 +467,15 @@ export function bindServices(
       env.COMMUNITY_HUB_ENVIRONMENT,
     );
   }
+
+  const givingSecretOptions = {
+    readSecret: (arn: string, stage: "AWSCURRENT" | "AWSPREVIOUS") => readSecret(arn, stage),
+    secretArn: env.GIVING_SECRET_ARN,
+    environment: env.COMMUNITY_HUB_ENVIRONMENT,
+    now: shared.now,
+  };
+  const givingProvider = overrides?.givingProvider ?? lazyGivingProvider(givingSecretOptions);
+  const givingSecret = lazyGivingSecret(givingSecretOptions);
 
   const billing: BillingDeps = {
     checkout,
@@ -657,6 +720,116 @@ export function bindServices(
         }),
       }),
     },
+    givingCheckout: {
+      checkout: shared.checkout,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      provider: givingProvider,
+      verifyTurnstile: createTurnstileVerifier({ secret: env.TURNSTILE_SECRET }),
+      rateLimitKey: givingSecret.rateLimitKey,
+      returnOrigin: givingSecret.returnOrigin,
+      ports: (sql) => ({
+        payments: createPaymentsRepository({
+          sql: sql as unknown as Parameters<typeof createPaymentsRepository>[0]["sql"],
+          now: shared.now,
+        }),
+        limiter: createRateLimiter({
+          sql: sql as unknown as Parameters<typeof createRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      }),
+    },
+    givingWebhook: {
+      checkout: shared.checkout as GivingWebhookDeps["checkout"],
+      webhooksHostname: env.WEBHOOKS_HOSTNAME,
+      webhookSecret: givingSecret.webhookSecret,
+      log: billingLog,
+      ledger: (sql) =>
+        createLedgerRepository({
+          sql: sql as unknown as Parameters<typeof createLedgerRepository>[0]["sql"],
+          now: shared.now,
+          sealer: donorSealer,
+          provider: givingProvider,
+          hooks: {
+            onPaid: (tx, scope, paid) => writeReceipt(tx, scope, paid).then(() => undefined),
+          },
+        }),
+      afterProcessed: async (sql, scope) => {
+        await createReceiptsRepository({
+          sql: sql as unknown as Parameters<typeof createReceiptsRepository>[0]["sql"],
+          now: shared.now,
+          sealer: donorSealer,
+          mail: givingReceiptMail,
+          defaultWording: async () =>
+            (
+              await shared.checkout("platform", (platform) =>
+                getGivingReceiptDefault(platform as never),
+              )
+            )?.wording ?? null,
+        }).sendPending(scope);
+      },
+    },
+    giving: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      adminOrigin: env.ADMIN_ORIGIN,
+      ports: (sql) => ({
+        // The provider reads its secret on first use, so nothing here touches the network.
+        payments: givingProvider,
+        settings: createSettingsRepository({
+          sql: sql as unknown as Parameters<typeof createSettingsRepository>[0]["sql"],
+          now: shared.now,
+        }),
+        donations: createDonationsRepository({
+          sql: sql as unknown as Parameters<typeof createDonationsRepository>[0]["sql"],
+          now: shared.now,
+          sealer: donorSealer,
+          provider: givingProvider,
+          receipts: createReceiptsRepository({
+            sql: sql as unknown as Parameters<typeof createReceiptsRepository>[0]["sql"],
+            now: shared.now,
+            sealer: donorSealer,
+            mail: givingReceiptMail,
+            defaultWording: async () =>
+              (
+                await shared.checkout("platform", (platform) =>
+                  getGivingReceiptDefault(platform as never),
+                )
+              )?.wording ?? null,
+          }),
+        }),
+        finance: createFinanceRepository({
+          sql: sql as unknown as Parameters<typeof createFinanceRepository>[0]["sql"],
+          sealer: donorSealer,
+        }),
+        campaigns: createCampaignRepository({
+          sql: sql as unknown as Parameters<typeof createCampaignRepository>[0]["sql"],
+          now: shared.now,
+          logger: {
+            log: (event) => {
+              // The campaign id, an outcome and an error class only: never a title or description.
+              logger.info(event.event, {
+                ...(event.outcome === "ok" ? { outcome: "ok" as const } : {}),
+                ...(event.errorClass === undefined ? {} : { errorClass: event.errorClass }),
+              });
+            },
+          },
+        }),
+      }),
+    },
     support: {
       checkout: shared.checkout,
       get kms() {
@@ -730,6 +903,8 @@ export function bindServices(
   };
 }
 
+export type GivingPorts = GivingCampaignPorts & GivingSettingsPorts & GivingDonationPorts;
+
 export function buildRoutes(
   bound: BoundServices,
   staticRoutes: readonly GateRoute[],
@@ -751,6 +926,11 @@ export function buildRoutes(
     ...bulletinRoutes(bound.bulletins),
     ...noticeRoutes(bound.notices),
     ...eventRoutes(bound.events),
+    ...givingCampaignRoutes(bound.giving),
+    ...givingDonationRoutes(bound.giving),
+    ...givingSettingsRoutes(bound.giving),
+    ...givingCheckoutRoutes(bound.givingCheckout),
+    ...givingWebhookRoutes(bound.givingWebhook),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

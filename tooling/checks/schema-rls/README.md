@@ -18,7 +18,7 @@ For each `CREATE TABLE app.<name>` (quoted identifiers allowed):
 1. The column list must include `org_id`.
 2. The file must contain `ALTER TABLE app.<name> FORCE ROW LEVEL SECURITY` (same table name, quoted form allowed).
 
-`identity` and `platform` schema tables are ignored.
+For each `CREATE TABLE platform.<name>`, the column list must **not** include `org_id` (platform tables are region-scoped, rule 2). `identity` tables are ignored.
 
 ## API
 

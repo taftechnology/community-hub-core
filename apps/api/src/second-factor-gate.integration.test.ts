@@ -193,6 +193,9 @@ const PUBLIC_ROUTES = new Set<string>([
   "POST /v1/auth/passkey/authenticate/verify",
   "POST /v1/auth/session/refresh",
   "POST /v1/stripe/webhook",
+  "POST /v1/webhooks/giving/stripe",
+  "POST /v1/public/giving/checkouts",
+  "GET /v1/public/giving/checkouts/{session_id}",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([
@@ -207,6 +210,11 @@ const PRE_2FA_ROUTES = new Set<string>([
 ]);
 
 const OPS_ROUTES = new Set<string>([
+  "POST /v1/ops/giving/receipt-default/get",
+  "POST /v1/ops/giving/receipt-default/options",
+  "POST /v1/ops/giving/receipt-default/set",
+  "POST /v1/ops/giving/stripe-emails-off/options",
+  "POST /v1/ops/giving/stripe-emails-off/confirm",
   "POST /v1/ops/enrolment/start",
   "POST /v1/ops/enrolment/verify",
   "POST /v1/ops/passkey/register/options",
@@ -654,6 +662,108 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       hostname: API_HOSTNAME,
       body: { communitySlug: slug, groupId: ZERO_UUID, personId: ZERO_UUID, role: "leader" },
     },
+  ],
+  ["POST /v1/giving/campaigns/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/giving/campaigns/get",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/giving/campaigns/create",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        title: "Appeal",
+        description: "Synthetic",
+        status: "active",
+        goalCents: null,
+        startDate: null,
+        endDate: null,
+        presetAmountsCents: [2500],
+        allowRecurring: false,
+        showGoal: true,
+        showRaised: false,
+        splits: [{ name: "Tiles" }],
+      },
+    },
+  ],
+  [
+    "POST /v1/giving/campaigns/update",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        id: ZERO_UUID,
+        expectedUpdatedAt: "2026-12-14T00:00:00.000Z",
+        title: "Appeal",
+        description: "Synthetic",
+        status: "active",
+        goalCents: null,
+        startDate: null,
+        endDate: null,
+        presetAmountsCents: [2500],
+        allowRecurring: false,
+        showGoal: true,
+        showRaised: false,
+        splits: [{ name: "Tiles" }],
+      },
+    },
+  ],
+  [
+    "POST /v1/giving/campaigns/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  ["POST /v1/giving/donations/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/giving/donations/get",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/giving/donations/refund",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID, amountCents: 100 } },
+  ],
+  [
+    "POST /v1/giving/donations/resend-receipt",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/giving/donations/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, ids: [ZERO_UUID] } },
+  ],
+  ["POST /v1/giving/donations/export", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/giving/recurring/cancel",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, recurringId: ZERO_UUID } },
+  ],
+  ["POST /v1/giving/finance/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/giving/settings/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/giving/settings/save",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        legalName: "Parish",
+        abn: null,
+        isDgr: false,
+        receiptPrefix: "R",
+        useDefaultWording: true,
+        wording: null,
+      },
+    },
+  ],
+  [
+    "POST /v1/giving/settings/onboarding-link",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  [
+    "POST /v1/giving/settings/dashboard-link",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  [
+    "POST /v1/giving/settings/refresh-status",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
   ],
   [
     "POST /v1/engagement/service-times/get",

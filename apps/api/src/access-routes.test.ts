@@ -454,6 +454,11 @@ describe("access routes", () => {
       "notices.manage",
       "notices.approve",
       "events.manage",
+      "giving.view",
+      "giving.manage",
+      "giving.refund",
+      "giving.export",
+      "giving.settings",
     ]);
     expect(body.grants).toEqual([
       {
@@ -1080,12 +1085,18 @@ describe("access routes", () => {
           "notices.manage": true,
           "notices.approve": true,
           "events.manage": true,
+          "giving.view": true,
+          "giving.manage": true,
+          "giving.refund": true,
+          "giving.export": true,
+          "giving.settings": true,
         },
         entitlements: {
           "people.directory": true,
           "people.households": true,
           "module.engagement": true,
           "groups.basic": true,
+          "module.giving": true,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
         suspended: false,
@@ -1289,12 +1300,18 @@ describe("access routes", () => {
         "notices.manage": false,
         "notices.approve": false,
         "events.manage": false,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
         "people.households": true,
         "module.engagement": true,
         "groups.basic": true,
+        "module.giving": true,
       });
       expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
         expect.anything(),
@@ -1390,6 +1407,11 @@ describe("access routes", () => {
         "notices.manage": false,
         "notices.approve": false,
         "events.manage": false,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
       });
 
       // only people.manage
@@ -1418,6 +1440,11 @@ describe("access routes", () => {
         "notices.manage": false,
         "notices.approve": false,
         "events.manage": false,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
       });
 
       // only people.restricted.read
@@ -1446,6 +1473,11 @@ describe("access routes", () => {
         "notices.manage": false,
         "notices.approve": false,
         "events.manage": false,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
       });
 
       // only service_times.manage
@@ -1474,6 +1506,11 @@ describe("access routes", () => {
         "notices.manage": false,
         "notices.approve": false,
         "events.manage": false,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
       });
 
       // only people.delete
@@ -1502,6 +1539,11 @@ describe("access routes", () => {
         "notices.manage": false,
         "notices.approve": false,
         "events.manage": false,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
       });
 
       // only groups.manage
@@ -1530,6 +1572,11 @@ describe("access routes", () => {
         "notices.manage": false,
         "notices.approve": false,
         "events.manage": false,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
       });
 
       // only groups.export
@@ -1558,6 +1605,11 @@ describe("access routes", () => {
         "notices.manage": false,
         "notices.approve": false,
         "events.manage": false,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
       });
 
       // only notices.manage (a content editor), then only notices.approve
@@ -1587,6 +1639,11 @@ describe("access routes", () => {
           "notices.manage": only === "notices.manage",
           "notices.approve": only === "notices.approve",
           "events.manage": false,
+          "giving.view": false,
+          "giving.manage": false,
+          "giving.refund": false,
+          "giving.export": false,
+          "giving.settings": false,
         });
       }
 
@@ -1616,6 +1673,11 @@ describe("access routes", () => {
         "notices.manage": false,
         "notices.approve": false,
         "events.manage": true,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
       });
 
       // Entitlements toggles
@@ -1638,6 +1700,7 @@ describe("access routes", () => {
         "people.households": false,
         "module.engagement": false,
         "groups.basic": false,
+        "module.giving": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1658,6 +1721,7 @@ describe("access routes", () => {
         "people.households": true,
         "module.engagement": false,
         "groups.basic": false,
+        "module.giving": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1678,6 +1742,7 @@ describe("access routes", () => {
         "people.households": false,
         "module.engagement": true,
         "groups.basic": false,
+        "module.giving": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1698,7 +1763,33 @@ describe("access routes", () => {
         "people.households": false,
         "module.engagement": false,
         "groups.basic": true,
+        "module.giving": false,
       });
+
+      entitlementGuard.checkEntitlement.mockImplementation(
+        async (_deps: unknown, _scope: unknown, key: string) => key === "module.giving",
+      );
+      const resEnt5 = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      const dataEnt5 = (await resEnt5.json()) as CapabilitiesResponse;
+      expect(dataEnt5.entitlements).toEqual({
+        "people.directory": false,
+        "people.households": false,
+        "module.engagement": false,
+        "groups.basic": false,
+        "module.giving": true,
+      });
+      expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
+        expect.anything(),
+        { orgId: ORG, communityId: COMMUNITY },
+        "module.giving",
+      );
     });
 
     it("pin 38: reports groups.manage, groups.export and groups.basic true for community_admin with entitlement and false for staff without entitlement", async () => {

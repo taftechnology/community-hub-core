@@ -152,7 +152,7 @@ describe("custom roles", () => {
           key: "refund_desk",
           name: "Refund Desk",
           description: "Invalid permission test",
-          permissions: ["giving.refund"],
+          permissions: ["giving.delete"],
           actorUserId: owner,
         }),
       ).rejects.toMatchObject({ code: "invalid_permission" });
@@ -962,6 +962,50 @@ describe("custom roles", () => {
           name: "Bad Event Desk",
           description: "Unknown verb",
           permissions: ["events.delete"],
+          actorUserId: owner,
+        }),
+      ).rejects.toMatchObject({ code: "invalid_permission" });
+    });
+  });
+
+  it("giving: a custom role can hold the five giving permissions, and the CHECK refuses an unknown giving key", async () => {
+    await withParish("cr-giving-perms", async (tx) => {
+      const owner = newId();
+      await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+      const created = await createCustomRole(tx, {
+        now: NOW,
+        key: "treasurer",
+        name: "Treasurer",
+        description: "Looks after the parish giving",
+        permissions: [
+          "giving.view",
+          "giving.manage",
+          "giving.refund",
+          "giving.export",
+          "giving.settings",
+        ],
+        actorUserId: owner,
+      });
+      const rows = await tx<{ permission: string }[]>`
+        select permission
+        from app.custom_role_permissions
+        where custom_role_id = ${created.customRoleId}::uuid
+        order by permission
+      `;
+      expect(rows.map((row) => row.permission)).toEqual([
+        "giving.export",
+        "giving.manage",
+        "giving.refund",
+        "giving.settings",
+        "giving.view",
+      ]);
+      await expect(
+        createCustomRole(tx, {
+          now: NOW,
+          key: "treasurer_bad",
+          name: "Bad Treasurer",
+          description: "Unknown verb",
+          permissions: ["giving.delete"],
           actorUserId: owner,
         }),
       ).rejects.toMatchObject({ code: "invalid_permission" });

@@ -94,6 +94,23 @@ run "happy" {
   }
 
   assert {
+    condition = (
+      aws_secretsmanager_secret.giving.name == "ch-staging-giving" &&
+      aws_secretsmanager_secret.giving.kms_key_id == aws_kms_key.secrets.arn &&
+      aws_secretsmanager_secret.giving.region == "ap-southeast-2"
+    )
+    error_message = "giving secret name must be ch-staging-giving in ap-southeast-2 using the secrets KMS key"
+  }
+
+  assert {
+    condition = (
+      !strcontains(file("${path.module}/main.tf"), "\"aws_secretsmanager_secret_version\" \"giving\"") &&
+      !strcontains(file("${path.module}/main.tf"), "aws_secretsmanager_secret.giving.")
+    )
+    error_message = "giving secret must have no version resource"
+  }
+
+  assert {
     condition = one([
       for statement in jsondecode(aws_kms_key.secrets.policy).Statement : statement
       if statement.Sid == "SecretsManagerUse"
@@ -103,8 +120,9 @@ run "happy" {
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-platform-??????",
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-provision-owner-??????",
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-??????",
+      "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-??????",
     ]
-    error_message = "secrets key policy must bind exactly the five secret ARN patterns"
+    error_message = "secrets key policy must bind exactly the six secret ARN patterns"
   }
 }
 

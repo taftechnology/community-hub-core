@@ -4,9 +4,11 @@ import { cn } from "./lib/utils.js";
 
 export interface CheckboxProps extends React.ComponentProps<"input"> {
   label: React.ReactNode;
+  /** Keep the label for screen readers and take it off the screen. */
+  hideLabel?: boolean;
 }
 
-function Checkbox({ label, className, ...props }: CheckboxProps) {
+function Checkbox({ label, hideLabel = false, className, ...props }: CheckboxProps) {
   return (
     <label className="inline-flex items-center gap-2 cursor-pointer text-sm text-foreground touch:min-h-(--ch-size-touch) has-disabled:cursor-not-allowed has-disabled:text-muted-foreground">
       <input
@@ -18,7 +20,7 @@ function Checkbox({ label, className, ...props }: CheckboxProps) {
         )}
         {...props}
       />
-      <span>{label}</span>
+      <span className={hideLabel ? "sr-only" : undefined}>{label}</span>
     </label>
   );
 }

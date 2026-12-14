@@ -156,7 +156,11 @@ export { attachTag, createTag, detachTag, listPersonTags } from "../infrastructu
 export { openPersonFieldKeys } from "../infrastructure/person-keys.js";
 // Seal and open one value of a non-person row (a group's location) under the community key, with
 // the same field seal a person's fields use.
-export { openCommunityField, sealCommunityField } from "../infrastructure/community-field.js";
+export {
+  blindCommunityField,
+  openCommunityField,
+  sealCommunityField,
+} from "../infrastructure/community-field.js";
 // The one reader of a child's field. Only the Community Admin's View service imports it (pin 41).
 export {
   openMinorField,

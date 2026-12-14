@@ -281,6 +281,27 @@
       "when": 1797178304501,
       "tag": "0039_events",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797253588116,
+      "tag": "0040_giving",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797253593542,
+      "tag": "0041_giving_ops_audit",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1797253594166,
+      "tag": "0042_giving_rate_limits",
+      "breakpoints": true
     }
   ]
 }

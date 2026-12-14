@@ -53,6 +53,17 @@ export type ServiceEnv = {
   MAIL_FROM_ADDRESS?: string;
   SES_CONFIGURATION_SET?: string;
   BILLING_SECRET_ARN?: string;
+  /**
+   * The `${name}-giving` secret: JSON with `base_url`, `api_key`, `webhook_secret`, `return_origin` and `rate_limit_key` (see
+   * `parseGivingSecret` in `@community-hub/payments`). Only the ARN is in the environment; the
+   * values are read lazily from Secrets Manager on the first giving call, as billing's are.
+   */
+  GIVING_SECRET_ARN?: string;
+  /**
+   * Cloudflare Turnstile's secret key, injected as an ECS secret. Without it the public checkout
+   * answers 503 and takes no gift (it never skips the check).
+   */
+  TURNSTILE_SECRET?: string;
   ADMIN_ORIGIN?: string;
   OPS_STATIC_DIR?: string;
   /** Staging only: the domain whose mail the proof harness reads. */
@@ -103,6 +114,9 @@ const CONFIG_SET_NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
 const BILLING_SECRET_ARN =
   /^arn:aws:secretsmanager:ap-southeast-2:[0-9]{12}:secret:[^\s:]+-billing-[A-Za-z0-9]{6}$/;
+
+const GIVING_SECRET_ARN =
+  /^arn:aws:secretsmanager:ap-southeast-2:[0-9]{12}:secret:[^\s:]+-giving-[A-Za-z0-9]{6}$/;
 
 const BUCKET_NAME = /^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$/;
 const DISTRIBUTION_ID = /^E[A-Z0-9]{8,20}$/;
@@ -213,6 +227,13 @@ export function readServiceEnv(
     return { ok: false };
   }
 
+  const givingSecretArn = text(source, "GIVING_SECRET_ARN");
+  if (givingSecretArn !== undefined && !GIVING_SECRET_ARN.test(givingSecretArn)) {
+    return { ok: false };
+  }
+
+  const turnstileSecret = text(source, "TURNSTILE_SECRET");
+
   const proofInboxDomain = text(source, "PROOF_INBOX_DOMAIN");
   if (proofInboxDomain !== undefined) {
     if (hubEnv === "prod" || !PROOF_INBOX_DOMAIN.test(proofInboxDomain)) {
@@ -312,6 +333,14 @@ export function readServiceEnv(
 
   if (billingSecretArn !== undefined && adminOrigin !== undefined) {
     env.BILLING_SECRET_ARN = billingSecretArn;
+  }
+
+  if (givingSecretArn !== undefined) {
+    env.GIVING_SECRET_ARN = givingSecretArn;
+  }
+
+  if (turnstileSecret !== undefined) {
+    env.TURNSTILE_SECRET = turnstileSecret;
   }
 
   const opsStaticDir = text(source, "OPS_STATIC_DIR");

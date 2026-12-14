@@ -117,6 +117,7 @@ import {
 import { errorProp, NoticeAlert, useNotice } from "./notice.js";
 import { OrganisationBilling } from "./organisation-billing.js";
 import { errorCode, TICKET_PATTERN } from "./operator-form.js";
+import { GivingStripeEmails } from "./giving-stripe-emails.js";
 import { runPasskeyStep } from "./passkey-step.js";
 import type { SessionClient } from "./session.js";
 import { shortId } from "./short-id.js";
@@ -696,6 +697,7 @@ function CommunityCard({
 }: CardProps) {
   const label = nameOf(community.name, community.slug);
   const suspended = community.suspendedAt !== null;
+  const { canConfirmStripeEmailsOff } = useAuthState();
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
@@ -733,6 +735,15 @@ function CommunityCard({
           community={community}
           shared={shared}
           types={types}
+        />
+      )}
+      {canConfirmStripeEmailsOff === true && (
+        <GivingStripeEmails
+          communityId={community.id}
+          sessionClient={shared.sessionClient}
+          deps={shared.deps}
+          say={shared.say}
+          endSession={shared.endSession}
         />
       )}
       {caps.lifecycle && (

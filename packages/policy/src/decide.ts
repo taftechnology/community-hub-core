@@ -16,6 +16,11 @@ const CATALOGUE = [
   "notices.manage",
   "notices.approve",
   "events.manage",
+  "giving.view",
+  "giving.manage",
+  "giving.refund",
+  "giving.export",
+  "giving.settings",
 ] as const;
 
 const BILLING = ["billing.view", "billing.manage"] as const;
@@ -29,7 +34,7 @@ const BUNDLES: Record<string, readonly string[]> = {
   org_auditor: ["access.users.view", "access.roles.view", "entitlements.view", "billing.view"],
   community_admin: CATALOGUE,
   staff: ["access.users.view", "access.roles.view", "entitlements.view"],
-  finance: EMPTY,
+  finance: ["giving.view", "giving.manage", "giving.refund", "giving.export"],
   safeguarding_officer: ["people.restricted.read", "access.users.view"],
   volunteer_coordinator: ["access.users.view"],
   content_editor: ["service_times.manage", "bulletins.manage", "notices.manage", "events.manage"],

@@ -12,7 +12,7 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 
-import { openCommunityField, sealCommunityField } from "../public/index.js";
+import { blindCommunityField, openCommunityField, sealCommunityField } from "../public/index.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -179,5 +179,43 @@ describe("sealCommunityField and openCommunityField", () => {
         ).rejects.toThrow();
       }),
     );
+  });
+});
+
+describe("blindCommunityField", () => {
+  it("gives one index for one value, a different one for another, and none that is the plaintext", async () => {
+    const scope = await newScope();
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        const input = { purpose: "giving.donor_email", value: "donor@example.test" };
+        const first = await blindCommunityField(tx, kms, KEY_ARN, input);
+        const again = await blindCommunityField(tx, kms, KEY_ARN, input);
+        const other = await blindCommunityField(tx, kms, KEY_ARN, {
+          ...input,
+          value: "other@example.test",
+        });
+        const purpose = await blindCommunityField(tx, kms, KEY_ARN, {
+          ...input,
+          purpose: "people.email",
+        });
+        expect(first).toHaveLength(32);
+        expect(Buffer.from(first).equals(Buffer.from(again))).toBe(true);
+        expect(Buffer.from(first).equals(Buffer.from(other))).toBe(false);
+        expect(Buffer.from(first).equals(Buffer.from(purpose))).toBe(false);
+      }),
+    );
+  });
+
+  it("gives a different index for the same value in another community", async () => {
+    const first = await newScope();
+    const second = await newScope(first.orgId);
+    const input = { purpose: "giving.donor_email", value: "donor@example.test" };
+    const one = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, first, (tx) => blindCommunityField(tx, kms, KEY_ARN, input)),
+    );
+    const two = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, second, (tx) => blindCommunityField(tx, kms, KEY_ARN, input)),
+    );
+    expect(Buffer.from(one).equals(Buffer.from(two))).toBe(false);
   });
 });

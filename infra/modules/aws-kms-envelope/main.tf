@@ -379,6 +379,12 @@ resource "aws_iam_role_policy" "task_secrets" {
         Action   = ["secretsmanager:GetSecretValue"]
         Resource = var.billing_secret_arn
       },
+      {
+        Sid      = "ReadGivingSecret"
+        Effect   = "Allow"
+        Action   = ["secretsmanager:GetSecretValue"]
+        Resource = var.giving_secret_arn
+      },
     ]
   })
 }

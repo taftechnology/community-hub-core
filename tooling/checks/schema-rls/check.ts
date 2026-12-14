@@ -7,6 +7,8 @@ export type SchemaRlsViolation = {
   file: string;
   table: string;
   message: string;
+  /** The schema the table is in. Absent means `app`. */
+  schema?: "app" | "platform";
 };
 
 export type CheckResult = {
@@ -74,11 +76,22 @@ function tableRefPattern(tableName: string): RegExp {
   );
 }
 
+const CREATE_PLATFORM_TABLE =
+  /CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?(?:ONLY\s+)?(?:platform|"platform")\.("?[A-Za-z_][\w$]*"?)\s*\(/gi;
+
 function findAppTables(sql: string): { table: string; columnList: string }[] {
+  return findTables(sql, CREATE_APP_TABLE);
+}
+
+function findPlatformTables(sql: string): { table: string; columnList: string }[] {
+  return findTables(sql, CREATE_PLATFORM_TABLE);
+}
+
+function findTables(sql: string, pattern: RegExp): { table: string; columnList: string }[] {
   const tables: { table: string; columnList: string }[] = [];
-  CREATE_APP_TABLE.lastIndex = 0;
+  pattern.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = CREATE_APP_TABLE.exec(sql)) !== null) {
+  while ((match = pattern.exec(sql)) !== null) {
     const rawName = match[1];
     if (rawName === undefined) {
       continue;
@@ -108,6 +121,19 @@ function validateSqlFile(filePath: string, root: string, sql: string): SchemaRls
         file: relFile,
         table,
         message: "app-schema table must have FORCE ROW LEVEL SECURITY",
+      });
+    }
+  }
+
+  // Identity and platform tables are region-scoped: they have no org_id (AGENTS.md section 1,
+  // rule 2). A platform table with one would be tenant data outside row-level security.
+  for (const { table, columnList } of findPlatformTables(sql)) {
+    if (tableHasOrgId(columnList)) {
+      violations.push({
+        file: relFile,
+        table,
+        message: "platform-schema table must not define org_id",
+        schema: "platform",
       });
     }
   }

@@ -17,6 +17,7 @@ import {
   Lock,
   LogOut,
   Menu,
+  Receipt,
   Shield,
   Tag,
 } from "lucide-react";
@@ -51,6 +52,7 @@ import {
   OPERATORS_HEADING,
   OPERATORS_ROLE_NAMES,
   ROLE_BADGE_PREFIX,
+  GIVING_RECEIPT_NAV_LABEL,
   PRICES_HEADING,
   RESET_HEADING,
   SESSION_ENDED_MESSAGE,
@@ -75,6 +77,7 @@ import { Organisation } from "./organisation.js";
 import { CommunityTypes } from "./community-types.js";
 import { Operators } from "./operators.js";
 import { Audit } from "./audit.js";
+import { GivingReceiptWording } from "./giving-receipt-wording.js";
 import { PlansAndPrices } from "./plans-and-prices.js";
 import { SupportInbox } from "./support-inbox.js";
 import { SupportRequest } from "./support-request.js";
@@ -167,6 +170,22 @@ function billingCapsFrom(body: unknown): BillingCaps {
 
 const NO_BILLING: BillingCaps = { view: false, edit: false };
 
+// Giving: the default receipt wording is read by `platform_admin` and `platform_support`, and
+// changed, like the Stripe-emails step, by `platform_admin` alone.
+type GivingCaps = { viewReceipt: boolean; editReceipt: boolean; stripeEmailsOff: boolean };
+
+const NO_GIVING: GivingCaps = { viewReceipt: false, editReceipt: false, stripeEmailsOff: false };
+
+function givingCapsFrom(body: unknown): GivingCaps {
+  return {
+    viewReceipt:
+      grants(body, ADMIN_ROLE, "ops.giving.receipt_default.view") ||
+      grants(body, SUPPORT_ROLE, "ops.giving.receipt_default.view"),
+    editReceipt: grants(body, ADMIN_ROLE, "ops.giving.receipt_default.edit"),
+    stripeEmailsOff: grants(body, ADMIN_ROLE, "ops.giving.stripe_emails_off"),
+  };
+}
+
 // Support requests belong to `platform_admin` and `platform_support`, and only while the switch is
 // on: `GET /v1/ops/me` carries `supportRequests`, and anything but `true` hides them.
 function canViewSupportFrom(body: unknown): boolean {
@@ -212,6 +231,7 @@ function activeIdFor(pathname: string): string | undefined {
   const table: Array<[string, string]> = [
     ["/community-types", "community-types"],
     ["/billing/prices", "prices"],
+    ["/giving/receipt-wording", "giving-receipt"],
     ["/support", "support"],
     ["/second-factor-reset", "reset"],
     ["/second-factor-setup-code", "setup-code"],
@@ -331,6 +351,23 @@ function AuditRoute() {
   return <Audit />;
 }
 
+function GivingReceiptRoute({ deps }: { deps: OpsDeps }) {
+  const { status, canViewGivingReceipt } = useAuthState();
+
+  if (status === "signed-out") {
+    return <Navigate to="/sign-in" replace />;
+  }
+  // An operator without the permission never sees the screen; they land on the directory.
+  if (canViewGivingReceipt === undefined) {
+    return null;
+  }
+  if (!canViewGivingReceipt) {
+    return <Navigate to="/" replace />;
+  }
+
+  return <GivingReceiptWording deps={deps} />;
+}
+
 function PricesRoute({ deps }: { deps: OpsDeps }) {
   const { status, canViewBilling } = useAuthState();
 
@@ -406,6 +443,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   const [communityCaps, setCommunityCaps] = useState<CommunityCaps | undefined>(undefined);
   const [operatorCaps, setOperatorCaps] = useState<OperatorCaps | undefined>(undefined);
   const [billingCaps, setBillingCaps] = useState<BillingCaps | undefined>(undefined);
+  const [givingCaps, setGivingCaps] = useState<GivingCaps | undefined>(undefined);
   const [canViewSupport, setCanViewSupport] = useState<boolean | undefined>(undefined);
   const [roles, setRoles] = useState<string[] | undefined>(undefined);
   const [pageTitle, setPageTitle] = useState<string | undefined>(undefined);
@@ -428,6 +466,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       setCommunityCaps(communityCapsFrom(res.body));
       setOperatorCaps(operatorCapsFrom(res.body));
       setBillingCaps(billingCapsFrom(res.body));
+      setGivingCaps(givingCapsFrom(res.body));
       setCanViewSupport(canViewSupportFrom(res.body));
       setRoles(rolesFrom(res.body));
       setStatus("signed-in");
@@ -457,6 +496,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     setCommunityCaps(undefined);
     setOperatorCaps(undefined);
     setBillingCaps(undefined);
+    setGivingCaps(undefined);
     setCanViewSupport(undefined);
     setRoles(undefined);
     setDrawerOpen(false);
@@ -478,6 +518,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         communityCaps !== undefined &&
         operatorCaps !== undefined &&
         billingCaps !== undefined &&
+        givingCaps !== undefined &&
         canViewSupport !== undefined &&
         roles !== undefined)
     ) {
@@ -492,6 +533,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         setCommunityCaps(ok ? communityCapsFrom(res.body) : communityCapsFrom(undefined));
         setOperatorCaps(ok ? operatorCapsFrom(res.body) : NO_OPERATOR_CAPS);
         setBillingCaps(ok ? billingCapsFrom(res.body) : NO_BILLING);
+        setGivingCaps(ok ? givingCapsFrom(res.body) : NO_GIVING);
         setCanViewSupport(ok && canViewSupportFrom(res.body));
         setRoles(ok ? rolesFrom(res.body) : []);
       }
@@ -506,6 +548,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     communityCaps,
     operatorCaps,
     billingCaps,
+    givingCaps,
     canViewSupport,
     roles,
     sessionClient,
@@ -553,6 +596,9 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       operatorCaps,
       canViewBilling: billingCaps?.view,
       canEditBilling: billingCaps?.edit,
+      canViewGivingReceipt: givingCaps?.viewReceipt,
+      canEditGivingReceipt: givingCaps?.editReceipt,
+      canConfirmStripeEmailsOff: givingCaps?.stripeEmailsOff,
       canViewSupport,
     }),
     [
@@ -568,6 +614,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       communityCaps,
       operatorCaps,
       billingCaps,
+      givingCaps,
       canViewSupport,
     ],
   );
@@ -603,6 +650,17 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
             href: "/billing/prices",
             heading: "Communities" as const,
             icon: <Tag className="size-4 shrink-0" aria-hidden="true" />,
+          },
+        ]
+      : []),
+    ...(givingCaps?.viewReceipt === true
+      ? [
+          {
+            id: "giving-receipt",
+            label: GIVING_RECEIPT_NAV_LABEL,
+            href: "/giving/receipt-wording",
+            heading: "Communities" as const,
+            icon: <Receipt className="size-4 shrink-0" aria-hidden="true" />,
           },
         ]
       : []),
@@ -842,6 +900,10 @@ export function createOpsRouter(deps: OpsDeps) {
         {
           path: "/audit",
           element: <AuditRoute />,
+        },
+        {
+          path: "/giving/receipt-wording",
+          element: <GivingReceiptRoute deps={deps} />,
         },
         {
           path: "/billing/prices",

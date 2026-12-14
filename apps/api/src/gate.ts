@@ -17,9 +17,12 @@ export type GateRoute = {
   surface: Surface;
   billing: BillingMarking;
   handle: (request: Request, context: RouteContext) => Response | Promise<Response>;
-  largeBody?: "webhooks" | "content" | "bulletin" | "support" | "notice" | "event";
+  largeBody?: "webhooks" | "content" | "bulletin" | "support" | "notice" | "event" | "giving";
   static?: true;
 };
+
+// The one route with a path parameter: the public thank-you read, by Stripe's session id.
+export const PUBLIC_CHECKOUT_READ = "/v1/public/giving/checkouts/{session_id}";
 
 export class RoutesRejected extends Error {
   readonly code = "routes" as const;
@@ -90,7 +93,8 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
       !(
         (route.largeBody === "webhooks" &&
           route.method === "POST" &&
-          route.pattern === "/v1/stripe/webhook") ||
+          (route.pattern === "/v1/stripe/webhook" ||
+            route.pattern === "/v1/webhooks/giving/stripe")) ||
         (route.largeBody === "content" &&
           route.method === "POST" &&
           route.pattern === "/v1/engagement/service-times/save") ||
@@ -109,8 +113,19 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
         (route.largeBody === "event" &&
           route.method === "POST" &&
           (route.pattern === "/v1/engagement/events/create" ||
-            route.pattern === "/v1/engagement/events/update"))
+            route.pattern === "/v1/engagement/events/update")) ||
+        (route.largeBody === "giving" &&
+          route.method === "POST" &&
+          route.surface === "tenant" &&
+          (route.pattern === "/v1/giving/campaigns/create" ||
+            route.pattern === "/v1/giving/campaigns/update"))
       )
+    ) {
+      throw new RoutesRejected();
+    }
+    if (
+      route.pattern.includes("{") &&
+      !(route.method === "GET" && route.pattern === PUBLIC_CHECKOUT_READ)
     ) {
       throw new RoutesRejected();
     }
@@ -209,7 +224,13 @@ export function createGate(options: {
   function match(request: Request): GateRoute | undefined {
     const pathname = new URL(request.url).pathname;
     return options.routes.find(
-      (route) => route.method === request.method && route.pattern === pathname,
+      (route) =>
+        route.method === request.method &&
+        (route.pattern === pathname ||
+          (route.pattern === PUBLIC_CHECKOUT_READ &&
+            pathname.startsWith(PUBLIC_CHECKOUT_READ.slice(0, PUBLIC_CHECKOUT_READ.indexOf("{"))) &&
+            !pathname.slice(PUBLIC_CHECKOUT_READ.indexOf("{")).includes("/") &&
+            pathname.length > PUBLIC_CHECKOUT_READ.indexOf("{"))),
     );
   }
 

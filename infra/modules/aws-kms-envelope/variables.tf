@@ -89,3 +89,8 @@ variable "billing_secret_arn" {
   type        = string
   description = "ARN of the billing secret. The task role gets secretsmanager:GetSecretValue on this ARN."
 }
+
+variable "giving_secret_arn" {
+  type        = string
+  description = "ARN of the giving secret. The task role gets secretsmanager:GetSecretValue on this ARN."
+}

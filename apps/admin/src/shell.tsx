@@ -19,6 +19,10 @@ import { ShellLayout } from "./shell-layout";
 import { AllContactsPage } from "./all-contacts";
 import { FamilyRecordsPage } from "./family-records";
 import { GroupPage, GroupsPage } from "./groups";
+import { CampaignsPage } from "./giving/campaigns";
+import { DonationsPage } from "./giving/donations";
+import { FinancePage } from "./giving/finance";
+import { GivingSettingsPage } from "./giving/giving-settings";
 import { SignInPage } from "./sign-in";
 import { SupportRequestPage } from "./support-request";
 import { GeneralSettingsPage } from "./general-settings";
@@ -141,6 +145,10 @@ export const router = createBrowserRouter([
       { path: "engagement/bulletins", element: <BulletinsPage /> },
       { path: "engagement/events", element: <EventsPage /> },
       { path: "engagement/notices", element: <NoticesPage /> },
+      { path: "giving/campaigns", element: <CampaignsPage /> },
+      { path: "giving/donations", element: <DonationsPage /> },
+      { path: "giving/finance", element: <FinancePage /> },
+      { path: "giving/settings", element: <GivingSettingsPage /> },
     ],
   },
 ]);

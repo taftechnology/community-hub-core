@@ -20,6 +20,14 @@ describe("Checkbox", () => {
     expect(label?.textContent).toContain("Subscribe to newsletter");
   });
 
+  it("keeps the accessible name but hides the text when hideLabel is set", () => {
+    render(<Checkbox label="Select row" hideLabel />);
+    const checkbox = screen.getByRole("checkbox", { name: "Select row" });
+    const text = checkbox.closest("label")?.querySelector("span");
+    expect(text?.textContent).toBe("Select row");
+    expect(text?.classList.contains("sr-only")).toBe(true);
+  });
+
   it("has 18px sizing and accent-primary utility", () => {
     render(<Checkbox label="Option" />);
     const checkbox = screen.getByRole("checkbox", { name: "Option" });

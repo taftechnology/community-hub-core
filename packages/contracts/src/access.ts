@@ -183,6 +183,11 @@ export const CAPABILITIES_PERMISSIONS = [
   "notices.manage",
   "notices.approve",
   "events.manage",
+  "giving.view",
+  "giving.manage",
+  "giving.refund",
+  "giving.export",
+  "giving.settings",
 ] as const;
 
 export const CAPABILITIES_ENTITLEMENTS = [
@@ -190,6 +195,7 @@ export const CAPABILITIES_ENTITLEMENTS = [
   "people.households",
   "module.engagement",
   "groups.basic",
+  "module.giving",
 ] as const;
 
 export type CapabilityPermission = (typeof CAPABILITIES_PERMISSIONS)[number];
@@ -218,6 +224,11 @@ export const capabilitiesResponse = z
         "notices.manage": z.boolean(),
         "notices.approve": z.boolean(),
         "events.manage": z.boolean(),
+        "giving.view": z.boolean(),
+        "giving.manage": z.boolean(),
+        "giving.refund": z.boolean(),
+        "giving.export": z.boolean(),
+        "giving.settings": z.boolean(),
       })
       .strict(),
     entitlements: z
@@ -226,6 +237,7 @@ export const capabilitiesResponse = z
         "people.households": z.boolean(),
         "module.engagement": z.boolean(),
         "groups.basic": z.boolean(),
+        "module.giving": z.boolean(),
       })
       .strict(),
     roles: z

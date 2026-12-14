@@ -1,0 +1,242 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  givingCheckoutBody,
+  givingCheckoutReadQuery,
+  givingCheckoutReadResponse,
+  givingCheckoutSessionId,
+  givingCampaignsCollectionItem,
+  givingCampaignsCreateBody,
+  givingCampaignsDeleteBody,
+  givingCampaignsGetBody,
+  givingCampaignsListBody,
+  givingCampaignsUpdateBody,
+  givingSettingsResponse,
+  givingSettingsSaveBody,
+} from "./giving.js";
+
+const ID = "00000000-0000-4000-8000-000000000001";
+
+const item = {
+  id: ID,
+  slug: "roof-appeal",
+  title: "Roof appeal",
+  description: "Fix the roof.",
+  presetAmountsCents: [2500],
+  allowRecurring: false,
+  splits: [{ name: "Tiles" }],
+  startDate: null,
+  endDate: null,
+  state: "active",
+} as const;
+
+const form = {
+  communitySlug: "st-marys",
+  title: "Roof appeal",
+  description: "Fix the roof.",
+  status: "active",
+  presetAmountsCents: [2500],
+  allowRecurring: false,
+  showGoal: true,
+  showRaised: true,
+  splits: [],
+} as const;
+
+describe("giving.campaigns collection item contract", () => {
+  it("is strict: stored status, author, deleted time and donor fields are refused", () => {
+    expect(givingCampaignsCollectionItem.safeParse(item).success).toBe(true);
+    for (const extra of [
+      "status",
+      "authorUserId",
+      "author",
+      "deletedAt",
+      "orgId",
+      "communityId",
+      "donorName",
+      "donorEmail",
+      "createdAt",
+    ]) {
+      expect(givingCampaignsCollectionItem.safeParse({ ...item, [extra]: "x" }).success).toBe(
+        false,
+      );
+    }
+  });
+
+  it("allows the goal and the amount raised, which the projection adds only when shown", () => {
+    expect(
+      givingCampaignsCollectionItem.safeParse({ ...item, goalCents: 1000, raisedCents: 10 })
+        .success,
+    ).toBe(true);
+  });
+
+  it("allows only the two states a campaign that takes gifts can be in", () => {
+    expect(givingCampaignsCollectionItem.safeParse({ ...item, state: "completed" }).success).toBe(
+      true,
+    );
+    for (const state of ["ended", "inactive", "deleted"]) {
+      expect(givingCampaignsCollectionItem.safeParse({ ...item, state }).success).toBe(false);
+    }
+  });
+});
+
+describe("giving campaign admin bodies", () => {
+  it("accept the form and refuse any field the server decides", () => {
+    expect(givingCampaignsCreateBody.safeParse(form).success).toBe(true);
+    for (const extra of [
+      "slug",
+      "authorUserId",
+      "orgId",
+      "communityId",
+      "raisedCents",
+      "deletedAt",
+    ]) {
+      expect(givingCampaignsCreateBody.safeParse({ ...form, [extra]: "x" }).success).toBe(false);
+    }
+  });
+
+  it("refuse a preset outside A$1 to A$100,000, nine presets and nine splits", () => {
+    expect(givingCampaignsCreateBody.safeParse({ ...form, presetAmountsCents: [99] }).success).toBe(
+      false,
+    );
+    expect(
+      givingCampaignsCreateBody.safeParse({ ...form, presetAmountsCents: [10_000_001] }).success,
+    ).toBe(false);
+    expect(
+      givingCampaignsCreateBody.safeParse({
+        ...form,
+        presetAmountsCents: Array.from({ length: 9 }, (_, i) => 100 + i),
+      }).success,
+    ).toBe(false);
+    expect(
+      givingCampaignsCreateBody.safeParse({
+        ...form,
+        splits: Array.from({ length: 9 }, (_, i) => ({ name: `S${i}` })),
+      }).success,
+    ).toBe(false);
+  });
+
+  it("refuse an end date before the start date and a goal over A$10,000,000", () => {
+    expect(
+      givingCampaignsCreateBody.safeParse({
+        ...form,
+        startDate: "2026-12-10",
+        endDate: "2026-12-09",
+      }).success,
+    ).toBe(false);
+    expect(givingCampaignsCreateBody.safeParse({ ...form, goalCents: 1_000_000_001 }).success).toBe(
+      false,
+    );
+  });
+
+  it("need the version for update, and an id for get and delete", () => {
+    expect(givingCampaignsUpdateBody.safeParse({ ...form, id: ID }).success).toBe(false);
+    expect(
+      givingCampaignsUpdateBody.safeParse({
+        ...form,
+        id: ID,
+        expectedUpdatedAt: "2026-12-14T02:00:00.000Z",
+      }).success,
+    ).toBe(true);
+    expect(givingCampaignsGetBody.safeParse({ communitySlug: "a", id: ID }).success).toBe(true);
+    expect(givingCampaignsDeleteBody.safeParse({ communitySlug: "a", id: "nope" }).success).toBe(
+      false,
+    );
+  });
+
+  it("limit the list's page and status", () => {
+    expect(givingCampaignsListBody.safeParse({ communitySlug: "a", page: 0 }).success).toBe(false);
+    expect(givingCampaignsListBody.safeParse({ communitySlug: "a", status: "gone" }).success).toBe(
+      false,
+    );
+    expect(
+      givingCampaignsListBody.safeParse({ communitySlug: "a", status: "ended", page: 2 }).success,
+    ).toBe(true);
+  });
+});
+
+describe("giving settings bodies", () => {
+  const save = {
+    communitySlug: "st-marys",
+    legalName: "St Mary's",
+    abn: "51 824 753 556",
+    isDgr: false,
+    receiptPrefix: "R",
+    useDefaultWording: true,
+    wording: null,
+  };
+
+  it("take the ABN with spaces removed and refuse a platform fee or any extra field", () => {
+    const parsed = givingSettingsSaveBody.parse(save);
+    expect(parsed.abn).toBe("51824753556");
+    expect(givingSettingsSaveBody.safeParse({ ...save, fee: { type: "none" } }).success).toBe(
+      false,
+    );
+    expect(givingSettingsSaveBody.safeParse({ ...save, providerAccountId: "acct_1" }).success).toBe(
+      false,
+    );
+  });
+
+  it("refuse a short ABN, a bad prefix and over-long wording", () => {
+    expect(givingSettingsSaveBody.safeParse({ ...save, abn: "1234" }).success).toBe(false);
+    expect(givingSettingsSaveBody.safeParse({ ...save, receiptPrefix: "has space" }).success).toBe(
+      false,
+    );
+    expect(givingSettingsSaveBody.safeParse({ ...save, wording: "w".repeat(4001) }).success).toBe(
+      false,
+    );
+  });
+
+  it("answer without any provider account id or secret", () => {
+    const keys = Object.keys(givingSettingsResponse.shape);
+    expect(keys).not.toContain("providerAccountId");
+    expect(keys).toContain("paymentsReady");
+  });
+});
+
+describe("giving public checkout contracts", () => {
+  const good = {
+    community: "11111111-1111-4111-8111-111111111111",
+    campaign: "roof-appeal",
+    amount_cents: 5000,
+    frequency: "once",
+    anonymous: false,
+    turnstile_token: "token",
+    return_path: "/give/thanks",
+  };
+
+  it("accepts a body with a same-site path and optional splits", () => {
+    expect(givingCheckoutBody.safeParse(good).success).toBe(true);
+    expect(
+      givingCheckoutBody.safeParse({ ...good, splits: [{ name: "Tiles", cents: 5000 }] }).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    { return_path: "https://evil.example.test/" },
+    { return_path: "//evil.example.test/" },
+    { return_path: "/ok?x=1" },
+    { frequency: "day" },
+    { amount_cents: 50.5 },
+    { donor_email: "x@example.test" },
+    { community: "nope" },
+  ])("refuses %j", (change) => {
+    expect(givingCheckoutBody.safeParse({ ...good, ...change }).success).toBe(false);
+  });
+
+  it("answers the thank-you read with four fields and no personal one", () => {
+    const answer = { status: "paid", amount_cents: 100, campaign_title: null, frequency: "once" };
+    expect(givingCheckoutReadResponse.safeParse(answer).success).toBe(true);
+    expect(givingCheckoutReadResponse.safeParse({ ...answer, donor_name: "x" }).success).toBe(
+      false,
+    );
+    expect(Object.keys(givingCheckoutReadResponse.shape).sort()).toEqual([
+      "amount_cents",
+      "campaign_title",
+      "frequency",
+      "status",
+    ]);
+    expect(givingCheckoutSessionId.safeParse("cs_test_abc123").success).toBe(true);
+    expect(givingCheckoutSessionId.safeParse("bad id").success).toBe(false);
+    expect(givingCheckoutReadQuery.safeParse({ community: good.community }).success).toBe(true);
+  });
+});

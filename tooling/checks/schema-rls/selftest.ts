@@ -6,7 +6,7 @@ import { check } from "./check.js";
 const fixturesDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "fixtures");
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 
-const mustFail = ["no-org-id", "rls-not-forced"] as const;
+const mustFail = ["no-org-id", "rls-not-forced", "platform-org-id"] as const;
 const mustPass = ["valid"] as const;
 
 describe("schema-rls check fixtures", () => {

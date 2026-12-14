@@ -50,6 +50,15 @@ describe("core.tenancy manifest", () => {
         "community_suspension_events.reason": "internal",
         "community_suspension_events.operator_user_id": "internal",
         "community_suspension_events.occurred_at": "internal",
+        "giving_accounts.provider_account_id": "internal",
+        "giving_accounts.community_id": "internal",
+        "giving_accounts.stripe_emails_off_confirmed_at": "internal",
+        "giving_accounts.stripe_emails_off_confirmed_by": "internal",
+        "giving_accounts.created_at": "internal",
+        "giving_receipt_default.singleton": "internal",
+        "giving_receipt_default.wording": "internal",
+        "giving_receipt_default.updated_at": "internal",
+        "giving_receipt_default.updated_by": "internal",
       },
     });
   });

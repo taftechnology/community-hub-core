@@ -123,6 +123,10 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   listPersonTags: ["minor-refused", "a minor answers as a person that does not exist"],
   openPersonFieldKeys: ["minor-refused", "a minor's keys are never handed out"],
   sealCommunityField: ["writer", "seals one value of a non-person row; takes no person id"],
+  blindCommunityField: [
+    "writer",
+    "gives a community-scoped blind index for one value of a non-person row; takes no person id",
+  ],
   openCommunityField: ["adult-only", "opens one value of a non-person row; takes no person id"],
   readRosterNames: ["checked", "adults by name; a minor is only counted, or an id and a label"],
   visiblePersonIds: ["checked", "ids only; a minor's id only for a Community Admin"],
@@ -672,6 +676,12 @@ add("sealCommunityField", false, "", (x) =>
     label: "groups.group_location",
     rowId: x.t.adultId,
     value: "Sweep location",
+  }),
+);
+add("blindCommunityField", false, "", (x) =>
+  people.blindCommunityField(x.tx, x.kms, KEY_ARN, {
+    purpose: "giving.donor_email",
+    value: "sweep.donor@example.test",
   }),
 );
 add("openCommunityField", false, "", async (x) => {

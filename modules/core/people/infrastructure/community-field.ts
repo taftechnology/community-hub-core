@@ -1,4 +1,4 @@
-import type { KmsPort } from "@community-hub/crypto";
+import { blindIndex, type KmsPort } from "@community-hub/crypto";
 import type { AppTransaction } from "@community-hub/db";
 
 import { openField, seal } from "./person.js";
@@ -55,4 +55,22 @@ export async function openCommunityField(
     throw new Error("community key is missing");
   }
   return openField(input.bytes, keys.enc, input.rowId, await communityId(tx), input.label);
+}
+
+// A blind index of one value, under the community's own index key, so the same value gives the
+// same index only inside this community. The caller normalises the value first (for an email,
+// trimmed and lower-cased). The purpose names the column, for example "giving.donor_email".
+export async function blindCommunityField(
+  tx: AppTransaction,
+  kms: KmsPort,
+  keyArn: string,
+  input: { purpose: string; value: string },
+): Promise<Uint8Array> {
+  const keys = await communityFieldKeys(tx, kms, keyArn);
+  const mac: Uint8Array = await blindIndex(
+    keys.bidx,
+    input.purpose,
+    new TextEncoder().encode(input.value),
+  );
+  return mac;
 }

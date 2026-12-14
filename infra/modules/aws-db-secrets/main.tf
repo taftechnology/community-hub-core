@@ -57,6 +57,7 @@ resource "aws_kms_key" "secrets" {
               "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-platform-??????",
               "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-provision-owner-??????",
               "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-billing-??????",
+              "arn:aws:secretsmanager:ap-southeast-2:${var.aws_account_id}:secret:${var.name}-giving-??????",
             ]
           }
         }
@@ -106,6 +107,15 @@ resource "aws_secretsmanager_secret" "platform" {
 resource "aws_secretsmanager_secret" "billing" {
   region     = var.aws_region
   name       = "${var.name}-billing"
+  kms_key_id = aws_kms_key.secrets.arn
+  tags       = local.tags
+}
+
+# The GivingJar base URL, API key and Connect webhook signing secret, as JSON. It has no version
+# here: the project owner puts the value in after the apply, so no key ever enters state.
+resource "aws_secretsmanager_secret" "giving" {
+  region     = var.aws_region
+  name       = "${var.name}-giving"
   kms_key_id = aws_kms_key.secrets.arn
   tags       = local.tags
 }

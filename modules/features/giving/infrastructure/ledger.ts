@@ -1,0 +1,986 @@
+import type { Sql } from "postgres";
+
+import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+
+import { GivingError } from "../domain/error.js";
+import { mapAccountStatus, type AccountState, type Capability } from "../domain/settings.js";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const REFERENCE_RE = /^[A-Za-z0-9_.~-]{8,64}$/;
+const STRIPE_ID_RE = /^[A-Za-z0-9_]{1,255}$/;
+const EMAIL_MAX = 254;
+const NAME_MAX = 200;
+
+export const DONOR_NAME_LABEL = "giving.donations.donor_name";
+export const DONOR_EMAIL_LABEL = "giving.donations.donor_email";
+export const DONOR_EMAIL_PURPOSE = "giving.donor_email";
+
+export interface LedgerScope {
+  readonly orgId: string;
+  readonly communityId: string;
+}
+
+/**
+ * Seals and opens a donor's name and email under the community key, and makes the community-scoped
+ * blind index of the email. The composition root builds it from the people module's field helpers;
+ * the ledger never sees a key.
+ */
+export interface DonorSealer {
+  seal(
+    tx: AppTransaction,
+    input: { label: string; rowId: string; value: string },
+  ): Promise<Uint8Array>;
+  open(
+    tx: AppTransaction,
+    input: { label: string; rowId: string; bytes: Uint8Array },
+  ): Promise<string | null>;
+  index(tx: AppTransaction, input: { purpose: string; value: string }): Promise<Uint8Array>;
+}
+
+export interface LedgerPaymentRead {
+  readonly status: string;
+  readonly amountMinor: number;
+  readonly reference: string | null;
+  readonly subscriptionId: string | null;
+}
+
+/** What the ledger needs from the payment provider. The payments port satisfies it. */
+export interface LedgerProvider {
+  getPayment(accountRef: string, paymentIntentId: string): Promise<LedgerPaymentRead>;
+  refundPlatformFee(accountRef: string, paymentIntentId: string): Promise<void>;
+  getAccountStatus(accountRef: string): Promise<{
+    readonly charges: Capability;
+    readonly payouts: Capability;
+    readonly requirementsDue: number;
+  }>;
+}
+
+export interface PaidPayment {
+  readonly paymentId: string;
+  readonly donationId: string;
+  readonly reference: string;
+}
+
+export interface LedgerHooks {
+  /**
+   * Runs in the event's transaction each time a payment becomes paid (a one-off gift, the first
+   * payment of a recurring gift, or a later one). A throw rolls the whole event back.
+   */
+  readonly onPaid?: (tx: AppTransaction, scope: LedgerScope, paid: PaidPayment) => Promise<void>;
+}
+
+export interface Donor {
+  readonly name: string | null;
+  readonly email: string | null;
+}
+
+/** A provider event reduced to the fields the ledger reads. None of these is a Stripe status. */
+export type LedgerEvent =
+  | {
+      readonly kind: "session_completed";
+      readonly reference: string;
+      readonly mode: "payment" | "subscription";
+      readonly paid: boolean;
+      readonly amountCents: number;
+      readonly paymentIntentId: string | null;
+      readonly subscriptionId: string | null;
+      readonly donor: Donor;
+    }
+  | { readonly kind: "session_expired"; readonly reference: string }
+  | { readonly kind: "payment_failed"; readonly reference: string }
+  | {
+      readonly kind: "payment_succeeded";
+      readonly paymentIntentId: string;
+      /** The PaymentIntent's own `metadata.reference`: set for a one-off gift, null for a recurring one. */
+      readonly reference: string | null;
+      readonly amountCents: number;
+    }
+  | {
+      readonly kind: "invoice_failed";
+      readonly reference: string;
+      readonly subscriptionId: string | null;
+    }
+  | {
+      readonly kind: "subscription_updated";
+      readonly subscriptionId: string;
+      readonly reference: string | null;
+      readonly status: string;
+      readonly nextPaymentAt: Date | null;
+    }
+  | {
+      readonly kind: "subscription_deleted";
+      readonly subscriptionId: string;
+      readonly reference: string | null;
+    }
+  | {
+      readonly kind: "charge_refunded";
+      readonly paymentIntentId: string;
+      readonly refundedCents: number;
+      /** The charge's own id, kept as the refund id when the event lists none. */
+      readonly chargeId?: string | null;
+      /** The refunds the charge lists, oldest first, when the event carries them. */
+      readonly refunds?: readonly { readonly id: string; readonly amountCents: number }[];
+    }
+  | { readonly kind: "dispute_created"; readonly paymentIntentId: string }
+  | {
+      readonly kind: "dispute_closed";
+      readonly paymentIntentId: string;
+      readonly outcome: "won" | "lost" | "other";
+    }
+  | { readonly kind: "account_updated" };
+
+export interface LedgerEnvelope {
+  readonly eventId: string;
+  readonly type: string;
+  /** The connected account the event came from. */
+  readonly accountId: string;
+}
+
+/**
+ * `processed`: the effect and its event row committed. `replayed`: the event id was already
+ * recorded, nothing changed. `unmatched`: the community holds nothing the event is about, nothing
+ * was written.
+ */
+export type LedgerOutcome = "processed" | "replayed" | "unmatched";
+
+export interface LedgerRepository {
+  apply(scope: LedgerScope, envelope: LedgerEnvelope, event: LedgerEvent): Promise<LedgerOutcome>;
+}
+
+export interface LedgerRepositoryDeps {
+  readonly sql: Sql;
+  readonly now?: () => Date;
+  readonly sealer: DonorSealer;
+  readonly provider: LedgerProvider;
+  readonly hooks?: LedgerHooks;
+}
+
+type PaymentRow = {
+  id: string;
+  status: string;
+  amount_cents: number;
+  payment_intent_id: string | null;
+  reference: string;
+  purpose_id: string;
+};
+
+type DonationRow = {
+  id: string;
+  campaign_id: string;
+  frequency: "once" | "week" | "month" | "year";
+  recurring_id: string | null;
+  splits: unknown;
+  anonymous: boolean;
+  donor_name: Uint8Array | null;
+  donor_email: Uint8Array | null;
+};
+
+type Ctx = {
+  tx: AppTransaction;
+  scope: LedgerScope;
+  accountId: string;
+  now: Date;
+  deps: LedgerRepositoryDeps;
+};
+
+type Plan = { paymentId: string | null; run: () => Promise<void> };
+
+function assertScope(scope: LedgerScope): void {
+  if (!UUID_RE.test(scope.orgId) || !UUID_RE.test(scope.communityId)) {
+    throw new GivingError("invalid_input");
+  }
+}
+
+function normaliseEmail(value: string | null): string | null {
+  if (value === null) {
+    return null;
+  }
+  const email = value.trim().toLowerCase();
+  if (email.length === 0 || email.length > EMAIL_MAX || !email.includes("@")) {
+    return null;
+  }
+  return email;
+}
+
+function normaliseName(value: string | null): string | null {
+  if (value === null) {
+    return null;
+  }
+  const name = value.trim();
+  if (name.length === 0) {
+    return null;
+  }
+  return [...name].slice(0, NAME_MAX).join("");
+}
+
+async function paymentByReference(ctx: Ctx, reference: string): Promise<PaymentRow | null> {
+  if (!REFERENCE_RE.test(reference)) {
+    return null;
+  }
+  // The scope is the RLS scope, so a reference another community holds finds nothing here. The
+  // account check is the second line: a reference must belong to the account the event came from.
+  const rows = await ctx.tx<PaymentRow[]>`
+    select id, status, amount_cents, payment_intent_id, reference, purpose_id
+    from app.payments
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and reference = ${reference} and provider_account_id = ${ctx.accountId}
+    for update
+  `;
+  return rows[0] ?? null;
+}
+
+async function paymentByIntent(ctx: Ctx, intentId: string): Promise<PaymentRow | null> {
+  if (!STRIPE_ID_RE.test(intentId)) {
+    return null;
+  }
+  const rows = await ctx.tx<PaymentRow[]>`
+    select id, status, amount_cents, payment_intent_id, reference, purpose_id
+    from app.payments
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and payment_intent_id = ${intentId} and provider_account_id = ${ctx.accountId}
+    for update
+  `;
+  return rows[0] ?? null;
+}
+
+async function donationById(ctx: Ctx, donationId: string): Promise<DonationRow | null> {
+  const rows = await ctx.tx<DonationRow[]>`
+    select id, campaign_id, frequency, recurring_id, splits, anonymous, donor_name, donor_email
+    from app.donations
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and id = ${donationId}::uuid
+  `;
+  return rows[0] ?? null;
+}
+
+async function setIntent(ctx: Ctx, payment: PaymentRow, intentId: string | null): Promise<void> {
+  if (intentId === null || payment.payment_intent_id !== null || !STRIPE_ID_RE.test(intentId)) {
+    return;
+  }
+  await ctx.tx`
+    update app.payments set payment_intent_id = ${intentId}
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and id = ${payment.id}::uuid and payment_intent_id is null
+  `;
+}
+
+/**
+ * A decline does not close a Stripe Checkout session: the donor can try another card and pay. So a
+ * paid event settles a payment that is pending or failed. Expired, review, paid and the refund
+ * states are final here.
+ */
+function isSettleable(status: string): boolean {
+  return status === "pending" || status === "failed";
+}
+
+/**
+ * Moves a pending (or declined) payment to paid, unless the amount Stripe took differs from the amount core
+ * asked for: then it is held for review and is not counted (spec "Webhook").
+ */
+async function settle(
+  ctx: Ctx,
+  payment: PaymentRow,
+  intentId: string | null,
+  paidAmountCents: number,
+): Promise<void> {
+  const intent = intentId !== null && STRIPE_ID_RE.test(intentId) ? intentId : null;
+  if (paidAmountCents !== payment.amount_cents) {
+    await ctx.tx`
+      update app.payments
+      set status = 'review', review_reason = 'amount_mismatch',
+          payment_intent_id = coalesce(payment_intent_id, ${intent})
+      where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+        and id = ${payment.id}::uuid and status in ('pending', 'failed')
+    `;
+    return;
+  }
+  await ctx.tx`
+    update app.payments
+    set status = 'paid', settled_at = ${ctx.now},
+        payment_intent_id = coalesce(payment_intent_id, ${intent})
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and id = ${payment.id}::uuid and status in ('pending', 'failed')
+  `;
+  await ctx.deps.hooks?.onPaid?.(ctx.tx, ctx.scope, {
+    paymentId: payment.id,
+    donationId: payment.purpose_id,
+    reference: payment.reference,
+  });
+}
+
+/** The recurring row of a subscription, made if neither event made it yet. */
+async function ensureRecurring(
+  ctx: Ctx,
+  payment: PaymentRow,
+  donation: DonationRow,
+  subscriptionId: string | null,
+): Promise<string | null> {
+  const scopeWhere = ctx.tx`org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid`;
+  if (subscriptionId !== null && STRIPE_ID_RE.test(subscriptionId)) {
+    const found = await ctx.tx<{ id: string }[]>`
+      select id from app.giving_recurring
+      where ${scopeWhere} and provider_subscription_id = ${subscriptionId}
+      for update
+    `;
+    if (found[0] !== undefined) {
+      if (donation.recurring_id === null) {
+        await ctx.tx`
+          update app.donations set recurring_id = ${found[0].id}::uuid
+          where ${scopeWhere} and id = ${donation.id}::uuid and recurring_id is null
+        `;
+      }
+      return found[0].id;
+    }
+  }
+  if (donation.recurring_id !== null) {
+    if (subscriptionId !== null && STRIPE_ID_RE.test(subscriptionId)) {
+      await ctx.tx`
+        update app.giving_recurring set provider_subscription_id = ${subscriptionId}
+        where ${scopeWhere} and id = ${donation.recurring_id}::uuid
+          and provider_subscription_id is null
+      `;
+    }
+    return donation.recurring_id;
+  }
+  if (
+    subscriptionId === null ||
+    !STRIPE_ID_RE.test(subscriptionId) ||
+    donation.frequency === "once"
+  ) {
+    return null;
+  }
+  const id = newId();
+  await ctx.tx`
+    insert into app.giving_recurring (
+      org_id, community_id, id, campaign_id, provider_subscription_id, interval, amount_cents,
+      status
+    ) values (
+      ${ctx.scope.orgId}::uuid, ${ctx.scope.communityId}::uuid, ${id}::uuid,
+      ${donation.campaign_id}::uuid, ${subscriptionId}, ${donation.frequency},
+      ${payment.amount_cents}, 'active'
+    )
+  `;
+  await ctx.tx`
+    update app.donations set recurring_id = ${id}::uuid
+    where ${scopeWhere} and id = ${donation.id}::uuid
+  `;
+  return id;
+}
+
+/** Stores the donor on a donation that has none yet. The first stored details stand. */
+async function storeDonor(ctx: Ctx, donation: DonationRow, donor: Donor): Promise<void> {
+  if (donation.donor_name !== null || donation.donor_email !== null) {
+    return;
+  }
+  const name = normaliseName(donor.name);
+  const email = normaliseEmail(donor.email);
+  if (name === null && email === null) {
+    return;
+  }
+  const nameBytes =
+    name === null
+      ? null
+      : await ctx.deps.sealer.seal(ctx.tx, {
+          label: DONOR_NAME_LABEL,
+          rowId: donation.id,
+          value: name,
+        });
+  const emailBytes =
+    email === null
+      ? null
+      : await ctx.deps.sealer.seal(ctx.tx, {
+          label: DONOR_EMAIL_LABEL,
+          rowId: donation.id,
+          value: email,
+        });
+  const emailIndex =
+    email === null
+      ? null
+      : await ctx.deps.sealer.index(ctx.tx, { purpose: DONOR_EMAIL_PURPOSE, value: email });
+  await ctx.tx`
+    update app.donations
+    set donor_name = ${nameBytes}, donor_email = ${emailBytes}, donor_email_bidx = ${emailIndex}
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and id = ${donation.id}::uuid and donor_name is null and donor_email is null
+  `;
+}
+
+async function openDonor(ctx: Ctx, donation: DonationRow): Promise<Donor> {
+  const name =
+    donation.donor_name === null
+      ? null
+      : await ctx.deps.sealer.open(ctx.tx, {
+          label: DONOR_NAME_LABEL,
+          rowId: donation.id,
+          bytes: donation.donor_name,
+        });
+  const email =
+    donation.donor_email === null
+      ? null
+      : await ctx.deps.sealer.open(ctx.tx, {
+          label: DONOR_EMAIL_LABEL,
+          rowId: donation.id,
+          bytes: donation.donor_email,
+        });
+  return { name, email };
+}
+
+/** The donor details, stored on every donation of the recurring gift that still has none. */
+async function fillRecurringDonors(ctx: Ctx, recurringId: string, donor: Donor): Promise<void> {
+  const rows = await ctx.tx<DonationRow[]>`
+    select id, campaign_id, frequency, recurring_id, splits, anonymous, donor_name, donor_email
+    from app.donations
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and recurring_id = ${recurringId}::uuid and donor_name is null and donor_email is null
+  `;
+  for (const row of rows) {
+    await storeDonor(ctx, row, donor);
+  }
+}
+
+const RECURRING_STATUS: Record<string, "active" | "past_due" | "cancelled" | "pending"> = {
+  active: "active",
+  trialing: "active",
+  past_due: "past_due",
+  unpaid: "past_due",
+  canceled: "cancelled",
+  incomplete_expired: "cancelled",
+  incomplete: "pending",
+};
+
+async function recurringBySubscription(
+  ctx: Ctx,
+  subscriptionId: string,
+): Promise<{ id: string; status: string } | null> {
+  if (!STRIPE_ID_RE.test(subscriptionId)) {
+    return null;
+  }
+  const rows = await ctx.tx<{ id: string; status: string }[]>`
+    select id, status from app.giving_recurring
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and provider_subscription_id = ${subscriptionId}
+    for update
+  `;
+  return rows[0] ?? null;
+}
+
+async function setRecurringStatus(
+  ctx: Ctx,
+  recurringId: string,
+  status: "active" | "past_due" | "cancelled" | "pending",
+  nextPaymentAt: Date | null | undefined,
+): Promise<void> {
+  const where = ctx.tx`org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid and id = ${recurringId}::uuid`;
+  if (status === "cancelled") {
+    await ctx.tx`
+      update app.giving_recurring
+      set status = 'cancelled', cancelled_at = coalesce(cancelled_at, ${ctx.now}),
+          next_payment_at = null
+      where ${where}
+    `;
+    return;
+  }
+  // A late event never revives a cancelled gift.
+  await ctx.tx`
+    update app.giving_recurring
+    set status = ${status},
+        next_payment_at = ${nextPaymentAt === undefined ? ctx.tx`next_payment_at` : nextPaymentAt}
+    where ${where} and status <> 'cancelled'
+  `;
+}
+
+/** The recurring row and its payment for a subscription event, from the subscription or the reference. */
+async function locateRecurring(
+  ctx: Ctx,
+  subscriptionId: string,
+  reference: string | null,
+): Promise<{
+  recurringId: string | null;
+  paymentId: string | null;
+  made: () => Promise<string | null>;
+} | null> {
+  const existing = await recurringBySubscription(ctx, subscriptionId);
+  if (existing !== null) {
+    return { recurringId: existing.id, paymentId: null, made: async () => existing.id };
+  }
+  if (reference === null) {
+    return null;
+  }
+  const payment = await paymentByReference(ctx, reference);
+  if (payment === null) {
+    return null;
+  }
+  const donation = await donationById(ctx, payment.purpose_id);
+  if (donation === null) {
+    return null;
+  }
+  return {
+    recurringId: null,
+    paymentId: payment.id,
+    made: () => ensureRecurring(ctx, payment, donation, subscriptionId),
+  };
+}
+
+const handlers = {
+  async session_completed(ctx: Ctx, e: Extract<LedgerEvent, { kind: "session_completed" }>) {
+    const payment = await paymentByReference(ctx, e.reference);
+    if (payment === null) {
+      return null;
+    }
+    const donation = await donationById(ctx, payment.purpose_id);
+    if (donation === null) {
+      return null;
+    }
+    return {
+      paymentId: payment.id,
+      run: async () => {
+        if (e.mode === "subscription") {
+          // Records the donor and the subscription only. The first payment settles the gift.
+          const recurringId = await ensureRecurring(ctx, payment, donation, e.subscriptionId);
+          await storeDonor(ctx, donation, e.donor);
+          if (recurringId !== null) {
+            await fillRecurringDonors(ctx, recurringId, e.donor);
+          }
+          return;
+        }
+        await storeDonor(ctx, donation, e.donor);
+        if (isSettleable(payment.status) && e.paid) {
+          await settle(ctx, payment, e.paymentIntentId, e.amountCents);
+        } else {
+          await setIntent(ctx, payment, e.paymentIntentId);
+        }
+      },
+    };
+  },
+
+  async session_expired(ctx: Ctx, e: Extract<LedgerEvent, { kind: "session_expired" }>) {
+    const payment = await paymentByReference(ctx, e.reference);
+    if (payment === null) {
+      return null;
+    }
+    return {
+      paymentId: payment.id,
+      run: async () => {
+        await ctx.tx`
+          update app.payments set status = 'expired'
+          where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+            and id = ${payment.id}::uuid and status = 'pending'
+        `;
+      },
+    };
+  },
+
+  async payment_failed(ctx: Ctx, e: Extract<LedgerEvent, { kind: "payment_failed" }>) {
+    const payment = await paymentByReference(ctx, e.reference);
+    if (payment === null) {
+      return null;
+    }
+    return {
+      paymentId: payment.id,
+      run: async () => {
+        await ctx.tx`
+          update app.payments set status = 'failed'
+          where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+            and id = ${payment.id}::uuid and status = 'pending'
+        `;
+      },
+    };
+  },
+
+  async invoice_failed(ctx: Ctx, e: Extract<LedgerEvent, { kind: "invoice_failed" }>) {
+    const payment = await paymentByReference(ctx, e.reference);
+    if (payment === null) {
+      return null;
+    }
+    const donation = await donationById(ctx, payment.purpose_id);
+    if (donation === null) {
+      return null;
+    }
+    return {
+      paymentId: payment.id,
+      run: async () => {
+        const recurringId = await ensureRecurring(ctx, payment, donation, e.subscriptionId);
+        if (recurringId !== null) {
+          await setRecurringStatus(ctx, recurringId, "past_due", undefined);
+        }
+      },
+    };
+  },
+
+  async subscription_updated(ctx: Ctx, e: Extract<LedgerEvent, { kind: "subscription_updated" }>) {
+    const located = await locateRecurring(ctx, e.subscriptionId, e.reference);
+    if (located === null) {
+      return null;
+    }
+    const status = RECURRING_STATUS[e.status];
+    return {
+      paymentId: located.paymentId,
+      run: async () => {
+        const recurringId = await located.made();
+        if (recurringId !== null && status !== undefined) {
+          await setRecurringStatus(ctx, recurringId, status, e.nextPaymentAt);
+        }
+      },
+    };
+  },
+
+  async subscription_deleted(ctx: Ctx, e: Extract<LedgerEvent, { kind: "subscription_deleted" }>) {
+    const located = await locateRecurring(ctx, e.subscriptionId, e.reference);
+    if (located === null) {
+      return null;
+    }
+    return {
+      paymentId: located.paymentId,
+      run: async () => {
+        const recurringId = await located.made();
+        if (recurringId !== null) {
+          await setRecurringStatus(ctx, recurringId, "cancelled", null);
+        }
+      },
+    };
+  },
+
+  async oneOffPayment(
+    ctx: Ctx,
+    e: Extract<LedgerEvent, { kind: "payment_succeeded" }> & { reference: string },
+  ): Promise<Plan | null> {
+    // A one-off gift: the PaymentIntent carries the reference.
+    const payment = await paymentByReference(ctx, e.reference);
+    if (payment === null) {
+      return null;
+    }
+    return {
+      paymentId: payment.id,
+      run: async () => {
+        if (isSettleable(payment.status)) {
+          await settle(ctx, payment, e.paymentIntentId, e.amountCents);
+        } else {
+          await setIntent(ctx, payment, e.paymentIntentId);
+        }
+      },
+    };
+  },
+};
+
+function isUnknownPayment(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as { code: unknown }).code === "not_found"
+  );
+}
+
+/**
+ * A refund the service asked for but never saw answered stays pending until Stripe reports it.
+ * `charge.refunded` closes every pending row of the payment that Stripe's refunded total covers
+ * (the done rows plus that row, in creation order), and keeps Stripe's refund id when the event
+ * lists one.
+ */
+async function closePendingRefunds(
+  ctx: Ctx,
+  paymentId: string,
+  event: Extract<LedgerEvent, { kind: "charge_refunded" }>,
+): Promise<void> {
+  const rows = await ctx.tx<
+    { id: string; amount_cents: number; status: string; provider_refund_id: string | null }[]
+  >`
+    select id::text, amount_cents, status, provider_refund_id from app.payment_refunds
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and payment_id = ${paymentId}::uuid and status in ('pending', 'done')
+    order by created_at, id
+  `;
+  let covered = rows.reduce((sum, r) => (r.status === "done" ? sum + r.amount_cents : sum), 0);
+  const used = new Set(rows.map((r) => r.provider_refund_id).filter((id) => id !== null));
+  for (const row of rows) {
+    if (row.status !== "pending" || covered + row.amount_cents > event.refundedCents) {
+      continue;
+    }
+    const listed = (event.refunds ?? []).find(
+      (r) => r.amountCents === row.amount_cents && !used.has(r.id),
+    );
+    const providerId = listed?.id ?? `charge:${event.chargeId ?? paymentId}`;
+    used.add(providerId);
+    covered += row.amount_cents;
+    await ctx.tx`
+      update app.payment_refunds
+      set status = 'done', provider_refund_id = ${providerId}
+      where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+        and id = ${row.id}::uuid and status = 'pending'
+    `;
+  }
+}
+
+export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerRepository {
+  const now = deps.now ?? (() => new Date());
+
+  async function seen(scope: LedgerScope, eventId: string): Promise<boolean> {
+    return withAppTransaction(deps.sql, scope, async (tx) => {
+      const rows = await tx`
+        select 1 from app.payment_events
+        where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+          and provider_event_id = ${eventId}
+      `;
+      return rows.length > 0;
+    });
+  }
+
+  async function recurringPayment(
+    ctx: Ctx,
+    e: Extract<LedgerEvent, { kind: "payment_succeeded" }>,
+    read: LedgerPaymentRead | null,
+  ): Promise<Plan | null> {
+    if (
+      read === null ||
+      read.status !== "succeeded" ||
+      read.reference === null ||
+      read.subscriptionId === null
+    ) {
+      return null;
+    }
+    const existing = await paymentByIntent(ctx, e.paymentIntentId);
+    if (existing !== null) {
+      // Recorded already, under another event id. Nothing to add.
+      return { paymentId: existing.id, run: async () => undefined };
+    }
+    const base = await paymentByReference(ctx, read.reference);
+    if (base === null) {
+      return null;
+    }
+    const baseDonation = await donationById(ctx, base.purpose_id);
+    if (baseDonation === null) {
+      return null;
+    }
+    const subscriptionId = read.subscriptionId;
+    if (base.status === "pending" && base.payment_intent_id === null) {
+      // The first payment completes the gift's pending row.
+      return {
+        paymentId: base.id,
+        run: async () => {
+          await ensureRecurring(ctx, base, baseDonation, subscriptionId);
+          await settle(ctx, base, e.paymentIntentId, read.amountMinor);
+        },
+      };
+    }
+    if (read.amountMinor < 100 || read.amountMinor > 10_000_000) {
+      return null;
+    }
+    // A later payment: a new paid row and a new donation, with the donor copied from the first.
+    return {
+      paymentId: null,
+      run: async () => {
+        const recurringId = await ensureRecurring(ctx, base, baseDonation, subscriptionId);
+        const donor = await openDonor(ctx, baseDonation);
+        const paymentId = newId();
+        const donationId = newId();
+        const reference = `${base.reference}.${e.paymentIntentId}`.slice(0, 64);
+        await ctx.tx`
+          insert into app.payments (
+            org_id, community_id, id, reference, purpose, purpose_id, amount_cents, currency,
+            provider, provider_account_id, payment_intent_id, status, created_at, settled_at
+          ) values (
+            ${ctx.scope.orgId}::uuid, ${ctx.scope.communityId}::uuid, ${paymentId}::uuid,
+            ${reference}, 'donation', ${donationId}::uuid, ${read.amountMinor}, 'aud',
+            'givingjar', ${ctx.accountId}, ${e.paymentIntentId}, 'paid', ${ctx.now}, ${ctx.now}
+          )
+        `;
+        await ctx.tx`
+          insert into app.donations (
+            org_id, community_id, id, campaign_id, payment_id, frequency, recurring_id, splits,
+            anonymous
+          ) values (
+            ${ctx.scope.orgId}::uuid, ${ctx.scope.communityId}::uuid, ${donationId}::uuid,
+            ${baseDonation.campaign_id}::uuid, ${paymentId}::uuid, ${baseDonation.frequency},
+            ${recurringId}::uuid,
+            ${baseDonation.splits === null ? null : JSON.stringify(baseDonation.splits)}::text::jsonb,
+            ${baseDonation.anonymous}
+          )
+        `;
+        await storeDonor(
+          ctx,
+          {
+            id: donationId,
+            campaign_id: baseDonation.campaign_id,
+            frequency: baseDonation.frequency,
+            recurring_id: recurringId,
+            splits: baseDonation.splits,
+            anonymous: baseDonation.anonymous,
+            donor_name: null,
+            donor_email: null,
+          },
+          donor,
+        );
+        await deps.hooks?.onPaid?.(ctx.tx, ctx.scope, { paymentId, donationId, reference });
+      },
+    };
+  }
+
+  async function locate(
+    ctx: Ctx,
+    event: LedgerEvent,
+    read: LedgerPaymentRead | null,
+  ): Promise<Plan | null> {
+    switch (event.kind) {
+      case "session_completed":
+        return handlers.session_completed(ctx, event);
+      case "session_expired":
+        return handlers.session_expired(ctx, event);
+      case "payment_failed":
+        return handlers.payment_failed(ctx, event);
+      case "invoice_failed":
+        return handlers.invoice_failed(ctx, event);
+      case "subscription_updated":
+        return handlers.subscription_updated(ctx, event);
+      case "subscription_deleted":
+        return handlers.subscription_deleted(ctx, event);
+      case "payment_succeeded":
+        return event.reference === null
+          ? recurringPayment(ctx, event, read)
+          : handlers.oneOffPayment(ctx, { ...event, reference: event.reference });
+      case "charge_refunded": {
+        const payment = await paymentByIntent(ctx, event.paymentIntentId);
+        if (payment === null) {
+          return null;
+        }
+        return {
+          paymentId: payment.id,
+          run: async () => {
+            // Stripe's refunded total, so a refund made in the Stripe dashboard shows too. A lost
+            // dispute already counts as refunded in full.
+            const refunded =
+              payment.status === "dispute_lost"
+                ? payment.amount_cents
+                : Math.min(Math.max(event.refundedCents, 0), payment.amount_cents);
+            await ctx.tx`
+              update app.payments set refunded_cents = greatest(refunded_cents, ${refunded})
+              where org_id = ${ctx.scope.orgId}::uuid
+                and community_id = ${ctx.scope.communityId}::uuid
+                and id = ${payment.id}::uuid
+            `;
+            await closePendingRefunds(ctx, payment.id, event);
+          },
+        };
+      }
+      case "dispute_created": {
+        const payment = await paymentByIntent(ctx, event.paymentIntentId);
+        if (payment === null) {
+          return null;
+        }
+        return {
+          paymentId: payment.id,
+          run: async () => {
+            await ctx.tx`
+              update app.payments set status = 'disputed'
+              where org_id = ${ctx.scope.orgId}::uuid
+                and community_id = ${ctx.scope.communityId}::uuid
+                and id = ${payment.id}::uuid and status = 'paid'
+            `;
+          },
+        };
+      }
+      case "dispute_closed": {
+        const payment = await paymentByIntent(ctx, event.paymentIntentId);
+        if (payment === null) {
+          return null;
+        }
+        return {
+          paymentId: payment.id,
+          run: async () => {
+            const where = ctx.tx`org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid and id = ${payment.id}::uuid`;
+            if (event.outcome === "won") {
+              await ctx.tx`
+                update app.payments set status = 'paid'
+                where ${where} and status = 'disputed'
+              `;
+              return;
+            }
+            if (event.outcome === "lost" && payment.status !== "dispute_lost") {
+              // A lost dispute counts as refunded, and the platform fee goes back (api.md). The
+              // call is inside the transaction: if it fails the status change rolls back, and the
+              // retry makes the same call again under the same idempotency key.
+              await ctx.tx`
+                update app.payments
+                set status = 'dispute_lost', refunded_cents = amount_cents
+                where ${where}
+              `;
+              await ctx.deps.provider.refundPlatformFee(ctx.accountId, event.paymentIntentId);
+            }
+          },
+        };
+      }
+      case "account_updated": {
+        const rows = await ctx.tx<
+          { provider_account_id: string | null; account_status: AccountState }[]
+        >`
+          select provider_account_id, account_status from app.giving_settings
+          where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+          for update
+        `;
+        const stored = rows[0];
+        if (stored === undefined || stored.provider_account_id !== ctx.accountId) {
+          return null;
+        }
+        return {
+          paymentId: null,
+          run: async () => {
+            const status = await ctx.deps.provider.getAccountStatus(ctx.accountId);
+            const next = mapAccountStatus(status, stored.account_status);
+            await ctx.tx`
+              update app.giving_settings
+              set account_status = ${next}, requirements_due = ${status.requirementsDue}
+              where org_id = ${ctx.scope.orgId}::uuid
+                and community_id = ${ctx.scope.communityId}::uuid
+            `;
+          },
+        };
+      }
+    }
+  }
+
+  return {
+    async apply(scope, envelope, event) {
+      assertScope(scope);
+      if (envelope.eventId.length < 1 || envelope.eventId.length > 255) {
+        throw new GivingError("invalid_input");
+      }
+      let read: LedgerPaymentRead | null = null;
+      if (event.kind === "payment_succeeded" && event.reference === null) {
+        // A replay is answered before the provider is called.
+        if (await seen(scope, envelope.eventId)) {
+          return "replayed";
+        }
+        try {
+          read = await deps.provider.getPayment(envelope.accountId, event.paymentIntentId);
+        } catch (error) {
+          if (!isUnknownPayment(error)) {
+            throw error;
+          }
+        }
+      }
+      return withAppTransaction(deps.sql, scope, async (tx): Promise<LedgerOutcome> => {
+        const ctx: Ctx = { tx, scope, accountId: envelope.accountId, now: now(), deps };
+        const plan = await locate(ctx, event, read);
+        if (plan === null) {
+          return "unmatched";
+        }
+        // The event row and its effect commit together or not at all. The primary key makes two
+        // deliveries of one event wait for each other, and the second finds the row.
+        const inserted = await tx`
+          insert into app.payment_events (
+            org_id, community_id, payment_id, provider_event_id, type, received_at
+          ) values (
+            ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${plan.paymentId},
+            ${envelope.eventId}, ${envelope.type}, ${ctx.now}
+          )
+          on conflict (org_id, provider_event_id) do nothing
+          returning provider_event_id
+        `;
+        if (inserted.length === 0) {
+          return "replayed";
+        }
+        await plan.run();
+        return "processed";
+      });
+    },
+  };
+}
