@@ -297,6 +297,31 @@ describe("Donations", () => {
     expect(screen.getByRole("button", { name: "Delete selected" })).toBeTruthy();
   });
 
+  it("asks for the fresh second factor to delete a gift, then sends the delete once more when it passes", async () => {
+    let deletes = 0;
+    const api = installApi({
+      [LIST]: () => json(200, donationList([donationRow()])),
+      "/v1/giving/donations/delete": () =>
+        ++deletes === 1 ? json(403, { error: "fresh_required" }) : json(200, { deleted: 1 }),
+      "/v1/auth/second-factor": () => json(200, { totp: {}, passkeys: [] }),
+      "/v1/auth/second-factor/fresh": () => new Response(null, { status: 204 }),
+    });
+    renderGiving(<DonationsPage />, everything);
+    await communitiesLoaded();
+    await screen.findByRole("button", { name: "Ada Example" });
+    fireEvent.click(screen.getAllByRole("checkbox")[0]!);
+    fireEvent.click(screen.getByRole("button", { name: "Delete selected" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    expect(await screen.findByRole("heading", { name: "Confirm it's you" })).toBeTruthy();
+    fireEvent.change(await screen.findByLabelText("Authenticator code"), {
+      target: { value: "123456" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm" }));
+    expect(await screen.findByText("1 donation(s) deleted.")).toBeTruthy();
+    expect(api.count("/v1/giving/donations/delete")).toBe(2);
+  });
+
   it("names each row's checkbox for a screen reader without showing the name on screen", async () => {
     installApi({ [LIST]: () => json(200, donationList([donationRow()])) });
     renderGiving(<DonationsPage />, everything);

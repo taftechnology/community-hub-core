@@ -193,7 +193,6 @@ function DonationList({ slug, onOpen }: { slug: string; onOpen: (id: string) => 
   const [deleting, setDeleting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [dialogError, setDialogError] = useState<string | undefined>(undefined);
   const fresh = useFreshAction();
   const { state, reload } = useCall(
     `${BASE}/list`,
@@ -220,21 +219,26 @@ function DonationList({ slug, onOpen }: { slug: string; onOpen: (id: string) => 
     });
   }
 
-  async function remove(): Promise<void> {
-    setDialogError(undefined);
-    const outcome = await call(
-      `${BASE}/delete`,
-      { communitySlug: slug, ids: [...selected] },
-      isDeletedDonations,
-    );
-    if (outcome.kind === "ok") {
-      setDeleting(false);
-      setSelected(new Set());
-      setMessage(`${String(outcome.data.deleted)} donation(s) deleted.`);
-      reload();
-      return;
-    }
-    setDialogError(problemText(outcome, "The donations could not be deleted. Try again."));
+  function remove(): void {
+    setDeleting(false);
+    setMessage(null);
+    setProblem(null);
+    void fresh.start({
+      // A paid gift needs the second factor; a failed one does not, and the service decides.
+      reason: "Do this before you delete a paid gift.",
+      send: () =>
+        call(`${BASE}/delete`, { communitySlug: slug, ids: [...selected] }, isDeletedDonations),
+      done: (outcome) => {
+        if (outcome.kind === "ok") {
+          const deleted = isDeletedDonations(outcome.data) ? outcome.data.deleted : 0;
+          setSelected(new Set());
+          setMessage(`${String(deleted)} donation(s) deleted.`);
+          reload();
+        } else {
+          setProblem(problemText(outcome, "The donations could not be deleted. Try again."));
+        }
+      },
+    });
   }
 
   const rows = data?.donations ?? [];
@@ -334,7 +338,6 @@ function DonationList({ slug, onOpen }: { slug: string; onOpen: (id: string) => 
             type="button"
             variant="destructive"
             onClick={() => {
-              setDialogError(undefined);
               setDeleting(true);
             }}
           >
@@ -480,8 +483,7 @@ function DonationList({ slug, onOpen }: { slug: string; onOpen: (id: string) => 
         confirmLabel="Delete"
         cancelLabel="Cancel"
         tone="danger"
-        {...(dialogError !== undefined ? { error: dialogError } : {})}
-        onConfirm={() => void remove()}
+        onConfirm={remove}
       />
     </div>
   );

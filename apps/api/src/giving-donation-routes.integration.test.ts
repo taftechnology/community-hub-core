@@ -1230,6 +1230,7 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
       );
     expect((await finance()).totals).toMatchObject({ grossCents: 10000, gifts: 2, donors: 2 });
 
+    await fresh(a.owner);
     const answer = await post(
       `${BASE}/delete`,
       { communitySlug: a.slug, ids: [drop.donationId, newId()] },
@@ -1282,6 +1283,78 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
         ),
       ).deleted,
     ).toBe(0);
+  });
+
+  it("deleting a paid or partly refunded gift needs a fresh second factor; a failed, expired or review gift does not", async () => {
+    const { a, manager } = world;
+    const paid = await gift(a);
+    const partly = await gift(a);
+    const failed = await gift(a, { paid: false });
+    const expired = await gift(a, { paid: false });
+    const review = await gift(a, { paid: false });
+    await direct`
+      update app.payments set refunded_cents = 1000
+      where org_id = ${a.orgId}::uuid and id = ${partly.paymentId}::uuid
+    `;
+    for (const [g, status] of [
+      [failed, "failed"],
+      [expired, "expired"],
+      [review, "review"],
+    ] as const) {
+      await direct`
+        update app.payments
+        set status = ${status},
+            review_reason = ${status === "review" ? "amount_mismatch" : null}
+        where org_id = ${a.orgId}::uuid and id = ${g.paymentId}::uuid
+      `;
+    }
+    const deletedAt = async (g: Gift) =>
+      (
+        await direct<{ gone: boolean }[]>`
+          select deleted_at is not null as gone from app.donations
+          where org_id = ${a.orgId}::uuid and id = ${g.donationId}::uuid
+        `
+      )[0]!.gone;
+    const deletedAudit = async () =>
+      (await auditRows(a.orgId)).filter((x) => x.action === "giving.donation.deleted").length;
+    const send = (ids: string[]) =>
+      post(`${BASE}/delete`, { communitySlug: a.slug, ids }, manager.accessToken);
+    const auditBefore = await deletedAudit();
+
+    // Without a fresh factor, a paid or partly refunded gift is refused, and so is a request that
+    // mixes it with a gift that could go: nothing is deleted.
+    await setFresh(manager.userId, null);
+    for (const ids of [
+      [paid.donationId],
+      [partly.donationId],
+      [failed.donationId, paid.donationId],
+    ]) {
+      const refused = await send(ids);
+      expect([refused.status, json<{ error: string }>(refused).error]).toEqual([
+        403,
+        "fresh_required",
+      ]);
+    }
+    expect([await deletedAt(paid), await deletedAt(partly), await deletedAt(failed)]).toEqual([
+      false,
+      false,
+      false,
+    ]);
+    expect(await deletedAudit()).toBe(auditBefore);
+
+    // A failed, expired or review gift needs giving.manage alone.
+    const plain = await send([failed.donationId, expired.donationId, review.donationId]);
+    expect(plain.status).toBe(200);
+    expect(json<{ deleted: number }>(plain).deleted).toBe(3);
+
+    // With a fresh factor the paid and the partly refunded gift go, and the factor is spent.
+    await fresh(manager);
+    const done = await send([paid.donationId, partly.donationId]);
+    expect(json<{ deleted: number }>(done).deleted).toBe(2);
+    expect([await deletedAt(paid), await deletedAt(partly)]).toEqual([true, true]);
+    const again = await gift(a);
+    const spent = await send([again.donationId]);
+    expect([spent.status, json<{ error: string }>(spent).error]).toEqual([403, "fresh_required"]);
   });
 
   it("caps a bulk delete at 100 ids", async () => {

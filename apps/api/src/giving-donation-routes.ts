@@ -42,7 +42,14 @@ const RESENT = "giving.receipt.resent";
 export type GivingDonationPorts = {
   donations: Pick<
     DonationsRepository,
-    "list" | "get" | "refund" | "cancelRecurring" | "remove" | "exportCsv" | "resendReceipt"
+    | "list"
+    | "get"
+    | "refund"
+    | "cancelRecurring"
+    | "remove"
+    | "needsFreshToDelete"
+    | "exportCsv"
+    | "resendReceipt"
   >;
   finance: Pick<FinanceRepository, "read">;
 };
@@ -232,10 +239,25 @@ export function givingDonationRoutes(deps: GivingDonationRouteDeps): GateRoute[]
       context,
       givingDonationsDeleteBody,
       MANAGE,
-      async ({ body, userId, scope, ports }) => {
-        const result = await ports.donations.remove(scope, body.ids, userId, {
-          onCommitting: (tx, ids) => record(tx, userId, DELETED, ids),
-        });
+      async ({ body, userId, token, scope, ports }) => {
+        // A failed, expired or review gift needs giving.manage alone. Deleting a paid or partly
+        // refunded gift spends the fresh second factor, as a refund does.
+        const needsFresh = await ports.donations.needsFreshToDelete(scope, body.ids);
+        if (needsFresh) {
+          const refused = await requireFresh(token);
+          if (refused !== null) {
+            return refused;
+          }
+        }
+        // Without the factor, the delete itself still skips any gift that is not failed, expired
+        // or review, so a gift that was paid in the meantime is never deleted unchecked.
+        const result = await ports.donations.remove(
+          scope,
+          body.ids,
+          userId,
+          { onCommitting: (tx, ids) => record(tx, userId, DELETED, ids) },
+          { includePaid: needsFresh },
+        );
         return Response.json(result);
       },
     );

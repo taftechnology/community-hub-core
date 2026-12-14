@@ -790,6 +790,7 @@ export function createDonationsRepository(deps: DonationsDeps) {
       ids: readonly string[],
       deletedBy: string,
       hooks: DeleteHooks = {},
+      options: { includePaid?: boolean } = {},
     ): Promise<{ deleted: number }> {
       assertScope(scope);
       assertId(deletedBy);
@@ -801,17 +802,52 @@ export function createDonationsRepository(deps: DonationsDeps) {
       }
       return withAppTransaction(sql, scope, async (tx) => {
         const gone = await tx<{ id: string }[]>`
-          update app.donations
+          update app.donations as d
           set deleted_at = ${deps.now()}, deleted_by = ${deletedBy}::uuid
-          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
-            and id = any(${ids as string[]}::uuid[]) and deleted_at is null
-          returning id
+          where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
+            and d.id = any(${ids as string[]}::uuid[]) and d.deleted_at is null
+            and (
+              ${options.includePaid === true}::boolean
+              or exists (
+                select 1 from app.payments p
+                where p.org_id = d.org_id and p.community_id = d.community_id
+                  and p.id = d.payment_id and p.status in ('failed', 'expired', 'review')
+              )
+            )
+          returning d.id
         `;
         const deletedIds = gone.map((g) => g.id);
         if (deletedIds.length > 0) {
           await hooks.onCommitting?.(tx, deletedIds);
         }
         return { deleted: deletedIds.length };
+      });
+    },
+
+    /**
+     * Whether deleting these gifts needs a fresh second factor: true when any of them (not yet
+     * deleted) is anything but a failed, expired or review payment, such as a paid or a partly
+     * refunded gift. Those three never took money that stays, so giving.manage alone may delete them.
+     */
+    async needsFreshToDelete(scope: LedgerScope, ids: readonly string[]): Promise<boolean> {
+      assertScope(scope);
+      if (ids.length < 1 || ids.length > BULK_DELETE_MAX) {
+        throw new GivingError("invalid_input");
+      }
+      for (const id of ids) {
+        assertId(id);
+      }
+      return withAppTransaction(sql, scope, async (tx) => {
+        const rows = await tx<{ n: string }[]>`
+          select count(*)::text as n
+          from app.donations d
+          join app.payments p
+            on p.org_id = d.org_id and p.community_id = d.community_id and p.id = d.payment_id
+          where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
+            and d.id = any(${ids as string[]}::uuid[]) and d.deleted_at is null
+            and p.status not in ('failed', 'expired', 'review')
+        `;
+        return Number(rows[0]?.n ?? "0") > 0;
       });
     },
 
