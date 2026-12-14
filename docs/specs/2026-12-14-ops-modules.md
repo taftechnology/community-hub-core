@@ -99,7 +99,7 @@ Out:
 
 1. The route checks everything it can before the operator event: the organisation exists, the community belongs to it, the key is in the catalogue and is entitled, the plan or add-on exists, and the expiry is in range.
 2. It then writes the operator event, before the change, and answers 503 if the event can't be written.
-3. It then makes the platform write under the organisation lock, which checks again.
+3. It then makes the platform write under the organisation lock, which checks again. If that check refuses (a concurrent change removed the entitlement), the answer is the refusal (for example 422 `not_entitled`), no change is made, and the operator event stays as a record of the attempt. An allocation that is already in the requested state answers 200 and writes no event, no change and no audit row.
 4. It then writes the tenant audit rows. The platform and app databases use different logins, so these can't share a transaction. If a tenant row can't be written, the answer is 500 `incomplete`, as community create does today. The platform change and the operator event stand, and the operator runs the same write again. Every write is idempotent.
 
 Affected communities: one community for an allocation change, and every community in the organisation for the other writes.
