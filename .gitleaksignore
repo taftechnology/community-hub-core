@@ -75,3 +75,7 @@ f8dc2324d3ccedb864ec0f6323a88f4946291a81:tooling/proof/src/secrets.test.ts:gener
 f8dc2324d3ccedb864ec0f6323a88f4946291a81:tooling/proof/src/state.test.ts:generic-api-key:39
 f8dc2324d3ccedb864ec0f6323a88f4946291a81:tooling/proof/src/state.test.ts:generic-api-key:44
 4c3cc13b2f74f7d13e19a2694a7cbc31d3075493:apps/api/src/billing/stripe-adapter.test.ts:generic-api-key:1287
+
+# Synthetic "wrong prefix" Stripe-style key in the giving secret parser test (PR #133). It checks a
+# Stripe key is refused where a GivingJar key belongs. Not a credential. Exact fingerprint only.
+926b6a1580a6ecdf26f03a4c03958c6771888616:packages/payments/src/secret.test.ts:stripe-access-token:51
