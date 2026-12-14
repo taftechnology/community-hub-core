@@ -8,6 +8,7 @@ import { isCommunityTypeList, suggestSlug, type CommunityType } from "./communit
 import { isDirectoryResponse, type DirectoryOrganisation } from "./directory.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import {
   BAD_REQUEST_MESSAGE,
   COMMUNITY_TYPES_LOAD_ERROR_MESSAGE,
@@ -88,6 +89,7 @@ export type NewCommunityProps = {
 export function NewCommunity({ deps }: NewCommunityProps) {
   const { sessionClient, ended } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(NEW_COMMUNITY_HEADING);
   useFocusHeading();
   const { notice, say, clear, noticeId, noticeRef } = useNotice();
 
@@ -353,16 +355,9 @@ export function NewCommunity({ deps }: NewCommunityProps) {
     }
   };
 
-  const heading = (
-    <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-      {NEW_COMMUNITY_HEADING}
-    </h1>
-  );
-
   if (done) {
     return (
       <div className="flex max-w-xl flex-col gap-4">
-        {heading}
         <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef}>
           <ul className="m-0 mt-2 flex list-none flex-col gap-1 p-0">
             {done.owner === "marked" && (
@@ -398,7 +393,6 @@ export function NewCommunity({ deps }: NewCommunityProps) {
 
   return (
     <div className="flex max-w-xl flex-col gap-4">
-      {heading}
       <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
       {types.status === "loading" && (
         <p role="status" className="text-sm text-muted-foreground">

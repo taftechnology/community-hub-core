@@ -110,4 +110,33 @@ describe("Panel", () => {
     rerender(<Panel actions={<button type="button">Action</button>} />);
     expect(actionButton.parentElement?.className).toContain("ml-auto");
   });
+
+  it("lets the actions wrap under the title on narrow widths and sit right from sm up", () => {
+    render(<Panel title="Settings" actions={<button type="button">Action</button>} />);
+    const wrapper = screen.getByRole("button", { name: "Action" }).parentElement;
+    const classes = (wrapper?.className ?? "").split(" ");
+    expect(classes).toContain("flex-wrap");
+    expect(classes).toContain("w-full");
+    expect(classes).toContain("min-w-0");
+    expect(classes).toContain("sm:w-auto");
+    expect(classes).toContain("sm:ml-auto");
+  });
+
+  it("renders a description line under the title", () => {
+    const { container } = render(<Panel title="Add a type" description="Platform admin only." />);
+    const head = container.querySelector("[data-slot='panel-head']");
+    expect(head?.textContent).toContain("Platform admin only.");
+    expect(container.querySelector("[data-slot='panel-description']")?.textContent).toBe(
+      "Platform admin only.",
+    );
+  });
+
+  it("drops the body padding and gap when flush", () => {
+    const { container, rerender } = render(<Panel title="List" />);
+    const body = () => container.querySelector("[data-slot='panel-body']");
+    expect(body()?.className).toContain("p-4");
+    rerender(<Panel title="List" flush />);
+    expect(body()?.className).toContain("p-0");
+    expect(body()?.className).not.toContain("p-4");
+  });
 });

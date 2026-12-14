@@ -8,6 +8,7 @@ import {
   AUDIT_FILTER_ID_INVALID_MESSAGE,
   AUDIT_FILTER_ID_LABEL,
   AUDIT_HEADING,
+  AUDIT_FILTER_FORM_LABEL,
   AUDIT_LOAD_MORE_LABEL,
   AUDIT_NOT_FROM_CONSOLE,
   AUDIT_ROUTINE_LABEL,
@@ -192,6 +193,40 @@ describe("Audit page", () => {
     expect(screen.queryByRole("button", { name: AUDIT_LOAD_MORE_LABEL })).toBeNull();
   });
 
+  it("holds the filters, the table and Load more in one card, in that order", async () => {
+    const deps = stubDeps(routesFor({ [`POST ${AUDIT_PATH}`]: page([consoleRevoke], "cursor-1") }));
+    await openAudit(deps);
+    const table = await screen.findByRole("table");
+    const form = screen.getByRole("form", { name: AUDIT_FILTER_FORM_LABEL });
+    const more = screen.getByRole("button", { name: AUDIT_LOAD_MORE_LABEL });
+    const card = form.parentElement!;
+    expect(card.contains(table)).toBe(true);
+    expect(card.contains(more)).toBe(true);
+    expect(form.compareDocumentPosition(table) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(table.compareDocumentPosition(more) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("titles the card Events (n), puts the ID filter and routine toggle on one row, and centres Load more with a chevron", async () => {
+    const deps = stubDeps(
+      routesFor({ [`POST ${AUDIT_PATH}`]: page([consoleRevoke, reset], "cursor-1") }),
+    );
+    await openAudit(deps);
+    await screen.findByRole("table");
+    expect(screen.getByRole("heading", { level: 2, name: "Events (2)" })).not.toBeNull();
+
+    const form = screen.getByRole("form", { name: AUDIT_FILTER_FORM_LABEL });
+    const id = within(form).getByLabelText(AUDIT_FILTER_ID_LABEL);
+    expect(id.parentElement?.querySelector("svg")).not.toBeNull();
+    const routine = within(form).getByRole("checkbox", { name: AUDIT_ROUTINE_LABEL });
+    expect(form.className).toContain("flex-wrap");
+    expect(form.contains(routine)).toBe(true);
+
+    const more = screen.getByRole("button", { name: AUDIT_LOAD_MORE_LABEL });
+    expect(more.querySelector("svg")).not.toBeNull();
+    expect(more.parentElement?.className).toContain("justify-center");
+  });
+
   it("keeps the filters on Load more", async () => {
     const deps = stubDeps(
       routesFor({
@@ -227,6 +262,7 @@ describe("Audit page", () => {
     // A console revoke: the actor is the operator who did it; the subject is the grant's person.
     const consoleRow = rowOf("req-console");
     expect(within(consoleRow).getByTitle(ME_ID)).not.toBeNull();
+    expect(within(consoleRow).getByTitle(ME_ID).textContent).toBe("11111111-111");
     expect(within(consoleRow).getByTitle(SUBJECT_ID)).not.toBeNull();
     expect(within(consoleRow).queryByText(AUDIT_NOT_FROM_CONSOLE)).toBeNull();
     expect(within(consoleRow).getByText("SUP-1234").className).toContain("whitespace-nowrap");
@@ -298,5 +334,29 @@ describe("Audit page", () => {
     await screen.findByText(AUDIT_EMPTY_MESSAGE);
     results = await axe.run(view.container, options);
     expect(results.violations).toEqual([]);
+  });
+});
+
+describe("Audit page dates", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  it("prints the time in Sydney with seconds, and keeps the exact UTC time in the title", async () => {
+    const late = event({
+      id: "20",
+      requestId: "req-late",
+      occurredAt: "2026-12-13T14:30:07.000Z",
+    });
+    const deps = stubDeps(routesFor({ [`POST ${AUDIT_PATH}`]: page([late]) }));
+    await openAudit(deps);
+    await screen.findByRole("table");
+    const row = rowOf("req-late");
+    const timePart = within(row).getByText("1:30:07 am");
+    expect(timePart.className).toContain("whitespace-nowrap");
+    const when = timePart.closest("time")!;
+    expect(when.textContent).toBe("14 Dec 2026, 1:30:07 am");
+    expect(when.closest("[title]")!.getAttribute("title")).toBe("2026-12-13T14:30:07.000Z (UTC)");
   });
 });

@@ -2,7 +2,7 @@ import type * as React from "react";
 
 import { cn } from "./lib/utils.js";
 
-export type StatusBadgeTone = "success" | "warning" | "danger" | "neutral";
+export type StatusBadgeTone = "success" | "warning" | "danger" | "neutral" | "info";
 
 export interface StatusBadgeProps {
   tone: StatusBadgeTone;
@@ -15,6 +15,7 @@ const TONE_CLASSES: Record<StatusBadgeTone, string> = {
   warning: "text-warning-ink bg-warning-tint border-warning-border",
   danger: "text-destructive-ink bg-destructive-tint border-destructive-border",
   neutral: "text-muted-foreground bg-muted border-border",
+  info: "text-(--ch-info-ink) bg-(--ch-info-tint) border-(--ch-info-border)",
 };
 
 export function StatusBadge({ tone, children, className }: StatusBadgeProps) {

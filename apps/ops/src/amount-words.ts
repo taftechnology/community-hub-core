@@ -141,17 +141,3 @@ export function bpsToPercent(bps: number): string {
     .replace(/0+$/, "");
   return frac === "" ? String(whole) : `${whole}.${frac}`;
 }
-
-/** "6 Dec 2026", in UTC so the same instant reads the same everywhere. */
-export function formatDay(iso: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) {
-    return iso;
-  }
-  return date.toLocaleDateString("en-AU", {
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    timeZone: "UTC",
-  });
-}

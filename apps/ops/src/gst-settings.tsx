@@ -1,16 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { opsBillingSettingsGetResponse } from "@community-hub/contracts/ops";
-import { Alert, Button, Field, Input, Select } from "@community-hub/ui";
+import { Alert, Button, DescriptionList, Field, Input, Panel, Select } from "@community-hub/ui";
 
-import { bpsToPercent, formatDay, parsePercentToBps, type GstBasis } from "./amount-words.js";
+import { bpsToPercent, parsePercentToBps, type GstBasis } from "./amount-words.js";
 import { useAuthState } from "./auth-state.js";
 import { BillingDialog, restoreFocus, useBillingWriter } from "./billing-write.js";
+import { formatDate } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import {
   GST_BASIS_EXCLUSIVE_OPTION,
   GST_BASIS_FIELD_LABEL,
   GST_BASIS_INCLUSIVE_OPTION,
   GST_CHANGE_LABEL,
+  GST_DESCRIPTION,
   GST_CHANGED_MESSAGE,
   GST_DIALOG_DESCRIPTION,
   GST_DIALOG_TITLE,
@@ -136,10 +138,21 @@ export function GstSettings({ deps, say, endSession, onBasis }: GstSettingsProps
   };
 
   return (
-    <section aria-labelledby="gst-heading" className="flex max-w-xl flex-col gap-3">
-      <h2 id="gst-heading" className="m-0 text-lg font-semibold text-foreground">
-        {GST_HEADING}
-      </h2>
+    <Panel
+      title={GST_HEADING}
+      description={GST_DESCRIPTION}
+      actions={
+        canEdit && state.status === "loaded" ? (
+          <Button
+            type="button"
+            variant="outline"
+            onClick={(event) => openDialog(event.currentTarget)}
+          >
+            {GST_CHANGE_LABEL}
+          </Button>
+        ) : undefined
+      }
+    >
       {state.status === "loading" && (
         <p role="status" className="m-0 text-sm text-muted-foreground">
           {GST_LOADING_MESSAGE}
@@ -161,30 +174,24 @@ export function GstSettings({ deps, say, endSession, onBasis }: GstSettingsProps
         (state.settings === null ? (
           <p className="m-0 text-sm text-foreground">{GST_NOT_SET_MESSAGE}</p>
         ) : (
-          <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-            <dt className="text-muted-foreground">{GST_RATE_LABEL}</dt>
-            <dd className="m-0">{`${bpsToPercent(state.settings.gstRateBps)}%`}</dd>
-            <dt className="text-muted-foreground">{GST_PRICES_LABEL}</dt>
-            <dd className="m-0">
-              {state.settings.pricesIncludeGst ? GST_INCLUSIVE_WORDS : GST_EXCLUSIVE_WORDS}
-            </dd>
-            <dt className="text-muted-foreground">{GST_SINCE_LABEL}</dt>
-            <dd className="m-0">
-              <time dateTime={state.settings.createdAt}>{formatDay(state.settings.createdAt)}</time>
-            </dd>
-          </dl>
+          <DescriptionList
+            items={[
+              { term: GST_RATE_LABEL, value: `${bpsToPercent(state.settings.gstRateBps)}%` },
+              {
+                term: GST_PRICES_LABEL,
+                value: state.settings.pricesIncludeGst ? GST_INCLUSIVE_WORDS : GST_EXCLUSIVE_WORDS,
+              },
+              {
+                term: GST_SINCE_LABEL,
+                value: (
+                  <time dateTime={state.settings.createdAt}>
+                    {formatDate(state.settings.createdAt, state.settings.createdAt)}
+                  </time>
+                ),
+              },
+            ]}
+          />
         ))}
-      {canEdit && state.status === "loaded" && (
-        <div>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={(event) => openDialog(event.currentTarget)}
-          >
-            {GST_CHANGE_LABEL}
-          </Button>
-        </div>
-      )}
       {open && (
         <BillingDialog
           title={GST_DIALOG_TITLE}
@@ -217,6 +224,6 @@ export function GstSettings({ deps, say, endSession, onBasis }: GstSettingsProps
           </Field>
         </BillingDialog>
       )}
-    </section>
+    </Panel>
   );
 }

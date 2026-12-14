@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
+import { Check, CircleCheck, Clock, Copy, Search, UserPlus } from "lucide-react";
 import {
   OPERATOR_ROLE_KEYS,
   opsOperatorGrantResponse,
@@ -15,6 +16,7 @@ import {
   DataTable,
   Field,
   Input,
+  Panel,
   StatusBadge,
   type DataTableColumn,
   type StatusBadgeTone,
@@ -22,8 +24,10 @@ import {
 
 import { OPERATOR_PATHS } from "./api.js";
 import { useAuthState } from "./auth-state.js";
+import { formatDate, formatDateTime } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { focusPageTitle, usePageTitle } from "./page-title.js";
 import { errorCode, looksLikeAddress, TICKET_PATTERN } from "./operator-form.js";
 import {
   GENERIC_ERROR_MESSAGE,
@@ -48,12 +52,14 @@ import {
   OPERATORS_ENROLMENT_OPEN_MESSAGE,
   OPERATORS_FAILED_MESSAGE,
   OPERATORS_FIND_BUTTON_LABEL,
+  OPERATORS_FIND_DESCRIPTION,
   OPERATORS_FIND_FOUND_MESSAGE,
   OPERATORS_FIND_HEADING,
   OPERATORS_FIND_LABEL,
   OPERATORS_FIND_NONE_MESSAGE,
   OPERATORS_FORBIDDEN_MESSAGE,
   OPERATORS_GRANT_BUTTON_LABEL,
+  OPERATORS_GRANT_DESCRIPTION,
   OPERATORS_GRANT_DIALOG_CONFIRM_LABEL,
   OPERATORS_GRANT_DIALOG_TITLE,
   OPERATORS_GRANT_EMAIL_LABEL,
@@ -90,10 +96,12 @@ import {
   OPERATORS_TICKET_HINT,
   OPERATORS_TICKET_LABEL,
   OPERATORS_YOU_LABEL,
+  operatorsListHeading,
   RESET_PASSKEY_FAILED_MESSAGE,
   RESET_TICKET_INVALID_MESSAGE,
 } from "./messages.js";
 import { runPasskeyStep } from "./passkey-step.js";
+import { shortId } from "./short-id.js";
 
 type Row = OpsOperatorsListResponse["operators"][number];
 type RoleKey = (typeof OPERATOR_ROLE_KEYS)[number];
@@ -122,16 +130,6 @@ function inWords(keys: readonly string[]): string {
 const ordered = (keys: readonly string[]): RoleKey[] =>
   OPERATOR_ROLE_KEYS.filter((key) => keys.includes(key));
 
-function when(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
-}
-
-function day(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleDateString();
-}
-
 const STATUS_TONE: Record<string, StatusBadgeTone> = {
   active: "success",
   pending: "warning",
@@ -151,6 +149,7 @@ export type OperatorsProps = {
 export function Operators({ deps }: OperatorsProps) {
   const { sessionClient, ended, operatorCaps } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(OPERATORS_HEADING);
   useFocusHeading();
 
   const [roster, setRoster] = useState<Row[] | undefined>(undefined);
@@ -176,7 +175,6 @@ export function Operators({ deps }: OperatorsProps) {
 
   const noticeRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLDivElement>(null);
-  const headingRef = useRef<HTMLHeadingElement>(null);
   const actionHeadingRef = useRef<HTMLHeadingElement>(null);
   const counter = useRef(0);
   const running = useRef(false);
@@ -518,7 +516,7 @@ export function Operators({ deps }: OperatorsProps) {
   const hideCode = () => {
     setCode(undefined);
     setCodeCopied(false);
-    headingRef.current?.focus();
+    focusPageTitle();
   };
 
   const columns: DataTableColumn<Row>[] = [
@@ -529,15 +527,16 @@ export function Operators({ deps }: OperatorsProps) {
       render: (row) => (
         <span className="flex flex-wrap items-center gap-2">
           <span title={row.userId} className="font-mono">
-            {row.userId.slice(0, 8)}
+            {shortId(row.userId)}
           </span>
           <Button
             type="button"
             variant="outline"
             size="sm"
-            aria-label={`${OPERATORS_COPY_LABEL} of ${row.userId.slice(0, 8)}`}
+            aria-label={`${OPERATORS_COPY_LABEL} of ${shortId(row.userId)}`}
             onClick={() => void copy(row.userId, () => setCopiedId(row.userId))}
           >
+            {copiedId === row.userId ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
             {copiedId === row.userId ? OPERATORS_COPIED_MESSAGE : OPERATORS_COPY_LABEL}
           </Button>
           {row.isYou && <StatusBadge tone="neutral">{OPERATORS_YOU_LABEL}</StatusBadge>}
@@ -556,12 +555,16 @@ export function Operators({ deps }: OperatorsProps) {
             <li key={role.roleKey} className="flex flex-wrap items-center gap-2">
               <span>{roleName(role.roleKey)}</span>
               <StatusBadge tone={STATUS_TONE[role.status] ?? "neutral"}>
+                {role.status === "active" && (
+                  <CircleCheck aria-hidden="true" className="size-3.5" />
+                )}
+                {role.status === "pending" && <Clock aria-hidden="true" className="size-3.5" />}
                 {STATUS_LABEL[role.status] ?? role.status}
               </StatusBadge>
               {role.status !== "active" && role.enrolmentExpiresAt !== null && (
                 <span className="text-[13px] text-muted-foreground">
                   {role.status === "pending" ? "until " : "ended "}
-                  {when(role.enrolmentExpiresAt)}
+                  {formatDateTime(role.enrolmentExpiresAt, role.enrolmentExpiresAt)}
                 </span>
               )}
             </li>
@@ -578,12 +581,14 @@ export function Operators({ deps }: OperatorsProps) {
       key: "last",
       header: OPERATORS_COLUMN_LAST_SIGNED_IN,
       render: (row) =>
-        row.lastSignedInAt === null ? OPERATORS_NEVER_SIGNED_IN : when(row.lastSignedInAt),
+        row.lastSignedInAt === null
+          ? OPERATORS_NEVER_SIGNED_IN
+          : formatDateTime(row.lastSignedInAt, row.lastSignedInAt),
     },
     {
       key: "granted",
       header: OPERATORS_COLUMN_GRANTED,
-      render: (row) => day(row.grantedAt),
+      render: (row) => formatDate(row.grantedAt, row.grantedAt),
     },
     {
       key: "actions",
@@ -602,7 +607,7 @@ export function Operators({ deps }: OperatorsProps) {
               variant="outline"
               size="sm"
               disabled={pending}
-              aria-label={`${OPERATORS_REVOKE_BUTTON_LABEL} operator ${row.userId.slice(0, 8)}`}
+              aria-label={`${OPERATORS_REVOKE_BUTTON_LABEL} operator ${shortId(row.userId)}`}
               onClick={() => startAction("revoke", row)}
             >
               {OPERATORS_REVOKE_BUTTON_LABEL}
@@ -613,7 +618,7 @@ export function Operators({ deps }: OperatorsProps) {
                 variant="outline"
                 size="sm"
                 disabled={pending}
-                aria-label={`${OPERATORS_RECOVER_BUTTON_LABEL} operator ${row.userId.slice(0, 8)}`}
+                aria-label={`${OPERATORS_RECOVER_BUTTON_LABEL} operator ${shortId(row.userId)}`}
                 onClick={() => startAction("recover", row)}
               >
                 {OPERATORS_RECOVER_BUTTON_LABEL}
@@ -627,14 +632,7 @@ export function Operators({ deps }: OperatorsProps) {
   const dialogRoles = dialog === "grant" ? grantRoles : (action?.roles ?? []);
 
   return (
-    <div className="flex flex-col gap-6">
-      <h1
-        ref={headingRef}
-        tabIndex={-1}
-        className="text-2xl font-bold tracking-tight text-foreground outline-none"
-      >
-        {OPERATORS_HEADING}
-      </h1>
+    <div className="flex flex-col gap-4">
       <p className="m-0 text-sm text-muted-foreground">{OPERATORS_INTRO_MESSAGE}</p>
 
       {notice && (
@@ -698,152 +696,166 @@ export function Operators({ deps }: OperatorsProps) {
         </Alert>
       )}
       {roster !== undefined && (
-        <DataTable
-          aria-label={OPERATORS_TABLE_LABEL}
-          columns={columns}
-          rows={roster}
-          rowKey={(row) => row.userId}
-        />
-      )}
-
-      <form
-        noValidate
-        aria-label={OPERATORS_FIND_HEADING}
-        onSubmit={(event) => void findByEmail(event)}
-        className="flex flex-col gap-3"
-      >
-        <h2 className="m-0 text-lg font-semibold text-foreground">{OPERATORS_FIND_HEADING}</h2>
-        <Field label={OPERATORS_FIND_LABEL}>
-          <Input
-            type="email"
-            autoComplete="off"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={findEmail}
-            disabled={findPending}
-            onChange={(e) => setFindEmail(e.target.value)}
+        <Panel flush title={operatorsListHeading(roster.length)} level={2}>
+          <DataTable
+            aria-label={OPERATORS_TABLE_LABEL}
+            columns={columns}
+            rows={roster}
+            rowKey={(row) => row.userId}
           />
-        </Field>
-        <div>
-          <Button type="submit" variant="outline" disabled={findPending}>
-            {OPERATORS_FIND_BUTTON_LABEL}
-          </Button>
-        </div>
-      </form>
-
-      {canManage && (
-        <form
-          noValidate
-          aria-label={OPERATORS_GRANT_HEADING}
-          onSubmit={submitGrant}
-          className="flex flex-col gap-3"
-        >
-          <h2 className="m-0 text-lg font-semibold text-foreground">{OPERATORS_GRANT_HEADING}</h2>
-          <Field label={OPERATORS_GRANT_EMAIL_LABEL}>
-            <Input
-              type="email"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={grantEmail}
-              disabled={pending}
-              onChange={(e) => setGrantEmail(e.target.value)}
-            />
-          </Field>
-          <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-            <legend className="mb-1 p-0 text-sm font-medium text-foreground">
-              {OPERATORS_ROLES_LEGEND}
-            </legend>
-            {grantable.map((key) => (
-              <Checkbox
-                key={key}
-                label={roleName(key)}
-                checked={grantRoles.includes(key)}
-                disabled={pending}
-                onChange={() => setGrantRoles((list) => toggle(list, key))}
-              />
-            ))}
-          </fieldset>
-          <Field label={OPERATORS_TICKET_LABEL} help={OPERATORS_TICKET_HINT}>
-            <Input
-              type="text"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={grantTicket}
-              disabled={pending}
-              onChange={(e) => setGrantTicket(e.target.value)}
-            />
-          </Field>
-          <div>
-            <Button type="submit" disabled={pending}>
-              {OPERATORS_GRANT_BUTTON_LABEL}
-            </Button>
-          </div>
-        </form>
+        </Panel>
       )}
+
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <Panel title={OPERATORS_FIND_HEADING} description={OPERATORS_FIND_DESCRIPTION} level={2}>
+          <form
+            noValidate
+            aria-label={OPERATORS_FIND_HEADING}
+            onSubmit={(event) => void findByEmail(event)}
+            className="flex flex-col gap-3"
+          >
+            <Field label={OPERATORS_FIND_LABEL}>
+              <Input
+                type="email"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={findEmail}
+                disabled={findPending}
+                onChange={(e) => setFindEmail(e.target.value)}
+              />
+            </Field>
+            <div>
+              <Button type="submit" variant="outline" disabled={findPending}>
+                <Search aria-hidden="true" />
+                {OPERATORS_FIND_BUTTON_LABEL}
+              </Button>
+            </div>
+          </form>
+        </Panel>
+
+        {canManage && (
+          <Panel
+            title={OPERATORS_GRANT_HEADING}
+            description={OPERATORS_GRANT_DESCRIPTION}
+            level={2}
+          >
+            <form
+              noValidate
+              aria-label={OPERATORS_GRANT_HEADING}
+              onSubmit={submitGrant}
+              className="flex flex-col gap-3"
+            >
+              <Field label={OPERATORS_GRANT_EMAIL_LABEL}>
+                <Input
+                  type="email"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={grantEmail}
+                  disabled={pending}
+                  onChange={(e) => setGrantEmail(e.target.value)}
+                />
+              </Field>
+              <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+                <legend className="mb-1 p-0 text-sm font-medium text-foreground">
+                  {OPERATORS_ROLES_LEGEND}
+                </legend>
+                {grantable.map((key) => (
+                  <Checkbox
+                    key={key}
+                    label={roleName(key)}
+                    checked={grantRoles.includes(key)}
+                    disabled={pending}
+                    onChange={() => setGrantRoles((list) => toggle(list, key))}
+                  />
+                ))}
+              </fieldset>
+              <Field label={OPERATORS_TICKET_LABEL} help={OPERATORS_TICKET_HINT}>
+                <Input
+                  type="text"
+                  autoComplete="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={grantTicket}
+                  disabled={pending}
+                  onChange={(e) => setGrantTicket(e.target.value)}
+                />
+              </Field>
+              <div>
+                <Button type="submit" disabled={pending}>
+                  <UserPlus aria-hidden="true" />
+                  {OPERATORS_GRANT_BUTTON_LABEL}
+                </Button>
+              </div>
+            </form>
+          </Panel>
+        )}
+      </div>
 
       {action && (
-        <form
-          noValidate
-          aria-label={
-            action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING
-          }
-          onSubmit={submitAction}
-          className="flex flex-col gap-3"
-        >
-          <h2
-            ref={actionHeadingRef}
-            tabIndex={-1}
-            className="m-0 text-lg font-semibold text-foreground outline-none"
+        <Panel>
+          <form
+            noValidate
+            aria-label={
+              action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING
+            }
+            onSubmit={submitAction}
+            className="flex flex-col gap-3"
           >
-            {action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING}
-            {": "}
-            <span className="font-mono">{action.userId.slice(0, 8)}</span>
-          </h2>
-          {action.kind === "recover" && (
-            <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
-              <legend className="mb-1 p-0 text-sm font-medium text-foreground">
-                {OPERATORS_ROLES_LEGEND}
-              </legend>
-              {grantable.map((key) => (
-                <Checkbox
-                  key={key}
-                  label={roleName(key)}
-                  checked={action.roles.includes(key)}
-                  disabled={pending}
-                  onChange={() => setAction({ ...action, roles: toggle(action.roles, key) })}
-                />
-              ))}
-            </fieldset>
-          )}
-          <Field label={OPERATORS_TICKET_LABEL} help={OPERATORS_TICKET_HINT}>
-            <Input
-              type="text"
-              autoComplete="off"
-              autoCapitalize="none"
-              spellCheck={false}
-              value={actionTicket}
-              disabled={pending}
-              onChange={(e) => setActionTicket(e.target.value)}
-            />
-          </Field>
-          <div className="flex flex-wrap gap-2">
-            <Button type="submit" variant="destructive" disabled={pending}>
-              {action.kind === "revoke"
-                ? OPERATORS_REVOKE_SUBMIT_LABEL
-                : OPERATORS_RECOVER_SUBMIT_LABEL}
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending}
-              onClick={() => setAction(undefined)}
+            <h2
+              ref={actionHeadingRef}
+              tabIndex={-1}
+              className="m-0 text-lg font-semibold text-foreground outline-none"
             >
-              {OPERATORS_ACTION_CANCEL_LABEL}
-            </Button>
-          </div>
-        </form>
+              {action.kind === "revoke" ? OPERATORS_REVOKE_HEADING : OPERATORS_RECOVER_HEADING}
+              {": "}
+              <span className="font-mono">{shortId(action.userId)}</span>
+            </h2>
+            {action.kind === "recover" && (
+              <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
+                <legend className="mb-1 p-0 text-sm font-medium text-foreground">
+                  {OPERATORS_ROLES_LEGEND}
+                </legend>
+                {grantable.map((key) => (
+                  <Checkbox
+                    key={key}
+                    label={roleName(key)}
+                    checked={action.roles.includes(key)}
+                    disabled={pending}
+                    onChange={() => setAction({ ...action, roles: toggle(action.roles, key) })}
+                  />
+                ))}
+              </fieldset>
+            )}
+            <Field label={OPERATORS_TICKET_LABEL} help={OPERATORS_TICKET_HINT}>
+              <Input
+                type="text"
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                value={actionTicket}
+                disabled={pending}
+                onChange={(e) => setActionTicket(e.target.value)}
+              />
+            </Field>
+            <div className="flex flex-wrap gap-2">
+              <Button type="submit" variant="destructive" disabled={pending}>
+                {action.kind === "revoke"
+                  ? OPERATORS_REVOKE_SUBMIT_LABEL
+                  : OPERATORS_RECOVER_SUBMIT_LABEL}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending}
+                onClick={() => setAction(undefined)}
+              >
+                {OPERATORS_ACTION_CANCEL_LABEL}
+              </Button>
+            </div>
+          </form>
+        </Panel>
       )}
 
       <ConfirmDialog

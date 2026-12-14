@@ -15,10 +15,17 @@ import {
   KIND_SEVERAL_LABEL,
   NAME_INVALID_MESSAGE,
   NOTHING_TO_SAVE_MESSAGE,
+  OPERATORS_COPIED_MESSAGE,
+  OPERATORS_COPY_LABEL,
+  ORGANISATION_COPY_SLUG_LABEL,
+  ORGANISATION_DETAILS_HEADING,
   ORGANISATION_LOAD_ERROR_MESSAGE,
+  ORGANISATION_SLUG_COPIED_MESSAGE,
   ORGANISATION_NAME_LABEL,
+  ORGANISATION_HEADING,
   ORGANISATION_NOT_FOUND_MESSAGE,
   ORGANISATION_SAVE_LABEL,
+  ORGANISATION_TERM_ID,
   PASSKEY_FAILED_MESSAGE,
   RECONCILE_BUTTON_LABEL,
   RECONCILE_DIALOG_CONFIRM_LABEL,
@@ -139,8 +146,8 @@ function ok(body: unknown) {
 
 async function openPage(deps: ReturnType<typeof stubDeps>, heading = "Diocese One") {
   const view = renderAt(HASH, deps);
-  await screen.findByRole("heading", { level: 1, name: heading });
-  await screen.findByRole("heading", { level: 2, name: "Communities" });
+  await screen.findByRole("heading", { level: 2, name: heading });
+  await screen.findByRole("heading", { level: 2, name: /^Communities \(\d+\)$/ });
   return view;
 }
 
@@ -169,13 +176,85 @@ describe("Organisation screen", () => {
       renderAt(HASH, deps);
       await screen.findByRole("status");
       release(new Response(JSON.stringify(detail([mary, john])), { status: 200 }));
-      await screen.findByRole("heading", { level: 1, name: "Diocese One" });
+      await screen.findByRole("heading", { level: 2, name: "Diocese One" });
 
       const call = callsTo(deps, GET)[0]!;
       expect(call.body).toEqual({ organisationId: ORG_ID });
       expect(call.url).toBe(GET);
       expect(screen.getByText(KIND_SEVERAL_LABEL)).not.toBeNull();
-      expect(screen.getByText("diocese-one")).not.toBeNull();
+      // The slug is in the name row and in Details.
+      expect(screen.getAllByText("diocese-one")).toHaveLength(2);
+    });
+
+    it("lays out the name row, Details and Communities as the canvas does", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const deps = stubDeps(routes(ok(detail([mary, john]))));
+      await openPage(deps);
+
+      // The name row: the name, the slug in mono and Copy slug. The console has no organisation
+      // status, so the row shows no status badge.
+      const name = screen.getByRole("heading", { level: 2, name: "Diocese One" });
+      const row = name.parentElement as HTMLElement;
+      expect(row.querySelector("[data-slot=status-badge]")).toBeNull();
+      expect(within(row).getByText("diocese-one").className).toContain("font-mono");
+      const copy = within(row).getByRole("button", { name: ORGANISATION_COPY_SLUG_LABEL });
+      expect(copy.querySelector("svg")).not.toBeNull();
+      fireEvent.click(copy);
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("diocese-one"));
+      expect(await within(row).findByText(ORGANISATION_SLUG_COPIED_MESSAGE)).not.toBeNull();
+
+      // Details is a titled panel, and the count is in the Communities title.
+      expect(
+        screen.getByRole("heading", { level: 2, name: ORGANISATION_DETAILS_HEADING }),
+      ).not.toBeNull();
+      expect(screen.getByRole("heading", { level: 2, name: "Communities (2)" })).not.toBeNull();
+    });
+
+    it("shows no organisation status badge, even when every community is suspended", async () => {
+      const deps = stubDeps(
+        routes(
+          ok(
+            detail([
+              { ...mary, suspendedAt: "2026-11-01T00:00:00.000Z", suspendedReason: "non_payment" },
+            ]),
+          ),
+        ),
+      );
+      await openPage(deps);
+      const row = screen.getByRole("heading", { level: 2, name: "Diocese One" })
+        .parentElement as HTMLElement;
+      expect(row.querySelector("[data-slot=status-badge]")).toBeNull();
+      expect(within(row).queryByText("Suspended")).toBeNull();
+    });
+
+    it("titles the screen Organisation as its only h1 and shows the name as an h2", async () => {
+      const deps = stubDeps(routes(ok(detail([mary]))));
+      await openPage(deps);
+
+      const h1s = screen.getAllByRole("heading", { level: 1 });
+      expect(h1s).toHaveLength(1);
+      expect(h1s[0]?.textContent).toBe(ORGANISATION_HEADING);
+      expect(screen.getByRole("heading", { level: 2, name: "Diocese One" })).not.toBeNull();
+    });
+
+    it("shows the organisation ID in the details, short on screen and in full on a copy button", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const deps = stubDeps(routes(ok(detail([mary]))));
+      await openPage(deps);
+
+      const term = screen.getByText(ORGANISATION_TERM_ID);
+      expect(term.tagName).toBe("DT");
+      const shown = screen.getByTitle(ORG_ID);
+      expect(shown.textContent).toBe(ORG_ID.slice(0, 12));
+      expect(term.closest("section")?.contains(shown)).toBe(true);
+
+      fireEvent.click(
+        screen.getByRole("button", { name: `${OPERATORS_COPY_LABEL} of ${ORG_ID.slice(0, 12)}` }),
+      );
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith(ORG_ID));
+      expect(await screen.findByText(OPERATORS_COPIED_MESSAGE)).not.toBeNull();
     });
 
     it("shows not found for an unknown organisation", async () => {
@@ -191,7 +270,7 @@ describe("Organisation screen", () => {
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toBe(ORGANISATION_LOAD_ERROR_MESSAGE);
       fireEvent.click(screen.getByRole("button", { name: TRY_AGAIN_BUTTON_LABEL }));
-      await screen.findByRole("heading", { level: 1, name: "Diocese One" });
+      await screen.findByRole("heading", { level: 2, name: "Diocese One" });
     });
 
     it("shows a community from before names existed by its slug, with No name yet", async () => {
@@ -202,7 +281,7 @@ describe("Organisation screen", () => {
       expect(
         within(item).getByText("Suspended", { selector: "[data-slot=status-badge]" }),
       ).not.toBeNull();
-      expect(within(item).getByText(/2026-12-01/)).not.toBeNull();
+      expect(within(item).getByText(/1 Dec 2026/)).not.toBeNull();
       expect(within(item).getByText(/Non-payment/)).not.toBeNull();
     });
   });
@@ -241,7 +320,7 @@ describe("Organisation screen", () => {
         organisationId: ORG_ID,
         name: "Diocese Renamed",
       });
-      await screen.findByRole("heading", { level: 1, name: "Diocese Renamed" });
+      await screen.findByRole("heading", { level: 2, name: "Diocese Renamed" });
     });
 
     it("sends only what changed for a community, and says a type change keeps the pack", async () => {
@@ -535,8 +614,9 @@ describe("Organisation screen", () => {
       await openPage(deps);
       expect(screen.getByText(BILLING_MISMATCH_MESSAGE)).not.toBeNull();
 
-      const section = screen.getByRole("heading", { level: 2, name: "Stripe collection" })
-        .parentElement as HTMLElement;
+      const section = screen
+        .getByRole("heading", { level: 2, name: "Stripe collection" })
+        .closest("section") as HTMLElement;
       fireEvent.click(within(section).getByRole("button", { name: RECONCILE_BUTTON_LABEL }));
       await within(section).findByText(TICKET_INVALID_MESSAGE);
       expect(callsTo(deps, RECONCILE)).toHaveLength(0);
@@ -565,8 +645,9 @@ describe("Organisation screen", () => {
           }),
         );
         const view = await openPage(deps);
-        const section = screen.getByRole("heading", { level: 2, name: "Stripe collection" })
-          .parentElement as HTMLElement;
+        const section = screen
+          .getByRole("heading", { level: 2, name: "Stripe collection" })
+          .closest("section") as HTMLElement;
         fireEvent.change(within(section).getByLabelText(TICKET_LABEL), {
           target: { value: TICKET },
         });

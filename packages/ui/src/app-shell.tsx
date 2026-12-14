@@ -7,9 +7,18 @@ export interface AppShellProps {
   drawer?: ReactNode;
   children: ReactNode;
   className?: string;
+  /** Extra classes for the main area, for example its padding. Merged after the defaults. */
+  mainClassName?: string;
 }
 
-export function AppShell({ sidebar, topBar, drawer, children, className }: AppShellProps) {
+export function AppShell({
+  sidebar,
+  topBar,
+  drawer,
+  children,
+  className,
+  mainClassName,
+}: AppShellProps) {
   return (
     <div
       className={cn(
@@ -26,7 +35,10 @@ export function AppShell({ sidebar, topBar, drawer, children, className }: AppSh
         </div>
         <main
           tabIndex={0}
-          className="flex-1 min-h-0 overflow-auto outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring p-(--ch-space-4) lg:p-(--ch-space-6) flex flex-col gap-(--ch-space-4)"
+          className={cn(
+            "flex-1 min-h-0 overflow-auto outline-hidden focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring p-(--ch-space-4) lg:p-(--ch-space-6) flex flex-col gap-(--ch-space-4)",
+            mainClassName,
+          )}
         >
           {children}
         </main>

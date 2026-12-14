@@ -48,6 +48,12 @@ describe("StatusBadge", () => {
         bgClass: "bg-muted",
         borderClass: "border-border",
       },
+      {
+        tone: "info",
+        textClass: "text-(--ch-info-ink)",
+        bgClass: "bg-(--ch-info-tint)",
+        borderClass: "border-(--ch-info-border)",
+      },
     ];
 
     for (const spec of toneSpecs) {

@@ -1,6 +1,17 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
-import { Alert, Button, ConfirmDialog, Field, Input, Select, StatusBadge } from "@community-hub/ui";
+import { CircleAlert, CircleCheck, Copy } from "lucide-react";
+import {
+  Alert,
+  Button,
+  ConfirmDialog,
+  DescriptionList,
+  Field,
+  Input,
+  Panel,
+  Select,
+  StatusBadge,
+} from "@community-hub/ui";
 import type {
   OpsCommunitySuspendBody,
   OpsCommunityUnsuspendBody,
@@ -16,8 +27,10 @@ import {
   packOptions,
   type CommunityType,
 } from "./community-data.js";
+import { formatDate } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import {
   ALREADY_SUSPENDED_MESSAGE,
   AUDIT_FAILED_NOTE,
@@ -45,13 +58,20 @@ import {
   NO_NAME_YET_HINT,
   NOT_SUSPENDED_MESSAGE,
   NOTHING_TO_SAVE_MESSAGE,
+  OPERATORS_COPIED_MESSAGE,
+  OPERATORS_COPY_LABEL,
   ORGANISATION_BACK_LINK,
-  ORGANISATION_COMMUNITIES_HEADING,
+  ORGANISATION_HEADING,
+  organisationCommunitiesHeading,
+  ORGANISATION_COPY_SLUG_LABEL,
+  ORGANISATION_SLUG_COPIED_MESSAGE,
+  ORGANISATION_DETAILS_HEADING,
   ORGANISATION_EDIT_HEADING,
   ORGANISATION_LOAD_ERROR_MESSAGE,
   ORGANISATION_NAME_LABEL,
   ORGANISATION_NOT_FOUND_MESSAGE,
   ORGANISATION_SAVE_LABEL,
+  ORGANISATION_TERM_ID,
   ORGANISATION_TERM_KIND,
   ORGANISATION_TERM_REGION,
   ORGANISATION_TERM_SLUG,
@@ -88,6 +108,7 @@ import {
   UNSUSPEND_REVIEW_LABEL,
   UNSUSPENDED_DONE_MESSAGE,
   UNSUSPENDED_RESUMED_MESSAGE,
+  DIRECTORY_ACTIVE_LABEL,
   DIRECTORY_NO_NAME_MESSAGE,
   DIRECTORY_SUSPENDED_LABEL,
   suspendDialogDescription,
@@ -98,6 +119,7 @@ import { OrganisationBilling } from "./organisation-billing.js";
 import { errorCode, TICKET_PATTERN } from "./operator-form.js";
 import { runPasskeyStep } from "./passkey-step.js";
 import type { SessionClient } from "./session.js";
+import { shortId } from "./short-id.js";
 
 const GET_PATH = "/v1/ops/organisations/get";
 const TYPES_PATH = "/v1/ops/community-types/list";
@@ -139,6 +161,7 @@ export function Organisation({ deps }: OrganisationProps) {
   const { sessionClient, ended, communityCaps, canViewBilling } = useAuthState();
   const caps = communityCaps ?? NO_COMMUNITY_CAPS;
   const navigate = useNavigate();
+  usePageTitle(ORGANISATION_HEADING);
   useFocusHeading(organisationId);
   const { notice, say, noticeId, noticeRef } = useNotice();
 
@@ -207,8 +230,7 @@ export function Organisation({ deps }: OrganisationProps) {
 
   const reload = useCallback(() => load(true), [load]);
 
-  const title =
-    state.status === "loaded" ? nameOf(state.detail.name, state.detail.slug) : "Organisation";
+  const title = state.status === "loaded" ? nameOf(state.detail.name, state.detail.slug) : "";
 
   const shared: Shared | undefined = sessionClient
     ? { sessionClient, deps, say, reload, endSession }
@@ -216,16 +238,11 @@ export function Organisation({ deps }: OrganisationProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <a href="#/" className="text-sm underline">
+      <div className="flex flex-col gap-3">
+        <a href="#/" className="text-sm text-primary-ink underline">
           {ORGANISATION_BACK_LINK}
         </a>
-        <h1
-          tabIndex={-1}
-          className="text-2xl font-bold tracking-tight text-foreground outline-none"
-        >
-          {title}
-        </h1>
+        {state.status === "loaded" && <NameRow detail={state.detail} title={title} />}
       </div>
       <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
       {state.status === "loading" && (
@@ -263,6 +280,46 @@ export function Organisation({ deps }: OrganisationProps) {
   );
 }
 
+function StatusIcon({ suspended }: { suspended: boolean }) {
+  return suspended ? (
+    <CircleAlert aria-hidden="true" className="size-3.5" />
+  ) : (
+    <CircleCheck aria-hidden="true" className="size-3.5" />
+  );
+}
+
+function CommunityStatusBadge({ suspended }: { suspended: boolean }) {
+  return (
+    <StatusBadge tone={suspended ? "danger" : "success"}>
+      <StatusIcon suspended={suspended} />
+      {suspended ? DIRECTORY_SUSPENDED_LABEL : DIRECTORY_ACTIVE_LABEL}
+    </StatusBadge>
+  );
+}
+
+// The organisation has no status of its own, so the name row shows none.
+function NameRow({ detail, title }: { detail: Detail; title: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(detail.slug);
+      setCopied(true);
+    } catch {
+      // No clipboard: the slug stays on the screen to read.
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <h2 className="m-0 text-xl font-semibold tracking-tight text-foreground">{title}</h2>
+      <span className="font-mono text-sm text-muted-foreground">{detail.slug}</span>
+      <Button type="button" variant="outline" size="sm" onClick={() => void copy()}>
+        <Copy aria-hidden="true" />
+        {copied ? ORGANISATION_SLUG_COPIED_MESSAGE : ORGANISATION_COPY_SLUG_LABEL}
+      </Button>
+    </div>
+  );
+}
+
 function Loaded({
   detail,
   shared,
@@ -280,34 +337,44 @@ function Loaded({
   const everyCommunitySuspended =
     detail.communities.length > 0 && detail.communities.every((c) => c.suspendedAt !== null);
 
+  const hasBilling = detail.billingCollection !== null || showBilling;
   return (
     <>
-      <dl className="m-0 grid max-w-xl grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">{ORGANISATION_TERM_SLUG}</dt>
-        <dd className="m-0">{detail.slug}</dd>
-        <dt className="text-muted-foreground">{ORGANISATION_TERM_KIND}</dt>
-        <dd className="m-0">{kindLabel(detail.kind)}</dd>
-        <dt className="text-muted-foreground">{ORGANISATION_TERM_REGION}</dt>
-        <dd className="m-0">{detail.region}</dd>
-      </dl>
-
-      {detail.billingCollection !== null && (
-        <BillingSection
-          organisationId={detail.id}
-          billing={detail.billingCollection}
-          canReconcile={caps.lifecycle}
-          shared={shared}
-        />
-      )}
-
-      {showBilling && (
-        <OrganisationBilling
-          organisationId={detail.id}
-          deps={shared.deps}
-          say={shared.say}
-          endSession={shared.endSession}
-        />
-      )}
+      <div className={hasBilling ? "grid items-start gap-4 lg:grid-cols-2" : "grid gap-4"}>
+        <Panel title={ORGANISATION_DETAILS_HEADING}>
+          <DescriptionList
+            items={[
+              { term: ORGANISATION_TERM_ID, value: <OrganisationId id={detail.id} /> },
+              {
+                term: ORGANISATION_TERM_SLUG,
+                value: <span className="font-mono">{detail.slug}</span>,
+              },
+              { term: ORGANISATION_TERM_KIND, value: kindLabel(detail.kind) },
+              { term: ORGANISATION_TERM_REGION, value: detail.region },
+            ]}
+          />
+        </Panel>
+        {hasBilling && (
+          <div className="flex min-w-0 flex-col gap-4">
+            {detail.billingCollection !== null && (
+              <BillingSection
+                organisationId={detail.id}
+                billing={detail.billingCollection}
+                canReconcile={caps.lifecycle}
+                shared={shared}
+              />
+            )}
+            {showBilling && (
+              <OrganisationBilling
+                organisationId={detail.id}
+                deps={shared.deps}
+                say={shared.say}
+                endSession={shared.endSession}
+              />
+            )}
+          </div>
+        )}
+      </div>
 
       {caps.edit && (
         <OrganisationEditForm
@@ -317,10 +384,7 @@ function Loaded({
         />
       )}
 
-      <section aria-labelledby="communities-heading" className="flex flex-col gap-4">
-        <h2 id="communities-heading" className="m-0 text-lg font-semibold text-foreground">
-          {ORGANISATION_COMMUNITIES_HEADING}
-        </h2>
+      <Panel title={organisationCommunitiesHeading(detail.communities.length)}>
         <ul className="m-0 flex list-none flex-col gap-4 p-0">
           {detail.communities.map((community) => (
             <li
@@ -339,8 +403,36 @@ function Loaded({
             </li>
           ))}
         </ul>
-      </section>
+      </Panel>
     </>
+  );
+}
+
+function OrganisationId({ id }: { id: string }) {
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(id);
+      setCopied(true);
+    } catch {
+      // No clipboard: the ID stays on the screen to read.
+    }
+  };
+  return (
+    <span className="flex flex-wrap items-center gap-2">
+      <span title={id} className="font-mono">
+        {shortId(id)}
+      </span>
+      <Button
+        type="button"
+        variant="outline"
+        size="sm"
+        aria-label={`${OPERATORS_COPY_LABEL} of ${shortId(id)}`}
+        onClick={() => void copy()}
+      >
+        {copied ? OPERATORS_COPIED_MESSAGE : OPERATORS_COPY_LABEL}
+      </Button>
+    </span>
   );
 }
 
@@ -442,16 +534,13 @@ function BillingSection({
   };
 
   return (
-    <section aria-labelledby="billing-heading" className="flex max-w-xl flex-col gap-3">
-      <h2 id="billing-heading" className="m-0 text-lg font-semibold text-foreground">
-        {BILLING_HEADING}
-      </h2>
-      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">{BILLING_EXPECTED_LABEL}</dt>
-        <dd className="m-0">{BILLING_STATE_LABELS[billing.expected]}</dd>
-        <dt className="text-muted-foreground">{BILLING_ACTUAL_LABEL}</dt>
-        <dd className="m-0">{BILLING_STATE_LABELS[billing.actual]}</dd>
-      </dl>
+    <Panel title={BILLING_HEADING}>
+      <DescriptionList
+        items={[
+          { term: BILLING_EXPECTED_LABEL, value: BILLING_STATE_LABELS[billing.expected] },
+          { term: BILLING_ACTUAL_LABEL, value: BILLING_STATE_LABELS[billing.actual] },
+        ]}
+      />
       {mismatch && (
         <Alert role="alert" variant="warning">
           {BILLING_MISMATCH_MESSAGE}
@@ -490,7 +579,7 @@ function BillingSection({
         pending={isPending}
         onConfirm={() => void run()}
       />
-    </section>
+    </Panel>
   );
 }
 
@@ -563,10 +652,7 @@ function OrganisationEditForm({ detail, shared }: { detail: Detail; shared: Shar
   };
 
   return (
-    <section aria-labelledby="edit-heading" className="flex max-w-xl flex-col gap-3">
-      <h2 id="edit-heading" className="m-0 text-lg font-semibold text-foreground">
-        {ORGANISATION_EDIT_HEADING}
-      </h2>
+    <Panel title={ORGANISATION_EDIT_HEADING}>
       <form noValidate onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
         <Field label={ORGANISATION_NAME_LABEL} {...errorProp(error?.text)}>
           <Input
@@ -584,7 +670,7 @@ function OrganisationEditForm({ detail, shared }: { detail: Detail; shared: Shar
           </Button>
         </div>
       </form>
-    </section>
+    </Panel>
   );
 }
 
@@ -614,30 +700,33 @@ function CommunityCard({
     <>
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="m-0 text-base font-semibold text-foreground">{label}</h3>
-        {suspended && <StatusBadge tone="warning">{DIRECTORY_SUSPENDED_LABEL}</StatusBadge>}
+        <CommunityStatusBadge suspended={suspended} />
       </div>
-      <dl className="m-0 grid grid-cols-[max-content_1fr] gap-x-6 gap-y-1 text-sm">
-        <dt className="text-muted-foreground">{ORGANISATION_TERM_SLUG}</dt>
-        <dd className="m-0">
-          {community.slug}
-          {community.name === null && (
-            <span className="ml-2 text-muted-foreground">{DIRECTORY_NO_NAME_MESSAGE}</span>
-          )}
-        </dd>
-        <dt className="text-muted-foreground">{COMMUNITY_TYPE_LABEL}</dt>
-        <dd className="m-0">{community.typeLabel}</dd>
-        <dt className="text-muted-foreground">{COMMUNITY_PACK_LABEL}</dt>
-        <dd className="m-0">{community.verticalPack}</dd>
-        {community.suspendedAt !== null && community.suspendedReason !== null && (
-          <>
-            <dt className="text-muted-foreground">{SUSPENDED_SINCE_LABEL}</dt>
-            <dd className="m-0">
-              {community.suspendedAt.slice(0, 10)} (
-              {SUSPENSION_REASON_LABELS[community.suspendedReason]})
-            </dd>
-          </>
-        )}
-      </dl>
+      <DescriptionList
+        items={[
+          {
+            term: ORGANISATION_TERM_SLUG,
+            value: (
+              <>
+                {community.slug}
+                {community.name === null && (
+                  <span className="ml-2 text-muted-foreground">{DIRECTORY_NO_NAME_MESSAGE}</span>
+                )}
+              </>
+            ),
+          },
+          { term: COMMUNITY_TYPE_LABEL, value: community.typeLabel },
+          { term: COMMUNITY_PACK_LABEL, value: community.verticalPack },
+          ...(community.suspendedAt !== null && community.suspendedReason !== null
+            ? [
+                {
+                  term: SUSPENDED_SINCE_LABEL,
+                  value: `${formatDate(community.suspendedAt, community.suspendedAt.slice(0, 10))} (${SUSPENSION_REASON_LABELS[community.suspendedReason]})`,
+                },
+              ]
+            : []),
+        ]}
+      />
       {caps.edit && (
         <CommunityEditForm
           key={`${community.id}:${community.name ?? ""}:${community.typeKey}:${community.verticalPack}`}

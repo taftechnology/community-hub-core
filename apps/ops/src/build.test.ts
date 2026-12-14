@@ -32,21 +32,27 @@ describe("ops build", () => {
       env: {
         ...process.env,
         CI: "1",
+        // Vitest sets NODE_ENV to "test", which would bundle React's development build. The size
+        // limit below is for the production build the console ships.
+        NODE_ENV: "production",
       },
     });
   }, 120000);
 
-  it("builds exactly index.html, one hashed JS and one hashed CSS with no inline code", () => {
+  it("builds index.html, one hashed JS, one hashed CSS and hashed woff2 fonts, with no inline code", () => {
     const files = listFiles(dist);
     expect(files).toContain("index.html");
-    expect(files).toHaveLength(3);
 
     const assetRegex = /^assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{6,}\.(js|css)$/;
+    const fontRegex = /^assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{6,}\.woff2$/;
     const jsFiles = files.filter((f) => f.endsWith(".js") && assetRegex.test(f));
     const cssFiles = files.filter((f) => f.endsWith(".css") && assetRegex.test(f));
+    const fontFiles = files.filter((f) => fontRegex.test(f));
 
     expect(jsFiles).toHaveLength(1);
     expect(cssFiles).toHaveLength(1);
+    expect(fontFiles.length).toBeGreaterThan(0);
+    expect(files).toHaveLength(1 + jsFiles.length + cssFiles.length + fontFiles.length);
 
     let totalBytes = 0;
     for (const f of files) {
@@ -69,9 +75,19 @@ describe("ops build", () => {
     expect(html).not.toMatch(/\sstyle="/i);
     expect(html).not.toContain("data:");
 
+    // The CSS may point only at the same-origin font files the build emitted. A `data:` or an
+    // absolute address stays forbidden.
     const cssContent = fs.readFileSync(path.join(dist, cssFiles[0]!), "utf8");
-    expect(cssContent).not.toContain("url(");
     expect(cssContent).not.toContain("data:");
+    const urls = [...cssContent.matchAll(/url\(([^)]*)\)/g)].map((m) => m[1] ?? "");
+    expect(urls.length).toBeGreaterThan(0);
+    for (const raw of urls) {
+      expect(raw).not.toContain("://");
+      expect(raw).not.toContain("data:");
+      const target = raw.replace(/^["']|["']$/g, "");
+      expect(target, raw).toMatch(/^\/assets\/[A-Za-z0-9_-]+-[A-Za-z0-9_-]{6,}\.woff2$/);
+      expect(files, raw).toContain(target.slice(1));
+    }
   });
 
   it("loadOpsStatic registers every built file", async () => {
@@ -103,6 +119,7 @@ describe("ops build", () => {
       ".html": "text/html; charset=utf-8",
       ".js": "text/javascript; charset=utf-8",
       ".css": "text/css; charset=utf-8",
+      ".woff2": "font/woff2",
     };
 
     for (const route of routes) {

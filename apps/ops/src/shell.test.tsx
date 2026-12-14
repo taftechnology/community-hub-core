@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it } from "vitest";
 
@@ -6,6 +6,10 @@ import type { OpsDeps } from "./deps.js";
 import {
   CHECKING_SESSION_MESSAGE,
   GENERIC_ERROR_MESSAGE,
+  MENU_BUTTON_LABEL,
+  OPERATORS_ROLE_NAMES,
+  SIDEBAR_LABEL,
+  SIDEBAR_SITE_TITLE,
   SIGN_IN_BUTTON_LABEL,
   SIGN_OUT_BUTTON_LABEL,
   SIGN_OUT_NETWORK_ERROR_MESSAGE,
@@ -415,5 +419,320 @@ describe("Shell unsupported browser", () => {
     });
 
     await screen.findByRole("button", { name: SIGN_IN_BUTTON_LABEL });
+  });
+});
+
+const DIRECTORY_ROUTE = {
+  "GET /v1/ops/directory": { status: 200, body: { organisations: [], truncated: false } },
+};
+
+const ALL_ROLES = ["platform_admin", "platform_support", "platform_security"];
+
+function navWith(me: unknown) {
+  return stubDeps({ "GET /v1/ops/me": { status: 200, body: me }, ...DIRECTORY_ROUTE });
+}
+
+async function sidebarLinks(): Promise<string[]> {
+  await screen.findByRole("heading", { level: 1, name: "Directory" });
+  const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+  return within(nav)
+    .getAllByRole("link")
+    .map((link) => link.textContent ?? "");
+}
+
+describe("Shell sidebar", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+  });
+
+  const cases: Array<[string, string[], string[]]> = [
+    [
+      "platform_admin",
+      ["platform_admin"],
+      [
+        "Directory",
+        "Community types",
+        "Plans and prices",
+        "Support requests",
+        "Operators",
+        "Audit",
+      ],
+    ],
+    [
+      "platform_support",
+      ["platform_support"],
+      ["Directory", "Community types", "Plans and prices", "Support requests", "Audit"],
+    ],
+    [
+      "platform_security",
+      ["platform_security"],
+      [
+        "Directory",
+        "Community types",
+        "Second-factor reset",
+        "Issue set-up code",
+        "Operators",
+        "Audit",
+      ],
+    ],
+    [
+      "all three roles",
+      ALL_ROLES,
+      [
+        "Directory",
+        "Community types",
+        "Plans and prices",
+        "Support requests",
+        "Second-factor reset",
+        "Issue set-up code",
+        "Operators",
+        "Audit",
+      ],
+    ],
+  ];
+
+  it.each(cases)("shows exactly the right links for %s", async (_name, roles, expected) => {
+    renderAt("#/", navWith({ roles, supportRequests: true }));
+    expect(await sidebarLinks()).toEqual(expected);
+  });
+
+  it("hides Support requests when the switch is off, and its group heading with it", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"], supportRequests: false }));
+    const links = await sidebarLinks();
+    expect(links).not.toContain("Support requests");
+    const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+    expect(nav.textContent).toContain("Communities");
+    expect(nav.textContent).toContain("Access");
+    expect(nav.textContent).not.toContain("Support");
+  });
+
+  it("shows Support requests only when supportRequests is exactly true", async () => {
+    renderAt("#/", navWith({ roles: ["platform_support"], supportRequests: "yes" }));
+    expect(await sidebarLinks()).not.toContain("Support requests");
+  });
+
+  it("shows the three group headings in order", async () => {
+    renderAt("#/", navWith({ roles: ALL_ROLES, supportRequests: true }));
+    await sidebarLinks();
+    const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+    const text = nav.textContent ?? "";
+    const at = ["Communities", "Support", "Access"].map((heading) => text.indexOf(heading));
+    expect(at.every((index) => index >= 0)).toBe(true);
+    expect(at[0]).toBeLessThan(at[1]!);
+    expect(at[1]).toBeLessThan(at[2]!);
+  });
+
+  it("marks the active item with aria-current=page", async () => {
+    renderAt(
+      "#/community-types",
+      stubDeps({
+        "GET /v1/ops/me": { status: 200, body: { roles: ["platform_admin"] } },
+        "POST /v1/ops/community-types/list": { status: 200, body: { types: [] } },
+      }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Community types" });
+    const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+    expect(
+      within(nav).getByRole("link", { name: "Community types" }).getAttribute("aria-current"),
+    ).toBe("page");
+    expect(within(nav).getByRole("link", { name: "Directory" }).getAttribute("aria-current")).toBe(
+      null,
+    );
+  });
+
+  it("keeps one h1 per route and moves focus to it after navigation", async () => {
+    renderAt(
+      "#/",
+      stubDeps({
+        "GET /v1/ops/me": { status: 200, body: { roles: ["platform_admin"] } },
+        "POST /v1/ops/community-types/list": { status: 200, body: { types: [] } },
+        ...DIRECTORY_ROUTE,
+      }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+
+    const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+    fireEvent.click(within(nav).getByRole("link", { name: "Community types" }));
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Community types" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    await waitFor(() => {
+      expect(document.activeElement).toBe(h1);
+    });
+  });
+
+  it.each([
+    [
+      ["platform_admin", "platform_support", "platform_security"],
+      "Platform admin, support, security",
+    ],
+    [
+      ["platform_security", "platform_admin", "platform_support"],
+      "Platform admin, support, security",
+    ],
+    [["platform_admin", "platform_security"], "Platform admin, security"],
+    [["platform_support", "platform_security"], "Platform support, security"],
+    [["platform_admin"], OPERATORS_ROLE_NAMES["platform_admin"]],
+    [["platform_security"], OPERATORS_ROLE_NAMES["platform_security"]],
+  ])("shows the roles %j in the header badge as %s", async (roles, expected) => {
+    renderAt("#/", navWith({ roles }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const header = screen.getByRole("banner");
+    const badge = within(header).getByText(expected as string);
+    expect(badge.getAttribute("data-slot")).toBe("status-badge");
+    expect(badge.getAttribute("data-tone")).toBe("info");
+    expect(badge.querySelector("svg")).not.toBeNull();
+  });
+
+  it("puts the screen title, the only h1, in the top bar and keeps Sign out with its icon", async () => {
+    renderAt("#/community-types", navWith({ roles: ["platform_admin"] }));
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Community types" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const header = screen.getByRole("banner");
+    expect(header.contains(h1)).toBe(true);
+    const signOut = within(header).getByRole("button", { name: SIGN_OUT_BUTTON_LABEL });
+    expect(signOut.querySelector("svg")).not.toBeNull();
+  });
+
+  it("keeps Sign out named when its text is hidden below sm", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"] }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const signOut = screen.getByRole("button", { name: SIGN_OUT_BUTTON_LABEL });
+    expect(signOut.getAttribute("aria-label")).toBe(SIGN_OUT_BUTTON_LABEL);
+    expect(signOut.querySelector("span")?.className).toContain("max-sm:hidden");
+  });
+
+  it("hides the roles badge in the bar below sm and shows the roles in the drawer", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin", "platform_support"] }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const header = screen.getByRole("banner");
+    const badge = within(header).getByText("Platform admin, support");
+    expect(badge.closest(".max-sm\\:hidden")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: MENU_BUTTON_LABEL }));
+    const dialog = await screen.findByRole("dialog", { name: MENU_BUTTON_LABEL });
+    expect(within(dialog).getByText("Platform admin, support")).not.toBeNull();
+  });
+
+  it("makes Menu an icon button whose name is Menu", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"] }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const menu = screen.getByRole("button", { name: MENU_BUTTON_LABEL });
+    expect(menu.querySelector("svg")).not.toBeNull();
+    expect(menu.textContent).toBe("");
+    expect(menu.getAttribute("aria-label")).toBe(MENU_BUTTON_LABEL);
+  });
+
+  it("shows an icon before every sidebar label", async () => {
+    renderAt("#/", navWith({ roles: ALL_ROLES, supportRequests: true }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+    const links = within(nav).getAllByRole("link");
+    expect(links).toHaveLength(8);
+    for (const link of links) {
+      expect(link.firstElementChild?.tagName.toLowerCase(), link.textContent ?? "").toBe("svg");
+      expect(link.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    }
+  });
+
+  it("clears the title when a screen unmounts, so a signed-in screen never has two h1s", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"], supportRequests: true }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+    fireEvent.click(within(nav).getByRole("link", { name: "Audit" }));
+    await screen.findByRole("heading", { level: 1, name: "Audit" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("opens the same sidebar in a drawer from Menu, and closes it on choosing an item", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"], supportRequests: true }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: MENU_BUTTON_LABEL }));
+    const dialog = await screen.findByRole("dialog", { name: MENU_BUTTON_LABEL });
+    const drawerNav = within(dialog).getByRole("navigation", { name: SIDEBAR_LABEL });
+    expect(
+      within(drawerNav)
+        .getAllByRole("link")
+        .map((link) => link.textContent),
+    ).toEqual([
+      "Directory",
+      "Community types",
+      "Plans and prices",
+      "Support requests",
+      "Operators",
+      "Audit",
+    ]);
+
+    fireEvent.click(within(drawerNav).getByRole("link", { name: "Audit" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+    expect(window.location.hash).toBe("#/audit");
+  });
+
+  it("closes the drawer when the route changes without choosing a drawer link", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"], supportRequests: true }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    fireEvent.click(screen.getByRole("button", { name: MENU_BUTTON_LABEL }));
+    await screen.findByRole("dialog", { name: MENU_BUTTON_LABEL });
+
+    act(() => {
+      window.location.hash = "#/audit";
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("dialog")).toBeNull();
+    });
+  });
+
+  it("gives signed-in screens the full width, with no centred max-width box", async () => {
+    renderAt("#/second-factor-reset", navWith({ roles: ["platform_security"] }));
+    const h1 = await screen.findByRole("heading", { level: 1 });
+    const main = screen.getByRole("main");
+    expect(main.className).toContain("px-6");
+    expect(main.className).toContain("pt-5");
+    expect(main.className).toContain("pb-8");
+    expect(main.querySelector(".mx-auto")).toBeNull();
+    expect(main.querySelector(".max-w-5xl")).toBeNull();
+    expect(h1.closest("div.mx-auto")).toBeNull();
+  });
+
+  it("shows the full site title in the sidebar, allowed to wrap to two lines", async () => {
+    renderAt("#/", navWith({ roles: ALL_ROLES, supportRequests: true }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+    const title = within(nav).getByText(SIDEBAR_SITE_TITLE);
+    expect(SIDEBAR_SITE_TITLE).toBe("Community Hub operations");
+    expect(title.className).toContain("line-clamp-2");
+    const headings = [...nav.querySelectorAll("[data-slot='nav-heading']")];
+    expect(headings.map((h) => h.textContent)).toEqual(["Communities", "Support", "Access"]);
+    for (const heading of headings) {
+      expect(heading.className).not.toContain("uppercase");
+    }
+  });
+
+  it("passes axe with the drawer open", async () => {
+    renderAt("#/", navWith({ roles: ALL_ROLES, supportRequests: true }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    fireEvent.click(screen.getByRole("button", { name: MENU_BUTTON_LABEL }));
+    await screen.findByRole("dialog", { name: MENU_BUTTON_LABEL });
+    const results = await axe.run(document.body, {
+      rules: { "color-contrast": { enabled: false } },
+    });
+    expect(results.violations).toEqual([]);
+  });
+
+  it("has no sidebar or Menu button signed out, while checking, or on error", async () => {
+    renderAt(
+      "#/sign-in",
+      stubDeps({
+        "GET /v1/ops/me": { status: 401 },
+        "POST /v1/ops/session/refresh": { status: 401 },
+      }),
+    );
+    await screen.findByRole("heading", { level: 1, name: "Sign in" });
+    expect(screen.queryByRole("navigation", { name: SIDEBAR_LABEL })).toBeNull();
+    expect(screen.queryByRole("button", { name: MENU_BUTTON_LABEL })).toBeNull();
   });
 });

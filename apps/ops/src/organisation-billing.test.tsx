@@ -81,8 +81,8 @@ function routes(
 
 async function openPage(deps: Deps) {
   const view = renderAt(HASH, deps);
-  await screen.findByRole("heading", { level: 1, name: "Diocese One" });
-  await screen.findByRole("heading", { level: 2, name: "Communities" });
+  await screen.findByRole("heading", { level: 2, name: "Diocese One" });
+  await screen.findByRole("heading", { level: 2, name: /^Communities \(\d+\)$/ });
   return view;
 }
 
@@ -122,6 +122,19 @@ describe("Organisation billing panel: reading", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]!.body).toEqual({ organisationId: ORG_ID });
     expect(sent[0]!.url).toBe(BILLING_PATHS.orgGet);
+  });
+
+  it("holds the billing actions in the Billing panel header, for an admin only", async () => {
+    await openPage(stubDeps(routes(adminMe)));
+    const found = await panel();
+    const head = found.querySelector("[data-slot=panel-head]") as HTMLElement;
+    expect(within(head).getByRole("button", { name: APPLY_GST_LABEL })).not.toBeNull();
+    expect(within(head).getByRole("button", { name: SETUP_PAID_LABEL })).not.toBeNull();
+    expect(
+      within(found)
+        .getAllByRole("button")
+        .every((button) => head.contains(button)),
+    ).toBe(true);
   });
 
   it("says 'including GST' when the current settings include GST", async () => {
@@ -361,4 +374,24 @@ describe("Organisation billing panel: writes", () => {
     results = await axe.run(container, options);
     expect(results.violations).toEqual([]);
   }, 30_000);
+});
+
+describe("Organisation billing date", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  it("shows the Sydney day for a set-up fee paid just before midnight in UTC", async () => {
+    // 14:30 UTC on the 6th is 1:30 am on the 7th in Sydney.
+    const deps = stubDeps(
+      routes(adminMe, {
+        status: 200,
+        body: { ...billing, setupFeePaidAt: "2026-12-06T14:30:00.000Z" },
+      }),
+    );
+    await openPage(deps);
+    const found = within(await panel());
+    expect(found.getByText("Paid on 7 Dec 2026")).not.toBeNull();
+  });
 });

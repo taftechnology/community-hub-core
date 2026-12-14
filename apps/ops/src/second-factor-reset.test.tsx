@@ -4,8 +4,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { decode } from "./base64url.js";
 import {
+  BEFORE_YOU_START_HEADING,
+  BEFORE_YOU_START_STEPS,
   GENERIC_ERROR_MESSAGE,
   RESET_BAD_REQUEST_MESSAGE,
+  RESET_BEFORE_EXTRA_STEP,
+  RESET_PANEL_TITLE,
   RESET_BUTTON_LABEL,
   RESET_DIALOG_CANCEL_LABEL,
   RESET_DIALOG_CONFIRM_LABEL,
@@ -129,6 +133,28 @@ describe("Second-factor reset screen", () => {
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("heading", { level: 1 })),
     );
+  });
+
+  it("puts the form in a panel with a Before you start checklist: four steps and the invitation step", async () => {
+    await openScreen(stubDeps(routesFor({ status: 204 })));
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    expect(screen.getByRole("heading", { level: 2, name: RESET_PANEL_TITLE })).not.toBeNull();
+    const heading = screen.getByRole("heading", { level: 2, name: BEFORE_YOU_START_HEADING });
+    const panel = heading.closest("section") as HTMLElement;
+    const items = within(panel)
+      .getAllByRole("listitem")
+      .map((li) => li.textContent);
+    expect(items).toEqual([...BEFORE_YOU_START_STEPS, RESET_BEFORE_EXTRA_STEP]);
+    expect(panel.textContent).toContain("every organisation the person belongs to");
+    expect(panel.textContent).toContain("not to send a new one");
+    expect(within(panel).queryByText(/read the code out/i)).toBeNull();
+  });
+
+  it("shows Reset two-factor in the destructive style with the key icon", async () => {
+    await openScreen(stubDeps(routesFor({ status: 204 })));
+    const button = screen.getByRole("button", { name: RESET_BUTTON_LABEL });
+    expect(button.querySelector("svg")).not.toBeNull();
+    expect(button.className).toContain("destructive");
   });
 
   it("pin 48: the email field is empty after a 204 and after a 404", async () => {

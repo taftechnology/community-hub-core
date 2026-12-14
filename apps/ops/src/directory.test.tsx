@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  DIRECTORY_ACTIVE_LABEL,
   DIRECTORY_COLUMN_COMMUNITIES,
   DIRECTORY_COLUMN_KIND,
   DIRECTORY_COLUMN_ORGANISATION,
@@ -11,11 +12,18 @@ import {
   DIRECTORY_COLUMN_TYPE,
   DIRECTORY_EMPTY_MESSAGE,
   DIRECTORY_FORBIDDEN_MESSAGE,
+  DIRECTORY_INTRO_MESSAGE,
   DIRECTORY_LOAD_ERROR_MESSAGE,
   DIRECTORY_LOADING_MESSAGE,
   DIRECTORY_NEW_COMMUNITY_LABEL,
   DIRECTORY_NO_MATCH_MESSAGE,
   DIRECTORY_NO_NAME_MESSAGE,
+  DIRECTORY_SEARCH_LABEL,
+  DIRECTORY_SEARCH_PLACEHOLDER,
+  DIRECTORY_STAT_COMMUNITIES_LABEL,
+  DIRECTORY_STAT_ORGANISATIONS_LABEL,
+  DIRECTORY_STAT_SUSPENDED_LABEL,
+  DIRECTORY_STAT_TRUNCATED_HINT,
   DIRECTORY_STATUS_FILTER_LABEL,
   DIRECTORY_SUSPENDED_LABEL,
   DIRECTORY_TABLE_CAPTION,
@@ -193,6 +201,108 @@ describe("Directory screen", () => {
     expect(directoryCalls()).toBe(1);
   });
 
+  it("counts organisations, communities and suspended communities from the loaded list", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    const value = (label: string) =>
+      within(screen.getByRole("group", { name: label })).getByText(/^\d+$/).textContent;
+    expect(value(DIRECTORY_STAT_ORGANISATIONS_LABEL)).toBe("2");
+    expect(value(DIRECTORY_STAT_COMMUNITIES_LABEL)).toBe("2");
+    expect(value(DIRECTORY_STAT_SUSPENDED_LABEL)).toBe("1");
+    for (const label of [
+      DIRECTORY_STAT_ORGANISATIONS_LABEL,
+      DIRECTORY_STAT_COMMUNITIES_LABEL,
+      DIRECTORY_STAT_SUSPENDED_LABEL,
+    ]) {
+      expect(
+        within(screen.getByRole("group", { name: label })).queryByText(
+          DIRECTORY_STAT_TRUNCATED_HINT,
+        ),
+      ).toBeNull();
+    }
+
+    // The counts do not change with the filters.
+    fireEvent.change(screen.getByLabelText(DIRECTORY_TYPE_FILTER_LABEL), {
+      target: { value: "school" },
+    });
+    expect(value(DIRECTORY_STAT_COMMUNITIES_LABEL)).toBe("2");
+  });
+
+  it("truncated: each stat card adds 'of the first 500'", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: { ...sampleDirectory, truncated: true } },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    for (const label of [
+      DIRECTORY_STAT_ORGANISATIONS_LABEL,
+      DIRECTORY_STAT_COMMUNITIES_LABEL,
+      DIRECTORY_STAT_SUSPENDED_LABEL,
+    ]) {
+      expect(
+        within(screen.getByRole("group", { name: label })).getByText(DIRECTORY_STAT_TRUNCATED_HINT),
+      ).not.toBeNull();
+    }
+    expect(screen.getByText(DIRECTORY_TRUNCATED_MESSAGE)).not.toBeNull();
+  });
+
+  it("searches by organisation name or slug, ignoring case, together with both filters", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    const search = screen.getByLabelText(DIRECTORY_SEARCH_LABEL);
+
+    // By name, in another case: org-alpha's two communities, not org-beta.
+    fireEvent.change(search, { target: { value: "ALPHA parish" } });
+    let table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(3);
+    expect(within(table).queryByRole("link", { name: "org-beta" })).toBeNull();
+
+    // By slug: org-beta only.
+    fireEvent.change(search, { target: { value: "Org-Beta" } });
+    table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).getByRole("link", { name: "org-beta" })).not.toBeNull();
+
+    // With the status filter: org-alpha's suspended community only.
+    fireEvent.change(search, { target: { value: "alpha" } });
+    fireEvent.change(screen.getByLabelText(DIRECTORY_STATUS_FILTER_LABEL), {
+      target: { value: "suspended" },
+    });
+    table = screen.getByRole("table");
+    expect(within(table).getAllByRole("row")).toHaveLength(2);
+    expect(within(table).getByText("community-two")).not.toBeNull();
+    expect(within(table).queryByText("community-one")).toBeNull();
+
+    // With the type filter: nothing matches.
+    fireEvent.change(screen.getByLabelText(DIRECTORY_STATUS_FILTER_LABEL), {
+      target: { value: "" },
+    });
+    fireEvent.change(search, { target: { value: "beta" } });
+    fireEvent.change(screen.getByLabelText(DIRECTORY_TYPE_FILTER_LABEL), {
+      target: { value: "church" },
+    });
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText(DIRECTORY_NO_MATCH_MESSAGE)).not.toBeNull();
+
+    // A search that matches nothing.
+    fireEvent.change(screen.getByLabelText(DIRECTORY_TYPE_FILTER_LABEL), {
+      target: { value: "" },
+    });
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.getByText(DIRECTORY_NO_MATCH_MESSAGE)).not.toBeNull();
+    expect(deps.calls.filter((c) => c.path === "/v1/ops/directory")).toHaveLength(1);
+  });
+
   it("shows New community to platform_admin only", async () => {
     const adminDeps = stubDeps({
       "GET /v1/ops/me": adminMe,
@@ -210,6 +320,76 @@ describe("Directory screen", () => {
     renderAt("#/", supportDeps);
     await screen.findByRole("table");
     expect(screen.queryByRole("button", { name: DIRECTORY_NEW_COMMUNITY_LABEL })).toBeNull();
+  });
+
+  it("puts the organisation count and New community in the list card header", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": adminMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    const table = await screen.findByRole("table");
+    const heading = screen.getByRole("heading", { level: 2, name: "Organisations (2)" });
+    const card = heading.closest("section");
+    expect(card).not.toBeNull();
+    expect(card?.contains(table)).toBe(true);
+    const head = card?.querySelector("[data-slot='panel-head']");
+    expect(
+      within(head as HTMLElement).getByRole("button", { name: DIRECTORY_NEW_COMMUNITY_LABEL }),
+    ).not.toBeNull();
+    // One New community button only, and it is not above the cards.
+    expect(screen.getAllByRole("button", { name: DIRECTORY_NEW_COMMUNITY_LABEL })).toHaveLength(1);
+    expect(screen.getByText(DIRECTORY_INTRO_MESSAGE)).not.toBeNull();
+  });
+
+  it("gives each stat card an icon tile and a tone", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    const tones = new Map([
+      [DIRECTORY_STAT_ORGANISATIONS_LABEL, "teal"],
+      [DIRECTORY_STAT_COMMUNITIES_LABEL, "blue"],
+      [DIRECTORY_STAT_SUSPENDED_LABEL, "rose"],
+    ]);
+    for (const [label, tone] of tones) {
+      const icon = screen
+        .getByRole("group", { name: label })
+        .querySelector("[data-slot='stat-card-icon']");
+      expect(icon?.getAttribute("data-tone")).toBe(tone);
+      expect(icon?.querySelector("svg")).not.toBeNull();
+    }
+  });
+
+  it("names the search field and the two selects without visible labels", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    const search = screen.getByRole("searchbox", { name: DIRECTORY_SEARCH_LABEL });
+    expect(search.getAttribute("placeholder")).toBe(DIRECTORY_SEARCH_PLACEHOLDER);
+    expect(screen.getByRole("combobox", { name: DIRECTORY_TYPE_FILTER_LABEL })).not.toBeNull();
+    expect(screen.getByRole("combobox", { name: DIRECTORY_STATUS_FILTER_LABEL })).not.toBeNull();
+    expect(document.querySelector("label")).toBeNull();
+  });
+
+  it("shows Active and Suspended status badges with icons", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    const table = await screen.findByRole("table");
+    const active = within(table).getByText(DIRECTORY_ACTIVE_LABEL);
+    expect(active.getAttribute("data-tone")).toBe("success");
+    expect(active.querySelector("svg")).not.toBeNull();
+    const suspended = within(table).getByText(DIRECTORY_SUSPENDED_LABEL);
+    expect(suspended.getAttribute("data-tone")).toBe("danger");
+    expect(suspended.querySelector("svg")).not.toBeNull();
   });
 
   it("truncated: true shows the notice", async () => {
