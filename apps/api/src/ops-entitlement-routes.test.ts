@@ -536,6 +536,20 @@ describe("ops entitlement routes", () => {
       targetCommunityId: COMMUNITY_TWO,
       subjectKey: "people.directory",
     });
+    // Removing asks for a change only when the community holds the module.
+    mRead.mockResolvedValue(
+      modules({
+        communities: [
+          {
+            id: COMMUNITY_TWO,
+            slug: "two",
+            name: null,
+            allocated: ["people.directory"],
+            switchedOff: [],
+          },
+        ],
+      }),
+    );
     await call(`${P}/allocations/set`, { ...ALLOCATION_BODY, allocated: false });
     expect(mEvent.mock.calls[1]?.[1]).toMatchObject({
       action: "entitlements_allocation_remove",
@@ -607,6 +621,21 @@ describe("ops entitlement routes", () => {
     expect(answer.status).toBe(422);
     expect(JSON.parse(answer.text)).toEqual({ error: "not_entitled" });
     expect(mAudit).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["allocating a module that is already allocated", COMMUNITY, "module.engagement", true],
+    ["removing a module that is not allocated", COMMUNITY_TWO, "people.directory", false],
+  ])("writes no event, change or audit row when %s", async (_name, communityId, key, allocated) => {
+    const answer = await call(`${P}/allocations/set`, {
+      ...ALLOCATION_BODY,
+      communityId,
+      entitlementKey: key,
+      allocated,
+    });
+    expect(answer.status).toBe(200);
+    expect(JSON.parse(answer.text)).toEqual({ saved: true, communities: 0 });
+    noWrites();
   });
 
   it("answers community_not_found when the writer refuses a community the route's own check let through", async () => {

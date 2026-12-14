@@ -495,6 +495,15 @@ export function opsEntitlementRoutes(deps: OpsEntitlementDeps, guard: OpsGuardDe
             if (!modules.entitledKeys.includes(body.entitlementKey)) {
               return error(422, "not_entitled");
             }
+            // A cell that already has the asked state changes nothing, so it leaves no event and
+            // no audit row. The writer is idempotent for the race where the state moved since.
+            const current = modules.communities.find(
+              (community) => community.id === body.communityId,
+            );
+            if (current?.allocated.includes(body.entitlementKey) === body.allocated) {
+              const unchanged: OpsEntitlementsWriteResponse = { saved: true, communities: 0 };
+              return jsonResponse(200, unchanged);
+            }
             const now = deps.now();
             return {
               notFound: "community_not_found" as const,
