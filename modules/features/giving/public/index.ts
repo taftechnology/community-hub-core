@@ -107,3 +107,21 @@ export {
   type RateLimitScope,
   type RateLimiter,
 } from "../infrastructure/rate-limit.js";
+export {
+  DONOR_EMAIL_LABEL,
+  DONOR_EMAIL_PURPOSE,
+  DONOR_NAME_LABEL,
+  createLedgerRepository,
+  type Donor,
+  type DonorSealer,
+  type LedgerEnvelope,
+  type LedgerEvent,
+  type LedgerHooks,
+  type LedgerOutcome,
+  type LedgerPaymentRead,
+  type LedgerProvider,
+  type LedgerRepository,
+  type LedgerRepositoryDeps,
+  type LedgerScope,
+  type PaidPayment,
+} from "../infrastructure/ledger.js";

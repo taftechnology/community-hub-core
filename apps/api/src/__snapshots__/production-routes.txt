@@ -124,6 +124,7 @@ POST /v1/giving/settings/dashboard-link tenant read
 POST /v1/giving/settings/refresh-status tenant write
 POST /v1/public/giving/checkouts tenant exempt
 GET /v1/public/giving/checkouts/{session_id} tenant exempt
+POST /v1/webhooks/giving/stripe tenant exempt
 POST /v1/support/requests/create tenant write
 POST /v1/support/requests/list tenant read
 POST /v1/support/requests/get tenant read

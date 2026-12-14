@@ -36,6 +36,7 @@ import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import {
   createCampaignRepository,
+  createLedgerRepository,
   createPaymentsRepository,
   createRateLimiter,
   createSettingsRepository,
@@ -46,6 +47,8 @@ import type { GivingRouteDeps } from "./giving-route-kit.js";
 import { lazyGivingProvider, lazyGivingSecret } from "./giving-provider.js";
 import { givingCheckoutRoutes, type GivingCheckoutDeps } from "./giving-checkout-routes.js";
 import { createTurnstileVerifier } from "./turnstile.js";
+import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js";
+import { createDonorSealer } from "./giving-donor-sealer.js";
 import type { GivingCampaignPorts } from "./giving-campaign-routes.js";
 import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
@@ -216,6 +219,7 @@ export type BoundServices = {
   notices: NoticeRouteDeps;
   giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
   givingCheckout: GivingCheckoutDeps;
+  givingWebhook: GivingWebhookDeps;
   support: SupportDeps;
   entitlements: EntitlementDeps;
   billing: BillingDeps;
@@ -663,6 +667,19 @@ export function bindServices(
         }),
       }),
     },
+    givingWebhook: {
+      checkout: shared.checkout as GivingWebhookDeps["checkout"],
+      webhooksHostname: env.WEBHOOKS_HOSTNAME,
+      webhookSecret: givingSecret.webhookSecret,
+      log: billingLog,
+      ledger: (sql) =>
+        createLedgerRepository({
+          sql: sql as unknown as Parameters<typeof createLedgerRepository>[0]["sql"],
+          now: shared.now,
+          sealer: createDonorSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+          provider: givingProvider,
+        }),
+    },
     giving: {
       checkout: shared.checkout,
       get kms() {
@@ -796,6 +813,7 @@ export function buildRoutes(
     ...givingCampaignRoutes(bound.giving),
     ...givingSettingsRoutes(bound.giving),
     ...givingCheckoutRoutes(bound.givingCheckout),
+    ...givingWebhookRoutes(bound.givingWebhook),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

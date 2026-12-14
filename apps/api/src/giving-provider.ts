@@ -25,6 +25,8 @@ export function lazyGivingSecret(options: GivingSecretOptions): {
   credentials: () => Promise<GivingSecretValues>;
   /** The secret's own `rate_limit_key`, for keyed hashes of public callers. It is never sent anywhere. */
   rateLimitKey: () => Promise<Uint8Array>;
+  /** The Connect endpoint's signing secret. Rejects when the giving secret cannot be read. */
+  webhookSecret: () => Promise<string>;
   /** The secret's `return_origin`: the https origin donors come back to. */
   returnOrigin: () => Promise<string>;
 } {
@@ -47,11 +49,15 @@ export function lazyGivingSecret(options: GivingSecretOptions): {
     return (await credentials()).rateLimitKey;
   }
 
+  async function webhookSecret(): Promise<string> {
+    return (await credentials()).webhookSecret;
+  }
+
   async function returnOrigin(): Promise<string> {
     return (await credentials()).returnOrigin;
   }
 
-  return { credentials, rateLimitKey, returnOrigin };
+  return { credentials, rateLimitKey, returnOrigin, webhookSecret };
 }
 
 /** The GivingJar provider over the lazy secret. */
