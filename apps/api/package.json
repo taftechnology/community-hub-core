@@ -37,6 +37,7 @@
     "@community-hub/identity": "workspace:*",
     "@community-hub/kernel": "workspace:*",
     "@community-hub/observability": "workspace:*",
+    "@community-hub/payments": "workspace:*",
     "@community-hub/people": "workspace:*",
     "@community-hub/policy": "workspace:*",
     "@community-hub/support": "workspace:*",

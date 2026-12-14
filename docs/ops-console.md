@@ -263,6 +263,9 @@ Both plans include `module.engagement` (Mass Times), as Laravel does.
 | --------------------------------- | ------------------------------------ |
 | `ops.giving.receipt_default.view` | `platform_admin`, `platform_support` |
 | `ops.giving.receipt_default.edit` | `platform_admin`                     |
+| `ops.giving.stripe_emails_off`    | `platform_admin`                     |
+
+`ops.giving.stripe_emails_off` records that Stripe's own donor emails are off for one community's connected account. It is audited as `giving_stripe_emails_off` with the organisation and community, and the receipt wording change as `giving_receipt_default_update`. Both name a ticket.
 
 **Audit.** Every change to default wording.
 

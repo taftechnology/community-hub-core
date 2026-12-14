@@ -78,9 +78,11 @@ export type PlatformOperatorAction =
   | "support_request_open"
   | "support_request_answer"
   | "support_request_close"
-  | "support_text_remove";
+  | "support_text_remove"
+  | "giving_receipt_default_update"
+  | "giving_stripe_emails_off";
 
-// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034 and 0038).
+// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038 and 0040).
 const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
   "organisation_update",
@@ -100,6 +102,8 @@ const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "support_request_answer",
   "support_request_close",
   "support_text_remove",
+  "giving_receipt_default_update",
+  "giving_stripe_emails_off",
 ]);
 const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -114,6 +118,7 @@ const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperato
   "support_request_answer",
   "support_request_close",
   "support_text_remove",
+  "giving_stripe_emails_off",
 ]);
 const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -124,6 +129,7 @@ const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAc
   "support_request_answer",
   "support_request_close",
   "support_text_remove",
+  "giving_stripe_emails_off",
 ]);
 const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -141,6 +147,8 @@ const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAct
   "support_request_answer",
   "support_request_close",
   "support_text_remove",
+  "giving_receipt_default_update",
+  "giving_stripe_emails_off",
 ]);
 const TICKET_REGEX = /^[A-Za-z0-9-]{3,32}$/;
 

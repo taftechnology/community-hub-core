@@ -16,6 +16,7 @@ export default defineModule({
     "giving.settings",
     "ops.giving.receipt_default.view",
     "ops.giving.receipt_default.edit",
+    "ops.giving.stripe_emails_off",
   ],
   website: {
     collections: ["giving.campaigns"],

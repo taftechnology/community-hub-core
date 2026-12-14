@@ -7,6 +7,10 @@ defineAuditAction("giving.campaign.saved");
 defineAuditPurpose("giving.campaign.saved");
 defineAuditAction("giving.campaign.deleted");
 defineAuditPurpose("giving.campaign.deleted");
+defineAuditAction("giving.settings.saved");
+defineAuditPurpose("giving.settings.saved");
+defineAuditAction("giving.payments.onboarding");
+defineAuditPurpose("giving.payments.onboarding");
 
 export { GivingError, type GivingErrorCode } from "../domain/error.js";
 export {
@@ -55,3 +59,25 @@ export {
   type UpdateCampaignInput,
 } from "../infrastructure/campaigns.js";
 export { readPublicCampaigns } from "../infrastructure/campaigns-projection.js";
+export { isValidAbn, normaliseAbn } from "../domain/abn.js";
+export {
+  ACCOUNT_STATUSES,
+  LEGAL_NAME_MAX,
+  RECEIPT_WORDING_MAX,
+  STATUS_REFRESH_INTERVAL_MS,
+  mapAccountStatus,
+  publicDisplayName,
+  validateSettings,
+  type AccountState,
+  type Capability,
+  type ProviderAccountRead,
+  type SettingsInput,
+} from "../domain/settings.js";
+export {
+  createSettingsRepository,
+  type SettingsRecord,
+  type SettingsRepository,
+  type SettingsRepositoryDeps,
+  type SettingsScope,
+  type SettingsWriteHooks,
+} from "../infrastructure/settings.js";

@@ -117,6 +117,11 @@ POST /v1/giving/campaigns/get tenant read
 POST /v1/giving/campaigns/create tenant write
 POST /v1/giving/campaigns/update tenant write
 POST /v1/giving/campaigns/delete tenant write
+POST /v1/giving/settings/get tenant read
+POST /v1/giving/settings/save tenant write
+POST /v1/giving/settings/onboarding-link tenant write
+POST /v1/giving/settings/dashboard-link tenant read
+POST /v1/giving/settings/refresh-status tenant write
 POST /v1/support/requests/create tenant write
 POST /v1/support/requests/list tenant read
 POST /v1/support/requests/get tenant read
@@ -167,6 +172,11 @@ POST /v1/ops/billing/settings/change ops exempt
 POST /v1/ops/billing/organisations/get ops exempt
 POST /v1/ops/billing/organisations/apply-tax-rate ops exempt
 POST /v1/ops/billing/organisations/setup-fee-paid ops exempt
+POST /v1/ops/giving/receipt-default/get ops exempt
+POST /v1/ops/giving/receipt-default/options ops exempt
+POST /v1/ops/giving/receipt-default/set ops exempt
+POST /v1/ops/giving/stripe-emails-off/options ops exempt
+POST /v1/ops/giving/stripe-emails-off/confirm ops exempt
 POST /v1/ops/support/requests/list ops exempt
 POST /v1/ops/support/requests/find ops exempt
 POST /v1/ops/support/requests/options ops exempt

@@ -29,6 +29,8 @@ export const GIVING_CAMPAIGN_ERROR_CODES = [
   "not_found",
   "stale",
   "campaign_has_recurring_gifts",
+  "payments_not_set_up",
+  "payments_not_ready",
 ] as const;
 
 /**
@@ -215,3 +217,83 @@ export const givingCampaignsDeleteResponse = z
   .object({ deleted: z.literal(true), donations: z.number().int().min(0) })
   .strict();
 export type GivingCampaignsDeleteResponse = z.infer<typeof givingCampaignsDeleteResponse>;
+
+// ---- Giving settings -------------------------------------------------------------------------
+
+export const GIVING_ACCOUNT_STATUSES = [
+  "not_set_up",
+  "in_progress",
+  "ready",
+  "restricted",
+] as const;
+export type GivingAccountStatus = (typeof GIVING_ACCOUNT_STATUSES)[number];
+export const GIVING_RECEIPT_WORDING_MAX = 2000;
+export const GIVING_LEGAL_NAME_MAX = 120;
+
+const abn = z
+  .string()
+  .transform((value) => value.replace(/\s+/g, ""))
+  .pipe(z.string().regex(/^[0-9]{11}$/));
+
+export const givingSettingsGetBody = z.strictObject({ communitySlug: slug });
+
+/** The receipt details a parish sets. Payments set-up is not part of this body. */
+export const givingSettingsSaveBody = z.strictObject({
+  communitySlug: slug,
+  legalName: z
+    .string()
+    .min(1)
+    .max(GIVING_LEGAL_NAME_MAX * 2)
+    .nullable(),
+  abn: abn.nullable(),
+  isDgr: z.boolean(),
+  receiptPrefix: z.string().regex(/^[A-Za-z0-9]{1,10}$/),
+  useDefaultWording: z.boolean(),
+  wording: z
+    .string()
+    .min(1)
+    .max(GIVING_RECEIPT_WORDING_MAX * 2)
+    .nullable(),
+});
+
+export const givingSettingsLinkBody = z.strictObject({ communitySlug: slug });
+export const givingSettingsRefreshBody = z.strictObject({ communitySlug: slug });
+
+/** The platform fee as GivingJar reports it. Read-only here. */
+export const givingFee = z.strictObject({
+  type: z.enum(["none", "percent", "fixed"]),
+  percentBasisPoints: z.number().int().nullable(),
+  fixedMinor: z.number().int().nullable(),
+  gstInclusive: z.boolean(),
+});
+
+export const givingSettingsResponse = z.strictObject({
+  accountStatus: z.enum(GIVING_ACCOUNT_STATUSES),
+  requirementsDue: z.number().int().min(0),
+  /** True once the operator has recorded that Stripe's own donor emails are off. */
+  stripeEmailsOff: z.boolean(),
+  /** Payments can take gifts: Ready and the Stripe-emails step done. */
+  paymentsReady: z.boolean(),
+  legalName: z.string().nullable(),
+  abn: z.string().nullable(),
+  isDgr: z.boolean(),
+  receiptPrefix: z.string(),
+  useDefaultWording: z.boolean(),
+  wording: z.string().nullable(),
+  /** The operator's default wording, shown read-only. Null until an operator sets one. */
+  defaultWording: z.string().nullable(),
+  /** True with no ABN: receipts are sent without the ABN line. */
+  abnMissing: z.boolean(),
+});
+export type GivingSettingsResponse = z.infer<typeof givingSettingsResponse>;
+
+export const givingSettingsLinkResponse = z.strictObject({ url: z.string().url() });
+
+export const givingSettingsRefreshResponse = z.strictObject({
+  accountStatus: z.enum(GIVING_ACCOUNT_STATUSES),
+  requirementsDue: z.number().int().min(0),
+  refreshed: z.boolean(),
+  /** Present when this call read the account. */
+  fee: givingFee.nullable(),
+});
+export type GivingSettingsRefreshResponse = z.infer<typeof givingSettingsRefreshResponse>;

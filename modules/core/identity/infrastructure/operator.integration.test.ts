@@ -4279,6 +4279,8 @@ describe("recordPlatformOperatorEvent", () => {
     { action: "support_request_answer", org: true, community: true, ticket: true },
     { action: "support_request_close", org: true, community: true, ticket: true },
     { action: "support_text_remove", org: true, community: true, ticket: true },
+    { action: "giving_receipt_default_update", org: false, community: false, ticket: true },
+    { action: "giving_stripe_emails_off", org: true, community: true, ticket: true },
   ];
 
   it.each(cases)("writes $action with its targets and nothing else", async (c) => {
@@ -4406,6 +4408,23 @@ describe("recordPlatformOperatorEvent", () => {
         ticketReference: "SR-1234",
       },
       { action: "support_text_remove", ticketReference: "SR-1234" },
+      // the receipt default has a ticket and no target; the Stripe-emails step needs both targets
+      { action: "giving_receipt_default_update" },
+      {
+        action: "giving_receipt_default_update",
+        targetOrganisationId: newId(),
+        ticketReference: "OPS-1234",
+      },
+      {
+        action: "giving_stripe_emails_off",
+        targetOrganisationId: newId(),
+        ticketReference: "OPS-1234",
+      },
+      {
+        action: "giving_stripe_emails_off",
+        targetOrganisationId: newId(),
+        targetCommunityId: newId(),
+      },
     ];
     for (const input of bad) {
       let error: unknown;

@@ -8,6 +8,8 @@ import { createPlaintextDirectSql, createPlaintextPlatformSql } from "@community
 
 import {
   findGivingAccount,
+  findGivingAccountByCommunity,
+  findGivingCommunityName,
   getGivingReceiptDefault,
   recordStripeEmailsOff,
   registerGivingAccount,
@@ -90,6 +92,26 @@ describe("giving accounts", () => {
         organisationId,
         stripeEmailsOffConfirmedAt: null,
       });
+    });
+  });
+
+  it("finds an account by its community, and the community's name, and nothing for a stranger", async () => {
+    await withPlatform(async (sql) => {
+      const { organisationId, communityId } = await makeCommunity(sql);
+      expect(await findGivingAccountByCommunity(sql, communityId)).toBeNull();
+      const accountId = `acct_${suffix()}`;
+      await registerGivingAccount(sql, { providerAccountId: accountId, communityId, now: NOW });
+      expect(await findGivingAccountByCommunity(sql, communityId)).toEqual({
+        providerAccountId: accountId,
+        communityId,
+        organisationId,
+        stripeEmailsOffConfirmedAt: null,
+      });
+      expect(await findGivingAccountByCommunity(sql, newId())).toBeNull();
+      expect(await findGivingAccountByCommunity(sql, "not a uuid")).toBeNull();
+      expect(await findGivingCommunityName(sql, communityId)).toBe("Parish");
+      expect(await findGivingCommunityName(sql, newId())).toBeNull();
+      expect(await findGivingCommunityName(sql, "x")).toBeNull();
     });
   });
 

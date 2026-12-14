@@ -180,6 +180,9 @@ importers:
       '@community-hub/observability':
         specifier: workspace:*
         version: link:../../packages/observability
+      '@community-hub/payments':
+        specifier: workspace:*
+        version: link:../../packages/payments
       '@community-hub/people':
         specifier: workspace:*
         version: link:../../modules/core/people

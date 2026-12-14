@@ -318,6 +318,8 @@ const PLATFORM_ACTIONS = {
   support_request_answer: [true, true, true],
   support_request_close: [true, true, true],
   support_text_remove: [true, true, true],
+  giving_receipt_default_update: [false, false, true],
+  giving_stripe_emails_off: [true, true, true],
 } as const;
 
 describe("operator events for platform actions in the database", () => {

@@ -23,6 +23,7 @@
     { "path": "../../modules/core/access" },
     { "path": "../../modules/core/billing" },
     { "path": "../../modules/core/files" },
-    { "path": "../../modules/features/giving" }
+    { "path": "../../modules/features/giving" },
+    { "path": "../../packages/payments" }
   ]
 }

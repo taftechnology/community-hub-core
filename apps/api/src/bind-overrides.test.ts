@@ -61,6 +61,7 @@ import type { StripeBilling } from "@community-hub/billing";
 import type { KmsPort } from "@community-hub/crypto";
 import type { ObjectStore, PublicFileCdn } from "@community-hub/files";
 import type { OtpMail, SecondFactorNotice } from "@community-hub/identity";
+import type { PaymentProvider } from "@community-hub/payments";
 import type { SupportReceiptMail } from "@community-hub/support";
 import { rejectingOtpMail } from "@community-hub/identity";
 import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
@@ -181,6 +182,7 @@ describe("bindServices overrides", () => {
       objectStore: sentinel("store-override") as ObjectStore,
       publicFileCdn: sentinel("cdn-override") as PublicFileCdn,
       readSecret: vi.fn() as unknown as SecretReader,
+      givingProvider: sentinel("giving-override") as PaymentProvider,
     } satisfies Required<ServiceOverrides>;
     const bound = bindServices(fullEnv(), pem, undefined, overrides);
 
@@ -193,6 +195,7 @@ describe("bindServices overrides", () => {
     expect(bound.invitations.mail).toBe(overrides.invitationMail);
     expect(bound.support.receiptMail).toBe(overrides.supportReceiptMail);
     expect(bound.billing.port).toBe(overrides.stripeBilling);
+    expect(bound.giving.ports(undefined as never).payments).toBe(overrides.givingProvider);
 
     bound.files.files?.({} as never);
     expect(spies.filesService).toHaveBeenCalledWith(

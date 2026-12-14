@@ -281,6 +281,13 @@
       "when": 1797235682859,
       "tag": "0039_giving",
       "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1797239234295,
+      "tag": "0040_giving_ops_audit",
+      "breakpoints": true
     }
   ]
 }

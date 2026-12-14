@@ -529,6 +529,8 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   support_request_answer: "Support request answered",
   support_request_close: "Support request closed",
   support_text_remove: "Support text removed",
+  giving_receipt_default_update: "Receipt wording default changed",
+  giving_stripe_emails_off: "Stripe donor emails recorded off",
 };
 
 export function operatorActionLabel(action: string): string {
@@ -751,3 +753,31 @@ export const OPS_BILLING_ERROR_CODES = [
 
 export const opsBillingErrorResponse = z.strictObject({ error: z.enum(OPS_BILLING_ERROR_CODES) });
 export type OpsBillingErrorCode = (typeof OPS_BILLING_ERROR_CODES)[number];
+
+// Giving in the ops console (Giving spec, "Ops console"). Every write names a ticket and carries
+// the operator's fresh passkey, as the billing writes do. No answer carries a donor's detail.
+export const OPS_RECEIPT_WORDING_MAX = 2000;
+
+export const opsGivingOptionsBody = passkeyAuthenticateOptionsBody;
+export const opsGivingReceiptDefaultGetBody = z.strictObject({});
+export const opsGivingReceiptDefaultSetBody = z.strictObject({
+  wording: z
+    .string()
+    .min(1)
+    .max(OPS_RECEIPT_WORDING_MAX * 2),
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+export const opsGivingStripeEmailsOffBody = z.strictObject({
+  communityId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export const OPS_GIVING_ERROR_CODES = ["unavailable", "wording_invalid", "no_account"] as const;
+export type OpsGivingErrorCode = (typeof OPS_GIVING_ERROR_CODES)[number];
+
+export type OpsGivingReceiptDefaultResponse = {
+  wording: string | null;
+  updatedAt: string | null;
+};

@@ -129,3 +129,52 @@ export async function recordStripeEmailsOff(
       : { ok: false, error: "no_account" };
   });
 }
+
+// The connected account a community holds, if any. Null when the community has none or the id is
+// not a uuid. The checkout reads this to see whether the operator's Stripe-emails step is done.
+export async function findGivingAccountByCommunity(
+  db: PlatformDb,
+  communityId: string,
+): Promise<GivingAccount | null> {
+  if (!isUuid(communityId)) {
+    return null;
+  }
+  const rows = await db<
+    {
+      provider_account_id: string;
+      community_id: string;
+      organisation_id: string;
+      stripe_emails_off_confirmed_at: Date | null;
+    }[]
+  >`
+    select a.provider_account_id, a.community_id, c.organisation_id, a.stripe_emails_off_confirmed_at
+    from platform.giving_accounts a
+    join platform.communities c on c.id = a.community_id
+    where a.community_id = ${communityId}::uuid
+  `;
+  const row = rows[0];
+  if (row === undefined) {
+    return null;
+  }
+  return {
+    providerAccountId: row.provider_account_id,
+    communityId: row.community_id,
+    organisationId: row.organisation_id,
+    stripeEmailsOffConfirmedAt: row.stripe_emails_off_confirmed_at,
+  };
+}
+
+// The community's name, for the account's public display name at the payment provider. Null when
+// the id is not a uuid or no community has it.
+export async function findGivingCommunityName(
+  db: PlatformDb,
+  communityId: string,
+): Promise<string | null> {
+  if (!isUuid(communityId)) {
+    return null;
+  }
+  const rows = await db<{ name: string }[]>`
+    select name from platform.communities where id = ${communityId}::uuid
+  `;
+  return rows[0]?.name ?? null;
+}

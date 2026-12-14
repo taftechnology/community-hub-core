@@ -24,3 +24,9 @@ describe("the ops permissions for the default receipt wording (Giving spec, Ops 
     );
   });
 });
+
+describe("the ops permission for the Stripe-emails step", () => {
+  it("is held by platform_admin alone", () => {
+    expect(holders("ops.giving.stripe_emails_off")).toEqual(["platform_admin"]);
+  });
+});

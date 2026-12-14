@@ -83,7 +83,7 @@ describe("giving manifest", () => {
     expect(Object.keys(givingModule.dataClasses ?? {}).sort()).toEqual([...expected].sort());
   });
 
-  it("declares the five permissions, the two ops permissions and the entitlement", () => {
+  it("declares the five permissions, the three ops permissions and the entitlement", () => {
     expect(givingModule.key).toBe("giving");
     expect(givingModule.features).toEqual(["module.giving"]);
     expect(givingModule.permissions).toEqual([
@@ -94,6 +94,7 @@ describe("giving manifest", () => {
       "giving.settings",
       "ops.giving.receipt_default.view",
       "ops.giving.receipt_default.edit",
+      "ops.giving.stripe_emails_off",
     ]);
   });
 

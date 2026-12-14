@@ -7,6 +7,8 @@ import {
   givingCampaignsGetBody,
   givingCampaignsListBody,
   givingCampaignsUpdateBody,
+  givingSettingsResponse,
+  givingSettingsSaveBody,
 } from "./giving.js";
 
 const ID = "00000000-0000-4000-8000-000000000001";
@@ -145,5 +147,44 @@ describe("giving campaign admin bodies", () => {
     expect(
       givingCampaignsListBody.safeParse({ communitySlug: "a", status: "ended", page: 2 }).success,
     ).toBe(true);
+  });
+});
+
+describe("giving settings bodies", () => {
+  const save = {
+    communitySlug: "st-marys",
+    legalName: "St Mary's",
+    abn: "51 824 753 556",
+    isDgr: false,
+    receiptPrefix: "R",
+    useDefaultWording: true,
+    wording: null,
+  };
+
+  it("take the ABN with spaces removed and refuse a platform fee or any extra field", () => {
+    const parsed = givingSettingsSaveBody.parse(save);
+    expect(parsed.abn).toBe("51824753556");
+    expect(givingSettingsSaveBody.safeParse({ ...save, fee: { type: "none" } }).success).toBe(
+      false,
+    );
+    expect(givingSettingsSaveBody.safeParse({ ...save, providerAccountId: "acct_1" }).success).toBe(
+      false,
+    );
+  });
+
+  it("refuse a short ABN, a bad prefix and over-long wording", () => {
+    expect(givingSettingsSaveBody.safeParse({ ...save, abn: "1234" }).success).toBe(false);
+    expect(givingSettingsSaveBody.safeParse({ ...save, receiptPrefix: "has space" }).success).toBe(
+      false,
+    );
+    expect(givingSettingsSaveBody.safeParse({ ...save, wording: "w".repeat(4001) }).success).toBe(
+      false,
+    );
+  });
+
+  it("answer without any provider account id or secret", () => {
+    const keys = Object.keys(givingSettingsResponse.shape);
+    expect(keys).not.toContain("providerAccountId");
+    expect(keys).toContain("paymentsReady");
   });
 });

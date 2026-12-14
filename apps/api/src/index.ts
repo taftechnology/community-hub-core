@@ -33,8 +33,13 @@ import { minorViewRoutes, type MinorViewDeps } from "./minor-view-routes.js";
 import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
-import { givingCampaignRoutes, type GivingCampaignRouteDeps } from "./giving-campaign-routes.js";
-import { createCampaignRepository } from "@community-hub/giving";
+import { givingCampaignRoutes } from "./giving-campaign-routes.js";
+import { createCampaignRepository, createSettingsRepository } from "@community-hub/giving";
+import type { PaymentProvider } from "@community-hub/payments";
+import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-settings-routes.js";
+import type { GivingRouteDeps } from "./giving-route-kit.js";
+import { lazyGivingProvider } from "./giving-provider.js";
+import type { GivingCampaignPorts } from "./giving-campaign-routes.js";
 import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
 import { createCloudFrontCdn, createCloudFrontClient } from "./files/cloudfront-cdn.js";
@@ -183,6 +188,7 @@ export type ServiceOverrides = {
   readonly invitationMail?: InvitationMail;
   readonly supportReceiptMail?: SupportReceiptMail;
   readonly stripeBilling?: StripeBilling;
+  readonly givingProvider?: PaymentProvider;
   readonly objectStore?: ObjectStore;
   readonly publicFileCdn?: PublicFileCdn;
   readonly readSecret?: SecretReader;
@@ -201,7 +207,7 @@ export type BoundServices = {
   files: FilesRouteDeps;
   bulletins: BulletinRouteDeps;
   notices: NoticeRouteDeps;
-  giving: GivingCampaignRouteDeps;
+  giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
   support: SupportDeps;
   entitlements: EntitlementDeps;
   billing: BillingDeps;
@@ -409,6 +415,15 @@ export function bindServices(
       env.COMMUNITY_HUB_ENVIRONMENT,
     );
   }
+
+  const givingProvider =
+    overrides?.givingProvider ??
+    lazyGivingProvider({
+      readSecret: (arn, stage) => readSecret(arn, stage),
+      secretArn: env.GIVING_SECRET_ARN,
+      environment: env.COMMUNITY_HUB_ENVIRONMENT,
+      now: shared.now,
+    });
 
   const billing: BillingDeps = {
     checkout,
@@ -629,7 +644,14 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
+      adminOrigin: env.ADMIN_ORIGIN,
       ports: (sql) => ({
+        // The provider reads its secret on first use, so nothing here touches the network.
+        payments: givingProvider,
+        settings: createSettingsRepository({
+          sql: sql as unknown as Parameters<typeof createSettingsRepository>[0]["sql"],
+          now: shared.now,
+        }),
         campaigns: createCampaignRepository({
           sql: sql as unknown as Parameters<typeof createCampaignRepository>[0]["sql"],
           now: shared.now,
@@ -718,6 +740,8 @@ export function bindServices(
   };
 }
 
+export type GivingPorts = GivingCampaignPorts & GivingSettingsPorts;
+
 export function buildRoutes(
   bound: BoundServices,
   staticRoutes: readonly GateRoute[],
@@ -739,6 +763,7 @@ export function buildRoutes(
     ...bulletinRoutes(bound.bulletins),
     ...noticeRoutes(bound.notices),
     ...givingCampaignRoutes(bound.giving),
+    ...givingSettingsRoutes(bound.giving),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),
