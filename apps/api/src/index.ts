@@ -39,8 +39,13 @@ import {
   createLedgerRepository,
   createPaymentsRepository,
   createRateLimiter,
+  createReceiptsRepository,
   createSettingsRepository,
+  writeReceipt,
+  type ReceiptMail,
+  ReceiptMailUnavailable,
 } from "@community-hub/giving";
+import { getGivingReceiptDefault } from "@community-hub/tenancy";
 import type { PaymentProvider } from "@community-hub/payments";
 import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-settings-routes.js";
 import type { GivingRouteDeps } from "./giving-route-kit.js";
@@ -75,6 +80,7 @@ import { createSesOtpMail } from "./mail/ses-otp-mail.js";
 import { createSesSecondFactorNotice } from "./mail/ses-second-factor-notice.js";
 import { createSesInvitationMail } from "./mail/ses-invitation-mail.js";
 import { createSesSupportReceipt } from "./mail/ses-support-receipt.js";
+import { createSesGivingReceipt } from "./mail/ses-giving-receipt.js";
 import { rejectingSupportReceiptMail, type SupportReceiptMail } from "@community-hub/support";
 import { rejectingInvitationMail, type InvitationMail } from "@community-hub/access";
 import { invitationRoutes, type InvitationRouteDeps } from "./invitation-routes.js";
@@ -197,6 +203,7 @@ export type ServiceOverrides = {
   readonly secondFactorNotice?: SecondFactorNotice;
   readonly invitationMail?: InvitationMail;
   readonly supportReceiptMail?: SupportReceiptMail;
+  readonly givingReceiptMail?: ReceiptMail;
   readonly stripeBilling?: StripeBilling;
   readonly givingProvider?: PaymentProvider;
   readonly objectStore?: ObjectStore;
@@ -281,6 +288,9 @@ export function bindServices(
     now: () => new Date(),
     log: () => undefined,
   };
+
+  // The donor's name and email are sealed and opened through the people module's field helpers.
+  const donorSealer = createDonorSealer({ kms: () => shared.kms, keyArn: shared.keyArn });
   let sesClient: SESv2Client | undefined;
   const mail: OtpMail =
     overrides?.otpMail ??
@@ -346,6 +356,26 @@ export function bindServices(
           },
         })
       : rejectingSupportReceiptMail);
+
+  // A giving receipt goes out from this region through the same client. With no mail configured
+  // every send is refused, so the receipt is marked Failed and the admin can resend.
+  const givingReceiptMail: ReceiptMail =
+    overrides?.givingReceiptMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesGivingReceipt({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : {
+          send: () => Promise.reject(new ReceiptMailUnavailable()),
+        });
 
   // The files clients are built on first use. Without the four files variables there are none.
   let filesStore: ObjectStore | undefined;
@@ -676,9 +706,26 @@ export function bindServices(
         createLedgerRepository({
           sql: sql as unknown as Parameters<typeof createLedgerRepository>[0]["sql"],
           now: shared.now,
-          sealer: createDonorSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+          sealer: donorSealer,
           provider: givingProvider,
+          hooks: {
+            onPaid: (tx, scope, paid) => writeReceipt(tx, scope, paid).then(() => undefined),
+          },
         }),
+      afterProcessed: async (sql, scope) => {
+        await createReceiptsRepository({
+          sql: sql as unknown as Parameters<typeof createReceiptsRepository>[0]["sql"],
+          now: shared.now,
+          sealer: donorSealer,
+          mail: givingReceiptMail,
+          defaultWording: async () =>
+            (
+              await shared.checkout("platform", (platform) =>
+                getGivingReceiptDefault(platform as never),
+              )
+            )?.wording ?? null,
+        }).sendPending(scope);
+      },
     },
     giving: {
       checkout: shared.checkout,

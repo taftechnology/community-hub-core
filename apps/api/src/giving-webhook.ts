@@ -175,6 +175,15 @@ export type GivingWebhookDeps = {
   /** The Connect endpoint's signing secret. Rejects when the giving secret cannot be read. */
   readonly webhookSecret: () => Promise<string>;
   readonly ledger: (sql: unknown) => LedgerRepository;
+  /**
+   * Runs after an event has committed, for work that must not sit inside the event's transaction,
+   * such as sending receipts. A failure here never fails the event: what it left undone stays
+   * pending and the next event picks it up.
+   */
+  readonly afterProcessed?: (
+    sql: unknown,
+    scope: { orgId: string; communityId: string },
+  ) => Promise<void>;
   readonly log: (message: string, fields?: BillingLogFields) => void;
 };
 
@@ -253,15 +262,20 @@ export function givingWebhookRoutes(deps: GivingWebhookDeps): GateRoute[] {
       }
 
       // 5. The event row and the effect are one transaction in the community's scope.
+      const scope = { orgId: found.organisationId, communityId: found.communityId };
       const outcome: LedgerOutcome = await deps.checkout("app", (sql) =>
         deps
           .ledger(sql)
-          .apply(
-            { orgId: found.organisationId, communityId: found.communityId },
-            { eventId: event.id, type: event.type, accountId },
-            ledgerEvent,
-          ),
+          .apply(scope, { eventId: event.id, type: event.type, accountId }, ledgerEvent),
       );
+      if (outcome === "processed" && deps.afterProcessed !== undefined) {
+        const after = deps.afterProcessed;
+        try {
+          await deps.checkout("app", (sql) => after(sql, scope));
+        } catch {
+          record("giving_webhook_after", "failed", info);
+        }
+      }
       if (outcome === "unmatched") {
         record("giving_webhook_unmatched", "ignored", info);
       } else {

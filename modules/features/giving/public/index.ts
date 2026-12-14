@@ -125,3 +125,24 @@ export {
   type LedgerScope,
   type PaidPayment,
 } from "../infrastructure/ledger.js";
+export {
+  BUILT_IN_WORDING,
+  chooseWording,
+  formatAud,
+  formatSydneyDate,
+  mayClaimTax,
+  renderReceipt,
+  type ReceiptFrequency,
+  type ReceiptInput,
+  type RenderedReceipt,
+} from "../domain/receipt.js";
+export {
+  RECEIPT_DONOR_WAIT_MS,
+  ReceiptMailUnavailable,
+  createReceiptsRepository,
+  writeReceipt,
+  type ReceiptMail,
+  type ReceiptsDeps,
+  type ReceiptsRepository,
+  type SendOutcome,
+} from "../infrastructure/receipts.js";
