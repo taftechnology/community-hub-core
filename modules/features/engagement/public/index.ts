@@ -204,6 +204,14 @@ export {
   type RsvpCsvRow,
 } from "../domain/events-csv.js";
 export {
+  PUBLIC_EVENT_COLUMNS,
+  PUBLIC_EVENT_DERIVED,
+  PUBLIC_EVENT_STRUCTURAL_COLUMNS,
+  toPublicEvents,
+  type EventSourceRow,
+  type PublicEvent,
+} from "../domain/events-projection.js";
+export {
   capacityAllowed,
   matchRsvp,
   seatsLeft,

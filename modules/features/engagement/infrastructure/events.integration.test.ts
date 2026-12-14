@@ -2498,7 +2498,412 @@ describe("hooks, usage, audit names, logs, and time", () => {
     }
     expect(engagementPublic.EVENT_TITLE_MAX).toBe(255);
     expect(engagementPublic.RSVP_STATUSES).toEqual(RSVP_STATUSES);
+    expect(engagementPublic.PUBLIC_EVENT_COLUMNS.length).toBe(19);
+    expect(engagementPublic.PUBLIC_EVENT_STRUCTURAL_COLUMNS).toEqual([
+      "id",
+      "status",
+      "publish_at",
+    ]);
+    expect(engagementPublic.PUBLIC_EVENT_DERIVED).toEqual(["id"]);
+    expect(typeof engagementPublic.toPublicEvents).toBe("function");
     expect(typeof engagementPublic.createEventsRepository).toBe("function");
     expect(typeof engagementPublic.recordEventUsage).toBe("function");
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+
+describe("readPublic: the engagement.events collection", () => {
+  const MINOR = "Ava Testchild, 4";
+
+  async function plantEvent(orgId: string, communityId: string, title: string): Promise<string> {
+    const id = newId();
+    await direct`
+      insert into app.events (
+        org_id, community_id, id, title, description, categories, tags,
+        start_date, start_time, end_date, end_time, location_type,
+        address, city, state, postcode, status, publish_at, views,
+        author_user_id, created_at, updated_at
+      ) values (
+        ${orgId}::uuid, ${communityId}::uuid, ${id}::uuid, ${title}, 'Planted event.',
+        array['Community']::text[], array[]::text[],
+        ${TODAY}::date, '10:00'::time, ${TODAY}::date, '12:00'::time,
+        'physical', '10 Main Rd', 'Sydney', 'NSW', '2000',
+        'published', ${EARLIER}, 0, ${ACTOR_A}::uuid, ${clock}, ${clock}
+      )
+    `;
+    return id;
+  }
+
+  async function seedCommunity(
+    scope: Scope,
+    label: string,
+    withExcluded: boolean,
+  ): Promise<{ physical: string; online: string; hybrid: string }> {
+    const physical = await seedEvent(scope, {
+      title: `${label} Physical`,
+      description: "Physical event.",
+      categories: ["Community"],
+      tags: ["outdoor"],
+      startDate: TODAY,
+      startTime: "11:30",
+      endDate: TODAY,
+      endTime: "14:30",
+      locationType: "physical",
+      address: "12 Church St",
+      city: "Sydney",
+      state: "NSW",
+      postcode: "2000",
+      capacity: 50,
+      requireRsvp: true,
+      externalTicketingUrl: "https://example.org/tickets",
+      videoUrl: "https://example.org/video",
+      publishAt: EARLIER,
+      views: 9,
+    });
+    const online = await seedEvent(scope, {
+      title: `${label} Online`,
+      description: "Online event.",
+      categories: ["Study"],
+      tags: [],
+      startDate: TOMORROW,
+      startTime: "18:30",
+      endDate: TOMORROW,
+      endTime: "19:30",
+      locationType: "online",
+      onlinePlatform: "Zoom",
+      meetingLink: "https://example.org/zoom",
+      capacity: null,
+      requireRsvp: false,
+      publishAt: EARLIER,
+    });
+    const hybrid = await seedEvent(scope, {
+      title: `${label} Hybrid`,
+      description: "Hybrid event.",
+      categories: ["Governance"],
+      tags: ["members"],
+      startDate: shift(TODAY, 2),
+      startTime: "19:00",
+      endDate: shift(TODAY, 2),
+      endTime: "21:00",
+      locationType: "hybrid",
+      address: "12 Church St",
+      city: "Sydney",
+      state: "NSW",
+      postcode: "2000",
+      onlinePlatform: "Microsoft Teams",
+      meetingLink: "https://example.org/teams",
+      capacity: 120,
+      requireRsvp: true,
+      publishAt: EARLIER,
+    });
+    if (withExcluded) {
+      await seedEvent(scope, {
+        title: `Baptism of ${MINOR} (draft)`,
+        status: "draft",
+        publishAt: null,
+      });
+      await seedEvent(scope, {
+        title: `Baptism of ${MINOR} (scheduled)`,
+        status: "published",
+        publishAt: LATER,
+        startDate: TODAY,
+        endDate: TODAY,
+      });
+      await seedEvent(scope, {
+        title: `Baptism of ${MINOR} (completed)`,
+        status: "published",
+        publishAt: EARLIER,
+        startDate: shift(TODAY, -4),
+        endDate: YESTERDAY,
+      });
+    }
+    return { physical, online, hybrid };
+  }
+
+  it("returns only live events of the scope in order without RSVPs, contacts, minors, internal fields or image keys", async () => {
+    const own = await seedCommunity(a1, "A1", true);
+    await seedCommunity(a2, "A2", true);
+    await seedCommunity(b1, "B1", true);
+
+    const sam = await seedPerson(a1, { name: "Sam Example" });
+    await seedRsvp(a1, { eventId: own.physical, personId: sam, status: "attending" });
+
+    const items = await repo.readPublic(a1, { timeZone: SYDNEY });
+    expect(items.map((i) => i.id)).toEqual([own.physical, own.online, own.hybrid]);
+    expect(items[0]).toEqual({
+      id: own.physical,
+      title: "A1 Physical",
+      description: "Physical event.",
+      categories: ["Community"],
+      tags: ["outdoor"],
+      startDate: TODAY,
+      startTime: "11:30",
+      endDate: TODAY,
+      endTime: "14:30",
+      locationType: "physical",
+      address: "12 Church St",
+      city: "Sydney",
+      state: "NSW",
+      postcode: "2000",
+      capacity: 50,
+      requireRsvp: true,
+      externalTicketingUrl: "https://example.org/tickets",
+      videoUrl: "https://example.org/video",
+    });
+    expect(items[1]).toEqual({
+      id: own.online,
+      title: "A1 Online",
+      description: "Online event.",
+      categories: ["Study"],
+      tags: [],
+      startDate: TOMORROW,
+      startTime: "18:30",
+      endDate: TOMORROW,
+      endTime: "19:30",
+      locationType: "online",
+      onlinePlatform: "Zoom",
+      meetingLink: "https://example.org/zoom",
+      requireRsvp: false,
+    });
+    expect(items[2]).toEqual({
+      id: own.hybrid,
+      title: "A1 Hybrid",
+      description: "Hybrid event.",
+      categories: ["Governance"],
+      tags: ["members"],
+      startDate: shift(TODAY, 2),
+      startTime: "19:00",
+      endDate: shift(TODAY, 2),
+      endTime: "21:00",
+      locationType: "hybrid",
+      address: "12 Church St",
+      city: "Sydney",
+      state: "NSW",
+      postcode: "2000",
+      onlinePlatform: "Microsoft Teams",
+      meetingLink: "https://example.org/teams",
+      capacity: 120,
+      requireRsvp: true,
+    });
+
+    for (const item of items) {
+      for (const key of Object.keys(item)) {
+        expect(key).not.toMatch(/image|banner|gallery|photo/i);
+      }
+    }
+
+    const text = JSON.stringify(items);
+    expect(text).not.toContain("Ava");
+    expect(text).not.toContain("Testchild");
+    expect(text).not.toContain("Baptism");
+    expect(text).not.toContain("Sam");
+    expect(text).not.toContain("Example");
+    expect(text).not.toContain("views");
+    expect(text).not.toContain("author");
+    expect(text).not.toContain("status");
+    expect(text).not.toContain("publishAt");
+    expect(text).not.toContain("seats");
+    expect(text).not.toContain("rsvpTotal");
+    expect(text).not.toContain(ACTOR_A);
+    expect(text).not.toContain(a1.orgId);
+    expect(text).not.toContain(a1.communityId);
+    expect(text).not.toContain(sam);
+
+    expect((await repo.readPublic(a2, { timeZone: SYDNEY })).map((i) => i.title)).toEqual([
+      "A2 Physical",
+      "A2 Online",
+      "A2 Hybrid",
+    ]);
+    expect((await repo.readPublic(b1, { timeZone: SYDNEY })).map((i) => i.title)).toEqual([
+      "B1 Physical",
+      "B1 Online",
+      "B1 Hybrid",
+    ]);
+  });
+
+  it("enforces draft, scheduled, completed and inclusive date boundaries in SQL", async () => {
+    const keep = await seedEvent(a1, {
+      title: "Live",
+      publishAt: EARLIER,
+      startDate: TODAY,
+      endDate: TODAY,
+    });
+    await seedEvent(a1, { title: "Draft", status: "draft" });
+    await seedEvent(a1, {
+      title: "Scheduled 1ms",
+      publishAt: ONE_MS_AFTER,
+      startDate: TODAY,
+      endDate: TODAY,
+    });
+    await seedEvent(a1, {
+      title: "Completed",
+      publishAt: EARLIER,
+      startDate: shift(TODAY, -3),
+      endDate: YESTERDAY,
+    });
+    const publishAtNow = await seedEvent(a1, {
+      title: "Publish at now",
+      publishAt: clock,
+      startDate: TODAY,
+      endDate: TODAY,
+    });
+    const endsToday = await seedEvent(a1, {
+      title: "Ends today",
+      publishAt: EARLIER,
+      startDate: shift(TODAY, -2),
+      endDate: TODAY,
+    });
+    const startsTomorrow = await seedEvent(a1, {
+      title: "Starts tomorrow",
+      publishAt: EARLIER,
+      startDate: TOMORROW,
+      endDate: TOMORROW,
+    });
+
+    const items = await repo.readPublic(a1, { timeZone: SYDNEY });
+    expect(new Set(items.map((i) => i.id))).toEqual(
+      new Set([keep, publishAtNow, endsToday, startsTomorrow]),
+    );
+  });
+
+  it("pin 77: readPublic is scoped to one community of one organisation, even on a connection bypassing RLS", async () => {
+    const own = await seedEvent(a1, {
+      title: "Own",
+      publishAt: EARLIER,
+      startDate: TODAY,
+      endDate: TODAY,
+    });
+    const sameOrgOtherCommunity = await seedEvent(a2, {
+      title: "Other community",
+      publishAt: EARLIER,
+      startDate: TODAY,
+      endDate: TODAY,
+    });
+    const otherOrg = await seedEvent(b1, {
+      title: "Other organisation",
+      publishAt: EARLIER,
+      startDate: TODAY,
+      endDate: TODAY,
+    });
+    const wrongOrgRightCommunity = await plantEvent(b1.orgId, a1.communityId, "Wrong organisation");
+    const rightOrgOtherCommunity = await plantEvent(a1.orgId, b1.communityId, "Wrong community");
+
+    for (const sql of [app, direct]) {
+      const reader = build(sql);
+      // Positive control: the same call reaches its own row.
+      const items = await reader.readPublic(a1, { timeZone: SYDNEY });
+      expect(items.map((i) => i.id)).toEqual([own]);
+      expect((await reader.readPublic(a2, { timeZone: SYDNEY })).map((i) => i.id)).toEqual([
+        sameOrgOtherCommunity,
+      ]);
+      expect((await reader.readPublic(b1, { timeZone: SYDNEY })).map((i) => i.id)).toEqual([
+        otherOrg,
+      ]);
+    }
+
+    const bypassing = build(direct);
+    expect(
+      (
+        await bypassing.readPublic(
+          { orgId: a1.orgId, communityId: b1.communityId },
+          { timeZone: SYDNEY },
+        )
+      ).map((i) => i.id),
+    ).toEqual([rightOrgOtherCommunity]);
+    expect(
+      (
+        await bypassing.readPublic(
+          { orgId: b1.orgId, communityId: a1.communityId },
+          { timeZone: SYDNEY },
+        )
+      ).map((i) => i.id),
+    ).toEqual([wrongOrgRightCommunity]);
+    expect((await bypassing.readPublic(a1, { timeZone: SYDNEY })).map((i) => i.id)).not.toContain(
+      wrongOrgRightCommunity,
+    );
+  });
+
+  it("moving the injected clock one day drops completed events and surfaces scheduled ones with no write", async () => {
+    const stays = await seedEvent(a1, {
+      title: "Stays",
+      publishAt: EARLIER,
+      startDate: TOMORROW,
+      endDate: shift(TODAY, 3),
+    });
+    const endsToday = await seedEvent(a1, {
+      title: "Ends today",
+      publishAt: EARLIER,
+      startDate: TODAY,
+      endDate: TODAY,
+    });
+    const tomorrowInstant = new Date(T0.getTime() + 24 * 60 * 60 * 1000);
+    const scheduledTomorrow = await seedEvent(a1, {
+      title: "Scheduled tomorrow",
+      publishAt: tomorrowInstant,
+      startDate: TOMORROW,
+      endDate: TOMORROW,
+    });
+    const before = await snapshot();
+
+    const first = await repo.readPublic(a1, { timeZone: SYDNEY });
+    expect(new Set(first.map((i) => i.id))).toEqual(new Set([stays, endsToday]));
+
+    tick(24 * 60 * 60 * 1000);
+    const second = await repo.readPublic(a1, { timeZone: SYDNEY });
+    expect(new Set(second.map((i) => i.id))).toEqual(new Set([stays, scheduledTomorrow]));
+    expect(await snapshot()).toBe(before);
+  });
+
+  it("pin 78: readPublic defaults to Australia/Sydney and honours a given timeZone", async () => {
+    // At T0 = 2026-06-10T16:00:00.000Z: Sydney is 2026-06-11, UTC and Los Angeles are 2026-06-10.
+    expect(TODAY).toBe("2026-06-11");
+    expect(LOS_ANGELES_TODAY).toBe("2026-06-10");
+    expect(todayInZone(clock, "UTC")).toBe("2026-06-10");
+
+    const endsOnLaDay = await seedEvent(a1, {
+      title: "Ends LA Day",
+      startDate: LOS_ANGELES_TODAY,
+      endDate: LOS_ANGELES_TODAY,
+      publishAt: EARLIER,
+    });
+    const onSydneyDay = await seedEvent(a1, {
+      title: "Ends Sydney Day",
+      startDate: TODAY,
+      endDate: TODAY,
+      publishAt: EARLIER,
+    });
+    const before = await snapshot();
+
+    // Default is Australia/Sydney: the event ending 2026-06-10 is already completed.
+    expect((await repo.readPublic(a1)).map((i) => i.id)).toEqual([onSydneyDay]);
+    expect((await repo.readPublic(a1, {})).map((i) => i.id)).toEqual([onSydneyDay]);
+    expect((await repo.readPublic(a1, { timeZone: SYDNEY })).map((i) => i.id)).toEqual([
+      onSydneyDay,
+    ]);
+
+    // In Los Angeles and UTC at the exact same instant, both are still live.
+    expect((await repo.readPublic(a1, { timeZone: LOS_ANGELES })).map((i) => i.id)).toEqual([
+      endsOnLaDay,
+      onSydneyDay,
+    ]);
+    expect((await repo.readPublic(a1, { timeZone: "UTC" })).map((i) => i.id)).toEqual([
+      endsOnLaDay,
+      onSydneyDay,
+    ]);
+    expect(await snapshot()).toBe(before);
+  });
+
+  it("refuses an invalid timeZone or non-UUID scope, and returns [] for an empty community", async () => {
+    await expect(repo.readPublic(a1, { timeZone: "Mars/Olympus" })).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+    await expect(
+      repo.readPublic({ orgId: "not-a-uuid", communityId: a1.communityId }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      repo.readPublic({ orgId: a1.orgId, communityId: "x" }, { timeZone: SYDNEY }),
+    ).rejects.toBeInstanceOf(EventsError);
+    expect(await repo.readPublic(a1, { timeZone: SYDNEY })).toEqual([]);
   });
 });

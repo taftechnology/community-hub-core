@@ -34,6 +34,11 @@ import {
 import type { EventCsvRow, RsvpCsvRow } from "../domain/events-csv.js";
 import { EventsError } from "../domain/events-error.js";
 import {
+  toPublicEvents,
+  type EventSourceRow,
+  type PublicEvent,
+} from "../domain/events-projection.js";
+import {
   capacityAllowed,
   matchRsvp,
   seatsLeft,
@@ -1489,6 +1494,44 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
     );
   }
 
+  function readPublic(
+    scope: EventScope,
+    options: { readonly timeZone?: string } = {},
+  ): Promise<PublicEvent[]> {
+    return run("events.public", {}, "read", async () => {
+      assertScope(scope);
+      const timeZone = options.timeZone ?? DEFAULT_TIME_ZONE;
+      assertZone(timeZone);
+      const at = now();
+      const today = todayInZone(at, timeZone);
+      const rows = await withAppTransaction(
+        sql,
+        scope,
+        (tx) => tx<EventSourceRow[]>`
+          select id, title, description, categories, tags,
+                 start_date::text as start_date,
+                 to_char(start_time, 'HH24:MI') as start_time,
+                 end_date::text as end_date,
+                 to_char(end_time, 'HH24:MI') as end_time,
+                 location_type, address, city, state, postcode,
+                 online_platform, meeting_link, capacity, require_rsvp,
+                 external_ticketing_url, video_url, status, publish_at
+          from app.events
+          where org_id = ${scope.orgId}::uuid
+            and community_id = ${scope.communityId}::uuid
+            and status = 'published'
+            and publish_at is not null
+            and publish_at <= ${at}::timestamptz
+            and start_date is not null
+            and end_date is not null
+            and end_date >= ${today}::date
+          order by start_date asc, start_time asc nulls last, id asc
+        `,
+      );
+      return toPublicEvents(rows, at, today);
+    });
+  }
+
   return {
     list,
     listForExport,
@@ -1503,6 +1546,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
     listRsvpsForExport,
     addRsvp,
     deleteRsvp,
+    readPublic,
   };
 }
 
