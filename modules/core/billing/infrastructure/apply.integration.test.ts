@@ -433,6 +433,54 @@ describe("apply subscription integration", () => {
     expect((await readAccount(platformSql, orgUnknown))?.planLookupKey).toBe("starter_monthly");
   });
 
+  it("a self_serve plan change keeps an operator's per-community removal (keep-choices rule)", async () => {
+    const orgId = await createTestOrg(platformSql);
+    const kept = await createTestCommunity(platformSql, orgId);
+    const other = await createTestCommunity(platformSql, orgId);
+    await setMode(platformSql, orgId, "self_serve");
+    await assignPlan(platformSql, {
+      organisationId: orgId,
+      planKey: "starter",
+      now: new Date("2026-10-17T09:00:00.000Z"),
+    });
+    // the operator turned members.view off for one community
+    await platformSql`
+      delete from platform.community_allocations
+      where community_id = ${kept}::uuid and entitlement_key = 'members.view'
+    `;
+    const subId = token("sub");
+    await linkSubscription(platformSql, orgId, token("cus"), subId, "active");
+    const port: Pick<StripeBilling, "retrieveSubscription"> = {
+      retrieveSubscription: async (id) => ({
+        id,
+        customerId: token("cus"),
+        status: "active",
+        lookupKey: "growth_monthly",
+        quantity: 1,
+        currentPeriodEnd: new Date("2026-11-17T00:00:00.000Z"),
+        trialEnd: null,
+        taxRateId: null,
+        organisationIdMetadata: orgId,
+        priceId: "price_test_1",
+        planKeyTag: null,
+      }),
+    };
+
+    expect(
+      await applySubscription(platformSql, port, subId, new Date("2026-10-17T10:00:00.000Z")),
+    ).toBe("applied");
+
+    const keys = async (communityId: string): Promise<string[]> =>
+      (
+        await platformSql<{ entitlement_key: string }[]>`
+          select entitlement_key from platform.community_allocations
+          where community_id = ${communityId}::uuid order by entitlement_key
+        `
+      ).map((row) => row.entitlement_key);
+    expect(await keys(kept)).toEqual(["members.manage"]);
+    expect(await keys(other)).toEqual(["members.manage", "members.view"]);
+  });
+
   describe("plan lookup by metadata", () => {
     function subscriptionFor(
       orgId: string,

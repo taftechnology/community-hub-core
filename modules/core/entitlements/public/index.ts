@@ -11,9 +11,15 @@ defineAuditPurpose("entitlements.operator.changed");
 export { EntitlementError } from "../domain/error.js";
 export {
   allocate,
+  allocateAll,
+  allocateNewCommunity,
   assignPlan,
+  entitledKeys,
   grantOverride,
+  revokeOverride,
+  setAllocation,
   setFeatureFlag,
+  setOrganisationAddOns,
   upsertAddOn,
   upsertPlan,
 } from "../infrastructure/writes.js";
