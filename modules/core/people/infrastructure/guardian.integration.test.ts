@@ -69,7 +69,7 @@ async function withTenant(
   const communityId = newId();
   const kms = createLocalKmsPort();
   try {
-    const tenantSlug = `${slug.slice(0, 20)}-${organisationId.slice(0, 8)}`;
+    const tenantSlug = `${slug.slice(0, 20)}-${organisationId.slice(-8)}`;
     await platform.begin(async (tx) => {
       await tx`
         insert into platform.organisations (id, slug, region, kind)

@@ -71,7 +71,7 @@ describe("household members: add adult atomicity (pin 10)", () => {
     const kms = createLocalKmsPort();
     const organisationId = newId();
     const communityId = newId();
-    const tenantSlug = `atomicity-${organisationId.slice(0, 8)}`;
+    const tenantSlug = `atomicity-${organisationId.slice(-8)}`;
 
     try {
       await platform.begin(async (tx) => {

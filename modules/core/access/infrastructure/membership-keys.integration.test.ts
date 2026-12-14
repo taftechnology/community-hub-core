@@ -96,7 +96,7 @@ async function createTenant(
 ): Promise<{ organisationId: string; communityId: string }> {
   const organisationId = newId();
   const communityId = newId();
-  const slug = `${prefix}-${newId().replaceAll("-", "").slice(0, 12)}`;
+  const slug = `${prefix}-${newId().replaceAll("-", "").slice(-12)}`;
   await platform.begin(async (tx) => {
     await tx`
       insert into platform.organisations (id, slug, region, kind)

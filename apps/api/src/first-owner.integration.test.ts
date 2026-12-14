@@ -80,7 +80,7 @@ async function clearIdentity(): Promise<void> {
 }
 
 async function newScope(label: string): Promise<Scope> {
-  const suffix = newId().slice(0, 8);
+  const suffix = newId().slice(-8);
   const created = await createImplicitOrganisation(platform, {
     organisationSlug: `fo-${label}-${suffix}-org`,
     communitySlug: `fo-${label}-${suffix}-com`,

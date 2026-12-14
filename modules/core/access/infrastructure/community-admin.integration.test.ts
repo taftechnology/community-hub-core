@@ -68,7 +68,7 @@ async function withParish(slug: string, run: (tx: AppTransaction) => Promise<voi
   const app = createPlaintextAppSql(roleUrl(runtime, "app"));
   const organisationId = newId();
   const communityId = newId();
-  const uniqueSlug = `${slug}-${organisationId.slice(0, 8)}`;
+  const uniqueSlug = `${slug}-${organisationId.slice(-8)}`;
   try {
     await platform.begin(async (tx) => {
       await tx`
@@ -392,7 +392,7 @@ describe("isCommunityAdmin", () => {
     const ownerA = newId();
     const ownerB = newId();
     const sharedAdmin = newId();
-    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    const prefix = newId().replaceAll("-", "").slice(-10);
     try {
       await platform.begin(async (tx) => {
         await tx`

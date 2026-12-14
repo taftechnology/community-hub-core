@@ -782,7 +782,7 @@ describe("people routes real-database integration (finding 3)", () => {
   ) {
     const orgId = newId();
     const communityId = newId();
-    const slug = `synth-${slugPrefix}-${orgId.slice(0, 8)}`;
+    const slug = `synth-${slugPrefix}-${orgId.slice(-8)}`;
 
     await platform.begin(async (tx) => {
       await tx`
@@ -795,7 +795,7 @@ describe("people routes real-database integration (finding 3)", () => {
       `;
     });
 
-    const planKey = `plan_${orgId.slice(0, 8)}`;
+    const planKey = `plan_${orgId.slice(-8)}`;
     await upsertPlan(platform, {
       key: planKey,
       entitlements: entitlements.map((k) => ({ key: k, limit: null })),
@@ -809,7 +809,7 @@ describe("people routes real-database integration (finding 3)", () => {
       values (${orgId}::uuid, 'self_serve', ${cus}, ${sub}, 'active')
     `;
 
-    const ownerSession = await signIn(`owner-${slugPrefix}-${orgId.slice(0, 8)}@example.test`);
+    const ownerSession = await signIn(`owner-${slugPrefix}-${orgId.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId, communityId }, (tx) =>
         bootstrapOwner(tx, {
@@ -825,7 +825,7 @@ describe("people routes real-database integration (finding 3)", () => {
 
   async function addCommunityToOrg(orgId: string, slugPrefix: string) {
     const communityId = newId();
-    const slug = `synth-${slugPrefix}-${communityId.slice(0, 8)}`;
+    const slug = `synth-${slugPrefix}-${communityId.slice(-8)}`;
     await platform`
       insert into platform.communities (id, organisation_id, slug, region)
       values (${communityId}::uuid, ${orgId}::uuid, ${slug}, 'au')

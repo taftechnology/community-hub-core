@@ -57,9 +57,9 @@ describe("holdsAnyGrant", () => {
     const organisationB = newId();
     const communityB1 = newId();
 
-    const slugA = `granta-${newId().replaceAll("-", "").slice(0, 12)}`;
-    const slugA2 = `granta2-${newId().replaceAll("-", "").slice(0, 12)}`;
-    const slugB = `grantb-${newId().replaceAll("-", "").slice(0, 12)}`;
+    const slugA = `granta-${newId().replaceAll("-", "").slice(-12)}`;
+    const slugA2 = `granta2-${newId().replaceAll("-", "").slice(-12)}`;
+    const slugB = `grantb-${newId().replaceAll("-", "").slice(-12)}`;
 
     const orgGrantUser = newId();
     const communityRoleUser = newId();
@@ -268,7 +268,7 @@ describe("holdsAnyGrant", () => {
     const orgGrantMember = newId();
     const communityGrantMember = newId();
     const now = new Date("2026-10-12T00:00:00.000Z");
-    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    const prefix = newId().replaceAll("-", "").slice(-10);
     try {
       await platform.begin(async (tx) => {
         await tx`

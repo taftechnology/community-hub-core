@@ -71,7 +71,7 @@ async function withTenant(
   const organisationId = newId();
   const communityId = newId();
   const kms = createLocalKmsPort();
-  const tenantSlug = `${slug.slice(0, 20)}-${organisationId.slice(0, 8)}`;
+  const tenantSlug = `${slug.slice(0, 20)}-${organisationId.slice(-8)}`;
   try {
     await platform.begin(async (tx) => {
       await tx`
@@ -421,11 +421,11 @@ describe("household members: move adult", () => {
       await platform.begin(async (tx) => {
         await tx`
           insert into platform.organisations (id, slug, region, kind)
-          values (${organisationId}, ${`pin23-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+          values (${organisationId}, ${`pin23-${organisationId.slice(-8)}`}, 'au', 'implicit')
         `;
         await tx`
           insert into platform.communities (id, organisation_id, slug, region)
-          values (${communityId}, ${organisationId}, ${`pin23-${organisationId.slice(0, 8)}`}, 'au')
+          values (${communityId}, ${organisationId}, ${`pin23-${organisationId.slice(-8)}`}, 'au')
         `;
       });
 
@@ -585,11 +585,11 @@ describe("household members: move adult", () => {
       await platform.begin(async (tx) => {
         await tx`
           insert into platform.organisations (id, slug, region, kind)
-          values (${organisationId}, ${`pin23m-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+          values (${organisationId}, ${`pin23m-${organisationId.slice(-8)}`}, 'au', 'implicit')
         `;
         await tx`
           insert into platform.communities (id, organisation_id, slug, region)
-          values (${communityId}, ${organisationId}, ${`pin23m-${organisationId.slice(0, 8)}`}, 'au')
+          values (${communityId}, ${organisationId}, ${`pin23m-${organisationId.slice(-8)}`}, 'au')
         `;
       });
 
@@ -971,11 +971,11 @@ describe("household members: add minor", () => {
       await platform.begin(async (tx) => {
         await tx`
           insert into platform.organisations (id, slug, region, kind)
-          values (${organisationId}, ${`pin7-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+          values (${organisationId}, ${`pin7-${organisationId.slice(-8)}`}, 'au', 'implicit')
         `;
         await tx`
           insert into platform.communities (id, organisation_id, slug, region)
-          values (${communityId}, ${organisationId}, ${`pin7-${organisationId.slice(0, 8)}`}, 'au')
+          values (${communityId}, ${organisationId}, ${`pin7-${organisationId.slice(-8)}`}, 'au')
         `;
       });
 

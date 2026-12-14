@@ -139,10 +139,10 @@ describe("access flow", () => {
     const secondCommunityId = newId();
     const otherOrganisationId = newId();
     const otherCommunityId = newId();
-    const slug = `flow${organisationId.slice(0, 8)}`;
-    const secondSlug = `sec${secondCommunityId.slice(0, 8)}`;
-    const otherSlug = `other${otherOrganisationId.slice(0, 8)}`;
-    const email = `flow-${organisationId.slice(0, 8)}@example.com`;
+    const slug = `flow${organisationId.slice(-8)}`;
+    const secondSlug = `sec${secondCommunityId.slice(-8)}`;
+    const otherSlug = `other${otherOrganisationId.slice(-8)}`;
+    const email = `flow-${organisationId.slice(-8)}@example.com`;
     const subject = newId();
     const checkout = async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> => {
       if (role === "identity") {
@@ -219,7 +219,7 @@ describe("access flow", () => {
           values (${otherCommunityId}, ${otherOrganisationId}, ${otherSlug}, 'au')
         `;
       });
-      const planKey = `plan_${organisationId.slice(0, 8)}`;
+      const planKey = `plan_${organisationId.slice(-8)}`;
       await upsertPlan(platform, {
         key: planKey,
         entitlements: [
@@ -247,7 +247,7 @@ describe("access flow", () => {
       );
       const bearer = `Bearer ${session.accessToken}`;
 
-      const memberEmail = `member-${organisationId.slice(0, 8)}@example.com`;
+      const memberEmail = `member-${organisationId.slice(-8)}@example.com`;
       const memberSession = await signInWithTotp(fetch, memberEmail, {
         origin: `http://127.0.0.1:${PORT}`,
         hostname: AUTH_HOSTNAME,
@@ -486,7 +486,7 @@ describe("access flow", () => {
 
       // Deactivated member in A gets 403 on capabilities and custom-roles create in A1 and A2,
       // while keeping access in B.
-      const sharedEmail = `shared-${organisationId.slice(0, 8)}@example.com`;
+      const sharedEmail = `shared-${organisationId.slice(-8)}@example.com`;
       const sharedSession = await signInWithTotp(fetch, sharedEmail, {
         origin: `http://127.0.0.1:${PORT}`,
         hostname: AUTH_HOSTNAME,

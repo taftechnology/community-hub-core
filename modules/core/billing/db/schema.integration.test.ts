@@ -176,7 +176,7 @@ describe("billing schema integration", () => {
       values (${org2}::uuid, ${`org-${newId().replaceAll("-", "")}`}, 'au', 'explicit')
     `;
 
-    const customerId = `cus_${newId().replaceAll("-", "").slice(0, 14)}`;
+    const customerId = `cus_${newId().replaceAll("-", "").slice(-14)}`;
     await platformSql`
       insert into platform.billing_accounts (organisation_id, mode, stripe_customer_id)
       values (${org1}::uuid, 'self_serve', ${customerId})
@@ -272,9 +272,9 @@ describe("billing schema integration", () => {
       values (${org2}::uuid, ${`org-${newId().replaceAll("-", "")}`}, 'au', 'explicit')
     `;
 
-    const subId = `sub_${newId().replaceAll("-", "").slice(0, 14)}`;
-    const customer1 = `cus_${newId().replaceAll("-", "").slice(0, 14)}`;
-    const customer2 = `cus_${newId().replaceAll("-", "").slice(0, 14)}`;
+    const subId = `sub_${newId().replaceAll("-", "").slice(-14)}`;
+    const customer1 = `cus_${newId().replaceAll("-", "").slice(-14)}`;
+    const customer2 = `cus_${newId().replaceAll("-", "").slice(-14)}`;
     await platformSql`
       insert into platform.billing_accounts (organisation_id, mode, stripe_customer_id, stripe_subscription_id)
       values (${org1}::uuid, 'self_serve', ${customer1}, ${subId})
@@ -309,7 +309,7 @@ describe("billing schema integration", () => {
     expect(Number(rows[0]?.count)).toBe(1);
   });
   describe("plan_prices and stripe_products", () => {
-    const priceId = () => `price_${newId().replaceAll("-", "").slice(0, 14)}`;
+    const priceId = () => `price_${newId().replaceAll("-", "").slice(-14)}`;
 
     async function insertPrice(
       overrides: Partial<{
@@ -351,7 +351,7 @@ describe("billing schema integration", () => {
     });
 
     it("privilege: platform can insert and select stripe_products, UPDATE, DELETE and TRUNCATE fail with 42501", async () => {
-      const productId = `prod_${newId().replaceAll("-", "").slice(0, 14)}`;
+      const productId = `prod_${newId().replaceAll("-", "").slice(-14)}`;
       // The table is shared across runs, so use whichever key is free, or skip the insert.
       const existing = await platformSql<{ price_key: string }[]>`
         select price_key from platform.stripe_products where price_key = 'setup_fee'

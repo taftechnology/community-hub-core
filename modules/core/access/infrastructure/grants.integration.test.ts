@@ -1500,7 +1500,7 @@ describe("links, bootstrap, and grants", () => {
     const ownerA = newId();
     const ownerB = newId();
     const sharedUser = newId();
-    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    const prefix = newId().replaceAll("-", "").slice(-10);
     try {
       await platform.begin(async (tx) => {
         await tx`
@@ -1633,7 +1633,7 @@ describe("links, bootstrap, and grants", () => {
     const owner2 = newId();
     const owner3 = newId();
     const ownerB = newId();
-    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    const prefix = newId().replaceAll("-", "").slice(-10);
     try {
       await platform.begin(async (tx) => {
         await tx`

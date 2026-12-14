@@ -41,7 +41,7 @@ describe("listDirectory", () => {
   it("listDirectory returns only the directory fields", async () => {
     const runtime = loadRuntime();
     const sql = createPlaintextPlatformSql(platformUrl(runtime));
-    const prefix = `dir-${newId().replaceAll("-", "").slice(0, 10)}`;
+    const prefix = `dir-${newId().replaceAll("-", "").slice(-10)}`;
     const org1Id = newId();
     const org2Id = newId();
     const comm1Id = newId();
@@ -142,7 +142,7 @@ describe("listDirectory", () => {
       }
 
       const capSentinel = new Error("rollback-sentinel");
-      const capPrefix = `cap-${newId().replaceAll("-", "").slice(0, 10)}`;
+      const capPrefix = `cap-${newId().replaceAll("-", "").slice(-10)}`;
       try {
         await sql.begin(async (tx) => {
           const ids = Array.from({ length: 501 }, () => newId());

@@ -276,7 +276,7 @@ describe("family parity routes against a real database", () => {
     counter += 1;
     const orgId = newId();
     const communityId = newId();
-    const slug = `fam-${prefix}-${counter}-${orgId.slice(0, 8)}`;
+    const slug = `fam-${prefix}-${counter}-${orgId.slice(-8)}`;
     const entitlements = options.entitlements ?? ["people.directory", "people.households"];
 
     await platform.begin(async (tx) => {
@@ -290,7 +290,7 @@ describe("family parity routes against a real database", () => {
       `;
     });
 
-    const planKey = `plan_${counter}_${orgId.slice(0, 8)}`;
+    const planKey = `plan_${counter}_${orgId.slice(-8)}`;
     await upsertPlan(platform, {
       key: planKey,
       entitlements: entitlements.map((key) => ({ key, limit: null })),
@@ -305,7 +305,7 @@ describe("family parity routes against a real database", () => {
       values (${orgId}::uuid, 'self_serve', ${cus}, ${sub}, ${stripeStatus})
     `;
 
-    const owner = await signIn(`owner-${counter}-${orgId.slice(0, 8)}@example.test`);
+    const owner = await signIn(`owner-${counter}-${orgId.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId, communityId }, (tx) =>
         bootstrapOwner(tx, { now, userId: owner.userId, actorUserId: owner.userId }),
@@ -319,7 +319,7 @@ describe("family parity routes against a real database", () => {
     slugPrefix: string,
   ): Promise<{ communityId: string; slug: string }> {
     const communityId = newId();
-    const slug = `fam-${slugPrefix}-${communityId.slice(0, 8)}`;
+    const slug = `fam-${slugPrefix}-${communityId.slice(-8)}`;
     await platform`
       insert into platform.communities (id, organisation_id, slug, region)
       values (${communityId}::uuid, ${orgId}::uuid, ${slug}, 'au')
@@ -333,10 +333,10 @@ describe("family parity routes against a real database", () => {
     communityId = org.communityId,
   ): Promise<Session> {
     counter += 1;
-    const session = await signIn(`caller-${counter}-${org.orgId.slice(0, 8)}@example.test`);
+    const session = await signIn(`caller-${counter}-${org.orgId.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: org.orgId, communityId }, async (tx) => {
-        const key = `r_${counter}_${newId().replaceAll("-", "").slice(0, 8)}`;
+        const key = `r_${counter}_${newId().replaceAll("-", "").slice(-8)}`;
         const role = await createCustomRole(tx, {
           now,
           key,

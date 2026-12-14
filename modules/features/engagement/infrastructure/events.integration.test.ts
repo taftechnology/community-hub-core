@@ -308,7 +308,7 @@ async function seedPerson(
     fakePeople.set({
       id: personId,
       name: opts.name ?? "Sam Example",
-      email: opts.email === undefined ? `${personId.slice(0, 8)}@example.test` : opts.email,
+      email: opts.email === undefined ? `${personId.slice(-8)}@example.test` : opts.email,
       phone: opts.phone === undefined ? "0491 570 001" : opts.phone,
       kind: opts.kind ?? "adult",
     });

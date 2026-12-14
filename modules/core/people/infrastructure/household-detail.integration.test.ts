@@ -491,7 +491,7 @@ describe("household detail read", () => {
       await platform.begin(async (tx) => {
         await tx`
           insert into platform.organisations (id, slug, region, kind)
-          values (${orgId}, ${`failclose-${orgId.slice(0, 8)}`}, 'au', 'implicit')
+          values (${orgId}, ${`failclose-${orgId.slice(-8)}`}, 'au', 'implicit')
         `;
         await tx`
           insert into platform.communities (id, organisation_id, slug, region)

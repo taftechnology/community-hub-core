@@ -1162,11 +1162,11 @@ describe("adult gender and address (Task 3)", () => {
       await platform.begin(async (tx) => {
         await tx`
           insert into platform.organisations (id, slug, region, kind)
-          values (${organisationId}, ${`t3-p4-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+          values (${organisationId}, ${`t3-p4-${organisationId.slice(-8)}`}, 'au', 'implicit')
         `;
         await tx`
           insert into platform.communities (id, organisation_id, slug, region)
-          values (${communityId}, ${organisationId}, ${`t3-p4-${communityId.slice(0, 8)}`}, 'au')
+          values (${communityId}, ${organisationId}, ${`t3-p4-${communityId.slice(-8)}`}, 'au')
         `;
       });
 
@@ -1295,11 +1295,11 @@ describe("adult gender and address (Task 3)", () => {
       await platform.begin(async (tx) => {
         await tx`
           insert into platform.organisations (id, slug, region, kind)
-          values (${organisationId}, ${`t3-p3-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+          values (${organisationId}, ${`t3-p3-${organisationId.slice(-8)}`}, 'au', 'implicit')
         `;
         await tx`
           insert into platform.communities (id, organisation_id, slug, region)
-          values (${communityId}, ${organisationId}, ${`t3-p3-${communityId.slice(0, 8)}`}, 'au')
+          values (${communityId}, ${organisationId}, ${`t3-p3-${communityId.slice(-8)}`}, 'au')
         `;
       });
 
@@ -1401,13 +1401,13 @@ describe("adult gender and address (Task 3)", () => {
       await platform.begin(async (tx) => {
         await tx`
           insert into platform.organisations (id, slug, region, kind)
-          values (${organisationId}, ${`t3-p31-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+          values (${organisationId}, ${`t3-p31-${organisationId.slice(-8)}`}, 'au', 'implicit')
         `;
         await tx`
           insert into platform.communities (id, organisation_id, slug, region)
           values
-            (${communityId}, ${organisationId}, ${`t3-p31-c1-${communityId.slice(0, 8)}`}, 'au'),
-            (${otherCommunityId}, ${organisationId}, ${`t3-p31-c2-${otherCommunityId.slice(0, 8)}`}, 'au')
+            (${communityId}, ${organisationId}, ${`t3-p31-c1-${communityId.slice(-8)}`}, 'au'),
+            (${otherCommunityId}, ${organisationId}, ${`t3-p31-c2-${otherCommunityId.slice(-8)}`}, 'au')
         `;
       });
 
@@ -1520,11 +1520,11 @@ describe("adult gender and address (Task 3)", () => {
       await platform.begin(async (tx) => {
         await tx`
           insert into platform.organisations (id, slug, region, kind)
-          values (${organisationId}, ${`t3-p5-${organisationId.slice(0, 8)}`}, 'au', 'implicit')
+          values (${organisationId}, ${`t3-p5-${organisationId.slice(-8)}`}, 'au', 'implicit')
         `;
         await tx`
           insert into platform.communities (id, organisation_id, slug, region)
-          values (${communityId}, ${organisationId}, ${`t3-p5-${communityId.slice(0, 8)}`}, 'au')
+          values (${communityId}, ${organisationId}, ${`t3-p5-${communityId.slice(-8)}`}, 'au')
         `;
       });
 

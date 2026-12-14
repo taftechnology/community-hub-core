@@ -167,9 +167,9 @@ describe("createEventRsvpPeoplePort (integration)", () => {
       await tx`
         insert into platform.communities (id, organisation_id, slug, region)
         values
-          (${scopeA1.communityId}::uuid, ${scopeA1.orgId}::uuid, ${`erp-a1-${scopeA1.communityId.slice(0, 8)}`}, 'au'),
-          (${scopeA2.communityId}::uuid, ${scopeA2.orgId}::uuid, ${`erp-a2-${scopeA2.communityId.slice(0, 8)}`}, 'au'),
-          (${scopeB1.communityId}::uuid, ${scopeB1.orgId}::uuid, ${`erp-b1-${scopeB1.communityId.slice(0, 8)}`}, 'au')
+          (${scopeA1.communityId}::uuid, ${scopeA1.orgId}::uuid, ${`erp-a1-${scopeA1.communityId.slice(-8)}`}, 'au'),
+          (${scopeA2.communityId}::uuid, ${scopeA2.orgId}::uuid, ${`erp-a2-${scopeA2.communityId.slice(-8)}`}, 'au'),
+          (${scopeB1.communityId}::uuid, ${scopeB1.orgId}::uuid, ${`erp-b1-${scopeB1.communityId.slice(-8)}`}, 'au')
       `;
     });
   });

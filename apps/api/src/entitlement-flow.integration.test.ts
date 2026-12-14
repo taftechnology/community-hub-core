@@ -74,8 +74,8 @@ describe("entitlement flow", () => {
     const kms = createLocalKmsPort();
     const organisationId = newId();
     const communityId = newId();
-    const slug = `ent${organisationId.slice(0, 8)}`;
-    const planKey = `plan${organisationId.slice(0, 8)}`;
+    const slug = `ent${organisationId.slice(-8)}`;
+    const planKey = `plan${organisationId.slice(-8)}`;
     const logs: { message: string; fields: Record<string, unknown> }[] = [];
     const userIds: string[] = [];
     const checkout = async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> => {
@@ -141,9 +141,9 @@ describe("entitlement flow", () => {
       });
       await assignPlan(platform, { organisationId, planKey, now });
       await identity`delete from identity.identity_keys`;
-      const admin = await signIn(`admin-${organisationId.slice(0, 8)}@example.com`);
-      const staff = await signIn(`staff-${organisationId.slice(0, 8)}@example.com`);
-      const stranger = await signIn(`none-${organisationId.slice(0, 8)}@example.com`);
+      const admin = await signIn(`admin-${organisationId.slice(-8)}@example.com`);
+      const staff = await signIn(`staff-${organisationId.slice(-8)}@example.com`);
+      const stranger = await signIn(`none-${organisationId.slice(-8)}@example.com`);
       await withRequest({ requestId: REQUEST_ID }, () =>
         withAppTransaction(app, { orgId: organisationId, communityId }, (tx) =>
           bootstrapOwner(tx, { now, userId: admin.userId, actorUserId: admin.userId }),

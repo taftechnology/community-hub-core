@@ -31,7 +31,7 @@ function platformUrl(runtime: Runtime): string {
 let counter = 0;
 function token(prefix: string): string {
   counter += 1;
-  return `${prefix}_${counter}_${newId().replaceAll("-", "").slice(0, 10).toLowerCase()}`;
+  return `${prefix}_${counter}_${newId().replaceAll("-", "").slice(-10).toLowerCase()}`;
 }
 
 describe("listCheckoutPlans integration", () => {

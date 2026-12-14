@@ -161,9 +161,9 @@ describe("household routes real-database integration (finding 4)", () => {
   const communityIdA2 = newId();
   const communityIdB1 = newId();
 
-  const slugA1 = `comm-a1-${newId().slice(0, 8)}`;
-  const slugA2 = `comm-a2-${newId().slice(0, 8)}`;
-  const slugB1 = `comm-b1-${newId().slice(0, 8)}`;
+  const slugA1 = `comm-a1-${newId().slice(-8)}`;
+  const slugA2 = `comm-a2-${newId().slice(-8)}`;
+  const slugB1 = `comm-b1-${newId().slice(-8)}`;
 
   let ownerA1Token: string;
   let ownerA2Token: string;
@@ -242,8 +242,8 @@ describe("household routes real-database integration (finding 4)", () => {
       await tx`
         insert into platform.organisations (id, slug, region, kind)
         values
-          (${orgIdA}::uuid, ${`org-a-${newId().slice(0, 8)}`}, 'au', 'implicit'),
-          (${orgIdB}::uuid, ${`org-b-${newId().slice(0, 8)}`}, 'au', 'implicit')
+          (${orgIdA}::uuid, ${`org-a-${newId().slice(-8)}`}, 'au', 'implicit'),
+          (${orgIdB}::uuid, ${`org-b-${newId().slice(-8)}`}, 'au', 'implicit')
       `;
       await tx`
         insert into platform.communities (id, organisation_id, slug, region)
