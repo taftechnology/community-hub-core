@@ -294,6 +294,19 @@ describe("Issue set-up code screen", () => {
     await waitFor(() => expect(document.activeElement).toBe(live));
   });
 
+  it("gives the code panel a primary border, and icons to Done and Issue set-up code", async () => {
+    const deps = stubDeps(routesFor(issued));
+    await runIssue(deps);
+    const live = await screen.findByRole("status");
+    expect(live.className).toContain("border-primary");
+    expect(
+      screen.getByRole("button", { name: SETUP_CODE_HIDE_LABEL }).querySelector("svg"),
+    ).not.toBeNull();
+    expect(
+      screen.getByRole("button", { name: SETUP_BUTTON_LABEL }).querySelector("svg"),
+    ).not.toBeNull();
+  });
+
   it("hides the code when the operator says they are done, and keeps the form empty", async () => {
     const deps = stubDeps(routesFor(issued));
     await runIssue(deps);

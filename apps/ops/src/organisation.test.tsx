@@ -192,12 +192,11 @@ describe("Organisation screen", () => {
       const deps = stubDeps(routes(ok(detail([mary, john]))));
       await openPage(deps);
 
-      // The name row: the name, a status badge with an icon, the slug in mono and Copy slug.
+      // The name row: the name, the slug in mono and Copy slug. The console has no organisation
+      // status, so the row shows no status badge.
       const name = screen.getByRole("heading", { level: 2, name: "Diocese One" });
       const row = name.parentElement as HTMLElement;
-      const badge = within(row).getByText("Active");
-      expect(badge.getAttribute("data-tone")).toBe("success");
-      expect(badge.querySelector("svg")).not.toBeNull();
+      expect(row.querySelector("[data-slot=status-badge]")).toBeNull();
       expect(within(row).getByText("diocese-one").className).toContain("font-mono");
       const copy = within(row).getByRole("button", { name: ORGANISATION_COPY_SLUG_LABEL });
       expect(copy.querySelector("svg")).not.toBeNull();
@@ -212,7 +211,7 @@ describe("Organisation screen", () => {
       expect(screen.getByRole("heading", { level: 2, name: "Communities (2)" })).not.toBeNull();
     });
 
-    it("shows an organisation as Suspended when every community is", async () => {
+    it("shows no organisation status badge, even when every community is suspended", async () => {
       const deps = stubDeps(
         routes(
           ok(
@@ -225,9 +224,8 @@ describe("Organisation screen", () => {
       await openPage(deps);
       const row = screen.getByRole("heading", { level: 2, name: "Diocese One" })
         .parentElement as HTMLElement;
-      const badge = within(row).getByText("Suspended");
-      expect(badge.getAttribute("data-tone")).toBe("danger");
-      expect(badge.querySelector("svg")).not.toBeNull();
+      expect(row.querySelector("[data-slot=status-badge]")).toBeNull();
+      expect(within(row).queryByText("Suspended")).toBeNull();
     });
 
     it("titles the screen Organisation as its only h1 and shows the name as an h2", async () => {

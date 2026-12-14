@@ -207,6 +207,26 @@ describe("Audit page", () => {
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
+  it("titles the card Events (n), puts the ID filter and routine toggle on one row, and centres Load more with a chevron", async () => {
+    const deps = stubDeps(
+      routesFor({ [`POST ${AUDIT_PATH}`]: page([consoleRevoke, reset], "cursor-1") }),
+    );
+    await openAudit(deps);
+    await screen.findByRole("table");
+    expect(screen.getByRole("heading", { level: 2, name: "Events (2)" })).not.toBeNull();
+
+    const form = screen.getByRole("form", { name: AUDIT_FILTER_FORM_LABEL });
+    const id = within(form).getByLabelText(AUDIT_FILTER_ID_LABEL);
+    expect(id.parentElement?.querySelector("svg")).not.toBeNull();
+    const routine = within(form).getByRole("checkbox", { name: AUDIT_ROUTINE_LABEL });
+    expect(form.className).toContain("flex-wrap");
+    expect(form.contains(routine)).toBe(true);
+
+    const more = screen.getByRole("button", { name: AUDIT_LOAD_MORE_LABEL });
+    expect(more.querySelector("svg")).not.toBeNull();
+    expect(more.parentElement?.className).toContain("justify-center");
+  });
+
   it("keeps the filters on Load more", async () => {
     const deps = stubDeps(
       routesFor({

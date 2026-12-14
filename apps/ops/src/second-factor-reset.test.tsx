@@ -150,6 +150,13 @@ describe("Second-factor reset screen", () => {
     expect(within(panel).queryByText(/read the code out/i)).toBeNull();
   });
 
+  it("shows Reset two-factor in the destructive style with the key icon", async () => {
+    await openScreen(stubDeps(routesFor({ status: 204 })));
+    const button = screen.getByRole("button", { name: RESET_BUTTON_LABEL });
+    expect(button.querySelector("svg")).not.toBeNull();
+    expect(button.className).toContain("destructive");
+  });
+
   it("pin 48: the email field is empty after a 204 and after a 404", async () => {
     const deps204 = stubDeps(routesFor({ status: 204 }));
     const first = await openScreen(deps204);

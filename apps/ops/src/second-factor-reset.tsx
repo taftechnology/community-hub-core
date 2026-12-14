@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
+import { KeyRound } from "lucide-react";
 import { Alert, Button, Checkbox, ConfirmDialog, Field, Input, Panel } from "@community-hub/ui";
 
 import { useAuthState } from "./auth-state.js";
@@ -308,7 +309,8 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
               </p>
             </div>
             <div>
-              <Button type="submit" disabled={isPending}>
+              <Button type="submit" variant="destructive" disabled={isPending}>
+                <KeyRound aria-hidden="true" />
                 {RESET_BUTTON_LABEL}
               </Button>
             </div>

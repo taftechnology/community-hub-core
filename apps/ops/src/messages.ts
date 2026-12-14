@@ -158,12 +158,17 @@ export const OPERATORS_ROLE_NAMES: Readonly<Record<string, string>> = {
 export const OPERATORS_STATUS_ACTIVE = "Active";
 export const OPERATORS_STATUS_WAITING = "Waiting for enrolment";
 export const OPERATORS_STATUS_CLOSED = "Enrolment window closed";
+export const operatorsListHeading = (count: number): string => `Operators (${count})`;
 export const OPERATORS_FIND_HEADING = "Find by email";
+export const OPERATORS_FIND_DESCRIPTION =
+  "Shows the operator's ID. The address isn't stored in the audit log.";
 export const OPERATORS_FIND_LABEL = "Email address of the operator";
 export const OPERATORS_FIND_BUTTON_LABEL = "Find";
 export const OPERATORS_FIND_FOUND_MESSAGE = "Found. The matching row is marked.";
 export const OPERATORS_FIND_NONE_MESSAGE = "No operator has this address.";
 export const OPERATORS_GRANT_HEADING = "Grant operator";
+export const OPERATORS_GRANT_DESCRIPTION =
+  "They enrol with a code you give them. Every grant needs a ticket reference.";
 export const OPERATORS_GRANT_EMAIL_LABEL = "Email address of the new operator";
 export const OPERATORS_ROLES_LEGEND = "Roles";
 export const OPERATORS_TICKET_LABEL = "Ticket reference";
@@ -438,6 +443,8 @@ export function unsuspendDialogDescription(community: string, withStripe: boolea
 export const AUDIT_HEADING = "Audit";
 export const AUDIT_INTRO_MESSAGE =
   "What operators did, newest first. It shows the last 30 days; Load more goes further back. IDs only, never addresses.";
+export const auditEventsHeading = (count?: number): string =>
+  count === undefined ? "Events" : `Events (${count})`;
 export const AUDIT_TABLE_LABEL = "Operator events";
 export const AUDIT_COLUMN_WHEN = "When";
 export const AUDIT_COLUMN_ACTION = "Action";
@@ -684,13 +691,31 @@ export const BILLING_ERROR_MESSAGES: Record<string, string> = {
 export const SUPPORT_NAV_LABEL = "Support requests";
 export const SUPPORT_HEADING = "Support requests";
 export const SUPPORT_REQUEST_HEADING = "Support request";
-export const SUPPORT_DETAILS_HEADING = "Details";
+export const SUPPORT_DETAILS_HEADING = "Request";
 export const SUPPORT_BACK_LABEL = "Back to Support requests";
 export const SUPPORT_STATUS_FILTER_LABEL = "Status";
 export const SUPPORT_FILTER_OPEN_LABEL = "Waiting on support";
 export const SUPPORT_FILTER_ANSWERED_LABEL = "Answered";
 export const SUPPORT_FILTER_CLOSED_LABEL = "Closed";
 export const SUPPORT_FILTER_ALL_LABEL = "All";
+export const SUPPORT_INBOX_NOTICE =
+  "The inbox never shows a subject or a message. Open a request and show it with your passkey to read it.";
+// The card title: the tab shown and how many rows the screen has loaded for it.
+export const supportListHeading = (
+  tab: "open" | "answered" | "closed" | "all",
+  count?: number,
+): string => {
+  const name =
+    tab === "open"
+      ? SUPPORT_FILTER_OPEN_LABEL
+      : tab === "answered"
+        ? SUPPORT_FILTER_ANSWERED_LABEL
+        : tab === "closed"
+          ? SUPPORT_FILTER_CLOSED_LABEL
+          : "All requests";
+  return count === undefined ? name : `${name} (${count})`;
+};
+export const supportSearchHeading = (count: number): string => `Search results (${count})`;
 export const SUPPORT_FIND_LABEL = "Find by reference";
 export const SUPPORT_FIND_HINT =
   "For example SR-7KQ4-M2XD-9H3W. Spaces, dashes and case do not matter.";
@@ -738,6 +763,7 @@ export const SUPPORT_REMOVE_DIALOG_TITLE = "Remove this text?";
 export const SUPPORT_REMOVE_DIALOG_DESCRIPTION =
   "The text is deleted for everyone and can't be brought back. The staff member sees that support removed it.";
 export const SUPPORT_REMOVE_KEEP_LABEL = "Keep text";
+export const SUPPORT_ANSWER_HEADING = "Answer";
 export const SUPPORT_ANSWER_LABEL = "Message";
 export const SUPPORT_ANSWER_HELP =
   "Don't include anyone's personal details. Staff see this as Community Hub support.";

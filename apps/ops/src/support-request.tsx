@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router";
+import { CircleCheck, Clock, Send, Trash2 } from "lucide-react";
 import {
   opsSupportAnswerResponse,
   opsSupportOpenResponse,
@@ -26,6 +27,7 @@ import { useFocusHeading } from "./focus.js";
 import { usePageTitle } from "./page-title.js";
 import {
   SUPPORT_ANSWER_EMPTY_MESSAGE,
+  SUPPORT_ANSWER_HEADING,
   SUPPORT_ANSWER_HELP,
   SUPPORT_ANSWER_LABEL,
   SUPPORT_ANSWER_SEND_LABEL,
@@ -115,11 +117,30 @@ function RemovedLine({ removed }: { removed: NonNullable<Removed> }) {
   );
 }
 
+const STATUS_ICONS: Record<OpsSupportRequestRow["status"], typeof Clock | undefined> = {
+  open: Clock,
+  answered: CircleCheck,
+  closed: undefined,
+};
+
+function StatusCell({ status }: { status: OpsSupportRequestRow["status"] }) {
+  const Icon = STATUS_ICONS[status];
+  return (
+    <StatusBadge tone={STATUS_TONES[status]}>
+      {Icon && <Icon aria-hidden="true" className="size-3.5" />}
+      {SUPPORT_STATUS_LABELS[status]}
+    </StatusBadge>
+  );
+}
+
 function Details({ row }: { row: OpsSupportRequestRow }) {
   return (
     <DescriptionList
       items={[
-        { term: SUPPORT_COLUMN_REFERENCE, value: row.reference },
+        {
+          term: SUPPORT_COLUMN_REFERENCE,
+          value: <span className="font-mono text-[13px]">{row.reference}</span>,
+        },
         {
           term: SUPPORT_COLUMN_ORGANISATION,
           value: nameOrSlug(row.organisationName, row.organisationSlug),
@@ -131,11 +152,7 @@ function Details({ row }: { row: OpsSupportRequestRow }) {
         { term: SUPPORT_COLUMN_CATEGORY, value: SUPPORT_CATEGORY_LABELS[row.category] },
         {
           term: SUPPORT_COLUMN_STATUS,
-          value: (
-            <StatusBadge tone={STATUS_TONES[row.status]}>
-              {SUPPORT_STATUS_LABELS[row.status]}
-            </StatusBadge>
-          ),
+          value: <StatusCell status={row.status} />,
         },
         { term: SUPPORT_COLUMN_SENT, value: formatDate(row.createdAt) },
         { term: SUPPORT_COLUMN_UPDATE, value: formatDate(row.updatedAt) },
@@ -366,7 +383,7 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
   const length = messageLength(answer);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       <p className="m-0">
         <Link to="/support" className="text-sm text-primary-ink underline underline-offset-4">
           {SUPPORT_BACK_LABEL}
@@ -419,6 +436,7 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
                       disabled={isPending}
                       onClick={() => setRemoveTarget({ kind: "subject" })}
                     >
+                      <Trash2 aria-hidden="true" />
                       {SUPPORT_REMOVE_TEXT_LABEL}
                     </Button>
                   </div>
@@ -464,6 +482,7 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
                                 setRemoveTarget({ kind: "message", messageId: message.id })
                               }
                             >
+                              <Trash2 aria-hidden="true" />
                               {SUPPORT_REMOVE_TEXT_LABEL}
                             </Button>
                           </div>
@@ -485,7 +504,7 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
                 </Alert>
               ) : (
                 <>
-                  <Panel>
+                  <Panel title={SUPPORT_ANSWER_HEADING} level={2}>
                     <form
                       noValidate
                       onSubmit={(e) => void sendAnswer(e)}
@@ -511,6 +530,7 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
                       </p>
                       <div className="flex flex-wrap gap-2">
                         <Button type="submit" disabled={isPending}>
+                          <Send aria-hidden="true" />
                           {SUPPORT_ANSWER_SEND_LABEL}
                         </Button>
                         <Button

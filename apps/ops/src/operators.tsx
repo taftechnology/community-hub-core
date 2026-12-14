@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
+import { Check, CircleCheck, Clock, Copy, Search, UserPlus } from "lucide-react";
 import {
   OPERATOR_ROLE_KEYS,
   opsOperatorGrantResponse,
@@ -51,12 +52,14 @@ import {
   OPERATORS_ENROLMENT_OPEN_MESSAGE,
   OPERATORS_FAILED_MESSAGE,
   OPERATORS_FIND_BUTTON_LABEL,
+  OPERATORS_FIND_DESCRIPTION,
   OPERATORS_FIND_FOUND_MESSAGE,
   OPERATORS_FIND_HEADING,
   OPERATORS_FIND_LABEL,
   OPERATORS_FIND_NONE_MESSAGE,
   OPERATORS_FORBIDDEN_MESSAGE,
   OPERATORS_GRANT_BUTTON_LABEL,
+  OPERATORS_GRANT_DESCRIPTION,
   OPERATORS_GRANT_DIALOG_CONFIRM_LABEL,
   OPERATORS_GRANT_DIALOG_TITLE,
   OPERATORS_GRANT_EMAIL_LABEL,
@@ -93,6 +96,7 @@ import {
   OPERATORS_TICKET_HINT,
   OPERATORS_TICKET_LABEL,
   OPERATORS_YOU_LABEL,
+  operatorsListHeading,
   RESET_PASSKEY_FAILED_MESSAGE,
   RESET_TICKET_INVALID_MESSAGE,
 } from "./messages.js";
@@ -532,6 +536,7 @@ export function Operators({ deps }: OperatorsProps) {
             aria-label={`${OPERATORS_COPY_LABEL} of ${shortId(row.userId)}`}
             onClick={() => void copy(row.userId, () => setCopiedId(row.userId))}
           >
+            {copiedId === row.userId ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
             {copiedId === row.userId ? OPERATORS_COPIED_MESSAGE : OPERATORS_COPY_LABEL}
           </Button>
           {row.isYou && <StatusBadge tone="neutral">{OPERATORS_YOU_LABEL}</StatusBadge>}
@@ -550,6 +555,10 @@ export function Operators({ deps }: OperatorsProps) {
             <li key={role.roleKey} className="flex flex-wrap items-center gap-2">
               <span>{roleName(role.roleKey)}</span>
               <StatusBadge tone={STATUS_TONE[role.status] ?? "neutral"}>
+                {role.status === "active" && (
+                  <CircleCheck aria-hidden="true" className="size-3.5" />
+                )}
+                {role.status === "pending" && <Clock aria-hidden="true" className="size-3.5" />}
                 {STATUS_LABEL[role.status] ?? role.status}
               </StatusBadge>
               {role.status !== "active" && role.enrolmentExpiresAt !== null && (
@@ -623,7 +632,7 @@ export function Operators({ deps }: OperatorsProps) {
   const dialogRoles = dialog === "grant" ? grantRoles : (action?.roles ?? []);
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
       <p className="m-0 text-sm text-muted-foreground">{OPERATORS_INTRO_MESSAGE}</p>
 
       {notice && (
@@ -687,18 +696,18 @@ export function Operators({ deps }: OperatorsProps) {
         </Alert>
       )}
       {roster !== undefined && (
-        <div className="min-w-0 rounded-lg border border-border bg-card p-4">
+        <Panel flush title={operatorsListHeading(roster.length)} level={2}>
           <DataTable
             aria-label={OPERATORS_TABLE_LABEL}
             columns={columns}
             rows={roster}
             rowKey={(row) => row.userId}
           />
-        </div>
+        </Panel>
       )}
 
-      <div className="grid items-start gap-6 lg:grid-cols-2">
-        <Panel title={OPERATORS_FIND_HEADING} level={2}>
+      <div className="grid items-start gap-4 lg:grid-cols-2">
+        <Panel title={OPERATORS_FIND_HEADING} description={OPERATORS_FIND_DESCRIPTION} level={2}>
           <form
             noValidate
             aria-label={OPERATORS_FIND_HEADING}
@@ -718,6 +727,7 @@ export function Operators({ deps }: OperatorsProps) {
             </Field>
             <div>
               <Button type="submit" variant="outline" disabled={findPending}>
+                <Search aria-hidden="true" />
                 {OPERATORS_FIND_BUTTON_LABEL}
               </Button>
             </div>
@@ -725,7 +735,11 @@ export function Operators({ deps }: OperatorsProps) {
         </Panel>
 
         {canManage && (
-          <Panel title={OPERATORS_GRANT_HEADING} level={2}>
+          <Panel
+            title={OPERATORS_GRANT_HEADING}
+            description={OPERATORS_GRANT_DESCRIPTION}
+            level={2}
+          >
             <form
               noValidate
               aria-label={OPERATORS_GRANT_HEADING}
@@ -770,6 +784,7 @@ export function Operators({ deps }: OperatorsProps) {
               </Field>
               <div>
                 <Button type="submit" disabled={pending}>
+                  <UserPlus aria-hidden="true" />
                   {OPERATORS_GRANT_BUTTON_LABEL}
                 </Button>
               </div>

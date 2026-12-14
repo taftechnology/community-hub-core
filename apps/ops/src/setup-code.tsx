@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
+import { EyeOff, Lock } from "lucide-react";
 import { Alert, Button, ConfirmDialog, Field, Input, Panel } from "@community-hub/ui";
 
 import { useAuthState } from "./auth-state.js";
@@ -300,7 +301,7 @@ export function SetupCode({ deps }: SetupCodeProps) {
                 ref={codeRef}
                 tabIndex={-1}
                 role="status"
-                className="outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                className="border-primary outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
               >
                 <p className="m-0">{SETUP_CODE_INSTRUCTION}</p>
                 <p className="m-0 mt-2 text-sm font-semibold">{SETUP_CODE_LABEL}</p>
@@ -308,6 +309,7 @@ export function SetupCode({ deps }: SetupCodeProps) {
               </Alert>
               <div>
                 <Button type="button" variant="outline" onClick={hideCode}>
+                  <EyeOff aria-hidden="true" />
                   {SETUP_CODE_HIDE_LABEL}
                 </Button>
               </div>
@@ -345,6 +347,7 @@ export function SetupCode({ deps }: SetupCodeProps) {
               </Field>
               <div>
                 <Button type="submit" disabled={isPending}>
+                  <Lock aria-hidden="true" />
                   {SETUP_BUTTON_LABEL}
                 </Button>
               </div>

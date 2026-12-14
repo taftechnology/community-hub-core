@@ -9,11 +9,13 @@ import {
   OPERATORS_CODE_INSTRUCTION,
   OPERATORS_ENROLMENT_OPEN_MESSAGE,
   OPERATORS_FIND_BUTTON_LABEL,
+  OPERATORS_FIND_DESCRIPTION,
   OPERATORS_FIND_HEADING,
   OPERATORS_FIND_LABEL,
   OPERATORS_FIND_NONE_MESSAGE,
   OPERATORS_FORBIDDEN_MESSAGE,
   OPERATORS_GRANT_BUTTON_LABEL,
+  OPERATORS_GRANT_DESCRIPTION,
   OPERATORS_GRANT_DIALOG_CONFIRM_LABEL,
   OPERATORS_GRANT_DIALOG_TITLE,
   OPERATORS_GRANT_EMAIL_LABEL,
@@ -267,6 +269,37 @@ describe("Operators screen", () => {
     const table = screen.getByRole("table");
     expect(findPanel.contains(table)).toBe(false);
     expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+  });
+
+  it("titles the roster Operators (n), describes the two panels and puts icons on the actions", async () => {
+    await openScreen(stubDeps(routesFor(securityMe)));
+    expect(
+      screen.getByRole("heading", { level: 2, name: `Operators (${roster.operators.length})` }),
+    ).not.toBeNull();
+
+    const findPanel = screen
+      .getByRole("heading", { level: 2, name: OPERATORS_FIND_HEADING })
+      .closest("section")!;
+    const grantPanel = screen
+      .getByRole("heading", { level: 2, name: OPERATORS_GRANT_HEADING })
+      .closest("section")!;
+    expect(within(findPanel).getByText(OPERATORS_FIND_DESCRIPTION)).not.toBeNull();
+    expect(within(grantPanel).getByText(OPERATORS_GRANT_DESCRIPTION)).not.toBeNull();
+    expect(
+      within(findPanel)
+        .getByRole("button", { name: OPERATORS_FIND_BUTTON_LABEL })
+        .querySelector("svg"),
+    ).not.toBeNull();
+
+    // Copy ID has a copy icon, and the active and waiting badges have icons.
+    const other = rowOf(OTHER_ID);
+    expect(
+      within(other)
+        .getByRole("button", { name: /copy id/i })
+        .querySelector("svg"),
+    ).not.toBeNull();
+    expect(within(other).getByText(OPERATORS_STATUS_ACTIVE).querySelector("svg")).not.toBeNull();
+    expect(within(other).getByText(OPERATORS_STATUS_WAITING).querySelector("svg")).not.toBeNull();
   });
 
   it("shows Recover to platform_security and not to platform_admin", async () => {

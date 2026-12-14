@@ -10,6 +10,7 @@ import {
   SUPPORT_FIND_LABEL,
   SUPPORT_FIND_NONE_MESSAGE,
   SUPPORT_HEADING,
+  SUPPORT_INBOX_NOTICE,
   SUPPORT_LOAD_MORE_LABEL,
   SUPPORT_NAV_LABEL,
   SUPPORT_RETRY_LABEL,
@@ -198,6 +199,52 @@ describe("Support inbox", () => {
       expect(callsTo(deps, OPEN)).toHaveLength(0);
     });
 
+    it("lays out the info note, a card titled by the tab and its rows, and the find box as the canvas does", async () => {
+      const deps = stubDeps(
+        routesFor({
+          [`POST ${LIST}`]: [
+            page([row(), row({ id: REQ_2, reference: "SR-AAAA-BBBB-CCCC" })], "next"),
+            page([row({ status: "answered" })]),
+          ],
+        }),
+      );
+      await openInbox(deps);
+      await screen.findByRole("table");
+
+      // The info note, and the card title with the count of the rows loaded for the tab.
+      const note = screen.getByRole("note");
+      expect(note.textContent).toBe(SUPPORT_INBOX_NOTICE);
+      expect(note.querySelector("svg")).not.toBeNull();
+      const card = screen
+        .getByRole("heading", { level: 2, name: "Waiting on support (2)" })
+        .closest("[data-slot=panel]") as HTMLElement;
+      // The tabs are in the card header, with no counts of their own.
+      const head = card.querySelector("[data-slot=panel-head]") as HTMLElement;
+      const tabs = within(head).getAllByRole("tab");
+      expect(tabs.map((t) => t.textContent)).toEqual([
+        "Waiting on support",
+        "Answered",
+        "Closed",
+        "All",
+      ]);
+      // Find by reference has a search icon inside the field.
+      const find = within(card).getByLabelText(SUPPORT_FIND_LABEL);
+      expect(find.parentElement?.querySelector("svg")).not.toBeNull();
+      // Reference links are mono, the status badge has an icon, Load more has a chevron.
+      expect(within(rowOf(REFERENCE)).getByRole("link").className).toContain("font-mono");
+      const badge = within(rowOf(REFERENCE)).getByText("Waiting on support");
+      expect(badge.getAttribute("data-tone")).toBe("warning");
+      expect(badge.querySelector("svg")).not.toBeNull();
+      expect(
+        within(card).getByRole("button", { name: SUPPORT_LOAD_MORE_LABEL }).querySelector("svg"),
+      ).not.toBeNull();
+
+      // The title follows the tab and the rows loaded for it.
+      fireEvent.click(screen.getByRole("tab", { name: "Answered" }));
+      expect(await screen.findByRole("heading", { level: 2, name: "Answered (1)" })).not.toBeNull();
+      expect(document.querySelectorAll("h1")).toHaveLength(1);
+    });
+
     it("shows no subject or message even when the list answer carries one", async () => {
       const deps = stubDeps(
         routesFor({
@@ -329,6 +376,26 @@ describe("Support inbox", () => {
       );
       // The reference is in the body, never in the URL.
       expect(callsTo(deps, FIND).every((c) => !c.url.includes("SR-"))).toBe(true);
+    });
+
+    it("titles the card Search results (n) while a search shows, and returns to the tab title on Clear", async () => {
+      const deps = stubDeps(
+        routesFor({
+          [`POST ${LIST}`]: page([]),
+          [`POST ${FIND}`]: { status: 200, body: { requests: [row()] } },
+        }),
+      );
+      await openInbox(deps);
+      await screen.findByText(SUPPORT_EMPTY_MESSAGE);
+      fireEvent.change(screen.getByLabelText(SUPPORT_FIND_LABEL), { target: { value: REFERENCE } });
+      fireEvent.click(screen.getByRole("button", { name: SUPPORT_FIND_BUTTON_LABEL }));
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Search results (1)" }),
+      ).not.toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: SUPPORT_FIND_CLEAR_LABEL }));
+      expect(
+        await screen.findByRole("heading", { level: 2, name: "Waiting on support (0)" }),
+      ).not.toBeNull();
     });
 
     it("says so when no request has that reference, and when the input cannot be one", async () => {

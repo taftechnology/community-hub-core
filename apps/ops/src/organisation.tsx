@@ -297,12 +297,9 @@ function CommunityStatusBadge({ suspended }: { suspended: boolean }) {
   );
 }
 
-// The organisation has no status of its own: it is suspended when it has communities and every one
-// of them is.
+// The organisation has no status of its own, so the name row shows none.
 function NameRow({ detail, title }: { detail: Detail; title: string }) {
   const [copied, setCopied] = useState(false);
-  const suspended =
-    detail.communities.length > 0 && detail.communities.every((c) => c.suspendedAt !== null);
   const copy = async () => {
     try {
       await navigator.clipboard.writeText(detail.slug);
@@ -314,7 +311,6 @@ function NameRow({ detail, title }: { detail: Detail; title: string }) {
   return (
     <div className="flex flex-wrap items-center gap-3">
       <h2 className="m-0 text-xl font-semibold tracking-tight text-foreground">{title}</h2>
-      {detail.communities.length > 0 && <CommunityStatusBadge suspended={suspended} />}
       <span className="font-mono text-sm text-muted-foreground">{detail.slug}</span>
       <Button type="button" variant="outline" size="sm" onClick={() => void copy()}>
         <Copy aria-hidden="true" />
