@@ -1,0 +1,775 @@
+import { holdsPermission } from "@community-hub/access";
+import {
+  eventRsvpsAddBody,
+  eventRsvpsDeleteBody,
+  eventRsvpsExportBody,
+  eventRsvpsListBody,
+  eventsCreateBody,
+  eventsDeleteBody,
+  eventsDuplicateBody,
+  eventsExportBody,
+  eventsGetBody,
+  eventsListBody,
+  eventsUnpublishBody,
+  eventsUpdateBody,
+  eventsViewBody,
+  type EventDetail as EventDetailJson,
+  type EventRow,
+  type EventRsvpsDeleteResponse,
+  type EventsCreateBody,
+  type EventsDeleteResponse,
+  type EventsListResponse,
+  type RsvpRow,
+  type RsvpsListResponse,
+} from "@community-hub/contracts/events";
+import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import {
+  EventsError,
+  eventsCsv,
+  recordEventUsage,
+  rsvpsCsv,
+  type CreateEventInput,
+  type EventDetail,
+  type EventFilters,
+  type EventListRow,
+  type EventsRepository,
+} from "@community-hub/engagement";
+import { readSession } from "@community-hub/identity";
+import { getRequestContext } from "@community-hub/kernel";
+import { findCommunityBySlug } from "@community-hub/tenancy";
+
+import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
+import { guardWrite } from "./billing-guard.js";
+import type { Checkout } from "./checkout.js";
+import { guardEntitlement } from "./entitlement-guard.js";
+import type { GateRoute, RouteContext } from "./gate.js";
+import type { BillingLogFields } from "./index.js";
+import { empty } from "./people-routes.js";
+
+type EventSql = Parameters<typeof readSession>[0];
+
+const DENIED = "engagement.permission.denied";
+const MANAGE = "events.manage";
+const PEOPLE_VIEW = "people.view";
+const ENGAGEMENT_ENTITLEMENT = "module.engagement";
+const PEOPLE_DIRECTORY_ENTITLEMENT = "people.directory";
+const BASE = "/v1/engagement/events";
+const EVENTS_EXPORT_FILE_NAME = "events.csv";
+const RSVPS_EXPORT_FILE_NAME = "rsvps.csv";
+
+const SAVED = "engagement.event.saved";
+const UNPUBLISHED = "engagement.event.unpublished";
+const DUPLICATED = "engagement.event.duplicated";
+const DELETED = "engagement.event.deleted";
+const RSVP_ADDED = "engagement.event.rsvp_added";
+const RSVP_DELETED = "engagement.event.rsvp_deleted";
+const RSVPS_LISTED = "engagement.event.rsvps_listed";
+const RSVPS_EXPORTED = "engagement.event.rsvps_exported";
+
+type Scope = { orgId: string; communityId: string };
+type Schema<T> = { safeParse(data: unknown): { success: true; data: T } | { success: false } };
+
+/** What the routes need from a request's database connection. Built per request. */
+export type EventPorts = {
+  events: Pick<
+    EventsRepository,
+    | "list"
+    | "listForExport"
+    | "get"
+    | "view"
+    | "create"
+    | "update"
+    | "unpublish"
+    | "duplicate"
+    | "delete"
+    | "listRsvps"
+    | "listRsvpsForExport"
+    | "addRsvp"
+    | "deleteRsvp"
+  >;
+};
+
+export type EventRouteDeps = {
+  checkout: Checkout<EventSql>;
+  kms: Parameters<typeof readSession>[1];
+  keyArn: string;
+  now: () => Date;
+  apiHostname: string;
+  log: (message: string, fields?: Record<string, unknown>) => void;
+  guardLog: (message: string, fields: BillingLogFields) => void;
+  ports: (sql: EventSql) => EventPorts;
+};
+
+function presentedHostname(request: Request): string | undefined {
+  const raw = request.headers.get("x-community-hub-hostname");
+  if (raw === null || raw === "") {
+    return undefined;
+  }
+  return raw.toLowerCase();
+}
+
+function jsonMediaType(request: Request): boolean {
+  const raw = request.headers.get("content-type");
+  if (raw === null) {
+    return false;
+  }
+  return raw.split(";")[0]?.trim().toLowerCase() === "application/json";
+}
+
+function bearer(request: Request): string | undefined {
+  const raw = request.headers.get("authorization");
+  if (raw === null) {
+    return undefined;
+  }
+  return /^Bearer (\S+)$/i.exec(raw)?.[1];
+}
+
+function failure(status: number, error: string): Response {
+  return Response.json({ error }, { status });
+}
+
+function noStore(response: Response): Response {
+  response.headers.set("cache-control", "private, no-store");
+  return response;
+}
+
+function iso(value: Date | null): string | null {
+  return value === null ? null : value.toISOString();
+}
+
+function toRow(record: EventListRow | EventDetail, organiser: string): EventRow {
+  return {
+    id: record.id,
+    title: record.title,
+    categories: [...record.categories],
+    status: record.status,
+    lifecycle: record.lifecycle,
+    startDate: record.startDate,
+    startTime: record.startTime,
+    endDate: record.endDate,
+    endTime: record.endTime,
+    locationType: record.locationType,
+    address: record.address,
+    city: record.city,
+    state: record.state,
+    onlinePlatform: record.onlinePlatform,
+    capacity: record.capacity,
+    seatsTaken: record.seatsTaken,
+    rsvpTotal: record.rsvpTotal,
+    views: record.views,
+    organiser,
+    createdAt: record.createdAt.toISOString(),
+    updatedAt: record.updatedAt.toISOString(),
+  };
+}
+
+function toDetail(record: EventDetail, organiser: string): EventDetailJson {
+  return {
+    ...toRow(record, organiser),
+    description: record.description,
+    tags: [...record.tags],
+    postcode: record.postcode,
+    meetingLink: record.meetingLink,
+    requireRsvp: record.requireRsvp,
+    externalTicketingUrl: record.externalTicketingUrl,
+    videoUrl: record.videoUrl,
+    publishAt: iso(record.publishAt),
+  };
+}
+
+function writeInput(body: EventsCreateBody): CreateEventInput {
+  return {
+    title: body.title,
+    ...(body.description === undefined ? {} : { description: body.description }),
+    ...(body.categories === undefined ? {} : { categories: body.categories }),
+    ...(body.tags === undefined ? {} : { tags: body.tags }),
+    ...(body.startDate === undefined ? {} : { startDate: body.startDate }),
+    ...(body.startTime === undefined ? {} : { startTime: body.startTime }),
+    ...(body.endDate === undefined ? {} : { endDate: body.endDate }),
+    ...(body.endTime === undefined ? {} : { endTime: body.endTime }),
+    ...(body.locationType === undefined ? {} : { locationType: body.locationType }),
+    ...(body.address === undefined ? {} : { address: body.address }),
+    ...(body.city === undefined ? {} : { city: body.city }),
+    ...(body.state === undefined ? {} : { state: body.state }),
+    ...(body.postcode === undefined ? {} : { postcode: body.postcode }),
+    ...(body.onlinePlatform === undefined ? {} : { onlinePlatform: body.onlinePlatform }),
+    ...(body.meetingLink === undefined ? {} : { meetingLink: body.meetingLink }),
+    ...(body.capacity === undefined ? {} : { capacity: body.capacity }),
+    ...(body.requireRsvp === undefined ? {} : { requireRsvp: body.requireRsvp }),
+    ...(body.externalTicketingUrl === undefined
+      ? {}
+      : { externalTicketingUrl: body.externalTicketingUrl }),
+    ...(body.videoUrl === undefined ? {} : { videoUrl: body.videoUrl }),
+    action: body.action,
+    ...(body.publishAt === undefined
+      ? {}
+      : { publishAt: body.publishAt === null ? null : new Date(body.publishAt) }),
+    timeZone: body.timeZone,
+  };
+}
+
+function eventFiltersOf(body: {
+  timeZone: string;
+  search?: string | undefined;
+  category?: string | undefined;
+  status?: EventFilters["status"] | undefined;
+  lifecycle?: EventFilters["lifecycle"] | undefined;
+}): EventFilters {
+  return {
+    timeZone: body.timeZone,
+    ...(body.search === undefined ? {} : { search: body.search }),
+    ...(body.category === undefined ? {} : { category: body.category }),
+    ...(body.status === undefined ? {} : { status: body.status }),
+    ...(body.lifecycle === undefined ? {} : { lifecycle: body.lifecycle }),
+  };
+}
+
+export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
+  function finish(request: Request, response: Response): Response {
+    deps.log("request", {
+      path: new URL(request.url).pathname,
+      status: response.status,
+      requestId: getRequestContext().requestId,
+    });
+    return response;
+  }
+
+  async function sessionUser(request: Request): Promise<{ userId: string } | Response> {
+    const token = bearer(request);
+    if (token === undefined) {
+      return empty(401);
+    }
+    const session = await deps.checkout("identity", (sql) =>
+      readSession(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
+    );
+    if (session === null) {
+      return empty(401);
+    }
+    return { userId: session.userId };
+  }
+
+  async function communityScope(
+    slug: string,
+    context: RouteContext,
+    userId: string,
+    needsPeopleDirectory: boolean,
+  ): Promise<Scope | Response | null> {
+    const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
+    if (found === null) {
+      return null;
+    }
+    const scope = { orgId: found.organisationId, communityId: found.id };
+    const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
+
+    // Entitlements run before the permission check: an unentitled community learns nothing and no
+    // denial audit row is written for it.
+    const blockedEngagement = await guardEntitlement(guardDeps, scope, ENGAGEMENT_ENTITLEMENT);
+    if (blockedEngagement !== null) {
+      return blockedEngagement;
+    }
+    if (needsPeopleDirectory) {
+      const blockedDirectory = await guardEntitlement(
+        guardDeps,
+        scope,
+        PEOPLE_DIRECTORY_ENTITLEMENT,
+      );
+      if (blockedDirectory !== null) {
+        return blockedDirectory;
+      }
+    }
+
+    // guardWrite acts only on routes marked "write": reads (including `view`) pass regardless of
+    // billing read-only or community suspension.
+    const blockedBilling = await guardWrite(guardDeps, scope, userId, context);
+    if (blockedBilling !== null) {
+      return blockedBilling;
+    }
+    return scope;
+  }
+
+  type Prepared<T> =
+    | {
+        ok: true;
+        body: T;
+        userId: string;
+        scope: Scope;
+        build: (sql: EventSql) => EventPorts;
+      }
+    | { ok: false; response: Response };
+
+  async function prepare<T extends { communitySlug: string }>(
+    request: Request,
+    context: RouteContext,
+    schema: Schema<T>,
+    needsPeopleDirectory: boolean,
+  ): Promise<Prepared<T>> {
+    if (presentedHostname(request) !== deps.apiHostname.toLowerCase()) {
+      return { ok: false, response: finish(request, empty(404)) };
+    }
+    if (!jsonMediaType(request)) {
+      return { ok: false, response: finish(request, empty(415)) };
+    }
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return { ok: false, response: finish(request, empty(400)) };
+    }
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) {
+      return { ok: false, response: finish(request, empty(400)) };
+    }
+    const actor = await sessionUser(request);
+    if (actor instanceof Response) {
+      return { ok: false, response: finish(request, actor) };
+    }
+    const scope = await communityScope(
+      parsed.data.communitySlug,
+      context,
+      actor.userId,
+      needsPeopleDirectory,
+    );
+    if (scope === null) {
+      return { ok: false, response: finish(request, empty(403)) };
+    }
+    if (scope instanceof Response) {
+      return { ok: false, response: finish(request, scope) };
+    }
+    return { ok: true, body: parsed.data, userId: actor.userId, scope, build: deps.ports };
+  }
+
+  function mapError(request: Request, error: unknown): Response {
+    if (error instanceof EventsError) {
+      switch (error.code) {
+        case "invalid_input":
+          return finish(request, empty(400));
+        case "not_found":
+          return finish(request, empty(404));
+        case "stale":
+        case "full":
+        case "duplicate":
+        case "not_open":
+        case "limit":
+        case "capacity_below_seats":
+          return finish(request, failure(409, error.code));
+        case "too_many_rows":
+          return finish(request, failure(422, "too_many_rows"));
+      }
+    }
+    return finish(request, empty(500));
+  }
+
+  async function record(
+    tx: AppTransaction,
+    userId: string,
+    action: string,
+    targetIds: readonly string[],
+    usage: boolean,
+  ): Promise<void> {
+    await appendAuditEvent(tx, {
+      actorKind: "user",
+      actorId: userId,
+      action,
+      purpose: action,
+      targetIds,
+    });
+    if (usage) {
+      await recordEventUsage(tx, deps.now());
+    }
+  }
+
+  async function handle<T extends { communitySlug: string }>(
+    request: Request,
+    context: RouteContext,
+    schema: Schema<T>,
+    rsvpAccess: boolean,
+    work: (input: {
+      body: T;
+      userId: string;
+      scope: Scope;
+      sql: EventSql;
+      ports: EventPorts;
+    }) => Promise<Response>,
+  ): Promise<Response> {
+    const prep = await prepare(request, context, schema, rsvpAccess);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, userId, scope, build } = prep;
+    try {
+      const response = await deps.checkout("app", async (sql) => {
+        const allowed = await withAppTransaction(sql, scope, async (tx) => {
+          const canManage = await holdsPermission(tx, userId, MANAGE);
+          const canPeople = rsvpAccess ? await holdsPermission(tx, userId, PEOPLE_VIEW) : true;
+          if (!canManage || !canPeople) {
+            await appendAuditEvent(tx, {
+              actorKind: "user",
+              actorId: userId,
+              action: DENIED,
+              purpose: DENIED,
+              targetIds: [scope.orgId, scope.communityId],
+            });
+            return false;
+          }
+          return true;
+        });
+        if (!allowed) {
+          return empty(403);
+        }
+        return work({
+          body,
+          userId,
+          scope,
+          sql,
+          ports: build(sql),
+        });
+      });
+      return finish(request, response);
+    } catch (error) {
+      return mapError(request, error);
+    }
+  }
+
+  async function organiserOf(
+    sql: EventSql,
+    scope: Scope,
+    userId: string,
+    authorUserId: string,
+  ): Promise<string> {
+    const names = await withAppTransaction(sql, scope, (tx) =>
+      authorNames(tx, deps, userId, [authorUserId]),
+    );
+    return names.get(authorUserId) ?? UNKNOWN_AUTHOR;
+  }
+
+  const list = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, eventsListBody, false, async ({ body, userId, scope, sql, ports }) => {
+      const result = await ports.events.list(scope, {
+        ...eventFiltersOf(body),
+        ...(body.page === undefined ? {} : { page: body.page }),
+      });
+      const names = await withAppTransaction(sql, scope, (tx) =>
+        authorNames(
+          tx,
+          deps,
+          userId,
+          result.events.map((row) => row.authorUserId),
+        ),
+      );
+      const answer: EventsListResponse = {
+        events: result.events.map((row) =>
+          toRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
+        ),
+        page: result.page,
+        pageSize: result.pageSize,
+        total: result.total,
+        stats: result.stats,
+        categories: result.categories,
+      };
+      return Response.json(answer);
+    });
+
+  const getOne = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, eventsGetBody, false, async ({ body, userId, scope, sql, ports }) => {
+      const found = await ports.events.get(scope, { id: body.id, timeZone: body.timeZone });
+      const organiser = await organiserOf(sql, scope, userId, found.authorUserId);
+      return Response.json(toDetail(found, organiser));
+    });
+
+  const viewOne = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, eventsViewBody, false, async ({ body, userId, scope, sql, ports }) => {
+      const found = await ports.events.view(scope, { id: body.id, timeZone: body.timeZone });
+      const organiser = await organiserOf(sql, scope, userId, found.authorUserId);
+      return Response.json(toDetail(found, organiser));
+    });
+
+  const exportAll = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      eventsExportBody,
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const rows = await ports.events.listForExport(scope, eventFiltersOf(body));
+        const names = await withAppTransaction(sql, scope, (tx) =>
+          authorNames(
+            tx,
+            deps,
+            userId,
+            rows.map((row) => row.authorUserId),
+          ),
+        );
+        return new Response(eventsCsv(rows, names), {
+          status: 200,
+          headers: {
+            "content-type": "text/csv; charset=utf-8",
+            "cache-control": "private, no-store",
+            "content-disposition": `attachment; filename="${EVENTS_EXPORT_FILE_NAME}"`,
+          },
+        });
+      },
+    );
+
+  const create = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      eventsCreateBody,
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const saved = await ports.events.create(
+          scope,
+          writeInput(body),
+          { actorUserId: userId },
+          { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id], true) },
+        );
+        const organiser = await organiserOf(sql, scope, userId, saved.authorUserId);
+        return Response.json(toDetail(saved, organiser));
+      },
+    );
+
+  const update = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      eventsUpdateBody,
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const saved = await ports.events.update(
+          scope,
+          {
+            ...writeInput(body),
+            id: body.id,
+            expectedUpdatedAt: new Date(body.expectedUpdatedAt),
+          },
+          { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id], true) },
+        );
+        const organiser = await organiserOf(sql, scope, userId, saved.authorUserId);
+        return Response.json(toDetail(saved, organiser));
+      },
+    );
+
+  const unpublish = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      eventsUnpublishBody,
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const saved = await ports.events.unpublish(
+          scope,
+          {
+            id: body.id,
+            expectedUpdatedAt: new Date(body.expectedUpdatedAt),
+            timeZone: body.timeZone,
+          },
+          { onCommitting: (tx, row) => record(tx, userId, UNPUBLISHED, [row.id], false) },
+        );
+        const organiser = await organiserOf(sql, scope, userId, saved.authorUserId);
+        return Response.json(toDetail(saved, organiser));
+      },
+    );
+
+  const duplicate = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      eventsDuplicateBody,
+      false,
+      async ({ body, userId, scope, sql, ports }) => {
+        const copy = await ports.events.duplicate(
+          scope,
+          { id: body.id, timeZone: body.timeZone },
+          { actorUserId: userId },
+          { onCommitting: (tx, row) => record(tx, userId, DUPLICATED, [row.id], true) },
+        );
+        const organiser = await organiserOf(sql, scope, userId, copy.authorUserId);
+        return Response.json(toDetail(copy, organiser));
+      },
+    );
+
+  const remove = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, eventsDeleteBody, false, async ({ body, userId, scope, ports }) => {
+      const deleted = await ports.events.delete(
+        scope,
+        { id: body.id },
+        { onCommitting: (tx, deletedId) => record(tx, userId, DELETED, [deletedId], false) },
+      );
+      const answer: EventsDeleteResponse = deleted;
+      return Response.json(answer);
+    });
+
+  const rsvpsList = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      eventRsvpsListBody,
+      true,
+      async ({ body, userId, scope, sql, ports }) => {
+        const result = await ports.events.listRsvps(
+          scope,
+          {
+            eventId: body.eventId,
+            timeZone: body.timeZone,
+            actorUserId: userId,
+            ...(body.status === undefined ? {} : { status: body.status }),
+            ...(body.search === undefined ? {} : { search: body.search }),
+            ...(body.page === undefined ? {} : { page: body.page }),
+          },
+          {
+            onCommitting: async (tx, listed) => {
+              if (listed.rsvps.length > 0) {
+                await record(tx, userId, RSVPS_LISTED, [body.eventId], false);
+              }
+            },
+          },
+        );
+        const organiser = await organiserOf(sql, scope, userId, result.event.authorUserId);
+        const answer: RsvpsListResponse = {
+          event: toDetail(result.event, organiser),
+          stats: result.stats,
+          rsvps: result.rsvps,
+          page: result.page,
+          pageSize: result.pageSize,
+          total: result.total,
+        };
+        return noStore(Response.json(answer));
+      },
+    );
+
+  const rsvpsExport = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, eventRsvpsExportBody, true, async ({ body, userId, scope, ports }) => {
+      const rows = await ports.events.listRsvpsForExport(
+        scope,
+        {
+          eventId: body.eventId,
+          timeZone: body.timeZone,
+          actorUserId: userId,
+          ...(body.status === undefined ? {} : { status: body.status }),
+          ...(body.search === undefined ? {} : { search: body.search }),
+        },
+        { onCommitting: (tx) => record(tx, userId, RSVPS_EXPORTED, [body.eventId], false) },
+      );
+      return new Response(rsvpsCsv(rows), {
+        status: 200,
+        headers: {
+          "content-type": "text/csv; charset=utf-8",
+          "cache-control": "private, no-store",
+          "content-disposition": `attachment; filename="${RSVPS_EXPORT_FILE_NAME}"`,
+        },
+      });
+    });
+
+  const rsvpsAdd = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, eventRsvpsAddBody, true, async ({ body, userId, scope, ports }) => {
+      const saved = await ports.events.addRsvp(
+        scope,
+        { eventId: body.eventId, personId: body.personId, status: body.status },
+        { actorUserId: userId },
+        {
+          onCommitting: (tx, row) => record(tx, userId, RSVP_ADDED, [body.eventId, row.id], false),
+        },
+      );
+      const answer: RsvpRow = saved;
+      return noStore(Response.json(answer));
+    });
+
+  const rsvpsDelete = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, eventRsvpsDeleteBody, true, async ({ body, userId, scope, ports }) => {
+      const deleted = await ports.events.deleteRsvp(
+        scope,
+        { eventId: body.eventId, rsvpId: body.rsvpId },
+        {
+          onCommitting: (tx, deletedId) =>
+            record(tx, userId, RSVP_DELETED, [body.eventId, deletedId], false),
+        },
+      );
+      const answer: EventRsvpsDeleteResponse = deleted;
+      return noStore(Response.json(answer));
+    });
+
+  return [
+    { method: "POST", pattern: `${BASE}/list`, surface: "tenant", billing: "read", handle: list },
+    { method: "POST", pattern: `${BASE}/get`, surface: "tenant", billing: "read", handle: getOne },
+    // `view` is marked read, as Notices and Bulletins mark theirs: it changes only the staff-only
+    // counter and no event content, so it still answers, and counts, in a read-only or suspended
+    // community.
+    {
+      method: "POST",
+      pattern: `${BASE}/view`,
+      surface: "tenant",
+      billing: "read",
+      handle: viewOne,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/export`,
+      surface: "tenant",
+      billing: "read",
+      handle: exportAll,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/create`,
+      surface: "tenant",
+      billing: "write",
+      handle: create,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/update`,
+      surface: "tenant",
+      billing: "write",
+      handle: update,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/unpublish`,
+      surface: "tenant",
+      billing: "write",
+      handle: unpublish,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/duplicate`,
+      surface: "tenant",
+      billing: "write",
+      handle: duplicate,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/delete`,
+      surface: "tenant",
+      billing: "write",
+      handle: remove,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/rsvps/list`,
+      surface: "tenant",
+      billing: "read",
+      handle: rsvpsList,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/rsvps/export`,
+      surface: "tenant",
+      billing: "read",
+      handle: rsvpsExport,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/rsvps/add`,
+      surface: "tenant",
+      billing: "write",
+      handle: rsvpsAdd,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/rsvps/delete`,
+      surface: "tenant",
+      billing: "write",
+      handle: rsvpsDelete,
+    },
+  ];
+}

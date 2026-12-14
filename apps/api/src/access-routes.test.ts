@@ -1028,6 +1028,27 @@ describe("access routes", () => {
       }
     });
 
+    it("pin 99: reports events.manage true for community_admin and content_editor and false for staff", async () => {
+      for (const roleKey of ["community_admin", "content_editor", "staff"] as const) {
+        const held = new Set(bundle(roleKey) ?? []);
+        access.holdsAnyGrant.mockResolvedValueOnce(true);
+        access.holdsPermission.mockImplementation(
+          async (_tx: unknown, _userId: string, perm: string) => held.has(perm),
+        );
+        const res = await route("/v1/access/capabilities").handle(
+          request(
+            "/v1/access/capabilities",
+            API_HOSTNAME,
+            { communitySlug: "parish" },
+            `Bearer ${TOKEN}`,
+          ),
+        );
+        expect(res.status, roleKey).toBe(200);
+        const data = (await res.json()) as CapabilitiesResponse;
+        expect(data.permissions["events.manage"], roleKey).toBe(roleKey !== "staff");
+      }
+    });
+
     it("returns 200 with all permissions and entitlements when caller has grants", async () => {
       access.holdsAnyGrant.mockResolvedValueOnce(true);
       access.holdsPermission.mockResolvedValue(true);
