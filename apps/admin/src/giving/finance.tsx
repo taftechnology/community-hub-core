@@ -8,6 +8,10 @@ import { useCall } from "./use-call";
 
 const TITLE = "Finance";
 
+function giftCount(count: number): string {
+  return `${String(count)} ${count === 1 ? "gift" : "gifts"}`;
+}
+
 export function FinancePage() {
   return (
     <GivingGate title={TITLE} permission="giving.view">
@@ -68,12 +72,12 @@ function FinanceScreen({ slug }: { slug: string }) {
             <StatCard
               label="One-off gifts"
               value={formatMoney(data.byType.once.netCents)}
-              hint={`${String(data.byType.once.gifts)} gifts`}
+              hint={giftCount(data.byType.once.gifts)}
             />
             <StatCard
               label="Recurring gifts"
               value={formatMoney(data.byType.recurring.netCents)}
-              hint={`${String(data.byType.recurring.gifts)} gifts`}
+              hint={giftCount(data.byType.recurring.gifts)}
             />
           </div>
           <Panel title="Campaigns" level={2}>

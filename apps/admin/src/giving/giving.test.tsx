@@ -1,4 +1,5 @@
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { formatReceiptNumber } from "@community-hub/kernel/receipt-number";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -185,6 +186,37 @@ describe("Campaigns", () => {
     await axeFindsNothing();
   });
 
+  it("labels the fund totals with a Funds heading in the campaign view", async () => {
+    const detail = {
+      ...CAMPAIGN_DETAIL,
+      splitTotals: [{ name: "Building fund", cents: 3000 }],
+    };
+    installApi({
+      [LIST]: () => json(200, campaignList([CAMPAIGN])),
+      "/v1/giving/campaigns/get": () => json(200, detail),
+    });
+    renderGiving(<CampaignsPage />);
+    await communitiesLoaded();
+    fireEvent.click(await screen.findByRole("button", { name: "Roof appeal" }));
+    const label = await screen.findByText("Funds");
+    expect(label.tagName).toBe("DT");
+    expect(label.className).toContain("text-muted-foreground");
+    expect(screen.getByText("Building fund: $30.00")).toBeTruthy();
+  });
+
+  it("styles the Funds legend like the other field labels in the form", async () => {
+    installApi({ [LIST]: () => json(200, campaignList([])) });
+    renderGiving(<CampaignsPage />);
+    await communitiesLoaded();
+    fireEvent.click((await screen.findAllByRole("button", { name: "Create campaign" }))[0]!);
+    const legend = await screen.findByText("Funds (optional)");
+    const fieldLabel = screen.getByText("Title").closest("label")!;
+    for (const cls of ["text-[15px]", "leading-[22px]", "font-semibold"]) {
+      expect(fieldLabel.className).toContain(cls);
+      expect(legend.className).toContain(cls);
+    }
+  });
+
   it("checks the form, then creates the campaign with amounts in cents", async () => {
     const api = installApi({
       [LIST]: () => json(200, campaignList([])),
@@ -263,6 +295,17 @@ describe("Donations", () => {
     expect(screen.getByRole("button", { name: "Export CSV" })).toBeTruthy();
     fireEvent.click(screen.getAllByRole("checkbox")[0]!);
     expect(screen.getByRole("button", { name: "Delete selected" })).toBeTruthy();
+  });
+
+  it("names each row's checkbox for a screen reader without showing the name on screen", async () => {
+    installApi({ [LIST]: () => json(200, donationList([donationRow()])) });
+    renderGiving(<DonationsPage />, everything);
+    await communitiesLoaded();
+    await screen.findByRole("button", { name: "Ada Example" });
+    const box = screen.getByRole("checkbox", { name: "Select donation from Ada Example" });
+    const text = box.closest("label")?.querySelector("span");
+    expect(text?.textContent).toBe("Select donation from Ada Example");
+    expect(text?.classList.contains("sr-only")).toBe(true);
   });
 
   it("sends the filters in the body, never in the address", async () => {
@@ -582,6 +625,10 @@ describe("Giving settings", () => {
       useDefaultWording: true,
       wording: null,
     });
+    // The preview numbers a receipt the way a real receipt is numbered.
+    expect(screen.getByRole("region", { name: "Receipt preview" }).textContent).toContain(
+      `Receipt ${formatReceiptNumber("R", 1)}`,
+    );
     // The preview reads what was typed.
     expect(screen.getByRole("region", { name: "Receipt preview" }).textContent).toContain(
       "ABN 12 345 678 901",

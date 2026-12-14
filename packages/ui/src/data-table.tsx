@@ -64,6 +64,8 @@ export function DataTable<T>({
                   className={cn(
                     "whitespace-normal break-words max-sm:block max-sm:w-full max-sm:flex max-sm:justify-between max-sm:gap-3 max-sm:items-center max-sm:h-auto max-sm:border-0 max-sm:py-0.5 max-sm:px-0 max-sm:before:content-[attr(data-label)] max-sm:before:text-muted-foreground max-sm:before:text-[13px] max-sm:before:flex-none",
                     column.primary && "font-semibold max-sm:text-[15px] max-sm:before:content-none",
+                    // A header only a screen reader needs has no visible label on a phone either.
+                    column.srHeader && "max-sm:before:content-none",
                     // A cell with nothing in it has no label on its own on a narrow screen.
                     empty && "max-sm:hidden",
                   )}

@@ -116,6 +116,21 @@ describe("DataTable", () => {
     expect(srSpan?.textContent).toBe("Status");
   });
 
+  it("adds no phone label before a cell whose header is screen-reader only", () => {
+    render(
+      <DataTable
+        aria-label="Community Members"
+        columns={TEST_COLUMNS}
+        rows={TEST_ROWS}
+        rowKey={(row) => row.id}
+      />,
+    );
+    const cells = screen.getAllByRole("cell");
+    // Columns are name, role, status: the status cell has an sr-only header.
+    expect(cells[2]?.className).toContain("max-sm:before:content-none");
+    expect(cells[1]?.className).not.toContain("max-sm:before:content-none");
+  });
+
   it("renders each row and each column's render output", () => {
     render(
       <DataTable
@@ -202,10 +217,8 @@ describe("DataTable", () => {
       expect(td.className).not.toContain("max-sm:before:content-[attr(data-label)]");
     }
 
-    const nonPrimaryCells = container.querySelectorAll(
-      "td[data-label='Parish Role'], td[data-label='Status']",
-    );
-    expect(nonPrimaryCells.length).toBe(4);
+    const nonPrimaryCells = container.querySelectorAll("td[data-label='Parish Role']");
+    expect(nonPrimaryCells.length).toBe(2);
     for (const td of nonPrimaryCells) {
       expect(td.className).toContain("max-sm:before:content-[attr(data-label)]");
       expect(td.className).not.toContain("max-sm:before:content-none");

@@ -135,6 +135,7 @@ export function createFinanceRepository(deps: FinanceDeps) {
           where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
             and d.deleted_at is null and p.status = 'paid' and d.donor_email_bidx is not null
           group by d.donor_email_bidx
+          having sum(p.amount_cents - p.refunded_cents) > 0
           order by sum(p.amount_cents - p.refunded_cents) desc, min(d.id::text)
           limit ${TOP_DONORS_MAX}
         `;

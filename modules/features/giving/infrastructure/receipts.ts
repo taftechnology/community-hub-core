@@ -1,6 +1,7 @@
 import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { formatReceiptNumber } from "@community-hub/kernel/receipt-number";
 
 import { chooseWording, renderReceipt, type ReceiptFrequency } from "../domain/receipt.js";
 import {
@@ -75,7 +76,7 @@ export async function writeReceipt(
     throw new Error("giving settings missing");
   }
   const id = newId();
-  const number = `${row.prefix}-${row.n}`;
+  const number = formatReceiptNumber(row.prefix, row.n);
   await tx`
     insert into app.giving_receipts (org_id, community_id, id, payment_id, number, status)
     values (${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid,

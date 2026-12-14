@@ -1,3 +1,4 @@
+import { formatReceiptNumber } from "@community-hub/kernel/receipt-number";
 import { Alert, Button, Checkbox, Field, Input, Panel, Textarea } from "@community-hub/ui";
 import { type FormEvent, useEffect, useRef, useState } from "react";
 
@@ -359,7 +360,7 @@ function ReceiptPanel({
         className="grid gap-1 rounded-md border border-border p-4 text-sm"
       >
         <h3 className="m-0 text-base font-semibold">Receipt preview</h3>
-        <p className="m-0">{`Receipt ${prefix === "" ? "R" : prefix}-0001`}</p>
+        <p className="m-0">{`Receipt ${formatReceiptNumber(prefix === "" ? "R" : prefix, 1)}`}</p>
         <p className="m-0">{legalName.trim() === "" ? "Your community" : legalName.trim()}</p>
         {abn.trim() !== "" ? <p className="m-0">{`ABN ${abn.trim()}`}</p> : null}
         <p className="m-0">Gift: $50.00</p>

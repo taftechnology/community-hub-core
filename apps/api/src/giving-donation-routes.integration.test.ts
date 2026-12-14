@@ -1487,6 +1487,23 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
     expect(finance.receipts.notSent).toBe(13);
   });
 
+  it("leaves a donor whose net given is zero out of the top donors", async () => {
+    const a = await newOrg("refunded", { entitled: true });
+    const refunded = await gift(a, {
+      amount: 5000,
+      name: "Refunded Donor",
+      email: "refunded.one" + "@example.test",
+    });
+    await gift(a, { amount: 700, name: "Kept Donor", email: "kept.one" + "@example.test" });
+    await fresh(a.owner);
+    await post(`${BASE}/refund`, refundBody(a, refunded, 5000), a.owner.accessToken);
+    const finance = givingFinanceResponse.parse(
+      json(await post("/v1/giving/finance/get", { communitySlug: a.slug }, a.owner.accessToken)),
+    );
+    expect(finance.topDonors.map((d) => d.donor)).toEqual(["Kept Donor"]);
+    expect(JSON.stringify(finance.topDonors)).not.toContain("Refunded Donor");
+  });
+
   it("shows an anonymous donor as Anonymous in the top donors", async () => {
     const a = await newOrg("quiet", { entitled: true });
     await gift(a, {

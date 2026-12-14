@@ -396,11 +396,16 @@ function CampaignView({
             </div>
           </dl>
           {detail.splitTotals.length > 0 ? (
-            <ul className="m-0 grid gap-1 pl-4 text-sm">
-              {detail.splitTotals.map((split) => (
-                <li key={split.name}>{`${split.name}: ${formatMoney(split.cents)}`}</li>
-              ))}
-            </ul>
+            <dl className="m-0 text-sm">
+              <dt className="text-muted-foreground">Funds</dt>
+              <dd className="m-0">
+                <ul className="m-0 grid gap-1 pl-4">
+                  {detail.splitTotals.map((split) => (
+                    <li key={split.name}>{`${split.name}: ${formatMoney(split.cents)}`}</li>
+                  ))}
+                </ul>
+              </dd>
+            </dl>
           ) : null}
         </Panel>
       ) : null}
@@ -639,7 +644,9 @@ function CampaignForm({
             }}
           />
           <fieldset className="m-0 grid gap-3 border-0 p-0">
-            <legend className="text-sm font-medium text-foreground">Funds (optional)</legend>
+            <legend className="text-[15px] leading-[22px] font-semibold text-foreground">
+              Funds (optional)
+            </legend>
             {splits.map((split, index) => (
               <div key={index} className="grid gap-2 sm:grid-cols-2">
                 <Field label={`Fund ${String(index + 1)} name`}>

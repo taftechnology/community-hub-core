@@ -15,6 +15,10 @@
       "types": "./dist/csv.d.ts",
       "import": "./dist/csv.js"
     },
+    "./receipt-number": {
+      "types": "./dist/receipt-number.d.ts",
+      "import": "./dist/receipt-number.js"
+    },
     "./module": {
       "types": "./dist/module.d.ts",
       "import": "./dist/module.js"

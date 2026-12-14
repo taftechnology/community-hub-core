@@ -248,6 +248,7 @@ function DonationList({ slug, onOpen }: { slug: string; onOpen: (id: string) => 
             render: (row: DonationRow) => (
               <Checkbox
                 label={`Select donation from ${row.donor ?? "an unnamed donor"}`}
+                hideLabel
                 checked={selected.has(row.id)}
                 onChange={(event) => {
                   const next = new Set(selected);
