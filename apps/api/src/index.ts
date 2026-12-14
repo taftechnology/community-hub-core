@@ -34,11 +34,18 @@ import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { givingCampaignRoutes } from "./giving-campaign-routes.js";
-import { createCampaignRepository, createSettingsRepository } from "@community-hub/giving";
+import {
+  createCampaignRepository,
+  createPaymentsRepository,
+  createRateLimiter,
+  createSettingsRepository,
+} from "@community-hub/giving";
 import type { PaymentProvider } from "@community-hub/payments";
 import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-settings-routes.js";
 import type { GivingRouteDeps } from "./giving-route-kit.js";
-import { lazyGivingProvider } from "./giving-provider.js";
+import { lazyGivingProvider, lazyGivingSecret } from "./giving-provider.js";
+import { givingCheckoutRoutes, type GivingCheckoutDeps } from "./giving-checkout-routes.js";
+import { createTurnstileVerifier } from "./turnstile.js";
 import type { GivingCampaignPorts } from "./giving-campaign-routes.js";
 import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
@@ -208,6 +215,7 @@ export type BoundServices = {
   bulletins: BulletinRouteDeps;
   notices: NoticeRouteDeps;
   giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
+  givingCheckout: GivingCheckoutDeps;
   support: SupportDeps;
   entitlements: EntitlementDeps;
   billing: BillingDeps;
@@ -416,14 +424,14 @@ export function bindServices(
     );
   }
 
-  const givingProvider =
-    overrides?.givingProvider ??
-    lazyGivingProvider({
-      readSecret: (arn, stage) => readSecret(arn, stage),
-      secretArn: env.GIVING_SECRET_ARN,
-      environment: env.COMMUNITY_HUB_ENVIRONMENT,
-      now: shared.now,
-    });
+  const givingSecretOptions = {
+    readSecret: (arn: string, stage: "AWSCURRENT" | "AWSPREVIOUS") => readSecret(arn, stage),
+    secretArn: env.GIVING_SECRET_ARN,
+    environment: env.COMMUNITY_HUB_ENVIRONMENT,
+    now: shared.now,
+  };
+  const givingProvider = overrides?.givingProvider ?? lazyGivingProvider(givingSecretOptions);
+  const givingSecret = lazyGivingSecret(givingSecretOptions);
 
   const billing: BillingDeps = {
     checkout,
@@ -632,6 +640,29 @@ export function bindServices(
         }),
       }),
     },
+    givingCheckout: {
+      checkout: shared.checkout,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      provider: givingProvider,
+      verifyTurnstile: createTurnstileVerifier({ secret: env.TURNSTILE_SECRET }),
+      rateLimitKey: givingSecret.rateLimitKey,
+      returnOrigin: env.GIVING_RETURN_ORIGIN,
+      ports: (sql) => ({
+        payments: createPaymentsRepository({
+          sql: sql as unknown as Parameters<typeof createPaymentsRepository>[0]["sql"],
+          now: shared.now,
+        }),
+        limiter: createRateLimiter({
+          sql: sql as unknown as Parameters<typeof createRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      }),
+    },
     giving: {
       checkout: shared.checkout,
       get kms() {
@@ -764,6 +795,7 @@ export function buildRoutes(
     ...noticeRoutes(bound.notices),
     ...givingCampaignRoutes(bound.giving),
     ...givingSettingsRoutes(bound.giving),
+    ...givingCheckoutRoutes(bound.givingCheckout),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

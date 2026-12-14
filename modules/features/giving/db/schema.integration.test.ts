@@ -264,6 +264,44 @@ describe("giving app tables", () => {
   });
 });
 
+describe("giving rate limits", () => {
+  it("are visible only inside their own community, and refuse a short hash and a zero count", async () => {
+    const first = await makeScope();
+    const other = await makeScope();
+    const hash = Buffer.alloc(32, 7);
+    await withAppTransaction(appSql, first, async (tx) => {
+      await tx`
+        insert into app.giving_rate_limits (org_id, community_id, key_hash, window_start, count)
+        values (${first.orgId}, ${first.communityId}, ${hash}, date_trunc('minute', now()), 1)
+      `;
+    });
+    const seen = await withAppTransaction(
+      appSql,
+      other,
+      (tx) => tx<{ n: number }[]>`select count(*)::int as n from app.giving_rate_limits`,
+    );
+    expect(seen[0]?.n).toBe(0);
+    await expect(
+      withAppTransaction(
+        appSql,
+        first,
+        (tx) =>
+          tx`insert into app.giving_rate_limits (org_id, community_id, key_hash, window_start, count)
+           values (${first.orgId}, ${first.communityId}, ${Buffer.alloc(4)}, now(), 1)`,
+      ),
+    ).rejects.toThrow();
+    await expect(
+      withAppTransaction(
+        appSql,
+        first,
+        (tx) =>
+          tx`insert into app.giving_rate_limits (org_id, community_id, key_hash, window_start, count)
+           values (${first.orgId}, ${first.communityId}, ${hash}, now() + interval '1 hour', 0)`,
+      ),
+    ).rejects.toThrow();
+  });
+});
+
 describe("giving platform tables", () => {
   it("are visible to the platform role and to no other role", async () => {
     for (const table of PLATFORM_TABLES) {

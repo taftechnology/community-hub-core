@@ -1106,3 +1106,60 @@ describe("assertRoutes", () => {
     ).not.toThrow();
   });
 });
+
+describe("the public checkout read's path parameter", () => {
+  const PATTERN = "/v1/public/giving/checkouts/{session_id}";
+  const SESSION = "cs_test_sentinel-session";
+
+  function gateWith(lines: Record<string, unknown>[]) {
+    const handle = vi.fn(async () => new Response("ok"));
+    const gate = createGate({
+      hostnames: HOSTS,
+      routes: [{ method: "GET", pattern: PATTERN, surface: "tenant", billing: "exempt", handle }],
+      info: (_message, fields) => {
+        lines.push(fields as unknown as Record<string, unknown>);
+      },
+    });
+    return { gate, handle };
+  }
+
+  const get = (gate: ReturnType<typeof gateWith>["gate"], path: string) =>
+    gate({
+      request: new Request(`https://api.test${path}`, {
+        headers: { "x-community-hub-hostname": HOSTS.api },
+      }),
+      remoteAddress: "10.0.0.1",
+    });
+
+  it("matches one segment, logs the template and never the session id", async () => {
+    const lines: Record<string, unknown>[] = [];
+    const { gate, handle } = gateWith(lines);
+    expect((await get(gate, `/v1/public/giving/checkouts/${SESSION}?community=x`)).status).toBe(
+      200,
+    );
+    expect(handle).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(lines)).not.toContain(SESSION);
+    expect(JSON.stringify(lines)).toContain(PATTERN);
+  });
+
+  it("does not match an empty or nested segment", async () => {
+    const { gate, handle } = gateWith([]);
+    expect((await get(gate, "/v1/public/giving/checkouts/")).status).toBe(404);
+    expect((await get(gate, `/v1/public/giving/checkouts/${SESSION}/more`)).status).toBe(404);
+    expect(handle).not.toHaveBeenCalled();
+  });
+
+  it("refuses a parameter pattern on any other route or method", () => {
+    const handle = async () => new Response("ok");
+    expect(() =>
+      assertRoutes([
+        { method: "POST", pattern: PATTERN, surface: "tenant", billing: "exempt", handle },
+      ]),
+    ).toThrow(RoutesRejected);
+    expect(() =>
+      assertRoutes([
+        { method: "GET", pattern: "/v1/other/{id}", surface: "tenant", billing: "exempt", handle },
+      ]),
+    ).toThrow(RoutesRejected);
+  });
+});

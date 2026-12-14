@@ -5,6 +5,7 @@ import { sql, type SQL } from "drizzle-orm";
 import {
   boolean,
   check,
+  customType,
   date,
   foreignKey,
   index,
@@ -29,6 +30,12 @@ export interface GivingSchemaRefs {
   readonly encryptedColumn: typeof encryptedColumn;
   readonly blindIndexColumn: typeof blindIndexColumn;
 }
+
+const bytea = customType<{ data: Uint8Array; driverData: Uint8Array }>({
+  dataType() {
+    return "bytea";
+  },
+});
 
 const tz = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -471,6 +478,32 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
     )
     .enableRLS();
 
+  // The public checkout's counter: one row for each keyed hash of an IP, community and minute. The
+  // hash is an HMAC under a key held in the giving secret, so the table holds no address. A row is
+  // deleted when it is more than two minutes old, on every check (spec "Checkout", check 2).
+  const givingRateLimits = app
+    .table(
+      "giving_rate_limits",
+      {
+        orgId: uuid("org_id").notNull(),
+        communityId: uuid("community_id").notNull(),
+        keyHash: bytea("key_hash").notNull(),
+        windowStart: tz("window_start").notNull(),
+        count: integer("count").notNull(),
+      },
+      (t) => [
+        primaryKey({ columns: [t.orgId, t.communityId, t.keyHash, t.windowStart] }),
+        check("giving_rate_limits_key_hash_len", sql`octet_length(${t.keyHash}) = 32`),
+        check("giving_rate_limits_count", sql`${t.count} >= 1`),
+        pgPolicy("community_isolation", {
+          for: "all",
+          using: communityPredicate(t.orgId, t.communityId),
+          withCheck: communityPredicate(t.orgId, t.communityId),
+        }),
+      ],
+    )
+    .enableRLS();
+
   return {
     givingCampaigns,
     payments,
@@ -480,5 +513,6 @@ export function givingTables(app: PgSchema, refs: GivingSchemaRefs) {
     donations,
     givingReceipts,
     givingSettings,
+    givingRateLimits,
   };
 }

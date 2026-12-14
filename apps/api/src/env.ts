@@ -59,6 +59,16 @@ export type ServiceEnv = {
    * values are read lazily from Secrets Manager on the first giving call, as billing's are.
    */
   GIVING_SECRET_ARN?: string;
+  /**
+   * Cloudflare Turnstile's secret key, injected as an ECS secret. Without it the public checkout
+   * answers 503 and takes no gift (it never skips the check).
+   */
+  TURNSTILE_SECRET?: string;
+  /**
+   * The one https origin the public checkout sends donors back to (`origin + return_path`). No
+   * per-community site origin is stored yet, so this is one value for the deployment.
+   */
+  GIVING_RETURN_ORIGIN?: string;
   ADMIN_ORIGIN?: string;
   OPS_STATIC_DIR?: string;
   /** Staging only: the domain whose mail the proof harness reads. */
@@ -227,6 +237,12 @@ export function readServiceEnv(
     return { ok: false };
   }
 
+  const turnstileSecret = text(source, "TURNSTILE_SECRET");
+  const givingReturnOrigin = text(source, "GIVING_RETURN_ORIGIN");
+  if (givingReturnOrigin !== undefined && !isValidAdminOrigin(givingReturnOrigin)) {
+    return { ok: false };
+  }
+
   const proofInboxDomain = text(source, "PROOF_INBOX_DOMAIN");
   if (proofInboxDomain !== undefined) {
     if (hubEnv === "prod" || !PROOF_INBOX_DOMAIN.test(proofInboxDomain)) {
@@ -330,6 +346,14 @@ export function readServiceEnv(
 
   if (givingSecretArn !== undefined) {
     env.GIVING_SECRET_ARN = givingSecretArn;
+  }
+
+  if (turnstileSecret !== undefined) {
+    env.TURNSTILE_SECRET = turnstileSecret;
+  }
+
+  if (givingReturnOrigin !== undefined) {
+    env.GIVING_RETURN_ORIGIN = givingReturnOrigin;
   }
 
   const opsStaticDir = text(source, "OPS_STATIC_DIR");

@@ -1,0 +1,251 @@
+import { randomBytes } from "node:crypto";
+
+import type { Sql } from "postgres";
+
+import { newId, withAppTransaction } from "@community-hub/db";
+
+import { GIVING_TIME_ZONE, todayInZone } from "../domain/campaign.js";
+import {
+  checkCheckout,
+  CheckoutRefusal,
+  type CheckoutFrequency,
+  type CheckoutSplitInput,
+} from "../domain/checkout.js";
+import { GivingError } from "../domain/error.js";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SESSION_RE = /^[A-Za-z0-9_]{1,200}$/;
+
+export interface PaymentScope {
+  readonly orgId: string;
+  readonly communityId: string;
+}
+
+export interface OpenCheckoutInput {
+  /** A campaign id or slug. */
+  readonly campaign: string;
+  readonly amountCents: number;
+  readonly frequency: CheckoutFrequency;
+  readonly splits: readonly CheckoutSplitInput[] | undefined;
+  readonly anonymous: boolean;
+  /** True once an operator has recorded that Stripe's own donor emails are off for this parish. */
+  readonly stripeEmailsOff: boolean;
+}
+
+export interface PendingGift {
+  readonly paymentId: string;
+  readonly reference: string;
+  readonly campaignTitle: string;
+  readonly providerAccountId: string;
+}
+
+/** What the thank-you page may show: nothing about the donor. */
+export interface GiftStatus {
+  readonly status: "pending" | "paid" | "failed";
+  readonly amountCents: number;
+  readonly campaignTitle: string | null;
+  readonly frequency: CheckoutFrequency;
+}
+
+export interface PaymentsRepository {
+  /**
+   * Runs the campaign and amount checks of the spec's "Checkout" and, if they pass, writes one
+   * pending payment and its donation (donor unknown until the webhook) in one transaction.
+   * Throws a `CheckoutRefusal` for a failed check.
+   */
+  openCheckout(scope: PaymentScope, input: OpenCheckoutInput): Promise<PendingGift>;
+  /** Stores Stripe's session id on a pending payment. */
+  attachSession(scope: PaymentScope, paymentId: string, sessionId: string): Promise<void>;
+  /** The provider refused: the pending payment is failed so nothing waits on it. */
+  markFailed(scope: PaymentScope, paymentId: string): Promise<void>;
+  /** The gift behind a checkout session, in this community only, or null. */
+  readBySession(scope: PaymentScope, sessionId: string): Promise<GiftStatus | null>;
+}
+
+export interface PaymentsRepositoryDeps {
+  readonly sql: Sql;
+  readonly now?: () => Date;
+  readonly newReference?: () => string;
+}
+
+function assertScope(scope: PaymentScope): void {
+  if (!UUID_RE.test(scope.orgId) || !UUID_RE.test(scope.communityId)) {
+    throw new GivingError("invalid_input");
+  }
+}
+
+function defaultReference(): string {
+  // 24 URL-safe characters: the ledger reference and the idempotency source for GivingJar.
+  return `gv_${randomBytes(18).toString("base64url")}`;
+}
+
+type CampaignRow = {
+  id: string;
+  title: string;
+  status: "active" | "inactive";
+  goal_cents: number | null;
+  start_date: string | null;
+  end_date: string | null;
+  allow_recurring: boolean;
+  splits: { name: string }[];
+};
+
+function toStatus(stored: string): GiftStatus["status"] {
+  switch (stored) {
+    case "pending":
+      return "pending";
+    case "failed":
+    case "expired":
+      return "failed";
+    default:
+      // paid, and the held states (review, disputed, dispute_lost): the donor did pay.
+      return "paid";
+  }
+}
+
+export function createPaymentsRepository(deps: PaymentsRepositoryDeps): PaymentsRepository {
+  const now = deps.now ?? (() => new Date());
+  const newReference = deps.newReference ?? defaultReference;
+  return {
+    async openCheckout(scope, input) {
+      assertScope(scope);
+      const at = now();
+      const today = todayInZone(at, GIVING_TIME_ZONE);
+      return withAppTransaction(deps.sql, scope, async (tx) => {
+        const byId = UUID_RE.test(input.campaign);
+        const found = await tx<CampaignRow[]>`
+          select id, title, status, goal_cents, start_date::text as start_date,
+                 end_date::text as end_date, allow_recurring, splits
+          from app.giving_campaigns
+          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+            and deleted_at is null
+            and ${byId ? tx`id = ${input.campaign}::uuid` : tx`slug = ${input.campaign}`}
+        `;
+        const campaign = found[0];
+        if (campaign === undefined) {
+          throw new CheckoutRefusal("campaign_not_found");
+        }
+        const settings = await tx<{ provider_account_id: string | null; account_status: string }[]>`
+          select provider_account_id, account_status from app.giving_settings
+          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+        `;
+        const account = settings[0]?.provider_account_id ?? null;
+        const ready = settings[0]?.account_status === "ready" && input.stripeEmailsOff;
+        const splits = checkCheckout(
+          {
+            status: campaign.status,
+            goalCents: campaign.goal_cents,
+            startDate: campaign.start_date,
+            endDate: campaign.end_date,
+            allowRecurring: campaign.allow_recurring,
+            splitNames: campaign.splits.map((s) => s.name),
+          },
+          ready && account !== null,
+          { amountCents: input.amountCents, frequency: input.frequency, splits: input.splits },
+          today,
+        );
+        if (account === null) {
+          throw new CheckoutRefusal("payments_not_ready");
+        }
+        const paymentId = newId();
+        const donationId = newId();
+        const reference = newReference();
+        await tx`
+          insert into app.payments (
+            org_id, community_id, id, reference, purpose, purpose_id, amount_cents, currency,
+            provider, provider_account_id, status, created_at
+          ) values (
+            ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${paymentId}::uuid, ${reference},
+            'donation', ${donationId}::uuid, ${input.amountCents}, 'aud', 'givingjar', ${account},
+            'pending', ${at}
+          )
+        `;
+        await tx`
+          insert into app.donations (
+            org_id, community_id, id, campaign_id, payment_id, frequency, splits, anonymous
+          ) values (
+            ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${donationId}::uuid,
+            ${campaign.id}::uuid, ${paymentId}::uuid, ${input.frequency},
+            ${splits === null ? null : JSON.stringify(splits)}::text::jsonb, ${input.anonymous}
+          )
+        `;
+        return {
+          paymentId,
+          reference,
+          campaignTitle: campaign.title,
+          providerAccountId: account,
+        };
+      });
+    },
+
+    async attachSession(scope, paymentId, sessionId) {
+      assertScope(scope);
+      if (!UUID_RE.test(paymentId) || !SESSION_RE.test(sessionId)) {
+        throw new GivingError("invalid_input");
+      }
+      await withAppTransaction(deps.sql, scope, async (tx) => {
+        const rows = await tx`
+          update app.payments set checkout_session_id = ${sessionId}
+          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+            and id = ${paymentId}::uuid and status = 'pending' and checkout_session_id is null
+          returning id
+        `;
+        if (rows.length !== 1) {
+          throw new GivingError("not_found");
+        }
+      });
+    },
+
+    async markFailed(scope, paymentId) {
+      assertScope(scope);
+      if (!UUID_RE.test(paymentId)) {
+        throw new GivingError("invalid_input");
+      }
+      await withAppTransaction(deps.sql, scope, async (tx) => {
+        await tx`
+          update app.payments set status = 'failed'
+          where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+            and id = ${paymentId}::uuid and status = 'pending' and checkout_session_id is null
+        `;
+      });
+    },
+
+    async readBySession(scope, sessionId) {
+      assertScope(scope);
+      if (!SESSION_RE.test(sessionId)) {
+        return null;
+      }
+      const rows = await withAppTransaction(
+        deps.sql,
+        scope,
+        (tx) => tx<
+          {
+            status: string;
+            amount_cents: number;
+            title: string | null;
+            frequency: CheckoutFrequency;
+          }[]
+        >`
+          select p.status, p.amount_cents, c.title, d.frequency
+          from app.payments p
+          join app.donations d
+            on d.org_id = p.org_id and d.community_id = p.community_id and d.payment_id = p.id
+          left join app.giving_campaigns c
+            on c.org_id = d.org_id and c.community_id = d.community_id and c.id = d.campaign_id
+          where p.org_id = ${scope.orgId}::uuid and p.community_id = ${scope.communityId}::uuid
+            and p.checkout_session_id = ${sessionId}
+        `,
+      );
+      const row = rows[0];
+      if (row === undefined) {
+        return null;
+      }
+      return {
+        status: toStatus(row.status),
+        amountCents: row.amount_cents,
+        campaignTitle: row.title,
+        frequency: row.frequency,
+      };
+    },
+  };
+}

@@ -288,6 +288,13 @@
       "when": 1797239234295,
       "tag": "0040_giving_ops_audit",
       "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1797241498575,
+      "tag": "0041_giving_rate_limits",
+      "breakpoints": true
     }
   ]
 }

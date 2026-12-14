@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  givingCheckoutBody,
+  givingCheckoutReadQuery,
+  givingCheckoutReadResponse,
+  givingCheckoutSessionId,
   givingCampaignsCollectionItem,
   givingCampaignsCreateBody,
   givingCampaignsDeleteBody,
@@ -186,5 +190,53 @@ describe("giving settings bodies", () => {
     const keys = Object.keys(givingSettingsResponse.shape);
     expect(keys).not.toContain("providerAccountId");
     expect(keys).toContain("paymentsReady");
+  });
+});
+
+describe("giving public checkout contracts", () => {
+  const good = {
+    community: "11111111-1111-4111-8111-111111111111",
+    campaign: "roof-appeal",
+    amount_cents: 5000,
+    frequency: "once",
+    anonymous: false,
+    turnstile_token: "token",
+    return_path: "/give/thanks",
+  };
+
+  it("accepts a body with a same-site path and optional splits", () => {
+    expect(givingCheckoutBody.safeParse(good).success).toBe(true);
+    expect(
+      givingCheckoutBody.safeParse({ ...good, splits: [{ name: "Tiles", cents: 5000 }] }).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    { return_path: "https://evil.example.test/" },
+    { return_path: "//evil.example.test/" },
+    { return_path: "/ok?x=1" },
+    { frequency: "day" },
+    { amount_cents: 50.5 },
+    { donor_email: "x@example.test" },
+    { community: "nope" },
+  ])("refuses %j", (change) => {
+    expect(givingCheckoutBody.safeParse({ ...good, ...change }).success).toBe(false);
+  });
+
+  it("answers the thank-you read with four fields and no personal one", () => {
+    const answer = { status: "paid", amount_cents: 100, campaign_title: null, frequency: "once" };
+    expect(givingCheckoutReadResponse.safeParse(answer).success).toBe(true);
+    expect(givingCheckoutReadResponse.safeParse({ ...answer, donor_name: "x" }).success).toBe(
+      false,
+    );
+    expect(Object.keys(givingCheckoutReadResponse.shape).sort()).toEqual([
+      "amount_cents",
+      "campaign_title",
+      "frequency",
+      "status",
+    ]);
+    expect(givingCheckoutSessionId.safeParse("cs_test_abc123").success).toBe(true);
+    expect(givingCheckoutSessionId.safeParse("bad id").success).toBe(false);
+    expect(givingCheckoutReadQuery.safeParse({ community: good.community }).success).toBe(true);
   });
 });

@@ -446,6 +446,38 @@ describe("readServiceEnv", () => {
     });
   });
 
+  describe("public checkout variables (TURNSTILE_SECRET, GIVING_RETURN_ORIGIN)", () => {
+    it("are absent when unset or empty, and pass through when valid", () => {
+      const unset = readServiceEnv(complete(), pem);
+      expect(unset.ok && "TURNSTILE_SECRET" in unset.env).toBe(false);
+      expect(unset.ok && "GIVING_RETURN_ORIGIN" in unset.env).toBe(false);
+      const empty = readServiceEnv(
+        { ...complete(), TURNSTILE_SECRET: "", GIVING_RETURN_ORIGIN: "" },
+        pem,
+      );
+      expect(empty.ok && "TURNSTILE_SECRET" in empty.env).toBe(false);
+      const set = readServiceEnv(
+        {
+          ...complete(),
+          TURNSTILE_SECRET: "synthetic-secret",
+          GIVING_RETURN_ORIGIN: "https://parish.example.test",
+        },
+        pem,
+      );
+      expect(set.ok && set.env.GIVING_RETURN_ORIGIN).toBe("https://parish.example.test");
+      expect(set.ok && set.env.TURNSTILE_SECRET).toBe("synthetic-secret");
+    });
+
+    it.each(["http://parish.example.test", "https://parish.example.test/path", "parish"])(
+      "refuses the return origin %s",
+      (origin) => {
+        expect(readServiceEnv({ ...complete(), GIVING_RETURN_ORIGIN: origin }, pem)).toEqual({
+          ok: false,
+        });
+      },
+    );
+  });
+
   describe("giving variable (GIVING_SECRET_ARN)", () => {
     const validGivingArn =
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-giving-Ab12Cd";

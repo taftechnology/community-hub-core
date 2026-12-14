@@ -77,9 +77,13 @@ function createBody(sql: string, qualified: string): string {
 
 describe("giving manifest", () => {
   it("classifies every column of every app table, and nothing else", () => {
-    const expected = Object.entries(columnsByTable()).flatMap(([table, columns]) =>
-      columns.map((column) => `${table}.${column}`),
-    );
+    const expected = [
+      ...Object.entries(columnsByTable()),
+      [
+        "giving_rate_limits",
+        Object.values(getTableColumns(tables().givingRateLimits)).map((column) => column.name),
+      ] as const,
+    ].flatMap(([table, columns]) => columns.map((column) => `${table}.${column}`));
     expect(Object.keys(givingModule.dataClasses ?? {}).sort()).toEqual([...expected].sort());
   });
 
@@ -239,5 +243,29 @@ describe("giving migration 0039", () => {
     expect(sql).toContain("REVOKE DELETE ON app.payment_refunds FROM app;");
     expect(sql).toContain("REVOKE DELETE ON app.donations FROM app;");
     expect(sql).toContain("REVOKE DELETE ON app.giving_receipts FROM app;");
+  });
+});
+
+describe("giving migration 0041", () => {
+  const sql = readFileSync(path.join(DRIZZLE, "0041_giving_rate_limits.sql"), "utf8");
+  const limitColumns = () =>
+    Object.values(getTableColumns(tables().givingRateLimits)).map((column) => column.name);
+
+  it("creates the rate limit table with ENABLE and FORCE ROW LEVEL SECURITY and a community policy", () => {
+    expect(sql).toContain('CREATE TABLE "app"."giving_rate_limits"');
+    expect(sql).toContain('ALTER TABLE "app"."giving_rate_limits" ENABLE ROW LEVEL SECURITY;');
+    expect(sql).toContain('ALTER TABLE "app"."giving_rate_limits" FORCE ROW LEVEL SECURITY;');
+    expect(sql).toContain('CREATE POLICY "community_isolation" ON "app"."giving_rate_limits"');
+  });
+
+  it("keys the counter on the community, a hash and a window, and holds no address column", () => {
+    expect(sql).toContain('PRIMARY KEY("org_id","community_id","key_hash","window_start")');
+    expect(limitColumns()).toEqual(["org_id", "community_id", "key_hash", "window_start", "count"]);
+    expect(sql).not.toMatch(/\bip\b|address/i);
+  });
+
+  it("creates nothing but the one table and touches no other", () => {
+    expect(sql.match(/CREATE TABLE/g)).toHaveLength(1);
+    expect(sql).not.toMatch(/DROP |ALTER TABLE "(?!app"\."giving_rate_limits)/);
   });
 });

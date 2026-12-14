@@ -193,6 +193,8 @@ const PUBLIC_ROUTES = new Set<string>([
   "POST /v1/auth/passkey/authenticate/verify",
   "POST /v1/auth/session/refresh",
   "POST /v1/stripe/webhook",
+  "POST /v1/public/giving/checkouts",
+  "GET /v1/public/giving/checkouts/{session_id}",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([

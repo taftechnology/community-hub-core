@@ -297,3 +297,66 @@ export const givingSettingsRefreshResponse = z.strictObject({
   fee: givingFee.nullable(),
 });
 export type GivingSettingsRefreshResponse = z.infer<typeof givingSettingsRefreshResponse>;
+
+// ---- Public checkout (spec "Checkout") -----------------------------------------------------
+// The public island speaks snake_case, as the spec writes it. Nothing here is personal data: the
+// donor's name, email and card are collected by Stripe's own page.
+
+export const GIVING_CHECKOUT_FREQUENCIES = ["once", "week", "month", "year"] as const;
+
+export const GIVING_CHECKOUT_ERROR_CODES = [
+  "turnstile_failed",
+  "rate_limited",
+  "campaign_not_found",
+  "campaign_closed",
+  "payments_not_ready",
+  "amount_out_of_range",
+  "recurring_not_allowed",
+  "recurring_not_available",
+  "splits_invalid",
+  "provider_unavailable",
+  "unavailable",
+] as const;
+export type GivingCheckoutErrorCode = (typeof GIVING_CHECKOUT_ERROR_CODES)[number];
+
+/** A path on the community's own site: one slash first, no query, no fragment, no second slash. */
+const returnPath = z
+  .string()
+  .min(1)
+  .max(200)
+  .regex(/^\/(?!\/)[A-Za-z0-9\-._~/%]*$/);
+
+export const givingCheckoutBody = z
+  .object({
+    community: uuid,
+    campaign: z.string().min(1).max(120),
+    amount_cents: z.number().int(),
+    frequency: z.enum(GIVING_CHECKOUT_FREQUENCIES),
+    splits: z
+      .array(z.object({ name: z.string().min(1).max(60), cents: z.number().int() }).strict())
+      .max(8)
+      .optional(),
+    anonymous: z.boolean(),
+    turnstile_token: z.string().min(1).max(2048),
+    return_path: returnPath,
+  })
+  .strict();
+export type GivingCheckoutBody = z.infer<typeof givingCheckoutBody>;
+
+export const givingCheckoutResponse = z.object({ url: z.string().url() }).strict();
+export type GivingCheckoutResponse = z.infer<typeof givingCheckoutResponse>;
+
+/** A Stripe Checkout Session id as it appears in the success URL. */
+export const givingCheckoutSessionId = z.string().regex(/^[A-Za-z0-9_]{1,200}$/);
+
+export const givingCheckoutReadQuery = z.object({ community: uuid }).strict();
+
+export const givingCheckoutReadResponse = z
+  .object({
+    status: z.enum(["pending", "paid", "failed"]),
+    amount_cents: z.number().int(),
+    campaign_title: z.string().nullable(),
+    frequency: z.enum(GIVING_CHECKOUT_FREQUENCIES),
+  })
+  .strict();
+export type GivingCheckoutReadResponse = z.infer<typeof givingCheckoutReadResponse>;

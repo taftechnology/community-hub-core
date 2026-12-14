@@ -130,3 +130,4 @@ export const givingRecurring = givingRows.givingRecurring;
 export const donations = givingRows.donations;
 export const givingReceipts = givingRows.givingReceipts;
 export const givingSettings = givingRows.givingSettings;
+export const givingRateLimits = givingRows.givingRateLimits;

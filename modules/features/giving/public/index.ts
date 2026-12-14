@@ -81,3 +81,29 @@ export {
   type SettingsScope,
   type SettingsWriteHooks,
 } from "../infrastructure/settings.js";
+export {
+  CHECKOUT_FREQUENCIES,
+  CHECKOUT_REFUSALS,
+  CheckoutRefusal,
+  checkCheckout,
+  type CheckoutCampaign,
+  type CheckoutFrequency,
+  type CheckoutRefusalCode,
+  type CheckoutSplitInput,
+} from "../domain/checkout.js";
+export {
+  createPaymentsRepository,
+  type GiftStatus,
+  type OpenCheckoutInput,
+  type PaymentScope,
+  type PaymentsRepository,
+  type PaymentsRepositoryDeps,
+  type PendingGift,
+} from "../infrastructure/payments.js";
+export {
+  RATE_LIMIT_PER_MINUTE,
+  RATE_LIMIT_RETENTION_MS,
+  createRateLimiter,
+  type RateLimitScope,
+  type RateLimiter,
+} from "../infrastructure/rate-limit.js";
