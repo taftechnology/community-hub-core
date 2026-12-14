@@ -427,6 +427,20 @@ describe("Donations", () => {
     const input = within(dialog).getByLabelText("Amount to refund") as HTMLInputElement;
     expect(input.value).toBe("25.00");
     expect(input.readOnly).toBe(true);
+    expect(
+      within(dialog).getByText("A refund of $25.00 is waiting for Stripe. Try it again."),
+    ).toBeTruthy();
+    expect(within(dialog).getByRole("button", { name: "Try again" })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Refund" })).toBeNull();
+  });
+
+  it("keeps the plain Refund wording when no refund is waiting", async () => {
+    await openDetail(donationDetail());
+    fireEvent.click(screen.getByRole("button", { name: "Refund" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByRole("button", { name: "Refund" })).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: "Try again" })).toBeNull();
+    expect(within(dialog).queryByText(/is waiting for Stripe/)).toBeNull();
   });
 
   it("cancels a recurring gift only for a person with giving.refund", async () => {

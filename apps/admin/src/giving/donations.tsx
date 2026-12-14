@@ -730,7 +730,10 @@ function DonationView({ slug, id, onBack }: { slug: string; id: string; onBack: 
         title="Refund this gift"
         {...(detail !== null
           ? {
-              description: `You can refund up to ${formatMoney(detail.refundableCents)}. The money goes back to the donor's card.`,
+              description:
+                detail.pendingRefund !== null
+                  ? `A refund of ${formatMoney(detail.pendingRefund.amountCents)} is waiting for Stripe. Try it again.`
+                  : `You can refund up to ${formatMoney(detail.refundableCents)}. The money goes back to the donor's card.`,
             }
           : {})}
         footer={
@@ -753,7 +756,7 @@ function DonationView({ slug, id, onBack }: { slug: string; id: string; onBack: 
                 }
               }}
             >
-              Refund
+              {detail?.pendingRefund != null ? "Try again" : "Refund"}
             </Button>
           </>
         }
