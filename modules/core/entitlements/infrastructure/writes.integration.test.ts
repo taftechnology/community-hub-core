@@ -37,7 +37,7 @@ function platformUrl(runtime: Runtime): string {
 }
 
 function token(prefix: string): string {
-  return `${prefix}${newId().replaceAll("-", "").slice(0, 12)}`;
+  return `${prefix}${newId().replaceAll("-", "").slice(-12)}`;
 }
 
 function rowId(rows: { id: string }[]): string {
@@ -335,9 +335,9 @@ describe("platform plan writes", () => {
   it("updates one flag for the same targets and rejects another region", async () => {
     const slug = token("f");
     const plan = token("p");
-    const flagKey = `people.f${newId().replaceAll("-", "").slice(0, 8)}`;
-    const nullKey = `people.n${newId().replaceAll("-", "").slice(0, 8)}`;
-    const rejectedKey = `people.r${newId().replaceAll("-", "").slice(0, 8)}`;
+    const flagKey = `people.f${newId().replaceAll("-", "").slice(-8)}`;
+    const nullKey = `people.n${newId().replaceAll("-", "").slice(-8)}`;
+    const rejectedKey = `people.r${newId().replaceAll("-", "").slice(-8)}`;
     const created = await createImplicitOrganisation(sql, {
       organisationSlug: slug,
       communitySlug: slug,

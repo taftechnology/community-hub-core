@@ -60,7 +60,7 @@ function platformUrl(runtime: Runtime): string {
 }
 
 function slug(prefix: string): string {
-  return `${prefix}-${newId().replaceAll("-", "").slice(0, 12)}`;
+  return `${prefix}-${newId().replaceAll("-", "").slice(-12)}`;
 }
 
 describe("communities, types and suspension history in the database", () => {

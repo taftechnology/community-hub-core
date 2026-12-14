@@ -182,7 +182,7 @@ describe("the ops billing routes against Postgres", () => {
       throw new Error("unknown price");
     },
     createPlatformProduct: async () => {
-      const id = `prod_oc_${newId().replaceAll("-", "").slice(0, 10)}`;
+      const id = `prod_oc_${newId().replaceAll("-", "").slice(-10)}`;
       productIds.push(id);
       return { id };
     },
@@ -194,7 +194,7 @@ describe("the ops billing routes against Postgres", () => {
       }
       stripeState.counter += 1;
       const created: FakePrice = {
-        id: `price_oc_${stripeState.counter}_${newId().replaceAll("-", "").slice(0, 8)}`,
+        id: `price_oc_${stripeState.counter}_${newId().replaceAll("-", "").slice(-8)}`,
         lookupKey: input.lookupKey,
         productId: input.productId,
         currency: "aud",
@@ -402,7 +402,7 @@ describe("the ops billing routes against Postgres", () => {
   function untagged(lookupKey: string, amount: number, recurring: boolean): FakePrice {
     stripeState.counter += 1;
     return {
-      id: `price_oc_seed_${stripeState.counter}_${newId().replaceAll("-", "").slice(0, 8)}`,
+      id: `price_oc_seed_${stripeState.counter}_${newId().replaceAll("-", "").slice(-8)}`,
       lookupKey,
       productId: `prod_oc_seed_${lookupKey}`,
       currency: "aud",

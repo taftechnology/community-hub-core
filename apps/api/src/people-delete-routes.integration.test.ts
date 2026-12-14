@@ -302,7 +302,7 @@ describe("contact delete routes against a real database", () => {
     counter += 1;
     const orgId = newId();
     const communityId = newId();
-    const slug = `del-${prefix}-${counter}-${orgId.slice(0, 8)}`;
+    const slug = `del-${prefix}-${counter}-${orgId.slice(-8)}`;
     const entitlements = options.entitlements ?? ["people.directory", "people.households"];
 
     await platform.begin(async (tx) => {
@@ -316,7 +316,7 @@ describe("contact delete routes against a real database", () => {
       `;
     });
 
-    const planKey = `plan_${counter}_${orgId.slice(0, 8)}`;
+    const planKey = `plan_${counter}_${orgId.slice(-8)}`;
     await upsertPlan(platform, {
       key: planKey,
       entitlements: entitlements.map((key) => ({ key, limit: null })),
@@ -331,7 +331,7 @@ describe("contact delete routes against a real database", () => {
       values (${orgId}::uuid, 'self_serve', ${cus}, ${sub}, ${stripeStatus})
     `;
 
-    const owner = await signIn(`owner-${counter}-${orgId.slice(0, 8)}@example.test`);
+    const owner = await signIn(`owner-${counter}-${orgId.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId, communityId }, (tx) =>
         bootstrapOwner(tx, { now, userId: owner.userId, actorUserId: owner.userId }),
@@ -342,10 +342,10 @@ describe("contact delete routes against a real database", () => {
 
   async function customCaller(org: Org, permissions: string[]): Promise<Session> {
     counter += 1;
-    const session = await signIn(`caller-${counter}-${org.orgId.slice(0, 8)}@example.test`);
+    const session = await signIn(`caller-${counter}-${org.orgId.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: org.orgId, communityId: org.communityId }, async (tx) => {
-        const key = `r_${counter}_${newId().replaceAll("-", "").slice(0, 8)}`;
+        const key = `r_${counter}_${newId().replaceAll("-", "").slice(-8)}`;
         const role = await createCustomRole(tx, {
           now,
           key,
@@ -369,7 +369,7 @@ describe("contact delete routes against a real database", () => {
 
   async function memberCaller(org: Org): Promise<Session> {
     counter += 1;
-    const session = await signIn(`member-${counter}-${org.orgId.slice(0, 8)}@example.test`);
+    const session = await signIn(`member-${counter}-${org.orgId.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: org.orgId, communityId: org.communityId }, async (tx) => {
         await addMember(tx, session.userId);

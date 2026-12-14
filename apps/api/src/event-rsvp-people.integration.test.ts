@@ -161,15 +161,15 @@ describe("createEventRsvpPeoplePort (integration)", () => {
       await tx`
         insert into platform.organisations (id, slug, region, kind)
         values
-          (${orgA}::uuid, ${`erp-org-a-${orgA.slice(0, 8)}`}, 'au', 'implicit'),
-          (${orgB}::uuid, ${`erp-org-b-${orgB.slice(0, 8)}`}, 'au', 'implicit')
+          (${orgA}::uuid, ${`erp-org-a-${orgA.slice(-8)}`}, 'au', 'implicit'),
+          (${orgB}::uuid, ${`erp-org-b-${orgB.slice(-8)}`}, 'au', 'implicit')
       `;
       await tx`
         insert into platform.communities (id, organisation_id, slug, region)
         values
-          (${scopeA1.communityId}::uuid, ${scopeA1.orgId}::uuid, ${`erp-a1-${scopeA1.communityId.slice(0, 8)}`}, 'au'),
-          (${scopeA2.communityId}::uuid, ${scopeA2.orgId}::uuid, ${`erp-a2-${scopeA2.communityId.slice(0, 8)}`}, 'au'),
-          (${scopeB1.communityId}::uuid, ${scopeB1.orgId}::uuid, ${`erp-b1-${scopeB1.communityId.slice(0, 8)}`}, 'au')
+          (${scopeA1.communityId}::uuid, ${scopeA1.orgId}::uuid, ${`erp-a1-${scopeA1.communityId.slice(-8)}`}, 'au'),
+          (${scopeA2.communityId}::uuid, ${scopeA2.orgId}::uuid, ${`erp-a2-${scopeA2.communityId.slice(-8)}`}, 'au'),
+          (${scopeB1.communityId}::uuid, ${scopeB1.orgId}::uuid, ${`erp-b1-${scopeB1.communityId.slice(-8)}`}, 'au')
       `;
     });
   });

@@ -45,7 +45,7 @@ describe("a paused collection through the Stripe adapter and apply", () => {
       `postgres://platform:${password}@127.0.0.1:5432/hub_product_only`,
     );
     try {
-      const planKey = `pause${newId().slice(0, 8)}`;
+      const planKey = `pause${newId().slice(-8)}`;
       await upsertPlan(platform, {
         key: planKey,
         entitlements: [{ key: "members.view", limit: null }],
@@ -57,10 +57,10 @@ describe("a paused collection through the Stripe adapter and apply", () => {
       const orgId = newId();
       await platform`
         insert into platform.organisations (id, slug, region, kind)
-        values (${orgId}::uuid, ${`pause-${orgId.slice(0, 8)}`}, 'au', 'explicit')
+        values (${orgId}::uuid, ${`pause-${orgId.slice(-8)}`}, 'au', 'explicit')
       `;
       await setMode(platform, orgId, "self_serve");
-      const subscriptionId = `sub_pause_${orgId.slice(0, 8)}`;
+      const subscriptionId = `sub_pause_${orgId.slice(-8)}`;
       await linkSubscription(platform, orgId, "cus_pause", subscriptionId, "active");
 
       const retrieve = vi.fn(async () => ({

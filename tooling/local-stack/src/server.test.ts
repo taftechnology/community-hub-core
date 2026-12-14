@@ -190,7 +190,7 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
   });
 
   it("sends a sign-in code to the sink, not to anyone", async () => {
-    const email = `code-${newId().slice(0, 8)}@example.test`;
+    const email = `code-${newId().slice(-8)}@example.test`;
     const started = await via("auth.localhost", "POST", "/v1/auth/email-otp/start", {
       body: { email },
     });
@@ -225,7 +225,7 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
 
     const orgId = newId();
     const communityId = newId();
-    const slug = `local-${orgId.slice(0, 8)}`;
+    const slug = `local-${orgId.slice(-8)}`;
     await stack.platform.begin(async (tx) => {
       await tx`insert into platform.organisations (id, slug, region, kind) values (${orgId}, ${slug}, 'au', 'implicit')`;
       await tx`insert into platform.communities (id, organisation_id, slug, region) values (${communityId}, ${orgId}, ${slug}, 'au')`;
@@ -238,7 +238,7 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
     await setMode(stack.platform, orgId, "self_serve");
 
     // Sign in as the owner over the real routes, with the code from the sink.
-    const email = `owner-${orgId.slice(0, 8)}@example.test`;
+    const email = `owner-${orgId.slice(-8)}@example.test`;
     expect(
       (await via("auth.localhost", "POST", "/v1/auth/email-otp/start", { body: { email } })).status,
     ).toBe(204);

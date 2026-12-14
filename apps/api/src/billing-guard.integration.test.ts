@@ -257,9 +257,9 @@ describe("billing guard against a real database", () => {
     counter += 1;
     const orgId = newId();
     const communityId = newId();
-    const slug = `guard${counter}${orgId.slice(0, 8)}`;
-    const planKey = `plan${counter}${orgId.slice(0, 8)}`;
-    const email = `owner${counter}-${orgId.slice(0, 8)}@example.test`;
+    const slug = `guard${counter}${orgId.slice(-8)}`;
+    const planKey = `plan${counter}${orgId.slice(-8)}`;
+    const email = `owner${counter}-${orgId.slice(-8)}@example.test`;
 
     await platform.begin(async (tx) => {
       await tx`
@@ -971,7 +971,7 @@ describe("billing guard against a real database", () => {
         path: "/v1/access/custom-roles",
         prepare: async (setup) => {
           counter += 1;
-          const key = `cr_${counter}_${newId().replaceAll("-", "").slice(0, 8)}`;
+          const key = `cr_${counter}_${newId().replaceAll("-", "").slice(-8)}`;
           return {
             body: {
               communitySlug: setup.slug,
@@ -991,7 +991,7 @@ describe("billing guard against a real database", () => {
         path: "/v1/access/custom-roles/update",
         prepare: async (setup) => {
           counter += 1;
-          const key = `cru_${counter}_${newId().replaceAll("-", "").slice(0, 8)}`;
+          const key = `cru_${counter}_${newId().replaceAll("-", "").slice(-8)}`;
           const role = await withRequest({ requestId: REQUEST_ID }, () =>
             withAppTransaction(app, { orgId: setup.orgId, communityId: setup.communityId }, (tx) =>
               createCustomRole(tx, {
@@ -1035,7 +1035,7 @@ describe("billing guard against a real database", () => {
         path: "/v1/access/custom-roles/delete",
         prepare: async (setup) => {
           counter += 1;
-          const key = `crd_${counter}_${newId().replaceAll("-", "").slice(0, 8)}`;
+          const key = `crd_${counter}_${newId().replaceAll("-", "").slice(-8)}`;
           const role = await withRequest({ requestId: REQUEST_ID }, () =>
             withAppTransaction(app, { orgId: setup.orgId, communityId: setup.communityId }, (tx) =>
               createCustomRole(tx, {
@@ -1192,7 +1192,7 @@ describe("billing guard against a real database", () => {
           return {
             body: {
               communitySlug: setup.slug,
-              email: `invited_${counter}_${newId().slice(0, 8)}@example.test`,
+              email: `invited_${counter}_${newId().slice(-8)}@example.test`,
               roleKey: "member",
             },
             count: () => countInvitations(setup),
@@ -1208,7 +1208,7 @@ describe("billing guard against a real database", () => {
         prepare: async (setup) => {
           counter += 1;
           const invitationId = newId();
-          const address = `resend_${counter}_${newId().slice(0, 8)}@example.test`;
+          const address = `resend_${counter}_${newId().slice(-8)}@example.test`;
           const addresses = identityInvitationAddresses({ checkout, kms, keyArn: KEY_ARN });
           await withRequest({ requestId: REQUEST_ID }, () =>
             withAppTransaction(
@@ -1243,7 +1243,7 @@ describe("billing guard against a real database", () => {
         prepare: async (setup) => {
           counter += 1;
           const invitationId = newId();
-          const address = `revoke_${counter}_${newId().slice(0, 8)}@example.test`;
+          const address = `revoke_${counter}_${newId().slice(-8)}@example.test`;
           const addresses = identityInvitationAddresses({ checkout, kms, keyArn: KEY_ARN });
           await withRequest({ requestId: REQUEST_ID }, () =>
             withAppTransaction(
@@ -1345,7 +1345,7 @@ describe("billing guard against a real database", () => {
               communitySlug: setup.slug,
               givenName: "Billing",
               familyName: "Adult",
-              email: `billing-${newId().slice(0, 8)}@example.com`,
+              email: `billing-${newId().slice(-8)}@example.com`,
             },
             count: () => countPersons(setup),
           };

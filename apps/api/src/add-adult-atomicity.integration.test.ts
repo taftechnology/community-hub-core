@@ -166,7 +166,7 @@ describe("household routes atomicity (finding IA)", () => {
 
   const orgId = newId();
   const communityId = newId();
-  const slug = `atomicity-${orgId.slice(0, 8)}`;
+  const slug = `atomicity-${orgId.slice(-8)}`;
   let ownerToken: string;
   let homeId: string;
 
@@ -223,7 +223,7 @@ describe("household routes atomicity (finding IA)", () => {
     await platform.begin(async (tx) => {
       await tx`
         insert into platform.organisations (id, slug, region, kind)
-        values (${orgId}::uuid, ${`org-${newId().slice(0, 8)}`}, 'au', 'implicit')
+        values (${orgId}::uuid, ${`org-${newId().slice(-8)}`}, 'au', 'implicit')
       `;
       await tx`
         insert into platform.communities (id, organisation_id, slug, region)
@@ -231,7 +231,7 @@ describe("household routes atomicity (finding IA)", () => {
       `;
     });
 
-    const planKey = `synth_plan_${orgId.slice(0, 8)}`;
+    const planKey = `synth_plan_${orgId.slice(-8)}`;
     await upsertPlan(platform, {
       key: planKey,
       entitlements: [
@@ -248,7 +248,7 @@ describe("household routes atomicity (finding IA)", () => {
       values (${orgId}::uuid, 'self_serve', ${cus}, ${sub}, 'active')
     `;
 
-    const ownerSession = await signIn(`owner-${orgId.slice(0, 8)}@example.test`);
+    const ownerSession = await signIn(`owner-${orgId.slice(-8)}@example.test`);
     ownerToken = ownerSession.accessToken;
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId, communityId }, (tx) =>

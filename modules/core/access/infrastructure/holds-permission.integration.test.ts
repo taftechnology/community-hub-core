@@ -67,7 +67,7 @@ describe("holdsPermission", () => {
     const app = createPlaintextAppSql(roleUrl(runtime, "app"));
     const organisationId = newId();
     const communityId = newId();
-    const slug = `holds-${newId().replaceAll("-", "").slice(0, 12)}`;
+    const slug = `holds-${newId().replaceAll("-", "").slice(-12)}`;
     const ownerId = newId();
     const staffId = newId();
     const strangerId = newId();
@@ -150,8 +150,8 @@ describe("holdsPermission", () => {
     const communityA = newId();
     const organisationB = newId();
     const communityB = newId();
-    const slugA = `holda-${newId().replaceAll("-", "").slice(0, 12)}`;
-    const slugB = `holdb-${newId().replaceAll("-", "").slice(0, 12)}`;
+    const slugA = `holda-${newId().replaceAll("-", "").slice(-12)}`;
+    const slugB = `holdb-${newId().replaceAll("-", "").slice(-12)}`;
     const ownerB = newId();
     const staffId = newId();
     try {
@@ -206,7 +206,7 @@ describe("holdsPermission", () => {
     const ownerA = newId();
     const ownerB = newId();
     const sharedUser = newId();
-    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    const prefix = newId().replaceAll("-", "").slice(-10);
     try {
       await platform.begin(async (tx) => {
         await tx`

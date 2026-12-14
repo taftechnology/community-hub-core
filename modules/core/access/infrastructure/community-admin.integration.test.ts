@@ -68,7 +68,7 @@ async function withParish(slug: string, run: (tx: AppTransaction) => Promise<voi
   const app = createPlaintextAppSql(roleUrl(runtime, "app"));
   const organisationId = newId();
   const communityId = newId();
-  const uniqueSlug = `${slug}-${organisationId.slice(0, 8)}`;
+  const uniqueSlug = `${slug}-${organisationId.slice(-8)}`;
   try {
     await platform.begin(async (tx) => {
       await tx`
@@ -241,16 +241,16 @@ describe("isCommunityAdmin", () => {
         await tx`
           insert into platform.organisations (id, slug, region, kind)
           values
-            (${orgA}, ${`ca-a-${orgA.slice(0, 8)}`}, 'au', 'implicit'),
-            (${orgB}, ${`ca-b-${orgB.slice(0, 8)}`}, 'au', 'implicit')
+            (${orgA}, ${`ca-a-${orgA.slice(-8)}`}, 'au', 'implicit'),
+            (${orgB}, ${`ca-b-${orgB.slice(-8)}`}, 'au', 'implicit')
         `;
         await tx`
           insert into platform.communities (id, organisation_id, slug, region)
           values
-            (${commA1}, ${orgA}, ${`ca-a1-${commA1.slice(0, 8)}`}, 'au'),
-            (${commA2}, ${orgA}, ${`ca-a2-${commA2.slice(0, 8)}`}, 'au'),
-            (${commB1}, ${orgB}, ${`ca-b1-${commB1.slice(0, 8)}`}, 'au'),
-            (${commB2}, ${orgB}, ${`ca-b2-${commB2.slice(0, 8)}`}, 'au')
+            (${commA1}, ${orgA}, ${`ca-a1-${commA1.slice(-8)}`}, 'au'),
+            (${commA2}, ${orgA}, ${`ca-a2-${commA2.slice(-8)}`}, 'au'),
+            (${commB1}, ${orgB}, ${`ca-b1-${commB1.slice(-8)}`}, 'au'),
+            (${commB2}, ${orgB}, ${`ca-b2-${commB2.slice(-8)}`}, 'au')
         `;
       });
 
@@ -392,7 +392,7 @@ describe("isCommunityAdmin", () => {
     const ownerA = newId();
     const ownerB = newId();
     const sharedAdmin = newId();
-    const prefix = newId().replaceAll("-", "").slice(0, 10);
+    const prefix = newId().replaceAll("-", "").slice(-10);
     try {
       await platform.begin(async (tx) => {
         await tx`

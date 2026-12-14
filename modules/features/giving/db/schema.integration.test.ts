@@ -244,7 +244,7 @@ describe("giving app tables", () => {
           await tx`
             insert into app.giving_campaigns
               (org_id, community_id, id, title, description, slug, status, author_user_id, created_at, updated_at)
-            values (${scope.orgId}, ${scope.communityId}, ${newId()}, ${title}, 'd', ${`s-${newId().slice(0, 8)}`},
+            values (${scope.orgId}, ${scope.communityId}, ${newId()}, ${title}, 'd', ${`s-${newId().slice(-8)}`},
                     'active', ${newId()}, now(), now())
           `;
         }),

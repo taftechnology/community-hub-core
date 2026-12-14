@@ -1178,7 +1178,7 @@ describe("second-factor HTTP routes", () => {
     // 7. Invited user accepts invitation after completing second-factor setup
     const orgId = newId();
     const communityId = newId();
-    const communitySlug = `sf-inv-${orgId.slice(0, 8)}`;
+    const communitySlug = `sf-inv-${orgId.slice(-8)}`;
     const inviteMail = new MemoryInviteMail();
     const server = startServer({
       env: envFor(18495, ADMIN_ORIGIN),
@@ -1226,7 +1226,7 @@ describe("second-factor HTTP routes", () => {
           values (${communityId}, ${orgId}, ${communitySlug}, 'au')
         `;
       });
-      const planKey = `plan_${orgId.slice(0, 8)}`;
+      const planKey = `plan_${orgId.slice(-8)}`;
       await upsertPlan(platformSql, {
         key: planKey,
         entitlements: [{ key: "people.directory", limit: null }],
@@ -1250,7 +1250,7 @@ describe("second-factor HTTP routes", () => {
             dateOfBirth: null,
             givenName: "Grace",
             familyName: "Hopper",
-            email: `invitee-${orgId.slice(0, 8)}@example.test`,
+            email: `invitee-${orgId.slice(-8)}@example.test`,
             phone: null,
             actorUserId: confirm1.userId,
           });
@@ -1285,7 +1285,7 @@ describe("second-factor HTTP routes", () => {
         ).json(),
       );
 
-      const inviteeEmail = `invitee-${orgId.slice(0, 8)}@example.test`;
+      const inviteeEmail = `invitee-${orgId.slice(-8)}@example.test`;
       const createdInv = await fetch("http://127.0.0.1:18495/v1/access/invitations/create", {
         method: "POST",
         headers: {

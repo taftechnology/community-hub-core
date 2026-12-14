@@ -326,7 +326,7 @@ describe("invitations and members-only access", () => {
         communities.push({ communityId, slug });
       }
     });
-    const planKey = `plan_${organisationId.slice(0, 8)}`;
+    const planKey = `plan_${organisationId.slice(-8)}`;
     const now = new Date();
     await upsertPlan(platform, {
       key: planKey,

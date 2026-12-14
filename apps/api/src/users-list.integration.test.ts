@@ -284,7 +284,7 @@ describe("users list integration", () => {
         values (${communityId}, ${organisationId}, ${slug}, 'au')
       `;
     });
-    const planKey = `${planKeyPrefix}_${organisationId.slice(0, 8)}`;
+    const planKey = `${planKeyPrefix}_${organisationId.slice(-8)}`;
     await upsertPlan(platform, {
       key: planKey,
       entitlements: [

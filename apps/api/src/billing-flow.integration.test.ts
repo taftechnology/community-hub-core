@@ -86,13 +86,13 @@ describe("billing flow (two organisations)", () => {
 
     const orgAId = newId();
     const commAId = newId();
-    const slugA = `flow-a-${orgAId.slice(0, 8)}`;
+    const slugA = `flow-a-${orgAId.slice(-8)}`;
 
     const orgBId = newId();
     const commBId = newId();
-    const slugB = `flow-b-${orgBId.slice(0, 8)}`;
+    const slugB = `flow-b-${orgBId.slice(-8)}`;
 
-    const planKey = `plan${orgAId.slice(0, 8)}`;
+    const planKey = `plan${orgAId.slice(-8)}`;
     const lookupKey = `price_${planKey}_monthly`;
 
     const userIds: string[] = [];
@@ -300,9 +300,9 @@ describe("billing flow (two organisations)", () => {
 
       // 4. Setup users
       await identity`delete from identity.identity_keys`;
-      const ownerA = await signIn(`owner-a-${orgAId.slice(0, 8)}@example.com`);
-      const memberA = await signIn(`member-a-${orgAId.slice(0, 8)}@example.com`);
-      const ownerB = await signIn(`owner-b-${orgBId.slice(0, 8)}@example.com`);
+      const ownerA = await signIn(`owner-a-${orgAId.slice(-8)}@example.com`);
+      const memberA = await signIn(`member-a-${orgAId.slice(-8)}@example.com`);
+      const ownerB = await signIn(`owner-b-${orgBId.slice(-8)}@example.com`);
 
       // Bootstrap owner of Org A
       await withRequest({ requestId: REQUEST_ID }, () =>

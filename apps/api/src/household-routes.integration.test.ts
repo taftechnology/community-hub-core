@@ -161,9 +161,9 @@ describe("household routes real-database integration (finding 4)", () => {
   const communityIdA2 = newId();
   const communityIdB1 = newId();
 
-  const slugA1 = `comm-a1-${newId().slice(0, 8)}`;
-  const slugA2 = `comm-a2-${newId().slice(0, 8)}`;
-  const slugB1 = `comm-b1-${newId().slice(0, 8)}`;
+  const slugA1 = `comm-a1-${newId().slice(-8)}`;
+  const slugA2 = `comm-a2-${newId().slice(-8)}`;
+  const slugB1 = `comm-b1-${newId().slice(-8)}`;
 
   let ownerA1Token: string;
   let ownerA2Token: string;
@@ -242,8 +242,8 @@ describe("household routes real-database integration (finding 4)", () => {
       await tx`
         insert into platform.organisations (id, slug, region, kind)
         values
-          (${orgIdA}::uuid, ${`org-a-${newId().slice(0, 8)}`}, 'au', 'implicit'),
-          (${orgIdB}::uuid, ${`org-b-${newId().slice(0, 8)}`}, 'au', 'implicit')
+          (${orgIdA}::uuid, ${`org-a-${newId().slice(-8)}`}, 'au', 'implicit'),
+          (${orgIdB}::uuid, ${`org-b-${newId().slice(-8)}`}, 'au', 'implicit')
       `;
       await tx`
         insert into platform.communities (id, organisation_id, slug, region)
@@ -255,7 +255,7 @@ describe("household routes real-database integration (finding 4)", () => {
     });
 
     // 2. Setup plans and entitlements for both organisations
-    const planKey = `synth_plan_${orgIdA.slice(0, 8)}`;
+    const planKey = `synth_plan_${orgIdA.slice(-8)}`;
     await upsertPlan(platform, {
       key: planKey,
       entitlements: [
@@ -280,7 +280,7 @@ describe("household routes real-database integration (finding 4)", () => {
 
     // 3. Setup Users and Grants
     // Owner A1
-    const ownerA1Session = await signIn(`owner-a1-${orgIdA.slice(0, 8)}@example.test`);
+    const ownerA1Session = await signIn(`owner-a1-${orgIdA.slice(-8)}@example.test`);
     ownerA1Token = ownerA1Session.accessToken;
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA1 }, (tx) =>
@@ -293,7 +293,7 @@ describe("household routes real-database integration (finding 4)", () => {
     );
 
     // View-only user in Community A1
-    const viewOnlySession = await signIn(`view-only-${orgIdA.slice(0, 8)}@example.test`);
+    const viewOnlySession = await signIn(`view-only-${orgIdA.slice(-8)}@example.test`);
     viewOnlyToken = viewOnlySession.accessToken;
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA1 }, async (tx) => {
@@ -317,9 +317,7 @@ describe("household routes real-database integration (finding 4)", () => {
     );
 
     // Restricted-only user in Community A1
-    const restrictedOnlySession = await signIn(
-      `restricted-only-${orgIdA.slice(0, 8)}@example.test`,
-    );
+    const restrictedOnlySession = await signIn(`restricted-only-${orgIdA.slice(-8)}@example.test`);
     restrictedOnlyToken = restrictedOnlySession.accessToken;
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA1 }, async (tx) => {
@@ -343,7 +341,7 @@ describe("household routes real-database integration (finding 4)", () => {
     );
 
     // Manage-only user in Community A1 (lacks people.restricted.read)
-    const manageOnlySession = await signIn(`manage-only-${orgIdA.slice(0, 8)}@example.test`);
+    const manageOnlySession = await signIn(`manage-only-${orgIdA.slice(-8)}@example.test`);
     manageOnlyToken = manageOnlySession.accessToken;
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA1 }, async (tx) => {
@@ -367,7 +365,7 @@ describe("household routes real-database integration (finding 4)", () => {
     );
 
     // An organisation admin with no community_admin grant
-    const orgAdminSession = await signIn(`org-admin-${orgIdA.slice(0, 8)}@example.test`);
+    const orgAdminSession = await signIn(`org-admin-${orgIdA.slice(-8)}@example.test`);
     orgAdminToken = orgAdminSession.accessToken;
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA1 }, async (tx) => {
@@ -383,7 +381,7 @@ describe("household routes real-database integration (finding 4)", () => {
     );
 
     // Owner A2 (admin in Community A2)
-    const ownerA2Session = await signIn(`owner-a2-${orgIdA.slice(0, 8)}@example.test`);
+    const ownerA2Session = await signIn(`owner-a2-${orgIdA.slice(-8)}@example.test`);
     ownerA2Token = ownerA2Session.accessToken;
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA2 }, async (tx) => {
@@ -399,7 +397,7 @@ describe("household routes real-database integration (finding 4)", () => {
     );
 
     // Owner B1
-    const ownerB1Session = await signIn(`owner-b1-${orgIdB.slice(0, 8)}@example.test`);
+    const ownerB1Session = await signIn(`owner-b1-${orgIdB.slice(-8)}@example.test`);
     ownerB1Token = ownerB1Session.accessToken;
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdB, communityId: communityIdB1 }, (tx) =>

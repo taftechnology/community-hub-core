@@ -206,7 +206,7 @@ describe("giving settings routes real-database integration", { timeout: 120_000 
         switch (name) {
           case "onboardCommunity":
             return {
-              accountRef: `acct_${(args[0] as { clientRef: string }).clientRef.replaceAll("-", "").slice(0, 16)}`,
+              accountRef: `acct_${(args[0] as { clientRef: string }).clientRef.replaceAll("-", "").slice(-16)}`,
             };
           case "onboardingLink":
             return { url: `https://connect.example.test/setup/${calls.length}` };

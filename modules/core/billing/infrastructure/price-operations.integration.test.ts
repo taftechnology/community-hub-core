@@ -89,7 +89,7 @@ interface Fake {
 let counter = 0;
 function priceId(): string {
   counter += 1;
-  return `price_fake_${counter}_${newId().replaceAll("-", "").slice(0, 8)}`;
+  return `price_fake_${counter}_${newId().replaceAll("-", "").slice(-8)}`;
 }
 
 function untagged(key: string, amount: number | null, extra: Partial<FakePrice> = {}): FakePrice {
@@ -144,7 +144,7 @@ function fakeStripe(initial: Record<string, FakePrice | null> = {}): Fake {
       delete failNext.product;
       throw error;
     }
-    return { id: `prod_new_${newId().replaceAll("-", "").slice(0, 8)}` };
+    return { id: `prod_new_${newId().replaceAll("-", "").slice(-8)}` };
   });
   const updateMetadata = vi.fn(async (id: string, metadata: { planKeyTag: string }) => {
     if (failNext.metadata !== undefined) {

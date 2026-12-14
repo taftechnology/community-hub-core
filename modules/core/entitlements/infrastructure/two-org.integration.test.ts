@@ -32,7 +32,7 @@ function platformUrl(runtime: Runtime): string {
 }
 
 function token(prefix: string): string {
-  return `${prefix}${newId().replaceAll("-", "").slice(0, 12)}`;
+  return `${prefix}${newId().replaceAll("-", "").slice(-12)}`;
 }
 
 describe("two organisations", () => {

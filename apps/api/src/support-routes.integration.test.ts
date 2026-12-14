@@ -136,7 +136,7 @@ describe("support routes against a real database", () => {
   const mails: { to: string; reference: string }[] = [];
   const receiptMode = { fail: false };
   const userIds: string[] = [];
-  const suffix = newId().replace(/-/g, "").slice(0, 10);
+  const suffix = newId().replace(/-/g, "").slice(-10);
   let counter = 0;
 
   let a1: Scope;

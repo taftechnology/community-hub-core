@@ -36,7 +36,7 @@ function platformUrl(runtime: Runtime): string {
 }
 
 function token(prefix: string): string {
-  return `${prefix}_${newId().replaceAll("-", "").slice(0, 12)}`;
+  return `${prefix}_${newId().replaceAll("-", "").slice(-12)}`;
 }
 
 describe("plan-billing integration", () => {
@@ -84,7 +84,7 @@ describe("plan-billing integration", () => {
     const orgId = newId();
     await platformSql`
       insert into platform.organisations (id, slug, region, kind)
-      values (${orgId}::uuid, ${`org-${newId().replaceAll("-", "").slice(0, 10)}`}, 'au', 'explicit')
+      values (${orgId}::uuid, ${`org-${newId().replaceAll("-", "").slice(-10)}`}, 'au', 'explicit')
     `;
 
     const withoutPlan = await currentPlan(platformSql, orgId);
