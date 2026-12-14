@@ -209,11 +209,13 @@ export function identityTables(identity: PgSchema) {
       // IDs of platform rows, with no foreign key: identity must not reference platform.
       targetOrganisationId: uuid("target_organisation_id"),
       targetCommunityId: uuid("target_community_id"),
+      // One plan, add-on or entitlement key on the entitlements_* actions (classification: internal). Never personal data.
+      subjectKey: text("subject_key"),
     },
     (t) => [
       check(
         "operator_events_action",
-        sql`${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_started', 'passkey_registered', 'activated', 'signed_in', 'sign_in_refused', 'signed_out', 'second_factor_reset', 'setup_code_issue', 'community_create', 'organisation_update', 'community_update', 'community_type_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off')`,
+        sql`${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_started', 'passkey_registered', 'activated', 'signed_in', 'sign_in_refused', 'signed_out', 'second_factor_reset', 'setup_code_issue', 'community_create', 'organisation_update', 'community_update', 'community_type_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all')`,
       ),
       check(
         "operator_events_role_key",
@@ -225,7 +227,7 @@ export function identityTables(identity: PgSchema) {
       ),
       check(
         "operator_events_ticket",
-        sql`((${t.ticketReference} is not null) = (${t.action} in ('second_factor_reset', 'setup_code_issue', 'community_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off') or (${t.action} in ('granted', 'revoked', 'recovery_regrant') and ${t.actorUserId} is not null))) and (${t.ticketReference} is null or ${t.ticketReference} ~ '^[A-Za-z0-9-]{3,32}$')`,
+        sql`((${t.ticketReference} is not null) = (${t.action} in ('second_factor_reset', 'setup_code_issue', 'community_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all') or (${t.action} in ('granted', 'revoked', 'recovery_regrant') and ${t.actorUserId} is not null))) and (${t.ticketReference} is null or ${t.ticketReference} ~ '^[A-Za-z0-9-]{3,32}$')`,
       ),
       check(
         "operator_events_actor",
@@ -235,11 +237,16 @@ export function identityTables(identity: PgSchema) {
       // Both lists are extended when a later chunk adds an action.
       check(
         "operator_events_target_organisation",
-        sql`(${t.targetOrganisationId} is not null) = (${t.action} in ('community_create', 'organisation_update', 'community_update', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_stripe_emails_off'))`,
+        sql`(${t.targetOrganisationId} is not null) = (${t.action} in ('community_create', 'organisation_update', 'community_update', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all'))`,
       ),
       check(
         "operator_events_target_community",
-        sql`(${t.targetCommunityId} is not null) = (${t.action} in ('community_create', 'community_update', 'community_suspend', 'community_unsuspend', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_stripe_emails_off'))`,
+        sql`(${t.targetCommunityId} is not null) = (${t.action} in ('community_create', 'community_update', 'community_suspend', 'community_unsuspend', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_stripe_emails_off', 'entitlements_allocation_add', 'entitlements_allocation_remove'))`,
+      ),
+      // subject_key holds one plan, add-on or entitlement key, only on the actions that name one.
+      check(
+        "operator_events_subject_key",
+        sql`(${t.subjectKey} is not null) = (${t.action} in ('entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove')) and (${t.subjectKey} is null or (length(${t.subjectKey}) <= 64 and (${t.subjectKey} ~ '^[a-z][a-z0-9_]{1,31}$' or ${t.subjectKey} ~ '^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)+$')))`,
       ),
       // The audit view pages newest first by (occurred_at, id).
       index("operator_events_occurred_at_id_idx").on(

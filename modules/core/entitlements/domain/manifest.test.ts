@@ -12,7 +12,12 @@ describe("core.entitlements manifest", () => {
       subscribes: [],
       ports: [],
       features: [],
-      permissions: ["entitlements.view", "entitlements.manage"],
+      permissions: [
+        "entitlements.view",
+        "entitlements.manage",
+        "ops.entitlements.view",
+        "ops.entitlements.manage",
+      ],
       dataClasses: {
         "plans.id": "internal",
         "plans.key": "internal",

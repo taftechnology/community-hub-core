@@ -80,9 +80,17 @@ export type PlatformOperatorAction =
   | "support_request_close"
   | "support_text_remove"
   | "giving_receipt_default_update"
-  | "giving_stripe_emails_off";
+  | "giving_stripe_emails_off"
+  | "entitlements_plan_set"
+  | "entitlements_add_on_add"
+  | "entitlements_add_on_remove"
+  | "entitlements_exception_grant"
+  | "entitlements_exception_revoke"
+  | "entitlements_allocation_add"
+  | "entitlements_allocation_remove"
+  | "entitlements_allocate_all";
 
-// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038 and 0041).
+// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041 and 0043).
 const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
   "organisation_update",
@@ -104,6 +112,14 @@ const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "support_text_remove",
   "giving_receipt_default_update",
   "giving_stripe_emails_off",
+  "entitlements_plan_set",
+  "entitlements_add_on_add",
+  "entitlements_add_on_remove",
+  "entitlements_exception_grant",
+  "entitlements_exception_revoke",
+  "entitlements_allocation_add",
+  "entitlements_allocation_remove",
+  "entitlements_allocate_all",
 ]);
 const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -119,6 +135,14 @@ const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperato
   "support_request_close",
   "support_text_remove",
   "giving_stripe_emails_off",
+  "entitlements_plan_set",
+  "entitlements_add_on_add",
+  "entitlements_add_on_remove",
+  "entitlements_exception_grant",
+  "entitlements_exception_revoke",
+  "entitlements_allocation_add",
+  "entitlements_allocation_remove",
+  "entitlements_allocate_all",
 ]);
 const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -130,6 +154,8 @@ const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAc
   "support_request_close",
   "support_text_remove",
   "giving_stripe_emails_off",
+  "entitlements_allocation_add",
+  "entitlements_allocation_remove",
 ]);
 const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -149,8 +175,27 @@ const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAct
   "support_text_remove",
   "giving_receipt_default_update",
   "giving_stripe_emails_off",
+  "entitlements_plan_set",
+  "entitlements_add_on_add",
+  "entitlements_add_on_remove",
+  "entitlements_exception_grant",
+  "entitlements_exception_revoke",
+  "entitlements_allocation_add",
+  "entitlements_allocation_remove",
+  "entitlements_allocate_all",
 ]);
 const TICKET_REGEX = /^[A-Za-z0-9-]{3,32}$/;
+// The actions that name one plan, add-on or entitlement key in subject_key (the operator_events_subject_key check).
+const SUBJECT_KEY_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
+  "entitlements_plan_set",
+  "entitlements_add_on_add",
+  "entitlements_add_on_remove",
+  "entitlements_exception_grant",
+  "entitlements_exception_revoke",
+  "entitlements_allocation_add",
+  "entitlements_allocation_remove",
+]);
+const SUBJECT_KEY_REGEX = /^(?:[a-z][a-z0-9_]{1,31}|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)$/;
 
 /**
  * Internal to identity; exported only so identity's own tests can take the real lock and write events; never re-export from public/.
@@ -185,6 +230,7 @@ export async function appendOperatorEvent(
     ticketReference?: string | null | undefined;
     targetOrganisationId?: string | null | undefined;
     targetCommunityId?: string | null | undefined;
+    subjectKey?: string | null | undefined;
     now: Date;
   },
 ): Promise<string> {
@@ -199,14 +245,15 @@ export async function appendOperatorEvent(
   const ticketReference = input.ticketReference ?? null;
   const targetOrganisationId = input.targetOrganisationId ?? null;
   const targetCommunityId = input.targetCommunityId ?? null;
+  const subjectKey = input.subjectKey ?? null;
 
   await tx`
     insert into identity.operator_events (
       id, user_id, actor_user_id, action, role_key, request_id, target_user_id, ticket_reference,
-      target_organisation_id, target_community_id, occurred_at
+      target_organisation_id, target_community_id, subject_key, occurred_at
     ) values (
       ${eventId}, ${input.userId}, ${actorUserId}, ${input.action}, ${roleKey}, ${requestId}, ${targetUserId}, ${ticketReference},
-      ${targetOrganisationId}, ${targetCommunityId}, ${input.now}
+      ${targetOrganisationId}, ${targetCommunityId}, ${subjectKey}, ${input.now}
     )
   `;
   return eventId;
@@ -218,6 +265,8 @@ export type RecordPlatformOperatorEventInput = {
   targetOrganisationId?: string | undefined;
   targetCommunityId?: string | undefined;
   ticketReference?: string | undefined;
+  /** One plan, add-on or entitlement key, on the entitlements_* actions that name one. Never a list. */
+  subjectKey?: string | undefined;
   requestId?: string | undefined;
   now: Date;
 };
@@ -241,9 +290,12 @@ export async function recordPlatformOperatorEvent(
   const targetOrganisationId = input.targetOrganisationId ?? null;
   const targetCommunityId = input.targetCommunityId ?? null;
   const ticketReference = input.ticketReference ?? null;
+  const subjectKey = input.subjectKey ?? null;
 
   if (
     !UUID_REGEX.test(input.operatorUserId) ||
+    (subjectKey !== null) !== SUBJECT_KEY_ACTIONS.has(action) ||
+    (subjectKey !== null && (subjectKey.length > 64 || !SUBJECT_KEY_REGEX.test(subjectKey))) ||
     (targetOrganisationId !== null) !== wantsOrganisation ||
     (targetCommunityId !== null) !== wantsCommunity ||
     (ticketReference !== null) !== wantsTicket ||
@@ -261,6 +313,7 @@ export async function recordPlatformOperatorEvent(
       targetOrganisationId,
       targetCommunityId,
       ticketReference,
+      subjectKey,
       requestId: input.requestId,
       now: input.now,
     }),

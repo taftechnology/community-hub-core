@@ -302,6 +302,13 @@
       "when": 1797253594166,
       "tag": "0042_giving_rate_limits",
       "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1797269711339,
+      "tag": "0043_ops_modules_events",
+      "breakpoints": true
     }
   ]
 }

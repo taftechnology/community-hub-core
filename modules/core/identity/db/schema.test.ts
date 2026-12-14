@@ -320,7 +320,26 @@ const PLATFORM_ACTIONS = {
   support_text_remove: [true, true, true],
   giving_receipt_default_update: [false, false, true],
   giving_stripe_emails_off: [true, true, true],
+  entitlements_plan_set: [true, false, true],
+  entitlements_add_on_add: [true, false, true],
+  entitlements_add_on_remove: [true, false, true],
+  entitlements_exception_grant: [true, false, true],
+  entitlements_exception_revoke: [true, false, true],
+  entitlements_allocation_add: [true, true, true],
+  entitlements_allocation_remove: [true, true, true],
+  entitlements_allocate_all: [true, false, true],
 } as const;
+
+// The actions that name one plan, add-on or entitlement key in subject_key.
+const KEYED_ACTIONS: ReadonlySet<string> = new Set([
+  "entitlements_plan_set",
+  "entitlements_add_on_add",
+  "entitlements_add_on_remove",
+  "entitlements_exception_grant",
+  "entitlements_exception_revoke",
+  "entitlements_allocation_add",
+  "entitlements_allocation_remove",
+]);
 
 describe("operator events for platform actions in the database", () => {
   const runtime = loadRuntime();
@@ -341,15 +360,20 @@ describe("operator events for platform actions in the database", () => {
 
   async function insert(
     action: string,
-    targets: { organisation?: string | null; community?: string | null; ticket?: string | null },
+    targets: {
+      organisation?: string | null;
+      community?: string | null;
+      ticket?: string | null;
+      subjectKey?: string | null;
+    },
   ): Promise<void> {
     await identity`
       insert into identity.operator_events (
         id, user_id, action, role_key, request_id, occurred_at, target_user_id, ticket_reference,
-        target_organisation_id, target_community_id
+        target_organisation_id, target_community_id, subject_key
       ) values (
         ${newId()}, ${newId()}, ${action}, null, null, now(), null, ${targets.ticket ?? null},
-        ${targets.organisation ?? null}, ${targets.community ?? null}
+        ${targets.organisation ?? null}, ${targets.community ?? null}, ${targets.subjectKey ?? null}
       )
     `;
   }
@@ -362,6 +386,7 @@ describe("operator events for platform actions in the database", () => {
         organisation: needsOrganisation ? newId() : null,
         community: needsCommunity ? newId() : null,
         ticket: needsTicket ? "INC-1234" : null,
+        subjectKey: KEYED_ACTIONS.has(action) ? "module.giving" : null,
       };
       await insert(action, good);
 
@@ -404,6 +429,41 @@ describe("operator events for platform actions in the database", () => {
       }
     });
   }
+
+  it("takes one plan, add-on or entitlement key in subject_key, and nothing else", async () => {
+    const base = { organisation: newId(), ticket: "INC-1234" };
+    await insert("entitlements_plan_set", { ...base, subjectKey: "starter" });
+    await insert("entitlements_add_on_add", { ...base, subjectKey: "extra_sms" });
+    await insert("entitlements_exception_grant", { ...base, subjectKey: "module.giving" });
+    for (const bad of [
+      "module.giving,module.forms",
+      "module.giving module.forms",
+      "ada@example.com",
+      "Starter",
+      "a",
+      `module.${"a".repeat(60)}`,
+      "",
+    ]) {
+      await expect(
+        insert("entitlements_plan_set", { ...base, subjectKey: bad }),
+      ).rejects.toMatchObject({ code: "23514" });
+    }
+  });
+
+  it("refuses a subject_key on an action that names none, and none on one that does", async () => {
+    const base = { organisation: newId(), ticket: "INC-1234" };
+    await expect(
+      insert("entitlements_allocate_all", { ...base, subjectKey: "module.giving" }),
+    ).rejects.toMatchObject({ code: "23514", constraint_name: "operator_events_subject_key" });
+    await expect(insert("entitlements_plan_set", base)).rejects.toMatchObject({
+      code: "23514",
+      constraint_name: "operator_events_subject_key",
+    });
+    await expect(insert("signed_in", { subjectKey: "module.giving" })).rejects.toMatchObject({
+      code: "23514",
+      constraint_name: "operator_events_subject_key",
+    });
+  });
 
   it("refuses an action that is not in the list", async () => {
     await expect(insert("community_delete", {})).rejects.toMatchObject({

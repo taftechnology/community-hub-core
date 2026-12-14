@@ -531,6 +531,14 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   support_text_remove: "Support text removed",
   giving_receipt_default_update: "Receipt wording default changed",
   giving_stripe_emails_off: "Stripe donor emails recorded off",
+  entitlements_plan_set: "Plan set",
+  entitlements_add_on_add: "Add-on added",
+  entitlements_add_on_remove: "Add-on removed",
+  entitlements_exception_grant: "Contract exception granted",
+  entitlements_exception_revoke: "Contract exception revoked",
+  entitlements_allocation_add: "Module allocated to a community",
+  entitlements_allocation_remove: "Module removed from a community",
+  entitlements_allocate_all: "Every module allocated to every community",
 };
 
 export function operatorActionLabel(action: string): string {

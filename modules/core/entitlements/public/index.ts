@@ -4,6 +4,9 @@ defineAuditAction("entitlements.permission.denied");
 defineAuditAction("entitlements.toggle.changed");
 defineAuditPurpose("entitlements.toggles.view");
 defineAuditPurpose("entitlements.toggles.manage");
+// The tenant audit row for a change an operator made to a community's modules (ids only). Audit names have three parts.
+defineAuditAction("entitlements.operator.changed");
+defineAuditPurpose("entitlements.operator.changed");
 
 export { EntitlementError } from "../domain/error.js";
 export {
