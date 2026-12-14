@@ -60,6 +60,11 @@ export type AuthContextValue = {
   // until then.
   canViewBilling?: boolean | undefined;
   canEditBilling?: boolean | undefined;
+  // What it grants for Giving: reading and changing the default receipt wording, and confirming
+  // that Stripe's emails are off. Undefined until read; nothing is shown until then.
+  canViewGivingReceipt?: boolean | undefined;
+  canEditGivingReceipt?: boolean | undefined;
+  canConfirmStripeEmailsOff?: boolean | undefined;
   // Whether the operator may see support requests AND the switch is on (`supportRequests` in
   // `GET /v1/ops/me`). Undefined until it has been read; the link and the screens wait for true.
   canViewSupport?: boolean | undefined;

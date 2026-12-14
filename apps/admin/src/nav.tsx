@@ -11,6 +11,7 @@ const entitlementMap: Readonly<Record<string, string>> = {
   Engagement: "module.engagement",
   "Contacts & Members": "people.directory",
   "Family Records": "people.households",
+  Donations: "module.giving",
 };
 
 export function findActiveId(
@@ -73,6 +74,14 @@ export function useSidebarItems(): {
     entitledKeys.push("people.households");
   }
 
+  // Giving, like Bulletins, needs only a permission to be listed: the page itself shows the upgrade
+  // prompt when the plan lacks the entitlement. Each entry needs the permission its page needs.
+  const showGivingViews = access.permissions["giving.view"] === true;
+  const showGivingSettings = access.permissions["giving.settings"] === true;
+  if (showGivingViews || showGivingSettings) {
+    entitledKeys.push("module.giving");
+  }
+
   const shown = visibleLabels(labels, entitledKeys, entitlementMap);
 
   const items: SidebarItem[] = [];
@@ -133,6 +142,23 @@ export function useSidebarItems(): {
                   href: "/groups",
                 },
               ]
+            : []),
+        ],
+      });
+    } else if (label === "Donations") {
+      items.push({
+        id: "giving",
+        label: "Giving",
+        children: [
+          ...(showGivingViews
+            ? [
+                { id: "giving-campaigns", label: "Campaigns", href: "/giving/campaigns" },
+                { id: "giving-donations", label: "Donations", href: "/giving/donations" },
+                { id: "giving-finance", label: "Finance", href: "/giving/finance" },
+              ]
+            : []),
+          ...(showGivingSettings
+            ? [{ id: "giving-settings", label: "Settings", href: "/giving/settings" }]
             : []),
         ],
       });

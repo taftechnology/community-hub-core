@@ -789,3 +789,36 @@ export const MENU_BUTTON_LABEL = "Menu";
 // The header badge names the roles as "Platform admin, support, security": the first in full, the
 // rest without this shared word.
 export const ROLE_BADGE_PREFIX = "Platform ";
+
+// Giving screens in the ops app.
+export const GIVING_RECEIPT_HEADING = "Giving receipt wording";
+export const GIVING_RECEIPT_NAV_LABEL = "Receipt wording";
+export const GIVING_RECEIPT_INTRO =
+  "The wording a gift receipt starts with when a community has not written its own. Changing it does not change a receipt that was already sent.";
+export const GIVING_RECEIPT_LOADING_MESSAGE = "Loading the receipt wording.";
+export const GIVING_RECEIPT_LOAD_ERROR_MESSAGE = "Could not load the receipt wording.";
+export const GIVING_RECEIPT_NONE_MESSAGE = "No default wording has been set yet.";
+export const GIVING_RECEIPT_CHANGE_LABEL = "Change the wording";
+export const GIVING_RECEIPT_DIALOG_TITLE = "Change the default receipt wording";
+export const GIVING_RECEIPT_DIALOG_DESCRIPTION =
+  "This is the wording for every community that uses the default. You confirm with your own passkey next.";
+export const GIVING_RECEIPT_FIELD_LABEL = "Receipt wording";
+export const GIVING_RECEIPT_FIELD_HINT = "Up to 2,000 characters.";
+export const GIVING_RECEIPT_INVALID_MESSAGE =
+  "Enter the wording, in no more than 2,000 characters.";
+export const GIVING_RECEIPT_CHANGED_MESSAGE = "Done. The default receipt wording changed.";
+export const GIVING_RECEIPT_UPDATED_LABEL = "Last changed";
+export const GIVING_WORDING_INVALID_MESSAGE =
+  "The wording was refused. Check its length and try again.";
+export const GIVING_NO_ACCOUNT_MESSAGE =
+  "This community has no payments account yet, so there is nothing to confirm.";
+
+export const GIVING_EMAILS_HEADING = "Stripe emails";
+export const GIVING_EMAILS_DESCRIPTION =
+  "A community can take gifts only once Stripe's own emails to its donors are switched off in Stripe, so donors get one receipt, from the community.";
+export const GIVING_EMAILS_CONFIRM_LABEL = "Confirm Stripe emails are off";
+export const GIVING_EMAILS_DIALOG_TITLE = "Confirm Stripe emails are off?";
+export const GIVING_EMAILS_DIALOG_DESCRIPTION =
+  "Confirm only after you have switched off Stripe's emails for this community's payments account in Stripe. You confirm with your own passkey next.";
+export const GIVING_EMAILS_DONE_MESSAGE =
+  "Done. The community can now be told its payments are ready.";

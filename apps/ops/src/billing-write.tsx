@@ -11,6 +11,8 @@ import {
   BILLING_ERROR_MESSAGES,
   FORBIDDEN_MESSAGE,
   GENERIC_ERROR_MESSAGE,
+  GIVING_NO_ACCOUNT_MESSAGE,
+  GIVING_WORDING_INVALID_MESSAGE,
   LOST_ANSWER_MESSAGE,
   PASSKEY_FAILED_MESSAGE,
   TICKET_HINT,
@@ -32,6 +34,12 @@ export type BillingWriteResult =
 // fallback for an answer that has none.
 export function billingErrorMessage(status: number, body: unknown): string {
   const code = errorCode(body);
+  if (code === "wording_invalid") {
+    return GIVING_WORDING_INVALID_MESSAGE;
+  }
+  if (code === "no_account") {
+    return GIVING_NO_ACCOUNT_MESSAGE;
+  }
   if (code !== undefined && Object.hasOwn(BILLING_ERROR_MESSAGES, code)) {
     return BILLING_ERROR_MESSAGES[code]!;
   }
@@ -54,8 +62,9 @@ export async function runBillingWrite(
   deps: Pick<OpsDeps, "credentials">,
   path: string,
   fields: Record<string, unknown>,
+  optionsPath: string = BILLING_OPTIONS_PATH,
 ): Promise<BillingWriteResult> {
-  const step = await runPasskeyStep(sessionClient, deps, BILLING_OPTIONS_PATH);
+  const step = await runPasskeyStep(sessionClient, deps, optionsPath);
   if (step.kind === "ended") {
     return { kind: "ended" };
   }
@@ -85,21 +94,25 @@ export async function runBillingWrite(
 type Writer = {
   pending: boolean;
   // Runs one write at a time; a second call while one runs does nothing.
-  write: (path: string, fields: Record<string, unknown>) => Promise<BillingWriteResult | undefined>;
+  write: (
+    path: string,
+    fields: Record<string, unknown>,
+    optionsPath?: string,
+  ) => Promise<BillingWriteResult | undefined>;
 };
 
 export function useBillingWriter(sessionClient: SessionClient | undefined, deps: OpsDeps): Writer {
   const [pending, setPending] = useState(false);
   const running = useRef(false);
 
-  const write: Writer["write"] = async (path, fields) => {
+  const write: Writer["write"] = async (path, fields, optionsPath) => {
     if (running.current || !sessionClient) {
       return undefined;
     }
     running.current = true;
     setPending(true);
     try {
-      return await runBillingWrite(sessionClient, deps, path, fields);
+      return await runBillingWrite(sessionClient, deps, path, fields, optionsPath);
     } catch {
       return { kind: "error", message: GENERIC_ERROR_MESSAGE };
     } finally {
