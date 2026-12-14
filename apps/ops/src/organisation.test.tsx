@@ -136,6 +136,20 @@ function routes(
     // The billing panel (ops-plan-prices): an organisation with no billing record, so it shows a
     // plain line and no alert.
     "POST /v1/ops/billing/organisations/get": { status: 404, body: { error: "not_found" } },
+    // The Modules panel: an organisation with nothing to allocate, so it shows plain lines and no alert.
+    "POST /v1/ops/entitlements/organisations/get": {
+      status: 200,
+      body: {
+        organisationId: "00000000-0000-4000-8000-000000000001",
+        planKey: null,
+        billingSetsPlan: false,
+        plans: [],
+        addOns: [],
+        exceptions: [],
+        entitledKeys: [],
+        communities: [],
+      },
+    },
     ...extra,
   };
 }

@@ -65,6 +65,9 @@ export type AuthContextValue = {
   canViewGivingReceipt?: boolean | undefined;
   canEditGivingReceipt?: boolean | undefined;
   canConfirmStripeEmailsOff?: boolean | undefined;
+  // What it grants for the Modules panel on an organisation: reading it, and changing it.
+  canViewModules?: boolean | undefined;
+  canEditModules?: boolean | undefined;
   // Whether the operator may see support requests AND the switch is on (`supportRequests` in
   // `GET /v1/ops/me`). Undefined until it has been read; the link and the screens wait for true.
   canViewSupport?: boolean | undefined;

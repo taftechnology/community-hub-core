@@ -186,6 +186,21 @@ function givingCapsFrom(body: unknown): GivingCaps {
   };
 }
 
+// Modules per community: the Modules panel is read by `platform_admin` and `platform_support` and
+// changed by `platform_admin` alone.
+type ModulesCaps = { view: boolean; edit: boolean };
+
+const NO_MODULES: ModulesCaps = { view: false, edit: false };
+
+function modulesCapsFrom(body: unknown): ModulesCaps {
+  return {
+    view:
+      grants(body, ADMIN_ROLE, "ops.entitlements.view") ||
+      grants(body, SUPPORT_ROLE, "ops.entitlements.view"),
+    edit: grants(body, ADMIN_ROLE, "ops.entitlements.manage"),
+  };
+}
+
 // Support requests belong to `platform_admin` and `platform_support`, and only while the switch is
 // on: `GET /v1/ops/me` carries `supportRequests`, and anything but `true` hides them.
 function canViewSupportFrom(body: unknown): boolean {
@@ -444,6 +459,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   const [operatorCaps, setOperatorCaps] = useState<OperatorCaps | undefined>(undefined);
   const [billingCaps, setBillingCaps] = useState<BillingCaps | undefined>(undefined);
   const [givingCaps, setGivingCaps] = useState<GivingCaps | undefined>(undefined);
+  const [modulesCaps, setModulesCaps] = useState<ModulesCaps | undefined>(undefined);
   const [canViewSupport, setCanViewSupport] = useState<boolean | undefined>(undefined);
   const [roles, setRoles] = useState<string[] | undefined>(undefined);
   const [pageTitle, setPageTitle] = useState<string | undefined>(undefined);
@@ -467,6 +483,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       setOperatorCaps(operatorCapsFrom(res.body));
       setBillingCaps(billingCapsFrom(res.body));
       setGivingCaps(givingCapsFrom(res.body));
+      setModulesCaps(modulesCapsFrom(res.body));
       setCanViewSupport(canViewSupportFrom(res.body));
       setRoles(rolesFrom(res.body));
       setStatus("signed-in");
@@ -497,6 +514,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     setOperatorCaps(undefined);
     setBillingCaps(undefined);
     setGivingCaps(undefined);
+    setModulesCaps(undefined);
     setCanViewSupport(undefined);
     setRoles(undefined);
     setDrawerOpen(false);
@@ -519,6 +537,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         operatorCaps !== undefined &&
         billingCaps !== undefined &&
         givingCaps !== undefined &&
+        modulesCaps !== undefined &&
         canViewSupport !== undefined &&
         roles !== undefined)
     ) {
@@ -534,6 +553,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         setOperatorCaps(ok ? operatorCapsFrom(res.body) : NO_OPERATOR_CAPS);
         setBillingCaps(ok ? billingCapsFrom(res.body) : NO_BILLING);
         setGivingCaps(ok ? givingCapsFrom(res.body) : NO_GIVING);
+        setModulesCaps(ok ? modulesCapsFrom(res.body) : NO_MODULES);
         setCanViewSupport(ok && canViewSupportFrom(res.body));
         setRoles(ok ? rolesFrom(res.body) : []);
       }
@@ -549,6 +569,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     operatorCaps,
     billingCaps,
     givingCaps,
+    modulesCaps,
     canViewSupport,
     roles,
     sessionClient,
@@ -599,6 +620,8 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       canViewGivingReceipt: givingCaps?.viewReceipt,
       canEditGivingReceipt: givingCaps?.editReceipt,
       canConfirmStripeEmailsOff: givingCaps?.stripeEmailsOff,
+      canViewModules: modulesCaps?.view,
+      canEditModules: modulesCaps?.edit,
       canViewSupport,
     }),
     [
@@ -615,6 +638,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       operatorCaps,
       billingCaps,
       givingCaps,
+      modulesCaps,
       canViewSupport,
     ],
   );
