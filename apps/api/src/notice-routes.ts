@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { holdsPermission } from "@community-hub/access";
 import {
   noticesApproveBody,
@@ -46,7 +47,7 @@ type NoticeSql = Parameters<typeof readSession>[0];
 const DENIED = "engagement.permission.denied";
 const MANAGE = "notices.manage";
 const APPROVE = "notices.approve";
-const ENGAGEMENT_ENTITLEMENT = "module.engagement";
+const ENGAGEMENT_ENTITLEMENT: EntitlementKey = "module.engagement";
 const BASE = "/v1/engagement/notices";
 const EXPORT_FILE_NAME = "notices.csv";
 

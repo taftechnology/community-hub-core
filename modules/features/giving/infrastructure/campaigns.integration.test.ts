@@ -52,7 +52,7 @@ type Scope = { orgId: string; communityId: string };
 async function makeScope(): Promise<Scope> {
   const orgId = newId();
   const communityId = newId();
-  const tag = newId().replaceAll("-", "").slice(0, 12);
+  const tag = newId().replaceAll("-", "").slice(-12);
   await direct`insert into platform.organisations (id, slug, region, kind) values (${orgId}, ${`gcp-o-${tag}`}, 'au', 'implicit')`;
   await direct`insert into platform.communities (id, organisation_id, slug, region) values (${communityId}, ${orgId}, ${`gcp-c-${tag}`}, 'au')`;
   return { orgId, communityId };

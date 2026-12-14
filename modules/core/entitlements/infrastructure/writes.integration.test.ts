@@ -9,10 +9,10 @@ import { createImplicitOrganisation, listCommunityIds } from "@community-hub/ten
 import type { Sql } from "postgres";
 
 import {
-  allocate,
   assignPlan,
   grantOverride,
   setFeatureFlag,
+  setOrganisationAddOns,
   upsertAddOn,
   upsertPlan,
 } from "../public/index.js";
@@ -239,10 +239,11 @@ describe("platform plan writes", () => {
       where add_on_id = ${secondId}::uuid
     `;
     expect(addOnKeys).toEqual([{ entitlement_key: "people.households", limit_value: 4 }]);
-    await sql`
-      insert into platform.organisation_add_ons (organisation_id, add_on_id)
-      values (${created.organisationId}::uuid, ${secondId}::uuid)
-    `;
+    await setOrganisationAddOns(sql, {
+      organisationId: created.organisationId,
+      addOnKeys: [addOn],
+      now,
+    });
     await grantOverride(sql, {
       organisationId: created.organisationId,
       key: "people.custom_fields",
@@ -278,32 +279,12 @@ describe("platform plan writes", () => {
       where community_id = ${created.communityId}::uuid
       order by entitlement_key
     `;
+    // An expired exception no longer counts in evaluation, but the allocation it made stays (ops-modules spec).
     expect(afterExpiry.map((row) => row.entitlement_key)).toEqual([
+      "people.custom_fields",
       "people.directory",
       "people.households",
     ]);
-  });
-
-  it("rejects a second allocation and a missing community", async () => {
-    const slug = token("c");
-    const created = await createImplicitOrganisation(sql, {
-      organisationSlug: slug,
-      communitySlug: slug,
-    });
-    await allocate(sql, { communityId: created.communityId, key: "people.directory" });
-    await expect(
-      allocate(sql, { communityId: created.communityId, key: "people.directory" }),
-    ).rejects.toMatchObject({ code: "duplicate_allocation" });
-    const rows = await sql<{ entitlement_key: string }[]>`
-      select entitlement_key
-      from platform.community_allocations
-      where community_id = ${created.communityId}::uuid
-        and entitlement_key = 'people.directory'
-    `;
-    expect(rows).toHaveLength(1);
-    await expect(
-      allocate(sql, { communityId: newId(), key: "people.directory" }),
-    ).rejects.toMatchObject({ code: "not_found" });
   });
 
   it("rejects an override that expires now and replaces a later one", async () => {

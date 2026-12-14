@@ -72,6 +72,20 @@ function routes(
     "GET /v1/ops/me": me,
     "POST /v1/ops/organisations/get": { status: 200, body: orgDetail },
     "POST /v1/ops/community-types/list": { status: 200, body: [] },
+    // The Modules panel: an organisation with nothing to allocate, so it shows plain lines and no alert.
+    "POST /v1/ops/entitlements/organisations/get": {
+      status: 200,
+      body: {
+        organisationId: "00000000-0000-4000-8000-000000000001",
+        planKey: null,
+        billingSetsPlan: false,
+        plans: [],
+        addOns: [],
+        exceptions: [],
+        entitledKeys: [],
+        communities: [],
+      },
+    },
     [`POST ${BILLING_PATHS.orgGet}`]: answer,
     [`POST ${BILLING_PATHS.options}`]: { status: 200, body: sampleOptions },
     [`POST ${BILLING_PATHS.settingsGet}`]: { status: 200, body: settingsExclusive },

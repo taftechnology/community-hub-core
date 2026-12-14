@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { holdsPermission } from "@community-hub/access";
 import {
   bulletinsDeleteBody,
@@ -39,7 +40,7 @@ type BulletinSql = Parameters<typeof readSession>[0];
 
 const DENIED = "engagement.permission.denied";
 const MANAGE = "bulletins.manage";
-const ENGAGEMENT_ENTITLEMENT = "module.engagement";
+const ENGAGEMENT_ENTITLEMENT: EntitlementKey = "module.engagement";
 const BASE = "/v1/engagement/bulletins";
 
 const SAVED = "engagement.bulletin.saved";

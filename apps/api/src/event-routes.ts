@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { holdsPermission } from "@community-hub/access";
 import {
   eventRsvpsAddBody,
@@ -51,8 +52,8 @@ type EventSql = Parameters<typeof readSession>[0];
 const DENIED = "engagement.permission.denied";
 const MANAGE = "events.manage";
 const PEOPLE_VIEW = "people.view";
-const ENGAGEMENT_ENTITLEMENT = "module.engagement";
-const PEOPLE_DIRECTORY_ENTITLEMENT = "people.directory";
+const ENGAGEMENT_ENTITLEMENT: EntitlementKey = "module.engagement";
+const PEOPLE_DIRECTORY_ENTITLEMENT: EntitlementKey = "people.directory";
 const BASE = "/v1/engagement/events";
 const EVENTS_EXPORT_FILE_NAME = "events.csv";
 const RSVPS_EXPORT_FILE_NAME = "rsvps.csv";

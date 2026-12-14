@@ -1,3 +1,4 @@
+import { catalogueEntry } from "@community-hub/contracts/entitlements";
 import { Alert, Panel, Switch } from "@community-hub/ui";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
@@ -187,21 +188,28 @@ export function ModuleTogglesPage() {
       ) : (
         <Panel>
           <ul>
-            {modules.map((row) => (
-              <li key={row.key}>
-                {canManage && !hideWrites ? (
-                  <Switch
-                    label={row.key}
-                    checked={row.enabled}
-                    onChange={(event) => {
-                      void turn(row.key, event.target.checked);
-                    }}
-                  />
-                ) : (
-                  row.key
-                )}
-              </li>
-            ))}
+            {modules.map((row) => {
+              const known = catalogueEntry(row.key);
+              const name = known?.name ?? row.key;
+              const descriptionId = `module-description-${row.key}`;
+              return (
+                <li key={row.key}>
+                  {canManage && !hideWrites ? (
+                    <Switch
+                      label={name}
+                      checked={row.enabled}
+                      aria-describedby={known ? descriptionId : undefined}
+                      onChange={(event) => {
+                        void turn(row.key, event.target.checked);
+                      }}
+                    />
+                  ) : (
+                    name
+                  )}
+                  {known ? <p id={descriptionId}>{known.description}</p> : null}
+                </li>
+              );
+            })}
           </ul>
         </Panel>
       )}

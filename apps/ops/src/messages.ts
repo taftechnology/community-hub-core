@@ -684,6 +684,18 @@ export const BILLING_ERROR_MESSAGES: Record<string, string> = {
   not_linked: "This organisation has no Stripe subscription to change.",
   not_found: "No billing record was found.",
   unavailable: "Community Hub could not do this just now. Try again.",
+  // The Modules panel
+  organisation_not_found: "This organisation was not found.",
+  community_not_found: "This community was not found in this organisation.",
+  unknown_key: "That module is not one Community Hub knows.",
+  not_entitled: "This organisation does not have that module, so it cannot be allocated.",
+  unknown_plan: "That plan does not exist.",
+  unknown_add_on: "That add-on does not exist.",
+  expiry_out_of_range:
+    "The end date must be from tomorrow to three years from today, in Sydney time.",
+  plan_set_by_billing: "Stripe billing sets this organisation's plan. Change it there.",
+  incomplete:
+    "The change was made, but a community's record of it did not save. Run the same change again to finish.",
 };
 
 // Support requests (spec 2026-12-12-ops-support-requests, "Ops console: Support inbox" and
@@ -822,3 +834,70 @@ export const GIVING_EMAILS_DIALOG_DESCRIPTION =
   "Confirm only after you have switched off Stripe's emails for this community's payments account in Stripe. You confirm with your own passkey next.";
 export const GIVING_EMAILS_DONE_MESSAGE =
   "Done. The community can now be told its payments are ready.";
+
+// Modules per community (spec 2026-12-14-ops-modules, "Behaviour")
+export const MODULES_HEADING = "Modules";
+export const MODULES_LOADING_MESSAGE = "Loading modules.";
+export const MODULES_LOAD_ERROR_MESSAGE = "Could not load the modules.";
+export const MODULES_SAVED_MESSAGE = "Saved. Communities see the change within a minute.";
+export const MODULES_PLAN_HEADING = "Plan";
+export const MODULES_PLAN_LABEL = "Plan";
+export const MODULES_NO_PLAN = "No plan";
+export const MODULES_SET_BY_BILLING = "Set by Stripe billing";
+export const MODULES_SET_PLAN_LABEL = "Set plan";
+export const MODULES_SET_PLAN_TITLE = "Set the plan?";
+export const MODULES_SET_PLAN_DESCRIPTION =
+  "Modules the new plan adds are allocated to every community. Modules it takes away are removed from every community. Other choices stay as they are.";
+export const MODULES_ADD_ONS_HEADING = "Add-ons";
+export const MODULES_NO_ADD_ONS = "There are no add-ons to choose from.";
+export const MODULES_NONE_ON = "None";
+export const MODULES_SAVE_ADD_ONS_LABEL = "Save add-ons";
+export const MODULES_SAVE_ADD_ONS_TITLE = "Save the add-ons?";
+export const MODULES_SAVE_ADD_ONS_DESCRIPTION =
+  "This sets the full list of add-ons for the organisation. Modules that are added or lost change in every community.";
+export const MODULES_EXCEPTIONS_HEADING = "Contract exceptions";
+export const MODULES_NO_EXCEPTIONS = "No contract exceptions.";
+export const MODULES_GRANT_LABEL = "Grant an exception";
+export const MODULES_GRANT_TITLE = "Grant a contract exception?";
+export const MODULES_GRANT_DESCRIPTION =
+  "The organisation gets this module until the end of the day you choose. Every community gets it too.";
+export const MODULES_GRANT_KEY_LABEL = "Module";
+export const MODULES_GRANT_KEY_PLACEHOLDER = "Choose a module";
+export const MODULES_GRANT_DATE_LABEL = "Last day";
+export const MODULES_GRANT_DATE_HELP = "From tomorrow to three years from today, in Sydney time.";
+export const MODULES_GRANT_NOTE_LABEL = "Note";
+export const MODULES_GRANT_NOTE_HELP = "Not stored. The ticket reference is the record.";
+export const MODULES_GRANT_INVALID_MESSAGE = "Choose a module and a last day.";
+export const MODULES_REVOKE_LABEL = "Revoke";
+export const MODULES_REVOKE_TITLE = "Revoke this exception?";
+export const MODULES_REVOKE_DESCRIPTION =
+  "The module is removed from every community unless the plan or an add-on still holds it.";
+export const MODULES_ALLOCATION_HEADING = "Modules by community";
+export const MODULES_NO_COMMUNITIES = "This organisation has no communities yet.";
+export const MODULES_NOTHING_TO_ALLOCATE =
+  "No plan, add-ons or exceptions yet, so no modules can be allocated.";
+export const MODULES_COMMUNITY_COLUMN = "Community";
+export const MODULES_TABLE_LABEL = "Modules by community";
+export const MODULES_SCROLL_LABEL = "Modules by community, scrolls sideways";
+export const MODULES_STATE_ON = "On";
+export const MODULES_STATE_SWITCHED_OFF = "Switched off by the parish";
+export const MODULES_STATE_NOT_ALLOCATED = "Not allocated";
+export const MODULES_ALLOCATE_BUTTON = "Allocate";
+export const MODULES_REMOVE_BUTTON = "Remove";
+export const MODULES_REMOVE_DESCRIPTION =
+  "The community's people stop seeing this module. Nothing is deleted. Turning it back on brings everything back.";
+export const MODULES_ALLOCATE_DESCRIPTION =
+  "The community's people see this module again. If the parish switched it off, it stays switched off.";
+export const MODULES_ALL_LABEL = "Give every community all its modules";
+export const MODULES_ALL_TITLE = "Give every community all its modules?";
+export const MODULES_ALL_DESCRIPTION =
+  "Every community gets every module this organisation has. Modules a parish switched off stay switched off.";
+export const MODULES_EMPTY_COMMUNITY_WARNING =
+  "This community has no modules. Use Give every community all its modules.";
+export const modulesAllocateTitle = (module: string, community: string) =>
+  `Allocate ${module} to ${community}?`;
+export const modulesRemoveTitle = (module: string, community: string) =>
+  `Remove ${module} from ${community}?`;
+export const modulesCellLabel = (verb: string, module: string, community: string) =>
+  `${verb} ${module} for ${community}`;
+export const modulesExceptionUntil = (date: string) => `Holds until the end of ${date}`;

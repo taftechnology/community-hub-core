@@ -4260,6 +4260,7 @@ describe("recordPlatformOperatorEvent", () => {
     org: boolean;
     community: boolean;
     ticket: boolean;
+    key?: boolean;
   }[] = [
     { action: "community_create", org: true, community: true, ticket: true },
     { action: "organisation_update", org: true, community: false, ticket: false },
@@ -4281,6 +4282,32 @@ describe("recordPlatformOperatorEvent", () => {
     { action: "support_text_remove", org: true, community: true, ticket: true },
     { action: "giving_receipt_default_update", org: false, community: false, ticket: true },
     { action: "giving_stripe_emails_off", org: true, community: true, ticket: true },
+    { action: "entitlements_plan_set", org: true, community: false, ticket: true, key: true },
+    { action: "entitlements_add_on_add", org: true, community: false, ticket: true, key: true },
+    { action: "entitlements_add_on_remove", org: true, community: false, ticket: true, key: true },
+    {
+      action: "entitlements_exception_grant",
+      org: true,
+      community: false,
+      ticket: true,
+      key: true,
+    },
+    {
+      action: "entitlements_exception_revoke",
+      org: true,
+      community: false,
+      ticket: true,
+      key: true,
+    },
+    { action: "entitlements_allocation_add", org: true, community: true, ticket: true, key: true },
+    {
+      action: "entitlements_allocation_remove",
+      org: true,
+      community: true,
+      ticket: true,
+      key: true,
+    },
+    { action: "entitlements_allocate_all", org: true, community: false, ticket: true },
   ];
 
   it.each(cases)("writes $action with its targets and nothing else", async (c) => {
@@ -4293,6 +4320,7 @@ describe("recordPlatformOperatorEvent", () => {
       ...(c.org ? { targetOrganisationId: orgId } : {}),
       ...(c.community ? { targetCommunityId: communityId } : {}),
       ...(c.ticket ? { ticketReference: "OPS-1234" } : {}),
+      ...("key" in c ? { subjectKey: "module.giving" } : {}),
       requestId,
       now,
     });
@@ -4311,6 +4339,7 @@ describe("recordPlatformOperatorEvent", () => {
       target_organisation_id: c.org ? orgId : null,
       target_community_id: c.community ? communityId : null,
       actor_user_id: null,
+      subject_key: "key" in c ? "module.giving" : null,
     });
   });
 
@@ -4425,6 +4454,59 @@ describe("recordPlatformOperatorEvent", () => {
         targetOrganisationId: newId(),
         targetCommunityId: newId(),
       },
+      // the entitlements actions: ticket and organisation; the allocation pair also needs a community
+      {
+        action: "entitlements_plan_set",
+        targetOrganisationId: newId(),
+        subjectKey: "starter",
+      },
+      { action: "entitlements_plan_set", ticketReference: "OPS-1234", subjectKey: "starter" },
+      {
+        action: "entitlements_allocation_add",
+        targetOrganisationId: newId(),
+        ticketReference: "OPS-1234",
+        subjectKey: "module.giving",
+      },
+      {
+        action: "entitlements_allocation_remove",
+        targetOrganisationId: newId(),
+        ticketReference: "OPS-1234",
+        subjectKey: "module.giving",
+      },
+      {
+        action: "entitlements_plan_set",
+        targetOrganisationId: newId(),
+        targetCommunityId: newId(),
+        ticketReference: "OPS-1234",
+        subjectKey: "starter",
+      },
+      {
+        action: "entitlements_allocate_all",
+        targetOrganisationId: newId(),
+        ticketReference: "OPS-1234",
+        subjectKey: "module.giving",
+      },
+      {
+        action: "entitlements_exception_grant",
+        targetOrganisationId: newId(),
+        ticketReference: "OPS-1234",
+      },
+      // subject_key holds one key: never a list, an address or a spaced value
+      ...["module.giving,module.forms", "ada@example.com", "module giving", "Starter"].map(
+        (subjectKey) => ({
+          action: "entitlements_exception_grant",
+          targetOrganisationId: newId(),
+          ticketReference: "OPS-1234",
+          subjectKey,
+        }),
+      ),
+      {
+        action: "giving_stripe_emails_off",
+        targetOrganisationId: newId(),
+        targetCommunityId: newId(),
+        ticketReference: "OPS-1234",
+        subjectKey: "module.giving",
+      },
     ];
     for (const input of bad) {
       let error: unknown;
@@ -4476,6 +4558,7 @@ describe("recordPlatformOperatorEvent", () => {
       "occurred_at",
       "request_id",
       "role_key",
+      "subject_key",
       "target_community_id",
       "target_organisation_id",
       "target_user_id",

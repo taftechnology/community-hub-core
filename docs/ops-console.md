@@ -165,35 +165,48 @@ Both plans include `module.engagement` (Mass Times), as Laravel does.
 
 ### 4. Modules per community
 
-**What operators can do (target).** Assign plan and add-ons at organisation level; allocate entitlements to communities; set organisation or community overrides and feature flags where product allows — mirroring what today is platform-table writes without HTTP.
+**Built (A5b).** Spec [`docs/specs/2026-12-14-ops-modules.md`](specs/2026-12-14-ops-modules.md). The **Modules** panel on the organisation page shows the plan, add-ons, contract exceptions and a table of communities against modules.
 
-**What it replaces.** No single one-off today; entitlements admin is API-only for tenants (`entitlements.manage`).
+**What operators can do.**
 
-**Data.** `platform.plans`, `platform.add_ons`, `platform.organisation_plans`, `platform.organisation_add_ons`, `platform.community_allocations`, `platform.entitlement_overrides`, `platform.feature_flags` ([`docs/specs/2026-10-12-entitlements-plans.md`](specs/2026-10-12-entitlements-plans.md), [`architecture.md`](../architecture.md) §10.1).
+- **Set the plan** of an invoiced organisation, or one with no billing row. A self-serve organisation's plan is set by Stripe and shows read-only; the route answers 409 `plan_set_by_billing`.
+- **Set the add-ons.**
+- **Grant or revoke a contract exception:** a key from the catalogue, with an expiry from tomorrow (Sydney) to three years ahead.
+- **Allocate or remove one module for one community,** for keys the organisation is entitled to. Removing hides the module and deletes nothing.
+- **Give every community all its modules,** which also fixes communities that have none.
 
-**Routes (Proposed).**
+Plan contents and feature flags stay one-offs.
 
-- `GET /v1/ops/entitlements/organisations/{organisationId}`
-- `PUT /v1/ops/entitlements/organisations/{organisationId}/plan`
-- `PUT /v1/ops/entitlements/communities/{communityId}/allocations`
-- `PUT /v1/ops/entitlements/overrides` — scoped override writes per spec
+**Keep-choices rule.** A plan, add-on or exception change only adds or removes the keys whose entitlement changed. Every other allocation, including an operator's per-community removal, stays. A key the organisation loses and later regains goes back to every community. A community created in the console gets every entitled key straight after it is created.
 
-**Permissions (Proposed).**
+**Key catalogue.** `packages/contracts/src/entitlements.ts` names every key. `guardEntitlement` and `checkEntitlement` take only catalogue keys, and the parish **Module Toggles** page shows the names.
 
-| Key                       | **Proposed** role holders            |
+**Routes.** All `POST`, ids in the body; every write takes `ticketReference` and a passkey `assertion` from its `/options` route.
+
+- `/v1/ops/entitlements/organisations/get`
+- `/v1/ops/entitlements/plan/options` and `/set`
+- `/v1/ops/entitlements/add-ons/options` and `/set`
+- `/v1/ops/entitlements/exceptions/options`, `/grant` and `/revoke`
+- `/v1/ops/entitlements/allocations/options`, `/set` and `/all`
+
+**Permissions.**
+
+| Key                       | Role holders                         |
 | ------------------------- | ------------------------------------ |
 | `ops.entitlements.view`   | `platform_admin`, `platform_support` |
 | `ops.entitlements.manage` | `platform_admin`                     |
 
-**Audit.** Every change to plan assignment, allocation, override or flag.
+**Audit.** Each change writes an operator event before the change (503 if it can't), with the key in `subject_key`:
 
-**Sensitive?** Yes — tenancy and commercial terms.
+- `entitlements_plan_set`
+- `entitlements_add_on_add` and `entitlements_add_on_remove`
+- `entitlements_exception_grant` and `entitlements_exception_revoke`
+- `entitlements_allocation_add` and `entitlements_allocation_remove`
+- `entitlements_allocate_all`
 
-**Depends on.** Area 3 for plan catalogue; entitlements module on `main`.
+After the change, each affected community gets an `entitlements.operator.changed` row in its own audit log. If one can't be written the answer is 500 `incomplete`; sending the same request again finishes it.
 
-**Decided.** Evaluation order and read-only billing guard stay as in [`architecture.md`](../architecture.md) §10.3 and `billing-read-only` spec.
-
-**Open for the spec.** Which overrides operators may set versus parish self-serve toggles; UI for multi-community organisations; validation when disabling a module a parish still uses.
+**Effect.** Communities see a change within a minute (the snapshot cache).
 
 ---
 
@@ -423,7 +436,7 @@ The checks run in the reset's order: Origin, operator session and role, body, pa
 1. **Communities and first admin** — replaces `provision-owner`; foundation for every other area that targets a tenant.
 2. **Operators and audit view** — replaces `ops-operator`; needed before sensitive actions are delegated away from the owner.
 3. **Plans, prices and billing** — replaces `billing-admin`; commercial truth for entitlements and read-only billing.
-4. **Modules per community** — uses plan catalogue from area 3; entitlements already on `main`.
+4. **Modules per community** — built (A5b).
 5. **Support access** — needs operator roles and tenant approval flows; must not ship before ADR 0017 rules are clear in UI.
 6. **Default receipt wording** — independent; small surface.
 7. **Restore one community** — needs audit view and §22 design; highest operational risk.

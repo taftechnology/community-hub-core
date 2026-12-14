@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { holdsPermission } from "@community-hub/access";
 import {
   serviceTimesGetBody,
@@ -22,7 +23,7 @@ type EngagementSql = Parameters<typeof readSession>[0];
 
 const DENIED = "engagement.permission.denied";
 const MANAGE = "service_times.manage";
-const ENGAGEMENT_ENTITLEMENT = "module.engagement";
+const ENGAGEMENT_ENTITLEMENT: EntitlementKey = "module.engagement";
 
 type Scope = { orgId: string; communityId: string };
 

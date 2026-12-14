@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { holdsPermission, isCommunityAdmin } from "@community-hub/access";
 import {
   addAdultBody,
@@ -58,8 +59,8 @@ const DELETE = "people.delete";
 const VIEW_DENIAL_PURPOSE = "people.person.view";
 const MANAGE_DENIAL_PURPOSE = "people.person.manage";
 const RESTRICTED = "people.restricted.read";
-const HOUSEHOLDS_ENTITLEMENT = "people.households";
-const DIRECTORY_ENTITLEMENT = "people.directory";
+const HOUSEHOLDS_ENTITLEMENT: EntitlementKey = "people.households";
+const DIRECTORY_ENTITLEMENT: EntitlementKey = "people.directory";
 
 type Scope = { orgId: string; communityId: string };
 
@@ -198,7 +199,7 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
     slug: string,
     context: RouteContext,
     userId: string,
-    extraEntitlements: readonly string[] = [],
+    extraEntitlements: readonly EntitlementKey[] = [],
   ): Promise<Scope | Response | null> {
     const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
     if (found === null) {
@@ -250,7 +251,7 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
     request: Request,
     context: RouteContext,
     schema: { safeParse(data: unknown): { success: true; data: T } | { success: false } },
-    extraEntitlements: readonly string[] = [],
+    extraEntitlements: readonly EntitlementKey[] = [],
   ): Promise<Prepared<T>> {
     const hidden = foreignHost(request);
     if (hidden !== undefined) {

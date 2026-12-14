@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import {
   AccessError,
   finishMinorView,
@@ -18,7 +19,7 @@ import type { BillingLogFields } from "./index.js";
 
 type ViewSql = Parameters<typeof readSession>[0];
 
-const HOUSEHOLDS_ENTITLEMENT = "people.households";
+const HOUSEHOLDS_ENTITLEMENT: EntitlementKey = "people.households";
 
 export type MinorViewLog = (message: string, fields?: Record<string, unknown>) => void;
 

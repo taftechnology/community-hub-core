@@ -22,6 +22,7 @@ import {
   createPlaintextIdentitySql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
+import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { findOrCreateUserByEmail, findUserByEmail, type OtpMail } from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
@@ -969,6 +970,48 @@ describe("the ops community routes (create, edit and the type list) against Post
       ownerEmail: ownerAddress("nope"),
     });
     expect(withAddress.status).toBe(400);
+  });
+
+  it("gives a new community every key its organisation's plan holds, and a retry finishes a missed step", async () => {
+    const first = newOrgInput("alloc", ownerAddress("alloc"));
+    const created = await create(admin, first.input);
+    expect(created.status).toBe(200);
+    const firstBody = JSON.parse(created.text) as { organisationId: string; communityId: string };
+    const planKey = `pl${tag}`;
+    await upsertPlan(platform, {
+      key: planKey,
+      entitlements: [
+        { key: "people.directory", limit: null },
+        { key: "module.engagement", limit: null },
+      ],
+    });
+    await assignPlan(platform, { organisationId: firstBody.organisationId, planKey, now: baseNow });
+    const keysOf = async (communityId: string): Promise<string[]> =>
+      (
+        await direct<{ entitlement_key: string }[]>`
+          select entitlement_key from platform.community_allocations
+          where community_id = ${communityId}::uuid order by entitlement_key
+        `
+      ).map((row) => row.entitlement_key);
+    expect(await keysOf(firstBody.communityId)).toEqual(["module.engagement", "people.directory"]);
+
+    const second = {
+      organisation: { existingId: firstBody.organisationId },
+      community: { name: "Second parish", slug: `${first.slugs.com}-2`, typeKey: "church" },
+    };
+    const added = await create(admin, second);
+    expect(added.status).toBe(200);
+    const addedBody = JSON.parse(added.text) as { communityId: string };
+    expect(await keysOf(addedBody.communityId)).toEqual(["module.engagement", "people.directory"]);
+
+    // A step that did not finish: the retry finds the community and completes it.
+    await direct`
+      delete from platform.community_allocations where community_id = ${addedBody.communityId}::uuid
+    `;
+    const retried = await create(admin, second);
+    expect(retried.status).toBe(200);
+    expect(JSON.parse(retried.text)).toMatchObject({ communityId: addedBody.communityId });
+    expect(await keysOf(addedBody.communityId)).toEqual(["module.engagement", "people.directory"]);
   });
 
   it("writes the operator event before the change: when the event cannot be written, nothing is created (spec setting 5)", async () => {

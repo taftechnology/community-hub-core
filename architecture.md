@@ -648,6 +648,8 @@ A feature is available only when every step passes:
 
 Checks run in the API, in the admin UI (hide or show an upgrade prompt), in jobs, and in event subscribers. A disabled module's subscribers do not run.
 
+**Who writes allocations.** Stripe billing sets a self-serve organisation's plan. The ops console sets an invoiced organisation's plan, add-ons, contract exceptions (overrides) and per-community allocations ([ADR 0014](docs/adr/0014-platform-billing-state.md) decision 4). Every writer follows one rule: a change adds or removes only the keys whose entitlement changed, and keeps every other allocation, including an operator's per-community removal. A key the organisation loses and later regains goes back to every community. A community created in the ops console is given every entitled key. Writers lock the organisation row, so two changes to one organisation run in turn.
+
 The KV snapshot was superseded by ADR 0009. A request reads plans, entitlements, allocations, overrides, community toggles, and feature flags from the `platform` schema on the platform login. The process cache is at most 60 seconds, keyed by organisation id and community id. The writer deletes its own key. There is no snapshot table and no propagation job. `stripe-billing` writes the same tables from the webhook and does not publish a snapshot.
 
 ### 10.4 Propagation

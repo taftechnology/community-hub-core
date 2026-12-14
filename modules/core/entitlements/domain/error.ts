@@ -5,7 +5,9 @@ export type EntitlementErrorCode =
   | "invalid_expiry"
   | "not_found"
   | "duplicate_allocation"
-  | "not_allocated";
+  | "not_allocated"
+  | "not_entitled"
+  | "unknown_add_on";
 
 export class EntitlementError extends Error {
   readonly code: EntitlementErrorCode;

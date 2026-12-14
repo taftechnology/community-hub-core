@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { ENTITLEMENT_KEY_PATTERN } from "./entitlements.js";
+
 const bytes = z.string().min(1);
 
 export const enrolmentStartBody = z.strictObject({
@@ -531,6 +533,14 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   support_text_remove: "Support text removed",
   giving_receipt_default_update: "Receipt wording default changed",
   giving_stripe_emails_off: "Stripe donor emails recorded off",
+  entitlements_plan_set: "Plan set",
+  entitlements_add_on_add: "Add-on added",
+  entitlements_add_on_remove: "Add-on removed",
+  entitlements_exception_grant: "Contract exception granted",
+  entitlements_exception_revoke: "Contract exception revoked",
+  entitlements_allocation_add: "Module allocated to a community",
+  entitlements_allocation_remove: "Module removed from a community",
+  entitlements_allocate_all: "Every module allocated to every community",
 };
 
 export function operatorActionLabel(action: string): string {
@@ -781,3 +791,90 @@ export type OpsGivingReceiptDefaultResponse = {
   wording: string | null;
   updatedAt: string | null;
 };
+
+// Modules per community (spec 2026-12-14-ops-modules). Every write names a ticket and carries the
+// operator's fresh passkey, as the billing writes do. Keys are checked for shape here and against
+// the catalogue in the route, so an unknown key answers `unknown_key` and not a bad body. No answer
+// carries a person's detail: ids, keys and dates only.
+const entitlementKeyShape = z.string().max(64).regex(ENTITLEMENT_KEY_PATTERN);
+const catalogueKeyShape = z.string().regex(/^[a-z][a-z0-9_]{1,31}$/);
+
+export const opsEntitlementsOptionsBody = passkeyAuthenticateOptionsBody;
+export const opsEntitlementsGetBody = z.strictObject({ organisationId: uuid });
+export const opsEntitlementsPlanSetBody = z.strictObject({
+  organisationId: uuid,
+  planKey: catalogueKeyShape,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+export const opsEntitlementsAddOnsSetBody = z.strictObject({
+  organisationId: uuid,
+  addOnKeys: z.array(catalogueKeyShape).max(50),
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+export const opsEntitlementsExceptionGrantBody = z.strictObject({
+  organisationId: uuid,
+  entitlementKey: entitlementKeyShape,
+  // The last day the exception holds, as a calendar date in Australia/Sydney.
+  expiresOn: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+export const opsEntitlementsExceptionRevokeBody = z.strictObject({
+  organisationId: uuid,
+  entitlementKey: entitlementKeyShape,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+export const opsEntitlementsAllocationSetBody = z.strictObject({
+  organisationId: uuid,
+  communityId: uuid,
+  entitlementKey: entitlementKeyShape,
+  allocated: z.boolean(),
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+export const opsEntitlementsAllocateAllBody = z.strictObject({
+  organisationId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export const OPS_ENTITLEMENT_ERROR_CODES = [
+  "organisation_not_found",
+  "community_not_found",
+  "unknown_key",
+  "not_entitled",
+  "unknown_plan",
+  "unknown_add_on",
+  "expiry_out_of_range",
+  "plan_set_by_billing",
+  "incomplete",
+  "unavailable",
+] as const;
+export type OpsEntitlementErrorCode = (typeof OPS_ENTITLEMENT_ERROR_CODES)[number];
+
+export const opsEntitlementsGetResponse = z.strictObject({
+  organisationId: uuid,
+  planKey: z.string().nullable(),
+  // True when the organisation pays through Stripe: Stripe billing sets its plan.
+  billingSetsPlan: z.boolean(),
+  plans: z.array(z.strictObject({ key: z.string() })),
+  addOns: z.array(z.strictObject({ key: z.string(), on: z.boolean() })),
+  exceptions: z.array(z.strictObject({ key: z.string(), expiresAt: z.string() })),
+  entitledKeys: z.array(z.string()),
+  communities: z.array(
+    z.strictObject({
+      id: uuid,
+      slug: z.string(),
+      name: z.string().nullable(),
+      allocated: z.array(z.string()),
+      switchedOff: z.array(z.string()),
+    }),
+  ),
+});
+export type OpsEntitlementsGetResponse = z.infer<typeof opsEntitlementsGetResponse>;
+
+// A write answers how many communities were told about it, so the console can say what changed.
+export type OpsEntitlementsWriteResponse = { saved: true; communities: number };

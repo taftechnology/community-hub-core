@@ -61,7 +61,7 @@ type Scope = { orgId: string; communityId: string };
 async function makeScope(): Promise<Scope> {
   const orgId = newId();
   const communityId = newId();
-  const tag = newId().replaceAll("-", "").slice(0, 12);
+  const tag = newId().replaceAll("-", "").slice(-12);
   await direct`insert into platform.organisations (id, slug, region, kind) values (${orgId}, ${`giv-o-${tag}`}, 'au', 'implicit')`;
   await direct`insert into platform.communities (id, organisation_id, slug, region) values (${communityId}, ${orgId}, ${`giv-c-${tag}`}, 'au')`;
   return { orgId, communityId };
@@ -133,7 +133,7 @@ describe("giving app tables", () => {
     const first = await makeScope();
     const other = await makeScope();
     const sameOrgOtherCommunity: Scope = { orgId: first.orgId, communityId: newId() };
-    await direct`insert into platform.communities (id, organisation_id, slug, region) values (${sameOrgOtherCommunity.communityId}, ${first.orgId}, ${`giv-x-${newId().replaceAll("-", "").slice(0, 12)}`}, 'au')`;
+    await direct`insert into platform.communities (id, organisation_id, slug, region) values (${sameOrgOtherCommunity.communityId}, ${first.orgId}, ${`giv-x-${newId().replaceAll("-", "").slice(-12)}`}, 'au')`;
     const { paymentId, donationId, campaignId } = await seedGift(first);
 
     for (const scope of [other, sameOrgOtherCommunity]) {

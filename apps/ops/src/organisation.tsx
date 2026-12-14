@@ -116,6 +116,7 @@ import {
 } from "./messages.js";
 import { errorProp, NoticeAlert, useNotice } from "./notice.js";
 import { OrganisationBilling } from "./organisation-billing.js";
+import { OrganisationModules } from "./organisation-modules.js";
 import { errorCode, TICKET_PATTERN } from "./operator-form.js";
 import { GivingStripeEmails } from "./giving-stripe-emails.js";
 import { runPasskeyStep } from "./passkey-step.js";
@@ -159,7 +160,7 @@ export type OrganisationProps = {
 
 export function Organisation({ deps }: OrganisationProps) {
   const { organisationId = "" } = useParams();
-  const { sessionClient, ended, communityCaps, canViewBilling } = useAuthState();
+  const { sessionClient, ended, communityCaps, canViewBilling, canViewModules } = useAuthState();
   const caps = communityCaps ?? NO_COMMUNITY_CAPS;
   const navigate = useNavigate();
   usePageTitle(ORGANISATION_HEADING);
@@ -275,6 +276,7 @@ export function Organisation({ deps }: OrganisationProps) {
           caps={caps}
           types={types}
           showBilling={canViewBilling === true}
+          showModules={canViewModules === true}
         />
       )}
     </div>
@@ -327,12 +329,14 @@ function Loaded({
   caps,
   types,
   showBilling,
+  showModules,
 }: {
   detail: Detail;
   shared: Shared;
   caps: typeof NO_COMMUNITY_CAPS;
   types: CommunityType[];
   showBilling: boolean;
+  showModules: boolean;
 }) {
   const activeCount = detail.communities.filter((c) => c.suspendedAt === null).length;
   const everyCommunitySuspended =
@@ -376,6 +380,15 @@ function Loaded({
           </div>
         )}
       </div>
+
+      {showModules && (
+        <OrganisationModules
+          organisationId={detail.id}
+          deps={shared.deps}
+          say={shared.say}
+          endSession={shared.endSession}
+        />
+      )}
 
       {caps.edit && (
         <OrganisationEditForm

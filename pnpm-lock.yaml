@@ -47,6 +47,9 @@ importers:
 
   apps/admin:
     dependencies:
+      '@community-hub/contracts':
+        specifier: workspace:*
+        version: link:../../packages/contracts
       '@community-hub/faith-church':
         specifier: workspace:*
         version: link:../../modules/verticals/faith-church

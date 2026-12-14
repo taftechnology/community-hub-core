@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { holdsPermission } from "@community-hub/access";
 import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import { GivingError } from "@community-hub/giving";
@@ -16,7 +17,7 @@ import { empty } from "./people-routes.js";
 export type GivingSql = Parameters<typeof readSession>[0];
 
 export const GIVING_DENIED = "giving.permission.denied";
-export const GIVING_ENTITLEMENT = "module.giving";
+export const GIVING_ENTITLEMENT: EntitlementKey = "module.giving";
 
 export type Scope = { orgId: string; communityId: string };
 export type Schema<T> = {

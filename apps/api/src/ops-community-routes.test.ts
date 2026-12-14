@@ -13,6 +13,7 @@ import {
   recordPlatformOperatorEvent,
   verifyPasskeyAssertion,
 } from "@community-hub/identity";
+import { allocateNewCommunity } from "@community-hub/entitlements";
 import { withRequest } from "@community-hub/kernel";
 import {
   createCommunityType,
@@ -67,6 +68,10 @@ vi.mock("@community-hub/db", async (importOriginal) => ({
   withAppTransaction: vi.fn(),
   appendAuditEvent: vi.fn(),
 }));
+vi.mock("@community-hub/entitlements", async (importOriginal) => ({
+  ...(await importOriginal()),
+  allocateNewCommunity: vi.fn(),
+}));
 vi.mock("./first-owner.js", () => ({ bootstrapFirstOwner: vi.fn() }));
 
 const mSession = vi.mocked(readOperatorSession);
@@ -88,6 +93,7 @@ const mUnsuspend = vi.mocked(unsuspendCommunity);
 const mReconcile = vi.mocked(reconcileCollection);
 const mCollection = vi.mocked(readCollectionState);
 const mBootstrap = vi.mocked(bootstrapFirstOwner);
+const mAllocate = vi.mocked(allocateNewCommunity);
 const mWithApp = vi.mocked(withAppTransaction);
 const mAudit = vi.mocked(appendAuditEvent);
 
@@ -242,6 +248,7 @@ beforeEach(() => {
   mCreateType.mockResolvedValue({ ok: true });
   mListTypes.mockResolvedValue([]);
   mBootstrap.mockResolvedValue("created");
+  mAllocate.mockResolvedValue([COMMUNITY]);
   mLifecycle.mockResolvedValue({ organisationId: ORG, suspended: false });
   mSuspend.mockResolvedValue({ ok: true, organisationId: ORG });
   mUnsuspend.mockResolvedValue({ ok: true, organisationId: ORG });
@@ -676,6 +683,50 @@ describe("create: an existing organisation (spec setting 7)", () => {
     expect(answer.status).toBe(500);
     expect(JSON.parse(answer.text)).toEqual({ error: "incomplete" });
     expect(logged.join("\n")).toContain("ops_community_create_failed:audit");
+  });
+});
+
+describe("a new community gets its organisation's modules", () => {
+  it("allocates straight after the community row, for a new and an existing organisation", async () => {
+    for (const body of [NEW_BODY, EXISTING_BODY]) {
+      mAllocate.mockClear();
+      mResolve.mockClear();
+      mBootstrap.mockClear();
+      const answer = await call("/v1/ops/communities/create", body);
+      expect(answer.status).toBe(200);
+      expect(mAllocate).toHaveBeenCalledTimes(1);
+      expect(mAllocate.mock.calls[0]?.[1]).toEqual({
+        organisationId: ORG,
+        communityId: COMMUNITY,
+        now: NOW,
+      });
+      expect(mAllocate.mock.invocationCallOrder[0]).toBeGreaterThan(
+        mResolve.mock.invocationCallOrder[0] as number,
+      );
+      if (body === NEW_BODY) {
+        expect(mAllocate.mock.invocationCallOrder[0]).toBeLessThan(
+          mBootstrap.mock.invocationCallOrder[0] as number,
+        );
+      }
+    }
+  });
+
+  it("allocates again when the create is a retry of one that already made the community", async () => {
+    mResolve.mockResolvedValue(created({ resumed: true }));
+    const answer = await call("/v1/ops/communities/create", EXISTING_BODY);
+    expect(answer.status).toBe(200);
+    expect(mAllocate).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers 503 and goes no further when the allocation step fails, so a retry completes it", async () => {
+    mAllocate.mockRejectedValue(new Error(`allocation failed for ${OWNER_EMAIL}`));
+    const answer = await call("/v1/ops/communities/create", NEW_BODY);
+    expect(answer.status).toBe(503);
+    expect(JSON.parse(answer.text)).toEqual({ error: "unavailable" });
+    expect(mBootstrap).not.toHaveBeenCalled();
+    expect(mAudit).not.toHaveBeenCalled();
+    expect(logged.join("\n")).toContain("ops_community_create_failed:allocate");
+    expect(logged.join("\n")).not.toContain(OWNER_EMAIL);
   });
 });
 

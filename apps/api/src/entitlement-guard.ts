@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { readSnapshot } from "@community-hub/entitlements";
 import { evaluate } from "@community-hub/entitlements-eval";
 import type { Checkout } from "./checkout.js";
@@ -23,7 +24,7 @@ function errorClassOf(error: unknown): string {
 export async function isEntitlementEnabled(
   sql: unknown,
   community: CommunityScope,
-  key: string,
+  key: EntitlementKey,
   now: Date,
   guardLog?: ((message: string, fields: { errorClass: string }) => void) | undefined,
 ): Promise<boolean> {
@@ -43,7 +44,7 @@ export async function isEntitlementEnabled(
 export async function checkEntitlement(
   deps: EntitlementGuardDeps,
   scope: CommunityScope,
-  key: string,
+  key: EntitlementKey,
 ): Promise<boolean> {
   try {
     return await deps.checkout("platform", (sql) =>
@@ -58,7 +59,7 @@ export async function checkEntitlement(
 export async function guardEntitlement(
   deps: EntitlementGuardDeps,
   scope: CommunityScope,
-  key: string,
+  key: EntitlementKey,
 ): Promise<Response | null> {
   const enabled = await checkEntitlement(deps, scope, key);
   if (!enabled) {
