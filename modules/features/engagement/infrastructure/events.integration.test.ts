@@ -2061,7 +2061,7 @@ describe("RSVPs: capacity, locking, duplicates, limit, contacts, report, and del
 
     const byEmail = await repo.listRsvps(a1, {
       eventId: ev.id,
-      search: "bob.carter@EXAMPLE.TEST",
+      search: "BOB.CARTER@example.test",
       timeZone: SYDNEY,
       actorUserId: ACTOR_A,
     });

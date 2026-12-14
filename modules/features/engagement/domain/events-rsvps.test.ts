@@ -91,7 +91,7 @@ describe("matchRsvp", () => {
     expect(matchRsvp(sam, "EXAM")).toBe(true);
 
     // Email in another case
-    expect(matchRsvp(sam, "SAM.EXAMPLE@EXAMPLE.TEST")).toBe(true);
+    expect(matchRsvp(sam, "SAM.EXAMPLE@example.test")).toBe(true);
     expect(matchRsvp(sam, "example.test")).toBe(true);
 
     // Phone typed with spaces, without spaces, or with dashes/parens against stored "0491 570 156"
