@@ -29,6 +29,7 @@ import {
 import { formatDate } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import {
   ALREADY_SUSPENDED_MESSAGE,
   AUDIT_FAILED_NOTE,
@@ -59,6 +60,7 @@ import {
   OPERATORS_COPIED_MESSAGE,
   OPERATORS_COPY_LABEL,
   ORGANISATION_BACK_LINK,
+  ORGANISATION_HEADING,
   ORGANISATION_COMMUNITIES_HEADING,
   ORGANISATION_EDIT_HEADING,
   ORGANISATION_LOAD_ERROR_MESSAGE,
@@ -154,6 +156,7 @@ export function Organisation({ deps }: OrganisationProps) {
   const { sessionClient, ended, communityCaps, canViewBilling } = useAuthState();
   const caps = communityCaps ?? NO_COMMUNITY_CAPS;
   const navigate = useNavigate();
+  usePageTitle(ORGANISATION_HEADING);
   useFocusHeading(organisationId);
   const { notice, say, noticeId, noticeRef } = useNotice();
 
@@ -222,8 +225,7 @@ export function Organisation({ deps }: OrganisationProps) {
 
   const reload = useCallback(() => load(true), [load]);
 
-  const title =
-    state.status === "loaded" ? nameOf(state.detail.name, state.detail.slug) : "Organisation";
+  const title = state.status === "loaded" ? nameOf(state.detail.name, state.detail.slug) : "";
 
   const shared: Shared | undefined = sessionClient
     ? { sessionClient, deps, say, reload, endSession }
@@ -235,12 +237,9 @@ export function Organisation({ deps }: OrganisationProps) {
         <a href="#/" className="text-sm underline">
           {ORGANISATION_BACK_LINK}
         </a>
-        <h1
-          tabIndex={-1}
-          className="text-2xl font-bold tracking-tight text-foreground outline-none"
-        >
-          {title}
-        </h1>
+        {state.status === "loaded" && (
+          <h2 className="m-0 text-xl font-semibold tracking-tight text-foreground">{title}</h2>
+        )}
       </div>
       <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
       {state.status === "loading" && (

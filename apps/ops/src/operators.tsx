@@ -26,6 +26,7 @@ import { useAuthState } from "./auth-state.js";
 import { formatDate, formatDateTime } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { focusPageTitle, usePageTitle } from "./page-title.js";
 import { errorCode, looksLikeAddress, TICKET_PATTERN } from "./operator-form.js";
 import {
   GENERIC_ERROR_MESSAGE,
@@ -144,6 +145,7 @@ export type OperatorsProps = {
 export function Operators({ deps }: OperatorsProps) {
   const { sessionClient, ended, operatorCaps } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(OPERATORS_HEADING);
   useFocusHeading();
 
   const [roster, setRoster] = useState<Row[] | undefined>(undefined);
@@ -169,7 +171,6 @@ export function Operators({ deps }: OperatorsProps) {
 
   const noticeRef = useRef<HTMLDivElement>(null);
   const codeRef = useRef<HTMLDivElement>(null);
-  const headingRef = useRef<HTMLHeadingElement>(null);
   const actionHeadingRef = useRef<HTMLHeadingElement>(null);
   const counter = useRef(0);
   const running = useRef(false);
@@ -511,7 +512,7 @@ export function Operators({ deps }: OperatorsProps) {
   const hideCode = () => {
     setCode(undefined);
     setCodeCopied(false);
-    headingRef.current?.focus();
+    focusPageTitle();
   };
 
   const columns: DataTableColumn<Row>[] = [
@@ -623,13 +624,6 @@ export function Operators({ deps }: OperatorsProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1
-        ref={headingRef}
-        tabIndex={-1}
-        className="text-2xl font-bold tracking-tight text-foreground outline-none"
-      >
-        {OPERATORS_HEADING}
-      </h1>
       <p className="m-0 text-sm text-muted-foreground">{OPERATORS_INTRO_MESSAGE}</p>
 
       {notice && (

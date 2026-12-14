@@ -312,6 +312,7 @@ export const NEW_COMMUNITY_LOST_MESSAGE =
 // The organisation screen
 export const ORGANISATION_NOT_FOUND_MESSAGE = "This organisation was not found.";
 export const ORGANISATION_LOAD_ERROR_MESSAGE = "Could not load this organisation.";
+export const ORGANISATION_HEADING = "Organisation";
 export const ORGANISATION_BACK_LINK = "Back to the directory";
 export const ORGANISATION_TERM_ID = "Organisation ID";
 export const ORGANISATION_TERM_SLUG = "Slug";
@@ -741,6 +742,9 @@ export const SUPPORT_REQUEST_CLOSED_MESSAGE = "This request was closed. Reload t
 
 // The shell: sidebar, header and the menu on narrow screens (spec 2026-12-13-ops-console-restyle).
 export const SIDEBAR_LABEL = "Operations";
-export const SIDEBAR_SITE_TITLE = "Operations";
+export const SIDEBAR_SITE_TITLE = "Community Hub operations";
 export const SIGNED_OUT_SITE_TITLE = "Community Hub operations";
 export const MENU_BUTTON_LABEL = "Menu";
+// The header badge names the roles as "Platform admin, support, security": the first in full, the
+// rest without this shared word.
+export const ROLE_BADGE_PREFIX = "Platform ";

@@ -20,6 +20,7 @@ import { useAuthState } from "./auth-state.js";
 import { formatDateTimeSeconds } from "./dates.js";
 import { shortId } from "./short-id.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import {
   AUDIT_APPLY_LABEL,
   AUDIT_COLUMN_ACTION,
@@ -150,6 +151,7 @@ const columns: DataTableColumn<OpsAuditEvent>[] = [
 export function Audit() {
   const { sessionClient, ended } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(AUDIT_HEADING);
   useFocusHeading();
 
   const [events, setEvents] = useState<OpsAuditEvent[] | undefined>(undefined);
@@ -244,9 +246,6 @@ export function Audit() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {AUDIT_HEADING}
-      </h1>
       <p className="m-0 text-sm text-muted-foreground">{AUDIT_INTRO_MESSAGE}</p>
 
       <div className="min-w-0 rounded-lg border border-border bg-card">

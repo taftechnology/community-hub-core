@@ -5,6 +5,7 @@ import { Alert, Button, Checkbox, ConfirmDialog, Field, Input, Panel } from "@co
 import { useAuthState } from "./auth-state.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import { errorCode, looksLikeAddress, TICKET_PATTERN } from "./operator-form.js";
 import {
   BEFORE_YOU_START_HEADING,
@@ -57,6 +58,7 @@ export type SecondFactorResetProps = {
 export function SecondFactorReset({ deps }: SecondFactorResetProps) {
   const { sessionClient, ended } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(RESET_HEADING);
   useFocusHeading();
 
   const [email, setEmail] = useState("");
@@ -248,9 +250,6 @@ export function SecondFactorReset({ deps }: SecondFactorResetProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {RESET_HEADING}
-      </h1>
       <p className="text-sm text-muted-foreground">{RESET_INTRO_MESSAGE}</p>
       {notice && (
         <Alert

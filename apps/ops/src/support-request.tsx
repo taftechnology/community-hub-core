@@ -23,6 +23,7 @@ import {
 import { useAuthState } from "./auth-state.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import {
   SUPPORT_ANSWER_EMPTY_MESSAGE,
   SUPPORT_ANSWER_HELP,
@@ -153,6 +154,7 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
   const params = useParams();
   const orgId = params.orgId ?? "";
   const requestId = params.requestId ?? "";
+  usePageTitle(SUPPORT_REQUEST_HEADING);
   useFocusHeading();
 
   const [phase, setPhase] = useState<Phase>({ kind: "hidden" });
@@ -365,9 +367,6 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {SUPPORT_REQUEST_HEADING}
-      </h1>
       <p className="m-0">
         <Link to="/support" className="text-sm text-primary-ink underline underline-offset-4">
           {SUPPORT_BACK_LABEL}

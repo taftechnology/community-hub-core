@@ -81,7 +81,7 @@ function routes(
 
 async function openPage(deps: Deps) {
   const view = renderAt(HASH, deps);
-  await screen.findByRole("heading", { level: 1, name: "Diocese One" });
+  await screen.findByRole("heading", { level: 2, name: "Diocese One" });
   await screen.findByRole("heading", { level: 2, name: "Communities" });
   return view;
 }

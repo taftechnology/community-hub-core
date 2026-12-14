@@ -14,6 +14,7 @@ import {
 import { useAuthState } from "./auth-state.js";
 import { kindLabel } from "./community-data.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import {
   DIRECTORY_COLUMN_COMMUNITIES,
   DIRECTORY_COLUMN_KIND,
@@ -113,6 +114,7 @@ export function Directory({ sessionClient: propSessionClient }: DirectoryProps =
   const sessionClient = propSessionClient ?? auth.sessionClient;
   const { ended, communityCaps } = auth;
   const navigate = useNavigate();
+  usePageTitle(DIRECTORY_HEADING);
   useFocusHeading();
 
   const [state, setState] = useState<DirectoryState>({ status: "loading" });
@@ -151,13 +153,7 @@ export function Directory({ sessionClient: propSessionClient }: DirectoryProps =
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <h1
-          tabIndex={-1}
-          className="text-2xl font-bold tracking-tight text-foreground outline-none"
-        >
-          {DIRECTORY_HEADING}
-        </h1>
+      <div className="flex flex-wrap items-center justify-end gap-4">
         {communityCaps?.create === true && (
           <Button type="button" onClick={() => void navigate("/communities/new")}>
             {DIRECTORY_NEW_COMMUNITY_LABEL}

@@ -561,14 +561,67 @@ describe("Shell sidebar", () => {
     });
   });
 
-  it("shows the role names in the header, joined", async () => {
-    renderAt("#/", navWith({ roles: ["platform_admin", "platform_security"] }));
+  it.each([
+    [
+      ["platform_admin", "platform_support", "platform_security"],
+      "Platform admin, support, security",
+    ],
+    [
+      ["platform_security", "platform_admin", "platform_support"],
+      "Platform admin, support, security",
+    ],
+    [["platform_admin", "platform_security"], "Platform admin, security"],
+    [["platform_support", "platform_security"], "Platform support, security"],
+    [["platform_admin"], OPERATORS_ROLE_NAMES["platform_admin"]],
+    [["platform_security"], OPERATORS_ROLE_NAMES["platform_security"]],
+  ])("shows the roles %j in the header badge as %s", async (roles, expected) => {
+    renderAt("#/", navWith({ roles }));
     await screen.findByRole("heading", { level: 1, name: "Directory" });
-    const expected = [
-      OPERATORS_ROLE_NAMES["platform_admin"],
-      OPERATORS_ROLE_NAMES["platform_security"],
-    ].join(", ");
-    expect(screen.getByText(expected)).not.toBeNull();
+    const header = screen.getByRole("banner");
+    const badge = within(header).getByText(expected as string);
+    expect(badge.getAttribute("data-slot")).toBe("status-badge");
+    expect(badge.getAttribute("data-tone")).toBe("info");
+    expect(badge.querySelector("svg")).not.toBeNull();
+  });
+
+  it("puts the screen title, the only h1, in the top bar and keeps Sign out with its icon", async () => {
+    renderAt("#/community-types", navWith({ roles: ["platform_admin"] }));
+    const h1 = await screen.findByRole("heading", { level: 1, name: "Community types" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
+    const header = screen.getByRole("banner");
+    expect(header.contains(h1)).toBe(true);
+    const signOut = within(header).getByRole("button", { name: SIGN_OUT_BUTTON_LABEL });
+    expect(signOut.querySelector("svg")).not.toBeNull();
+  });
+
+  it("makes Menu an icon button whose name is Menu", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"] }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const menu = screen.getByRole("button", { name: MENU_BUTTON_LABEL });
+    expect(menu.querySelector("svg")).not.toBeNull();
+    expect(menu.textContent).toBe("");
+    expect(menu.getAttribute("aria-label")).toBe(MENU_BUTTON_LABEL);
+  });
+
+  it("shows an icon before every sidebar label", async () => {
+    renderAt("#/", navWith({ roles: ALL_ROLES, supportRequests: true }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+    const links = within(nav).getAllByRole("link");
+    expect(links).toHaveLength(8);
+    for (const link of links) {
+      expect(link.firstElementChild?.tagName.toLowerCase(), link.textContent ?? "").toBe("svg");
+      expect(link.firstElementChild?.getAttribute("aria-hidden")).toBe("true");
+    }
+  });
+
+  it("clears the title when a screen unmounts, so a signed-in screen never has two h1s", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"], supportRequests: true }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
+    fireEvent.click(within(nav).getByRole("link", { name: "Audit" }));
+    await screen.findByRole("heading", { level: 1, name: "Audit" });
+    expect(screen.getAllByRole("heading", { level: 1 })).toHaveLength(1);
   });
 
   it("opens the same sidebar in a drawer from Menu, and closes it on choosing an item", async () => {
@@ -613,20 +666,30 @@ describe("Shell sidebar", () => {
     });
   });
 
-  it("uses the wide container for the signed-in second-factor reset screen", async () => {
+  it("gives signed-in screens the full width, with no centred max-width box", async () => {
     renderAt("#/second-factor-reset", navWith({ roles: ["platform_security"] }));
-    await screen.findByRole("heading", { level: 1 });
-    const container = screen.getByRole("heading", { level: 1 }).closest("div.mx-auto");
-    expect(container).not.toBeNull();
-    expect(container?.className).not.toContain("max-w-lg");
+    const h1 = await screen.findByRole("heading", { level: 1 });
+    const main = screen.getByRole("main");
+    expect(main.className).toContain("px-6");
+    expect(main.className).toContain("pt-5");
+    expect(main.className).toContain("pb-8");
+    expect(main.querySelector(".mx-auto")).toBeNull();
+    expect(main.querySelector(".max-w-5xl")).toBeNull();
+    expect(h1.closest("div.mx-auto")).toBeNull();
   });
 
-  it("shows a short site title in the sidebar", async () => {
-    renderAt("#/", navWith({ roles: ["platform_admin"] }));
+  it("shows the full site title in the sidebar, allowed to wrap to two lines", async () => {
+    renderAt("#/", navWith({ roles: ALL_ROLES, supportRequests: true }));
     await screen.findByRole("heading", { level: 1, name: "Directory" });
     const nav = screen.getByRole("navigation", { name: SIDEBAR_LABEL });
-    expect(within(nav).getByText(SIDEBAR_SITE_TITLE)).not.toBeNull();
-    expect(SIDEBAR_SITE_TITLE).toBe("Operations");
+    const title = within(nav).getByText(SIDEBAR_SITE_TITLE);
+    expect(SIDEBAR_SITE_TITLE).toBe("Community Hub operations");
+    expect(title.className).toContain("line-clamp-2");
+    const headings = [...nav.querySelectorAll("[data-slot='nav-heading']")];
+    expect(headings.map((h) => h.textContent)).toEqual(["Communities", "Support", "Access"]);
+    for (const heading of headings) {
+      expect(heading.className).not.toContain("uppercase");
+    }
   });
 
   it("passes axe with the drawer open", async () => {

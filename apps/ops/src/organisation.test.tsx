@@ -19,6 +19,7 @@ import {
   OPERATORS_COPY_LABEL,
   ORGANISATION_LOAD_ERROR_MESSAGE,
   ORGANISATION_NAME_LABEL,
+  ORGANISATION_HEADING,
   ORGANISATION_NOT_FOUND_MESSAGE,
   ORGANISATION_SAVE_LABEL,
   ORGANISATION_TERM_ID,
@@ -142,7 +143,7 @@ function ok(body: unknown) {
 
 async function openPage(deps: ReturnType<typeof stubDeps>, heading = "Diocese One") {
   const view = renderAt(HASH, deps);
-  await screen.findByRole("heading", { level: 1, name: heading });
+  await screen.findByRole("heading", { level: 2, name: heading });
   await screen.findByRole("heading", { level: 2, name: "Communities" });
   return view;
 }
@@ -172,13 +173,23 @@ describe("Organisation screen", () => {
       renderAt(HASH, deps);
       await screen.findByRole("status");
       release(new Response(JSON.stringify(detail([mary, john])), { status: 200 }));
-      await screen.findByRole("heading", { level: 1, name: "Diocese One" });
+      await screen.findByRole("heading", { level: 2, name: "Diocese One" });
 
       const call = callsTo(deps, GET)[0]!;
       expect(call.body).toEqual({ organisationId: ORG_ID });
       expect(call.url).toBe(GET);
       expect(screen.getByText(KIND_SEVERAL_LABEL)).not.toBeNull();
       expect(screen.getByText("diocese-one")).not.toBeNull();
+    });
+
+    it("titles the screen Organisation as its only h1 and shows the name as an h2", async () => {
+      const deps = stubDeps(routes(ok(detail([mary]))));
+      await openPage(deps);
+
+      const h1s = screen.getAllByRole("heading", { level: 1 });
+      expect(h1s).toHaveLength(1);
+      expect(h1s[0]?.textContent).toBe(ORGANISATION_HEADING);
+      expect(screen.getByRole("heading", { level: 2, name: "Diocese One" })).not.toBeNull();
     });
 
     it("shows the organisation ID in the details, short on screen and in full on a copy button", async () => {
@@ -213,7 +224,7 @@ describe("Organisation screen", () => {
       const alert = await screen.findByRole("alert");
       expect(alert.textContent).toBe(ORGANISATION_LOAD_ERROR_MESSAGE);
       fireEvent.click(screen.getByRole("button", { name: TRY_AGAIN_BUTTON_LABEL }));
-      await screen.findByRole("heading", { level: 1, name: "Diocese One" });
+      await screen.findByRole("heading", { level: 2, name: "Diocese One" });
     });
 
     it("shows a community from before names existed by its slug, with No name yet", async () => {
@@ -263,7 +274,7 @@ describe("Organisation screen", () => {
         organisationId: ORG_ID,
         name: "Diocese Renamed",
       });
-      await screen.findByRole("heading", { level: 1, name: "Diocese Renamed" });
+      await screen.findByRole("heading", { level: 2, name: "Diocese Renamed" });
     });
 
     it("sends only what changed for a community, and says a type change keeps the pack", async () => {

@@ -21,6 +21,7 @@ import {
 
 import { useAuthState } from "./auth-state.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import {
   GENERIC_ERROR_MESSAGE,
   SUPPORT_CATEGORY_LABELS,
@@ -115,6 +116,7 @@ const columns: DataTableColumn<OpsSupportRequestRow>[] = [
 export function SupportInbox() {
   const { sessionClient, ended } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(SUPPORT_HEADING);
   useFocusHeading();
 
   const [filter, setFilter] = useState<StatusFilter>("open");
@@ -248,10 +250,6 @@ export function SupportInbox() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {SUPPORT_HEADING}
-      </h1>
-
       <div className="min-w-0 rounded-lg border border-border bg-card">
         <div className="flex flex-col gap-4 border-b border-border px-4 pt-2 pb-4">
           <Tabs

@@ -15,6 +15,7 @@ import {
 import { useAuthState } from "./auth-state.js";
 import { isCommunityTypeList, packOptions, type CommunityType } from "./community-data.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import {
   COMMUNITY_TYPES_ADD_HEADING,
   COMMUNITY_TYPES_ADD_LABEL,
@@ -57,6 +58,7 @@ type State =
 export function CommunityTypes() {
   const { sessionClient, ended, communityCaps } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(COMMUNITY_TYPES_HEADING);
   useFocusHeading();
   const { notice, say, noticeId, noticeRef } = useNotice();
 
@@ -175,9 +177,6 @@ export function CommunityTypes() {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {COMMUNITY_TYPES_HEADING}
-      </h1>
       <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
       {state.status === "loading" && (
         <p role="status" className="text-sm text-muted-foreground">

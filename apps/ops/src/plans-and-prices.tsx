@@ -33,6 +33,7 @@ import {
 import { formatDate } from "./dates.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { usePageTitle } from "./page-title.js";
 import { GstSettings } from "./gst-settings.js";
 import {
   AMOUNT_HINT,
@@ -132,6 +133,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
   const { sessionClient, ended, canEditBilling } = useAuthState();
   const canEdit = canEditBilling === true;
   const navigate = useNavigate();
+  usePageTitle(PRICES_HEADING);
   useFocusHeading();
   const { notice, say, noticeId, noticeRef } = useNotice();
   const { pending, write } = useBillingWriter(sessionClient, deps);
@@ -450,9 +452,6 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <h1 tabIndex={-1} className="text-2xl font-bold tracking-tight text-foreground outline-none">
-        {PRICES_HEADING}
-      </h1>
       <p className="m-0 text-sm text-muted-foreground">{PRICES_INTRO_MESSAGE}</p>
       <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
 

@@ -5,6 +5,7 @@ import { Alert, Button, ConfirmDialog, Field, Input, Panel } from "@community-hu
 import { useAuthState } from "./auth-state.js";
 import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
+import { focusPageTitle, usePageTitle } from "./page-title.js";
 import { errorCode, issuedCode, looksLikeAddress, TICKET_PATTERN } from "./operator-form.js";
 import {
   BEFORE_YOU_START_HEADING,
@@ -59,6 +60,7 @@ export type SetupCodeProps = {
 export function SetupCode({ deps }: SetupCodeProps) {
   const { sessionClient, ended } = useAuthState();
   const navigate = useNavigate();
+  usePageTitle(SETUP_HEADING);
   useFocusHeading();
 
   const [email, setEmail] = useState("");
@@ -73,7 +75,6 @@ export function SetupCode({ deps }: SetupCodeProps) {
   const codeRef = useRef<HTMLDivElement>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const ticketRef = useRef<HTMLInputElement>(null);
-  const headingRef = useRef<HTMLHeadingElement>(null);
   const counter = useRef(0);
   const running = useRef(false);
 
@@ -133,7 +134,7 @@ export function SetupCode({ deps }: SetupCodeProps) {
 
   const hideCode = () => {
     setCode(undefined);
-    headingRef.current?.focus();
+    focusPageTitle();
   };
 
   const runIssue = async () => {
@@ -277,13 +278,6 @@ export function SetupCode({ deps }: SetupCodeProps) {
 
   return (
     <div className="flex flex-col gap-4">
-      <h1
-        ref={headingRef}
-        tabIndex={-1}
-        className="text-2xl font-bold tracking-tight text-foreground outline-none"
-      >
-        {SETUP_HEADING}
-      </h1>
       <p className="text-sm text-muted-foreground">{SETUP_INTRO_MESSAGE}</p>
       {notice && (
         <Alert

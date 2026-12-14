@@ -336,10 +336,12 @@ describe("Plans and prices: reading", () => {
       expect(screen.queryByRole("button", { name: new RegExp(name) })).toBeNull();
     }
     // The shell's Menu and Sign out are the only buttons left.
-    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual([
-      "Menu",
-      "Sign out",
-    ]);
+    // Menu is an icon button now, so it is read by its accessible name.
+    expect(
+      screen
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label") ?? button.textContent),
+    ).toEqual(["Menu", "Sign out"]);
   });
 
   it("shows platform_support the empty state without Create a price", async () => {

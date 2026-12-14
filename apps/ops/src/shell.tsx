@@ -8,7 +8,27 @@ import {
   useLocation,
   useParams,
 } from "react-router";
-import { Alert, AppShell, AppSidebar, Button, Drawer, type SidebarItem } from "@community-hub/ui";
+import {
+  ClipboardList,
+  CircleHelp,
+  Columns3,
+  Folder,
+  KeyRound,
+  Lock,
+  LogOut,
+  Menu,
+  Shield,
+  Tag,
+} from "lucide-react";
+import {
+  Alert,
+  AppShell,
+  AppSidebar,
+  Button,
+  Drawer,
+  StatusBadge,
+  type SidebarItem,
+} from "@community-hub/ui";
 
 import { createApi } from "./api.js";
 import {
@@ -30,6 +50,7 @@ import {
   NAV_DIRECTORY_LABEL,
   OPERATORS_HEADING,
   OPERATORS_ROLE_NAMES,
+  ROLE_BADGE_PREFIX,
   PRICES_HEADING,
   RESET_HEADING,
   SESSION_ENDED_MESSAGE,
@@ -57,6 +78,7 @@ import { Audit } from "./audit.js";
 import { PlansAndPrices } from "./plans-and-prices.js";
 import { SupportInbox } from "./support-inbox.js";
 import { SupportRequest } from "./support-request.js";
+import { PageTitleProvider } from "./page-title.js";
 
 function DirectoryRoute() {
   const { status } = useAuthState();
@@ -168,8 +190,21 @@ function rolesFrom(body: unknown): string[] {
   return Array.isArray(roles) ? roles.filter((r): r is string => typeof r === "string") : [];
 }
 
+const ROLE_ORDER = ["platform_admin", "platform_support", "platform_security"];
+
+// The roles in the header badge, in one fixed order. The first is named in full and the rest drop the
+// shared "Platform" word: "Platform admin, support, security". One role shows its full name.
 function roleNames(roles: readonly string[]): string {
-  return roles.map((role) => OPERATORS_ROLE_NAMES[role] ?? role).join(", ");
+  const known = ROLE_ORDER.filter((role) => roles.includes(role));
+  const unknown = roles.filter((role) => !ROLE_ORDER.includes(role));
+  return [...known, ...unknown]
+    .map((role, index) => {
+      const name = OPERATORS_ROLE_NAMES[role] ?? role;
+      return index > 0 && name.startsWith(ROLE_BADGE_PREFIX)
+        ? name.slice(ROLE_BADGE_PREFIX.length)
+        : name;
+    })
+    .join(", ");
 }
 
 // The item that is current for a path: a screen reached from a list keeps that list's item.
@@ -373,6 +408,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   const [billingCaps, setBillingCaps] = useState<BillingCaps | undefined>(undefined);
   const [canViewSupport, setCanViewSupport] = useState<boolean | undefined>(undefined);
   const [roles, setRoles] = useState<string[] | undefined>(undefined);
+  const [pageTitle, setPageTitle] = useState<string | undefined>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [isSignOutPending, setIsSignOutPending] = useState(false);
   const location = useLocation();
@@ -536,6 +572,8 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     ],
   );
 
+  const pageTitleValue = useMemo(() => ({ title: pageTitle, setTitle: setPageTitle }), [pageTitle]);
+
   const checking =
     (status === "unknown" || status === "checking") && location.pathname !== "/enrol";
   const showOutlet =
@@ -543,12 +581,19 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     location.pathname === "/enrol";
 
   const items: SidebarItem[] = [
-    { id: "directory", label: NAV_DIRECTORY_LABEL, href: "/", heading: "Communities" },
+    {
+      id: "directory",
+      label: NAV_DIRECTORY_LABEL,
+      href: "/",
+      heading: "Communities",
+      icon: <Folder className="size-4 shrink-0" aria-hidden="true" />,
+    },
     {
       id: "community-types",
       label: COMMUNITY_TYPES_HEADING,
       href: "/community-types",
       heading: "Communities",
+      icon: <Columns3 className="size-4 shrink-0" aria-hidden="true" />,
     },
     ...(billingCaps?.view === true
       ? [
@@ -557,11 +602,20 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
             label: PRICES_HEADING,
             href: "/billing/prices",
             heading: "Communities" as const,
+            icon: <Tag className="size-4 shrink-0" aria-hidden="true" />,
           },
         ]
       : []),
     ...(canViewSupport === true
-      ? [{ id: "support", label: SUPPORT_NAV_LABEL, href: "/support", heading: "Support" as const }]
+      ? [
+          {
+            id: "support",
+            label: SUPPORT_NAV_LABEL,
+            href: "/support",
+            heading: "Support" as const,
+            icon: <CircleHelp className="size-4 shrink-0" aria-hidden="true" />,
+          },
+        ]
       : []),
     ...(canResetSecondFactor === true
       ? [
@@ -570,6 +624,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
             label: RESET_HEADING,
             href: "/second-factor-reset",
             heading: "Support" as const,
+            icon: <KeyRound className="size-4 shrink-0" aria-hidden="true" />,
           },
         ]
       : []),
@@ -580,6 +635,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
             label: SETUP_HEADING,
             href: "/second-factor-setup-code",
             heading: "Support" as const,
+            icon: <Lock className="size-4 shrink-0" aria-hidden="true" />,
           },
         ]
       : []),
@@ -590,11 +646,20 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
             label: OPERATORS_HEADING,
             href: "/operators",
             heading: "Access" as const,
+            icon: <Shield className="size-4 shrink-0" aria-hidden="true" />,
           },
         ]
       : []),
     ...(operatorCaps?.audit === true
-      ? [{ id: "audit", label: AUDIT_HEADING, href: "/audit", heading: "Access" as const }]
+      ? [
+          {
+            id: "audit",
+            label: AUDIT_HEADING,
+            href: "/audit",
+            heading: "Access" as const,
+            icon: <ClipboardList className="size-4 shrink-0" aria-hidden="true" />,
+          },
+        ]
       : []),
   ];
   const activeId = activeIdFor(location.pathname);
@@ -607,12 +672,15 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       siteTitle={SIDEBAR_SITE_TITLE}
       label={SIDEBAR_LABEL}
       showGroupHeadings
+      sentenceCaseHeadings
+      wrapSiteTitle
       renderLink={(item, props) => (
         <Link
           to={item.href!}
           {...props}
           {...(inDrawer ? { onClick: () => setDrawerOpen(false) } : {})}
         >
+          {item.icon}
           {item.label}
         </Link>
       )}
@@ -622,25 +690,37 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   const roleText = roles !== undefined && roles.length > 0 ? roleNames(roles) : "";
 
   const topBar = (
-    <header className="flex min-h-(--ch-size-top-bar) items-center gap-3 border-b border-border bg-background px-4 py-2">
+    <header className="flex min-h-(--ch-size-top-bar) flex-wrap items-center gap-3 border-b border-border bg-card px-6 py-2">
       <Button
         type="button"
         variant="outline"
-        size="sm"
+        size="icon"
         className="lg:hidden"
+        aria-label={MENU_BUTTON_LABEL}
         aria-expanded={drawerOpen}
         onClick={() => setDrawerOpen(true)}
       >
-        {MENU_BUTTON_LABEL}
+        <Menu aria-hidden="true" />
       </Button>
-      <span className="ml-auto truncate text-sm text-muted-foreground">{roleText}</span>
-      <Button
-        type="button"
-        variant="outline"
-        size="sm"
-        disabled={isSignOutPending}
-        onClick={handleSignOut}
-      >
+      <div className="min-w-0 flex-1">
+        {pageTitle !== undefined && (
+          <h1
+            key={location.pathname}
+            tabIndex={-1}
+            className="m-0 truncate text-xl font-bold tracking-tight text-foreground outline-none"
+          >
+            {pageTitle}
+          </h1>
+        )}
+      </div>
+      {roleText !== "" && (
+        <StatusBadge tone="info">
+          <Shield className="size-3.5 shrink-0" aria-hidden="true" />
+          {roleText}
+        </StatusBadge>
+      )}
+      <Button type="button" variant="outline" disabled={isSignOutPending} onClick={handleSignOut}>
+        <LogOut aria-hidden="true" />
         {SIGN_OUT_BUTTON_LABEL}
       </Button>
     </header>
@@ -660,11 +740,16 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   if (status === "signed-in") {
     return (
       <AuthProvider value={authValue}>
-        <AppShell sidebar={sidebar(false)} topBar={topBar} drawer={drawer}>
-          <div className="mx-auto w-full max-w-5xl">
+        <PageTitleProvider value={pageTitleValue}>
+          <AppShell
+            sidebar={sidebar(false)}
+            topBar={topBar}
+            drawer={drawer}
+            mainClassName="px-6 pt-5 pb-8 lg:px-6 lg:pt-5 lg:pb-8"
+          >
             <Outlet />
-          </div>
-        </AppShell>
+          </AppShell>
+        </PageTitleProvider>
       </AuthProvider>
     );
   }
