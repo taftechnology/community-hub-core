@@ -12,6 +12,7 @@ import {
   GST_BASIS_FIELD_LABEL,
   GST_BASIS_INCLUSIVE_OPTION,
   GST_CHANGE_LABEL,
+  GST_DESCRIPTION,
   GST_CHANGED_MESSAGE,
   GST_DIALOG_DESCRIPTION,
   GST_DIALOG_TITLE,
@@ -139,6 +140,7 @@ export function GstSettings({ deps, say, endSession, onBasis }: GstSettingsProps
   return (
     <Panel
       title={GST_HEADING}
+      description={GST_DESCRIPTION}
       actions={
         canEdit && state.status === "loaded" ? (
           <Button

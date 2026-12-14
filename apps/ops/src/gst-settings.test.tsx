@@ -16,6 +16,7 @@ import {
   GST_BASIS_FIELD_LABEL,
   GST_CHANGE_LABEL,
   GST_CHANGED_MESSAGE,
+  GST_DESCRIPTION,
   GST_DIALOG_TITLE,
   GST_EXCLUSIVE_WORDS,
   GST_HEADING,
@@ -90,6 +91,12 @@ describe("GST settings", () => {
     expect(gst.getByText("10%")).not.toBeNull();
     expect(gst.getByText(GST_EXCLUSIVE_WORDS)).not.toBeNull();
     expect(callsTo(deps, BILLING_PATHS.settingsGet)[0]!.body).toEqual({});
+  });
+
+  it("describes the panel in its head", async () => {
+    await openPage(stubDeps(pricesRoutes(adminMe)));
+    const head = (await waitForData()).querySelector("[data-slot=panel-head]") as HTMLElement;
+    expect(within(head).getByText(GST_DESCRIPTION)).not.toBeNull();
   });
 
   async function waitForData(): Promise<HTMLElement> {

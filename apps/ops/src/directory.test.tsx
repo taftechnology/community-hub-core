@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  DIRECTORY_ACTIVE_LABEL,
   DIRECTORY_COLUMN_COMMUNITIES,
   DIRECTORY_COLUMN_KIND,
   DIRECTORY_COLUMN_ORGANISATION,
@@ -11,12 +12,14 @@ import {
   DIRECTORY_COLUMN_TYPE,
   DIRECTORY_EMPTY_MESSAGE,
   DIRECTORY_FORBIDDEN_MESSAGE,
+  DIRECTORY_INTRO_MESSAGE,
   DIRECTORY_LOAD_ERROR_MESSAGE,
   DIRECTORY_LOADING_MESSAGE,
   DIRECTORY_NEW_COMMUNITY_LABEL,
   DIRECTORY_NO_MATCH_MESSAGE,
   DIRECTORY_NO_NAME_MESSAGE,
   DIRECTORY_SEARCH_LABEL,
+  DIRECTORY_SEARCH_PLACEHOLDER,
   DIRECTORY_STAT_COMMUNITIES_LABEL,
   DIRECTORY_STAT_ORGANISATIONS_LABEL,
   DIRECTORY_STAT_SUSPENDED_LABEL,
@@ -317,6 +320,76 @@ describe("Directory screen", () => {
     renderAt("#/", supportDeps);
     await screen.findByRole("table");
     expect(screen.queryByRole("button", { name: DIRECTORY_NEW_COMMUNITY_LABEL })).toBeNull();
+  });
+
+  it("puts the organisation count and New community in the list card header", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": adminMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    const table = await screen.findByRole("table");
+    const heading = screen.getByRole("heading", { level: 2, name: "Organisations (2)" });
+    const card = heading.closest("section");
+    expect(card).not.toBeNull();
+    expect(card?.contains(table)).toBe(true);
+    const head = card?.querySelector("[data-slot='panel-head']");
+    expect(
+      within(head as HTMLElement).getByRole("button", { name: DIRECTORY_NEW_COMMUNITY_LABEL }),
+    ).not.toBeNull();
+    // One New community button only, and it is not above the cards.
+    expect(screen.getAllByRole("button", { name: DIRECTORY_NEW_COMMUNITY_LABEL })).toHaveLength(1);
+    expect(screen.getByText(DIRECTORY_INTRO_MESSAGE)).not.toBeNull();
+  });
+
+  it("gives each stat card an icon tile and a tone", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    const tones = new Map([
+      [DIRECTORY_STAT_ORGANISATIONS_LABEL, "teal"],
+      [DIRECTORY_STAT_COMMUNITIES_LABEL, "blue"],
+      [DIRECTORY_STAT_SUSPENDED_LABEL, "rose"],
+    ]);
+    for (const [label, tone] of tones) {
+      const icon = screen
+        .getByRole("group", { name: label })
+        .querySelector("[data-slot='stat-card-icon']");
+      expect(icon?.getAttribute("data-tone")).toBe(tone);
+      expect(icon?.querySelector("svg")).not.toBeNull();
+    }
+  });
+
+  it("names the search field and the two selects without visible labels", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    const search = screen.getByRole("searchbox", { name: DIRECTORY_SEARCH_LABEL });
+    expect(search.getAttribute("placeholder")).toBe(DIRECTORY_SEARCH_PLACEHOLDER);
+    expect(screen.getByRole("combobox", { name: DIRECTORY_TYPE_FILTER_LABEL })).not.toBeNull();
+    expect(screen.getByRole("combobox", { name: DIRECTORY_STATUS_FILTER_LABEL })).not.toBeNull();
+    expect(document.querySelector("label")).toBeNull();
+  });
+
+  it("shows Active and Suspended status badges with icons", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": signedInMe,
+      "GET /v1/ops/directory": { status: 200, body: sampleDirectory },
+    });
+    renderAt("#/", deps);
+    const table = await screen.findByRole("table");
+    const active = within(table).getByText(DIRECTORY_ACTIVE_LABEL);
+    expect(active.getAttribute("data-tone")).toBe("success");
+    expect(active.querySelector("svg")).not.toBeNull();
+    const suspended = within(table).getByText(DIRECTORY_SUSPENDED_LABEL);
+    expect(suspended.getAttribute("data-tone")).toBe("danger");
+    expect(suspended.querySelector("svg")).not.toBeNull();
   });
 
   it("truncated: true shows the notice", async () => {

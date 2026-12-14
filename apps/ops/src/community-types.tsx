@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
+import { Plus } from "lucide-react";
 import {
   Alert,
   Button,
@@ -17,6 +18,7 @@ import { isCommunityTypeList, packOptions, type CommunityType } from "./communit
 import { useFocusHeading } from "./focus.js";
 import { usePageTitle } from "./page-title.js";
 import {
+  COMMUNITY_TYPES_ADD_DESCRIPTION,
   COMMUNITY_TYPES_ADD_HEADING,
   COMMUNITY_TYPES_ADD_LABEL,
   COMMUNITY_TYPES_ADDED_MESSAGE,
@@ -25,6 +27,8 @@ import {
   COMMUNITY_TYPES_COLUMN_LABEL,
   COMMUNITY_TYPES_COLUMN_PACK,
   COMMUNITY_TYPES_HEADING,
+  COMMUNITY_TYPES_INTRO_MESSAGE,
+  communityTypesListHeading,
   COMMUNITY_TYPES_KEY_HINT,
   COMMUNITY_TYPES_KEY_INVALID_MESSAGE,
   COMMUNITY_TYPES_KEY_LABEL,
@@ -104,12 +108,17 @@ export function CommunityTypes() {
   const types = state.status === "loaded" ? state.types : [];
   const canAdd = communityCaps?.manageTypes === true;
   const columns: DataTableColumn<CommunityType>[] = [
-    { key: "key", header: COMMUNITY_TYPES_COLUMN_KEY, primary: true, render: (type) => type.key },
+    {
+      key: "key",
+      header: COMMUNITY_TYPES_COLUMN_KEY,
+      primary: true,
+      render: (type) => <span className="font-mono">{type.key}</span>,
+    },
     { key: "label", header: COMMUNITY_TYPES_COLUMN_LABEL, render: (type) => type.label },
     {
       key: "pack",
       header: COMMUNITY_TYPES_COLUMN_PACK,
-      render: (type) => type.defaultVerticalPack,
+      render: (type) => <span className="font-mono">{type.defaultVerticalPack}</span>,
     },
     { key: "count", header: COMMUNITY_TYPES_COLUMN_COUNT, render: (type) => type.communityCount },
   ];
@@ -176,7 +185,8 @@ export function CommunityTypes() {
   };
 
   return (
-    <div className="flex flex-col gap-6">
+    <div className="flex flex-col gap-4">
+      <p className="m-0 max-w-3xl text-sm text-muted-foreground">{COMMUNITY_TYPES_INTRO_MESSAGE}</p>
       <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
       {state.status === "loading" && (
         <p role="status" className="text-sm text-muted-foreground">
@@ -202,9 +212,13 @@ export function CommunityTypes() {
         </div>
       )}
       {state.status !== "loading" && (state.status === "loaded" || canAdd) && (
-        <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,1fr)_22rem]">
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]">
           {state.status === "loaded" && (
-            <Panel className={canAdd ? "" : "lg:col-span-2"}>
+            <Panel
+              flush
+              title={communityTypesListHeading(state.types.length)}
+              className={canAdd ? "" : "lg:col-span-2"}
+            >
               {state.types.length === 0 ? (
                 <EmptyState message={NO_COMMUNITY_TYPES_MESSAGE} />
               ) : (
@@ -220,6 +234,7 @@ export function CommunityTypes() {
           {canAdd && (
             <Panel
               title={COMMUNITY_TYPES_ADD_HEADING}
+              description={COMMUNITY_TYPES_ADD_DESCRIPTION}
               className={state.status === "loaded" ? "" : "max-w-xl lg:col-span-2"}
             >
               <form
@@ -269,6 +284,7 @@ export function CommunityTypes() {
                 </Field>
                 <div>
                   <Button type="submit" disabled={isPending}>
+                    <Plus aria-hidden="true" />
                     {COMMUNITY_TYPES_ADD_LABEL}
                   </Button>
                 </div>

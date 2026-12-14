@@ -321,6 +321,13 @@ describe("Plans and prices: reading", () => {
     const head = panel.querySelector("[data-slot=panel-head]") as HTMLElement;
     expect(within(head).getByRole("button", { name: TAG_PRICES_LABEL })).not.toBeNull();
     expect(within(head).getByRole("button", { name: SYNC_BUTTON_LABEL })).not.toBeNull();
+    // Each header button carries its icon.
+    expect(
+      within(head).getByRole("button", { name: TAG_PRICES_LABEL }).querySelector("svg"),
+    ).not.toBeNull();
+    expect(
+      within(head).getByRole("button", { name: SYNC_BUTTON_LABEL }).querySelector("svg"),
+    ).not.toBeNull();
   });
 
   it("shows platform_support the table and no edit control", async () => {

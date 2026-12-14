@@ -239,6 +239,11 @@ export const DIRECTORY_NO_MATCH_MESSAGE = "No communities match the filters.";
 export const DIRECTORY_NO_NAME_MESSAGE = "No name yet";
 export const DIRECTORY_SUSPENDED_LABEL = "Suspended";
 export const DIRECTORY_SEARCH_LABEL = "Search";
+export const DIRECTORY_SEARCH_PLACEHOLDER = "Search by organisation or community name or slug";
+export const DIRECTORY_INTRO_MESSAGE =
+  "Every organisation and community in the Australian region. Names and slugs only: the ops console never shows people's details.";
+export const DIRECTORY_ACTIVE_LABEL = "Active";
+export const directoryListHeading = (count: number): string => `Organisations (${count})`;
 export const DIRECTORY_STAT_ORGANISATIONS_LABEL = "Organisations";
 export const DIRECTORY_STAT_COMMUNITIES_LABEL = "Communities";
 export const DIRECTORY_STAT_SUSPENDED_LABEL = "Suspended communities";
@@ -319,6 +324,10 @@ export const ORGANISATION_TERM_SLUG = "Slug";
 export const ORGANISATION_TERM_KIND = "Kind";
 export const ORGANISATION_TERM_REGION = "Region";
 export const ORGANISATION_COMMUNITIES_HEADING = "Communities";
+export const organisationCommunitiesHeading = (count: number): string => `Communities (${count})`;
+export const ORGANISATION_DETAILS_HEADING = "Details";
+export const ORGANISATION_COPY_SLUG_LABEL = "Copy slug";
+export const ORGANISATION_SLUG_COPIED_MESSAGE = "Slug copied.";
 export const ORGANISATION_EDIT_HEADING = "Edit";
 export const ORGANISATION_NAME_LABEL = "Organisation name";
 export const ORGANISATION_SAVE_LABEL = "Save organisation";
@@ -392,6 +401,10 @@ export const COMMUNITY_TYPES_COLUMN_LABEL = "Label";
 export const COMMUNITY_TYPES_COLUMN_PACK = "Default pack";
 export const COMMUNITY_TYPES_COLUMN_COUNT = "Communities";
 export const COMMUNITY_TYPES_ADD_HEADING = "Add a type";
+export const COMMUNITY_TYPES_ADD_DESCRIPTION = "Platform admin only.";
+export const COMMUNITY_TYPES_INTRO_MESSAGE =
+  "A community type sets which vertical pack a new community starts with. Types can be added but not renamed here.";
+export const communityTypesListHeading = (count: number): string => `Types (${count})`;
 export const COMMUNITY_TYPES_KEY_LABEL = "Key";
 export const COMMUNITY_TYPES_KEY_HINT =
   "Lower-case letters, digits and dashes, starting with a letter";
@@ -575,6 +588,8 @@ export const RECORD_DONE_MESSAGE = "Done. The console now records Stripe's price
 export const RECORD_CURRENT_MESSAGE = "The console already records that price.";
 
 export const GST_HEADING = "GST settings";
+export const GST_DESCRIPTION =
+  "Applies to new subscriptions. Existing ones keep their rate until you apply it on each organisation's page.";
 export const GST_LOADING_MESSAGE = "Loading GST settings.";
 export const GST_LOAD_ERROR_MESSAGE = "Could not load the GST settings.";
 export const GST_NOT_SET_MESSAGE = "No GST settings yet.";

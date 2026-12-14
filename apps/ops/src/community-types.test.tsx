@@ -3,6 +3,7 @@ import axe from "axe-core";
 import { afterEach, describe, expect, it } from "vitest";
 
 import {
+  COMMUNITY_TYPES_ADD_DESCRIPTION,
   COMMUNITY_TYPES_ADD_HEADING,
   COMMUNITY_TYPES_ADD_LABEL,
   COMMUNITY_TYPES_ADDED_MESSAGE,
@@ -11,6 +12,7 @@ import {
   COMMUNITY_TYPES_COLUMN_LABEL,
   COMMUNITY_TYPES_COLUMN_PACK,
   COMMUNITY_TYPES_HEADING,
+  COMMUNITY_TYPES_INTRO_MESSAGE,
   COMMUNITY_TYPES_KEY_INVALID_MESSAGE,
   COMMUNITY_TYPES_KEY_LABEL,
   COMMUNITY_TYPES_KEY_TAKEN_MESSAGE,
@@ -106,6 +108,21 @@ describe("Community types screen", () => {
     expect(
       within(addPanel as HTMLElement).getByLabelText(COMMUNITY_TYPES_KEY_LABEL),
     ).not.toBeNull();
+  });
+
+  it("titles the list with its count and describes Add a type", async () => {
+    await open(stubDeps(routes({ status: 200, body: types })));
+    await screen.findByRole("table");
+    expect(
+      screen.getByRole("heading", { level: 2, name: `Types (${types.length})` }),
+    ).not.toBeNull();
+    expect(screen.getByText(COMMUNITY_TYPES_INTRO_MESSAGE)).not.toBeNull();
+    const add = screen.getByRole("heading", { level: 2, name: COMMUNITY_TYPES_ADD_HEADING });
+    expect(add.closest("[data-slot=panel-head]")?.textContent).toContain(
+      COMMUNITY_TYPES_ADD_DESCRIPTION,
+    );
+    const button = screen.getByRole("button", { name: COMMUNITY_TYPES_ADD_LABEL });
+    expect(button.querySelector("svg")).not.toBeNull();
   });
 
   it("shows loading, the empty message, and an error with Try again", async () => {

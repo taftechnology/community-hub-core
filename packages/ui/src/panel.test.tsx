@@ -110,4 +110,22 @@ describe("Panel", () => {
     rerender(<Panel actions={<button type="button">Action</button>} />);
     expect(actionButton.parentElement?.className).toContain("ml-auto");
   });
+
+  it("renders a description line under the title", () => {
+    const { container } = render(<Panel title="Add a type" description="Platform admin only." />);
+    const head = container.querySelector("[data-slot='panel-head']");
+    expect(head?.textContent).toContain("Platform admin only.");
+    expect(container.querySelector("[data-slot='panel-description']")?.textContent).toBe(
+      "Platform admin only.",
+    );
+  });
+
+  it("drops the body padding and gap when flush", () => {
+    const { container, rerender } = render(<Panel title="List" />);
+    const body = () => container.querySelector("[data-slot='panel-body']");
+    expect(body()?.className).toContain("p-4");
+    rerender(<Panel title="List" flush />);
+    expect(body()?.className).toContain("p-0");
+    expect(body()?.className).not.toContain("p-4");
+  });
 });

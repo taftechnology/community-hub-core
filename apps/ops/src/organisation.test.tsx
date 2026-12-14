@@ -17,7 +17,10 @@ import {
   NOTHING_TO_SAVE_MESSAGE,
   OPERATORS_COPIED_MESSAGE,
   OPERATORS_COPY_LABEL,
+  ORGANISATION_COPY_SLUG_LABEL,
+  ORGANISATION_DETAILS_HEADING,
   ORGANISATION_LOAD_ERROR_MESSAGE,
+  ORGANISATION_SLUG_COPIED_MESSAGE,
   ORGANISATION_NAME_LABEL,
   ORGANISATION_HEADING,
   ORGANISATION_NOT_FOUND_MESSAGE,
@@ -144,7 +147,7 @@ function ok(body: unknown) {
 async function openPage(deps: ReturnType<typeof stubDeps>, heading = "Diocese One") {
   const view = renderAt(HASH, deps);
   await screen.findByRole("heading", { level: 2, name: heading });
-  await screen.findByRole("heading", { level: 2, name: "Communities" });
+  await screen.findByRole("heading", { level: 2, name: /^Communities \(\d+\)$/ });
   return view;
 }
 
@@ -179,7 +182,52 @@ describe("Organisation screen", () => {
       expect(call.body).toEqual({ organisationId: ORG_ID });
       expect(call.url).toBe(GET);
       expect(screen.getByText(KIND_SEVERAL_LABEL)).not.toBeNull();
-      expect(screen.getByText("diocese-one")).not.toBeNull();
+      // The slug is in the name row and in Details.
+      expect(screen.getAllByText("diocese-one")).toHaveLength(2);
+    });
+
+    it("lays out the name row, Details and Communities as the canvas does", async () => {
+      const writeText = vi.fn().mockResolvedValue(undefined);
+      Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
+      const deps = stubDeps(routes(ok(detail([mary, john]))));
+      await openPage(deps);
+
+      // The name row: the name, a status badge with an icon, the slug in mono and Copy slug.
+      const name = screen.getByRole("heading", { level: 2, name: "Diocese One" });
+      const row = name.parentElement as HTMLElement;
+      const badge = within(row).getByText("Active");
+      expect(badge.getAttribute("data-tone")).toBe("success");
+      expect(badge.querySelector("svg")).not.toBeNull();
+      expect(within(row).getByText("diocese-one").className).toContain("font-mono");
+      const copy = within(row).getByRole("button", { name: ORGANISATION_COPY_SLUG_LABEL });
+      expect(copy.querySelector("svg")).not.toBeNull();
+      fireEvent.click(copy);
+      await waitFor(() => expect(writeText).toHaveBeenCalledWith("diocese-one"));
+      expect(await within(row).findByText(ORGANISATION_SLUG_COPIED_MESSAGE)).not.toBeNull();
+
+      // Details is a titled panel, and the count is in the Communities title.
+      expect(
+        screen.getByRole("heading", { level: 2, name: ORGANISATION_DETAILS_HEADING }),
+      ).not.toBeNull();
+      expect(screen.getByRole("heading", { level: 2, name: "Communities (2)" })).not.toBeNull();
+    });
+
+    it("shows an organisation as Suspended when every community is", async () => {
+      const deps = stubDeps(
+        routes(
+          ok(
+            detail([
+              { ...mary, suspendedAt: "2026-11-01T00:00:00.000Z", suspendedReason: "non_payment" },
+            ]),
+          ),
+        ),
+      );
+      await openPage(deps);
+      const row = screen.getByRole("heading", { level: 2, name: "Diocese One" })
+        .parentElement as HTMLElement;
+      const badge = within(row).getByText("Suspended");
+      expect(badge.getAttribute("data-tone")).toBe("danger");
+      expect(badge.querySelector("svg")).not.toBeNull();
     });
 
     it("titles the screen Organisation as its only h1 and shows the name as an h2", async () => {

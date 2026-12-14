@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import { useNavigate, useParams } from "react-router";
+import { CircleAlert, CircleCheck, Copy } from "lucide-react";
 import {
   Alert,
   Button,
@@ -61,7 +62,10 @@ import {
   OPERATORS_COPY_LABEL,
   ORGANISATION_BACK_LINK,
   ORGANISATION_HEADING,
-  ORGANISATION_COMMUNITIES_HEADING,
+  organisationCommunitiesHeading,
+  ORGANISATION_COPY_SLUG_LABEL,
+  ORGANISATION_SLUG_COPIED_MESSAGE,
+  ORGANISATION_DETAILS_HEADING,
   ORGANISATION_EDIT_HEADING,
   ORGANISATION_LOAD_ERROR_MESSAGE,
   ORGANISATION_NAME_LABEL,
@@ -104,6 +108,7 @@ import {
   UNSUSPEND_REVIEW_LABEL,
   UNSUSPENDED_DONE_MESSAGE,
   UNSUSPENDED_RESUMED_MESSAGE,
+  DIRECTORY_ACTIVE_LABEL,
   DIRECTORY_NO_NAME_MESSAGE,
   DIRECTORY_SUSPENDED_LABEL,
   suspendDialogDescription,
@@ -233,13 +238,11 @@ export function Organisation({ deps }: OrganisationProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <div className="flex flex-col gap-2">
-        <a href="#/" className="text-sm underline">
+      <div className="flex flex-col gap-3">
+        <a href="#/" className="text-sm text-primary-ink underline">
           {ORGANISATION_BACK_LINK}
         </a>
-        {state.status === "loaded" && (
-          <h2 className="m-0 text-xl font-semibold tracking-tight text-foreground">{title}</h2>
-        )}
+        {state.status === "loaded" && <NameRow detail={state.detail} title={title} />}
       </div>
       <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
       {state.status === "loading" && (
@@ -277,6 +280,50 @@ export function Organisation({ deps }: OrganisationProps) {
   );
 }
 
+function StatusIcon({ suspended }: { suspended: boolean }) {
+  return suspended ? (
+    <CircleAlert aria-hidden="true" className="size-3.5" />
+  ) : (
+    <CircleCheck aria-hidden="true" className="size-3.5" />
+  );
+}
+
+function CommunityStatusBadge({ suspended }: { suspended: boolean }) {
+  return (
+    <StatusBadge tone={suspended ? "danger" : "success"}>
+      <StatusIcon suspended={suspended} />
+      {suspended ? DIRECTORY_SUSPENDED_LABEL : DIRECTORY_ACTIVE_LABEL}
+    </StatusBadge>
+  );
+}
+
+// The organisation has no status of its own: it is suspended when it has communities and every one
+// of them is.
+function NameRow({ detail, title }: { detail: Detail; title: string }) {
+  const [copied, setCopied] = useState(false);
+  const suspended =
+    detail.communities.length > 0 && detail.communities.every((c) => c.suspendedAt !== null);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(detail.slug);
+      setCopied(true);
+    } catch {
+      // No clipboard: the slug stays on the screen to read.
+    }
+  };
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <h2 className="m-0 text-xl font-semibold tracking-tight text-foreground">{title}</h2>
+      {detail.communities.length > 0 && <CommunityStatusBadge suspended={suspended} />}
+      <span className="font-mono text-sm text-muted-foreground">{detail.slug}</span>
+      <Button type="button" variant="outline" size="sm" onClick={() => void copy()}>
+        <Copy aria-hidden="true" />
+        {copied ? ORGANISATION_SLUG_COPIED_MESSAGE : ORGANISATION_COPY_SLUG_LABEL}
+      </Button>
+    </div>
+  );
+}
+
 function Loaded({
   detail,
   shared,
@@ -294,36 +341,44 @@ function Loaded({
   const everyCommunitySuspended =
     detail.communities.length > 0 && detail.communities.every((c) => c.suspendedAt !== null);
 
+  const hasBilling = detail.billingCollection !== null || showBilling;
   return (
     <>
-      <Panel>
-        <DescriptionList
-          items={[
-            { term: ORGANISATION_TERM_ID, value: <OrganisationId id={detail.id} /> },
-            { term: ORGANISATION_TERM_SLUG, value: detail.slug },
-            { term: ORGANISATION_TERM_KIND, value: kindLabel(detail.kind) },
-            { term: ORGANISATION_TERM_REGION, value: detail.region },
-          ]}
-        />
-      </Panel>
-
-      {detail.billingCollection !== null && (
-        <BillingSection
-          organisationId={detail.id}
-          billing={detail.billingCollection}
-          canReconcile={caps.lifecycle}
-          shared={shared}
-        />
-      )}
-
-      {showBilling && (
-        <OrganisationBilling
-          organisationId={detail.id}
-          deps={shared.deps}
-          say={shared.say}
-          endSession={shared.endSession}
-        />
-      )}
+      <div className={hasBilling ? "grid items-start gap-4 lg:grid-cols-2" : "grid gap-4"}>
+        <Panel title={ORGANISATION_DETAILS_HEADING}>
+          <DescriptionList
+            items={[
+              { term: ORGANISATION_TERM_ID, value: <OrganisationId id={detail.id} /> },
+              {
+                term: ORGANISATION_TERM_SLUG,
+                value: <span className="font-mono">{detail.slug}</span>,
+              },
+              { term: ORGANISATION_TERM_KIND, value: kindLabel(detail.kind) },
+              { term: ORGANISATION_TERM_REGION, value: detail.region },
+            ]}
+          />
+        </Panel>
+        {hasBilling && (
+          <div className="flex min-w-0 flex-col gap-4">
+            {detail.billingCollection !== null && (
+              <BillingSection
+                organisationId={detail.id}
+                billing={detail.billingCollection}
+                canReconcile={caps.lifecycle}
+                shared={shared}
+              />
+            )}
+            {showBilling && (
+              <OrganisationBilling
+                organisationId={detail.id}
+                deps={shared.deps}
+                say={shared.say}
+                endSession={shared.endSession}
+              />
+            )}
+          </div>
+        )}
+      </div>
 
       {caps.edit && (
         <OrganisationEditForm
@@ -333,7 +388,7 @@ function Loaded({
         />
       )}
 
-      <Panel title={ORGANISATION_COMMUNITIES_HEADING}>
+      <Panel title={organisationCommunitiesHeading(detail.communities.length)}>
         <ul className="m-0 flex list-none flex-col gap-4 p-0">
           {detail.communities.map((community) => (
             <li
@@ -649,7 +704,7 @@ function CommunityCard({
     <>
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="m-0 text-base font-semibold text-foreground">{label}</h3>
-        {suspended && <StatusBadge tone="warning">{DIRECTORY_SUSPENDED_LABEL}</StatusBadge>}
+        <CommunityStatusBadge suspended={suspended} />
       </div>
       <DescriptionList
         items={[

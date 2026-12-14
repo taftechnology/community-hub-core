@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router";
+import { RefreshCw, Tag } from "lucide-react";
 import {
   opsBillingPricesListResponse,
   opsBillingPricesSyncResponse,
@@ -452,7 +453,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
 
   return (
     <div className="flex flex-col gap-6">
-      <p className="m-0 text-sm text-muted-foreground">{PRICES_INTRO_MESSAGE}</p>
+      <p className="m-0 max-w-3xl text-sm text-muted-foreground">{PRICES_INTRO_MESSAGE}</p>
       <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
 
       {noneTagged && (
@@ -479,6 +480,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
       )}
       {list.status === "loaded" && (
         <Panel
+          flush
           title={PRICES_TABLE_LABEL}
           actions={
             canEdit ? (
@@ -488,6 +490,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
                   variant="outline"
                   onClick={(event) => open({ kind: "tag" }, event.currentTarget)}
                 >
+                  <Tag aria-hidden="true" />
                   {TAG_PRICES_LABEL}
                 </Button>
                 <Button
@@ -496,6 +499,7 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
                   disabled={syncing}
                   onClick={() => void readSync()}
                 >
+                  <RefreshCw aria-hidden="true" />
                   {SYNC_BUTTON_LABEL}
                 </Button>
               </>
