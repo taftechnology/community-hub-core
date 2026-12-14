@@ -649,18 +649,30 @@ describe("RSVP report", () => {
     it("pin 141: A1: confirming sends one request, the row goes and focus lands on the heading", async () => {
       const event = fete();
       const list = rows();
+      const gate = deferred<Response>();
       const again = deferred<Response>();
       const { api } = await loaded(
         list,
         {
           [RSVPS_LIST]: queueOf([() => json(200, reportBody(event, list)), () => again.promise]),
-          [RSVPS_DELETE]: () => json(200, { deleted: 1 }),
+          [RSVPS_DELETE]: () => gate.promise,
         },
         event,
       );
-      await confirmDelete("Sam Example");
+      // A real click or key press leaves focus on the row's button; `fireEvent.click` does not.
+      // Without this the dialog would hand focus back to the heading by itself.
+      const trigger = button("Actions for Sam Example");
+      trigger.focus();
+      const dialog = await confirmDelete("Sam Example");
+      await act(async () => {
+        gate.resolve(json(200, { deleted: 1 }));
+      });
       expect(await screen.findByText("RSVP deleted.")).toBeTruthy();
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+      await settle();
       expect(screen.getByText("Loading RSVPs")).toBeTruthy();
+      expect(trigger.isConnected).toBe(false);
+      expect(dialog.contains(document.activeElement)).toBe(false);
       await act(async () => {
         again.resolve(json(200, reportBody(event, list.slice(1))));
       });

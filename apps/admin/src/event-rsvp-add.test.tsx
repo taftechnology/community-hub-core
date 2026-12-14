@@ -74,12 +74,18 @@ async function openReport(
   return { api, event, ...view };
 }
 
+/**
+ * `focusOpener: false` is a click that leaves focus where it was (Safari does this to buttons). The
+ * dialog's own focus return cannot then find the button, so a test of where focus goes needs it.
+ */
 async function openDialog(
   handlers: Record<string, Handler> = {},
-  options: { strict?: boolean } = {},
+  options: { strict?: boolean; focusOpener?: boolean } = {},
 ) {
   const opened = await openReport(handlers, options);
-  button("Add RSVP").focus();
+  if (options.focusOpener !== false) {
+    button("Add RSVP").focus();
+  }
   fireEvent.click(button("Add RSVP"));
   const dialog = await screen.findByRole("dialog");
   await within(dialog).findByRole("checkbox", { name: /Sam Example/ });
@@ -182,13 +188,16 @@ describe("Add RSVP", () => {
         api,
         dialog,
         event: opened,
-      } = await openDialog({
-        [RSVPS_LIST]: () => {
-          reads += 1;
-          return reads === 1 ? json(200, reportBody(event, [])) : again.promise;
+      } = await openDialog(
+        {
+          [RSVPS_LIST]: () => {
+            reads += 1;
+            return reads === 1 ? json(200, reportBody(event, [])) : again.promise;
+          },
+          [RSVPS_ADD]: () => json(200, makeRsvp({ name: "Sam Example", status: "maybe" })),
         },
-        [RSVPS_ADD]: () => json(200, makeRsvp({ name: "Sam Example", status: "maybe" })),
-      });
+        { focusOpener: false },
+      );
       event = opened;
       fireEvent.click(contact("Sam Example"));
       fireEvent.change(within(dialog).getByLabelText("RSVP status"), {
@@ -276,7 +285,7 @@ describe("Add RSVP", () => {
     });
 
     it("Cancel sends nothing and returns focus to Add RSVP", async () => {
-      const { api, dialog } = await openDialog();
+      const { api, dialog } = await openDialog({}, { focusOpener: false });
       fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       await waitFor(() => expect(document.activeElement).toBe(button("Add RSVP")));
