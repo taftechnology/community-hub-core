@@ -164,7 +164,7 @@ describe("POST /v1/access/communities/list integration", () => {
 
   // Organisations A and B; communities A1 in A, B1 and B2 in B. The slugs sort B2, A1, B1, so the
   // expected order is neither the order they were made in nor the order of their organisations.
-  const suffix = newId().replace(/-/g, "").slice(0, 10);
+  const suffix = newId().replace(/-/g, "").slice(-10);
   const orgA = newId();
   const orgB = newId();
   const commA1 = newId();

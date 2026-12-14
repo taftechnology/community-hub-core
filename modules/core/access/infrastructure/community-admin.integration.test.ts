@@ -241,16 +241,16 @@ describe("isCommunityAdmin", () => {
         await tx`
           insert into platform.organisations (id, slug, region, kind)
           values
-            (${orgA}, ${`ca-a-${orgA.slice(0, 8)}`}, 'au', 'implicit'),
-            (${orgB}, ${`ca-b-${orgB.slice(0, 8)}`}, 'au', 'implicit')
+            (${orgA}, ${`ca-a-${orgA.slice(-8)}`}, 'au', 'implicit'),
+            (${orgB}, ${`ca-b-${orgB.slice(-8)}`}, 'au', 'implicit')
         `;
         await tx`
           insert into platform.communities (id, organisation_id, slug, region)
           values
-            (${commA1}, ${orgA}, ${`ca-a1-${commA1.slice(0, 8)}`}, 'au'),
-            (${commA2}, ${orgA}, ${`ca-a2-${commA2.slice(0, 8)}`}, 'au'),
-            (${commB1}, ${orgB}, ${`ca-b1-${commB1.slice(0, 8)}`}, 'au'),
-            (${commB2}, ${orgB}, ${`ca-b2-${commB2.slice(0, 8)}`}, 'au')
+            (${commA1}, ${orgA}, ${`ca-a1-${commA1.slice(-8)}`}, 'au'),
+            (${commA2}, ${orgA}, ${`ca-a2-${commA2.slice(-8)}`}, 'au'),
+            (${commB1}, ${orgB}, ${`ca-b1-${commB1.slice(-8)}`}, 'au'),
+            (${commB2}, ${orgB}, ${`ca-b2-${commB2.slice(-8)}`}, 'au')
         `;
       });
 

@@ -601,9 +601,9 @@ describe("access flow", () => {
     const commA2 = newId();
     const orgB = newId();
     const commB1 = newId();
-    const slugA1 = `upd-a1-${orgA.slice(0, 8)}`;
-    const slugA2 = `upd-a2-${commA2.slice(0, 8)}`;
-    const slugB1 = `upd-b1-${orgB.slice(0, 8)}`;
+    const slugA1 = `upd-a1-${orgA.slice(-8)}`;
+    const slugA2 = `upd-a2-${commA2.slice(-8)}`;
+    const slugB1 = `upd-b1-${orgB.slice(-8)}`;
     const checkout = async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> => {
       if (role === "identity") return run(identity as never);
       if (role === "platform") return run(platform as never);
@@ -666,35 +666,27 @@ describe("access flow", () => {
             (${commB1}, ${orgB}, ${slugB1}, 'au')
         `;
       });
-      const planKey = `plan_upd_${orgA.slice(0, 8)}`;
+      const planKey = `plan_upd_${orgA.slice(-8)}`;
       await upsertPlan(platform, { key: planKey, entitlements: [] });
       await assignPlan(platform, { organisationId: orgA, planKey, now });
       await assignPlan(platform, { organisationId: orgB, planKey, now });
       await identity`delete from identity.identity_keys`;
 
-      const ownerSession = await signInWithTotp(
-        fetch,
-        `upd-owner-${orgA.slice(0, 8)}@example.test`,
-        {
-          origin: `http://127.0.0.1:${PORT}`,
-          hostname: AUTH_HOSTNAME,
-          readEmailCode: () => mail.last?.code ?? "",
-          now: () => now,
-        },
-      );
+      const ownerSession = await signInWithTotp(fetch, `upd-owner-${orgA.slice(-8)}@example.test`, {
+        origin: `http://127.0.0.1:${PORT}`,
+        hostname: AUTH_HOSTNAME,
+        readEmailCode: () => mail.last?.code ?? "",
+        now: () => now,
+      });
       createdUserIds.push(ownerSession.userId);
-      const staffSession = await signInWithTotp(
-        fetch,
-        `upd-staff-${orgA.slice(0, 8)}@example.test`,
-        {
-          origin: `http://127.0.0.1:${PORT}`,
-          hostname: AUTH_HOSTNAME,
-          readEmailCode: () => mail.last?.code ?? "",
-          now: () => now,
-        },
-      );
+      const staffSession = await signInWithTotp(fetch, `upd-staff-${orgA.slice(-8)}@example.test`, {
+        origin: `http://127.0.0.1:${PORT}`,
+        hostname: AUTH_HOSTNAME,
+        readEmailCode: () => mail.last?.code ?? "",
+        now: () => now,
+      });
       createdUserIds.push(staffSession.userId);
-      const mgrSession = await signInWithTotp(fetch, `upd-mgr-${orgA.slice(0, 8)}@example.test`, {
+      const mgrSession = await signInWithTotp(fetch, `upd-mgr-${orgA.slice(-8)}@example.test`, {
         origin: `http://127.0.0.1:${PORT}`,
         hostname: AUTH_HOSTNAME,
         readEmailCode: () => mail.last?.code ?? "",

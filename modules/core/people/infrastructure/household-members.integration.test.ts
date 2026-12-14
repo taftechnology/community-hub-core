@@ -323,11 +323,11 @@ describe("household members: move adult", () => {
 
     try {
       await platform.begin(async (tx) => {
-        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgA}, ${`org-a-move-${orgA.slice(0, 8)}`}, 'au', 'implicit')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commA}, ${orgA}, ${`comm-a-move-${commA.slice(0, 8)}`}, 'au')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commA2}, ${orgA}, ${`comm-a2-move-${commA2.slice(0, 8)}`}, 'au')`;
-        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgB}, ${`org-b-move-${orgB.slice(0, 8)}`}, 'au', 'implicit')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commB}, ${orgB}, ${`comm-b-move-${commB.slice(0, 8)}`}, 'au')`;
+        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgA}, ${`org-a-move-${orgA.slice(-8)}`}, 'au', 'implicit')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commA}, ${orgA}, ${`comm-a-move-${commA.slice(-8)}`}, 'au')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commA2}, ${orgA}, ${`comm-a2-move-${commA2.slice(-8)}`}, 'au')`;
+        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgB}, ${`org-b-move-${orgB.slice(-8)}`}, 'au', 'implicit')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commB}, ${orgB}, ${`comm-b-move-${commB.slice(-8)}`}, 'au')`;
       });
 
       let adultIdA!: string;
@@ -1071,10 +1071,10 @@ describe("household members: add minor", () => {
 
     try {
       await platform.begin(async (tx) => {
-        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgA}, ${`org-a-minor-${orgA.slice(0, 8)}`}, 'au', 'implicit')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commA}, ${orgA}, ${`comm-a-minor-${commA.slice(0, 8)}`}, 'au')`;
-        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgB}, ${`org-b-minor-${orgB.slice(0, 8)}`}, 'au', 'implicit')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commB}, ${orgB}, ${`comm-b-minor-${commB.slice(0, 8)}`}, 'au')`;
+        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgA}, ${`org-a-minor-${orgA.slice(-8)}`}, 'au', 'implicit')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commA}, ${orgA}, ${`comm-a-minor-${commA.slice(-8)}`}, 'au')`;
+        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgB}, ${`org-b-minor-${orgB.slice(-8)}`}, 'au', 'implicit')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commB}, ${orgB}, ${`comm-b-minor-${commB.slice(-8)}`}, 'au')`;
       });
 
       let homeBId!: string;
@@ -1201,10 +1201,10 @@ describe("household members: add adult", () => {
 
     try {
       await platform.begin(async (tx) => {
-        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgA}, ${`org-a-foreign-${orgA.slice(0, 8)}`}, 'au', 'implicit')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commA}, ${orgA}, ${`comm-a-foreign-${commA.slice(0, 8)}`}, 'au')`;
-        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgB}, ${`org-b-foreign-${orgB.slice(0, 8)}`}, 'au', 'implicit')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commB}, ${orgB}, ${`comm-b-foreign-${commB.slice(0, 8)}`}, 'au')`;
+        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgA}, ${`org-a-foreign-${orgA.slice(-8)}`}, 'au', 'implicit')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commA}, ${orgA}, ${`comm-a-foreign-${commA.slice(-8)}`}, 'au')`;
+        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgB}, ${`org-b-foreign-${orgB.slice(-8)}`}, 'au', 'implicit')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commB}, ${orgB}, ${`comm-b-foreign-${commB.slice(-8)}`}, 'au')`;
       });
 
       let homeBId!: string;
@@ -1252,9 +1252,9 @@ describe("household members: add adult", () => {
 
     try {
       await platform.begin(async (tx) => {
-        await tx`insert into platform.organisations (id, slug, region, kind) values (${org}, ${`org-aa-same-${org.slice(0, 8)}`}, 'au', 'implicit')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${comm1}, ${org}, ${`comm-aa-1-${comm1.slice(0, 8)}`}, 'au')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${comm2}, ${org}, ${`comm-aa-2-${comm2.slice(0, 8)}`}, 'au')`;
+        await tx`insert into platform.organisations (id, slug, region, kind) values (${org}, ${`org-aa-same-${org.slice(-8)}`}, 'au', 'implicit')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${comm1}, ${org}, ${`comm-aa-1-${comm1.slice(-8)}`}, 'au')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${comm2}, ${org}, ${`comm-aa-2-${comm2.slice(-8)}`}, 'au')`;
       });
 
       let homeComm2Id!: string;
@@ -1309,10 +1309,10 @@ describe("household members: add adult", () => {
 
     try {
       await platform.begin(async (tx) => {
-        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgA}, ${`org-a-diff-${orgA.slice(0, 8)}`}, 'au', 'implicit')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commA}, ${orgA}, ${`comm-a-diff-${commA.slice(0, 8)}`}, 'au')`;
-        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgB}, ${`org-b-diff-${orgB.slice(0, 8)}`}, 'au', 'implicit')`;
-        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commB}, ${orgB}, ${`comm-b-diff-${commB.slice(0, 8)}`}, 'au')`;
+        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgA}, ${`org-a-diff-${orgA.slice(-8)}`}, 'au', 'implicit')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commA}, ${orgA}, ${`comm-a-diff-${commA.slice(-8)}`}, 'au')`;
+        await tx`insert into platform.organisations (id, slug, region, kind) values (${orgB}, ${`org-b-diff-${orgB.slice(-8)}`}, 'au', 'implicit')`;
+        await tx`insert into platform.communities (id, organisation_id, slug, region) values (${commB}, ${orgB}, ${`comm-b-diff-${commB.slice(-8)}`}, 'au')`;
       });
 
       let homeBId!: string;

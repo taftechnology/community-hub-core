@@ -161,8 +161,8 @@ describe("createEventRsvpPeoplePort (integration)", () => {
       await tx`
         insert into platform.organisations (id, slug, region, kind)
         values
-          (${orgA}::uuid, ${`erp-org-a-${orgA.slice(0, 8)}`}, 'au', 'implicit'),
-          (${orgB}::uuid, ${`erp-org-b-${orgB.slice(0, 8)}`}, 'au', 'implicit')
+          (${orgA}::uuid, ${`erp-org-a-${orgA.slice(-8)}`}, 'au', 'implicit'),
+          (${orgB}::uuid, ${`erp-org-b-${orgB.slice(-8)}`}, 'au', 'implicit')
       `;
       await tx`
         insert into platform.communities (id, organisation_id, slug, region)

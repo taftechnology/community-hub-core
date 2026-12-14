@@ -248,15 +248,15 @@ describe("people routes real-database integration (finding 3)", () => {
     // 1. Organisations: Org A and Org B with people.directory entitlement, Org C without
     const orgIdA = newId();
     const communityIdA = newId();
-    const slugA = `synth-a-${orgIdA.slice(0, 8)}`;
+    const slugA = `synth-a-${orgIdA.slice(-8)}`;
 
     const orgIdB = newId();
     const communityIdB = newId();
-    const slugB = `synth-b-${orgIdB.slice(0, 8)}`;
+    const slugB = `synth-b-${orgIdB.slice(-8)}`;
 
     const orgIdC = newId();
     const communityIdC = newId();
-    const slugC = `synth-c-${orgIdC.slice(0, 8)}`;
+    const slugC = `synth-c-${orgIdC.slice(-8)}`;
 
     await platform.begin(async (tx) => {
       await tx`
@@ -275,7 +275,7 @@ describe("people routes real-database integration (finding 3)", () => {
       `;
     });
 
-    const planKey = `synth_plan_${orgIdA.slice(0, 8)}`;
+    const planKey = `synth_plan_${orgIdA.slice(-8)}`;
     await upsertPlan(platform, {
       key: planKey,
       entitlements: [{ key: "people.directory", limit: null }],
@@ -296,7 +296,7 @@ describe("people routes real-database integration (finding 3)", () => {
     `;
 
     // 2. Users
-    const ownerASession = await signIn(`owner-a-${orgIdA.slice(0, 8)}@example.test`);
+    const ownerASession = await signIn(`owner-a-${orgIdA.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA }, (tx) =>
         bootstrapOwner(tx, {
@@ -307,7 +307,7 @@ describe("people routes real-database integration (finding 3)", () => {
       ),
     );
 
-    const customRoleSession = await signIn(`custom-role-${orgIdA.slice(0, 8)}@example.test`);
+    const customRoleSession = await signIn(`custom-role-${orgIdA.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA }, async (tx) => {
         const role = await createCustomRole(tx, {
@@ -329,7 +329,7 @@ describe("people routes real-database integration (finding 3)", () => {
       }),
     );
 
-    const manageRoleSession = await signIn(`manage-role-${orgIdA.slice(0, 8)}@example.test`);
+    const manageRoleSession = await signIn(`manage-role-${orgIdA.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA }, async (tx) => {
         const role = await createCustomRole(tx, {
@@ -351,9 +351,7 @@ describe("people routes real-database integration (finding 3)", () => {
       }),
     );
 
-    const restrictedRoleSession = await signIn(
-      `restricted-role-${orgIdA.slice(0, 8)}@example.test`,
-    );
+    const restrictedRoleSession = await signIn(`restricted-role-${orgIdA.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA }, async (tx) => {
         const role = await createCustomRole(tx, {
@@ -375,7 +373,7 @@ describe("people routes real-database integration (finding 3)", () => {
       }),
     );
 
-    const memberSession = await signIn(`member-${orgIdA.slice(0, 8)}@example.test`);
+    const memberSession = await signIn(`member-${orgIdA.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdA, communityId: communityIdA }, async (tx) => {
         await addMember(tx, memberSession.userId);
@@ -389,9 +387,9 @@ describe("people routes real-database integration (finding 3)", () => {
       }),
     );
 
-    const strangerSession = await signIn(`stranger-${orgIdA.slice(0, 8)}@example.test`);
+    const strangerSession = await signIn(`stranger-${orgIdA.slice(-8)}@example.test`);
 
-    const ownerBSession = await signIn(`owner-b-${orgIdB.slice(0, 8)}@example.test`);
+    const ownerBSession = await signIn(`owner-b-${orgIdB.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdB, communityId: communityIdB }, (tx) =>
         bootstrapOwner(tx, {
@@ -402,7 +400,7 @@ describe("people routes real-database integration (finding 3)", () => {
       ),
     );
 
-    const ownerCSession = await signIn(`owner-c-${orgIdC.slice(0, 8)}@example.test`);
+    const ownerCSession = await signIn(`owner-c-${orgIdC.slice(-8)}@example.test`);
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, { orgId: orgIdC, communityId: communityIdC }, (tx) =>
         bootstrapOwner(tx, {
