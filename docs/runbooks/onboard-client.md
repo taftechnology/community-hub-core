@@ -56,5 +56,6 @@ The rows were not all written. Send the same form again. The retry finds the org
 
 - Check the new community on the directory. A name shows beside the slug.
 - A new organisation has no billing row, which means invoiced. Self-serve checkout is the client's own step.
+- For an invoiced client, set the plan and any add-ons in the organisation page's **Modules** panel, with the ticket reference. Its communities get the plan's modules within a minute. A self-serve client's plan comes from Stripe.
 - To rename an organisation or community, change its type or pack, or add a community type, use the organisation page or **Community types**. The slug stays.
 - To stop a community's staff editing, see [`suspend-community.md`](suspend-community.md).
