@@ -852,7 +852,7 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
                 ? payment.amount_cents
                 : Math.min(Math.max(event.refundedCents, 0), payment.amount_cents);
             await ctx.tx`
-              update app.payments set refunded_cents = ${refunded}
+              update app.payments set refunded_cents = greatest(refunded_cents, ${refunded})
               where org_id = ${ctx.scope.orgId}::uuid
                 and community_id = ${ctx.scope.communityId}::uuid
                 and id = ${payment.id}::uuid

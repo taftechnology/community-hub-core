@@ -1186,6 +1186,26 @@ describe("giving Connect webhook real-database integration", { timeout: 180_000 
     expect((await payment(scope, gift.reference))?.refunded_cents).toBe(5000);
   });
 
+  it("charge.refunded never lowers the refunded total when an older event arrives after a newer one", async () => {
+    const { scope, accountId, gift } = await paidGift("refundorder", "pi_synthorder1");
+    await send(
+      fx.stripeEvent(
+        "charge.refunded",
+        fx.charge({ paymentIntent: "pi_synthorder1", amountRefunded: 5000 }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect((await payment(scope, gift.reference))?.refunded_cents).toBe(5000);
+    await send(
+      fx.stripeEvent(
+        "charge.refunded",
+        fx.charge({ paymentIntent: "pi_synthorder1", amountRefunded: 1500 }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect((await payment(scope, gift.reference))?.refunded_cents).toBe(5000);
+  });
+
   it("charge.refunded closes the pending refund it covers, stores Stripe's refund id, and frees the payment for a new refund", async () => {
     const { scope, accountId, gift } = await paidGift("closepend", "pi_synthclose1");
     const paid = await payment(scope, gift.reference);
