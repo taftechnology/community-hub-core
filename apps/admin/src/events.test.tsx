@@ -923,15 +923,34 @@ describe("Events list", () => {
 
   describe("focus after a row action", () => {
     it("pin 121: A1: Move to drafts puts focus on that row's Actions button once the list is back", async () => {
+      // Both answers are held, as on a real network: the menu gives focus back to the row's button,
+      // then the loading state takes that button away, and only then does the list come back.
+      // Answered at once, React never shows the loading state and the button simply stays.
       const rows = threeRows();
+      const write = deferred<Response>();
+      const again = deferred<Response>();
       installApi({
-        [LIST]: () => json(200, listBody(rows)),
-        [UNPUBLISH]: () => json(200, detailOf(rows[0]!)),
+        [LIST]: listQueue([() => json(200, listBody(rows)), () => again.promise]),
+        [UNPUBLISH]: () => write.promise,
       });
       renderEvents();
       await screen.findByRole("button", { name: "Parish Fete" });
+      const before = actions("Parish Fete");
       await chooseItem("Parish Fete", "Move to drafts");
-      await screen.findByText("Event moved to drafts.");
+      await waitFor(() => expect(document.activeElement).toBe(before));
+
+      await act(async () => {
+        write.resolve(json(200, detailOf(rows[0]!)));
+      });
+      expect(await screen.findByText("Loading events")).toBeTruthy();
+      expect(before.isConnected).toBe(false);
+      expect(document.activeElement).toBe(document.body);
+
+      await act(async () => {
+        again.resolve(json(200, listBody(rows)));
+      });
+      await screen.findByRole("button", { name: "Parish Fete" });
+      expect(actions("Parish Fete")).not.toBe(before);
       await waitFor(() => expect(document.activeElement).toBe(actions("Parish Fete")));
     });
 
