@@ -714,14 +714,21 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         )}
       </div>
       {roleText !== "" && (
-        <StatusBadge tone="info">
+        <StatusBadge tone="info" className="max-sm:hidden">
           <Shield className="size-3.5 shrink-0" aria-hidden="true" />
           {roleText}
         </StatusBadge>
       )}
-      <Button type="button" variant="outline" disabled={isSignOutPending} onClick={handleSignOut}>
+      <Button
+        type="button"
+        variant="outline"
+        className="max-sm:w-(--ch-size-control) max-sm:px-0"
+        aria-label={SIGN_OUT_BUTTON_LABEL}
+        disabled={isSignOutPending}
+        onClick={handleSignOut}
+      >
         <LogOut aria-hidden="true" />
-        {SIGN_OUT_BUTTON_LABEL}
+        <span className="max-sm:hidden">{SIGN_OUT_BUTTON_LABEL}</span>
       </Button>
     </header>
   );
@@ -733,6 +740,14 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       label={MENU_BUTTON_LABEL}
       finalFocus={() => document.querySelector<HTMLElement>("h1") ?? true}
     >
+      {roleText !== "" && (
+        <div data-slot="drawer-roles" className="px-4 pb-3 sm:hidden">
+          <StatusBadge tone="info">
+            <Shield className="size-3.5 shrink-0" aria-hidden="true" />
+            {roleText}
+          </StatusBadge>
+        </div>
+      )}
       {sidebar(true)}
     </Drawer>
   );

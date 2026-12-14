@@ -594,6 +594,26 @@ describe("Shell sidebar", () => {
     expect(signOut.querySelector("svg")).not.toBeNull();
   });
 
+  it("keeps Sign out named when its text is hidden below sm", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin"] }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const signOut = screen.getByRole("button", { name: SIGN_OUT_BUTTON_LABEL });
+    expect(signOut.getAttribute("aria-label")).toBe(SIGN_OUT_BUTTON_LABEL);
+    expect(signOut.querySelector("span")?.className).toContain("max-sm:hidden");
+  });
+
+  it("hides the roles badge in the bar below sm and shows the roles in the drawer", async () => {
+    renderAt("#/", navWith({ roles: ["platform_admin", "platform_support"] }));
+    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    const header = screen.getByRole("banner");
+    const badge = within(header).getByText("Platform admin, support");
+    expect(badge.closest(".max-sm\\:hidden")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: MENU_BUTTON_LABEL }));
+    const dialog = await screen.findByRole("dialog", { name: MENU_BUTTON_LABEL });
+    expect(within(dialog).getByText("Platform admin, support")).not.toBeNull();
+  });
+
   it("makes Menu an icon button whose name is Menu", async () => {
     renderAt("#/", navWith({ roles: ["platform_admin"] }));
     await screen.findByRole("heading", { level: 1, name: "Directory" });

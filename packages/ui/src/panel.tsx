@@ -64,7 +64,14 @@ function Panel({
               )}
             </div>
           )}
-          {actions && <div className="flex items-center gap-2 ml-auto">{actions}</div>}
+          {actions && (
+            <div
+              data-slot="panel-actions"
+              className="flex min-w-0 w-full flex-wrap items-center gap-2 sm:ml-auto sm:w-auto"
+            >
+              {actions}
+            </div>
+          )}
         </div>
       )}
       <div data-slot="panel-body" className={cn("grid", flush ? "gap-0 p-0" : "gap-4 p-4")}>

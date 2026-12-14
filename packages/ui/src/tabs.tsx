@@ -35,6 +35,7 @@ export function Tabs({
   return (
     <BaseTabs.Root
       data-slot="tabs"
+      className="min-w-0 max-w-full"
       value={value}
       onValueChange={(next) => onValueChange(String(next))}
     >
