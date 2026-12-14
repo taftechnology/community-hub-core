@@ -658,6 +658,18 @@ describe("ops entitlement routes", () => {
     expect(mAudit).not.toHaveBeenCalled();
   });
 
+  it("keeps the event as a record of an attempt when the writer refuses under the lock", async () => {
+    // A plan change can land between the read and the write, so the key is no longer entitled.
+    mSetAllocation.mockRejectedValue(new EntitlementError("not_entitled"));
+    const answer = await call(`${P}/allocations/set`, ALLOCATION_BODY);
+    expect(answer.status).toBe(422);
+    expect(JSON.parse(answer.text)).toEqual({ error: "not_entitled" });
+    expect(mEvent).toHaveBeenCalledTimes(1);
+    expect(mSetAllocation).toHaveBeenCalledTimes(1);
+    expect(mAudit).not.toHaveBeenCalled();
+    expect(order.indexOf("event")).toBeGreaterThan(-1);
+  });
+
   it("answers 503 with no detail when a platform write throws", async () => {
     mAssignPlan.mockRejectedValue(new Error("secret detail"));
     const answer = await call(`${P}/plan/set`, PLAN_BODY);

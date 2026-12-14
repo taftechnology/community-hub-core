@@ -254,6 +254,9 @@ export function opsEntitlementRoutes(deps: OpsEntitlementDeps, guard: OpsGuardDe
       }
 
       stage = "event";
+      // An operator event records an attempt, not a result. When the writer then refuses under the
+      // organisation lock (a concurrent plan change took the key away), the event stays and the
+      // answer is the refusal. No tenant audit row is written, because nothing changed.
       for (const planned of prepared.events) {
         const written = await recordEvent({
           operatorUserId: operator.userId,
