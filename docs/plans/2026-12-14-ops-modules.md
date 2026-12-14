@@ -39,11 +39,11 @@ Must-fail:
 
 Files:
 
-- The next `packages/db` migration (0043): it adds `subject_key` (nullable text; a CHECK allows a plan or add-on key or an entitlement key, at most 64 characters) to `identity.operator_events`, and widens the action, ticket, organisation-target and community-target CHECKs for the nine new actions.
+- The next `packages/db` migration (0043): it adds `subject_key` (nullable text; a CHECK allows a plan or add-on key or an entitlement key, at most 64 characters) to `identity.operator_events`, and widens the action, ticket, organisation-target and community-target CHECKs for the eight new actions.
 - `modules/core/identity`: the schema mirror, `PlatformOperatorAction`, and the four action sets in `infrastructure/operator.ts`. `recordPlatformOperatorEvent` takes an optional `subjectKey`.
-- `packages/contracts/src/ops.ts`: `OPERATOR_ACTION_LABELS` for the nine actions, and the two permissions.
+- `packages/contracts/src/ops.ts`: `OPERATOR_ACTION_LABELS` for the eight actions, and the two permissions.
 - `apps/api/src/ops-routes.ts`: `DEFAULT_OPS_PERMISSIONS`, `ops.entitlements.view` for `platform_admin` and `platform_support`, and `ops.entitlements.manage` for `platform_admin`.
-- `modules/core/entitlements/public`: `defineAuditAction` and `defineAuditPurpose` for `entitlements.operator_changed`.
+- `modules/core/entitlements/public`: `defineAuditAction` and `defineAuditPurpose` for `entitlements.operator.changed`.
 - `dataClasses`: `subject_key` is `internal`.
 
 Tests:
@@ -131,7 +131,7 @@ Files:
   - then every read check the spec lists (organisation, community ownership, catalogue key, entitlement, plan or add-on, expiry), before any event is written;
   - then the operator event through `recordPlatformOperatorEvent`, which gains an optional `subjectKey`, written before the change, answering 503 if it can't be written;
   - then the platform write;
-  - then one tenant `entitlements.operator_changed` audit row per affected community, answering 500 `incomplete` if one can't be written.
+  - then one tenant `entitlements.operator.changed` audit row per affected community, answering 500 `incomplete` if one can't be written.
   - The plan route reads the billing account first and answers 409 `plan_set_by_billing` for `self_serve`.
   - Keys are checked against the catalogue (`unknown_key`).
   - Expiry runs from the next day in Australia/Sydney to three years ahead (`expiry_out_of_range`).

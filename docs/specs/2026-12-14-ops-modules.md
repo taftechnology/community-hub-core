@@ -45,7 +45,7 @@ In:
   - If the step fails, the create answers 503 and the operator retries.
 - **Communities with no allocations,** whether created before this chunk or by a one-off such as `provision-owner`, which this chunk leaves alone. The panel warns about any community with no allocations while the organisation has entitlements: "This community has no modules. Use Give every community all its modules." The button fixes it.
 - **Permissions.** `ops.entitlements.view` is held by `platform_admin` and `platform_support`. `ops.entitlements.manage` is held by `platform_admin`.
-- **Tenant audit.** Each operator write also writes a tenant audit row, `entitlements.operator_changed`, for each affected community, so the community's audit log shows that Community Hub changed its modules. It holds ids only.
+- **Tenant audit.** Each operator write also writes a tenant audit row, `entitlements.operator.changed`, for each affected community, so the community's audit log shows that Community Hub changed its modules. It holds ids only.
 - **Parish Module Toggles.** The page shows names and descriptions from the catalogue instead of raw keys. Nothing else on it changes.
 
 Out:
@@ -146,7 +146,7 @@ Affected communities: one community for an allocation change, and every communit
     - `entitlements_allocate_all`: no `subject_key`.
   - Each names the organisation. The two allocation actions also name the community.
   - `subject_key` holds one key, never a list. A CHECK allows a plan or add-on key (`^[a-z][a-z0-9_]{1,31}$`) or an entitlement key (the entitlement pattern, at most 64 characters), and nothing else.
-- **`app.audit_events`.** A new action and purpose, `entitlements.operator_changed`, registered with `defineAuditAction` and `defineAuditPurpose` in `modules/core/entitlements/public`. One row for each affected community, with ids only.
+- **`app.audit_events`.** A new action and purpose, `entitlements.operator.changed`, registered with `defineAuditAction` and `defineAuditPurpose` in `modules/core/entitlements/public`. One row for each affected community, with ids only.
 - **Platform writes.** These are new functions in `modules/core/entitlements` (`platform` role):
   - `setOrganisationAddOns`
   - `revokeOverride`
