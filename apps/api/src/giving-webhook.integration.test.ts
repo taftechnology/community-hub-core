@@ -1081,6 +1081,63 @@ describe("giving Connect webhook real-database integration", { timeout: 180_000 
     expect((await payment(scope, gift.reference))?.refunded_cents).toBe(5000);
   });
 
+  it("charge.refunded closes the pending refund it covers, stores Stripe's refund id, and frees the payment for a new refund", async () => {
+    const { scope, accountId, gift } = await paidGift("closepend", "pi_synthclose1");
+    const paid = await payment(scope, gift.reference);
+    const pendingId = newId();
+    const insertPending = async (id: string, amount: number) => {
+      await direct`
+        insert into app.payment_refunds (
+          org_id, community_id, id, payment_id, amount_cents, status, requested_by, created_at
+        ) values (
+          ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid, ${paid!.id}::uuid,
+          ${amount}, 'pending', ${newId()}::uuid, now()
+        )
+      `;
+    };
+    const refundRows = () =>
+      direct<{ id: string; status: string; provider_refund_id: string | null }[]>`
+        select id::text, status, provider_refund_id from app.payment_refunds
+        where org_id = ${scope.orgId}::uuid and payment_id = ${paid!.id}::uuid
+        order by created_at, id
+      `;
+    await insertPending(pendingId, 2000);
+
+    // Stripe has refunded less than the pending row asks for: it stays pending.
+    await send(
+      fx.stripeEvent(
+        "charge.refunded",
+        fx.charge({
+          paymentIntent: "pi_synthclose1",
+          amountRefunded: 1000,
+          refunds: [{ id: "re_synthpart", amount: 1000 }],
+        }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect((await refundRows())[0]?.status).toBe("pending");
+
+    // Stripe's total now covers it: the row is done, with Stripe's refund id.
+    await send(
+      fx.stripeEvent(
+        "charge.refunded",
+        fx.charge({
+          paymentIntent: "pi_synthclose1",
+          amountRefunded: 2000,
+          refunds: [{ id: "re_synthclose1", amount: 2000 }],
+        }),
+        { id: eventId(), account: accountId },
+      ),
+    );
+    expect(await refundRows()).toEqual([
+      { id: pendingId, status: "done", provider_refund_id: "re_synthclose1" },
+    ]);
+
+    // Only one pending row may exist per payment, so a new refund is allowed again.
+    await insertPending(newId(), 500);
+    expect((await refundRows()).map((r) => r.status)).toEqual(["done", "pending"]);
+  });
+
   it("a refund of a later recurring payment is matched by that payment's stored PaymentIntent id", async () => {
     const { scope, accountId } = await newCommunity("recrefund");
     const gift = await openGift(scope, { frequency: "month", amount: 1000 });

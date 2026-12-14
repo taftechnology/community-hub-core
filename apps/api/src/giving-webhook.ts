@@ -53,6 +53,22 @@ function int(value: unknown): number | null {
   return typeof value === "number" && Number.isSafeInteger(value) ? value : null;
 }
 
+function listedRefunds(value: unknown): { id: string; amountCents: number }[] {
+  const data = rec(value)?.data;
+  if (!Array.isArray(data)) {
+    return [];
+  }
+  const out: { id: string; amountCents: number }[] = [];
+  for (const item of data) {
+    const id = str(rec(item)?.id);
+    const amount = int(rec(item)?.amount);
+    if (id !== null && amount !== null) {
+      out.push({ id, amountCents: amount });
+    }
+  }
+  return out;
+}
+
 function reference(metadata: unknown): string | null {
   return str(rec(metadata)?.reference);
 }
@@ -144,7 +160,13 @@ export function toLedgerEvent(type: ConnectEventType, object: Rec): LedgerEvent 
       const refunded = int(object.amount_refunded);
       return intent === null || refunded === null
         ? null
-        : { kind: "charge_refunded", paymentIntentId: intent, refundedCents: refunded };
+        : {
+            kind: "charge_refunded",
+            paymentIntentId: intent,
+            refundedCents: refunded,
+            chargeId: str(object.id),
+            refunds: listedRefunds(object.refunds),
+          };
     }
     case "charge.dispute.created": {
       const intent = str(object.payment_intent);

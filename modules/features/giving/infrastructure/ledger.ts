@@ -116,6 +116,10 @@ export type LedgerEvent =
       readonly kind: "charge_refunded";
       readonly paymentIntentId: string;
       readonly refundedCents: number;
+      /** The charge's own id, kept as the refund id when the event lists none. */
+      readonly chargeId?: string | null;
+      /** The refunds the charge lists, oldest first, when the event carries them. */
+      readonly refunds?: readonly { readonly id: string; readonly amountCents: number }[];
     }
   | { readonly kind: "dispute_created"; readonly paymentIntentId: string }
   | {
@@ -658,6 +662,46 @@ function isUnknownPayment(error: unknown): boolean {
   );
 }
 
+/**
+ * A refund the service asked for but never saw answered stays pending until Stripe reports it.
+ * `charge.refunded` closes every pending row of the payment that Stripe's refunded total covers
+ * (the done rows plus that row, in creation order), and keeps Stripe's refund id when the event
+ * lists one.
+ */
+async function closePendingRefunds(
+  ctx: Ctx,
+  paymentId: string,
+  event: Extract<LedgerEvent, { kind: "charge_refunded" }>,
+): Promise<void> {
+  const rows = await ctx.tx<
+    { id: string; amount_cents: number; status: string; provider_refund_id: string | null }[]
+  >`
+    select id::text, amount_cents, status, provider_refund_id from app.payment_refunds
+    where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+      and payment_id = ${paymentId}::uuid and status in ('pending', 'done')
+    order by created_at, id
+  `;
+  let covered = rows.reduce((sum, r) => (r.status === "done" ? sum + r.amount_cents : sum), 0);
+  const used = new Set(rows.map((r) => r.provider_refund_id).filter((id) => id !== null));
+  for (const row of rows) {
+    if (row.status !== "pending" || covered + row.amount_cents > event.refundedCents) {
+      continue;
+    }
+    const listed = (event.refunds ?? []).find(
+      (r) => r.amountCents === row.amount_cents && !used.has(r.id),
+    );
+    const providerId = listed?.id ?? `charge:${event.chargeId ?? paymentId}`;
+    used.add(providerId);
+    covered += row.amount_cents;
+    await ctx.tx`
+      update app.payment_refunds
+      set status = 'done', provider_refund_id = ${providerId}
+      where org_id = ${ctx.scope.orgId}::uuid and community_id = ${ctx.scope.communityId}::uuid
+        and id = ${row.id}::uuid and status = 'pending'
+    `;
+  }
+}
+
 export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerRepository {
   const now = deps.now ?? (() => new Date());
 
@@ -804,6 +848,7 @@ export function createLedgerRepository(deps: LedgerRepositoryDeps): LedgerReposi
                 and community_id = ${ctx.scope.communityId}::uuid
                 and id = ${payment.id}::uuid
             `;
+            await closePendingRefunds(ctx, payment.id, event);
           },
         };
       }

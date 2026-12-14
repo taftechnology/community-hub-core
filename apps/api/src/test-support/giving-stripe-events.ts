@@ -129,8 +129,11 @@ export function charge(input: {
   paymentIntent?: string;
   amount?: number;
   amountRefunded: number;
+  /** The refunds the charge lists, oldest first. */
+  refunds?: { id: string; amount: number }[];
 }): Rec {
   return {
+    ...(input.refunds === undefined ? {} : { refunds: { object: "list", data: input.refunds } }),
     id: "ch_synthetic1",
     object: "charge",
     amount: input.amount ?? 5000,
