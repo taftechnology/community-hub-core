@@ -125,12 +125,18 @@ describe("access bodies", () => {
         "groups.export": false,
         "notices.manage": false,
         "notices.approve": false,
+        "giving.view": false,
+        "giving.manage": false,
+        "giving.refund": false,
+        "giving.export": false,
+        "giving.settings": false,
       };
       const entitlements = {
         "people.directory": true,
         "people.households": false,
         "module.engagement": true,
         "groups.basic": false,
+        "module.giving": false,
       };
       const roles = { communityAdmin: false, orgOwner: false, orgAdmin: false };
       const userId = "00000000-0000-4000-8000-000000000002";
@@ -184,12 +190,18 @@ describe("access bodies", () => {
           "groups.export": false,
           "notices.manage": false,
           "notices.approve": false,
+          "giving.view": false,
+          "giving.manage": false,
+          "giving.refund": false,
+          "giving.export": false,
+          "giving.settings": false,
         },
         entitlements: {
           "people.directory": true,
           "people.households": false,
           "module.engagement": true,
           "groups.basic": true,
+          "module.giving": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
       };
@@ -223,12 +235,18 @@ describe("access bodies", () => {
           "groups.export": false,
           "notices.manage": false,
           "notices.approve": false,
+          "giving.view": false,
+          "giving.manage": false,
+          "giving.refund": false,
+          "giving.export": false,
+          "giving.settings": false,
         },
         entitlements: {
           "people.directory": true,
           "people.households": false,
           "module.engagement": true,
           "groups.basic": false,
+          "module.giving": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -260,12 +278,18 @@ describe("access bodies", () => {
           "groups.export": false,
           "notices.manage": false,
           "notices.approve": false,
+          "giving.view": false,
+          "giving.manage": false,
+          "giving.refund": false,
+          "giving.export": false,
+          "giving.settings": false,
         },
         entitlements: {
           "people.directory": true,
           "people.households": false,
           "module.engagement": true,
           "groups.basic": true,
+          "module.giving": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -288,10 +312,21 @@ describe("access bodies", () => {
           "groups.export",
           "notices.manage",
           "notices.approve",
+          "giving.view",
+          "giving.manage",
+          "giving.refund",
+          "giving.export",
+          "giving.settings",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
-        new Set(["people.directory", "people.households", "module.engagement", "groups.basic"]),
+        new Set([
+          "people.directory",
+          "people.households",
+          "module.engagement",
+          "groups.basic",
+          "module.giving",
+        ]),
       );
       expect([...CAPABILITIES_ALLOW_LIST.permissions]).toEqual([
         "people.view",
@@ -304,12 +339,18 @@ describe("access bodies", () => {
         "groups.export",
         "notices.manage",
         "notices.approve",
+        "giving.view",
+        "giving.manage",
+        "giving.refund",
+        "giving.export",
+        "giving.settings",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
         "people.households",
         "module.engagement",
         "groups.basic",
+        "module.giving",
       ]);
 
       // Verify schema shape matches allow-list
@@ -504,6 +545,62 @@ describe("access bodies", () => {
       ).toBe(false);
     });
 
+    it("capabilities response carries the five giving permissions and module.giving, each required (Giving)", () => {
+      const keys = [
+        "giving.view",
+        "giving.manage",
+        "giving.refund",
+        "giving.export",
+        "giving.settings",
+      ];
+      const base = {
+        userId: USER,
+        permissions: Object.fromEntries(
+          [
+            "people.view",
+            "people.manage",
+            "people.restricted.read",
+            "service_times.manage",
+            "people.delete",
+            "bulletins.manage",
+            "groups.manage",
+            "groups.export",
+            "notices.manage",
+            "notices.approve",
+            ...keys,
+          ].map((key) => [key, key === "giving.refund"]),
+        ),
+        entitlements: {
+          "people.directory": false,
+          "people.households": false,
+          "module.engagement": false,
+          "groups.basic": false,
+          "module.giving": true,
+        },
+        roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+        suspended: false,
+        supportRequests: false,
+      };
+      const parsed = capabilitiesResponse.safeParse(base);
+      expect(parsed.success).toBe(true);
+      expect(parsed.success && parsed.data.permissions["giving.refund"]).toBe(true);
+      expect(parsed.success && parsed.data.entitlements["module.giving"]).toBe(true);
+      for (const key of keys) {
+        const missing: Record<string, boolean> = { ...base.permissions };
+        delete missing[key];
+        expect(capabilitiesResponse.safeParse({ ...base, permissions: missing }).success, key).toBe(
+          false,
+        );
+        expect(CAPABILITIES_ALLOW_LIST.permissions).toContain(key);
+      }
+      const noEntitlement: Record<string, boolean> = { ...base.entitlements };
+      delete noEntitlement["module.giving"];
+      expect(capabilitiesResponse.safeParse({ ...base, entitlements: noEntitlement }).success).toBe(
+        false,
+      );
+      expect(CAPABILITIES_ALLOW_LIST.entitlements).toContain("module.giving");
+    });
+
     it("capabilities response parses both notice permissions and refuses one missing either (pin 13)", () => {
       const base = {
         userId: USER,
@@ -518,12 +615,18 @@ describe("access bodies", () => {
           "groups.export": false,
           "notices.manage": true,
           "notices.approve": false,
+          "giving.view": false,
+          "giving.manage": false,
+          "giving.refund": false,
+          "giving.export": false,
+          "giving.settings": false,
         },
         entitlements: {
           "people.directory": false,
           "people.households": false,
           "module.engagement": true,
           "groups.basic": false,
+          "module.giving": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,
@@ -566,12 +669,18 @@ describe("access bodies", () => {
           "groups.export": true,
           "notices.manage": false,
           "notices.approve": false,
+          "giving.view": false,
+          "giving.manage": false,
+          "giving.refund": false,
+          "giving.export": false,
+          "giving.settings": false,
         },
         entitlements: {
           "people.directory": false,
           "people.households": false,
           "module.engagement": false,
           "groups.basic": true,
+          "module.giving": false,
         },
         roles: { communityAdmin: true, orgOwner: false, orgAdmin: false },
         suspended: false,

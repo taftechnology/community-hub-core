@@ -12,7 +12,7 @@ if (schemaResult.notice) {
 }
 if (!schemaResult.ok) {
   for (const v of schemaResult.violations) {
-    console.error(`${v.file} app.${v.table}: ${v.message}`);
+    console.error(`${v.file} ${v.schema ?? "app"}.${v.table}: ${v.message}`);
   }
   failed = true;
 } else if (schemaResult.appTableCount > 0) {

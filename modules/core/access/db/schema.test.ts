@@ -214,7 +214,7 @@ describe("access grant tables", () => {
     );
     expect(match).not.toBeNull();
     const permissionsInCheck = [...(match?.[1] ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1]);
-    expect(permissionsInCheck).toHaveLength(16);
+    expect(permissionsInCheck).toHaveLength(21);
     expect(permissionsInCheck).toContain("service_times.manage");
     expect(permissionsInCheck).toContain("people.delete");
     expect(permissionsInCheck).toContain("bulletins.manage");
@@ -222,6 +222,8 @@ describe("access grant tables", () => {
     expect(permissionsInCheck).toContain("groups.export");
     expect(permissionsInCheck).toContain("notices.manage");
     expect(permissionsInCheck).toContain("notices.approve");
+    expect(permissionsInCheck).toContain("giving.view");
+    expect(permissionsInCheck).toContain("giving.settings");
     // The same sequence as the policy catalogue, not only the same set.
     expect(permissionsInCheck).toEqual([...catalogue()]);
     expect(new Set(permissionsInCheck)).toEqual(new Set(catalogue()));
@@ -235,6 +237,18 @@ describe("access grant tables", () => {
     const sql = readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
     expect(sql).toContain("custom_role_permissions_permission");
     expect(sql).toContain("'groups.export', 'notices.manage', 'notices.approve'");
+  });
+
+  it("widens the custom_role_permissions CHECK for the giving permissions in 0039", () => {
+    const files = readdirSync(DRIZZLE).filter(
+      (name) => name.startsWith("0039_") && name.endsWith(".sql"),
+    );
+    expect(files).toHaveLength(1);
+    const sql = readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");
+    expect(sql).toContain("custom_role_permissions_permission");
+    expect(sql).toContain(
+      "'notices.manage', 'notices.approve', 'giving.view', 'giving.manage', 'giving.refund', 'giving.export', 'giving.settings'",
+    );
   });
 
   it("widens the custom_role_permissions CHECK for groups permissions in 0028", () => {

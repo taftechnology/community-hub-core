@@ -34,9 +34,17 @@ describe("permission lists", () => {
     expect(CATALOGUE_PERMISSIONS).toEqual(catalogue());
   });
 
-  it("ends with the two Notice Board permissions, the same sequence as the policy catalogue", () => {
-    expect(CATALOGUE_PERMISSIONS.slice(-2)).toEqual(["notices.manage", "notices.approve"]);
-    expect(CATALOGUE_PERMISSIONS).toHaveLength(16);
+  it("has the two Notice Board permissions, then the five Giving permissions, in the policy catalogue's sequence", () => {
+    expect(CATALOGUE_PERMISSIONS.slice(-7)).toEqual([
+      "notices.manage",
+      "notices.approve",
+      "giving.view",
+      "giving.manage",
+      "giving.refund",
+      "giving.export",
+      "giving.settings",
+    ]);
+    expect(CATALOGUE_PERMISSIONS).toHaveLength(21);
   });
 
   it("returns a catalogue subset including people.view, people.manage and service_times.manage", () => {
@@ -56,6 +64,11 @@ describe("permission lists", () => {
       "groups.export",
     ]);
     expect(parsePermissionList(["groups.export"])).toEqual(["groups.export"]);
+    expect(parsePermissionList(["giving.view", "giving.refund", "giving.settings"])).toEqual([
+      "giving.view",
+      "giving.refund",
+      "giving.settings",
+    ]);
     expect(parsePermissionList(["notices.manage", "notices.approve"])).toEqual([
       "notices.manage",
       "notices.approve",
@@ -63,7 +76,7 @@ describe("permission lists", () => {
   });
 
   it("rejects an empty list, a duplicate, and a string outside the catalogue", () => {
-    for (const permissions of [[], ["access.users.view", "access.users.view"], ["giving.refund"]]) {
+    for (const permissions of [[], ["access.users.view", "access.users.view"], ["giving.delete"]]) {
       expect(() => parsePermissionList(permissions)).toThrow(AccessError);
       try {
         parsePermissionList(permissions);

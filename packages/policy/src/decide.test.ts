@@ -22,8 +22,16 @@ function actor(
   };
 }
 
+const GIVING = [
+  "giving.view",
+  "giving.manage",
+  "giving.refund",
+  "giving.export",
+  "giving.settings",
+] as const;
+
 describe("catalogue", () => {
-  it("lists the sixteen permissions in order", () => {
+  it("lists the twenty-one permissions in order", () => {
     expect(catalogue()).toEqual([
       "access.users.view",
       "access.users.manage",
@@ -41,6 +49,11 @@ describe("catalogue", () => {
       "groups.export",
       "notices.manage",
       "notices.approve",
+      "giving.view",
+      "giving.manage",
+      "giving.refund",
+      "giving.export",
+      "giving.settings",
     ]);
   });
 
@@ -55,8 +68,13 @@ describe("bundle", () => {
     expect(bundle("platform_admin")).toBeNull();
   });
 
-  it("returns an empty list for finance", () => {
-    expect(bundle("finance")).toEqual([]);
+  it("gives finance the four giving permissions and nothing else", () => {
+    expect(bundle("finance")).toEqual([
+      "giving.view",
+      "giving.manage",
+      "giving.refund",
+      "giving.export",
+    ]);
   });
 
   it("returns the spec bundles for the other built-in roles", () => {
@@ -140,6 +158,38 @@ describe("bundle", () => {
     ]) {
       expect(bundle(role) ?? [], role).not.toContain("notices.manage");
       expect(bundle(role) ?? [], role).not.toContain("notices.approve");
+    }
+  });
+
+  // The Giving permissions: all five for the three admin roles, four for finance, none elsewhere.
+  it("grants all five giving permissions to org_owner, org_admin and community_admin", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      for (const permission of GIVING) {
+        expect(bundle(role) ?? [], `${role} ${permission}`).toContain(permission);
+      }
+    }
+  });
+
+  it("grants finance every giving permission except giving.settings", () => {
+    for (const permission of GIVING) {
+      const held = (bundle("finance") ?? []).includes(permission);
+      expect(held, permission).toBe(permission !== "giving.settings");
+    }
+  });
+
+  it("gives staff, content_editor and the other roles no giving permission", () => {
+    for (const role of [
+      "staff",
+      "content_editor",
+      "member",
+      "org_billing",
+      "org_auditor",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+    ]) {
+      for (const permission of GIVING) {
+        expect(bundle(role) ?? [], `${role} ${permission}`).not.toContain(permission);
+      }
     }
   });
 

@@ -40,6 +40,11 @@ export const CATALOGUE_PERMISSIONS = [
   "groups.export",
   "notices.manage",
   "notices.approve",
+  "giving.view",
+  "giving.manage",
+  "giving.refund",
+  "giving.export",
+  "giving.settings",
 ] as const;
 
 const KEY = /^[a-z][a-z0-9_]{1,31}$/;

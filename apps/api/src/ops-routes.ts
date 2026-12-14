@@ -87,7 +87,8 @@ type AppSql = Parameters<typeof withUnscopedAppTransaction>[0];
 // view prices, GST settings and an organisation's billing; only `platform_admin` writes them (ops-plan-prices
 // setting 1). Support requests (inbox, open, answer, close, remove text) belong to `platform_support`
 // and `platform_admin`; `platform_security` holds neither support permission (spec
-// 2026-12-12-ops-support-requests, O2).
+// 2026-12-12-ops-support-requests, O2). The default receipt wording is viewed by `platform_admin` and
+// `platform_support` and edited by `platform_admin` alone (Giving spec, "Ops console").
 export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map([
   [
     "platform_admin",
@@ -105,6 +106,8 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.billing.edit",
       "ops.support.view",
       "ops.support.answer",
+      "ops.giving.receipt_default.view",
+      "ops.giving.receipt_default.edit",
     ],
   ],
   [
@@ -116,6 +119,7 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.billing.view",
       "ops.support.view",
       "ops.support.answer",
+      "ops.giving.receipt_default.view",
     ],
   ],
   [
