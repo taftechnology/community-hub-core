@@ -34,6 +34,7 @@ export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   "people.restricted.read": "Restricted details of adults",
   "notices.approve": "Approve, reject and pin notices",
   "notices.manage": "Write and edit notices",
+  "events.manage": "Create, edit and delete events",
 };
 
 export function roleDescription(key: string): string | undefined {

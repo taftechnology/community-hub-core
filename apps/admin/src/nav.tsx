@@ -50,15 +50,16 @@ export function useSidebarItems(): {
 } {
   const { access } = usePeopleAccess();
   const entitledKeys: string[] = [];
-  // Mass Times needs the entitlement and its permission. Bulletins and the Notice Board need only
-  // their permission: the page itself shows the upgrade prompt when the community lacks the
+  // Mass Times needs the entitlement and its permission. Bulletins, Events and the Notice Board
+  // need only their permission: the page itself shows the upgrade prompt when the community lacks the
   // entitlement. The Notice Board is shown to a person who holds either of its two permissions.
   const showMassTimes =
     access.entitlements["module.engagement"] && access.permissions["service_times.manage"];
   const showBulletins = access.permissions["bulletins.manage"];
+  const showEvents = access.permissions["events.manage"] === true;
   const showNotices =
     access.permissions["notices.manage"] === true || access.permissions["notices.approve"] === true;
-  if (showMassTimes || showBulletins || showNotices) {
+  if (showMassTimes || showBulletins || showEvents || showNotices) {
     entitledKeys.push("module.engagement");
   }
   const contactsEntitled =
@@ -91,11 +92,12 @@ export function useSidebarItems(): {
       items.push({
         id: "engagement",
         label: "Engagement",
-        // The frozen order is Bulletins, Events (not built), Notice Board, Mass Times.
+        // The frozen order is Bulletins, Events, Notice Board, Mass Times.
         children: [
           ...(showBulletins
             ? [{ id: "bulletins", label: "Bulletins", href: "/engagement/bulletins" }]
             : []),
+          ...(showEvents ? [{ id: "events", label: "Events", href: "/engagement/events" }] : []),
           ...(showNotices
             ? [{ id: "notices", label: "Notice Board", href: "/engagement/notices" }]
             : []),

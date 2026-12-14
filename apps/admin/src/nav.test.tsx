@@ -317,6 +317,73 @@ describe("AdminNav", () => {
     ).toBeNull();
   });
 
+  it("pin 112: shows Events for events.manage, hides it otherwise, and places Engagement items in frozen order Bulletins, Events, Notice Board, Mass Times", () => {
+    renderNav({
+      permissions: { "events.manage": true },
+      entitlements: { "module.engagement": true },
+    });
+    expect(screen.getByText("Engagement")).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Events" }).getAttribute("href")).toBe(
+      "/engagement/events",
+    );
+    expect(screen.queryByRole("link", { name: "Bulletins" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Notice Board" })).toBeNull();
+    expect(
+      screen.queryByRole("link", { name: terminology("engagement.service_times").plural }),
+    ).toBeNull();
+    cleanup();
+
+    renderNav({
+      permissions: { "events.manage": false, "notices.manage": true },
+      entitlements: { "module.engagement": true },
+    });
+    expect(screen.queryByRole("link", { name: "Events" })).toBeNull();
+    cleanup();
+
+    renderNav({
+      permissions: { "events.manage": true },
+      entitlements: { "module.engagement": false },
+    });
+    expect(screen.getByRole("link", { name: "Events" }).getAttribute("href")).toBe(
+      "/engagement/events",
+    );
+    cleanup();
+
+    renderNav({
+      permissions: {
+        "bulletins.manage": true,
+        "events.manage": true,
+        "notices.manage": true,
+        "service_times.manage": true,
+      },
+      entitlements: { "module.engagement": true },
+    });
+    const links = screen.getAllByRole("link").map((link) => link.textContent);
+    expect(links.slice(0, 5)).toEqual([
+      "Dashboard",
+      "Bulletins",
+      "Events",
+      "Notice Board",
+      terminology("engagement.service_times").plural,
+    ]);
+  });
+
+  it("findActiveId selects events on /engagement/events", () => {
+    const items = [
+      {
+        id: "engagement",
+        label: "Engagement",
+        children: [
+          { id: "bulletins", label: "Bulletins", href: "/engagement/bulletins" },
+          { id: "events", label: "Events", href: "/engagement/events" },
+          { id: "notices", label: "Notice Board", href: "/engagement/notices" },
+          { id: "service-times", label: "Mass Times", href: "/engagement/service-times" },
+        ],
+      },
+    ];
+    expect(findActiveId(items, [], "/engagement/events")).toBe("events");
+  });
+
   it("findActiveId selects notices on /engagement/notices", () => {
     const items = [
       {

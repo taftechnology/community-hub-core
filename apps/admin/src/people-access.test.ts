@@ -163,3 +163,30 @@ describe("people-access groups keys", () => {
     expect(parseAccess(null).permissions["notices.manage"]).toBe(false);
   });
 });
+
+describe("people-access events key", () => {
+  it("defaultAccess has events.manage as false", () => {
+    expect(defaultAccess.permissions["events.manage"]).toBe(false);
+  });
+
+  it("parseAccess reads events.manage only when it is true", () => {
+    expect(
+      parseAccess({ permissions: { "events.manage": true } }).permissions["events.manage"],
+    ).toBe(true);
+    expect(
+      parseAccess({ permissions: { "events.manage": "true" } }).permissions["events.manage"],
+    ).toBe(false);
+    expect(parseAccess({ permissions: { "events.manage": 1 } }).permissions["events.manage"]).toBe(
+      false,
+    );
+  });
+
+  it("an answer that omits events.manage still parses with events.manage false", () => {
+    const parsed = parseAccess({
+      permissions: { "people.view": true, "notices.manage": true },
+      entitlements: { "module.engagement": true },
+    });
+    expect(parsed.permissions["events.manage"]).toBe(false);
+    expect(parseAccess(null).permissions["events.manage"]).toBe(false);
+  });
+});
