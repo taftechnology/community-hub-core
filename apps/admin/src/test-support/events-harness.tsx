@@ -5,7 +5,7 @@ import { vi } from "vitest";
 
 import { BillingStatusContext } from "../billing-status";
 import { CommunityProvider, useCommunity } from "../community";
-import type { EventDetail, EventRow } from "../events-api";
+import type { EventDetail, EventRow, RsvpRow, RsvpStats } from "../events-api";
 import { EventsPage } from "../events";
 import { PeopleAccessContext, type PeopleAccess } from "../people-access";
 import { installCommunitiesList } from "./communities-list";
@@ -284,3 +284,55 @@ export function renderEvents(
 }
 
 export { cleanup };
+
+export const RSVPS_LIST = `${BASE}/rsvps/list`;
+export const RSVPS_EXPORT = `${BASE}/rsvps/export`;
+export const RSVPS_ADD = `${BASE}/rsvps/add`;
+export const RSVPS_DELETE = `${BASE}/rsvps/delete`;
+export const PEOPLE_LIST = "/v1/people/list";
+
+export function makeRsvp(over: Partial<RsvpRow> = {}): RsvpRow {
+  counter += 1;
+  const n = String(counter).padStart(12, "0");
+  return {
+    id: `00000000-0000-4000-a000-${n}`,
+    kind: "contact",
+    name: `Contact ${counter}`,
+    email: `contact${counter}@example.test`,
+    phone: "0491 570 006",
+    status: "attending",
+    appliedAt: "2026-03-01",
+    ...over,
+  };
+}
+
+/** The answer of `rsvps/list`. The counts default to those of the rows given. */
+export function reportBody(
+  event: EventDetail,
+  rows: readonly RsvpRow[],
+  over: {
+    page?: number;
+    pageSize?: number;
+    total?: number;
+    stats?: Partial<RsvpStats>;
+  } = {},
+) {
+  const count = (status: RsvpRow["status"]) => rows.filter((r) => r.status === status).length;
+  const taken = rows.length - count("declined");
+  return {
+    event,
+    stats: {
+      total: rows.length,
+      attending: count("attending"),
+      pending: count("pending"),
+      maybe: count("maybe"),
+      declined: count("declined"),
+      seatsLeft: event.capacity === null ? null : Math.max(0, event.capacity - taken),
+      ...over.stats,
+    },
+    rsvps: rows,
+    page: over.page ?? 1,
+    pageSize: over.pageSize ?? 50,
+    total: over.total ?? rows.length,
+  };
+}

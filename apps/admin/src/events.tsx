@@ -4,7 +4,6 @@ import {
   ConfirmDialog,
   DataTable,
   type DataTableColumn,
-  DescriptionList,
   DropdownMenu,
   type DropdownMenuEntry,
   EmptyState,
@@ -22,8 +21,11 @@ import { type FormEvent, useCallback, useEffect, useRef, useState } from "react"
 
 import { useCommunity } from "./community";
 import { EventForm } from "./event-form";
+import { RsvpReport } from "./event-rsvps";
+import { deleteWording, EventPage } from "./event-view";
 import {
   deleteEvent,
+  downloadCsv,
   duplicateEvent,
   EVENT_MESSAGES,
   EVENT_STATUSES,
@@ -78,9 +80,16 @@ const ALL = "all";
 
 type Mode =
   | { readonly kind: "list" }
-  | { readonly kind: "event"; readonly event: EventDetail; readonly message?: string }
+  // `event` is what is already in hand; null is read with `get` (after a save), counting no view.
+  | {
+      readonly kind: "event";
+      readonly id: string;
+      readonly event: EventDetail | null;
+      readonly message?: string;
+    }
   | { readonly kind: "report"; readonly event: EventRow }
-  | { readonly kind: "form"; readonly editingId: string | null };
+  // `fromPage`: saving returns to the event's page rather than the list.
+  | { readonly kind: "form"; readonly editingId: string | null; readonly fromPage?: boolean };
 
 // Which screen is showing belongs to one community: a mode held for another community is the list.
 interface ModeState {
@@ -128,86 +137,12 @@ function outOfDate(outcome: Failure): boolean {
   );
 }
 
-function downloadCsv(text: string): void {
-  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = "events.csv";
-  document.body.append(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
-}
-
 function number(value: number): string {
   return value.toLocaleString("en-AU");
 }
 
 function plural(count: number): string {
   return count === 1 ? "1 event" : `${number(count)} events`;
-}
-
-function deleteWording(total: number): string {
-  if (total === 0) {
-    return "Delete this event? This cannot be undone.";
-  }
-  const rsvps = total === 1 ? "1 RSVP" : `${number(total)} RSVPs`;
-  return `Delete this event? This also deletes its ${rsvps} and cannot be undone.`;
-}
-
-/** The page of one event: what opening it from the list shows. */
-function EventPage({
-  event,
-  message,
-  onBack,
-}: {
-  readonly event: EventDetail;
-  readonly message: string | undefined;
-  readonly onBack: () => void;
-}) {
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    headingRef.current?.focus();
-  }, []);
-  const badge = eventBadge(event);
-  return (
-    <>
-      <div>
-        <Button type="button" variant="outline" onClick={onBack}>
-          Back to Events
-        </Button>
-      </div>
-      <div role="status" aria-live="polite" className="text-sm font-medium text-primary-ink">
-        {message}
-      </div>
-      <Panel title={event.title} headingRef={headingRef} headingTabIndex={-1}>
-        <div>
-          <StatusBadge tone={badge.tone}>{badge.label}</StatusBadge>
-        </div>
-        <DescriptionList items={[{ term: "Views", value: number(event.views) }]} />
-      </Panel>
-    </>
-  );
-}
-
-/** The heading of the RSVP report of one event. */
-function ReportPage({ event, onBack }: { readonly event: EventRow; readonly onBack: () => void }) {
-  const headingRef = useRef<HTMLHeadingElement>(null);
-  useEffect(() => {
-    headingRef.current?.focus();
-  }, []);
-  return (
-    <>
-      <div>
-        <Button type="button" variant="outline" onClick={onBack}>
-          Back to Events
-        </Button>
-      </div>
-      <Panel title={event.title} headingRef={headingRef} headingTabIndex={-1}>
-        <p className="m-0 text-sm text-muted-foreground">{formatEventDays(event) ?? "None"}</p>
-      </Panel>
-    </>
-  );
 }
 
 export function EventsPage() {
@@ -516,7 +451,12 @@ export function EventsPage() {
     setAsked(null);
     setMessage(null);
     setProblem(null);
-    setMode({ kind: "event", event: outcome.data, message: "Event duplicated." });
+    setMode({
+      kind: "event",
+      id: outcome.data.id,
+      event: outcome.data,
+      message: "Event duplicated.",
+    });
   }
 
   async function confirmDelete(row: EventRow) {
@@ -551,7 +491,7 @@ export function EventsPage() {
       setProblem(failureText(outcome, TEXT.openFailed));
       return;
     }
-    setMode({ kind: "event", event: outcome.data });
+    setMode({ kind: "event", id: outcome.data.id, event: outcome.data });
   }
 
   async function exportCsv() {
@@ -565,7 +505,7 @@ export function EventsPage() {
     }
     setExporting(false);
     if (outcome.kind === "ok") {
-      downloadCsv(outcome.data);
+      downloadCsv(outcome.data, "events.csv");
       return;
     }
     if (outcome.kind === "failed" && outcome.status === 422 && outcome.error === "too_many_rows") {
@@ -586,11 +526,28 @@ export function EventsPage() {
       <div className="flex flex-col gap-4">
         <ScreenTitle>{TEXT.title}</ScreenTitle>
         <EventPage
-          key={mode.event.id}
-          event={mode.event}
+          key={mode.id}
+          communitySlug={communitySlug}
+          eventId={mode.id}
+          initial={mode.event}
           message={mode.message}
+          canSeeRsvps={canSeeRsvps}
           onBack={() => {
-            leaveMode({ kind: "row", id: mode.event.id });
+            leaveMode({ kind: "row", id: mode.id });
+          }}
+          onEdit={() => {
+            setMode({ kind: "form", editingId: mode.id, fromPage: true });
+          }}
+          onReport={(event) => {
+            setMode({ kind: "report", event });
+          }}
+          onDuplicated={(copy) => {
+            setMode({ kind: "event", id: copy.id, event: copy, message: "Event duplicated." });
+          }}
+          onDeleted={() => {
+            setProblem(null);
+            setMessage("Event deleted.");
+            leaveMode({ kind: "heading" });
           }}
         />
       </div>
@@ -601,8 +558,9 @@ export function EventsPage() {
     return (
       <div className="flex flex-col gap-4">
         <ScreenTitle>RSVP Report</ScreenTitle>
-        <ReportPage
+        <RsvpReport
           key={mode.event.id}
+          communitySlug={communitySlug}
           event={mode.event}
           onBack={() => {
             leaveMode({ kind: "row", id: mode.event.id });
@@ -613,17 +571,22 @@ export function EventsPage() {
   }
 
   if (mode.kind === "form") {
+    const { editingId, fromPage } = mode;
     const returnTo: FocusAfter =
-      mode.editingId === null ? { kind: "heading" } : { kind: "row", id: mode.editingId };
+      editingId === null ? { kind: "heading" } : { kind: "row", id: editingId };
     return (
       <div className="flex flex-col gap-4">
         <ScreenTitle>{TEXT.title}</ScreenTitle>
         <EventForm
-          key={mode.editingId ?? "new"}
+          key={editingId ?? "new"}
           communitySlug={communitySlug}
-          editingId={mode.editingId}
+          editingId={editingId}
           onSaved={(_saved, said) => {
             setProblem(null);
+            if (fromPage === true && editingId !== null) {
+              setMode({ kind: "event", id: editingId, event: null, message: said });
+              return;
+            }
             setMessage(said);
             leaveMode(returnTo);
           }}

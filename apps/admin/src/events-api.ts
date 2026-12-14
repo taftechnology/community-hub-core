@@ -14,6 +14,16 @@ export type EventLifecycle = (typeof EVENT_LIFECYCLES)[number];
 export const EVENT_LOCATION_TYPES = ["physical", "online", "hybrid"] as const;
 export type EventLocationType = (typeof EVENT_LOCATION_TYPES)[number];
 
+export const RSVP_STATUSES = ["attending", "pending", "maybe", "declined"] as const;
+export type RsvpStatus = (typeof RSVP_STATUSES)[number];
+
+export const RSVP_STATUS_LABELS: Readonly<Record<RsvpStatus, string>> = {
+  attending: "Attending",
+  pending: "Pending",
+  maybe: "Maybe",
+  declined: "Declined",
+};
+
 export const EVENT_TITLE_MAX = 255;
 export const EVENT_DESCRIPTION_MAX = 5_000;
 export const EVENT_LIST_MAX = 20;
@@ -22,6 +32,9 @@ export const EVENT_TEXT_MAX = 255;
 export const EVENT_POSTCODE_MAX = 20;
 export const EVENT_LINK_MAX = 2_048;
 export const EVENT_CAPACITY_MAX = 100_000;
+export const EVENT_SEARCH_MAX = 200;
+/** The longest search the people list takes. */
+const PEOPLE_SEARCH_MAX = 100;
 
 export const STATUS_LABELS: Readonly<Record<EventStatus, string>> = {
   draft: "Draft",
@@ -109,6 +122,21 @@ export function formatEventTime(value: string): string {
   }
   const date = new Date(Date.UTC(2000, 0, 1, Number(match[1]), Number(match[2])));
   return plainSpaces(TIME_FORMAT.format(date)).toLowerCase();
+}
+
+const INSTANT_DATE_FORMAT = { day: "numeric", month: "short", year: "numeric" } as const;
+const INSTANT_TIME_FORMAT = { hour: "numeric", minute: "2-digit", hour12: true } as const;
+
+/** An instant reads "8 Mar 2026, 11:30 am" in the viewer's zone. */
+export function formatInstant(value: string): string {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return value;
+  }
+  const timeZone = browserTimeZone();
+  const day = new Intl.DateTimeFormat("en-AU", { ...INSTANT_DATE_FORMAT, timeZone }).format(date);
+  const time = new Intl.DateTimeFormat("en-AU", { ...INSTANT_TIME_FORMAT, timeZone }).format(date);
+  return `${plainSpaces(day)}, ${plainSpaces(time).toLowerCase()}`;
 }
 
 export interface EventWhen {
@@ -222,6 +250,50 @@ export interface EventsList {
   readonly total: number;
   readonly stats: EventStats;
   readonly categories: readonly string[];
+}
+
+export interface RsvpRow {
+  readonly id: string;
+  /** `removed` is a contact that was taken out of the community: it carries no details. */
+  readonly kind: "contact" | "removed";
+  readonly name: string | null;
+  readonly email: string | null;
+  readonly phone: string | null;
+  readonly status: RsvpStatus;
+  /** The day in the viewer's zone. */
+  readonly appliedAt: string;
+}
+
+export interface RsvpStats {
+  readonly total: number;
+  readonly attending: number;
+  readonly pending: number;
+  readonly maybe: number;
+  readonly declined: number;
+  /** Null when the event has no capacity. */
+  readonly seatsLeft: number | null;
+}
+
+export interface RsvpsList {
+  readonly event: EventDetail;
+  readonly stats: RsvpStats;
+  readonly rsvps: readonly RsvpRow[];
+  readonly page: number;
+  readonly pageSize: number;
+  readonly total: number;
+}
+
+/** The filters the report and its export share. An empty string means "no filter". */
+export interface RsvpFilters {
+  readonly status: string;
+  readonly search: string;
+}
+
+/** A contact the Add RSVP picker can offer: an adult only. */
+export interface AdultContact {
+  readonly id: string;
+  readonly name: string;
+  readonly email: string | null;
 }
 
 /** The filters the list and the export share. An empty string means "no filter". */
@@ -352,6 +424,44 @@ function isDeleted(value: unknown): value is { deleted: number } {
   return isRecord(value) && typeof value.deleted === "number";
 }
 
+function isRsvp(value: unknown): value is RsvpRow {
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    (value.kind === "contact" || value.kind === "removed") &&
+    isText(value.name) &&
+    isText(value.email) &&
+    isText(value.phone) &&
+    isOneOf(RSVP_STATUSES, value.status) &&
+    typeof value.appliedAt === "string"
+  );
+}
+
+function isRsvpStats(value: unknown): value is RsvpStats {
+  return (
+    isRecord(value) &&
+    typeof value.total === "number" &&
+    typeof value.attending === "number" &&
+    typeof value.pending === "number" &&
+    typeof value.maybe === "number" &&
+    typeof value.declined === "number" &&
+    (value.seatsLeft === null || typeof value.seatsLeft === "number")
+  );
+}
+
+function isRsvpsList(value: unknown): value is RsvpsList {
+  return (
+    isRecord(value) &&
+    isDetail(value.event) &&
+    isRsvpStats(value.stats) &&
+    Array.isArray(value.rsvps) &&
+    value.rsvps.every(isRsvp) &&
+    typeof value.page === "number" &&
+    typeof value.pageSize === "number" &&
+    typeof value.total === "number"
+  );
+}
+
 function errorCode(parsed: unknown): string | null {
   return isRecord(parsed) && typeof parsed.error === "string" ? parsed.error : null;
 }
@@ -466,20 +576,15 @@ export const deleteEvent = (communitySlug: string, id: string, isCurrent: IsCurr
   call("delete", { communitySlug, id }, isDeleted, isCurrent);
 
 /**
- * The CSV of every event that matches the filters, built by the service (never from the rows on
- * the screen). The answer is text, not JSON, so the guard is asked after the request and again
- * after the text is read.
+ * A CSV the service builds (never from the rows on the screen). The answer is text, not JSON, so
+ * the guard is asked after the request and again after the text is read.
  */
-export async function exportEvents(
-  communitySlug: string,
-  filters: EventFilters,
+async function exportCsvFrom(
+  path: string,
+  body: object,
   isCurrent: IsCurrent,
 ): Promise<Outcome<string>> {
-  const response = await post("/v1/engagement/events/export", {
-    communitySlug,
-    timeZone: browserTimeZone(),
-    ...filterFields(filters),
-  });
+  const response = await post(`/v1/engagement/events/${path}`, body);
   if (!isCurrent()) {
     return { kind: "stale" };
   }
@@ -511,4 +616,131 @@ export async function exportEvents(
     return { kind: "failed", status: 200, error: "unexpected_response" };
   }
   return { kind: "ok", data: text };
+}
+
+/** The CSV of every event that matches the filters. */
+export const exportEvents = (communitySlug: string, filters: EventFilters, isCurrent: IsCurrent) =>
+  exportCsvFrom(
+    "export",
+    { communitySlug, timeZone: browserTimeZone(), ...filterFields(filters) },
+    isCurrent,
+  );
+
+function rsvpFilterFields(filters: RsvpFilters): Record<string, unknown> {
+  return {
+    ...(filters.status !== "" ? { status: filters.status } : {}),
+    ...(filters.search !== "" ? { search: filters.search } : {}),
+  };
+}
+
+export const listRsvps = (
+  communitySlug: string,
+  eventId: string,
+  filters: RsvpFilters,
+  page: number,
+  isCurrent: IsCurrent,
+) =>
+  call(
+    "rsvps/list",
+    {
+      communitySlug,
+      timeZone: browserTimeZone(),
+      eventId,
+      ...rsvpFilterFields(filters),
+      page,
+    },
+    isRsvpsList,
+    isCurrent,
+  );
+
+/** The CSV of every RSVP of one event that matches the filters. */
+export const exportRsvps = (
+  communitySlug: string,
+  eventId: string,
+  filters: RsvpFilters,
+  isCurrent: IsCurrent,
+) =>
+  exportCsvFrom(
+    "rsvps/export",
+    { communitySlug, timeZone: browserTimeZone(), eventId, ...rsvpFilterFields(filters) },
+    isCurrent,
+  );
+
+export const addRsvp = (
+  communitySlug: string,
+  eventId: string,
+  personId: string,
+  status: RsvpStatus,
+  isCurrent: IsCurrent,
+) => call("rsvps/add", { communitySlug, eventId, personId, status }, isRsvp, isCurrent);
+
+export const deleteRsvp = (
+  communitySlug: string,
+  eventId: string,
+  rsvpId: string,
+  isCurrent: IsCurrent,
+) => call("rsvps/delete", { communitySlug, eventId, rsvpId }, isDeleted, isCurrent);
+
+/**
+ * Adult contacts for the Add RSVP picker, from the people search. A minor is never offered, even
+ * if an answer carried one.
+ */
+export async function searchAdultContacts(
+  communitySlug: string,
+  search: string,
+  isCurrent: IsCurrent,
+): Promise<Outcome<AdultContact[]>> {
+  const term = search.trim().slice(0, PEOPLE_SEARCH_MAX);
+  const response = await post("/v1/people/list", {
+    communitySlug,
+    kind: "adults",
+    ...(term !== "" ? { search: term } : {}),
+  });
+  if (!isCurrent()) {
+    return { kind: "stale" };
+  }
+  if (response === "unavailable") {
+    return { kind: "unavailable" };
+  }
+  let parsed: unknown = null;
+  try {
+    parsed = await response.json();
+  } catch {
+    parsed = null;
+  }
+  if (!isCurrent()) {
+    return { kind: "stale" };
+  }
+  if (response.status !== 200) {
+    return { kind: "failed", status: response.status, error: errorCode(parsed) };
+  }
+  if (!isRecord(parsed) || !Array.isArray(parsed.items)) {
+    return { kind: "failed", status: 200, error: "unexpected_response" };
+  }
+  const contacts: AdultContact[] = [];
+  for (const item of parsed.items) {
+    if (!isRecord(item) || typeof item.id !== "string" || item.isMinor === true) {
+      continue;
+    }
+    const given = typeof item.givenName === "string" ? item.givenName : "";
+    const family = typeof item.familyName === "string" ? item.familyName : "";
+    contacts.push({
+      id: item.id,
+      name: `${given} ${family}`.trim(),
+      email: typeof item.email === "string" ? item.email : null,
+    });
+  }
+  return { kind: "ok", data: contacts };
+}
+
+/** Hands the browser a CSV the service built, under a fixed file name. */
+export function downloadCsv(text: string, fileName: string): void {
+  const url = URL.createObjectURL(new Blob([text], { type: "text/csv;charset=utf-8" }));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  document.body.append(link);
+  link.click();
+  link.remove();
+  URL.revokeObjectURL(url);
 }
