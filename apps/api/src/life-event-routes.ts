@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { holdsPermission, isCommunityAdmin } from "@community-hub/access";
 import {
   createLifeEventBody,
@@ -29,7 +30,7 @@ type LifeEventSql = Parameters<typeof readSession>[0];
 const DENIED = "people.permission.denied";
 const MANAGE = "people.manage";
 const RESTRICTED = "people.restricted.read";
-const HOUSEHOLDS_ENTITLEMENT = "people.households";
+const HOUSEHOLDS_ENTITLEMENT: EntitlementKey = "people.households";
 
 type Scope = { orgId: string; communityId: string };
 

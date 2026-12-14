@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { holdsPermission, isCommunityAdmin } from "@community-hub/access";
 import {
   addGroupMembersBody,
@@ -55,7 +56,7 @@ const DENIED = "people.permission.denied";
 const VIEW = "people.view";
 const GROUPS_MANAGE = "groups.manage";
 const GROUPS_EXPORT = "groups.export";
-const GROUPS_BASIC_ENTITLEMENT = "groups.basic";
+const GROUPS_BASIC_ENTITLEMENT: EntitlementKey = "groups.basic";
 
 type Scope = { orgId: string; communityId: string };
 

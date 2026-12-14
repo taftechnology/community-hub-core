@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import {
   AccessError,
   deleteBlockers,
@@ -65,9 +66,9 @@ const MANAGE = "people.manage";
 const DELETE = "people.delete";
 const RESTRICTED = "people.restricted.read";
 const ADULT_VIEW_PURPOSE = "people.person.view";
-const DIRECTORY_ENTITLEMENT = "people.directory";
-const GROUPS_BASIC_ENTITLEMENT = "groups.basic";
-const HOUSEHOLDS_ENTITLEMENT = "people.households";
+const DIRECTORY_ENTITLEMENT: EntitlementKey = "people.directory";
+const GROUPS_BASIC_ENTITLEMENT: EntitlementKey = "groups.basic";
+const HOUSEHOLDS_ENTITLEMENT: EntitlementKey = "people.households";
 
 type Scope = { orgId: string; communityId: string };
 

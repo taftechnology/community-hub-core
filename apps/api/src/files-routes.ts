@@ -1,3 +1,4 @@
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { holdsPermission } from "@community-hub/access";
 import {
   FILE_UPLOAD_EXPIRES_SECONDS,
@@ -31,7 +32,7 @@ import { empty } from "./people-routes.js";
 
 type FilesSql = Parameters<typeof readSession>[0];
 
-const ENGAGEMENT_ENTITLEMENT = "module.engagement";
+const ENGAGEMENT_ENTITLEMENT: EntitlementKey = "module.engagement";
 const UPLOADS = "/v1/files/uploads";
 const COMPLETE = "/v1/files/uploads/complete";
 const DENIED = "engagement.permission.denied";
