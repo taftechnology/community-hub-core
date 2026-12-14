@@ -78,14 +78,14 @@ export function centsToDollars(cents: number): string {
 }
 
 /**
- * One CSV cell. A value that starts with `=`, `+`, `-` or `@` (or a tab or carriage return, which
+ * One CSV cell. A value whose first non-space character is `=`, `+`, `-` or `@` (or that starts with a tab or carriage return, which
  * some spreadsheets also treat as the start of a formula) is made text by a leading apostrophe, and
  * it is then quoted. A value with a comma, a quote or a line break is quoted, with quotes doubled.
  * Amounts are written by `centsToDollars` as plain numbers; they go through here too, and a refund
  * shown as a negative number is not one this export writes.
  */
 export function csvCell(value: string): string {
-  const risky = /^[=+\-@\t\r]/.test(value);
+  const risky = /^[\t\r]|^\s*[=+\-@]/.test(value);
   const text = risky ? `'${value}` : value;
   if (risky || /[",\r\n]/.test(text)) {
     return `"${text.replace(/"/g, '""')}"`;

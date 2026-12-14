@@ -54,6 +54,12 @@ describe("csvCell", () => {
     expect(csvCell("-2")).toBe(`"'-2"`);
     expect(csvCell("@SUM(A1)")).toBe(`"'@SUM(A1)"`);
     expect(csvCell("\tcmd")).toBe(`"'\tcmd"`);
+    // Leading spaces do not hide a formula from a spreadsheet.
+    expect(csvCell(" =1+1")).toBe(`"' =1+1"`);
+    expect(csvCell("   @SUM(A1)")).toBe(`"'   @SUM(A1)"`);
+    expect(csvCell("  -2")).toBe(`"'  -2"`);
+    expect(csvCell("\n+61 400")).toBe(`"'\n+61 400"`);
+    expect(csvCell(" plain =text")).toBe(" plain =text");
   });
 
   it("quotes a comma, a quote and a line break, and leaves a plain value alone", () => {
