@@ -19,6 +19,7 @@ import {
   claimSupportHandoff,
   endSupportSession,
   listSupportSessions,
+  peekSupportHandoff,
   readOperatorFamily,
   readSupportSession,
   startSupportSession,
@@ -149,6 +150,23 @@ describe("admin (support) sessions", () => {
       { code_hash: Uint8Array }[]
     >`select code_hash from identity.support_handoffs`;
     expect(Buffer.from(stored[0]!.code_hash).toString("base64url")).not.toBe(started.handoffCode);
+  });
+
+  it("peeks at a code's community without using it up", async () => {
+    const operator = await seedOperator();
+    const started = await open(operator);
+    const at = new Date(NOW.getTime() + 5_000);
+    const peeked = await peekSupportHandoff(identity, kms, KEY_ARN, {
+      code: started.handoffCode,
+      now: at,
+    });
+    expect(peeked).toEqual({ orgId: ORG, communityId: COMMUNITY });
+    expect(
+      await claimSupportHandoff(identity, kms, KEY_ARN, { code: started.handoffCode, now: at }),
+    ).not.toBeNull();
+    expect(
+      await peekSupportHandoff(identity, kms, KEY_ARN, { code: started.handoffCode, now: at }),
+    ).toBeNull();
   });
 
   it("refuses a code after 60 seconds", async () => {

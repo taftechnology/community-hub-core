@@ -13,6 +13,7 @@ import {
   beginPasskeyAuthentication,
   claimSupportHandoff,
   endSupportSession,
+  peekSupportHandoff,
   readSupportSession,
   recordPlatformOperatorEvent,
   beginTenantPasskeyRegistration,
@@ -558,28 +559,48 @@ export function authRoutes(deps: AuthDeps): GateRoute[] {
         if (body === undefined) {
           return empty(400);
         }
+        const invalid = (): Response =>
+          Response.json(
+            { error: "invalid_code" },
+            { status: 401, headers: { "cache-control": "no-store" } },
+          );
+        // The community is checked before the code is used up: a missing or closed community
+        // leaves the code unused (it still lapses after 60 seconds).
+        const target = await identity((sql) =>
+          peekSupportHandoff(sql, deps.kms, deps.keyArn, {
+            code: body.code,
+            now: deps.now(),
+          }),
+        );
+        if (target === null || deps.support === undefined) {
+          return invalid();
+        }
+        const lookup = {
+          organisationId: target.orgId,
+          communityId: target.communityId,
+        };
+        const before = await deps.support.findCommunity(lookup);
+        if (before === null || before.suspended) {
+          return invalid();
+        }
         const claimed = await identity((sql) =>
           claimSupportHandoff(sql, deps.kms, deps.keyArn, {
             code: body.code,
             now: deps.now(),
           }),
         );
-        const invalid = (): Response =>
-          Response.json(
-            { error: "invalid_code" },
-            { status: 401, headers: { "cache-control": "no-store" } },
-          );
         if (claimed === null) {
           return invalid();
         }
-        const community =
-          deps.support === undefined
-            ? null
-            : await deps.support.findCommunity({
-                organisationId: claimed.orgId,
-                communityId: claimed.communityId,
-              });
-        if (community === null) {
+        const community = await deps.support.findCommunity({
+          organisationId: claimed.orgId,
+          communityId: claimed.communityId,
+        });
+        if (community === null || community.suspended) {
+          // The community went between the two reads: do not leave a live session behind.
+          await identity((sql) =>
+            endSupportSession(sql, { sessionId: claimed.sessionId, now: deps.now() }),
+          );
           return invalid();
         }
         return Response.json(

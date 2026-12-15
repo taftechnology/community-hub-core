@@ -277,6 +277,7 @@ export {
   claimSupportHandoff,
   endSupportSession,
   listSupportSessions,
+  peekSupportHandoff,
   readOperatorFamily,
   readSupportSession,
   startSupportSession,

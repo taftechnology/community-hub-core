@@ -188,6 +188,35 @@ function liveOperator(db: Sql | TransactionSql, now: string) {
   `;
 }
 
+// Reads which community a handoff code is for, without using the code up. Answers null for an
+// unknown, used or expired code. The caller checks the community before it claims the code.
+export async function peekSupportHandoff(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  input: { code: string; now: Date },
+): Promise<{ orgId: string; communityId: string } | null> {
+  const raw = decodeCode(input.code);
+  if (raw === null) {
+    return null;
+  }
+  const bidx = await bidxKey(sql, kms, keyArn);
+  const codeHash = await hmac(bidx, HANDOFF_LABEL, raw);
+  const rows = await sql<{ support_org_id: string; support_community_id: string }[]>`
+    select s.support_org_id, s.support_community_id
+    from identity.support_handoffs h
+    join identity.sessions s on s.id = h.session_id
+    where h.code_hash = ${codeHash}
+      and h.used_at is null
+      and h.expires_at > ${input.now.toISOString()}::timestamptz
+      and s.kind = 'support'
+  `;
+  const row = rows[0];
+  return row === undefined
+    ? null
+    : { orgId: row.support_org_id, communityId: row.support_community_id };
+}
+
 // Exchanges a handoff code for the session's access token. The code is used up whatever happens
 // next. Answers null for an unknown, used or expired code, and when the operator's session or grant
 // is no longer live.

@@ -279,6 +279,33 @@ describe("the support session on the auth host", () => {
     expect(JSON.parse(signedOut.text)).toEqual({ error: "invalid_code" });
   });
 
+  it("refuses a claim for a missing or suspended community and leaves the code unused", async () => {
+    async function unused(communityId: string): Promise<boolean[]> {
+      const rows = await direct<{ used: boolean }[]>`
+        select h.used_at is not null as used
+        from identity.support_handoffs h
+        join identity.sessions s on s.id = h.session_id
+        where s.support_community_id = ${communityId}::uuid
+      `;
+      return rows.map((r) => !r.used);
+    }
+    const missing = await seed();
+    const missingCode = await startFor(missing);
+    await platform`delete from platform.communities where id = ${missing.communityId}::uuid`;
+    const gone = await post(CLAIM, { code: missingCode });
+    expect(gone.status).toBe(401);
+    expect(JSON.parse(gone.text)).toEqual({ error: "invalid_code" });
+    expect(await unused(missing.communityId)).toEqual([true]);
+
+    const closed = await seed();
+    const closedCode = await startFor(closed);
+    await direct`update platform.communities set suspended_at = ${baseNow.toISOString()}::timestamptz, suspended_reason = 'other' where id = ${closed.communityId}::uuid`;
+    const refused = await post(CLAIM, { code: closedCode });
+    expect(refused.status).toBe(401);
+    expect(JSON.parse(refused.text)).toEqual({ error: "invalid_code" });
+    expect(await unused(closed.communityId)).toEqual([true]);
+  });
+
   it("ends a support session: both rows are written and the token then answers 401", async () => {
     const s = await seed();
     const claim = JSON.parse((await post(CLAIM, { code: await startFor(s) })).text) as {
