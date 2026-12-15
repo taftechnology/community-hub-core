@@ -12,6 +12,8 @@ const entitlementMap: Readonly<Record<string, string>> = {
   "Contacts & Members": "people.directory",
   "Family Records": "people.households",
   Donations: "module.giving",
+  Enquiries: "module.forms",
+  Forms: "module.forms",
 };
 
 export function findActiveId(
@@ -86,6 +88,14 @@ export function useSidebarItems(): {
     entitledKeys.push("module.giving");
   }
 
+  // Enquiries and Forms, like Giving, need only a permission to be listed: the page shows the upgrade
+  // prompt when the plan lacks module.forms. Each entry needs the permission its page needs.
+  const showEnquiries = access.permissions["enquiries.view"] === true;
+  const showForms = access.permissions["forms.manage"] === true;
+  if (showEnquiries || showForms) {
+    entitledKeys.push("module.forms");
+  }
+
   const shown = visibleLabels(labels, entitledKeys, entitlementMap);
 
   const items: SidebarItem[] = [];
@@ -100,6 +110,14 @@ export function useSidebarItems(): {
         label: "Dashboard",
         href: "/",
       });
+    } else if (label === "Enquiries") {
+      if (showEnquiries) {
+        items.push({ id: "enquiries", label: "Enquiries", href: "/enquiries" });
+      }
+    } else if (label === "Forms") {
+      if (showForms) {
+        items.push({ id: "forms", label: "Forms", href: "/forms" });
+      }
     } else if (label === "Engagement") {
       items.push({
         id: "engagement",

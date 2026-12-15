@@ -281,7 +281,7 @@ export interface CreateScheduleInput {
   readonly changeId: string;
   readonly step: string;
   // `billing_accounts.stripe_schedule_id`. A schedule already on the subscription is Community
-  // Hub's own when it carries `ch_managed` or its id is this one (ADR 0035, decision 3): the id is
+  // Hub's own when it carries `ch_managed` or its id is this one (ADR 0036, decision 3): the id is
   // recorded right after the schedule is created, before the update that sets the marker.
   readonly recordedScheduleId?: string | null;
   readonly idempotencyKey: string;

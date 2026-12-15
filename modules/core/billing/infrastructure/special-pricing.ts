@@ -1,4 +1,4 @@
-// Special pricing for one organisation (spec "ops-special-pricing", ADR 0035). Each write follows the
+// Special pricing for one organisation (spec "ops-special-pricing", ADR 0036). Each write follows the
 // spec's order: record the change under the billing account's row lock, send the notice, record the
 // send, then write to Stripe. The functions never log or return an address.
 

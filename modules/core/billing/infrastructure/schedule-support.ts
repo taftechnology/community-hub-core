@@ -191,7 +191,7 @@ export function phaseContext(input: {
 
 // Creates the schedule from the subscription and records its id on the billing account BEFORE any
 // phase is written, so a crash after this point leaves a schedule the next try treats as our own
-// (ADR 0035, decision 3). `record` also stores it on the change.
+// (ADR 0036, decision 3). `record` also stores it on the change.
 export async function createAndRecordSchedule(
   deps: {
     sql: Sql | TransactionSql;

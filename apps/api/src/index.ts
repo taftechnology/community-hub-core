@@ -13,6 +13,7 @@ import {
   type SqlTarget,
 } from "@community-hub/db";
 import {
+  readUserEmails,
   rejectingOtpMail,
   rejectingSecondFactorNotice,
   type OtpMail,
@@ -59,15 +60,42 @@ import {
   type ReceiptMail,
   ReceiptMailUnavailable,
 } from "@community-hub/giving";
-import { getGivingReceiptDefault } from "@community-hub/tenancy";
+import { getGivingReceiptDefault, readCommunityName } from "@community-hub/tenancy";
 import type { PaymentProvider } from "@community-hub/payments";
 import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-settings-routes.js";
 import type { GivingRouteDeps } from "./giving-route-kit.js";
 import { lazyGivingProvider, lazyGivingSecret } from "./giving-provider.js";
 import { givingCheckoutRoutes, type GivingCheckoutDeps } from "./giving-checkout-routes.js";
-import { createTurnstileVerifier } from "./turnstile.js";
+import { createTurnstileVerifier, type TurnstileVerifier } from "./turnstile.js";
+import { createDeferredTracker, type DeferredTracker } from "./deferred.js";
+import type { PublicConfig } from "./public-submit-kit.js";
 import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
+import { createFormSealer } from "./forms-sealer.js";
+import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
+import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
+import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
+import {
+  enquiriesChildViewRoutes,
+  type ChildViewRouteDeps,
+} from "./enquiries-child-view-routes.js";
+import {
+  createEnquiriesRepository,
+  createFormsRepository,
+  createOriginsRepository,
+  createRecipientsRepository,
+  createFormsRateLimiter,
+  createSubmissionsRepository,
+  FORMS_LIMITS,
+  readRecipientIdsIn,
+  type FormMailPort,
+} from "@community-hub/forms";
+import { withAppTransaction } from "@community-hub/db";
+import { createFormContactPort } from "./forms-contact-port.js";
+import { createFormsMail } from "./forms-mail.js";
+import { createFormRecipients } from "./forms-recipients.js";
+import { createSesFormConfirmation } from "./mail/ses-form-confirmation.js";
+import { createSesFormNotice, FormMailUnavailable } from "./mail/ses-form-notice.js";
 import type { GivingCampaignPorts } from "./giving-campaign-routes.js";
 import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
@@ -143,9 +171,16 @@ export function run(source: NodeJS.ProcessEnv, pem: string, routes: readonly Gat
     return 1;
   }
   try {
+    // One tracker: the routes start work on it and the server waits for it at SIGTERM.
+    const deferred = createDeferredTracker({
+      log: (message, fields) => {
+        bootLogger.info(message, fields);
+      },
+    });
     current = startServer({
       env: read.env,
-      routes: [...routes, ...productionRoutes(read.env, pem)],
+      routes: [...routes, ...productionRoutes(read.env, pem, deferred)],
+      deferred,
     });
   } catch (error) {
     if (error instanceof RoutesRejected) {
@@ -223,11 +258,19 @@ export type ServiceOverrides = {
   readonly supportReceiptMail?: SupportReceiptMail;
   readonly billingNoticeMail?: BillingNoticeMail;
   readonly givingReceiptMail?: ReceiptMail;
+  /** The staff notice for a new enquiry. A rehearsal passes one that keeps it in memory. */
+  readonly formNoticeMail?: Pick<FormMailPort, "sendNotice">;
+  /** The confirmation to a submitter. */
+  readonly formConfirmationMail?: Pick<FormMailPort, "sendConfirmation">;
   readonly stripeBilling?: StripeBilling;
   readonly givingProvider?: PaymentProvider;
   readonly objectStore?: ObjectStore;
   readonly publicFileCdn?: PublicFileCdn;
   readonly readSecret?: SecretReader;
+  /** Cloudflare's check for the public routes. A rehearsal passes one that needs no network. */
+  readonly verifyTurnstile?: TurnstileVerifier;
+  /** The one tracker for work after an answer. `run` makes it and hands the same one to the server. */
+  readonly deferred?: DeferredTracker;
 };
 
 export type BoundServices = {
@@ -252,6 +295,14 @@ export type BoundServices = {
   billing: BillingDeps;
   ops: OpsDeps;
   invitations: InvitationRouteDeps;
+  /** Work that runs after an answer; the server drains it at shutdown. */
+  deferred: DeferredTracker;
+  /** What every public write route needs: the secrets, read once, and Cloudflare's check. */
+  publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
+  formsPublic: FormsPublicDeps;
+  forms: FormsRouteDeps;
+  enquiries: EnquiriesRouteDeps;
+  enquiriesChildView: ChildViewRouteDeps;
 };
 
 export function bindServices(
@@ -416,6 +467,40 @@ export function bindServices(
           send: () => Promise.reject(new ReceiptMailUnavailable()),
         });
 
+  // The two form mails go out from this region through the same client. Without mail configured
+  // each send is refused (and class-logged), and the submission is unaffected.
+  const formNoticeMail: Pick<FormMailPort, "sendNotice"> =
+    overrides?.formNoticeMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesFormNotice({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          adminOrigin: env.ADMIN_ORIGIN,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : { sendNotice: () => Promise.reject(new FormMailUnavailable()) });
+  const formConfirmationMail: Pick<FormMailPort, "sendConfirmation"> =
+    overrides?.formConfirmationMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesFormConfirmation({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : { sendConfirmation: () => Promise.reject(new FormMailUnavailable()) });
+
   // The files clients are built on first use. Without the four files variables there are none.
   let filesStore: ObjectStore | undefined;
   let filesCdn: PublicFileCdn | undefined;
@@ -534,7 +619,23 @@ export function bindServices(
     guardLog: billingLog,
   };
 
+  const verifyTurnstile =
+    overrides?.verifyTurnstile ?? createTurnstileVerifier({ secret: env.TURNSTILE_SECRET });
+  const deferred =
+    overrides?.deferred ??
+    createDeferredTracker({
+      // The class of the error only: a job's message could hold a name, an address or a number.
+      log: (message, fields) => {
+        logger.info(message, fields);
+      },
+    });
+
   return {
+    deferred,
+    publicSubmit: {
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+    },
     auth: {
       checkout: shared.checkout,
       support: supportSessionPorts(shared.checkout as never),
@@ -750,6 +851,135 @@ export function bindServices(
         }),
       }),
     },
+    forms: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      ports: (sql) => {
+        const typed = sql as unknown as Parameters<typeof createFormsRepository>[0]["sql"];
+        return {
+          forms: createFormsRepository({ sql: typed, clock: { now: shared.now } }),
+          recipients: createRecipientsRepository({ sql: typed }),
+          origins: createOriginsRepository({ sql: typed }),
+        };
+      },
+    },
+    enquiries: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      ports: (sql) => {
+        const typed = sql as unknown as Parameters<typeof createEnquiriesRepository>[0]["sql"];
+        return {
+          enquiries: createEnquiriesRepository({
+            sql: typed,
+            clock: { now: shared.now },
+            sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+          }),
+          submissions: createSubmissionsRepository({ sql: typed, clock: { now: shared.now } }),
+        };
+      },
+    },
+    enquiriesChildView: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+    },
+    formsPublic: {
+      checkout: shared.checkout as FormsPublicDeps["checkout"],
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: { errorClass: string }) => {
+        logger.info(message, fields);
+      },
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+      deferred,
+      sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      ports: (sql) => ({
+        submissions: createSubmissionsRepository({
+          sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
+          clock: { now: shared.now },
+        }),
+        limiter: createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      }),
+      contact: createFormContactPort({
+        checkout: shared.checkout,
+        kms: () => shared.kms,
+        keyArn: shared.keyArn,
+        now: shared.now,
+        guardLog: (message: string, fields: { errorClass: string }) => {
+          logger.info(message, fields);
+        },
+      }),
+      mail: createFormsMail({
+        enabled: () => env.FORM_MAIL_ENABLED,
+        recipients: createFormRecipients({
+          checkout: shared.checkout,
+          readEmails: (userIds) =>
+            shared.checkout("identity", (sql) =>
+              readUserEmails(
+                sql as Parameters<typeof readUserEmails>[0],
+                shared.kms,
+                shared.keyArn,
+                userIds,
+              ),
+            ),
+        }),
+        readRecipientIds: (scope, formId) =>
+          shared.checkout("app", (sql) =>
+            withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, (tx) =>
+              readRecipientIdsIn(tx, formId),
+            ),
+          ),
+        notice: formNoticeMail,
+        confirmation: formConfirmationMail,
+        confirmWithin: (scope, keyHash) =>
+          shared.checkout("app", (sql) =>
+            createFormsRateLimiter({
+              sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+              now: shared.now,
+            }).hit(scope, FORMS_LIMITS.confirm, keyHash),
+          ),
+        limiterKey: () => env.PUBLIC_RATE_LIMIT_KEY,
+        communityName: (communityId) =>
+          shared.checkout("platform", (sql) =>
+            readCommunityName(sql as Parameters<typeof readCommunityName>[0], communityId),
+          ),
+        log: (message: string, fields: { errorClass: string }) => {
+          logger.info(message, fields);
+        },
+      }),
+    },
     givingCheckout: {
       checkout: shared.checkout,
       now: shared.now,
@@ -759,7 +989,7 @@ export function bindServices(
         logger.info(message, fields);
       },
       provider: givingProvider,
-      verifyTurnstile: createTurnstileVerifier({ secret: env.TURNSTILE_SECRET }),
+      verifyTurnstile,
       rateLimitKey: givingSecret.rateLimitKey,
       returnOrigin: givingSecret.returnOrigin,
       ports: (sql) => ({
@@ -980,6 +1210,10 @@ export function buildRoutes(
     ...givingSettingsRoutes(bound.giving),
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingWebhookRoutes(bound.givingWebhook),
+    ...formsPublicRoutes(bound.formsPublic),
+    ...formsRoutes(bound.forms),
+    ...enquiriesRoutes(bound.enquiries),
+    ...enquiriesChildViewRoutes(bound.enquiriesChildView),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),
@@ -989,8 +1223,17 @@ export function buildRoutes(
   ];
 }
 
-export function productionRoutes(env: ServiceEnv, pem: string): readonly GateRoute[] {
-  const bound = bindServices(env, pem);
+export function productionRoutes(
+  env: ServiceEnv,
+  pem: string,
+  deferred?: DeferredTracker,
+): readonly GateRoute[] {
+  const bound = bindServices(
+    env,
+    pem,
+    undefined,
+    deferred === undefined ? undefined : { deferred },
+  );
   const staticRoutes = env.OPS_STATIC_DIR !== undefined ? loadOpsStatic(env.OPS_STATIC_DIR) : [];
   return buildRoutes(bound, staticRoutes);
 }

@@ -30,8 +30,10 @@ const GIVING = [
   "giving.settings",
 ] as const;
 
+const FORMS = ["forms.manage", "enquiries.view", "enquiries.export"] as const;
+
 describe("catalogue", () => {
-  it("lists the twenty-two permissions in order", () => {
+  it("lists the twenty-five permissions in order", () => {
     expect(catalogue()).toEqual([
       "access.users.view",
       "access.users.manage",
@@ -55,6 +57,9 @@ describe("catalogue", () => {
       "giving.refund",
       "giving.export",
       "giving.settings",
+      "forms.manage",
+      "enquiries.view",
+      "enquiries.export",
     ]);
   });
 
@@ -107,6 +112,7 @@ describe("bundle", () => {
       "bulletins.manage",
       "notices.manage",
       "events.manage",
+      "forms.manage",
     ]);
     expect(bundle("member")).toEqual([]);
   });
@@ -207,6 +213,38 @@ describe("bundle", () => {
       "volunteer_coordinator",
     ]) {
       for (const permission of GIVING) {
+        expect(bundle(role) ?? [], `${role} ${permission}`).not.toContain(permission);
+      }
+    }
+  });
+
+  // The Forms permissions (D2): all three for the three admin roles, forms.manage alone for
+  // content_editor, none for every other built-in role.
+  it("grants all three forms permissions to org_owner, org_admin and community_admin", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      for (const permission of FORMS) {
+        expect(bundle(role) ?? [], `${role} ${permission}`).toContain(permission);
+      }
+    }
+  });
+
+  it("pin 16: content_editor holds forms.manage and neither enquiries permission", () => {
+    expect(bundle("content_editor") ?? []).toContain("forms.manage");
+    expect(bundle("content_editor") ?? []).not.toContain("enquiries.view");
+    expect(bundle("content_editor") ?? []).not.toContain("enquiries.export");
+  });
+
+  it("pin 17: staff, member and every other built-in role hold none of the three forms permissions", () => {
+    for (const role of [
+      "staff",
+      "member",
+      "finance",
+      "org_billing",
+      "org_auditor",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+    ]) {
+      for (const permission of FORMS) {
         expect(bundle(role) ?? [], `${role} ${permission}`).not.toContain(permission);
       }
     }

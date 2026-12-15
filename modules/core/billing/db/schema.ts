@@ -66,7 +66,7 @@ export function billingTables(platform: PgSchema, refs: { organisationId: PgColu
       // The setup fee for this organisation: 0 waives it, above 0 reduces it, null is the list fee.
       setupFeeOverrideMinor: integer("setup_fee_override_minor"),
       setupFeeOverrideReason: text("setup_fee_override_reason"),
-      // The schedule Community Hub created and that is still attached (ADR 0035). An ID.
+      // The schedule Community Hub created and that is still attached (ADR 0036). An ID.
       stripeScheduleId: text("stripe_schedule_id"),
     },
     (t) => [

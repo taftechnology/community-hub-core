@@ -1012,6 +1012,54 @@ describe("custom roles", () => {
     });
   });
 
+  it("forms: a custom role can hold any subset of the three forms permissions, and the CHECK refuses an unknown forms key", async () => {
+    await withParish("cr-forms-perms", async (tx) => {
+      const owner = newId();
+      await bootstrapOwner(tx, { now: NOW, userId: owner, actorUserId: owner });
+      const all = await createCustomRole(tx, {
+        now: NOW,
+        key: "form_desk",
+        name: "Form Desk",
+        description: "Builds forms and reads enquiries",
+        permissions: ["forms.manage", "enquiries.view", "enquiries.export"],
+        actorUserId: owner,
+      });
+      const one = await createCustomRole(tx, {
+        now: NOW,
+        key: "form_reader",
+        name: "Form Reader",
+        description: "Reads enquiries only",
+        permissions: ["enquiries.view"],
+        actorUserId: owner,
+      });
+      const rowsFor = async (customRoleId: string) =>
+        (
+          await tx<{ permission: string }[]>`
+            select permission
+            from app.custom_role_permissions
+            where custom_role_id = ${customRoleId}::uuid
+            order by permission
+          `
+        ).map((row) => row.permission);
+      expect(await rowsFor(all.customRoleId)).toEqual([
+        "enquiries.export",
+        "enquiries.view",
+        "forms.manage",
+      ]);
+      expect(await rowsFor(one.customRoleId)).toEqual(["enquiries.view"]);
+      await expect(
+        createCustomRole(tx, {
+          now: NOW,
+          key: "form_bad",
+          name: "Bad Form Desk",
+          description: "Unknown verb",
+          permissions: ["forms.delete"],
+          actorUserId: owner,
+        }),
+      ).rejects.toMatchObject({ code: "invalid_permission" });
+    });
+  });
+
   it("b2b pin 29: updateCustomRole replaces name, description, and permissions in one transaction and writes audit row with customRoleId only", async () => {
     await withParish("cr-update-basic", async (tx) => {
       const owner = newId();

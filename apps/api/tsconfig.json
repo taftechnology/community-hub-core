@@ -24,6 +24,7 @@
     { "path": "../../modules/core/billing" },
     { "path": "../../modules/core/files" },
     { "path": "../../modules/features/giving" },
+    { "path": "../../modules/features/forms" },
     { "path": "../../packages/payments" }
   ]
 }

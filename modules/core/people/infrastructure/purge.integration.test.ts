@@ -974,6 +974,145 @@ describe("purgeDeletedPersons", () => {
     expect(a2Rows).toEqual([{ id: rsvpA2, person_id: contactA2 }]);
   });
 
+  async function seedSubmission(
+    scope: { orgId: string; communityId: string },
+    personId: string | null,
+  ): Promise<string> {
+    const formId = newId();
+    const versionId = newId();
+    const submissionId = newId();
+    const tag = newId().replaceAll("-", "").slice(-12);
+    await withAppTransaction(migrator, scope, async (tx) => {
+      await tx`
+        insert into app.forms (org_id, community_id, id, slug, title, status, created_by, created_at, updated_at)
+        values (${scope.orgId}, ${scope.communityId}, ${formId}, ${`form-${tag}`}, 'Contact us', 'active', ${newId()}, now(), now())
+      `;
+      await tx`
+        insert into app.form_versions (org_id, community_id, id, form_id, number, state, definition, settings, created_at)
+        values (${scope.orgId}, ${scope.communityId}, ${versionId}, ${formId}, 1, 'published', '{"fields":[]}'::jsonb, '{}'::jsonb, now())
+      `;
+      await tx`
+        insert into app.form_submissions
+          (org_id, community_id, id, form_id, version_id, reference, token, is_minor, submitted_at, person_id, answers)
+        values
+          (${scope.orgId}, ${scope.communityId}, ${submissionId}, ${formId}, ${versionId},
+           ${`20261215-${tag.slice(0, 6).toUpperCase()}`}, ${newId()}, false, now(), ${personId}, ${FAKE_ENCRYPTED})
+      `;
+    });
+    return submissionId;
+  }
+
+  async function submissionExists(
+    scope: { orgId: string; communityId: string },
+    submissionId: string,
+  ): Promise<boolean> {
+    const rows = await withAppTransaction(
+      migrator,
+      scope,
+      async (tx) =>
+        tx<
+          { id: string }[]
+        >`select id::text as id from app.form_submissions where id = ${submissionId}`,
+    );
+    return rows.length === 1;
+  }
+
+  it("pin 79: purge deletes the purged contact's submissions and keeps everyone else's", async () => {
+    const scope = await setupTenant("p79");
+    const purged = await insertAdult(scope, "Purged", "Submitter");
+    await agePerson(scope, purged, 721);
+    const kept = await insertAdult(scope, "Kept", "Submitter");
+    const purgedSubmission = await seedSubmission(scope, purged);
+    const keptSubmission = await seedSubmission(scope, kept);
+    const unlinkedSubmission = await seedSubmission(scope, null);
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([purged]);
+      }),
+    );
+
+    expect(await getPerson(scope, purged)).toBeUndefined();
+    expect(await submissionExists(scope, purgedSubmission)).toBe(false);
+    expect(await submissionExists(scope, keptSubmission)).toBe(true);
+    expect(await submissionExists(scope, unlinkedSubmission)).toBe(true);
+  });
+
+  it("pin 114: purge deletes submissions before persons, so the restrict foreign key does not stop it", async () => {
+    const scope = await setupTenant("p114");
+    const contact = await insertAdult(scope, "Ordered", "Delete");
+    await agePerson(scope, contact, 721);
+    const submissionId = await seedSubmission(scope, contact);
+    const [fk] = await migrator<{ confdeltype: string; convalidated: boolean }[]>`
+      select confdeltype, convalidated from pg_constraint where conname = 'form_submissions_person_fk'
+    `;
+    expect(fk?.confdeltype).toBe("r");
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([contact]);
+      }),
+    );
+
+    expect(await getPerson(scope, contact)).toBeUndefined();
+    expect(await submissionExists(scope, submissionId)).toBe(false);
+  });
+
+  it("pin 103: purge deletes only submissions in the purged contact's own community", async () => {
+    const orgId = newId();
+    const commA = newId();
+    const commB = newId();
+    await platform.begin(async (tx) => {
+      await tx`
+        insert into platform.organisations (id, slug, region, kind)
+        values (${orgId}, ${`p103-${orgId}`}, 'au', 'implicit')
+      `;
+      await tx`
+        insert into platform.communities (id, organisation_id, slug, region)
+        values (${commA}, ${orgId}, ${`p103-a-${commA}`}, 'au'),
+               (${commB}, ${orgId}, ${`p103-b-${commB}`}, 'au')
+      `;
+    });
+    const scopeA = { orgId, communityId: commA };
+    const scopeB = { orgId, communityId: commB };
+
+    // A contact purged in community A, one more contact in A, and a bystander in B.
+    const purged = await insertAdult(scopeA, "Purged", "Scoped");
+    await agePerson(scopeA, purged, 721);
+    const ownSubmission = await seedSubmission(scopeA, purged);
+    const bystander = await insertAdult(scopeB, "Bystander", "Scoped");
+    const bystanderSubmission = await seedSubmission(scopeB, bystander);
+
+    // The person foreign key is organisation-wide, so a submission in community B can name the
+    // contact purged in community A. The purge must not touch it: it stops on the foreign key
+    // instead of reaching into another community, and nothing is deleted.
+    const crossSubmission = await seedSubmission(scopeB, purged);
+    await expect(
+      withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, scopeA, (tx) => purgeDeletedPersons(tx, 50)),
+      ),
+    ).rejects.toMatchObject({
+      code: "23503",
+      constraint_name: "form_submissions_person_fk",
+    });
+    expect(await getPerson(scopeA, purged)).toBeDefined();
+    expect(await submissionExists(scopeA, ownSubmission)).toBe(true);
+    expect(await submissionExists(scopeB, crossSubmission)).toBe(true);
+    expect(await submissionExists(scopeB, bystanderSubmission)).toBe(true);
+
+    // Once the cross-community row is gone the purge runs and removes only community A's row.
+    await withAppTransaction(migrator, scopeB, async (tx) => {
+      await tx`delete from app.form_submissions where id = ${crossSubmission}`;
+    });
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeA, async (tx) => {
+        await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([purged]);
+      }),
+    );
+    expect(await submissionExists(scopeA, ownSubmission)).toBe(false);
+    expect(await submissionExists(scopeB, bystanderSubmission)).toBe(true);
+  });
+
   it("redefined purge requires tenant scope and rejects limits outside 1..50", async () => {
     const scope = await setupTenant("purge-guards");
     await expect(migrator`select app.purge_deleted_persons(1)`).rejects.toThrow(

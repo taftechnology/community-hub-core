@@ -38,6 +38,11 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
     classification: "decision reader",
     reason: "holdsAnyGrant (pin 10c) reads grants for active members only.",
   },
+  "modules/core/access/infrastructure/members-holding-permission.ts": {
+    classification: "decision reader",
+    reason:
+      "listMembersHoldingPermission (recipient candidates) lists grants for active members only, then decides each with holdsPermission.",
+  },
   "modules/core/access/infrastructure/community-admin.ts": {
     classification: "decision reader",
     reason: "isCommunityAdmin (pins 10d, 13) reads community_admin grants for active members only.",

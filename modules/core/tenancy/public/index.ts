@@ -19,7 +19,7 @@ export {
   findCommunityBySlug,
   findOrganisationBySlug,
 } from "../infrastructure/implicit-organisation.js";
-export { listCommunityIds } from "../infrastructure/communities.js";
+export { listCommunityIds, readCommunityName } from "../infrastructure/communities.js";
 export {
   findOrganisationCommunity,
   type CommunityLookup,

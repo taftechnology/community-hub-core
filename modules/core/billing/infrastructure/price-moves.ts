@@ -1,4 +1,4 @@
-// Price moves (spec "ops-special-pricing", "Price moves", ADR 0035): moving a client to the plan's
+// Price moves (spec "ops-special-pricing", "Price moves", ADR 0036): moving a client to the plan's
 // current Price with a notice and a start no sooner than 30 days after it (S4), one at a time or as
 // a resumable run over a frozen set of organisations (S9). Each move follows the spec's order:
 // record, claim the send, send, record the send, then write to Stripe. Nothing here logs or returns

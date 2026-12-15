@@ -1,0 +1,737 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { publicFormSchema, formSubmitResponse } from "@community-hub/contracts/forms";
+import type { KmsPort } from "@community-hub/crypto";
+import { createLocalKmsPort } from "@community-hub/crypto/testing";
+import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
+import {
+  createPlaintextAppSql,
+  createPlaintextDirectSql,
+  createPlaintextPlatformSql,
+} from "@community-hub/db/plaintext";
+import { createEnquiriesRepository, createFormsRepository } from "@community-hub/forms";
+import { suspendCommunity } from "@community-hub/tenancy";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import {
+  CLOCK,
+  IP_SENTINEL,
+  ORIGIN,
+  OTHER_ORIGIN,
+  TODAY,
+  createHarness,
+  type Answer,
+  type AppSql,
+  type Harness,
+  type PlatformSql,
+  type World,
+} from "./test-support/forms-public-harness.js";
+
+const RUNTIME = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../../packages/db/test/.runtime.json",
+);
+const PORT = 18641;
+
+type Runtime = { productOnlyUrl: string; passwords: { app: string; platform: string } };
+const runtime = JSON.parse(readFileSync(RUNTIME, "utf8")) as Runtime;
+const roleUrl = (role: "app" | "platform") =>
+  `postgres://${role}:${encodeURIComponent(runtime.passwords[role])}@127.0.0.1:5432/hub_product_only`;
+
+const kmsCalls = { decrypt: 0, generateDataKey: 0 };
+
+/** A local KMS that counts its calls, so a test can say how many Decrypts a request made. */
+function countingKms(base: KmsPort): KmsPort {
+  return {
+    generateDataKey: (keyId, context) => {
+      kmsCalls.generateDataKey += 1;
+      return base.generateDataKey(keyId, context);
+    },
+    decrypt: (keyId, blob, context) => {
+      kmsCalls.decrypt += 1;
+      return base.decrypt(keyId, blob, context);
+    },
+  };
+}
+
+function json<T>(answer: Answer): T {
+  return JSON.parse(answer.text) as T;
+}
+
+function addDays(day: string, days: number): string {
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(y, m - 1, d + days)).toISOString().slice(0, 10);
+}
+
+function yearsBefore(day: string, years: number, extraDays = 0): string {
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  return addDays(new Date(Date.UTC(y - years, m - 1, d)).toISOString().slice(0, 10), extraDays);
+}
+
+describe("public forms routes real-database integration", { timeout: 120_000 }, () => {
+  let app: AppSql;
+  let platform: PlatformSql;
+  let direct: ReturnType<typeof createPlaintextDirectSql>;
+  let h: Harness;
+  let world: World;
+
+  beforeAll(async () => {
+    direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    await applyProductMigrations(direct);
+    app = createPlaintextAppSql(roleUrl("app")) as unknown as AppSql;
+    platform = createPlaintextPlatformSql(roleUrl("platform")) as unknown as PlatformSql;
+    h = createHarness({ app, platform, kms: countingKms(createLocalKmsPort()), port: PORT });
+    await h.start();
+    world = await h.newWorld("main");
+  });
+
+  afterAll(async () => {
+    await h?.stop();
+    await app?.end({ timeout: 1 });
+    await platform?.end({ timeout: 1 });
+    await direct?.end({ timeout: 1 });
+  });
+
+  const rowsOf = async (w: World) => ({
+    submissions: await h.count(w.scope, "form_submissions"),
+    limiter: await h.count(w.scope, "public_rate_limits"),
+    persons: await h.count(w.scope, "persons"),
+  });
+
+  const resetAll = () => {
+    h.resetCounters();
+    kmsCalls.decrypt = 0;
+    kmsCalls.generateDataKey = 0;
+  };
+
+  const reset = () => {
+    resetAll();
+    h.state.turnstile = "passed";
+    h.state.limiterKey = new Uint8Array(32).fill(9);
+    h.state.turnstileSecret = "synthetic-secret-value";
+    h.state.offsetMs = 0;
+    h.state.contact = () => Promise.resolve();
+    h.state.mail = () => Promise.resolve();
+  };
+
+  async function aWorld(label: string, options: Parameters<Harness["newWorld"]>[1] = {}) {
+    return h.newWorld(label, options);
+  }
+
+  it("serves only the allow-listed public schema and never a classification, mapping, date kind or setting (pin 12)", async () => {
+    reset();
+    const answer = await h.get(world.scope.communityId, world.slug);
+    expect(answer.status).toBe(200);
+    const parsed = publicFormSchema.safeParse(json(answer));
+    expect(parsed.success).toBe(true);
+    const body = json<Record<string, unknown>>(answer);
+    expect(Object.keys(body).sort()).toEqual([
+      "asks_under_18",
+      "confirmation_message",
+      "fields",
+      "form",
+      "version",
+    ]);
+    for (const banned of [
+      "classification",
+      "mapping",
+      "dateKind",
+      "confirmationFieldKey",
+      "saveContacts",
+      "recipients",
+      "status",
+      "origins",
+    ]) {
+      expect(answer.text).not.toContain(banned);
+    }
+    // The restricted field is a field like any other to a visitor: its class is not on the wire.
+    expect(answer.text).toContain(world.keys.secret);
+    expect(answer.text).not.toContain("restricted");
+  });
+
+  it("answers the 201 and the schema read with no-store (pin 113)", async () => {
+    reset();
+    const read = await h.get(world.scope.communityId, world.slug);
+    expect(read.headers.get("cache-control")).toBe("no-store");
+    const created = await h.post(h.body(world));
+    expect(created.status).toBe(201);
+    expect(created.headers.get("cache-control")).toBe("no-store");
+    expect(formSubmitResponse.safeParse(json(created)).success).toBe(true);
+  });
+
+  it("leaves nothing written or counted by a later step after each refusal (pin 28)", async () => {
+    reset();
+    const w = await aWorld("order");
+    const refusals: { name: string; run: () => Promise<Answer>; status: number }[] = [
+      {
+        name: "wrong media type",
+        run: () => h.post(null, { "content-type": "text/plain" }, "x"),
+        status: 415,
+      },
+      { name: "unparseable body", run: () => h.post(null, {}, "{not json"), status: 400 },
+      {
+        name: "unknown body key",
+        run: () => h.post({ ...h.body(w), extra: true }),
+        status: 400,
+      },
+      {
+        name: "no client address",
+        run: () => h.post(h.body(w), { "x-community-hub-client-ip": "" }),
+        status: 503,
+      },
+      {
+        name: "malformed origin",
+        run: () => h.post(h.body(w), { origin: "not an origin" }),
+        status: 404,
+      },
+    ];
+    for (const refusal of refusals) {
+      const answer = await refusal.run();
+      expect(answer.status, refusal.name).toBe(refusal.status);
+      expect(await rowsOf(w), refusal.name).toEqual({ submissions: 0, limiter: 0, persons: 0 });
+    }
+    expect(h.calls.turnstile).toBe(0);
+    h.state.turnstile = "failed";
+    expect((await h.post(h.body(w))).status).toBe(403);
+    h.state.turnstile = "unavailable";
+    expect((await h.post(h.body(w))).status).toBe(503);
+    h.state.turnstile = "passed";
+    expect(await rowsOf(w)).toEqual({ submissions: 0, limiter: 0, persons: 0 });
+    // After the limiter and before the insert: a stale version and an invalid answer write nothing.
+    expect((await h.post(h.body(w, { version: w.version + 7 }))).status).toBe(409);
+    expect((await h.post(h.body(w, {}, { [w.keys.name]: { first: "", last: "" } }))).status).toBe(
+      422,
+    );
+    const after = await rowsOf(w);
+    expect(after.submissions).toBe(0);
+    expect(after.persons).toBe(0);
+    expect(after.limiter).toBe(1);
+  });
+
+  it("fails closed with 503, no Turnstile call and nothing counted when the Turnstile secret is absent (pin 29)", async () => {
+    reset();
+    const w = await aWorld("noturn");
+    h.state.turnstileSecret = undefined;
+    const answer = await h.post(h.body(w));
+    expect(answer.status).toBe(503);
+    expect(json(answer)).toEqual({ error: "unavailable" });
+    expect(h.calls.turnstile).toBe(0);
+    expect(await rowsOf(w)).toEqual({ submissions: 0, limiter: 0, persons: 0 });
+  });
+
+  it("fails closed with 503, no Turnstile call and no unkeyed bucket when the limiter key is absent or short (pin 30)", async () => {
+    reset();
+    const w = await aWorld("nokey");
+    for (const key of [undefined, new Uint8Array(31).fill(9)]) {
+      h.state.limiterKey = key;
+      const answer = await h.post(h.body(w));
+      expect(answer.status).toBe(503);
+      expect(json(answer)).toEqual({ error: "unavailable" });
+      const read = await h.get(w.scope.communityId, w.slug);
+      expect(read.status).toBe(503);
+    }
+    expect(h.calls.turnstile).toBe(0);
+    expect(await rowsOf(w)).toEqual({ submissions: 0, limiter: 0, persons: 0 });
+  });
+
+  it("accepts no submit or read for a suspended community (pin 33)", async () => {
+    reset();
+    const w = await aWorld("susp");
+    const suspended = await suspendCommunity(platform as never, {
+      communityId: w.scope.communityId,
+      reason: "other",
+      operatorUserId: newId(),
+      now: CLOCK,
+    });
+    expect(suspended.ok).toBe(true);
+    const answer = await h.post(h.body(w));
+    expect(answer.status).toBe(404);
+    expect((await h.get(w.scope.communityId, w.slug)).status).toBe(404);
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("accepts no submit for a billing read-only community (pin 34)", async () => {
+    reset();
+    const w = await aWorld("ro", { billing: "read_only" });
+    expect((await h.post(h.body(w))).status).toBe(404);
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("accepts no submit or read for a community without module.forms (pin 35)", async () => {
+    reset();
+    const w = await aWorld("unent", { entitled: false });
+    expect((await h.post(h.body(w))).status).toBe(404);
+    expect((await h.get(w.scope.communityId, w.slug)).status).toBe(404);
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("neither reads nor accepts a draft, inactive, archived or unpublished form (pin 36)", async () => {
+    reset();
+    const w = await aWorld("stages");
+    const stages = ["draft", "inactive", "archived"] as const;
+    for (const stage of stages) {
+      const made = await h.addForm(w.scope, w.keys, `Stage ${stage}`, stage);
+      const answer = await h.post(h.body(w, { form: made.slug, version: made.version }));
+      expect(answer.status, stage).toBe(404);
+      expect((await h.get(w.scope.communityId, made.slug)).status, stage).toBe(404);
+    }
+    // Active, with no published version: a draft whose status was forced to active.
+    const draft = await h.addForm(w.scope, w.keys, "Forced active", "draft");
+    await direct`update app.forms set status = 'active' where id = ${draft.formId}::uuid`;
+    expect((await h.post(h.body(w, { form: draft.slug, version: 1 }))).status).toBe(404);
+    expect((await h.get(w.scope.communityId, draft.slug)).status).toBe(404);
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("writes nothing for a present Origin that is not a website address and allows an absent one (pin 37)", async () => {
+    reset();
+    const w = await aWorld("origin");
+    const refused = await h.post(h.body(w), { origin: OTHER_ORIGIN });
+    expect(refused.status).toBe(404);
+    expect(refused.headers.get("access-control-allow-origin")).toBeNull();
+    expect(await rowsOf(w)).toMatchObject({ submissions: 0, persons: 0 });
+    const absent = await h.post(h.body(w));
+    expect(absent.status).toBe(201);
+    expect(absent.headers.get("access-control-allow-origin")).toBeNull();
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("sends CORS headers only for an allowed origin, never credentials, and a preflight only on the two public paths (pin 38)", async () => {
+    reset();
+    const w = await aWorld("cors");
+    const allowed = await h.post(h.body(w), { origin: ORIGIN });
+    expect(allowed.status).toBe(201);
+    expect(allowed.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(allowed.headers.get("access-control-allow-credentials")).toBeNull();
+    const read = await h.get(w.scope.communityId, w.slug, { origin: ORIGIN });
+    expect(read.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(read.headers.get("access-control-allow-credentials")).toBeNull();
+    for (const refused of [
+      await h.post(h.body(w), { origin: OTHER_ORIGIN }),
+      await h.get(w.scope.communityId, w.slug, { origin: OTHER_ORIGIN }),
+    ]) {
+      expect(refused.status).toBe(404);
+      expect(refused.headers.get("access-control-allow-origin")).toBeNull();
+    }
+    const preflight = await h.preflight("/v1/public/forms/submissions", ORIGIN);
+    expect(preflight.status).toBe(204);
+    expect(preflight.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(preflight.headers.get("access-control-allow-credentials")).toBeNull();
+    const other = await h.preflight("/v1/public/giving/checkouts", ORIGIN);
+    expect(other.headers.get("access-control-allow-origin")).toBeNull();
+  });
+
+  it("limits a submit to 10 a minute per address and community and prunes old window rows (pin 39)", async () => {
+    reset();
+    const w = await aWorld("limit");
+    for (let i = 0; i < 10; i += 1) {
+      expect((await h.post(h.body(w))).status, `submit ${i + 1}`).toBe(201);
+    }
+    const eleventh = await h.post(h.body(w));
+    expect(eleventh.status).toBe(429);
+    expect(json(eleventh)).toEqual({ error: "rate_limited" });
+    expect(eleventh.headers.get("retry-after")).toBe("60");
+    expect(h.calls.turnstile).toBe(11);
+    // The first request of the next minute passes.
+    h.state.offsetMs = 60_000;
+    expect((await h.post(h.body(w))).status).toBe(201);
+    // Four minutes on, every window older than two windows is gone in the same transaction.
+    h.state.offsetMs = 240_000;
+    expect((await h.post(h.body(w))).status).toBe(201);
+    expect((await rowsOf(w)).limiter).toBe(1);
+  });
+
+  it("stores no client address, only a 32-byte keyed hash, and no contact index for a child (pin 40)", async () => {
+    reset();
+    const w = await aWorld("addr");
+    expect((await h.post(h.body(w, { under_18: true }), { origin: ORIGIN })).status).toBe(201);
+    expect((await h.post(h.body(w))).status).toBe(201);
+    const hex = Buffer.from(IP_SENTINEL).toString("hex");
+    const tables = await withAppTransaction(app as never, w.scope, async (tx) => {
+      const names = await tx<{ t: string }[]>`
+        select table_name as t from information_schema.tables where table_schema = 'app'
+      `;
+      const found: string[] = [];
+      for (const { t } of names) {
+        const rows = await tx.unsafe<{ n: string }[]>(
+          `select count(*)::text as n from app.${t} x
+           where to_jsonb(x)::text like '%${IP_SENTINEL}%' or to_jsonb(x)::text like '%${hex}%'`,
+        );
+        if (Number(rows[0]?.n ?? "0") > 0) {
+          found.push(t);
+        }
+      }
+      return found;
+    });
+    expect(tables).toEqual([]);
+    const limiter = await withAppTransaction(
+      app as never,
+      w.scope,
+      (tx) => tx<{ n: number }[]>`select octet_length(key_hash) as n from app.public_rate_limits`,
+    );
+    expect(limiter.length).toBeGreaterThan(0);
+    expect(limiter.every((r) => r.n === 32)).toBe(true);
+    const rows = await h.submissionRows(w.scope);
+    const child = rows.find((r) => r.is_minor);
+    expect(child?.submitter_email_bidx).toBeNull();
+    expect(child?.submitter_phone_bidx).toBeNull();
+    expect((await h.post(h.body(w), { "x-community-hub-client-ip": "" })).status).toBe(503);
+  });
+
+  it("refuses an unknown answer key with 422 and saves nothing (pin 42)", async () => {
+    reset();
+    const w = await aWorld("unknownkey");
+    const stray = newId();
+    const answer = await h.post(h.body(w, {}, { [stray]: "StraySentinelValue" }));
+    expect(answer.status).toBe(422);
+    expect(json<{ error: string }>(answer).error).toBe("invalid_answers");
+    expect(answer.text).not.toContain("StraySentinelValue");
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("enforces required, type and option rules and names keys, never values, in the 422 (pin 43)", async () => {
+    reset();
+    const w = await aWorld("rules");
+    const missing = await h.post({ ...h.body(w), answers: {} });
+    expect(missing.status).toBe(422);
+    expect(json<{ fields: string[] }>(missing).fields).toEqual([w.keys.name]);
+    const badRadio = await h.post(h.body(w, {}, { [w.keys.kind]: "RadioSentinelValue" }));
+    expect(badRadio.status).toBe(422);
+    expect(json<{ fields: string[] }>(badRadio).fields).toEqual([w.keys.kind]);
+    expect(badRadio.text).not.toContain("RadioSentinelValue");
+    const badType = await h.post(
+      h.body(w, {}, { [w.keys.note]: { nested: "ObjectSentinelValue" } }),
+    );
+    expect(badType.status).toBe(422);
+    expect(badType.text).not.toContain("ObjectSentinelValue");
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("answers a stale version with 409 form_changed and validates against the published one (pin 44)", async () => {
+    reset();
+    const w = await aWorld("stale");
+    const forms = createFormsRepository({ sql: app as never, clock: h.clock });
+    const current = await forms.getForm(w.scope, w.formId);
+    await forms.saveDraft(w.scope, {
+      formId: w.formId,
+      expectedRowVersion: current.rowVersion,
+      title: current.title,
+      definition: current.published?.definition ?? current.draft?.definition,
+      settings: current.published?.settings ?? current.draft?.settings,
+    });
+    const saved = await forms.getForm(w.scope, w.formId);
+    const republished = await forms.publish(w.scope, {
+      formId: w.formId,
+      expectedRowVersion: saved.rowVersion,
+    });
+    const newer = republished.published?.number ?? 0;
+    expect(newer).toBeGreaterThan(w.version);
+    const stale = await h.post(h.body(w, { version: w.version }));
+    expect(stale.status).toBe(409);
+    expect(json(stale)).toEqual({ error: "form_changed" });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect((await h.post(h.body(w, { version: newer }))).status).toBe(201);
+  });
+
+  it("requires under_18, forces a child for an under-18 date of birth and never lets an adult date lower a yes (pin 45)", async () => {
+    reset();
+    const w = await aWorld("age");
+    const noFlag: Record<string, unknown> = h.body(w);
+    delete noFlag["under_18"];
+    expect((await h.post(noFlag)).status).toBe(422);
+    expect(json<{ fields: string[] }>(await h.post({ ...noFlag, under_18: "no" })).fields).toEqual([
+      "under_18",
+    ]);
+    const young = await h.post(h.body(w, {}, { [w.keys.dob]: yearsBefore(TODAY, 17, -1) }));
+    expect(young.status).toBe(201);
+    const yes = await h.post(
+      h.body(w, { under_18: true }, { [w.keys.dob]: yearsBefore(TODAY, 40) }),
+    );
+    expect(yes.status).toBe(201);
+    const adult = await h.post(h.body(w, {}, { [w.keys.dob]: yearsBefore(TODAY, 40) }));
+    expect(adult.status).toBe(201);
+    const rows = await h.submissionRows(w.scope);
+    expect(rows.map((r) => r.is_minor)).toEqual([true, true, false]);
+    expect(rows[0]?.child_answers).not.toBeNull();
+    expect(rows[0]?.answers).toBeNull();
+  });
+
+  it("answers a bare 500 and writes nothing when the age decision itself throws (pin 45, decision failure is closed)", async () => {
+    reset();
+    const w = await aWorld("decfail");
+    h.state.validate = () => {
+      throw new TypeError("the decision broke");
+    };
+    try {
+      const answer = await h.post(h.body(w));
+      expect(answer.status).toBe(500);
+      expect(answer.text).toBe("");
+    } finally {
+      h.state.validate = undefined;
+    }
+    const after = await rowsOf(w);
+    expect(after.submissions).toBe(0);
+    expect(after.persons).toBe(0);
+    expect(h.calls.contact).toHaveLength(0);
+    expect(h.calls.mail).toHaveLength(0);
+  });
+
+  it("leaves no submission row after a 422, so the insert cannot come before the validation (pin 28)", async () => {
+    reset();
+    const w = await aWorld("noinsert");
+    const bad = await h.post(h.body(w, {}, { [w.keys.name]: { first: "", last: "" } }));
+    expect(bad.status).toBe(422);
+    expect((await rowsOf(w)).submissions).toBe(0);
+    const unknown = await h.post(h.body(w, {}, { [newId()]: "x" }));
+    expect(unknown.status).toBe(422);
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect(h.calls.contact).toHaveLength(0);
+    expect(h.calls.mail).toHaveLength(0);
+  });
+
+  it("makes a child's submission only for a date of birth under 18, never for another date, even today or later (pin 99)", async () => {
+    reset();
+    const w = await aWorld("dobkind");
+    for (const other of [TODAY, addDays(TODAY, 30), yearsBefore(TODAY, 5)]) {
+      expect((await h.post(h.body(w, {}, { [w.keys.when]: other }))).status).toBe(201);
+    }
+    expect((await h.post(h.body(w, {}, { [w.keys.dob]: yearsBefore(TODAY, 10) }))).status).toBe(
+      201,
+    );
+    const rows = await h.submissionRows(w.scope);
+    expect(rows.map((r) => r.is_minor)).toEqual([false, false, false, true]);
+  });
+
+  it("makes a child's submission for an under-18 date of birth in the second repeater row (pin 100)", async () => {
+    reset();
+    const w = await aWorld("repeat");
+    const row = (name: string, born: string) => ({
+      [w.keys.familyName]: name,
+      [w.keys.familyBorn]: born,
+    });
+    const answer = await h.post(
+      h.body(
+        w,
+        {},
+        {
+          [w.keys.family]: [
+            row("Elder", yearsBefore(TODAY, 50)),
+            row("Younger", yearsBefore(TODAY, 9)),
+          ],
+        },
+      ),
+    );
+    expect(answer.status).toBe(201);
+    expect((await h.submissionRows(w.scope))[0]?.is_minor).toBe(true);
+  });
+
+  it("refuses a date of birth after the community's day with 422 and treats today as a child (pin 112)", async () => {
+    reset();
+    const w = await aWorld("future");
+    const future = await h.post(h.body(w, {}, { [w.keys.dob]: addDays(TODAY, 1) }));
+    expect(future.status).toBe(422);
+    expect(json<{ fields: string[] }>(future).fields).toEqual([w.keys.dob]);
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect((await h.post(h.body(w, {}, { [w.keys.dob]: TODAY }))).status).toBe(201);
+    expect((await h.submissionRows(w.scope))[0]?.is_minor).toBe(true);
+  });
+
+  it("returns the first reference for a replayed token, writes one row and starts the deferred work once (pin 51)", async () => {
+    reset();
+    const w = await aWorld("replay");
+    const token = newId();
+    const first = await h.post(h.body(w, { token }));
+    const second = await h.post(h.body(w, { token }));
+    expect(first.status).toBe(201);
+    expect(second.status).toBe(201);
+    expect(json<{ reference: string }>(second).reference).toBe(
+      json<{ reference: string }>(first).reference,
+    );
+    await h.settle();
+    expect((await rowsOf(w)).submissions).toBe(1);
+    expect(h.calls.contact).toHaveLength(1);
+    expect(h.calls.mail).toHaveLength(1);
+  });
+
+  it("makes exactly one KMS Decrypt for an adult and for a child submit and none for any refusal before the insert (pin 91)", async () => {
+    reset();
+    const w = await aWorld("kms");
+    // The first use of a community may make its key; after that, none is generated.
+    expect((await h.post(h.body(w))).status).toBe(201);
+    resetAll();
+    expect((await h.post(h.body(w))).status).toBe(201);
+    expect(kmsCalls.decrypt).toBe(1);
+    expect(kmsCalls.generateDataKey).toBe(0);
+    resetAll();
+    expect((await h.post(h.body(w, { under_18: true }))).status).toBe(201);
+    expect(kmsCalls.decrypt).toBe(1);
+    expect(kmsCalls.generateDataKey).toBe(0);
+    resetAll();
+    const refusals = [
+      await h.post(h.body(w, { version: w.version + 3 })),
+      await h.post(h.body(w, {}, { [w.keys.name]: { first: "", last: "" } })),
+      await h.post(h.body(w, { form: "no-such-form" })),
+      await h.post(h.body(w, {}), { origin: OTHER_ORIGIN }),
+    ];
+    expect(refusals.map((r) => r.status)).toEqual([409, 422, 404, 404]);
+    expect(kmsCalls.decrypt).toBe(0);
+    expect(kmsCalls.generateDataKey).toBe(0);
+  });
+
+  it("skips the limiter, makes one Turnstile call and no KMS Decrypt for an unknown community, and skips the key for an unknown form (pin 110)", async () => {
+    reset();
+    const w = await aWorld("unknown");
+    const before = await rowsOf(w);
+    const ghost = await h.post(h.body(w, { community: newId() }));
+    expect(ghost.status).toBe(404);
+    expect(h.calls.turnstile).toBe(1);
+    expect(kmsCalls.decrypt).toBe(0);
+    expect(await rowsOf(w)).toEqual(before);
+    resetAll();
+    const noForm = await h.post(h.body(w, { form: "no-such-form" }));
+    expect(noForm.status).toBe(404);
+    expect(h.calls.turnstile).toBe(1);
+    expect(kmsCalls.decrypt).toBe(0);
+    expect((await rowsOf(w)).limiter).toBe(1);
+  });
+
+  it("counts the schema read per address and community, answers the 61st with 429 and skips the limiter for an unknown community (pin 101)", async () => {
+    reset();
+    const w = await aWorld("readlimit");
+    for (let i = 0; i < 60; i += 1) {
+      expect((await h.get(w.scope.communityId, w.slug)).status, `read ${i + 1}`).toBe(200);
+    }
+    const sixtyFirst = await h.get(w.scope.communityId, w.slug);
+    expect(sixtyFirst.status).toBe(429);
+    expect(sixtyFirst.headers.get("retry-after")).toBe("60");
+    const limiterBefore = await rowsOf(w);
+    expect((await h.get(newId(), w.slug)).status).toBe(404);
+    expect(await rowsOf(w)).toEqual(limiterBefore);
+  });
+
+  it("calls no contact indexes for a child and one call, with the typed phone, for an adult (pin 109)", async () => {
+    reset();
+    const w = await aWorld("noindex");
+    expect((await h.post(h.body(w, { under_18: true }))).status).toBe(201);
+    await h.settle();
+    expect(h.calls.contactIndexes).toHaveLength(0);
+    expect(h.calls.contact).toHaveLength(0);
+    expect(h.calls.mail).toHaveLength(1);
+    expect(h.calls.mail[0]?.isChild).toBe(true);
+    expect(h.calls.mail[0]?.confirmationTo).toBeNull();
+    expect((await h.post(h.body(w, {}, { [w.keys.phone]: "0491 570 101" }))).status).toBe(201);
+    expect(h.calls.contactIndexes).toHaveLength(1);
+  });
+
+  it("strips a bracketed phone once, hands the stripped value to the contact work, keeps the typed text sealed and finds the row by the typed email and phone (pin 111)", async () => {
+    reset();
+    const w = await aWorld("phone");
+    const typedPhone = "(0491) 570-102";
+    const typedEmail = `Sentinel.${newId().slice(-8)}@Example.org`;
+    const answer = await h.post(
+      h.body(w, {}, { [w.keys.phone]: typedPhone, [w.keys.email]: typedEmail }),
+    );
+    expect(answer.status).toBe(201);
+    await h.settle();
+    expect(h.calls.contact[0]?.mapped.phone).toBe("0491 570102");
+    expect(h.calls.contactIndexes[0]?.phone).toBe("0491 570102");
+    const reference = json<{ reference: string }>(answer).reference;
+    const enquiries = createEnquiriesRepository({
+      sql: app as never,
+      clock: h.clock,
+      sealer: h.sealer,
+    });
+    for (const search of [typedEmail, typedEmail.toLowerCase(), typedPhone, "0491570102"]) {
+      const found = await enquiries.list(w.scope, { filters: { search } });
+      expect(
+        found.rows.map((r) => r.reference),
+        search,
+      ).toEqual([reference]);
+    }
+    // The sealed answer keeps what was typed: the plaintext is in no column.
+    const rows = await h.submissionRows(w.scope);
+    expect(rows.some((r) => r.text.includes("570-102"))).toBe(false);
+  });
+
+  it(
+    "resolves the 201 while the contact port is still pending (pin 93)",
+    { timeout: 20_000 },
+    async () => {
+      reset();
+      const w = await aWorld("pendingcontact");
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      h.state.contact = () => held;
+      const answer = await h.post(h.body(w));
+      expect(answer.status).toBe(201);
+      expect(h.calls.contact).toHaveLength(1);
+      expect(h.deferred.size().running).toBe(1);
+      release();
+      await h.settle();
+      expect(h.deferred.size().running).toBe(0);
+    },
+  );
+
+  it(
+    "resolves the 201 while the mail port is still pending (pin 94)",
+    { timeout: 20_000 },
+    async () => {
+      reset();
+      const w = await aWorld("pendingmail");
+      let release: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      h.state.mail = () => held;
+      const answer = await h.post(h.body(w));
+      expect(answer.status).toBe(201);
+      expect(h.deferred.size().running).toBe(1);
+      release();
+      await h.settle();
+      expect(h.calls.mail).toHaveLength(1);
+    },
+  );
+
+  it("never fails a submit because the contact work or the mail fails and logs the error class only (pin 71)", async () => {
+    reset();
+    const w = await aWorld("failures");
+    h.state.contact = () =>
+      Promise.reject(new TypeError("SentinelFailureText sentinel.fail@example.org"));
+    h.state.mail = () => Promise.reject(new RangeError("SentinelMailText"));
+    const answer = await h.post(h.body(w));
+    expect(answer.status).toBe(201);
+    await h.settle();
+    expect((await rowsOf(w)).submissions).toBe(1);
+    expect(h.calls.mail).toHaveLength(1);
+    const logged = JSON.stringify([...h.logs, ...h.deferredLogs]);
+    expect(logged).toContain("TypeError");
+    expect(logged).toContain("RangeError");
+    expect(logged).not.toContain("SentinelFailureText");
+    expect(logged).not.toContain("SentinelMailText");
+    expect(logged).not.toContain("sentinel.fail");
+  });
+
+  it("answers a new, a repeated and a failing-contact submit with the same bytes and headers, the contact work not awaited (pins 64 and 67)", async () => {
+    reset();
+    const w = await aWorld("same");
+    const email = `sentinel.${newId().slice(-8)}@example.org`;
+    const shape = (answer: Answer) => ({
+      status: answer.status,
+      body: answer.text.replace(/\d{8}-[A-Z0-9]{6}/, "REFERENCE"),
+      headers: [...answer.headers.entries()]
+        .filter(([name]) => !["date", "x-request-id", "content-length"].includes(name))
+        .sort(),
+    });
+    const first = shape(await h.post(h.body(w, {}, { [w.keys.email]: email })));
+    const repeated = shape(await h.post(h.body(w, {}, { [w.keys.email]: email })));
+    h.state.contact = () => Promise.reject(new Error("contact failed"));
+    const failing = shape(await h.post(h.body(w, {}, { [w.keys.email]: email })));
+    expect(repeated).toEqual(first);
+    expect(failing).toEqual(first);
+    await h.settle();
+  });
+});

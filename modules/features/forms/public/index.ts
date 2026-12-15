@@ -1,0 +1,140 @@
+import { defineAuditAction, defineAuditPurpose } from "@community-hub/kernel/module";
+
+defineAuditAction("forms.form.created");
+defineAuditPurpose("forms.form.created");
+defineAuditAction("forms.form.updated");
+defineAuditPurpose("forms.form.updated");
+defineAuditAction("forms.form.published");
+defineAuditPurpose("forms.form.published");
+defineAuditAction("forms.form.status_changed");
+defineAuditPurpose("forms.form.status_changed");
+defineAuditAction("forms.form.duplicated");
+defineAuditPurpose("forms.form.duplicated");
+defineAuditAction("forms.form.deleted");
+defineAuditPurpose("forms.form.deleted");
+defineAuditAction("forms.form.origins_changed");
+defineAuditPurpose("forms.form.origins_changed");
+defineAuditAction("forms.permission.denied");
+defineAuditPurpose("forms.permission.denied");
+defineAuditAction("forms.submission.read");
+defineAuditPurpose("forms.submission.read");
+defineAuditAction("forms.submission.read_restricted");
+defineAuditPurpose("forms.submission.read_restricted");
+defineAuditAction("forms.submission.deleted");
+defineAuditPurpose("forms.submission.deleted");
+defineAuditAction("forms.submissions.exported");
+defineAuditPurpose("forms.submissions.exported");
+defineAuditAction("forms.child_field.viewed");
+defineAuditPurpose("forms.child_field.viewed");
+// The View's own purpose is named apart from its action, as the people View's is.
+defineAuditPurpose("forms.child_view.field");
+
+export { FormsError, FORMS_ERROR_CODES, type FormsErrorCode } from "../domain/error.js";
+export type { FormScope } from "../infrastructure/scope.js";
+export {
+  createFormsRepository,
+  findActiveFormIn,
+  remapKeys,
+  FORM_STATUSES,
+  type ActiveForm,
+  type CreateFormInput,
+  type FormDetail,
+  type FormListResult,
+  type FormListRow,
+  type FormListStats,
+  type FormDeleteHooks,
+  type FormInstallHooks,
+  type FormsRepository,
+  type FormStatus,
+  type FormWriteHooks,
+  type FormVersionRecord,
+  type SaveDraftInput,
+  type StatusAction,
+  type VersionState,
+} from "../infrastructure/forms.js";
+export {
+  createRecipientsRepository,
+  readRecipientIdsIn,
+  saveRecipientsIn,
+  MAX_RECIPIENTS,
+  type RecipientsRepository,
+} from "../infrastructure/recipients.js";
+export {
+  cleanOrigin,
+  createOriginsRepository,
+  isAllowedOriginIn,
+  readOriginsIn,
+  MAX_ORIGINS,
+  type OriginsRepository,
+  type OriginsWriteHooks,
+} from "../infrastructure/origins.js";
+export {
+  createSubmissionsRepository,
+  linkContactIn,
+  readSubmissionKeyIn,
+  INDEX_PURPOSES,
+  SEAL_LABELS,
+  type InsertSubmissionInput,
+  type SubmissionDeleteHooks,
+  type InsertSubmissionResult,
+  type SubmissionKeyRecord,
+  type SubmissionsRepository,
+} from "../infrastructure/submissions.js";
+export {
+  createEnquiriesRepository,
+  parseSearch,
+  ENQUIRY_PAGE_SIZE,
+  type EnquiriesRepository,
+  type EnquiryCursor,
+  type EnquiryExport,
+  type EnquiryExportHooks,
+  type EnquiryFilters,
+  type EnquiryGetOptions,
+  type EnquiryList,
+  type EnquiryListRow,
+  type EnquiryRecord,
+  type EnquirySummary,
+  type ExportRow,
+  type ParsedSearch,
+  type RecentEnquiry,
+} from "../infrastructure/enquiries.js";
+export {
+  createFormsRateLimiter,
+  FORMS_LIMITS,
+  type FormsRateLimiter,
+  type RateLimitRule,
+} from "../infrastructure/rate-limit.js";
+export {
+  splitFullName,
+  validateSubmission,
+  type MappedValues,
+  type ValidatedSubmission,
+} from "../domain/answers.js";
+export { projectPublicSchema, type PublicSchema } from "../domain/projection.js";
+export {
+  shapeEnquiry,
+  listCells,
+  type EnquiryView,
+  type ViewItem,
+  type Viewer,
+} from "../domain/enquiry-view.js";
+export { allFormsCsv, formCsv, type CsvResult } from "../domain/csv.js";
+export { civilDayBounds } from "../domain/periods.js";
+export { DEFAULT_TIME_ZONE } from "../domain/limits.js";
+export {
+  FIELD_TYPES,
+  strippedPhone,
+  type FormDefinition,
+  type FormSettings,
+} from "../domain/field-types.js";
+export { readyMadeForms, type ReadyMadeForm } from "../infrastructure/ready-made.js";
+export type {
+  FormClock,
+  FormContactPort,
+  FormContactRequest,
+  FormMailPort,
+  FormRecipientPort,
+  FormSealer,
+  FormSealSession,
+  SubmissionSeal,
+} from "../infrastructure/ports.js";

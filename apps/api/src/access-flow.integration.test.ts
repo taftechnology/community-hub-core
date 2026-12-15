@@ -355,6 +355,9 @@ describe("access flow", () => {
           "giving.refund": true,
           "giving.export": true,
           "giving.settings": true,
+          "forms.manage": true,
+          "enquiries.view": true,
+          "enquiries.export": true,
         },
         entitlements: {
           "people.directory": true,
@@ -362,6 +365,7 @@ describe("access flow", () => {
           "module.engagement": false,
           "groups.basic": false,
           "module.giving": false,
+          "module.forms": false,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
         suspended: false,
@@ -401,6 +405,9 @@ describe("access flow", () => {
           "giving.refund": true,
           "giving.export": true,
           "giving.settings": true,
+          "forms.manage": true,
+          "enquiries.view": true,
+          "enquiries.export": true,
         },
         entitlements: {
           "people.directory": true,
@@ -408,6 +415,7 @@ describe("access flow", () => {
           "module.engagement": false,
           "groups.basic": false,
           "module.giving": false,
+          "module.forms": false,
         },
         // The same caller is the Community Admin of the first community, so this is the case of
         // a Community Admin elsewhere in the organisation, who reaches this one by an
@@ -450,6 +458,9 @@ describe("access flow", () => {
           "giving.refund": false,
           "giving.export": false,
           "giving.settings": false,
+          "forms.manage": false,
+          "enquiries.view": false,
+          "enquiries.export": false,
         },
         entitlements: {
           "people.directory": true,
@@ -457,6 +468,7 @@ describe("access flow", () => {
           "module.engagement": false,
           "groups.basic": false,
           "module.giving": false,
+          "module.forms": false,
         },
         roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
         suspended: false,

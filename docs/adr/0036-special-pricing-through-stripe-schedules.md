@@ -1,4 +1,4 @@
-# ADR 0035: Special pricing and price moves through Stripe subscription schedules
+# ADR 0036: Special pricing and price moves through Stripe subscription schedules
 
 - Status: accepted (2026-12-15, Abdus Salam, project owner)
 - Date: 2026-12-15

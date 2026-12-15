@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { FormMailPort } from "@community-hub/forms";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const spies = vi.hoisted(() => ({
@@ -73,6 +74,7 @@ import type { SupportReceiptMail } from "@community-hub/support";
 import { rejectingOtpMail } from "@community-hub/identity";
 import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
 import type { SecretReader } from "./checkout.js";
+import type { DeferredTracker } from "./deferred.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { bindServices, type ServiceOverrides } from "./index.js";
 
@@ -190,11 +192,18 @@ describe("bindServices overrides", () => {
       supportReceiptMail: sentinel("support-receipt-override") as SupportReceiptMail,
       billingNoticeMail: sentinel("billing-notice-override") as BillingNoticeMail,
       givingReceiptMail: sentinel("giving-receipt-override") as ReceiptMail,
+      formNoticeMail: sentinel("form-notice-override") as Pick<FormMailPort, "sendNotice">,
+      formConfirmationMail: sentinel("form-confirmation-override") as Pick<
+        FormMailPort,
+        "sendConfirmation"
+      >,
       stripeBilling: sentinel("stripe-override") as StripeBilling,
       objectStore: sentinel("store-override") as ObjectStore,
       publicFileCdn: sentinel("cdn-override") as PublicFileCdn,
       readSecret: vi.fn() as unknown as SecretReader,
       givingProvider: sentinel("giving-override") as PaymentProvider,
+      verifyTurnstile: vi.fn(() => Promise.resolve("passed" as const)),
+      deferred: sentinel("deferred-override") as DeferredTracker,
     } satisfies Required<ServiceOverrides>;
     const bound = bindServices(fullEnv(), pem, undefined, overrides);
 
@@ -208,6 +217,9 @@ describe("bindServices overrides", () => {
     expect(bound.support.receiptMail).toBe(overrides.supportReceiptMail);
     expect(bound.givingWebhook.afterProcessed).toBeTypeOf("function");
     expect(bound.billing.port).toBe(overrides.stripeBilling);
+    expect(bound.publicSubmit.verifyTurnstile).toBe(overrides.verifyTurnstile);
+    expect(bound.givingCheckout.verifyTurnstile).toBe(overrides.verifyTurnstile);
+    expect(bound.deferred).toBe(overrides.deferred);
     expect(bound.giving.ports(undefined as never).payments).toBe(overrides.givingProvider);
 
     bound.files.files?.({} as never);

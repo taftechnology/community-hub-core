@@ -78,6 +78,17 @@ export type ServiceEnv = {
    * empty or any other value leaves it off and never stops the service from starting.
    */
   SUPPORT_REQUESTS_ENABLED: boolean;
+  /**
+   * The key the public routes hash a caller's address under, decoded from base64. A key that is
+   * missing, not base64 or under 32 decoded bytes is left out: it never stops the service from
+   * starting, and every public call answers 503 until a good key is set. No fallback key exists.
+   */
+  PUBLIC_RATE_LIMIT_KEY?: Uint8Array;
+  /**
+   * Form notices and confirmations. Only the exact text `true` turns it on; a submission is saved
+   * either way.
+   */
+  FORM_MAIL_ENABLED: boolean;
   FILES?: FilesEnv;
 };
 
@@ -106,6 +117,20 @@ export function portNumber(value: string | undefined): number | undefined {
     return undefined;
   }
   return parsed;
+}
+
+/** The shortest limiter key the public routes accept, in bytes after decoding. */
+export const PUBLIC_RATE_LIMIT_KEY_MIN_BYTES = 32;
+
+const BASE64_TEXT = /^[A-Za-z0-9+/_-]+={0,2}$/;
+
+/** The decoded key, or `undefined` when the text is not base64 or decodes to under 32 bytes. */
+export function decodePublicRateLimitKey(value: string | undefined): Uint8Array | undefined {
+  if (value === undefined || !BASE64_TEXT.test(value)) {
+    return undefined;
+  }
+  const decoded = Buffer.from(value, "base64");
+  return decoded.length >= PUBLIC_RATE_LIMIT_KEY_MIN_BYTES ? new Uint8Array(decoded) : undefined;
 }
 
 const PROOF_INBOX_DOMAIN = /^inbox\.[a-z0-9-]+(\.[a-z0-9-]+)+$/;
@@ -325,7 +350,13 @@ export function readServiceEnv(
     IDENTITY_SECRET_ARN: values.IDENTITY_SECRET_ARN ?? "",
     PLATFORM_SECRET_ARN: values.PLATFORM_SECRET_ARN ?? "",
     SUPPORT_REQUESTS_ENABLED: text(source, "SUPPORT_REQUESTS_ENABLED") === "true",
+    FORM_MAIL_ENABLED: text(source, "FORM_MAIL_ENABLED") === "true",
   };
+
+  const publicRateLimitKey = decodePublicRateLimitKey(text(source, "PUBLIC_RATE_LIMIT_KEY"));
+  if (publicRateLimitKey !== undefined) {
+    env.PUBLIC_RATE_LIMIT_KEY = publicRateLimitKey;
+  }
 
   if (mailFrom !== undefined && sesConfigSet !== undefined) {
     env.MAIL_FROM_ADDRESS = mailFrom;

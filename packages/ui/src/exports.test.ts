@@ -96,3 +96,10 @@ it("exports the event form and report components", async () => {
   expect(typeof ui.RadioCards).toBe("function");
   expect(typeof ui.DonutChart).toBe("function");
 });
+
+it("exports the form builder and enquiry components", async () => {
+  const ui = await import("./index.js");
+  expect(typeof ui.SortableList).toBe("function");
+  expect(typeof ui.DateRangeFilter).toBe("function");
+  expect(typeof ui.PrintSheet).toBe("function");
+});

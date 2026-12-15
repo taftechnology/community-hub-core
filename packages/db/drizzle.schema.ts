@@ -10,6 +10,7 @@ import { peopleTables } from "../../modules/core/people/db/schema.js";
 import { platformTables } from "../../modules/core/tenancy/db/schema.js";
 import { usageTables } from "../../modules/core/usage/db/schema.js";
 import { engagementTables } from "../../modules/features/engagement/db/schema.js";
+import { formsTables } from "../../modules/features/forms/db/schema.js";
 import { givingTables } from "../../modules/features/giving/db/schema.js";
 import { groupsTables } from "../../modules/features/groups/db/schema.js";
 import { supportTables } from "../../modules/features/support/db/schema.js";
@@ -137,3 +138,13 @@ export const donations = givingRows.donations;
 export const givingReceipts = givingRows.givingReceipts;
 export const givingSettings = givingRows.givingSettings;
 export const givingRateLimits = givingRows.givingRateLimits;
+
+const formsRows = formsTables(appNamespace, { persons });
+
+export const forms = formsRows.forms;
+export const formVersions = formsRows.formVersions;
+export const formSubmissions = formsRows.formSubmissions;
+export const formSubmissionKeys = formsRows.formSubmissionKeys;
+export const formRecipients = formsRows.formRecipients;
+export const publicSiteOrigins = formsRows.publicSiteOrigins;
+export const publicRateLimits = formsRows.publicRateLimits;

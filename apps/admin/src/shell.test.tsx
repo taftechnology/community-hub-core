@@ -438,6 +438,15 @@ describe("Shell and ShellLayout", () => {
     expect(child?.element).toBeTruthy();
   });
 
+  it("routes forms to Forms and enquiries to Enquiries", () => {
+    const root = router.routes.find((route) => route.path === "/");
+    for (const path of ["forms", "enquiries"]) {
+      const child = root?.children?.find((route) => route.path === path);
+      expect(child).toBeDefined();
+      expect(child?.element).toBeTruthy();
+    }
+  });
+
   it("theme toggle: clicking Dark mode sets data-theme to dark and stores it", async () => {
     await signedInShell();
     render(<Shell />);

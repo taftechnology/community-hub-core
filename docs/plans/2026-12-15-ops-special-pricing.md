@@ -2,15 +2,15 @@
 
 Spec: docs/specs/2026-12-15-ops-special-pricing.md
 Status: approved (2026-12-15, Abdus Salam)
-ADR: docs/adr/0035-special-pricing-through-stripe-schedules.md
+ADR: docs/adr/0036-special-pricing-through-stripe-schedules.md
 
-Sensitive (money). Each task is one commit, test first. Migration wave: **expand only** (`0045_special_pricing`). Tests use the existing fake Stripe port and fake mail ports. The integration tests use the shared `community-hub-db-test` project.
+Sensitive (money). Each task is one commit, test first. Migration wave: **expand only** (`0046_special_pricing`). Tests use the existing fake Stripe port and fake mail ports. The integration tests use the shared `community-hub-db-test` project.
 
 ## Task 1: ADR and documents
 
 Files:
 
-- `docs/adr/0035-special-pricing-through-stripe-schedules.md`
+- `docs/adr/0036-special-pricing-through-stripe-schedules.md`
 - `architecture.md`: a pointer in §10.2 and §14
 - `docs/ops-console.md` §3: "Still to build" becomes "Built (A6b)", and the S1 to S11 decisions are recorded
 - `docs/runbooks/apply-staging-au.md`, section **Special pricing and price moves**:
@@ -30,7 +30,7 @@ Files:
   - `openChange` (one at a time).
 - `modules/core/billing/db/schema.ts`: `special_prices`, `price_moves`, `price_move_runs`, and the new `billing_accounts` columns.
 - `modules/core/identity/db/schema.ts`: the operator event actions in all three check lists.
-- `packages/db/drizzle/0045_special_pricing.sql`, with its snapshot and journal.
+- `packages/db/drizzle/0046_special_pricing.sql`, with its snapshot and journal.
 - `packages/db` schema-rls expectations, if the checker needs them.
 
 Tests:

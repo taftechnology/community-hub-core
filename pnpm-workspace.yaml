@@ -16,4 +16,5 @@ packages:
   - "modules/features/engagement"
   - "modules/features/support"
   - "modules/features/giving"
+  - "modules/features/forms"
   - "modules/verticals/faith-church"

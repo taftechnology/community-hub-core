@@ -44,6 +44,36 @@ describe("mail sink", () => {
     });
   });
 
+  it("records the two form mails and finds the newest for an address", async () => {
+    const sink = createMailSink({ now: () => fixed });
+    await sink.formNotice.sendNotice({
+      to: "Staff@Example.test",
+      formTitle: "Contact Us",
+      communityId: "c1",
+    });
+    await sink.formNotice.sendNotice({
+      to: "staff@example.test",
+      formTitle: "Prayer",
+      communityId: "c1",
+    });
+    await sink.formConfirmation.sendConfirmation({
+      to: "visitor@example.test",
+      communityName: "St Test",
+      communityId: "c1",
+    });
+    expect(sink.newestFormNotice("STAFF@example.test")).toEqual({ formTitle: "Prayer" });
+    expect(sink.newestFormConfirmation("visitor@example.test")).toEqual({
+      communityName: "St Test",
+    });
+    expect(sink.newestFormConfirmation("staff@example.test")).toBeUndefined();
+    expect(sink.records()[0]).toEqual({
+      kind: "form_notice",
+      to: "Staff@Example.test",
+      formTitle: "Contact Us",
+      at: fixed,
+    });
+  });
+
   it("returns copies, so a caller cannot rewrite the record", async () => {
     const sink = createMailSink();
     await sink.otp.send({ to: "a@example.test", code: "1", purpose: "sign_in" });

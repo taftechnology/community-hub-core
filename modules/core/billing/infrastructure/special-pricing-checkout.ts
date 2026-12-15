@@ -263,7 +263,7 @@ export async function attachWaitingSpecialPrice(
         throw thrown;
       }
       // Committed as it is: a schedule recorded before the failure stays recorded, so the retry
-      // treats it as our own (ADR 0035, decision 3).
+      // treats it as our own (ADR 0036, decision 3).
       return "retry" as const;
     }
   });

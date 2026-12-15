@@ -1807,7 +1807,7 @@ ADR 0030 moves list prices, the setup fee and GST into the ops console (**Plans 
 
 ### Special pricing and price moves (owner, after `ops-special-pricing` merges)
 
-ADR 0035. Every future-dated price change is a phase on a Stripe subscription schedule that Community Hub creates.
+ADR 0036. Every future-dated price change is a phase on a Stripe subscription schedule that Community Hub creates.
 
 1. **Key rights (production).** Add **Coupons write** and **Subscription schedules write** to the restricted key, alongside the A6a rights above. Without them, special pricing and price moves answer `503 stripe_unavailable`.
 2. **Email.** Price moves, ending special pricing early and time-limited special pricing send a notice through SES. Until production SES is out of the sandbox, they fail closed with `mail_unavailable`. Forever special pricing and the setup fee override still work.

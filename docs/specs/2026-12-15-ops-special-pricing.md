@@ -35,7 +35,7 @@ Three more were decided by the project owner on 2026-12-15, after the independen
 | #   | Decision                                                                                                                                                                                                                                                                                                                                                                                              |
 | --- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | E1  | **The notice at set-up counts for a time-limited special price's end.** When special pricing is set, the client is emailed what it is and the date it ends, and the admin billing panel shows that date from day one. No second notice is sent when it ends, so S4's 30 days don't apply to a planned end, even when it is less than 30 days away (a one-month special price, as the owner accepted). |
-| E2  | **Stripe schedules future changes** (ADR 0035), in place of the A6a spec's "applied by a job" for S10. No scheduler is added in AWS.                                                                                                                                                                                                                                                                  |
+| E2  | **Stripe schedules future changes** (ADR 0036), in place of the A6a spec's "applied by a job" for S10. No scheduler is added in AWS.                                                                                                                                                                                                                                                                  |
 | E3  | **S3 caps exactly 100% off only.** A custom price above zero, or an amount off below one community's list price, may run for any duration, however deep the discount.                                                                                                                                                                                                                                 |
 
 Two positions follow from these and need no new decision:
@@ -67,7 +67,7 @@ In:
   - both with an emailed notice and a start no sooner than 30 days after it;
   - cancel a move before it starts.
 - **Read-only lines on the admin's billing panel:** the client's special pricing and any price change to come.
-- **Scheduling through Stripe subscription schedules** (ADR 0035), so the regional service needs no scheduler.
+- **Scheduling through Stripe subscription schedules** (ADR 0036), so the regional service needs no scheduler.
 
 Out:
 
@@ -338,7 +338,7 @@ Checks:
 
 `price_move_run` targets no single organisation, so its check entry has no target. The run's moves each write their own `price_move` event.
 
-Migration: `0045_special_pricing` (expand only). The replaced `operator_events` check constraints are added `NOT VALID` and then `VALIDATE`d, so the live table isn't locked for a full scan.
+Migration: `0046_special_pricing` (expand only). The replaced `operator_events` check constraints are added `NOT VALID` and then `VALIDATE`d, so the live table isn't locked for a full scan.
 
 ## Rules touched
 
@@ -394,7 +394,7 @@ All are `POST`, under `/v1/ops/billing/`, with JSON bodies and no personal data 
 
 ## Stripe
 
-ADR 0035 records this. Community Hub schedules nothing itself. Stripe applies each future change on its date through a subscription schedule created from the subscription (`from_subscription`).
+ADR 0036 records this. Community Hub schedules nothing itself. Stripe applies each future change on its date through a subscription schedule created from the subscription (`from_subscription`).
 
 | Change                              | How it is written                                                                                                                                                                |
 | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -446,4 +446,4 @@ None. I searched the Laravel app's `app/`, `routes/`, `resources/views` and `dat
   - add **Coupons write** and **Subscription schedules write** to the production restricted Stripe key;
   - production SES (already pending for invitations).
 - **Client terms:** should say prices can change with 30 days' notice by email. Project owner.
-- No new subprocessor. ADR 0035 records E2, which the project owner decided on 2026-12-15. No architecture decision changes, except that §10.2 and §14 gain a pointer to ADR 0035.
+- No new subprocessor. ADR 0036 records E2, which the project owner decided on 2026-12-15. No architecture decision changes, except that §10.2 and §14 gain a pointer to ADR 0036.

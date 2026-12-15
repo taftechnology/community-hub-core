@@ -8,6 +8,7 @@ import {
 
 import { createLogger } from "@community-hub/observability";
 
+import type { DeferredTracker } from "./deferred.js";
 import { createGate, OPS_SUPPORT_ANSWER, type GateRoute } from "./gate.js";
 import type { ServiceEnv } from "./env.js";
 
@@ -16,6 +17,9 @@ export const HEADERS_TIMEOUT_MS = 30_000;
 export const REQUEST_TIMEOUT_MS = 30_000;
 export const ACCEPT_AFTER_SIGTERM_MS = 5_000;
 export const FORCE_CLOSE_AFTER_SIGTERM_MS = 25_000;
+// Work that runs after an answer gets until here to finish. The container's stop timeout is 30 s, so
+// the process exits on its own just before the platform would kill it.
+export const DRAIN_DEADLINE_AFTER_SIGTERM_MS = 28_000;
 
 export type SignalSource = {
   on(signal: "SIGTERM", listener: () => void): void;
@@ -31,6 +35,8 @@ const NOTICE_BODY_MAX_BYTES = 262_144;
 const EVENT_BODY_MAX_BYTES = 65_536;
 // A campaign: a description of up to 10,000 characters and up to eight splits.
 const GIVING_BODY_MAX_BYTES = 131_072;
+// A public form submission: up to 48 KiB of answers plus the envelope.
+export const FORMS_BODY_MAX_BYTES = 65_536;
 
 function presentedHostnameFromReq(req: IncomingMessage): string | undefined {
   const raw = req.headers["x-community-hub-hostname"];
@@ -101,6 +107,11 @@ export function startServer(options: {
   forceCloseMs?: number;
   requestTimeoutMs?: number;
   host?: string;
+  /** Work started after an answer. SIGTERM waits for it, up to `drainLimitMs`, before it exits. */
+  deferred?: Pick<DeferredTracker, "drain">;
+  drainLimitMs?: number;
+  /** Settles after the given milliseconds. A test settles it by hand. */
+  drainWait?: (ms: number) => Promise<void>;
 }): Server {
   const gate = createGate({
     hostnames: {
@@ -183,6 +194,12 @@ export function startServer(options: {
           ) {
             maxBytes = GIVING_BODY_MAX_BYTES;
             isLargeBody = true;
+          } else if (
+            matchingRoute?.largeBody === "forms" &&
+            presentedHost === options.env.API_HOSTNAME.toLowerCase()
+          ) {
+            maxBytes = FORMS_BODY_MAX_BYTES;
+            isLargeBody = true;
           }
 
           const read = await readPostBody(req, maxBytes);
@@ -224,15 +241,30 @@ export function startServer(options: {
   const exit = options.exit ?? ((code: number) => process.exit(code));
   const acceptForMs = options.acceptForMs ?? ACCEPT_AFTER_SIGTERM_MS;
   const forceCloseMs = options.forceCloseMs ?? FORCE_CLOSE_AFTER_SIGTERM_MS;
+  const drainLimitMs = options.drainLimitMs ?? DRAIN_DEADLINE_AFTER_SIGTERM_MS;
+  const drainWait =
+    options.drainWait ??
+    ((ms: number) =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, ms).unref();
+      }));
   signals.on("SIGTERM", () => {
-    setTimeout(() => {
-      server.close(() => {
-        exit(0);
-      });
-    }, acceptForMs);
+    // The drain starts now, in parallel with the close: work the close callback cannot see (a
+    // contact save, a mail) is still running when the last connection ends.
+    const drained = options.deferred?.drain(drainLimitMs, drainWait) ?? Promise.resolve();
+    const closed = new Promise<void>((resolve) => {
+      setTimeout(() => {
+        server.close(() => {
+          resolve();
+        });
+      }, acceptForMs);
+    });
     setTimeout(() => {
       server.closeAllConnections();
     }, forceCloseMs);
+    void Promise.all([closed, drained]).then(() => {
+      exit(0);
+    });
   });
 
   return server;

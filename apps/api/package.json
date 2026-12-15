@@ -32,6 +32,7 @@
     "@community-hub/entitlements": "workspace:*",
     "@community-hub/entitlements-eval": "workspace:*",
     "@community-hub/files": "workspace:*",
+    "@community-hub/forms": "workspace:*",
     "@community-hub/giving": "workspace:*",
     "@community-hub/groups": "workspace:*",
     "@community-hub/identity": "workspace:*",

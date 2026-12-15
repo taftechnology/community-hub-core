@@ -124,7 +124,7 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 
 **Built (A6a, `ops-plan-prices`, [ADR 0030](adr/0030-plan-prices-and-setup-fee.md)).** **Plans and prices** shows each plan and the setup fee with its amount, lookup key, since when and how many subscriptions are on an older Price; **Tag current Prices**, **Create a price**, **Change price** (the amount repeated in words), **Sync from Stripe** with **Record**, and **GST settings**. Each organisation page has a **Billing** panel: state, mode, plan, quantity, the Price the client is on, whether its GST rate is current, **Apply current GST settings** and **Mark setup fee paid**. Routes are `POST /v1/ops/billing/...` (spec Contracts). `ops.billing.view` is held by `platform_admin` and `platform_support`; `ops.billing.edit` by `platform_admin`. Checkout adds the setup fee once per organisation. Runbook: **Plan prices in the ops console** in `docs/runbooks/apply-staging-au.md`.
 
-**Built (A6b, `ops-special-pricing`, [ADR 0035](adr/0035-special-pricing-through-stripe-schedules.md)).** Each organisation's **Billing** panel gains:
+**Built (A6b, `ops-special-pricing`, [ADR 0036](adr/0036-special-pricing-through-stripe-schedules.md)).** Each organisation's **Billing** panel gains:
 
 - **Special pricing:** give it (percentage off, amount off each month, or custom price per community; one month, N months or forever; from the next paid invoice or a date; reason, ticket and invoice label), cancel it before it starts, or end it early with 30 days' notice.
 - **Change setup fee for this client:** waive, reduce or clear, until the fee is paid.
