@@ -7,6 +7,7 @@ POST /v1/auth/passkey/authenticate/options tenant exempt
 POST /v1/auth/passkey/authenticate/verify tenant exempt
 POST /v1/auth/session/refresh tenant exempt
 POST /v1/auth/session/end tenant exempt
+POST /v1/auth/support-session/claim tenant exempt
 POST /v1/auth/second-factor/verify tenant exempt
 POST /v1/auth/second-factor/passkey/options tenant exempt
 POST /v1/auth/second-factor/passkey/verify tenant exempt

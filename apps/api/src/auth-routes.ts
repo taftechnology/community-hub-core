@@ -1,4 +1,5 @@
 import {
+  claimSupportSessionBody,
   endSessionBody,
   passkeyAuthenticateOptionsBody,
   passkeyAuthenticateVerifyBody,
@@ -10,6 +11,10 @@ import {
 } from "@community-hub/contracts";
 import {
   beginPasskeyAuthentication,
+  claimSupportHandoff,
+  endSupportSession,
+  readSupportSession,
+  recordPlatformOperatorEvent,
   beginTenantPasskeyRegistration,
   endSession,
   finishTenantPasskeyRegistration,
@@ -25,7 +30,9 @@ import {
   type SessionKind,
   type SessionTokens,
 } from "@community-hub/identity";
+import { getRequestContext } from "@community-hub/kernel";
 import type { GateRoute } from "./gate.js";
+import type { SupportSessionPorts } from "./support-session-ports.js";
 import type { Checkout } from "./checkout.js";
 
 type IdentitySql = Parameters<typeof startEmailOtp>[0];
@@ -35,6 +42,9 @@ export type AuthLog = (message: string, fields: Record<string, unknown>) => void
 
 export type AuthDeps = {
   checkout: Checkout<IdentitySql>;
+  // Admin sessions (ADR 0034). The auth host holds only the identity role, so the community lookup
+  // and the tenant audit row come in as ports built in support-session-ports.ts.
+  support?: SupportSessionPorts | undefined;
   kms: IdentityKms;
   keyArn: string;
   mail: OtpMail;
@@ -484,16 +494,101 @@ export function authRoutes(deps: AuthDeps): GateRoute[] {
         if (body === undefined) {
           return empty(400);
         }
-        await identity((sql) =>
-          endSession(sql, deps.kms, deps.keyArn, {
-            accessToken: token,
-            now: deps.now(),
-          }),
+        const now = deps.now();
+        // An admin session (kind support) ends here too: the revocation, the tenant audit row and
+        // the operator event, whose reason says the admin ended it from the community.
+        const support = await identity((sql) =>
+          readSupportSession(sql, deps.kms, deps.keyArn, { accessToken: token, now }),
         );
+        if (support !== null) {
+          const ended = await identity((sql) =>
+            endSupportSession(sql, { sessionId: support.sessionId, now }),
+          );
+          if (ended !== null) {
+            const scope = { orgId: ended.orgId, communityId: ended.communityId };
+            try {
+              await identity((sql) =>
+                recordPlatformOperatorEvent(sql, {
+                  operatorUserId: support.userId,
+                  action: "admin_session_ended",
+                  targetOrganisationId: scope.orgId,
+                  targetCommunityId: scope.communityId,
+                  subjectKey: "ended_by_admin",
+                  requestId: getRequestContext().requestId,
+                  now,
+                }),
+              );
+            } catch {
+              deps.log("admin_session_end_event_failed", {});
+            }
+            try {
+              if (deps.support === undefined) {
+                throw new Error("no support ports");
+              }
+              await deps.support.auditEnded(scope, support.userId);
+            } catch {
+              deps.log("admin_session_end_audit_failed", {});
+            }
+          }
+        } else {
+          await identity((sql) =>
+            endSession(sql, deps.kms, deps.keyArn, {
+              accessToken: token,
+              now,
+            }),
+          );
+        }
         return new Response(null, {
           status: 204,
           headers: { "cache-control": "no-store" },
         });
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/auth/support-session/claim",
+      surface: "tenant",
+      billing: "exempt",
+      handle: async (request) => {
+        const denied = await onAuth(request);
+        if (denied !== undefined) {
+          return denied;
+        }
+        const body = await parse(request, claimSupportSessionBody);
+        if (body === undefined) {
+          return empty(400);
+        }
+        const claimed = await identity((sql) =>
+          claimSupportHandoff(sql, deps.kms, deps.keyArn, {
+            code: body.code,
+            now: deps.now(),
+          }),
+        );
+        const invalid = (): Response =>
+          Response.json(
+            { error: "invalid_code" },
+            { status: 401, headers: { "cache-control": "no-store" } },
+          );
+        if (claimed === null) {
+          return invalid();
+        }
+        const community =
+          deps.support === undefined
+            ? null
+            : await deps.support.findCommunity({
+                organisationId: claimed.orgId,
+                communityId: claimed.communityId,
+              });
+        if (community === null) {
+          return invalid();
+        }
+        return Response.json(
+          {
+            accessToken: claimed.accessToken,
+            community: { slug: community.slug, name: community.name },
+          },
+          { headers: { "cache-control": "no-store" } },
+        );
       },
     },
   ];
