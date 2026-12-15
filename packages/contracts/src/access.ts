@@ -261,6 +261,13 @@ export const capabilitiesResponse = z
     // True while the service has Help & Support switched on (SUPPORT_REQUESTS_ENABLED). The admin
     // shows the menu item and the screens only while it is true; absent is read as off.
     supportRequests: z.boolean(),
+    // Present only in an admin session (ADR 0034): an operator working in this community. The admin
+    // shows its support banner from this. Every permission above is then false except the fixed
+    // support set, and every role is false.
+    supportSession: z
+      .object({ communityName: z.string().min(1).max(200) })
+      .strict()
+      .optional(),
   })
   .strict();
 

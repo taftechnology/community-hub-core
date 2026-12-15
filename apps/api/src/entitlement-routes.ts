@@ -1,6 +1,5 @@
-import { holdsPermission } from "@community-hub/access";
 import { listEntitlementsBody, toggleEntitlementBody } from "@community-hub/contracts/entitlements";
-import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
+import { withAppTransaction } from "@community-hub/db";
 import { EntitlementError, readSnapshot, setToggle } from "@community-hub/entitlements";
 import { evaluate, type EntitlementSnapshot } from "@community-hub/entitlements-eval";
 import { readSession } from "@community-hub/identity";
@@ -11,6 +10,15 @@ import type { Checkout } from "./checkout.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { guardWrite } from "./billing-guard.js";
+import {
+  auditDenied,
+  auditWrite,
+  callerOf,
+  holds,
+  refusal,
+  supportInScope,
+  type Caller,
+} from "./support-actor.js";
 
 type EntitlementSql = Parameters<typeof readSession>[0];
 
@@ -72,15 +80,6 @@ async function parse<T>(
   return parsed.success ? parsed.data : undefined;
 }
 
-function bearer(request: Request): string | undefined {
-  const raw = request.headers.get("authorization");
-  if (raw === null) {
-    return undefined;
-  }
-  const match = /^Bearer (\S+)$/i.exec(raw);
-  return match?.[1];
-}
-
 function listedKeys(snapshot: EntitlementSnapshot, now: Date): { key: string; enabled: boolean }[] {
   const names = new Set<string>();
   for (const row of snapshot.planEntitlements) {
@@ -128,33 +127,27 @@ export function entitlementRoutes(deps: EntitlementDeps): GateRoute[] {
     return undefined;
   }
 
-  async function sessionUser(request: Request): Promise<{ userId: string } | Response> {
-    const token = bearer(request);
-    if (token === undefined) {
-      return empty(401);
-    }
-    const session = await deps.checkout("identity", (sql) =>
-      readSession(sql, deps.kms, deps.keyArn, {
-        accessToken: token,
-        now: deps.now(),
-      }),
-    );
-    if (session === null) {
-      return empty(401);
-    }
-    return { userId: session.userId };
+  async function sessionCaller(
+    request: Request,
+    context: RouteContext,
+  ): Promise<Caller | Response> {
+    const caller = await callerOf(deps, request, context.pattern);
+    return caller === null ? empty(401) : caller;
   }
 
   async function communityScope(
     slug: string,
     context: RouteContext,
-    userId: string,
+    caller: Caller,
   ): Promise<Scope | Response | null> {
     const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
     if (found === null) {
-      return null;
+      return caller.kind === "support" ? empty(404) : null;
     }
     const scope = { orgId: found.organisationId, communityId: found.id };
+    if (!supportInScope(caller, scope)) {
+      return empty(404);
+    }
     const blocked = await guardWrite(
       {
         checkout: deps.checkout,
@@ -162,8 +155,9 @@ export function entitlementRoutes(deps: EntitlementDeps): GateRoute[] {
         guardLog: deps.guardLog,
       },
       scope,
-      userId,
+      caller.userId,
       context,
+      caller.kind === "support" ? { always: true } : {},
     );
     if (blocked !== null) {
       return blocked;
@@ -173,7 +167,7 @@ export function entitlementRoutes(deps: EntitlementDeps): GateRoute[] {
 
   async function authorise(
     scope: Scope,
-    userId: string,
+    caller: Caller,
     permission: string,
     purpose: string,
   ): Promise<{ allowed: false } | { allowed: true; canManage: boolean }> {
@@ -182,19 +176,12 @@ export function entitlementRoutes(deps: EntitlementDeps): GateRoute[] {
         sql,
         { orgId: scope.orgId, communityId: scope.communityId },
         async (tx) => {
-          const allowed = await holdsPermission(tx, userId, permission);
+          const allowed = await holds(tx, caller, permission);
           if (!allowed) {
-            await appendAuditEvent(tx, {
-              actorKind: "user",
-              actorId: userId,
-              action: DENIED,
-              purpose,
-              targetIds: [scope.orgId, scope.communityId],
-            });
+            await auditDenied(tx, caller, scope, { action: DENIED, purpose });
             return { allowed: false as const };
           }
-          const canManage =
-            permission === MANAGE ? true : await holdsPermission(tx, userId, MANAGE);
+          const canManage = permission === MANAGE ? true : await holds(tx, caller, MANAGE);
           return { allowed: true as const, canManage };
         },
       ),
@@ -210,20 +197,20 @@ export function entitlementRoutes(deps: EntitlementDeps): GateRoute[] {
     if (body === undefined) {
       return finish(request, empty(400));
     }
-    const actor = await sessionUser(request);
+    const actor = await sessionCaller(request, context);
     if (actor instanceof Response) {
       return finish(request, actor);
     }
-    const scope = await communityScope(body.communitySlug, context, actor.userId);
+    const scope = await communityScope(body.communitySlug, context, actor);
     if (scope === null) {
       return finish(request, empty(404));
     }
     if (scope instanceof Response) {
       return finish(request, scope);
     }
-    const gate = await authorise(scope, actor.userId, VIEW, VIEW_PURPOSE);
+    const gate = await authorise(scope, actor, VIEW, VIEW_PURPOSE);
     if (!gate.allowed) {
-      return finish(request, empty(403));
+      return finish(request, refusal(actor));
     }
     const now = deps.now();
     const snapshot = await deps.checkout("platform", (sql) =>
@@ -251,20 +238,20 @@ export function entitlementRoutes(deps: EntitlementDeps): GateRoute[] {
     if (body === undefined) {
       return finish(request, empty(400));
     }
-    const actor = await sessionUser(request);
+    const actor = await sessionCaller(request, context);
     if (actor instanceof Response) {
       return finish(request, actor);
     }
-    const scope = await communityScope(body.communitySlug, context, actor.userId);
+    const scope = await communityScope(body.communitySlug, context, actor);
     if (scope === null) {
       return finish(request, empty(404));
     }
     if (scope instanceof Response) {
       return finish(request, scope);
     }
-    const gate = await authorise(scope, actor.userId, MANAGE, MANAGE_PURPOSE);
+    const gate = await authorise(scope, actor, MANAGE, MANAGE_PURPOSE);
     if (!gate.allowed) {
-      return finish(request, empty(403));
+      return finish(request, refusal(actor));
     }
     let outcome: "changed" | "unchanged";
     try {
@@ -295,9 +282,7 @@ export function entitlementRoutes(deps: EntitlementDeps): GateRoute[] {
     try {
       await deps.checkout("app", (sql) =>
         withAppTransaction(sql, { orgId: scope.orgId, communityId: scope.communityId }, (tx) =>
-          appendAuditEvent(tx, {
-            actorKind: "user",
-            actorId: actor.userId,
+          auditWrite(tx, actor, context.pattern, scope.communityId, {
             action: TOGGLED,
             purpose: MANAGE_PURPOSE,
             targetIds: [scope.orgId, scope.communityId],

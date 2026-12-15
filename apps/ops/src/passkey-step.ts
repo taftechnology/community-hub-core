@@ -17,8 +17,10 @@ export async function runPasskeyStep(
   sessionClient: SessionClient,
   deps: Pick<OpsDeps, "credentials">,
   optionsPath: string,
+  // What the challenge is made for. Empty for a write that binds the challenge to nothing.
+  optionsBody: unknown = {},
 ): Promise<PasskeyStep> {
-  const optionsRes = await sessionClient.authedPost(optionsPath, {});
+  const optionsRes = await sessionClient.authedPost(optionsPath, optionsBody);
   if (optionsRes.kind === "ended") {
     return { kind: "ended" };
   }

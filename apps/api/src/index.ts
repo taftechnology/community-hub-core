@@ -1,3 +1,4 @@
+import { supportSessionPorts } from "./support-session-ports.js";
 import { readFileSync } from "node:fs";
 import type { Server } from "node:http";
 import { pathToFileURL } from "node:url";
@@ -609,6 +610,7 @@ export function bindServices(
     },
     auth: {
       checkout: shared.checkout,
+      support: supportSessionPorts(shared.checkout as never),
       get kms() {
         return shared.kms;
       },

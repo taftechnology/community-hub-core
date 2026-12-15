@@ -1,4 +1,5 @@
 import { clearAccessToken, directoryOrigins, readAccessToken } from "./directory";
+import { finishSupportSession, isSupportSession, SUPPORT_API_PATHS } from "./support-session";
 import { markCommunitySuspended } from "./suspended-communities";
 
 // The shell is told when a data call is answered 401, so it can end the session in one place and
@@ -17,6 +18,12 @@ export function onSessionEnded(listener: SessionEndedListener): () => void {
 // The session is over as far as this tab is concerned: the token goes and the shell is told. For the
 // code that decides this itself (the Security screen's factor list), and the path `send` uses.
 export function endSession(): void {
+  // An admin session never goes to staff sign-in: the tab shows that the session ended, and the
+  // shell is told by that notice alone.
+  if (isSupportSession()) {
+    finishSupportSession("ended");
+    return;
+  }
   clearAccessToken();
   notifySessionEnded();
 }
@@ -186,6 +193,45 @@ export async function authCall(
   }
 }
 
+// End session: the service ends the admin session and records it, then the tab lets go either way.
+// A failed call still ends this tab's use of the session, and the ops console can end it from there.
+export async function endSupportSession(): Promise<void> {
+  const origins = directoryOrigins();
+  const token = readAccessToken();
+  if (origins !== undefined && token !== null) {
+    try {
+      await fetch(`${origins.auth}/v1/auth/session/end`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${token}` },
+        body: "{}",
+        cache: "no-store",
+      });
+    } catch {
+      // See above.
+    }
+  }
+  finishSupportSession("ended");
+}
+
+// Claims the one-time code the ops console put in the link, at the auth service. The code goes in
+// the body, never in an address.
+export async function claimSupportCode(code: string): Promise<Response | "unavailable"> {
+  const origins = directoryOrigins();
+  if (origins === undefined) {
+    return "unavailable";
+  }
+  try {
+    return await fetch(`${origins.auth}/v1/auth/support-session/claim`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ code }),
+      cache: "no-store",
+    });
+  } catch {
+    return "unavailable";
+  }
+}
+
 // A write the service refused because the community is suspended: remember which community, so the
 // banner shows. The caller still gets the whole answer: only a copy is read here.
 async function noteSuspension(response: Response, body: unknown): Promise<void> {
@@ -223,6 +269,12 @@ async function send(
   const token = readAccessToken();
   if (origins === undefined || token === null) {
     return "unavailable";
+  }
+  // An admin session sends only the calls the service lists for it. Another call would be answered
+  // 401 and read as the end of the session, so it is refused here with the answer the service gives
+  // for a refused call.
+  if (isSupportSession() && !SUPPORT_API_PATHS.has(path)) {
+    return Response.json({ error: "support_session_refused" }, { status: 403 });
   }
   try {
     const response = await fetch(`${origins.api}${path}`, {

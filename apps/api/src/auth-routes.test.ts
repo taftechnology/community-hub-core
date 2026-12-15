@@ -83,7 +83,7 @@ function route(path: string, bound: AuthDeps = deps()) {
 }
 
 describe("auth routes", () => {
-  it("registers the eight tenant routes", () => {
+  it("registers the nine tenant routes", () => {
     const routes = authRoutes(deps());
     expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
       "POST /v1/auth/email-otp/start",
@@ -94,6 +94,7 @@ describe("auth routes", () => {
       "POST /v1/auth/passkey/authenticate/verify",
       "POST /v1/auth/session/refresh",
       "POST /v1/auth/session/end",
+      "POST /v1/auth/support-session/claim",
     ]);
     expect(routes.every((item) => item.surface === "tenant")).toBe(true);
     const source = readFileSync(new URL("./auth-routes.ts", import.meta.url), "utf8");

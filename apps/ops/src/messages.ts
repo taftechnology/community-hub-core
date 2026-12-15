@@ -901,3 +901,26 @@ export const modulesRemoveTitle = (module: string, community: string) =>
 export const modulesCellLabel = (verb: string, module: string, community: string) =>
   `${verb} ${module} for ${community}`;
 export const modulesExceptionUntil = (date: string) => `Holds until the end of ${date}`;
+
+// Admin sessions (ADR 0034): an operator opens a community's admin from the organisation page.
+export const OPEN_ADMIN_BUTTON_LABEL = "Open admin";
+export const OPEN_ADMIN_DIALOG_TITLE = "Open this community's admin?";
+export function openAdminDialogDescription(label: string): string {
+  return `Opens the admin for ${label} in a new tab as Community Hub support. You can work only on the screens that hold no personal details, and every action is recorded.`;
+}
+export const OPEN_ADMIN_CONFIRM_LABEL = "Open admin and check my passkey";
+export const OPEN_ADMIN_DONE_MESSAGE = "The admin opened in a new tab.";
+export const OPEN_ADMIN_NO_ORIGIN_MESSAGE =
+  "This console does not know where the admin is. Open it from the staging or production address.";
+export const OPEN_ADMIN_BLOCKED_MESSAGE =
+  "Your browser blocked the new tab. Allow pop-ups for this console and try again.";
+export const OPEN_ADMIN_CLOSED_MESSAGE =
+  "This community is suspended, so its admin cannot be opened.";
+export const OPEN_ADMIN_FAILED_MESSAGE =
+  "The admin session was not opened and nothing was handed off. Try again.";
+export const ADMIN_SESSIONS_HEADING = "Your open admin sessions";
+export const ADMIN_SESSION_END_LABEL = "End";
+export const ADMIN_SESSION_ENDED_MESSAGE = "The admin session ended.";
+export const ADMIN_SESSION_GONE_MESSAGE = "That admin session had already ended.";
+export const ADMIN_SESSION_END_INCOMPLETE_MESSAGE =
+  "The admin session ended, but its record could not be completed. Tell the project owner.";

@@ -21,6 +21,10 @@ export {
 } from "../infrastructure/implicit-organisation.js";
 export { listCommunityIds, readCommunityName } from "../infrastructure/communities.js";
 export {
+  findOrganisationCommunity,
+  type CommunityLookup,
+} from "../infrastructure/community-lookup.js";
+export {
   listDirectory,
   type DirectoryCommunity,
   type DirectoryOrganisation,

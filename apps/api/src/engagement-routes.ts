@@ -1,12 +1,11 @@
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
-import { holdsPermission } from "@community-hub/access";
 import {
   serviceTimesGetBody,
   serviceTimesSaveBody,
   type ServiceTimesGetBody,
   type ServiceTimesSaveBody,
 } from "@community-hub/contracts/service-times";
-import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
+import { withAppTransaction } from "@community-hub/db";
 import { getServiceTimes, saveServiceTimes, ServiceTimesError } from "@community-hub/engagement";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
@@ -18,6 +17,15 @@ import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { empty } from "./people-routes.js";
+import {
+  auditDenied,
+  auditWrite,
+  callerOf,
+  holds,
+  refusal,
+  supportInScope,
+  type Caller,
+} from "./support-actor.js";
 
 type EngagementSql = Parameters<typeof readSession>[0];
 
@@ -72,15 +80,6 @@ async function parse<T>(
   return parsed.success ? parsed.data : undefined;
 }
 
-function bearer(request: Request): string | undefined {
-  const raw = request.headers.get("authorization");
-  if (raw === null) {
-    return undefined;
-  }
-  const match = /^Bearer (\S+)$/i.exec(raw);
-  return match?.[1];
-}
-
 export function engagementRoutes(deps: EngagementDeps): GateRoute[] {
   function finish(request: Request, response: Response): Response {
     deps.log("request", {
@@ -98,33 +97,27 @@ export function engagementRoutes(deps: EngagementDeps): GateRoute[] {
     return undefined;
   }
 
-  async function sessionUser(request: Request): Promise<{ userId: string } | Response> {
-    const token = bearer(request);
-    if (token === undefined) {
-      return empty(401);
-    }
-    const session = await deps.checkout("identity", (sql) =>
-      readSession(sql, deps.kms, deps.keyArn, {
-        accessToken: token,
-        now: deps.now(),
-      }),
-    );
-    if (session === null) {
-      return empty(401);
-    }
-    return { userId: session.userId };
+  async function sessionCaller(
+    request: Request,
+    context: RouteContext,
+  ): Promise<Caller | Response> {
+    const caller = await callerOf(deps, request, context.pattern);
+    return caller === null ? empty(401) : caller;
   }
 
   async function communityScope(
     slug: string,
     context: RouteContext,
-    userId: string,
+    caller: Caller,
   ): Promise<Scope | Response | null> {
     const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
     if (found === null) {
-      return null;
+      return caller.kind === "support" ? empty(404) : null;
     }
     const scope = { orgId: found.organisationId, communityId: found.id };
+    if (!supportInScope(caller, scope)) {
+      return empty(404);
+    }
 
     const blockedEntitlement = await guardEntitlement(
       { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog },
@@ -142,8 +135,9 @@ export function engagementRoutes(deps: EngagementDeps): GateRoute[] {
         guardLog: deps.guardLog,
       },
       scope,
-      userId,
+      caller.userId,
       context,
+      caller.kind === "support" ? { always: true } : {},
     );
     if (blockedBilling !== null) {
       return blockedBilling;
@@ -152,8 +146,7 @@ export function engagementRoutes(deps: EngagementDeps): GateRoute[] {
   }
 
   type Prepared<T> =
-    | { ok: true; body: T; actor: { userId: string }; scope: Scope }
-    | { ok: false; response: Response };
+    { ok: true; body: T; actor: Caller; scope: Scope } | { ok: false; response: Response };
 
   async function prepare<T extends { communitySlug: string }>(
     request: Request,
@@ -168,11 +161,11 @@ export function engagementRoutes(deps: EngagementDeps): GateRoute[] {
     if (body === undefined) {
       return { ok: false, response: finish(request, empty(400)) };
     }
-    const actor = await sessionUser(request);
+    const actor = await sessionCaller(request, context);
     if (actor instanceof Response) {
       return { ok: false, response: finish(request, actor) };
     }
-    const scope = await communityScope(body.communitySlug, context, actor.userId);
+    const scope = await communityScope(body.communitySlug, context, actor);
     if (scope === null) {
       return { ok: false, response: finish(request, empty(403)) };
     }
@@ -192,16 +185,10 @@ export function engagementRoutes(deps: EngagementDeps): GateRoute[] {
     try {
       return await deps.checkout("app", (sql) =>
         withAppTransaction(sql, scope, async (tx) => {
-          const allowed = await holdsPermission(tx, actor.userId, MANAGE);
+          const allowed = await holds(tx, actor, MANAGE);
           if (!allowed) {
-            await appendAuditEvent(tx, {
-              actorKind: "user",
-              actorId: actor.userId,
-              action: DENIED,
-              purpose: DENIED,
-              targetIds: [scope.orgId, scope.communityId],
-            });
-            return finish(request, empty(403));
+            await auditDenied(tx, actor, scope, { action: DENIED, purpose: DENIED });
+            return finish(request, refusal(actor));
           }
 
           const result = await getServiceTimes(tx);
@@ -223,16 +210,10 @@ export function engagementRoutes(deps: EngagementDeps): GateRoute[] {
     try {
       return await deps.checkout("app", (sql) =>
         withAppTransaction(sql, scope, async (tx) => {
-          const allowed = await holdsPermission(tx, actor.userId, MANAGE);
+          const allowed = await holds(tx, actor, MANAGE);
           if (!allowed) {
-            await appendAuditEvent(tx, {
-              actorKind: "user",
-              actorId: actor.userId,
-              action: DENIED,
-              purpose: DENIED,
-              targetIds: [scope.orgId, scope.communityId],
-            });
-            return finish(request, empty(403));
+            await auditDenied(tx, actor, scope, { action: DENIED, purpose: DENIED });
+            return finish(request, refusal(actor));
           }
 
           const result = await saveServiceTimes(tx, {
@@ -240,7 +221,9 @@ export function engagementRoutes(deps: EngagementDeps): GateRoute[] {
             expectedVersion: body.version,
             now: deps.now(),
             actorUserId: actor.userId,
+            actorKind: actor.kind,
           });
+          await auditWrite(tx, actor, context.pattern, scope.communityId, null);
           return finish(request, Response.json(result));
         }),
       );

@@ -91,27 +91,41 @@ function writeInput(body: GivingCampaignsCreateBody): CampaignInput {
 }
 
 export function givingCampaignRoutes(deps: GivingCampaignRouteDeps): GateRoute[] {
-  const { handle, record } = givingKit(deps);
+  const { handle } = givingKit(deps);
 
   const list: GateRoute["handle"] = (request, context) =>
-    handle(request, context, givingCampaignsListBody, VIEW, async ({ body, scope, ports }) => {
-      const result = await ports.campaigns.list(scope, {
-        ...(body.search === undefined ? {} : { search: body.search }),
-        ...(body.status === undefined ? {} : { status: body.status }),
-        ...(body.page === undefined ? {} : { page: body.page }),
-      });
-      const answer: GivingCampaignsListResponse = {
-        campaigns: result.campaigns.map(toRow),
-        page: result.page,
-        pageSize: result.pageSize,
-        total: result.total,
-      };
-      return Response.json(answer);
-    });
+    handle(
+      request,
+      context,
+      givingCampaignsListBody,
+      VIEW,
+      async ({ body, scope, ports }) => {
+        const result = await ports.campaigns.list(scope, {
+          ...(body.search === undefined ? {} : { search: body.search }),
+          ...(body.status === undefined ? {} : { status: body.status }),
+          ...(body.page === undefined ? {} : { page: body.page }),
+        });
+        const answer: GivingCampaignsListResponse = {
+          campaigns: result.campaigns.map(toRow),
+          page: result.page,
+          pageSize: result.pageSize,
+          total: result.total,
+        };
+        return Response.json(answer);
+      },
+      // An operator holds giving.manage, never giving.view: the campaign screens need manage.
+      { supportPermission: MANAGE },
+    );
 
   const getOne: GateRoute["handle"] = (request, context) =>
-    handle(request, context, givingCampaignsGetBody, VIEW, async ({ body, scope, ports }) =>
-      Response.json(toDetail(await ports.campaigns.get(scope, body.id))),
+    handle(
+      request,
+      context,
+      givingCampaignsGetBody,
+      VIEW,
+      async ({ body, scope, ports }) =>
+        Response.json(toDetail(await ports.campaigns.get(scope, body.id))),
+      { supportPermission: MANAGE },
     );
 
   const create: GateRoute["handle"] = (request, context) =>
@@ -120,12 +134,12 @@ export function givingCampaignRoutes(deps: GivingCampaignRouteDeps): GateRoute[]
       context,
       givingCampaignsCreateBody,
       MANAGE,
-      async ({ body, userId, scope, ports }) => {
+      async ({ body, userId, scope, ports, audit }) => {
         const saved = await ports.campaigns.create(
           scope,
           writeInput(body),
           { userId },
-          { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id]) },
+          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id]) },
         );
         return Response.json(toDetail(saved));
       },
@@ -137,7 +151,7 @@ export function givingCampaignRoutes(deps: GivingCampaignRouteDeps): GateRoute[]
       context,
       givingCampaignsUpdateBody,
       MANAGE,
-      async ({ body, userId, scope, ports }) => {
+      async ({ body, scope, ports, audit }) => {
         const saved = await ports.campaigns.update(
           scope,
           {
@@ -145,7 +159,7 @@ export function givingCampaignRoutes(deps: GivingCampaignRouteDeps): GateRoute[]
             id: body.id,
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
           },
-          { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id]) },
+          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id]) },
         );
         return Response.json(toDetail(saved));
       },
@@ -157,9 +171,9 @@ export function givingCampaignRoutes(deps: GivingCampaignRouteDeps): GateRoute[]
       context,
       givingCampaignsDeleteBody,
       MANAGE,
-      async ({ body, userId, scope, ports }) => {
+      async ({ body, scope, ports, audit }) => {
         const removed = await ports.campaigns.remove(scope, body.id, {
-          onCommitting: (tx, id) => record(tx, userId, DELETED, [id]),
+          onCommitting: (tx, id) => audit(tx, DELETED, [id]),
         });
         const answer: GivingCampaignsDeleteResponse = {
           deleted: true,

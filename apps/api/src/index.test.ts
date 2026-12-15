@@ -930,7 +930,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(249);
+    expect(routes).toHaveLength(254);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -943,6 +943,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/auth/passkey/authenticate/verify", "exempt"],
         ["POST /v1/auth/session/refresh", "exempt"],
         ["POST /v1/auth/session/end", "exempt"],
+        ["POST /v1/auth/support-session/claim", "exempt"],
         ["POST /v1/auth/second-factor/verify", "exempt"],
         ["POST /v1/auth/second-factor/passkey/options", "exempt"],
         ["POST /v1/auth/second-factor/passkey/verify", "exempt"],
@@ -1096,6 +1097,10 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/ops/entitlements/exceptions/revoke", "exempt"],
         ["POST /v1/ops/entitlements/allocations/set", "exempt"],
         ["POST /v1/ops/entitlements/allocations/all", "exempt"],
+        ["POST /v1/ops/admin-sessions/options", "exempt"],
+        ["POST /v1/ops/admin-sessions/start", "exempt"],
+        ["POST /v1/ops/admin-sessions/list", "exempt"],
+        ["POST /v1/ops/admin-sessions/end", "exempt"],
         ["POST /v1/ops/giving/receipt-default/get", "exempt"],
         ["POST /v1/ops/giving/receipt-default/options", "exempt"],
         ["POST /v1/ops/giving/receipt-default/set", "exempt"],

@@ -1,3 +1,42 @@
+import { defineAuditAction, defineAuditPurpose } from "@community-hub/kernel/module";
+
+// The tenant audit rows of an admin session (ADR 0034). Written with actor kind `support` and the
+// operator's user id. Audit names have three parts.
+defineAuditAction("support.session.started");
+defineAuditAction("support.session.ended");
+defineAuditAction("support.session.action");
+defineAuditAction("support.session.refused");
+defineAuditPurpose("support.session.started");
+defineAuditPurpose("support.session.ended");
+defineAuditPurpose("support.session.action");
+defineAuditPurpose("support.session.refused");
+// The purpose of the support.session.action row each successful support write adds, one per write
+// route an admin session may call (apps/api support-actor.ts SUPPORT_WRITE_PURPOSES).
+defineAuditPurpose("support.action.entitlements_toggle");
+defineAuditPurpose("support.action.service_times_save");
+defineAuditPurpose("support.action.files_upload");
+defineAuditPurpose("support.action.files_complete");
+defineAuditPurpose("support.action.bulletins_save");
+defineAuditPurpose("support.action.bulletins_set_status");
+defineAuditPurpose("support.action.bulletins_duplicate");
+defineAuditPurpose("support.action.bulletins_delete");
+defineAuditPurpose("support.action.notices_create");
+defineAuditPurpose("support.action.notices_update");
+defineAuditPurpose("support.action.notices_duplicate");
+defineAuditPurpose("support.action.notices_delete");
+defineAuditPurpose("support.action.notices_approve");
+defineAuditPurpose("support.action.notices_reject");
+defineAuditPurpose("support.action.notices_pin");
+defineAuditPurpose("support.action.notices_unpin");
+defineAuditPurpose("support.action.events_create");
+defineAuditPurpose("support.action.events_update");
+defineAuditPurpose("support.action.events_unpublish");
+defineAuditPurpose("support.action.events_duplicate");
+defineAuditPurpose("support.action.events_delete");
+defineAuditPurpose("support.action.campaigns_create");
+defineAuditPurpose("support.action.campaigns_update");
+defineAuditPurpose("support.action.campaigns_delete");
+
 export { IdentityError } from "../domain/error.js";
 export {
   OtpMailUnavailable,
@@ -90,6 +129,7 @@ export {
   verifyPasskeyAssertion,
   type PasskeyAuthenticationOptions,
   type PasskeyBeforeStore,
+  type PasskeyBinding,
   type PasskeyOnStored,
   type PasskeyRegistrationOnStored,
   type PasskeyRegistrationOptions,
@@ -232,3 +272,17 @@ export {
   type RunSupportResetS3Result,
   type SendResetNoticeInput,
 } from "../infrastructure/second-factor-reset.js";
+
+export {
+  claimSupportHandoff,
+  endSupportSession,
+  listSupportSessions,
+  peekSupportHandoff,
+  readOperatorFamily,
+  readSupportSession,
+  startSupportSession,
+  type ClaimedSupportSession,
+  type EndedSupportSession,
+  type StartSupportSessionInput,
+  type SupportSessionRead,
+} from "../infrastructure/support-session.js";

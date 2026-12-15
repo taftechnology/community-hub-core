@@ -60,6 +60,22 @@ describe("UserMenu", () => {
     expect(onSignOut).toHaveBeenCalledTimes(1);
   });
 
+  it("signOutLabel replaces the text of the last item, and the item still calls onSignOut", async () => {
+    const onSignOut = vi.fn();
+    render(
+      <UserMenu
+        signedIn={true}
+        signInHref="/sign-in"
+        onSignOut={onSignOut}
+        signOutLabel="End session"
+      />,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Account" }));
+    expect(screen.queryByRole("menuitem", { name: "Sign out" })).toBeNull();
+    fireEvent.click(await screen.findByRole("menuitem", { name: "End session" }));
+    expect(onSignOut).toHaveBeenCalledTimes(1);
+  });
+
   it("carries touch:min-h-(--ch-size-touch) on UserMenuCheckboxItem and Sign out", async () => {
     render(
       <UserMenu

@@ -18,7 +18,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const ACCESS_MS = 15 * 60 * 1000;
 const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
 
-export type SessionKind = "tenant" | "operator" | "enrolment" | "second_factor";
+export type SessionKind = "tenant" | "operator" | "enrolment" | "second_factor" | "support";
 
 export type SessionFactor = "passkey_uv" | "otp_totp" | "otp_passkey" | "otp_backup_code";
 
@@ -58,7 +58,7 @@ function accessExpiresInSeconds(now: Date, accessExpiresAt: Date): number {
   return Math.max(0, Math.min(900, Math.floor((accessExpiresAt.getTime() - now.getTime()) / 1000)));
 }
 
-function computeSessionExpiries(input: {
+export function computeSessionExpiries(input: {
   now: Date;
   kind?: SessionKind | undefined;
   absoluteExpiresAt?: Date | undefined;
@@ -69,7 +69,7 @@ function computeSessionExpiries(input: {
   absoluteExpiresAt: Date | null;
 } {
   const kind: SessionKind = input.kind ?? "tenant";
-  if (kind === "operator") {
+  if (kind === "operator" || kind === "support") {
     if (!input.absoluteExpiresAt || input.absoluteExpiresAt.getTime() <= input.now.getTime()) {
       throw new IdentityError("invalid_ceremony");
     }
@@ -84,7 +84,11 @@ function computeSessionExpiries(input: {
 
   let accessExpiresAt: Date;
   let refreshExpiresAt: Date;
-  if (kind === "operator") {
+  if (kind === "support") {
+    // An admin session never refreshes. It ends with the operator family's absolute expiry (ADR 0034).
+    accessExpiresAt = input.absoluteExpiresAt!;
+    refreshExpiresAt = input.absoluteExpiresAt!;
+  } else if (kind === "operator") {
     const absMs = input.absoluteExpiresAt!.getTime();
     accessExpiresAt = new Date(Math.min(input.now.getTime() + ACCESS_MS, absMs));
     refreshExpiresAt = new Date(Math.min(input.now.getTime() + REFRESH_MS, absMs));
@@ -316,7 +320,7 @@ export async function refreshSession(
     return null;
   }
   const kinds = (input.kinds ?? ["tenant"]).filter(
-    (k) => k !== "enrolment" && k !== "second_factor",
+    (k) => k !== "enrolment" && k !== "second_factor" && k !== "support",
   );
   if (kinds.length === 0) {
     return null;
@@ -559,7 +563,7 @@ export async function endAllTenantSessions(sql: Sql, userId: string, now: Date):
   });
 }
 
-async function mintWithBidx(bidx: webcrypto.CryptoKey): Promise<{
+export async function mintWithBidx(bidx: webcrypto.CryptoKey): Promise<{
   accessToken: string;
   refreshToken: string;
   accessHash: Uint8Array;
@@ -589,7 +593,7 @@ async function mint(
   return mintWithBidx(bidx);
 }
 
-async function insertSession(
+export async function insertSession(
   sql: Sql | TransactionSql,
   input: {
     id: string;
@@ -604,13 +608,15 @@ async function insertSession(
     factor: SessionFactor | null;
     freshFactorAt: Date | null;
     recoveryUntil: Date | null;
+    support?: { orgId: string; communityId: string; operatorFamily: string } | undefined;
   },
 ): Promise<void> {
   await sql`
     insert into identity.sessions (
       id, user_id, refresh_family, access_hash, refresh_hash,
       access_expires_at, refresh_expires_at, kind, absolute_expires_at,
-      factor, fresh_factor_at, recovery_until
+      factor, fresh_factor_at, recovery_until,
+      support_org_id, support_community_id, operator_family
     )
     values (
       ${input.id},
@@ -624,7 +630,10 @@ async function insertSession(
       ${input.absoluteExpiresAt ? input.absoluteExpiresAt.toISOString() : null}::timestamptz,
       ${input.factor},
       ${input.freshFactorAt ? input.freshFactorAt.toISOString() : null}::timestamptz,
-      ${input.recoveryUntil ? input.recoveryUntil.toISOString() : null}::timestamptz
+      ${input.recoveryUntil ? input.recoveryUntil.toISOString() : null}::timestamptz,
+      ${input.support?.orgId ?? null},
+      ${input.support?.communityId ?? null},
+      ${input.support?.operatorFamily ?? null}
     )
   `;
 }
@@ -643,7 +652,11 @@ function decodeToken(token: string): Uint8Array | null {
   return raw.byteLength === 32 ? raw : null;
 }
 
-async function bidxKey(sql: Sql, kms: KmsPort, keyArn: string): Promise<webcrypto.CryptoKey> {
+export async function bidxKey(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+): Promise<webcrypto.CryptoKey> {
   await ensureIdentityKey(sql, kms, keyArn);
   const keys = await sql<{ wrapped: Uint8Array }[]>`
     select wrapped from identity.identity_keys where region = 'au' limit 1

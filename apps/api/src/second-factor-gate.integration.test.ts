@@ -17,6 +17,8 @@ import {
   startTotpSetup,
   verifyEmailOtp,
   type OtpMail,
+  claimSupportHandoff,
+  startSupportSession,
 } from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -29,6 +31,7 @@ import {
 import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { productionRoutes } from "./index.js";
+import { SUPPORT_SESSION_ROUTES } from "./support-actor.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
 const API_HOSTNAME = "au.api.example.test";
@@ -192,6 +195,8 @@ const PUBLIC_ROUTES = new Set<string>([
   "POST /v1/auth/passkey/authenticate/options",
   "POST /v1/auth/passkey/authenticate/verify",
   "POST /v1/auth/session/refresh",
+  // Authenticated by its one-time code, not a bearer token (ADR 0034).
+  "POST /v1/auth/support-session/claim",
   "POST /v1/stripe/webhook",
   "POST /v1/webhooks/giving/stripe",
   "POST /v1/public/giving/checkouts",
@@ -217,6 +222,10 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/entitlements/add-ons/options",
   "POST /v1/ops/entitlements/exceptions/options",
   "POST /v1/ops/entitlements/allocations/options",
+  "POST /v1/ops/admin-sessions/options",
+  "POST /v1/ops/admin-sessions/start",
+  "POST /v1/ops/admin-sessions/list",
+  "POST /v1/ops/admin-sessions/end",
   "POST /v1/ops/entitlements/plan/set",
   "POST /v1/ops/entitlements/add-ons/set",
   "POST /v1/ops/entitlements/exceptions/grant",
@@ -1283,6 +1292,104 @@ describe("second-factor route gate", () => {
       ),
     );
     expect(endRes.status).toBe(204);
+  });
+
+  it("every route outside SUPPORT_SESSION_ROUTES refuses a support token (walks productionRoutes; a route on no list fails)", async () => {
+    const now = new Date();
+    const mail = new MemoryMail();
+    const routes = productionRoutes(buildEnv(), pem);
+
+    await cleanIdentity();
+    const email = `gate-support-${newId()}@example.test`;
+    await startEmailOtp(identitySql, localKms, KEY_ARN, mail, { email, now });
+    const pre = await verifyEmailOtp(identitySql, localKms, KEY_ARN, {
+      email,
+      code: mail.last?.code ?? "",
+      now,
+    });
+    expect(pre).not.toBeNull();
+    const userId = pre!.userId;
+    await directSql`
+      insert into identity.operator_grants (
+        id, user_id, role_key, enrolment_code_hash, granted_at,
+        enrolment_expires_at, activated_at, revoked_at
+      ) values (
+        ${newId()}, ${userId}, 'platform_support', ${Buffer.from(newId())},
+        ${new Date(now.getTime() - 7_200_000).toISOString()}::timestamptz, ${new Date(now.getTime() - 3_600_000).toISOString()}::timestamptz,
+        ${new Date(now.getTime() - 3_600_000).toISOString()}::timestamptz, ${null}
+      )
+    `;
+    await createSession(identitySql, localKms, KEY_ARN, {
+      userId,
+      now,
+      kind: "operator",
+      absoluteExpiresAt: new Date(now.getTime() + 8 * 3_600_000),
+    });
+    const fam = await directSql<{ refresh_family: string }[]>`
+      select refresh_family::text as refresh_family from identity.sessions
+      where user_id = ${userId}::uuid and kind = 'operator' limit 1
+    `;
+    try {
+      const started = await startSupportSession(identitySql, localKms, KEY_ARN, {
+        operatorFamily: fam[0]!.refresh_family,
+        operatorUserId: userId,
+        orgId: newId(),
+        communityId: newId(),
+        now,
+      });
+      const claimed = await claimSupportHandoff(identitySql, localKms, KEY_ARN, {
+        code: started.handoffCode,
+        now,
+      });
+      expect(claimed).not.toBeNull();
+
+      const seenKeys = new Set<string>();
+      for (const route of routes) {
+        const key = `${route.method} ${route.pattern}`;
+        seenKeys.add(key);
+        if (PUBLIC_ROUTES.has(key) || PRE_2FA_ROUTES.has(key) || OPS_ROUTES.has(key)) {
+          continue;
+        }
+        if (SUPPORT_SESSION_ROUTES.has(key)) {
+          continue;
+        }
+        const spec = SESSION_ROUTES.get(key);
+        expect(spec, `unclassified production route ${key}`).toBeDefined();
+        if (spec === undefined) {
+          continue;
+        }
+        const headers = new Headers({
+          "x-community-hub-hostname": spec.hostname,
+          authorization: `Bearer ${claimed!.accessToken}`,
+        });
+        const init: RequestInit = { method: route.method, headers };
+        if (route.method !== "GET") {
+          headers.set("content-type", "application/json");
+          init.body = JSON.stringify(spec.body ?? {});
+        }
+        const response = await withRequest({ requestId: REQUEST_ID }, () =>
+          Promise.resolve(
+            route.handle(new Request(`http://127.0.0.1${route.pattern}`, init), {
+              billing: route.billing,
+              pattern: route.pattern,
+            }),
+          ),
+        );
+        expect(response.status, `expected 401 for ${key} with a support token`).toBe(401);
+        expect(await response.text(), `expected empty body for ${key}`).toBe("");
+      }
+      for (const expectedKey of SESSION_ROUTES.keys()) {
+        expect(seenKeys.has(expectedKey), `missing expected session route ${expectedKey}`).toBe(
+          true,
+        );
+      }
+      for (const listed of SUPPORT_SESSION_ROUTES) {
+        expect(seenKeys.has(listed), `${listed} is on the list but is not a route`).toBe(true);
+      }
+    } finally {
+      await directSql`delete from identity.support_handoffs`;
+      await directSql`delete from identity.operator_grants where user_id = ${userId}::uuid`;
+    }
   });
 
   it("a tenant session with no factor is refused", async () => {

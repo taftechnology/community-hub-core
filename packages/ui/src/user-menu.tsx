@@ -17,6 +17,9 @@ export interface UserMenuProps {
   header?: ReactNode;
   items?: readonly UserMenuLinkItem[];
   extraItems?: ReactNode;
+  // The text of the last item. Sign out unless the screen says otherwise (an admin session offers
+  // End session).
+  signOutLabel?: string;
   className?: string;
 }
 
@@ -64,6 +67,7 @@ export function UserMenu({
   header,
   items,
   extraItems,
+  signOutLabel = "Sign out",
   className,
 }: UserMenuProps) {
   const skipReturnFocusRef = useRef(false);
@@ -159,7 +163,7 @@ export function UserMenu({
               onClick={onSignOut}
               className="h-(--ch-size-control) touch:min-h-(--ch-size-touch) px-3 flex items-center text-destructive-ink text-sm font-medium rounded-md cursor-pointer hover:bg-secondary-hover data-[highlighted]:bg-secondary-hover focus:outline-none transition-colors select-none"
             >
-              Sign out
+              {signOutLabel}
             </Menu.Item>
           </Menu.Popup>
         </Menu.Positioner>

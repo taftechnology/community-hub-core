@@ -3,6 +3,7 @@ import {
   beginPasskeyAuthentication,
   readOperatorSession,
   verifyPasskeyAssertion,
+  type PasskeyBinding,
 } from "@community-hub/identity";
 
 import type { Checkout } from "./checkout.js";
@@ -133,6 +134,8 @@ export async function verifyAssertionAndRecheck(
   assertion: OpsAssertion,
   rule: OpsRule,
   onStage: (stage: string) => void,
+  // The organisation, community and ticket the challenge must have been issued for (admin sessions).
+  binding?: PasskeyBinding,
 ): Promise<Response | null> {
   const verified = await deps.checkout("identity", (sql) =>
     verifyPasskeyAssertion(sql, {
@@ -147,6 +150,7 @@ export async function verifyAssertionAndRecheck(
       requireUserVerified: true,
       challengeUserId: operator.userId,
       expectedUserId: operator.userId,
+      ...(binding === undefined ? {} : { expectedBinding: binding }),
     }),
   );
   if (verified === null) {

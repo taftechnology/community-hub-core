@@ -17,6 +17,11 @@ export const GIVING_PERMISSIONS: readonly GivingPermission[] = [
 ];
 
 export function holds(access: PeopleAccess, permission: GivingPermission): boolean {
+  // An admin session holds giving.manage and not giving.view, and its campaign list and detail ask
+  // for giving.manage: it sees the campaigns, and nothing per donor.
+  if (permission === "giving.view" && access.supportSession !== undefined) {
+    return access.permissions["giving.manage"] === true;
+  }
   return access.permissions[permission] === true;
 }
 

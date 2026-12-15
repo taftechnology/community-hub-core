@@ -454,6 +454,7 @@ describe("engagement routes unit tests", () => {
         expectedVersion: 1,
         now: FIXED_NOW,
         actorUserId: USER,
+        actorKind: "user",
       });
     });
 

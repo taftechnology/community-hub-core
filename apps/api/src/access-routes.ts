@@ -46,7 +46,11 @@ import {
   type AppTransaction,
 } from "@community-hub/db";
 import { bundle, catalogue, decide } from "@community-hub/policy";
-import { findCommunityBySlug, isCommunitySuspended } from "@community-hub/tenancy";
+import {
+  findCommunityBySlug,
+  findOrganisationCommunity,
+  isCommunitySuspended,
+} from "@community-hub/tenancy";
 import {
   consumeFreshFactor,
   deleteSetupCode,
@@ -71,6 +75,7 @@ import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { guardWrite } from "./billing-guard.js";
 import { checkEntitlement } from "./entitlement-guard.js";
+import { callerOf, supportAllows, type Caller } from "./support-actor.js";
 
 type AccessSql = Parameters<typeof readSession>[0];
 
@@ -502,6 +507,16 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     return { userId: session.userId };
   }
 
+  // The two shell routes an admin session may call (ADR 0034) read the caller this way. Every other
+  // route here reads a staff session alone, through sessionUser.
+  async function sessionCaller(
+    request: Request,
+    context: RouteContext,
+  ): Promise<Caller | Response> {
+    const caller = await callerOf(deps, request, context.pattern);
+    return caller === null ? empty(401) : caller;
+  }
+
   async function communityScope(
     slug: string,
     context: RouteContext,
@@ -582,6 +597,48 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     token: string;
     targetUserId: string;
   };
+
+  // What an admin session sees of its community: the fixed support permission set and no role. The
+  // operator's own tenant grants are never read (ADR 0034).
+  async function supportCapabilities(
+    actor: Extract<Caller, { kind: "support" }>,
+    scope: Scope,
+  ): Promise<Response> {
+    const own = await deps.checkout("platform", (sql) =>
+      findOrganisationCommunity(sql, {
+        organisationId: scope.orgId,
+        communityId: scope.communityId,
+      }),
+    );
+    const entitlementEntries = await Promise.all(
+      CAPABILITIES_ALLOW_LIST.entitlements.map(
+        async (key) =>
+          [
+            key,
+            await checkEntitlement(
+              { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog },
+              scope,
+              key,
+            ),
+          ] as const,
+      ),
+    );
+    const suspended = await deps.checkout("platform", (sql) => isCommunitySuspended(sql, scope));
+    const response: CapabilitiesResponse = {
+      userId: actor.userId,
+      permissions: Object.fromEntries(
+        CAPABILITIES_ALLOW_LIST.permissions.map(
+          (permission) => [permission, supportAllows(actor, permission)] as const,
+        ),
+      ) as CapabilitiesResponse["permissions"],
+      entitlements: Object.fromEntries(entitlementEntries) as CapabilitiesResponse["entitlements"],
+      roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+      suspended,
+      supportRequests: false,
+      supportSession: { communityName: own?.name ?? own?.slug ?? "this community" },
+    };
+    return Response.json(response);
+  }
 
   async function resolveScopedTarget(
     request: Request,
@@ -1048,18 +1105,30 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
       pattern: "/v1/access/communities/list",
       surface: "tenant",
       billing: "exempt",
-      handle: async (request) => {
+      handle: async (request, context) => {
         const hidden = foreignHost(request);
         if (hidden !== undefined) {
           return noStore(hidden);
         }
-        const actor = await sessionUser(request);
+        const actor = await sessionCaller(request, context);
         if (actor instanceof Response) {
           return noStore(actor);
         }
         const body = await parse(request, listCommunitiesBody);
         if (body === undefined) {
           return noStore(empty(400));
+        }
+        if (actor.kind === "support") {
+          // An admin session is for one community: the list holds that community and no other.
+          const own = await deps.checkout("platform", (sql) =>
+            findOrganisationCommunity(sql, {
+              organisationId: actor.orgId,
+              communityId: actor.communityId,
+            }),
+          );
+          const communities =
+            own === null ? [] : [{ id: own.id, slug: own.slug, label: own.name ?? own.slug }];
+          return noStore(Response.json({ communities }, { status: 200 }));
         }
         const communities = await deps.checkout("app", (sql) =>
           withUnscopedAppTransaction(sql, (tx) => listUserCommunities(tx, actor.userId)),
@@ -1309,7 +1378,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
       pattern: "/v1/access/capabilities",
       surface: "tenant",
       billing: "read",
-      handle: async (request) => {
+      handle: async (request, context) => {
         const hidden = foreignHost(request);
         if (hidden !== undefined) {
           return hidden;
@@ -1318,7 +1387,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
         if (body === undefined) {
           return empty(400);
         }
-        const actor = await sessionUser(request);
+        const actor = await sessionCaller(request, context);
         if (actor instanceof Response) {
           return actor;
         }
@@ -1326,9 +1395,18 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           findCommunityBySlug(sql, body.communitySlug),
         );
         if (found === null) {
-          return empty(403);
+          return empty(actor.kind === "support" ? 404 : 403);
         }
         const scope = { orgId: found.organisationId, communityId: found.id };
+        if (
+          actor.kind === "support" &&
+          (actor.orgId !== scope.orgId || actor.communityId !== scope.communityId)
+        ) {
+          return empty(404);
+        }
+        if (actor.kind === "support") {
+          return supportCapabilities(actor, scope);
+        }
 
         const perms = await deps.checkout("app", (sql) =>
           withAppTransaction(sql, scope, async (tx) => {

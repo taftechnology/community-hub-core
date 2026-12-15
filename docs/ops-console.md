@@ -243,6 +243,22 @@ After the change, each affected community gets an `entitlements.operator.changed
 
 **Project owner decision (2026-12-06): admin sessions.** This replaces the in-product approval, the time box and the module scope above, once the area's ADR is written. An operator opens a client's community as its admin, to do what the community asked. Each session needs a ticket reference only: no approval in the product and no notice to the community. It lasts until the operator ends it, and never longer than the operator's own eight-hour sign-in. A `platform_admin` can do everything a community admin can, including adding users, creating roles and giving roles. `platform_support` and `platform_security` can do the rest of an admin's work but cannot add or invite users, create roles or give roles, so they can never give themselves or anyone full access. No operator ever sees sensitive data in any community: restricted and confidential fields stay masked, nothing about a minor is shown, and pastoral notes, certificates, per-donor giving, exports and the per-field View are refused. Every action is audited under the operator's id and appears in the community's audit log. The spec must stop an operator from reaching sensitive data another way, for example a `platform_admin` adding an address they control and then signing in as that user. Users and roles added in an admin session are audited under the operator's id. **Also decided (project owner, 2026-12-06):** a user or role added during an admin session works for everything except sensitive data until a community admin confirms it in the product; an operator may overwrite a masked field (for example a member's email or phone) without seeing its old or new value; the ADR also updates AGENTS.md §1 rule 1 so that an admin session counts as a grant, and the client terms need a clause that our staff may access a community to handle its requests. Break-glass is unchanged.
 
+**Built (A7a, [ADR 0034](adr/0034-admin-sessions.md)).** On an organisation's page each community row has **Open admin**, for holders of `ops.admin_sessions.open` (all three operator roles).
+
+1. The operator enters a ticket reference and confirms with their passkey. The challenge comes from `POST /v1/ops/admin-sessions/options` and is bound to the organisation, community and ticket.
+2. `POST /v1/ops/admin-sessions/start` writes the operator event `admin_session_started` with the ticket, creates a `support` session and writes `support.session.started` in the community's audit log (no ticket).
+3. It returns a 60-second one-time code. The console opens the admin with `#support=<code>`, and the admin claims it at `POST /v1/auth/support-session/claim`.
+4. The admin shows a support banner and **End session**, and offers only the safe screens: Module toggles, Service times, Bulletins, Notice Board, Events without RSVPs, and Giving campaigns.
+
+Every write is audited with actor kind `support` and a `support.session.action` row. The session ends:
+
+- on **End session**;
+- from the console's own sessions list (`POST /v1/ops/admin-sessions/{list,end}`);
+- when the operator's ops session family ends or their grant is revoked;
+- after eight hours at most.
+
+The steps are in [`docs/runbooks/ops-admin-sessions.md`](runbooks/ops-admin-sessions.md). **A7b** adds the masked people screens, overwriting a masked field, and `platform_admin` user and role management.
+
 **Open for the spec.** Module list for scope; UI for tenant approvers; how operators invoke read APIs without personal data in URLs; break-glass ceremony details.
 
 ---

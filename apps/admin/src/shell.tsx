@@ -1,5 +1,5 @@
 import { Button, Logo, Skeleton } from "@community-hub/ui";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 
 import { AcceptInvitation } from "./accept-invitation";
@@ -28,6 +28,8 @@ import { FinancePage } from "./giving/finance";
 import { GivingSettingsPage } from "./giving/giving-settings";
 import { SignInPage } from "./sign-in";
 import { SupportRequestPage } from "./support-request";
+import { SupportNoticeScreen } from "./support-notice";
+import { clearSupportNotice, getSupportNotice, subscribeSupportNotice } from "./support-session";
 import { GeneralSettingsPage } from "./general-settings";
 import { ModuleTogglesPage } from "./module-toggles";
 import { NoticesPage } from "./notices";
@@ -92,6 +94,8 @@ export function SignInLayout() {
 
   useEffect(() => {
     document.title = "Sign in · Community Hub";
+    // Staff signing in on a tab that held an admin session no longer see that session's notice.
+    clearSupportNotice();
   }, []);
 
   return (
@@ -172,6 +176,12 @@ export function ShellProviders({ children }: { children: ReactNode }) {
 }
 
 export function Shell() {
+  // An admin session that is over, or never opened, shows its message in place of the whole shell.
+  // The staff sign-in page stays reachable by its address.
+  const notice = useSyncExternalStore(subscribeSupportNotice, getSupportNotice, getSupportNotice);
+  if (notice !== undefined && window.location.pathname !== "/sign-in") {
+    return <SupportNoticeScreen notice={notice} />;
+  }
   return (
     <ShellProviders>
       <RouterProvider router={router} />

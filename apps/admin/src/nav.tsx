@@ -79,9 +79,12 @@ export function useSidebarItems(): {
 
   // Giving, like Bulletins, needs only a permission to be listed: the page itself shows the upgrade
   // prompt when the plan lacks the entitlement. Each entry needs the permission its page needs.
-  const showGivingViews = access.permissions["giving.view"] === true;
-  const showGivingSettings = access.permissions["giving.settings"] === true;
-  if (showGivingViews || showGivingSettings) {
+  const supportSession = access.supportSession !== undefined;
+  // An admin session sees the campaigns only: giving.manage, no per-donor screen.
+  const showGivingCampaignsOnly = supportSession && access.permissions["giving.manage"] === true;
+  const showGivingViews = !supportSession && access.permissions["giving.view"] === true;
+  const showGivingSettings = !supportSession && access.permissions["giving.settings"] === true;
+  if (showGivingViews || showGivingSettings || showGivingCampaignsOnly) {
     entitledKeys.push("module.giving");
   }
 
@@ -170,6 +173,9 @@ export function useSidebarItems(): {
         id: "giving",
         label: "Giving",
         children: [
+          ...(showGivingCampaignsOnly
+            ? [{ id: "giving-campaigns", label: "Campaigns", href: "/giving/campaigns" }]
+            : []),
           ...(showGivingViews
             ? [
                 { id: "giving-campaigns", label: "Campaigns", href: "/giving/campaigns" },
@@ -192,34 +198,43 @@ export function useSidebarItems(): {
     }
   }
 
-  const footer: SidebarItem[] = [
-    {
-      id: "settings",
-      label: "Settings",
-      children: [
+  // An admin session has Module Toggles and none of the staff's own settings.
+  const footer: SidebarItem[] = supportSession
+    ? [
         {
-          id: "general-settings",
-          label: "General Settings",
-          href: "/settings/general",
+          id: "settings",
+          label: "Settings",
+          children: [{ id: "module-toggles", label: "Module Toggles", href: "/settings/modules" }],
         },
+      ]
+    : [
         {
-          id: "users-roles",
-          label: "Users & Roles",
-          href: "/settings/users",
+          id: "settings",
+          label: "Settings",
+          children: [
+            {
+              id: "general-settings",
+              label: "General Settings",
+              href: "/settings/general",
+            },
+            {
+              id: "users-roles",
+              label: "Users & Roles",
+              href: "/settings/users",
+            },
+            {
+              id: "security",
+              label: "Security",
+              href: "/settings/security",
+            },
+            {
+              id: "module-toggles",
+              label: "Module Toggles",
+              href: "/settings/modules",
+            },
+          ],
         },
-        {
-          id: "security",
-          label: "Security",
-          href: "/settings/security",
-        },
-        {
-          id: "module-toggles",
-          label: "Module Toggles",
-          href: "/settings/modules",
-        },
-      ],
-    },
-  ];
+      ];
 
   return { items, footer };
 }

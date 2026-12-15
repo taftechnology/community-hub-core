@@ -31,7 +31,12 @@ export class CommunitySuspended extends Error {
 
 // `suspension: "ignore"` is for the retention sweeps only: a suspended community's deleted records
 // are still purged on schedule, and billing read-only still stops them as it does today.
-export type WritableOptions = { readonly suspension?: "enforce" | "ignore" };
+// `always: true` is for a support caller (ADR 0034). It holds no tenant grant, so the grant check
+// below would skip the guard and let a support write into a read-only or suspended community.
+export type WritableOptions = {
+  readonly suspension?: "enforce" | "ignore";
+  readonly always?: boolean;
+};
 
 // The one question every staff write asks of a community: may it change? Billing read-only first
 // (BillingReadOnly, 402), then suspension (CommunitySuspended, 423). It is per community: the
@@ -79,9 +84,11 @@ export async function guardWrite(
   }
 
   try {
-    const hasGrant = await deps.checkout("app", (sql) =>
-      withAppTransaction(sql as GuardSql, scope, (tx) => holdsAnyGrant(tx, userId)),
-    );
+    const hasGrant =
+      options.always === true ||
+      (await deps.checkout("app", (sql) =>
+        withAppTransaction(sql as GuardSql, scope, (tx) => holdsAnyGrant(tx, userId)),
+      ));
     if (!hasGrant) {
       return null;
     }
