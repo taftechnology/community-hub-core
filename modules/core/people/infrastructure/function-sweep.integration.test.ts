@@ -128,6 +128,14 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
     "gives a community-scoped blind index for one value of a non-person row; takes no person id",
   ],
   openCommunityField: ["adult-only", "opens one value of a non-person row; takes no person id"],
+  openCommunityKeySession: [
+    "adult-only",
+    "opens the community key once; seals and opens non-person rows and gives contact indexes; no person id",
+  ],
+  findAdultByContact: [
+    "minor-refused",
+    "matches adults only, by index bytes; returns an id and a deleted flag",
+  ],
   readRosterNames: ["checked", "adults by name; a minor is only counted, or an id and a label"],
   visiblePersonIds: ["checked", "ids only; a minor's id only for a Community Admin"],
   readRosterContacts: ["minor-refused", "a minor has no row; adults' contact details only"],
@@ -695,6 +703,15 @@ add("openCommunityField", false, "", async (x) => {
     rowId: x.t.adultId,
     bytes,
   });
+});
+add("openCommunityKeySession", false, "", async (x) => {
+  const session = await people.openCommunityKeySession(x.tx, x.kms, KEY_ARN, { create: true });
+  return session.contactIndexes({ email: "sweep.contact@example.test", phone: "0491570199" });
+});
+add("findAdultByContact", false, "", async (x) => {
+  const session = await people.openCommunityKeySession(x.tx, x.kms, KEY_ARN, { create: true });
+  const idx = await session.contactIndexes({ email: "sweep.contact@example.test", phone: null });
+  return people.findAdultByContact(x.tx, idx);
 });
 add("readEmergencyContacts", false, "", (x) =>
   people.readEmergencyContacts(x.tx, x.kms, KEY_ARN, {

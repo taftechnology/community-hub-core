@@ -14,7 +14,7 @@ export type IdentityFieldAad = {
 
 export type WrapAad = {
   tag: "chub/wrap/v1";
-  childKind: "community" | "household";
+  childKind: "community" | "household" | "submission";
   childId: Uint8Array;
   childKeyId: Uint8Array;
   parentKeyId: Uint8Array;

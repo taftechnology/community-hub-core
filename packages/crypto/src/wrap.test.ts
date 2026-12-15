@@ -105,6 +105,18 @@ describe("sealWith frozen 0x01 wrap vector", () => {
 });
 
 describe("generateAndWrap / unwrapKey", () => {
+  it("pin 10: a key wrapped as submission does not unwrap as household or community, and the reverse", async () => {
+    const { wrap } = await parentKeys(PARENT_IKM);
+    const submission = wrapAad({ childKind: "submission" });
+    const { blob } = await generateAndWrap(wrap, submission);
+    await assertCanEncryptField(await unwrapKey(blob, wrap, submission));
+    for (const kind of ["household", "community"] as const) {
+      await expect(unwrapKey(blob, wrap, wrapAad({ childKind: kind }))).rejects.toThrow();
+      const other = await generateAndWrap(wrap, wrapAad({ childKind: kind }));
+      await expect(unwrapKey(other.blob, wrap, submission)).rejects.toThrow();
+    }
+  });
+
   it("wrap then unwrap with the same WrapAad yields a key that can encrypt", async () => {
     const { wrap } = await parentKeys(PARENT_IKM);
     const aad = wrapAad();

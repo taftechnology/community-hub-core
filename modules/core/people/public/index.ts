@@ -161,6 +161,14 @@ export {
   openCommunityField,
   sealCommunityField,
 } from "../infrastructure/community-field.js";
+// One open of the community keys per transaction (one KMS Decrypt): seal, open, blind, contact
+// indexes and the per-submission key. findAdultByContact matches an adult by index bytes only.
+export {
+  openCommunityKeySession,
+  type CommunityKeySession,
+  type SubmissionSeal,
+} from "../infrastructure/community-key-session.js";
+export { findAdultByContact, type FoundAdult } from "../infrastructure/find-adult.js";
 // The one reader of a child's field. Only the Community Admin's View service imports it (pin 41).
 export {
   openMinorField,
