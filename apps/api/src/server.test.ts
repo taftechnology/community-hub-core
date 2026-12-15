@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { eventsCreateBody } from "@community-hub/contracts/events";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { createDeferredTracker } from "./deferred.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import type { GateRoute } from "./gate.js";
 import { productionRoutes } from "./index.js";
@@ -24,7 +25,12 @@ const kms = vi.hoisted(() => ({
 vi.mock("@community-hub/db", () => db);
 vi.mock("./kms/aws-kms-adapter.js", () => kms);
 
-import { REQUEST_TIMEOUT_MS, startServer } from "./server.js";
+import {
+  DRAIN_DEADLINE_AFTER_SIGTERM_MS,
+  FORMS_BODY_MAX_BYTES,
+  REQUEST_TIMEOUT_MS,
+  startServer,
+} from "./server.js";
 
 const pem = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), "../certs/rds-ap-southeast-2-bundle.pem"),
@@ -767,6 +773,224 @@ describe("startServer", () => {
     expect(offHost.status).toBe(400);
     expect(await offHost.text()).toBe("");
     expect(calls).toBe(callsBeforeOffHost);
+  });
+
+  it("pin 46: a public form submit takes 65,536 bytes, 65,537 gets 413, and other public paths keep the 4 KiB cap", async () => {
+    expect(FORMS_BODY_MAX_BYTES).toBe(65_536);
+    const env = envFor(18701);
+    let calls = 0;
+    const route = (pattern: string, largeBody?: "forms"): GateRoute => ({
+      method: "POST",
+      pattern,
+      surface: "tenant",
+      billing: "exempt",
+      ...(largeBody === undefined ? {} : { largeBody }),
+      handle: async (request) => {
+        calls += 1;
+        await request.text();
+        return new Response(null, { status: 204 });
+      },
+    });
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        route("/v1/public/forms/submissions", "forms"),
+        route("/v1/public/giving/checkouts"),
+      ],
+      signals: { on: () => undefined },
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = (path: string, size: number, hostname = env.API_HOSTNAME) =>
+      fetch(`http://127.0.0.1:18701${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-community-hub-hostname": hostname },
+        body: "a".repeat(size),
+      });
+
+    const atCap = await post("/v1/public/forms/submissions", 65_536);
+    expect(atCap.status).toBe(204);
+    expect(calls).toBe(1);
+
+    const aboveDefault = await post("/v1/public/forms/submissions", 4_097);
+    expect(aboveDefault.status).toBe(204);
+    expect(calls).toBe(2);
+
+    const over = await post("/v1/public/forms/submissions", 65_537);
+    expect(over.status).toBe(413);
+    expect(over.headers.get("content-length")).toBe("0");
+    expect(await over.text()).toBe("");
+    expect(calls).toBe(2);
+
+    const other = await post("/v1/public/giving/checkouts", 4_097);
+    expect(other.status).toBe(400);
+    expect(calls).toBe(2);
+
+    const offHost = await post("/v1/public/forms/submissions", 4_097, env.WEBHOOKS_HOSTNAME);
+    expect(offHost.status).toBe(400);
+    expect(calls).toBe(2);
+  });
+
+  describe("shutdown drain", () => {
+    function held() {
+      let release: () => void = () => undefined;
+      const promise = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      return { promise, release };
+    }
+
+    async function closed(server: ReturnType<typeof startServer>): Promise<void> {
+      if (!server.listening) {
+        return;
+      }
+      await new Promise<void>((resolve) => server.once("close", () => resolve()));
+    }
+
+    async function flush(): Promise<void> {
+      for (let i = 0; i < 10; i += 1) {
+        await Promise.resolve();
+      }
+    }
+
+    it("pin 104: the drain starts at SIGTERM, before the server has closed", async () => {
+      const env = envFor(18702);
+      const pending = held();
+      const drain = vi.fn<(limitMs: number, wait: (ms: number) => Promise<void>) => Promise<void>>(
+        () => pending.promise,
+      );
+      const wait = vi.fn(() => new Promise<void>(() => undefined));
+      let onTerm: (() => void) | undefined;
+      const exits: number[] = [];
+      const server = startServer({
+        env,
+        routes: [health],
+        acceptForMs: 60_000,
+        forceCloseMs: 120_000,
+        deferred: { drain },
+        drainWait: wait,
+        signals: {
+          on(_signal, listener) {
+            onTerm = listener;
+          },
+        },
+        exit: (code) => {
+          exits.push(code);
+        },
+      });
+      servers.push(server);
+      await listening(server);
+
+      expect(DRAIN_DEADLINE_AFTER_SIGTERM_MS).toBe(28_000);
+      onTerm?.();
+      // Synchronously, with the accept window still open and the server still listening.
+      expect(drain).toHaveBeenCalledTimes(1);
+      expect(drain.mock.calls[0]?.[0]).toBe(28_000);
+      expect(drain.mock.calls[0]?.[1]).toBe(wait);
+      expect(server.listening).toBe(true);
+      expect(exits).toEqual([]);
+    });
+
+    it("pin 94: exit waits for tracked work, and is called once it settles", async () => {
+      const env = envFor(18703);
+      const tracker = createDeferredTracker();
+      const job = held();
+      tracker.run(() => job.promise);
+      let onTerm: (() => void) | undefined;
+      const exits: number[] = [];
+      const server = startServer({
+        env,
+        routes: [health],
+        acceptForMs: 0,
+        forceCloseMs: 120_000,
+        deferred: tracker,
+        drainWait: () => new Promise<void>(() => undefined),
+        signals: {
+          on(_signal, listener) {
+            onTerm = listener;
+          },
+        },
+        exit: (code) => {
+          exits.push(code);
+        },
+      });
+      servers.push(server);
+      await listening(server);
+
+      onTerm?.();
+      await closed(server);
+      await flush();
+      expect(exits).toEqual([]);
+
+      job.release();
+      await vi.waitFor(() => expect(exits).toEqual([0]));
+    });
+
+    it("pin 94: exit is called at the injected limit when the work never settles", async () => {
+      const env = envFor(18704);
+      const tracker = createDeferredTracker();
+      tracker.run(() => new Promise<void>(() => undefined));
+      const limit = held();
+      let askedFor: number | undefined;
+      let onTerm: (() => void) | undefined;
+      const exits: number[] = [];
+      const server = startServer({
+        env,
+        routes: [health],
+        acceptForMs: 0,
+        forceCloseMs: 120_000,
+        deferred: tracker,
+        drainWait: (ms) => {
+          askedFor = ms;
+          return limit.promise;
+        },
+        signals: {
+          on(_signal, listener) {
+            onTerm = listener;
+          },
+        },
+        exit: (code) => {
+          exits.push(code);
+        },
+      });
+      servers.push(server);
+      await listening(server);
+
+      onTerm?.();
+      await closed(server);
+      await flush();
+      expect(askedFor).toBe(28_000);
+      expect(exits).toEqual([]);
+
+      limit.release();
+      await vi.waitFor(() => expect(exits).toEqual([0]));
+    });
+
+    it("exits after the close alone when no tracker is given", async () => {
+      const env = envFor(18705);
+      let onTerm: (() => void) | undefined;
+      const exits: number[] = [];
+      const server = startServer({
+        env,
+        routes: [health],
+        acceptForMs: 0,
+        forceCloseMs: 120_000,
+        signals: {
+          on(_signal, listener) {
+            onTerm = listener;
+          },
+        },
+        exit: (code) => {
+          exits.push(code);
+        },
+      });
+      servers.push(server);
+      await listening(server);
+      onTerm?.();
+      await vi.waitFor(() => expect(exits).toEqual([0]));
+    });
   });
 
   it("a 10 KiB POST to the webhook path with the webhooks hostname header reaches the handler", async () => {

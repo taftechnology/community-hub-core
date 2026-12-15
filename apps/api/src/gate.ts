@@ -17,9 +17,37 @@ export type GateRoute = {
   surface: Surface;
   billing: BillingMarking;
   handle: (request: Request, context: RouteContext) => Response | Promise<Response>;
-  largeBody?: "webhooks" | "content" | "bulletin" | "support" | "notice" | "event" | "giving";
+  largeBody?:
+    "webhooks" | "content" | "bulletin" | "support" | "notice" | "event" | "giving" | "forms";
   static?: true;
 };
+
+// The two public form routes. A browser on a parish website calls them across origins, so they are the
+// only paths whose preflight the gate answers with CORS headers.
+export const PUBLIC_FORMS_SCHEMA = "/v1/public/forms/schema";
+export const PUBLIC_FORMS_SUBMIT = "/v1/public/forms/submissions";
+const PUBLIC_FORMS_PATHS: ReadonlySet<string> = new Set([PUBLIC_FORMS_SCHEMA, PUBLIC_FORMS_SUBMIT]);
+
+/** How long a browser may keep a preflight answer. */
+const PREFLIGHT_MAX_AGE_SECONDS = "600";
+
+/**
+ * The 204 for a preflight of a public form path. It echoes the request's `Origin` and nothing else
+ * about the caller; a preflight cannot name the community, so the real request is what checks the
+ * origin against the community's website addresses. No credentials are ever allowed.
+ */
+export function publicFormsPreflight(origin: string | null): Response {
+  const headers = new Headers({
+    "access-control-allow-methods": "GET, POST, OPTIONS",
+    "access-control-allow-headers": "content-type",
+    "access-control-max-age": PREFLIGHT_MAX_AGE_SECONDS,
+    vary: "origin",
+  });
+  if (origin !== null && origin !== "") {
+    headers.set("access-control-allow-origin", origin);
+  }
+  return new Response(null, { status: 204, headers });
+}
 
 // The one route with a path parameter: the public thank-you read, by Stripe's session id.
 export const PUBLIC_CHECKOUT_READ = "/v1/public/giving/checkouts/{session_id}";
@@ -118,7 +146,10 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
           route.method === "POST" &&
           route.surface === "tenant" &&
           (route.pattern === "/v1/giving/campaigns/create" ||
-            route.pattern === "/v1/giving/campaigns/update"))
+            route.pattern === "/v1/giving/campaigns/update")) ||
+        (route.largeBody === "forms" &&
+          route.method === "POST" &&
+          route.pattern === PUBLIC_FORMS_SUBMIT)
       )
     ) {
       throw new RoutesRejected();
@@ -302,7 +333,10 @@ export function createGate(options: {
         path,
         status: 204,
       });
-      response = new Response(null, { status: 204 });
+      response =
+        header === known.api && PUBLIC_FORMS_PATHS.has(pathname)
+          ? publicFormsPreflight(request.headers.get("origin"))
+          : new Response(null, { status: 204 });
     } else {
       response = await kernel(request);
     }

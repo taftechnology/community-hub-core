@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-import { readServiceEnv } from "./env.js";
+import { decodePublicRateLimitKey, readServiceEnv } from "./env.js";
 
 const pem = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), "../certs/rds-ap-southeast-2-bundle.pem"),
@@ -690,5 +690,53 @@ describe("SUPPORT_REQUESTS_ENABLED", () => {
     }
     const missing = readServiceEnv(complete(), pem);
     expect(missing.ok && missing.env.SUPPORT_REQUESTS_ENABLED).toBe(false);
+  });
+});
+
+describe("PUBLIC_RATE_LIMIT_KEY", () => {
+  const key = (bytes: number) => Buffer.alloc(bytes, 7).toString("base64");
+
+  it("pin 30: a missing key leaves the property out and startup still succeeds", () => {
+    const read = readServiceEnv(complete(), pem);
+    expect(read.ok).toBe(true);
+    expect(read.ok && "PUBLIC_RATE_LIMIT_KEY" in read.env).toBe(false);
+  });
+
+  it("pin 30: a key of 32 decoded bytes is kept, one of 31 is treated as absent", () => {
+    const good = readServiceEnv({ ...complete(), PUBLIC_RATE_LIMIT_KEY: key(32) }, pem);
+    expect(good.ok && good.env.PUBLIC_RATE_LIMIT_KEY?.length).toBe(32);
+    const short = readServiceEnv({ ...complete(), PUBLIC_RATE_LIMIT_KEY: key(31) }, pem);
+    expect(short.ok).toBe(true);
+    expect(short.ok && "PUBLIC_RATE_LIMIT_KEY" in short.env).toBe(false);
+  });
+
+  it("pin 30: an empty value, text that is not base64 and a 32-character plain string are absent", () => {
+    for (const value of ["", "not base64!", "%%%%", "short", "a".repeat(32)]) {
+      const read = readServiceEnv({ ...complete(), PUBLIC_RATE_LIMIT_KEY: value }, pem);
+      expect(read.ok, JSON.stringify(value)).toBe(true);
+      expect(read.ok && "PUBLIC_RATE_LIMIT_KEY" in read.env, JSON.stringify(value)).toBe(false);
+    }
+  });
+
+  it("decodes standard and url-safe base64 to the same bytes", () => {
+    const raw = Buffer.from(Array.from({ length: 40 }, (_, i) => 250 - i));
+    const standard = raw.toString("base64");
+    const urlSafe = raw.toString("base64url");
+    expect(Buffer.from(decodePublicRateLimitKey(standard) ?? []).equals(raw)).toBe(true);
+    expect(Buffer.from(decodePublicRateLimitKey(urlSafe) ?? []).equals(raw)).toBe(true);
+  });
+});
+
+describe("FORM_MAIL_ENABLED", () => {
+  it("is on only for the exact text true", () => {
+    for (const value of ["", "false", "TRUE", "1", "yes", " true", "true "]) {
+      const read = readServiceEnv({ ...complete(), FORM_MAIL_ENABLED: value }, pem);
+      expect(read.ok && read.env.FORM_MAIL_ENABLED, JSON.stringify(value)).toBe(false);
+    }
+    expect(readServiceEnv(complete(), pem).ok && readServiceEnv(complete(), pem)).toMatchObject({
+      env: { FORM_MAIL_ENABLED: false },
+    });
+    const on = readServiceEnv({ ...complete(), FORM_MAIL_ENABLED: "true" }, pem);
+    expect(on.ok && on.env.FORM_MAIL_ENABLED).toBe(true);
   });
 });

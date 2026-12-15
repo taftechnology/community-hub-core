@@ -69,6 +69,7 @@ import type { SupportReceiptMail } from "@community-hub/support";
 import { rejectingOtpMail } from "@community-hub/identity";
 import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
 import type { SecretReader } from "./checkout.js";
+import type { DeferredTracker } from "./deferred.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { bindServices, type ServiceOverrides } from "./index.js";
 
@@ -188,6 +189,8 @@ describe("bindServices overrides", () => {
       publicFileCdn: sentinel("cdn-override") as PublicFileCdn,
       readSecret: vi.fn() as unknown as SecretReader,
       givingProvider: sentinel("giving-override") as PaymentProvider,
+      verifyTurnstile: vi.fn(() => Promise.resolve("passed" as const)),
+      deferred: sentinel("deferred-override") as DeferredTracker,
     } satisfies Required<ServiceOverrides>;
     const bound = bindServices(fullEnv(), pem, undefined, overrides);
 
@@ -201,6 +204,9 @@ describe("bindServices overrides", () => {
     expect(bound.support.receiptMail).toBe(overrides.supportReceiptMail);
     expect(bound.givingWebhook.afterProcessed).toBeTypeOf("function");
     expect(bound.billing.port).toBe(overrides.stripeBilling);
+    expect(bound.publicSubmit.verifyTurnstile).toBe(overrides.verifyTurnstile);
+    expect(bound.givingCheckout.verifyTurnstile).toBe(overrides.verifyTurnstile);
+    expect(bound.deferred).toBe(overrides.deferred);
     expect(bound.giving.ports(undefined as never).payments).toBe(overrides.givingProvider);
 
     bound.files.files?.({} as never);

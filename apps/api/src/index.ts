@@ -56,7 +56,9 @@ import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-setting
 import type { GivingRouteDeps } from "./giving-route-kit.js";
 import { lazyGivingProvider, lazyGivingSecret } from "./giving-provider.js";
 import { givingCheckoutRoutes, type GivingCheckoutDeps } from "./giving-checkout-routes.js";
-import { createTurnstileVerifier } from "./turnstile.js";
+import { createTurnstileVerifier, type TurnstileVerifier } from "./turnstile.js";
+import { createDeferredTracker, type DeferredTracker } from "./deferred.js";
+import type { PublicConfig } from "./public-submit-kit.js";
 import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import type { GivingCampaignPorts } from "./giving-campaign-routes.js";
@@ -134,9 +136,16 @@ export function run(source: NodeJS.ProcessEnv, pem: string, routes: readonly Gat
     return 1;
   }
   try {
+    // One tracker: the routes start work on it and the server waits for it at SIGTERM.
+    const deferred = createDeferredTracker({
+      log: (message, fields) => {
+        bootLogger.info(message, fields);
+      },
+    });
     current = startServer({
       env: read.env,
-      routes: [...routes, ...productionRoutes(read.env, pem)],
+      routes: [...routes, ...productionRoutes(read.env, pem, deferred)],
+      deferred,
     });
   } catch (error) {
     if (error instanceof RoutesRejected) {
@@ -218,6 +227,10 @@ export type ServiceOverrides = {
   readonly objectStore?: ObjectStore;
   readonly publicFileCdn?: PublicFileCdn;
   readonly readSecret?: SecretReader;
+  /** Cloudflare's check for the public routes. A rehearsal passes one that needs no network. */
+  readonly verifyTurnstile?: TurnstileVerifier;
+  /** The one tracker for work after an answer. `run` makes it and hands the same one to the server. */
+  readonly deferred?: DeferredTracker;
 };
 
 export type BoundServices = {
@@ -242,6 +255,10 @@ export type BoundServices = {
   billing: BillingDeps;
   ops: OpsDeps;
   invitations: InvitationRouteDeps;
+  /** Work that runs after an answer; the server drains it at shutdown. */
+  deferred: DeferredTracker;
+  /** What every public write route needs: the secrets, read once, and Cloudflare's check. */
+  publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
 };
 
 export function bindServices(
@@ -505,7 +522,23 @@ export function bindServices(
     guardLog: billingLog,
   };
 
+  const verifyTurnstile =
+    overrides?.verifyTurnstile ?? createTurnstileVerifier({ secret: env.TURNSTILE_SECRET });
+  const deferred =
+    overrides?.deferred ??
+    createDeferredTracker({
+      // The class of the error only: a job's message could hold a name, an address or a number.
+      log: (message, fields) => {
+        logger.info(message, fields);
+      },
+    });
+
   return {
+    deferred,
+    publicSubmit: {
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+    },
     auth: {
       checkout: shared.checkout,
       get kms() {
@@ -729,7 +762,7 @@ export function bindServices(
         logger.info(message, fields);
       },
       provider: givingProvider,
-      verifyTurnstile: createTurnstileVerifier({ secret: env.TURNSTILE_SECRET }),
+      verifyTurnstile,
       rateLimitKey: givingSecret.rateLimitKey,
       returnOrigin: givingSecret.returnOrigin,
       ports: (sql) => ({
@@ -940,8 +973,17 @@ export function buildRoutes(
   ];
 }
 
-export function productionRoutes(env: ServiceEnv, pem: string): readonly GateRoute[] {
-  const bound = bindServices(env, pem);
+export function productionRoutes(
+  env: ServiceEnv,
+  pem: string,
+  deferred?: DeferredTracker,
+): readonly GateRoute[] {
+  const bound = bindServices(
+    env,
+    pem,
+    undefined,
+    deferred === undefined ? undefined : { deferred },
+  );
   const staticRoutes = env.OPS_STATIC_DIR !== undefined ? loadOpsStatic(env.OPS_STATIC_DIR) : [];
   return buildRoutes(bound, staticRoutes);
 }

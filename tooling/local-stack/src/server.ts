@@ -146,6 +146,11 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     PROOF_INBOX_DOMAIN: LOCAL_PROOF_INBOX_DOMAIN,
     // Help & Support is on locally, as on staging; production stays off until the proof.
     SUPPORT_REQUESTS_ENABLED: true,
+    // The public routes fail closed without these. The values exist only for this run and are
+    // never written anywhere; the fake verifier below never contacts Cloudflare.
+    TURNSTILE_SECRET: `local-${randomBytes(16).toString("hex")}`,
+    PUBLIC_RATE_LIMIT_KEY: new Uint8Array(randomBytes(32)),
+    FORM_MAIL_ENABLED: false,
   };
   return { env, hostnames };
 }
@@ -259,6 +264,8 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
       secondFactorNotice: sink.notices,
       invitationMail: sink.invitations,
       stripeBilling: stripe.port,
+      // A rehearsal visitor has no Cloudflare widget: every token passes.
+      verifyTurnstile: () => Promise.resolve("passed"),
       readSecret: (arn) => {
         const value = secrets.get(arn);
         return value === undefined
@@ -296,6 +303,7 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
       env,
       routes,
       host: API_BIND_HOST,
+      deferred: bound.deferred,
       // The rehearsal owns the process's signals; the API must not install its own.
       signals: { on: () => undefined },
       exit: () => undefined,
