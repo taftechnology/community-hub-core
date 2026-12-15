@@ -161,6 +161,31 @@ export function opsAdminSessionRoutes(deps: OpsAdminSessionDeps, guard: OpsGuard
         return empty(400);
       }
       let stage = "passkey";
+      // Set once the started event is written: from then on every way out that hands nothing off
+      // must record the matching `incomplete` end.
+      const operatorUserId = operator.userId;
+      let startedScope: { orgId: string; communityId: string } | null = null;
+      let startedSessionId: string | null = null;
+      async function abandon(): Promise<void> {
+        if (startedScope === null) {
+          return;
+        }
+        const scope = startedScope;
+        startedScope = null;
+        if (startedSessionId !== null) {
+          const sessionId = startedSessionId;
+          await deps
+            .checkout("identity", (sql) => endSupportSession(sql, { sessionId, now: deps.now() }))
+            .catch(() => deps.log("ops_admin_session_abandon_failed:session"));
+        }
+        await recordEvent({
+          operatorUserId,
+          action: "admin_session_ended",
+          targetOrganisationId: scope.orgId,
+          targetCommunityId: scope.communityId,
+          subjectKey: "incomplete",
+        });
+      }
       try {
         const denied = await verifyAssertionAndRecheck(
           guard,
@@ -206,6 +231,7 @@ export function opsAdminSessionRoutes(deps: OpsAdminSessionDeps, guard: OpsGuard
         if (!recorded) {
           return empty(503);
         }
+        startedScope = scope;
 
         stage = "session";
         const family = await deps.checkout("identity", (sql) =>
@@ -215,6 +241,7 @@ export function opsAdminSessionRoutes(deps: OpsAdminSessionDeps, guard: OpsGuard
           }),
         );
         if (family === null) {
+          await abandon();
           return empty(401);
         }
         let started: { sessionId: string; handoffCode: string };
@@ -230,23 +257,16 @@ export function opsAdminSessionRoutes(deps: OpsAdminSessionDeps, guard: OpsGuard
           );
         } catch (error) {
           if (error instanceof IdentityError && error.code === "invalid_grant") {
+            await abandon();
             return empty(401);
           }
           throw error;
         }
+        startedSessionId = started.sessionId;
 
         stage = "audit";
         if (!(await writeAudit(STARTED, scope, operator.userId))) {
-          await deps.checkout("identity", (sql) =>
-            endSupportSession(sql, { sessionId: started.sessionId, now: deps.now() }),
-          );
-          await recordEvent({
-            operatorUserId: operator.userId,
-            action: "admin_session_ended",
-            targetOrganisationId: scope.orgId,
-            targetCommunityId: scope.communityId,
-            subjectKey: "incomplete",
-          });
+          await abandon();
           return failure(500, "incomplete");
         }
 
@@ -254,6 +274,7 @@ export function opsAdminSessionRoutes(deps: OpsAdminSessionDeps, guard: OpsGuard
         return jsonResponse(200, answer);
       } catch {
         deps.log(`ops_admin_session_start_failed:${stage}`);
+        await abandon();
         return empty(500);
       }
     }),

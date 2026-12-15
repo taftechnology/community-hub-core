@@ -670,6 +670,41 @@ describe("the ops admin session routes against Postgres", () => {
     expect(events[1]?.ticket_reference).toBeNull();
   });
 
+  it("records an incomplete end when the session cannot be created after the started event", async () => {
+    const org = await seedOrganisation("nosession");
+    const target = { organisationId: org.organisationId, communityId: org.one };
+    await direct.unsafe("drop trigger if exists test_as_fail_session on identity.sessions");
+    await direct.unsafe("drop function if exists identity.test_as_fail_session()");
+    await direct.unsafe(`
+      create function identity.test_as_fail_session() returns trigger
+      language plpgsql security definer as $$
+      begin
+        if new.kind = 'support' and new.support_org_id = '${org.organisationId}'::uuid then
+          raise exception '${SEAM_TEXT}';
+        end if;
+        return new;
+      end;
+      $$
+    `);
+    await direct.unsafe(`
+      create trigger test_as_fail_session
+      before insert on identity.sessions
+      for each row execute function identity.test_as_fail_session()
+    `);
+    try {
+      const answer = await start(support, target);
+      expect(answer.status).toBe(500);
+    } finally {
+      await direct.unsafe("drop trigger if exists test_as_fail_session on identity.sessions");
+      await direct.unsafe("drop function if exists identity.test_as_fail_session()");
+    }
+    const events = await eventsOf(org.organisationId);
+    expect(events.map((e) => [e.action, e.subject_key])).toEqual([
+      ["admin_session_started", null],
+      ["admin_session_ended", "incomplete"],
+    ]);
+  });
+
   it("lists and ends only the operator's own sessions", async () => {
     const org = await seedOrganisation("own");
     const target = { organisationId: org.organisationId, communityId: org.one };
