@@ -64,7 +64,11 @@ import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
+import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
 import {
+  createFormsRepository,
+  createOriginsRepository,
+  createRecipientsRepository,
   createFormsRateLimiter,
   createSubmissionsRepository,
   FORMS_LIMITS,
@@ -280,6 +284,7 @@ export type BoundServices = {
   /** What every public write route needs: the secrets, read once, and Cloudflare's check. */
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
   formsPublic: FormsPublicDeps;
+  forms: FormsRouteDeps;
 };
 
 export function bindServices(
@@ -808,6 +813,27 @@ export function bindServices(
         }),
       }),
     },
+    forms: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      ports: (sql) => {
+        const typed = sql as unknown as Parameters<typeof createFormsRepository>[0]["sql"];
+        return {
+          forms: createFormsRepository({ sql: typed, clock: { now: shared.now } }),
+          recipients: createRecipientsRepository({ sql: typed }),
+          origins: createOriginsRepository({ sql: typed }),
+        };
+      },
+    },
     formsPublic: {
       checkout: shared.checkout as FormsPublicDeps["checkout"],
       now: shared.now,
@@ -1090,6 +1116,7 @@ export function buildRoutes(
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
+    ...formsRoutes(bound.forms),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

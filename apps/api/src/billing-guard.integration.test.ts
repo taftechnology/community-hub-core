@@ -20,6 +20,11 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { createEventsRepository, createNoticesRepository } from "@community-hub/engagement";
+import {
+  createFormsRepository,
+  createOriginsRepository,
+  createRecipientsRepository,
+} from "@community-hub/forms";
 import { createCampaignRepository, createSettingsRepository } from "@community-hub/giving";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import {
@@ -64,6 +69,7 @@ import { givingDonationRoutes } from "./giving-donation-routes.js";
 import { givingSettingsRoutes } from "./giving-settings-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
 import { filesRoutes } from "./files-routes.js";
+import { formsRoutes } from "./forms-routes.js";
 import { entitlementRoutes } from "./entitlement-routes.js";
 import { groupsRoutes } from "./groups-routes.js";
 import { householdRoutes } from "./household-routes.js";
@@ -280,6 +286,7 @@ describe("billing guard against a real database", () => {
         { key: "groups.basic", limit: null },
         { key: "module.engagement", limit: null },
         { key: "module.giving", limit: null },
+        { key: "module.forms", limit: null },
       ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now });
@@ -909,7 +916,168 @@ describe("billing guard against a real database", () => {
     };
   }
 
+  const FORMS_EDITED_TITLE = "Guard Form Edited";
+  const GUARD_FIELD_KEY = "00000000-0000-4000-8000-0000000000a1";
+  const guardDefinition = {
+    fields: [{ key: GUARD_FIELD_KEY, type: "text", label: "Subject" }],
+    confirmationMessage: "Thank you.",
+  };
+
+  // A number that changes when the named forms write lands.
+  async function formsMeasure(
+    setup: OrgSetup,
+    measure: "forms" | "published" | "inactive" | "edited" | "origins",
+  ): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select case ${measure}::text
+            when 'forms' then (select count(*) from app.forms)
+            when 'published' then (select count(*) from app.form_versions where state = 'published')
+            when 'inactive' then (select count(*) from app.forms where status = 'inactive')
+            when 'origins' then (select count(*) from app.public_site_origins)
+            else (select count(*) from app.forms where title = ${FORMS_EDITED_TITLE})
+          end::int as n
+        `;
+        return rows[0]!.n;
+      },
+    );
+  }
+
+  async function seedForm(
+    setup: OrgSetup,
+    options: { publish?: boolean } = {},
+  ): Promise<{ id: string; rowVersion: number }> {
+    const repo = createFormsRepository({ sql: app, clock: { now: () => setup.now } });
+    const scope = { orgId: setup.orgId, communityId: setup.communityId };
+    const made = await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.createForm(scope, {
+        actorUserId: setup.ownerUserId,
+        title: `Guard Form ${newId().slice(-8)}`,
+        definition: guardDefinition,
+      }),
+    );
+    if (options.publish !== true) {
+      return { id: made.id, rowVersion: made.rowVersion };
+    }
+    const published = await withRequest({ requestId: REQUEST_ID }, () =>
+      repo.publish(scope, { formId: made.id, expectedRowVersion: made.rowVersion }),
+    );
+    return { id: published.id, rowVersion: published.rowVersion };
+  }
+
   const fixtureMap = new Map<string, Fixture>([
+    [
+      "POST /v1/forms/create",
+      {
+        path: "/v1/forms/create",
+        prepare: async (setup) => ({
+          body: {
+            communitySlug: setup.slug,
+            title: `Guard Form ${newId().slice(-8)}`,
+            definition: guardDefinition,
+          },
+          count: () => formsMeasure(setup, "forms"),
+        }),
+      },
+    ],
+    [
+      "POST /v1/forms/save-draft",
+      {
+        path: "/v1/forms/save-draft",
+        prepare: async (setup) => {
+          const seeded = await seedForm(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              formId: seeded.id,
+              expectedRowVersion: seeded.rowVersion,
+              title: FORMS_EDITED_TITLE,
+              definition: guardDefinition,
+            },
+            count: () => formsMeasure(setup, "edited"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/forms/publish",
+      {
+        path: "/v1/forms/publish",
+        prepare: async (setup) => {
+          const seeded = await seedForm(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              formId: seeded.id,
+              expectedRowVersion: seeded.rowVersion,
+            },
+            count: () => formsMeasure(setup, "published"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/forms/set-status",
+      {
+        path: "/v1/forms/set-status",
+        prepare: async (setup) => {
+          const seeded = await seedForm(setup, { publish: true });
+          return {
+            body: { communitySlug: setup.slug, formId: seeded.id, action: "deactivate" },
+            count: () => formsMeasure(setup, "inactive"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/forms/duplicate",
+      {
+        path: "/v1/forms/duplicate",
+        prepare: async (setup) => {
+          const seeded = await seedForm(setup);
+          return {
+            body: { communitySlug: setup.slug, formId: seeded.id },
+            count: () => formsMeasure(setup, "forms"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/forms/delete",
+      {
+        path: "/v1/forms/delete",
+        prepare: async (setup) => {
+          const seeded = await seedForm(setup);
+          return {
+            body: { communitySlug: setup.slug, formId: seeded.id },
+            count: () => formsMeasure(setup, "forms"),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/forms/origins/save",
+      {
+        path: "/v1/forms/origins/save",
+        prepare: async (setup) => ({
+          body: { communitySlug: setup.slug, origins: ["https://guard.example.org"] },
+          count: () => formsMeasure(setup, "origins"),
+        }),
+      },
+    ],
+    [
+      "POST /v1/forms/install-ready-made",
+      {
+        path: "/v1/forms/install-ready-made",
+        prepare: async (setup) => ({
+          body: { communitySlug: setup.slug },
+          count: () => formsMeasure(setup, "forms"),
+        }),
+      },
+    ],
     [
       "POST /v1/access/grants",
       {
@@ -2613,6 +2781,20 @@ describe("billing guard against a real database", () => {
             people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
             now: () => now,
           }),
+        }),
+      }),
+      ...formsRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        ports: (sql) => ({
+          forms: createFormsRepository({ sql: sql as typeof app, clock: { now: () => now } }),
+          recipients: createRecipientsRepository({ sql: sql as typeof app }),
+          origins: createOriginsRepository({ sql: sql as typeof app }),
         }),
       }),
       // The settings routes that call GivingJar are only exercised up to the guard: the provider

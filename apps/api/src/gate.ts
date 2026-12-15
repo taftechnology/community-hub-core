@@ -149,7 +149,9 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
             route.pattern === "/v1/giving/campaigns/update")) ||
         (route.largeBody === "forms" &&
           route.method === "POST" &&
-          route.pattern === PUBLIC_FORMS_SUBMIT)
+          (route.pattern === PUBLIC_FORMS_SUBMIT ||
+            (route.surface === "tenant" &&
+              (route.pattern === "/v1/forms/create" || route.pattern === "/v1/forms/save-draft"))))
       )
     ) {
       throw new RoutesRejected();

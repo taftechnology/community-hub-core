@@ -878,7 +878,7 @@ describe("assertRoutes", () => {
     });
   });
 
-  it('accepts largeBody: "forms" only on POST of the public submit path', () => {
+  it('accepts largeBody: "forms" only on POST of the public submit path and the two staff save paths', () => {
     const handle = () => new Response(null, { status: 204 });
     expect(() =>
       assertRoutes([
@@ -892,10 +892,31 @@ describe("assertRoutes", () => {
         },
       ]),
     ).not.toThrow();
+    for (const pattern of ["/v1/forms/create", "/v1/forms/save-draft"]) {
+      expect(() =>
+        assertRoutes([
+          {
+            method: "POST",
+            pattern,
+            surface: "tenant",
+            billing: "write",
+            largeBody: "forms",
+            handle,
+          },
+        ]),
+      ).not.toThrow();
+      // Never on the ops surface.
+      expect(() =>
+        assertRoutes([
+          { method: "POST", pattern, surface: "ops", billing: "write", largeBody: "forms", handle },
+        ]),
+      ).toThrow(RoutesRejected);
+    }
     for (const [method, pattern] of [
       ["GET", PUBLIC_FORMS_SUBMIT],
       ["POST", PUBLIC_FORMS_SCHEMA],
-      ["POST", "/v1/forms/create"],
+      ["POST", "/v1/forms/publish"],
+      ["POST", "/v1/forms/list"],
       ["POST", "/v1/giving/campaigns/create"],
     ] as const) {
       expect(() =>

@@ -1008,6 +1008,39 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/engagement/events/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
+  ["POST /v1/forms/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/forms/get",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, formId: ZERO_UUID } },
+  ],
+  ["POST /v1/forms/create", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/forms/save-draft",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, formId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/forms/publish",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, formId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/forms/set-status",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, formId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/forms/duplicate",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, formId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/forms/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, formId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/forms/recipient-candidates",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  ["POST /v1/forms/origins/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/forms/origins/save", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/forms/install-ready-made", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/engagement/events/rsvps/list",
     {

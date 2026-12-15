@@ -1,0 +1,591 @@
+import { holdsPermission } from "@community-hub/access";
+import type { EntitlementKey } from "@community-hub/contracts/entitlements";
+import {
+  formsCreateBody,
+  formsDeleteBody,
+  formsDuplicateBody,
+  formsGetBody,
+  formsInstallReadyMadeBody,
+  formsListBody,
+  formsOriginsGetBody,
+  formsOriginsSaveBody,
+  formsPublishBody,
+  formsRecipientCandidatesBody,
+  formsSaveDraftBody,
+  formsSetStatusBody,
+  type FormDetailJson,
+  type FormsDeleteResponse,
+  type FormsInstallReadyMadeResponse,
+  type FormsListResponse,
+  type FormsOriginsResponse,
+  type FormsRecipientCandidatesResponse,
+} from "@community-hub/contracts/forms";
+import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import {
+  FormsError,
+  type FormDetail,
+  type FormScope,
+  type FormVersionRecord,
+  type FormsRepository,
+  type OriginsRepository,
+  type RecipientsRepository,
+} from "@community-hub/forms";
+import { readSession } from "@community-hub/identity";
+import { getRequestContext } from "@community-hub/kernel";
+import { findCommunityBySlug } from "@community-hub/tenancy";
+
+import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
+import { guardWrite } from "./billing-guard.js";
+import type { Checkout } from "./checkout.js";
+import { guardEntitlement } from "./entitlement-guard.js";
+import type { GateRoute, RouteContext } from "./gate.js";
+import type { BillingLogFields } from "./index.js";
+import { empty } from "./people-routes.js";
+
+type FormsSql = Parameters<typeof readSession>[0];
+
+const DENIED = "forms.permission.denied";
+const MANAGE = "forms.manage";
+const ENQUIRIES_VIEW = "enquiries.view";
+const FORMS_ENTITLEMENT: EntitlementKey = "module.forms";
+const BASE = "/v1/forms";
+
+const CREATED = "forms.form.created";
+const UPDATED = "forms.form.updated";
+const PUBLISHED = "forms.form.published";
+const STATUS_CHANGED = "forms.form.status_changed";
+const DUPLICATED = "forms.form.duplicated";
+const DELETED = "forms.form.deleted";
+const ORIGINS_CHANGED = "forms.form.origins_changed";
+
+type Schema<T> = { safeParse(data: unknown): { success: true; data: T } | { success: false } };
+
+/** What the routes need from a request's database connection. Built per request. */
+export type FormsPorts = {
+  forms: Pick<
+    FormsRepository,
+    | "listForms"
+    | "getForm"
+    | "createForm"
+    | "saveDraft"
+    | "publish"
+    | "setStatus"
+    | "duplicateForm"
+    | "deleteForm"
+    | "installReadyMade"
+  >;
+  recipients: Pick<RecipientsRepository, "read" | "save">;
+  origins: Pick<OriginsRepository, "read" | "save">;
+};
+
+export type FormsRouteDeps = {
+  checkout: Checkout<FormsSql>;
+  kms: Parameters<typeof readSession>[1];
+  keyArn: string;
+  now: () => Date;
+  apiHostname: string;
+  log: (message: string, fields?: Record<string, unknown>) => void;
+  guardLog: (message: string, fields: BillingLogFields) => void;
+  ports: (sql: FormsSql) => FormsPorts;
+};
+
+function presentedHostname(request: Request): string | undefined {
+  const raw = request.headers.get("x-community-hub-hostname");
+  if (raw === null || raw === "") {
+    return undefined;
+  }
+  return raw.toLowerCase();
+}
+
+function jsonMediaType(request: Request): boolean {
+  const raw = request.headers.get("content-type");
+  if (raw === null) {
+    return false;
+  }
+  return raw.split(";")[0]?.trim().toLowerCase() === "application/json";
+}
+
+function bearer(request: Request): string | undefined {
+  const raw = request.headers.get("authorization");
+  if (raw === null) {
+    return undefined;
+  }
+  return /^Bearer (\S+)$/i.exec(raw)?.[1];
+}
+
+function noStore(response: Response): Response {
+  response.headers.set("cache-control", "private, no-store");
+  return response;
+}
+
+function answer(body: unknown): Response {
+  return noStore(Response.json(body));
+}
+
+/** A refusal that carries a code and, for a form save, the keys of the fields that failed. Never a value. */
+function refusal(status: number, error: string, fields?: readonly string[]): Response {
+  return noStore(
+    Response.json(fields === undefined || fields.length === 0 ? { error } : { error, fields }, {
+      status,
+    }),
+  );
+}
+
+function versionJson(version: FormVersionRecord | null): FormDetailJson["draft"] {
+  if (version === null) {
+    return null;
+  }
+  return {
+    number: version.number,
+    state: version.state,
+    definition: version.definition as unknown as Record<string, unknown>,
+    settings: version.settings as unknown as Record<string, unknown>,
+    publishedAt: version.publishedAt === null ? null : version.publishedAt.toISOString(),
+  };
+}
+
+function detailJson(detail: FormDetail, recipientUserIds: readonly string[]): FormDetailJson {
+  return {
+    id: detail.id,
+    slug: detail.slug,
+    title: detail.title,
+    description: detail.description,
+    status: detail.status,
+    rowVersion: detail.rowVersion,
+    createdAt: detail.createdAt.toISOString(),
+    updatedAt: detail.updatedAt.toISOString(),
+    submissionCount: detail.submissionCount,
+    draft: versionJson(detail.draft),
+    published: versionJson(detail.published),
+    recipientUserIds: [...recipientUserIds],
+  };
+}
+
+export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
+  function finish(request: Request, response: Response): Response {
+    deps.log("request", {
+      path: new URL(request.url).pathname,
+      status: response.status,
+      requestId: getRequestContext().requestId,
+    });
+    return response;
+  }
+
+  async function sessionUser(request: Request): Promise<{ userId: string } | Response> {
+    const token = bearer(request);
+    if (token === undefined) {
+      return empty(401);
+    }
+    const session = await deps.checkout("identity", (sql) =>
+      readSession(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
+    );
+    if (session === null) {
+      return empty(401);
+    }
+    return { userId: session.userId };
+  }
+
+  function mapError(request: Request, error: unknown): Response {
+    if (error instanceof FormsError) {
+      switch (error.code) {
+        case "invalid_input":
+          return finish(request, empty(400));
+        case "not_found":
+          return finish(request, empty(404));
+        case "stale":
+        case "duplicate":
+          return finish(request, refusal(409, error.code));
+        case "invalid_definition":
+        case "date_kind_required":
+        case "mapping_restricted":
+        case "form_limit":
+          return finish(request, refusal(422, error.code, error.fields));
+        default:
+          return finish(request, empty(500));
+      }
+    }
+    return finish(request, empty(500));
+  }
+
+  async function audit(
+    sql: FormsSql,
+    scope: FormScope,
+    userId: string,
+    action: string,
+    targetIds: readonly string[],
+  ): Promise<void> {
+    await withAppTransaction(sql, scope, (tx) =>
+      appendAuditEvent(tx, {
+        actorKind: "user",
+        actorId: userId,
+        action,
+        purpose: action,
+        targetIds,
+      }),
+    );
+  }
+
+  async function deny(sql: FormsSql, scope: FormScope, userId: string): Promise<void> {
+    await audit(sql, scope, userId, DENIED, [scope.orgId, scope.communityId]);
+  }
+
+  type Work<T> = (input: {
+    body: T;
+    userId: string;
+    scope: FormScope;
+    sql: FormsSql;
+    ports: FormsPorts;
+  }) => Promise<Response>;
+
+  /**
+   * The order is: hostname, JSON, session, strict body, entitlement, permission, billing guard,
+   * then the work. Entitlement runs before permission, so an unentitled community learns nothing
+   * and no denial row is written for it. The billing guard acts on routes marked "write" only.
+   */
+  async function handle<T extends { communitySlug: string }>(
+    request: Request,
+    context: RouteContext,
+    schema: Schema<T>,
+    work: Work<T>,
+  ): Promise<Response> {
+    if (presentedHostname(request) !== deps.apiHostname.toLowerCase()) {
+      return finish(request, empty(404));
+    }
+    if (!jsonMediaType(request)) {
+      return finish(request, empty(415));
+    }
+    let raw: unknown;
+    try {
+      raw = await request.json();
+    } catch {
+      return finish(request, empty(400));
+    }
+    const actor = await sessionUser(request);
+    if (actor instanceof Response) {
+      return finish(request, actor);
+    }
+    const parsed = schema.safeParse(raw);
+    if (!parsed.success) {
+      return finish(request, empty(400));
+    }
+    const body = parsed.data;
+    const userId = actor.userId;
+    try {
+      const found = await deps.checkout("platform", (sql) =>
+        findCommunityBySlug(sql, body.communitySlug),
+      );
+      if (found === null) {
+        return finish(request, empty(403));
+      }
+      const scope: FormScope = { orgId: found.organisationId, communityId: found.id };
+      const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
+      const blockedEntitlement = await guardEntitlement(guardDeps, scope, FORMS_ENTITLEMENT);
+      if (blockedEntitlement !== null) {
+        return finish(request, blockedEntitlement);
+      }
+      const response = await deps.checkout("app", async (sql) => {
+        const allowed = await withAppTransaction(sql, scope, (tx) =>
+          holdsPermission(tx, userId, MANAGE),
+        );
+        if (!allowed) {
+          await deny(sql, scope, userId);
+          return empty(403);
+        }
+        const blockedBilling = await guardWrite(guardDeps, scope, userId, context);
+        if (blockedBilling !== null) {
+          return blockedBilling;
+        }
+        return work({ body, userId, scope, sql, ports: deps.ports(sql) });
+      });
+      return finish(request, response);
+    } catch (error) {
+      return mapError(request, error);
+    }
+  }
+
+  /** True when every id still holds `enquiries.view` here (which also needs an active membership). */
+  async function allHoldView(
+    sql: FormsSql,
+    scope: FormScope,
+    userIds: readonly string[],
+  ): Promise<boolean> {
+    return withAppTransaction(sql, scope, async (tx) => {
+      for (const id of new Set(userIds)) {
+        if (!(await holdsPermission(tx, id, ENQUIRIES_VIEW))) {
+          return false;
+        }
+      }
+      return true;
+    });
+  }
+
+  async function candidates(
+    sql: FormsSql,
+    scope: FormScope,
+    userId: string,
+  ): Promise<FormsRecipientCandidatesResponse["candidates"]> {
+    return withAppTransaction(sql, scope, async (tx: AppTransaction) => {
+      const rows = await tx<{ user_id: string }[]>`
+        select distinct g.user_id::text as user_id
+        from (
+          select user_id, org_id from app.organisation_role_grants
+          where org_id = current_setting('app.org_id')::uuid
+          union
+          select user_id, org_id from app.community_role_grants
+          where org_id = current_setting('app.org_id')::uuid
+            and community_id = current_setting('app.community_id')::uuid
+        ) g
+        join app.organisation_members m
+          on m.org_id = g.org_id and m.user_id = g.user_id and m.status = 'active'
+        order by user_id
+      `;
+      const holders: string[] = [];
+      for (const row of rows) {
+        if (await holdsPermission(tx, row.user_id, ENQUIRIES_VIEW)) {
+          holders.push(row.user_id);
+        }
+      }
+      const names = await authorNames(tx, deps, userId, holders);
+      return holders.map((id) => ({ userId: id, name: names.get(id) ?? UNKNOWN_AUTHOR }));
+    });
+  }
+
+  const list = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsListBody, async ({ body, scope, ports }) => {
+      const result = await ports.forms.listForms(scope, {
+        ...(body.search === undefined ? {} : { search: body.search }),
+        ...(body.status === undefined ? {} : { status: body.status }),
+      });
+      const response: FormsListResponse = {
+        forms: result.forms.map((row) => ({
+          id: row.id,
+          slug: row.slug,
+          title: row.title,
+          status: row.status,
+          rowVersion: row.rowVersion,
+          updatedAt: row.updatedAt.toISOString(),
+          submissionCount: row.submissionCount,
+        })),
+        stats: { ...result.stats },
+      };
+      return answer(response);
+    });
+
+  const getOne = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsGetBody, async ({ body, scope, ports }) => {
+      const detail = await ports.forms.getForm(scope, body.formId);
+      const recipients = await ports.recipients.read(scope, body.formId);
+      return answer(detailJson(detail, recipients));
+    });
+
+  const create = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsCreateBody, async ({ body, userId, scope, sql, ports }) => {
+      const wanted = body.recipientUserIds;
+      if (wanted !== undefined && !(await allHoldView(sql, scope, wanted))) {
+        return refusal(422, "recipient_not_eligible");
+      }
+      const detail = await ports.forms.createForm(scope, {
+        actorUserId: userId,
+        title: body.title,
+        description: body.description,
+        definition: body.definition,
+        settings: body.settings,
+      });
+      const saved =
+        wanted === undefined
+          ? []
+          : await ports.recipients.save(scope, detail.id, wanted, deps.now());
+      await audit(sql, scope, userId, CREATED, [detail.id]);
+      return answer(detailJson(detail, saved));
+    });
+
+  const saveDraft = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsSaveDraftBody, async ({ body, userId, scope, sql, ports }) => {
+      const wanted = body.recipientUserIds;
+      if (wanted !== undefined && !(await allHoldView(sql, scope, wanted))) {
+        return refusal(422, "recipient_not_eligible");
+      }
+      const detail = await ports.forms.saveDraft(scope, {
+        formId: body.formId,
+        expectedRowVersion: body.expectedRowVersion,
+        title: body.title,
+        description: body.description,
+        definition: body.definition,
+        settings: body.settings,
+      });
+      const saved =
+        wanted === undefined
+          ? await ports.recipients.read(scope, detail.id)
+          : await ports.recipients.save(scope, detail.id, wanted, deps.now());
+      await audit(sql, scope, userId, UPDATED, [detail.id]);
+      return answer(detailJson(detail, saved));
+    });
+
+  const publish = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsPublishBody, async ({ body, userId, scope, sql, ports }) => {
+      const detail = await ports.forms.publish(scope, {
+        formId: body.formId,
+        expectedRowVersion: body.expectedRowVersion,
+      });
+      await audit(sql, scope, userId, PUBLISHED, [detail.id]);
+      return answer(detailJson(detail, await ports.recipients.read(scope, detail.id)));
+    });
+
+  const setStatus = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsSetStatusBody, async ({ body, userId, scope, sql, ports }) => {
+      const detail = await ports.forms.setStatus(scope, {
+        formId: body.formId,
+        action: body.action,
+        ...(body.expectedRowVersion === undefined
+          ? {}
+          : { expectedRowVersion: body.expectedRowVersion }),
+      });
+      await audit(sql, scope, userId, STATUS_CHANGED, [detail.id]);
+      return answer(detailJson(detail, await ports.recipients.read(scope, detail.id)));
+    });
+
+  const duplicate = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsDuplicateBody, async ({ body, userId, scope, sql, ports }) => {
+      const detail = await ports.forms.duplicateForm(scope, {
+        formId: body.formId,
+        actorUserId: userId,
+      });
+      await audit(sql, scope, userId, DUPLICATED, [body.formId, detail.id]);
+      // A copy never carries the recipients.
+      return answer(detailJson(detail, []));
+    });
+
+  const remove = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsDeleteBody, async ({ body, userId, scope, sql, ports }) => {
+      const existing = await ports.forms.getForm(scope, body.formId);
+      if (existing.submissionCount > 0) {
+        // A content editor may archive such a form but not destroy what they cannot read.
+        const mayRead = await withAppTransaction(sql, scope, (tx) =>
+          holdsPermission(tx, userId, ENQUIRIES_VIEW),
+        );
+        if (!mayRead) {
+          await deny(sql, scope, userId);
+          return empty(403);
+        }
+      }
+      const removed = await ports.forms.deleteForm(scope, body.formId);
+      await audit(sql, scope, userId, DELETED, [body.formId]);
+      const response: FormsDeleteResponse = { submissionsDeleted: removed.submissionsDeleted };
+      return answer(response);
+    });
+
+  const recipientCandidates = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsRecipientCandidatesBody, async ({ userId, scope, sql }) => {
+      const response: FormsRecipientCandidatesResponse = {
+        candidates: await candidates(sql, scope, userId),
+      };
+      return answer(response);
+    });
+
+  const originsGet = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsOriginsGetBody, async ({ scope, ports }) => {
+      const response: FormsOriginsResponse = { origins: await ports.origins.read(scope) };
+      return answer(response);
+    });
+
+  const originsSave = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsOriginsSaveBody, async ({ body, userId, scope, sql, ports }) => {
+      const saved = await ports.origins.save(scope, body.origins, deps.now());
+      await audit(sql, scope, userId, ORIGINS_CHANGED, [scope.communityId]);
+      const response: FormsOriginsResponse = { origins: saved };
+      return answer(response);
+    });
+
+  const installReadyMade = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, formsInstallReadyMadeBody, async ({ userId, scope, sql, ports }) => {
+      const result = await ports.forms.installReadyMade(scope, { actorUserId: userId });
+      if (result.created.length > 0) {
+        const all = await ports.forms.listForms(scope);
+        const ids = all.forms
+          .filter((row) => result.created.includes(row.slug))
+          .map((row) => row.id);
+        await audit(sql, scope, userId, CREATED, ids);
+      }
+      const response: FormsInstallReadyMadeResponse = { created: result.created };
+      return answer(response);
+    });
+
+  const read = "read" as const;
+  const write = "write" as const;
+  return [
+    { method: "POST", pattern: `${BASE}/list`, surface: "tenant", billing: read, handle: list },
+    { method: "POST", pattern: `${BASE}/get`, surface: "tenant", billing: read, handle: getOne },
+    {
+      method: "POST",
+      pattern: `${BASE}/create`,
+      surface: "tenant",
+      billing: write,
+      largeBody: "forms",
+      handle: create,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/save-draft`,
+      surface: "tenant",
+      billing: write,
+      largeBody: "forms",
+      handle: saveDraft,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/publish`,
+      surface: "tenant",
+      billing: write,
+      handle: publish,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/set-status`,
+      surface: "tenant",
+      billing: write,
+      handle: setStatus,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/duplicate`,
+      surface: "tenant",
+      billing: write,
+      handle: duplicate,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/delete`,
+      surface: "tenant",
+      billing: write,
+      handle: remove,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/recipient-candidates`,
+      surface: "tenant",
+      billing: read,
+      handle: recipientCandidates,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/origins/get`,
+      surface: "tenant",
+      billing: read,
+      handle: originsGet,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/origins/save`,
+      surface: "tenant",
+      billing: write,
+      handle: originsSave,
+    },
+    {
+      method: "POST",
+      pattern: `${BASE}/install-ready-made`,
+      surface: "tenant",
+      billing: write,
+      handle: installReadyMade,
+    },
+  ];
+}

@@ -135,3 +135,171 @@ export const formSubmitResponse = z
   .object({ reference: z.string().regex(FORM_REFERENCE_PATTERN) })
   .strict();
 export type FormSubmitResponse = z.infer<typeof formSubmitResponse>;
+
+// ---- Staff Forms routes: POST /v1/forms/... --------------------------------------------------
+// Camel-case bodies with the community slug (the Events convention). The definition and the
+// settings are objects the forms domain validates in full; this layer only fixes their outer shape,
+// so a refusal of a field is a 422 with field keys, never a schema failure that echoes a value.
+
+const communitySlug = z.string().min(1).max(100);
+const titleText = z.string().min(1).max(500);
+const descriptionText = z.string().max(2_000).nullable();
+const definitionObject = z.record(z.string(), z.unknown());
+const settingsObject = z.record(z.string(), z.unknown());
+
+export const FORM_STATUS_VALUES = ["draft", "active", "inactive", "archived"] as const;
+export const FORM_STATUS_ACTIONS = ["activate", "deactivate", "archive", "restore"] as const;
+export const FORM_RECIPIENTS_MAX = 50;
+export const FORM_ORIGINS_MAX = 20;
+
+const recipientUserIds = z.array(uuid).max(FORM_RECIPIENTS_MAX);
+
+export const formsListBody = z
+  .object({
+    communitySlug,
+    search: z.string().max(100).optional(),
+    status: z.enum(FORM_STATUS_VALUES).optional(),
+  })
+  .strict();
+export type FormsListBody = z.infer<typeof formsListBody>;
+
+export const formsGetBody = z.object({ communitySlug, formId: uuid }).strict();
+export type FormsGetBody = z.infer<typeof formsGetBody>;
+
+export const formsCreateBody = z
+  .object({
+    communitySlug,
+    title: titleText,
+    description: descriptionText.optional(),
+    definition: definitionObject,
+    settings: settingsObject.optional(),
+    recipientUserIds: recipientUserIds.optional(),
+  })
+  .strict();
+export type FormsCreateBody = z.infer<typeof formsCreateBody>;
+
+export const formsSaveDraftBody = z
+  .object({
+    communitySlug,
+    formId: uuid,
+    expectedRowVersion: z.number().int().positive(),
+    title: titleText,
+    description: descriptionText.optional(),
+    definition: definitionObject,
+    settings: settingsObject.optional(),
+    recipientUserIds: recipientUserIds.optional(),
+  })
+  .strict();
+export type FormsSaveDraftBody = z.infer<typeof formsSaveDraftBody>;
+
+export const formsPublishBody = z
+  .object({ communitySlug, formId: uuid, expectedRowVersion: z.number().int().positive() })
+  .strict();
+export type FormsPublishBody = z.infer<typeof formsPublishBody>;
+
+export const formsSetStatusBody = z
+  .object({
+    communitySlug,
+    formId: uuid,
+    action: z.enum(FORM_STATUS_ACTIONS),
+    expectedRowVersion: z.number().int().positive().optional(),
+  })
+  .strict();
+export type FormsSetStatusBody = z.infer<typeof formsSetStatusBody>;
+
+export const formsDuplicateBody = z.object({ communitySlug, formId: uuid }).strict();
+export type FormsDuplicateBody = z.infer<typeof formsDuplicateBody>;
+
+export const formsDeleteBody = z.object({ communitySlug, formId: uuid }).strict();
+export type FormsDeleteBody = z.infer<typeof formsDeleteBody>;
+
+export const formsRecipientCandidatesBody = z.object({ communitySlug }).strict();
+export type FormsRecipientCandidatesBody = z.infer<typeof formsRecipientCandidatesBody>;
+
+export const formsOriginsGetBody = z.object({ communitySlug }).strict();
+export type FormsOriginsGetBody = z.infer<typeof formsOriginsGetBody>;
+
+export const formsOriginsSaveBody = z
+  .object({ communitySlug, origins: z.array(z.string().max(200)).max(FORM_ORIGINS_MAX) })
+  .strict();
+export type FormsOriginsSaveBody = z.infer<typeof formsOriginsSaveBody>;
+
+export const formsInstallReadyMadeBody = z.object({ communitySlug }).strict();
+export type FormsInstallReadyMadeBody = z.infer<typeof formsInstallReadyMadeBody>;
+
+const formVersionJson = z
+  .object({
+    number: z.number().int().positive(),
+    state: z.enum(["draft", "published", "retired"]),
+    definition: definitionObject,
+    settings: settingsObject,
+    publishedAt: z.string().nullable(),
+  })
+  .strict();
+
+export const formDetailJson = z
+  .object({
+    id: uuid,
+    slug,
+    title: z.string(),
+    description: z.string().nullable(),
+    status: z.enum(FORM_STATUS_VALUES),
+    rowVersion: z.number().int().positive(),
+    createdAt: z.string(),
+    updatedAt: z.string(),
+    submissionCount: z.number().int().min(0),
+    draft: formVersionJson.nullable(),
+    published: formVersionJson.nullable(),
+    recipientUserIds: z.array(uuid),
+  })
+  .strict();
+export type FormDetailJson = z.infer<typeof formDetailJson>;
+
+export const formsListResponse = z
+  .object({
+    forms: z.array(
+      z
+        .object({
+          id: uuid,
+          slug,
+          title: z.string(),
+          status: z.enum(FORM_STATUS_VALUES),
+          rowVersion: z.number().int().positive(),
+          updatedAt: z.string(),
+          submissionCount: z.number().int().min(0),
+        })
+        .strict(),
+    ),
+    stats: z
+      .object({
+        total: z.number().int().min(0),
+        active: z.number().int().min(0),
+        inactiveAndDraft: z.number().int().min(0),
+        totalSubmissions: z.number().int().min(0),
+      })
+      .strict(),
+  })
+  .strict();
+export type FormsListResponse = z.infer<typeof formsListResponse>;
+
+export const formsDeleteResponse = z
+  .object({ submissionsDeleted: z.number().int().min(0) })
+  .strict();
+export type FormsDeleteResponse = z.infer<typeof formsDeleteResponse>;
+
+export const formsRecipientCandidatesResponse = z
+  .object({ candidates: z.array(z.object({ userId: uuid, name: z.string() }).strict()) })
+  .strict();
+export type FormsRecipientCandidatesResponse = z.infer<typeof formsRecipientCandidatesResponse>;
+
+export const formsOriginsResponse = z.object({ origins: z.array(z.string()) }).strict();
+export type FormsOriginsResponse = z.infer<typeof formsOriginsResponse>;
+
+export const formsInstallReadyMadeResponse = z.object({ created: z.array(slug) }).strict();
+export type FormsInstallReadyMadeResponse = z.infer<typeof formsInstallReadyMadeResponse>;
+
+/** A 422 from a form save: the code and the keys of the fields that failed, never a value. */
+export const formsRefusal = z
+  .object({ error: z.string(), fields: z.array(z.string()).optional() })
+  .strict();
+export type FormsRefusal = z.infer<typeof formsRefusal>;
