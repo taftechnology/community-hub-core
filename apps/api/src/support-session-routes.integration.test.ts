@@ -1,0 +1,699 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { bootstrapOwner } from "@community-hub/access";
+import { createLocalKmsPort } from "@community-hub/crypto/testing";
+import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
+import {
+  createPlaintextAppSql,
+  createPlaintextDirectSql,
+  createPlaintextIdentitySql,
+  createPlaintextPlatformSql,
+} from "@community-hub/db/plaintext";
+import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { createFilesService } from "@community-hub/files";
+import { FakeObjectStore, FakePublicFileCdn } from "@community-hub/files/test-support";
+import {
+  claimSupportHandoff,
+  findOrCreateUserByEmail,
+  startSupportSession,
+} from "@community-hub/identity";
+import { withRequest } from "@community-hub/kernel";
+import { createImplicitOrganisation } from "@community-hub/tenancy";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+
+import { createSession } from "../../../modules/core/identity/infrastructure/session.js";
+import type { Role } from "./checkout.js";
+import { readServiceEnv, type ServiceEnv } from "./env.js";
+import { filesRoutes } from "./files-routes.js";
+import type { GateRoute } from "./gate.js";
+import { productionRoutes } from "./index.js";
+import { SUPPORT_SESSION_ROUTES, SUPPORT_WRITE_PURPOSES } from "./support-actor.js";
+
+// Task 6 of the admin sessions plan: the routes a support session may call, with the caller's actor
+// kind in every audit row, the support action row per write, the fixed permission set, and the
+// session's one community. Everything runs through productionRoutes, as the second-factor gate does.
+
+const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
+const API_HOSTNAME = "au.api.example.test";
+const AUTH_HOSTNAME = "auth.au.example.test";
+const REQUEST_ID = "77777777-7777-4777-8777-777777777777";
+const ZONE = "Australia/Sydney";
+const hour = 3_600_000;
+
+const pem = readFileSync(
+  path.join(path.dirname(fileURLToPath(import.meta.url)), "../certs/rds-ap-southeast-2-bundle.pem"),
+  "utf8",
+);
+const RUNTIME = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../../packages/db/test/.runtime.json",
+);
+type Runtime = {
+  productOnlyUrl: string;
+  passwords: { app: string; identity: string; platform: string };
+};
+function loadRuntime(): Runtime {
+  return JSON.parse(readFileSync(RUNTIME, "utf8")) as Runtime;
+}
+function roleUrl(runtime: Runtime, role: Role): string {
+  const password = encodeURIComponent(runtime.passwords[role]);
+  return `postgres://${role}:${password}@127.0.0.1:5432/hub_product_only`;
+}
+
+const runtimeState = loadRuntime();
+const appSql = createPlaintextAppSql(roleUrl(runtimeState, "app"));
+const identitySql = createPlaintextIdentitySql(roleUrl(runtimeState, "identity"));
+const platformSql = createPlaintextPlatformSql(roleUrl(runtimeState, "platform"));
+const directSql = createPlaintextDirectSql(runtimeState.productOnlyUrl);
+const localKms = createLocalKmsPort();
+
+vi.mock("./checkout.js", () => ({
+  createCheckout:
+    () =>
+    async <T>(role: Role, run: (sql: unknown) => Promise<T>) => {
+      const db = role === "app" ? appSql : role === "identity" ? identitySql : platformSql;
+      return run(db);
+    },
+}));
+vi.mock("./kms/aws-kms-adapter.js", () => ({
+  createAwsKmsPort: () => localKms,
+}));
+
+function buildEnv(): ServiceEnv {
+  const read = readServiceEnv(
+    {
+      PORT: "18498",
+      PGPORT: "5432",
+      AWS_REGION: "ap-southeast-2",
+      NODE_ENV: "test",
+      COMMUNITY_HUB_ENVIRONMENT: "staging",
+      API_HOSTNAME,
+      AUTH_HOSTNAME,
+      WEBHOOKS_HOSTNAME: "webhooks.au.example.test",
+      OPS_HOSTNAME: "ops.au.example.test",
+      PGHOST: "127.0.0.1",
+      PGDATABASE: "hub_product_only",
+      PGUSER_APP: "app",
+      PGUSER_IDENTITY: "identity",
+      PGUSER_PLATFORM: "platform",
+      PGPASSWORD_APP: runtimeState.passwords.app,
+      PGPASSWORD_IDENTITY: runtimeState.passwords.identity,
+      PGPASSWORD_PLATFORM: runtimeState.passwords.platform,
+      ENVELOPE_KEY_ARN: KEY_ARN,
+      APP_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app",
+      IDENTITY_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity",
+      PLATFORM_SECRET_ARN: "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform",
+      FILES_BUCKET: "synthetic-private-files",
+      PUBLIC_FILES_BUCKET: "synthetic-public-files",
+      PUBLIC_FILES_BASE_URL: "https://files.example.test",
+      PUBLIC_FILES_DISTRIBUTION_ID: "ESYNTHETIC0001",
+      ADMIN_ORIGIN: "https://admin.au.example.test",
+      BILLING_SECRET_ARN:
+        "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:staging-billing-123456",
+    },
+    pem,
+  );
+  if (!read.ok) {
+    throw new Error("invalid synthetic env");
+  }
+  return read.env;
+}
+
+type Community = { orgId: string; communityId: string; slug: string };
+
+describe("the routes an admin session may call", () => {
+  const routes = productionRoutes(buildEnv(), pem);
+  const now = new Date();
+  const userIds: string[] = [];
+  const orgIds: string[] = [];
+  let a: Community;
+  let b: Community;
+  let readOnly: Community;
+  let operatorUserId: string;
+  let token: string;
+  let readOnlyToken: string;
+  const created: { event?: { id: string; updatedAt: string } } = {};
+
+  async function seedCommunity(label: string, stripeStatus: string): Promise<Community> {
+    const slug = `ss-${label}-${newId().replaceAll("-", "").slice(-8)}`;
+    const org = await createImplicitOrganisation(platformSql, {
+      organisationSlug: slug,
+      communitySlug: slug,
+    });
+    orgIds.push(org.organisationId);
+    const planKey = `ss_plan_${slug.replaceAll("-", "_")}`;
+    await upsertPlan(platformSql, {
+      key: planKey,
+      entitlements: [
+        { key: "module.engagement", limit: null },
+        { key: "module.giving", limit: null },
+        { key: "groups.basic", limit: null },
+      ],
+    });
+    await assignPlan(platformSql, { organisationId: org.organisationId, planKey, now });
+    await platformSql`
+      insert into platform.billing_accounts (organisation_id, mode, stripe_customer_id, stripe_subscription_id, stripe_status)
+      values (${org.organisationId}::uuid, 'self_serve', ${`cus_${newId().slice(-8)}`}, ${`sub_${newId().slice(-8)}`}, ${stripeStatus})
+    `;
+    return { orgId: org.organisationId, communityId: org.communityId, slug };
+  }
+
+  async function supportTokenFor(community: Community): Promise<string> {
+    const { userId } = await findOrCreateUserByEmail(identitySql, localKms, KEY_ARN, {
+      email: `op-${newId().slice(-8)}@ops.example.test`,
+    });
+    userIds.push(userId);
+    await directSql`
+      insert into identity.operator_grants (
+        id, user_id, role_key, enrolment_code_hash, granted_at,
+        enrolment_expires_at, activated_at, revoked_at
+      ) values (
+        ${newId()}, ${userId}, 'platform_support', ${Buffer.from(newId())},
+        ${new Date(now.getTime() - 2 * hour).toISOString()}::timestamptz,
+        ${new Date(now.getTime() - hour).toISOString()}::timestamptz,
+        ${new Date(now.getTime() - hour).toISOString()}::timestamptz, ${null}
+      )
+    `;
+    await createSession(identitySql, localKms, KEY_ARN, {
+      userId,
+      now,
+      kind: "operator",
+      absoluteExpiresAt: new Date(now.getTime() + 8 * hour),
+    });
+    const fam = await directSql<{ refresh_family: string }[]>`
+      select refresh_family::text as refresh_family from identity.sessions
+      where user_id = ${userId}::uuid and kind = 'operator' order by id desc limit 1
+    `;
+    const started = await startSupportSession(identitySql, localKms, KEY_ARN, {
+      operatorFamily: fam[0]!.refresh_family,
+      operatorUserId: userId,
+      orgId: community.orgId,
+      communityId: community.communityId,
+      now,
+    });
+    const claimed = await claimSupportHandoff(identitySql, localKms, KEY_ARN, {
+      code: started.handoffCode,
+      now,
+    });
+    if (claimed === null) {
+      throw new Error("claim failed");
+    }
+    if (community === a) {
+      operatorUserId = userId;
+    }
+    return claimed.accessToken;
+  }
+
+  function routeFor(pattern: string): GateRoute {
+    const route = routes.find((r) => r.method === "POST" && r.pattern === pattern);
+    if (route === undefined) {
+      throw new Error(`no route ${pattern}`);
+    }
+    return route;
+  }
+
+  async function call(
+    pattern: string,
+    body: unknown,
+    bearer: string,
+    hostname = API_HOSTNAME,
+  ): Promise<{ status: number; json: Record<string, unknown> | null }> {
+    const route = routeFor(pattern);
+    const response = await withRequest({ requestId: REQUEST_ID }, () =>
+      Promise.resolve(
+        route.handle(
+          new Request(`http://127.0.0.1${pattern}`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-community-hub-hostname": hostname,
+              authorization: `Bearer ${bearer}`,
+            },
+            body: JSON.stringify(body),
+          }),
+          { billing: route.billing, pattern: route.pattern },
+        ),
+      ),
+    );
+    const text = await response.text();
+    return { status: response.status, json: text === "" ? null : JSON.parse(text) };
+  }
+
+  async function auditFor(
+    community: Community,
+    where: string,
+  ): Promise<{ action: string; actor_kind: string; actor_id: string; purpose: string }[]> {
+    return directSql.unsafe(
+      `select action, actor_kind, actor_id::text as actor_id, purpose from app.audit_events
+       where org_id = '${community.orgId}'::uuid ${where}
+       order by seq`,
+    ) as unknown as Promise<
+      { action: string; actor_kind: string; actor_id: string; purpose: string }[]
+    >;
+  }
+
+  beforeAll(async () => {
+    await applyProductMigrations(directSql);
+    a = await seedCommunity("a", "active");
+    b = await seedCommunity("b", "active");
+    readOnly = await seedCommunity("ro", "canceled");
+    token = await supportTokenFor(a);
+    readOnlyToken = await supportTokenFor(readOnly);
+    // The operator's identity user also holds tenant grants of its own, in this community and in
+    // the other: a support caller must never use them.
+    for (const community of [a, b]) {
+      await withRequest({ requestId: newId() }, () =>
+        withAppTransaction(
+          appSql,
+          { orgId: community.orgId, communityId: community.communityId },
+          (tx) => bootstrapOwner(tx, { now, userId: operatorUserId, actorUserId: operatorUserId }),
+        ),
+      );
+    }
+  });
+
+  afterAll(async () => {
+    await directSql`delete from identity.support_handoffs`;
+    if (userIds.length > 0) {
+      await directSql.unsafe(
+        "delete from identity.operator_events where user_id = any($1::uuid[])",
+        [userIds],
+      );
+      await directSql.unsafe(
+        "delete from identity.operator_grants where user_id = any($1::uuid[])",
+        [userIds],
+      );
+      await directSql.unsafe("delete from identity.sessions where user_id = any($1::uuid[])", [
+        userIds,
+      ]);
+    }
+    await appSql.end({ timeout: 1 });
+    await identitySql.end({ timeout: 1 });
+    await platformSql.end({ timeout: 1 });
+    await directSql.end({ timeout: 1 });
+  });
+
+  it("shows a support caller the shell: only its community, and only the fixed permission set", async () => {
+    const list = await call("/v1/access/communities/list", {}, token);
+    expect(list.status).toBe(200);
+    // The operator's user holds an owner grant in both communities. The list is still the one.
+    expect(list.json).toEqual({
+      communities: [{ id: a.communityId, slug: a.slug, label: a.slug }],
+    });
+
+    const caps = await call("/v1/access/capabilities", { communitySlug: a.slug }, token);
+    expect(caps.status).toBe(200);
+    expect(caps.json?.supportSession).toEqual({ communityName: a.slug });
+    expect(caps.json?.roles).toEqual({ communityAdmin: false, orgOwner: false, orgAdmin: false });
+    expect(caps.json?.supportRequests).toBe(false);
+    const held = Object.entries(caps.json?.permissions as Record<string, boolean>)
+      .filter(([, value]) => value)
+      .map(([key]) => key)
+      .sort();
+    expect(held).toEqual([
+      "bulletins.manage",
+      "events.manage",
+      "giving.manage",
+      "notices.approve",
+      "notices.manage",
+      "service_times.manage",
+    ]);
+  });
+
+  it("reads and writes each opted-in module, with the operator as a support actor in every audit row", async () => {
+    // Module toggles.
+    expect((await call("/v1/entitlements/list", { communitySlug: a.slug }, token)).status).toBe(
+      200,
+    );
+    expect(
+      (
+        await call(
+          "/v1/entitlements/toggle",
+          { communitySlug: a.slug, key: "groups.basic", enabled: false },
+          token,
+        )
+      ).status,
+    ).toBe(200);
+
+    // Service times.
+    const times = await call("/v1/engagement/service-times/get", { communitySlug: a.slug }, token);
+    expect(times.status).toBe(200);
+    expect(
+      (
+        await call(
+          "/v1/engagement/service-times/save",
+          { communitySlug: a.slug, html: "<p>Sunday 9am</p>", version: times.json?.version },
+          token,
+        )
+      ).status,
+    ).toBe(200);
+
+    // Bulletins.
+    expect(
+      (await call("/v1/engagement/bulletins/list", { communitySlug: a.slug }, token)).status,
+    ).toBe(200);
+    const bulletin = await call(
+      "/v1/engagement/bulletins/save",
+      {
+        communitySlug: a.slug,
+        title: "Notices",
+        kind: "text",
+        html: "<p>Picnic</p>",
+        status: "draft",
+        timeZone: ZONE,
+      },
+      token,
+    );
+    expect(bulletin.status).toBe(200);
+
+    // Notice Board: create, then approve.
+    const notice = await call(
+      "/v1/engagement/notices/create",
+      {
+        communitySlug: a.slug,
+        timeZone: ZONE,
+        title: "Roof repair",
+        html: "<p>The hall is closed.</p>",
+        category: "facility",
+        priority: "medium",
+        publishDate: "2026-12-14",
+        isActive: true,
+      },
+      token,
+    );
+    expect(notice.status).toBe(200);
+    expect(
+      (await call("/v1/engagement/notices/list", { communitySlug: a.slug, timeZone: ZONE }, token))
+        .status,
+    ).toBe(200);
+
+    // Events.
+    const event = await call(
+      "/v1/engagement/events/create",
+      { communitySlug: a.slug, timeZone: ZONE, title: "Christmas market", action: "draft" },
+      token,
+    );
+    expect(event.status).toBe(200);
+    created.event = {
+      id: String(event.json?.id),
+      updatedAt: String(event.json?.updatedAt),
+    };
+    expect(
+      (await call("/v1/engagement/events/list", { communitySlug: a.slug, timeZone: ZONE }, token))
+        .status,
+    ).toBe(200);
+
+    // Giving campaigns.
+    const campaign = await call(
+      "/v1/giving/campaigns/create",
+      {
+        communitySlug: a.slug,
+        title: "Roof appeal",
+        description: "A new roof for the hall.",
+        status: "active",
+        presetAmountsCents: [1000, 2500],
+        allowRecurring: false,
+        showGoal: false,
+        showRaised: false,
+        splits: [],
+      },
+      token,
+    );
+    expect(campaign.status).toBe(200);
+    expect((await call("/v1/giving/campaigns/list", { communitySlug: a.slug }, token)).status).toBe(
+      200,
+    );
+
+    // Every audit row these writes made names the operator with actor kind support. None names
+    // the operator as a user, even though the operator's user holds grants here.
+    // The owner grants the test gave the operator's user (the setup) are not rows of the session.
+    const rows = await auditFor(
+      a,
+      "and actor_id = '" + operatorUserId + "'::uuid and action <> 'access.owner.bootstrapped'",
+    );
+    const asUser = rows.filter((row) => row.actor_kind === "user");
+    expect(asUser).toEqual([]);
+    const actions = rows.filter((row) => row.action === "support.session.action");
+    expect(actions.map((row) => row.purpose).sort()).toEqual([
+      "support.action.bulletins_save",
+      "support.action.campaigns_create",
+      "support.action.entitlements_toggle",
+      "support.action.events_create",
+      "support.action.notices_create",
+      "support.action.service_times_save",
+    ]);
+    expect(rows.every((row) => row.actor_kind === "support")).toBe(true);
+    for (const wanted of [
+      "engagement.service_times.saved",
+      "engagement.bulletin.saved",
+      "engagement.notice.saved",
+      "engagement.event.saved",
+      "giving.campaign.saved",
+      "entitlements.toggle.changed",
+    ]) {
+      expect(
+        rows.some((row) => row.action === wanted),
+        wanted,
+      ).toBe(true);
+    }
+  });
+
+  it("lets a support caller upload a bulletin PDF, and records both steps as support actions", async () => {
+    // The production files service needs S3. These routes take the in-memory store the bulletin
+    // tests use, and the same permission and audit code.
+    const store = new FakeObjectStore();
+    const fileRoutes = filesRoutes({
+      checkout: (async (role: Role, run: (sql: unknown) => Promise<unknown>) =>
+        run(role === "app" ? appSql : role === "identity" ? identitySql : platformSql)) as never,
+      kms: localKms,
+      keyArn: KEY_ARN,
+      now: () => now,
+      apiHostname: API_HOSTNAME,
+      log: () => undefined,
+      guardLog: () => undefined,
+      files: (sql) =>
+        createFilesService({
+          sql: sql as never,
+          store,
+          cdn: new FakePublicFileCdn(),
+          now: () => now,
+        }),
+    });
+    const post = async (pattern: string, body: unknown) => {
+      const route = fileRoutes.find((r) => r.pattern === pattern)!;
+      const response = await withRequest({ requestId: REQUEST_ID }, () =>
+        Promise.resolve(
+          route.handle(
+            new Request(`http://127.0.0.1${pattern}`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-community-hub-hostname": API_HOSTNAME,
+                authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify(body),
+            }),
+            { billing: route.billing, pattern: route.pattern },
+          ),
+        ),
+      );
+      return { status: response.status, json: (await response.json()) as Record<string, unknown> };
+    };
+    const started = await post("/v1/files/uploads", {
+      communitySlug: a.slug,
+      purpose: "bulletin_pdf",
+      contentType: "application/pdf",
+      size: 2048,
+    });
+    expect(started.status).toBe(200);
+    const bytes = new Uint8Array(2048).fill(0x20);
+    bytes.set(new TextEncoder().encode("%PDF-1.7"), 0);
+    store.put(`uploads/${a.orgId}/${a.communityId}/${String(started.json.uploadId)}`, bytes);
+    const done = await post("/v1/files/uploads/complete", {
+      communitySlug: a.slug,
+      uploadId: started.json.uploadId,
+    });
+    expect(done.status).toBe(200);
+    const rows = await auditFor(
+      a,
+      "and actor_id = '" + operatorUserId + "'::uuid and action = 'support.session.action'",
+    );
+    expect(rows.map((row) => row.purpose)).toEqual(
+      expect.arrayContaining(["support.action.files_upload", "support.action.files_complete"]),
+    );
+    expect(rows.every((row) => row.actor_kind === "support")).toBe(true);
+  });
+
+  it("answers 404 for any other community's slug on every opted-in route", async () => {
+    const bodies: Record<string, Record<string, unknown>> = {
+      "/v1/access/capabilities": {},
+      "/v1/entitlements/list": {},
+      "/v1/entitlements/toggle": { key: "groups.basic", enabled: true },
+      "/v1/engagement/service-times/get": {},
+      "/v1/engagement/service-times/save": { html: "<p>x</p>", version: 0 },
+      "/v1/files/uploads": {
+        purpose: "bulletin_pdf",
+        contentType: "application/pdf",
+        size: 2048,
+      },
+      "/v1/files/uploads/complete": { uploadId: newId() },
+      "/v1/engagement/bulletins/list": {},
+      "/v1/engagement/bulletins/get": { id: newId() },
+      "/v1/engagement/bulletins/view": { id: newId() },
+      "/v1/engagement/bulletins/open": { id: newId() },
+      "/v1/engagement/bulletins/download": { id: newId() },
+      "/v1/engagement/bulletins/save": {
+        title: "T",
+        kind: "text",
+        html: "<p>x</p>",
+        status: "draft",
+        timeZone: ZONE,
+      },
+      "/v1/engagement/bulletins/set-status": { id: newId(), status: "draft", timeZone: ZONE },
+      "/v1/engagement/bulletins/duplicate": { id: newId() },
+      "/v1/engagement/bulletins/delete": { ids: [newId()] },
+      "/v1/engagement/notices/list": { timeZone: ZONE },
+      "/v1/engagement/notices/get": { timeZone: ZONE, id: newId() },
+      "/v1/engagement/notices/view": { timeZone: ZONE, id: newId() },
+      "/v1/engagement/notices/create": {
+        timeZone: ZONE,
+        title: "T",
+        html: "<p>x</p>",
+        category: "general",
+        priority: "low",
+        publishDate: "2026-12-14",
+        isActive: true,
+      },
+      "/v1/engagement/notices/update": {
+        timeZone: ZONE,
+        id: newId(),
+        expectedUpdatedAt: now.toISOString(),
+        title: "T",
+        html: "<p>x</p>",
+        category: "general",
+        priority: "low",
+        publishDate: "2026-12-14",
+        isActive: true,
+      },
+      "/v1/engagement/notices/duplicate": { timeZone: ZONE, id: newId() },
+      "/v1/engagement/notices/delete": { ids: [newId()] },
+      "/v1/engagement/notices/approve": {
+        timeZone: ZONE,
+        id: newId(),
+        expectedUpdatedAt: now.toISOString(),
+      },
+      "/v1/engagement/notices/reject": {
+        timeZone: ZONE,
+        id: newId(),
+        expectedUpdatedAt: now.toISOString(),
+      },
+      "/v1/engagement/notices/pin": { timeZone: ZONE, id: newId() },
+      "/v1/engagement/notices/unpin": { timeZone: ZONE, id: newId() },
+      "/v1/engagement/events/list": { timeZone: ZONE },
+      "/v1/engagement/events/get": { timeZone: ZONE, id: newId() },
+      "/v1/engagement/events/view": { timeZone: ZONE, id: newId() },
+      "/v1/engagement/events/create": { timeZone: ZONE, title: "T", action: "draft" },
+      "/v1/engagement/events/update": {
+        timeZone: ZONE,
+        id: newId(),
+        expectedUpdatedAt: now.toISOString(),
+        title: "T",
+        action: "draft",
+      },
+      "/v1/engagement/events/unpublish": {
+        timeZone: ZONE,
+        id: newId(),
+        expectedUpdatedAt: now.toISOString(),
+      },
+      "/v1/engagement/events/duplicate": { timeZone: ZONE, id: newId() },
+      "/v1/engagement/events/delete": { id: newId() },
+      "/v1/giving/campaigns/list": {},
+      "/v1/giving/campaigns/get": { id: newId() },
+      "/v1/giving/campaigns/create": {
+        title: "T",
+        description: "D",
+        status: "active",
+        presetAmountsCents: [1000],
+        allowRecurring: false,
+        showGoal: false,
+        showRaised: false,
+        splits: [],
+      },
+      "/v1/giving/campaigns/update": {
+        id: newId(),
+        expectedUpdatedAt: now.toISOString(),
+        title: "T",
+        description: "D",
+        status: "active",
+        presetAmountsCents: [1000],
+        allowRecurring: false,
+        showGoal: false,
+        showRaised: false,
+        splits: [],
+      },
+      "/v1/giving/campaigns/delete": { id: newId() },
+    };
+    const covered = new Set(Object.keys(bodies));
+    covered.add("/v1/access/communities/list");
+    covered.add("/v1/auth/session/end");
+    for (const key of SUPPORT_SESSION_ROUTES) {
+      expect(covered.has(key.slice("POST ".length)), `${key} has no scope body`).toBe(true);
+    }
+    for (const [pattern, body] of Object.entries(bodies)) {
+      const answer = await call(pattern, { communitySlug: b.slug, ...body }, token);
+      expect(answer.status, `${pattern} for another community`).toBe(404);
+    }
+    // And a slug that names no community answers the same for a support caller.
+    expect(
+      (await call("/v1/entitlements/list", { communitySlug: "no-such-community" }, token)).status,
+    ).toBe(404);
+  });
+
+  it("gives every write route an audit purpose for its support action row", () => {
+    for (const key of SUPPORT_SESSION_ROUTES) {
+      const pattern = key.slice("POST ".length);
+      const route = routeFor(pattern);
+      if (route.billing === "write") {
+        expect(
+          SUPPORT_WRITE_PURPOSES.has(pattern),
+          `${pattern} has no support action purpose`,
+        ).toBe(true);
+      }
+    }
+  });
+
+  it("holds a support write to billing read-only, as it holds staff", async () => {
+    const answer = await call(
+      "/v1/engagement/service-times/save",
+      { communitySlug: readOnly.slug, html: "<p>x</p>", version: 0 },
+      readOnlyToken,
+    );
+    expect(answer.status).toBe(402);
+    // A read still answers.
+    expect(
+      (
+        await call(
+          "/v1/engagement/service-times/get",
+          { communitySlug: readOnly.slug },
+          readOnlyToken,
+        )
+      ).status,
+    ).toBe(200);
+  });
+
+  it("refuses a support token on the export and RSVP routes", async () => {
+    const outside: [string, Record<string, unknown>][] = [
+      ["/v1/engagement/events/export", { communitySlug: a.slug, timeZone: ZONE }],
+      ["/v1/engagement/notices/export", { communitySlug: a.slug, timeZone: ZONE }],
+      [
+        "/v1/engagement/events/rsvps/list",
+        { communitySlug: a.slug, timeZone: ZONE, eventId: newId() },
+      ],
+    ];
+    for (const [pattern, body] of outside) {
+      expect(SUPPORT_SESSION_ROUTES.has(`POST ${pattern}`)).toBe(false);
+      expect((await call(pattern, body, token)).status, pattern).toBe(401);
+    }
+  });
+});

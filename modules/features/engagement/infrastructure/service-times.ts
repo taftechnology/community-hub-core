@@ -13,14 +13,19 @@ function requireActorUserId(actorUserId: string | null): void {
   }
 }
 
-function actor(actorUserId: string | null): {
-  actorKind: "system" | "user";
+// `support` is an operator working in an admin session (ADR 0034): the row names the operator's id
+// with actor kind support, never user.
+function actor(
+  actorUserId: string | null,
+  kind: "user" | "support",
+): {
+  actorKind: "system" | "user" | "support";
   actorId: string | null;
 } {
   if (actorUserId === null) {
     return { actorKind: "system", actorId: null };
   }
-  return { actorKind: "user", actorId: actorUserId };
+  return { actorKind: kind, actorId: actorUserId };
 }
 
 export interface ServiceTimesRecord {
@@ -33,6 +38,8 @@ export interface SaveServiceTimesInput {
   expectedVersion: number;
   now: Date;
   actorUserId: string | null;
+  /** Defaults to `user`. An operator in an admin session passes `support`. */
+  actorKind?: "user" | "support";
 }
 
 export async function getServiceTimes(tx: AppTransaction): Promise<ServiceTimesRecord> {
@@ -136,7 +143,7 @@ export async function saveServiceTimes(
     throw new Error("Missing app.community_id in session settings");
   }
 
-  const rec = actor(input.actorUserId);
+  const rec = actor(input.actorUserId, input.actorKind ?? "user");
   await appendAuditEvent(tx, {
     actorKind: rec.actorKind,
     actorId: rec.actorId,

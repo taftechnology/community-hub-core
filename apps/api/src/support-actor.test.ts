@@ -2,9 +2,14 @@ import { describe, expect, it, vi } from "vitest";
 
 const identity = vi.hoisted(() => ({ readSession: vi.fn(), readSupportSession: vi.fn() }));
 vi.mock("@community-hub/identity", () => identity);
+const db = vi.hoisted(() => ({ appendAuditEvent: vi.fn() }));
+vi.mock("@community-hub/db", () => db);
 
 import {
   auditActor,
+  auditWrite,
+  refusal,
+  SUPPORT_WRITE_PURPOSES,
   resolveCaller,
   SUPPORT_PERMISSIONS,
   SUPPORT_SESSION_ROUTES,
@@ -93,5 +98,69 @@ describe("the support actor", () => {
   it("names the operator, with actor kind support, in the audit", () => {
     expect(auditActor(support)).toEqual({ actorKind: "support", actorId: OTHER });
     expect(auditActor({ kind: "user", userId: ORG })).toEqual({ actorKind: "user", actorId: ORG });
+  });
+
+  it("refuses a support caller with support_session_refused, and staff with an empty 403", async () => {
+    const answer = refusal(support);
+    expect(answer.status).toBe(403);
+    expect(await answer.json()).toEqual({ error: "support_session_refused" });
+    const staff = refusal({ kind: "user", userId: OTHER });
+    expect(staff.status).toBe(403);
+    expect(await staff.text()).toBe("");
+  });
+
+  it("writes the route's row as support and then one support.session.action row", async () => {
+    db.appendAuditEvent.mockReset();
+    const tx = {} as never;
+    await auditWrite(tx, support, "/v1/engagement/bulletins/save", COMMUNITY, {
+      action: "engagement.bulletin.saved",
+      purpose: "engagement.bulletin.saved",
+      targetIds: [OTHER],
+    });
+    expect(db.appendAuditEvent.mock.calls.map((call) => call[1])).toEqual([
+      {
+        actorKind: "support",
+        actorId: OTHER,
+        action: "engagement.bulletin.saved",
+        purpose: "engagement.bulletin.saved",
+        targetIds: [OTHER],
+      },
+      {
+        actorKind: "support",
+        actorId: OTHER,
+        action: "support.session.action",
+        purpose: "support.action.bulletins_save",
+        targetIds: [COMMUNITY],
+      },
+    ]);
+  });
+
+  it("writes staff rows as user, with no action row", async () => {
+    db.appendAuditEvent.mockReset();
+    await auditWrite(
+      {} as never,
+      { kind: "user", userId: OTHER },
+      "/v1/engagement/bulletins/save",
+      COMMUNITY,
+      {
+        action: "engagement.bulletin.saved",
+        purpose: "engagement.bulletin.saved",
+        targetIds: [OTHER],
+      },
+    );
+    expect(db.appendAuditEvent).toHaveBeenCalledTimes(1);
+    expect(db.appendAuditEvent.mock.calls[0]?.[1]).toMatchObject({ actorKind: "user" });
+  });
+
+  it("refuses to write a support action for a route with no audit purpose", async () => {
+    await expect(
+      auditWrite({} as never, support, "/v1/not/a/route", COMMUNITY, null),
+    ).rejects.toThrow();
+  });
+
+  it("gives an audit purpose only to routes that are on the list", () => {
+    for (const pattern of SUPPORT_WRITE_PURPOSES.keys()) {
+      expect(SUPPORT_SESSION_ROUTES.has(`POST ${pattern}`), pattern).toBe(true);
+    }
   });
 });

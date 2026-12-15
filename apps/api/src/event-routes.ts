@@ -1,5 +1,4 @@
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
-import { holdsPermission } from "@community-hub/access";
 import {
   eventRsvpsAddBody,
   eventRsvpsDeleteBody,
@@ -23,7 +22,7 @@ import {
   type RsvpRow,
   type RsvpsListResponse,
 } from "@community-hub/contracts/events";
-import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 import {
   EventsError,
   eventsCsv,
@@ -46,6 +45,15 @@ import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { empty } from "./people-routes.js";
+import {
+  auditDenied,
+  auditWrite,
+  callerOf,
+  holds,
+  refusal,
+  supportInScope,
+  type Caller,
+} from "./support-actor.js";
 
 type EventSql = Parameters<typeof readSession>[0];
 
@@ -115,14 +123,6 @@ function jsonMediaType(request: Request): boolean {
     return false;
   }
   return raw.split(";")[0]?.trim().toLowerCase() === "application/json";
-}
-
-function bearer(request: Request): string | undefined {
-  const raw = request.headers.get("authorization");
-  if (raw === null) {
-    return undefined;
-  }
-  return /^Bearer (\S+)$/i.exec(raw)?.[1];
 }
 
 function failure(status: number, error: string): Response {
@@ -235,31 +235,28 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     return response;
   }
 
-  async function sessionUser(request: Request): Promise<{ userId: string } | Response> {
-    const token = bearer(request);
-    if (token === undefined) {
-      return empty(401);
-    }
-    const session = await deps.checkout("identity", (sql) =>
-      readSession(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
-    );
-    if (session === null) {
-      return empty(401);
-    }
-    return { userId: session.userId };
+  async function sessionCaller(
+    request: Request,
+    context: RouteContext,
+  ): Promise<Caller | Response> {
+    const caller = await callerOf(deps, request, context.pattern);
+    return caller === null ? empty(401) : caller;
   }
 
   async function communityScope(
     slug: string,
     context: RouteContext,
-    userId: string,
+    caller: Caller,
     needsPeopleDirectory: boolean,
   ): Promise<Scope | Response | null> {
     const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
     if (found === null) {
-      return null;
+      return caller.kind === "support" ? empty(404) : null;
     }
     const scope = { orgId: found.organisationId, communityId: found.id };
+    if (!supportInScope(caller, scope)) {
+      return empty(404);
+    }
     const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
 
     // Entitlements run before the permission check: an unentitled community learns nothing and no
@@ -281,7 +278,13 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
 
     // guardWrite acts only on routes marked "write": reads (including `view`) pass regardless of
     // billing read-only or community suspension.
-    const blockedBilling = await guardWrite(guardDeps, scope, userId, context);
+    const blockedBilling = await guardWrite(
+      guardDeps,
+      scope,
+      caller.userId,
+      context,
+      caller.kind === "support" ? { always: true } : {},
+    );
     if (blockedBilling !== null) {
       return blockedBilling;
     }
@@ -293,6 +296,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
         ok: true;
         body: T;
         userId: string;
+        caller: Caller;
         scope: Scope;
         build: (sql: EventSql) => EventPorts;
       }
@@ -320,14 +324,14 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     if (!parsed.success) {
       return { ok: false, response: finish(request, empty(400)) };
     }
-    const actor = await sessionUser(request);
+    const actor = await sessionCaller(request, context);
     if (actor instanceof Response) {
       return { ok: false, response: finish(request, actor) };
     }
     const scope = await communityScope(
       parsed.data.communitySlug,
       context,
-      actor.userId,
+      actor,
       needsPeopleDirectory,
     );
     if (scope === null) {
@@ -336,7 +340,14 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     if (scope instanceof Response) {
       return { ok: false, response: finish(request, scope) };
     }
-    return { ok: true, body: parsed.data, userId: actor.userId, scope, build: deps.ports };
+    return {
+      ok: true,
+      body: parsed.data,
+      userId: actor.userId,
+      caller: actor,
+      scope,
+      build: deps.ports,
+    };
   }
 
   function mapError(request: Request, error: unknown): Response {
@@ -362,14 +373,14 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
 
   async function record(
     tx: AppTransaction,
-    userId: string,
+    caller: Caller,
+    pattern: string,
+    communityId: string,
     action: string,
     targetIds: readonly string[],
     usage: boolean,
   ): Promise<void> {
-    await appendAuditEvent(tx, {
-      actorKind: "user",
-      actorId: userId,
+    await auditWrite(tx, caller, pattern, communityId, {
       action,
       purpose: action,
       targetIds,
@@ -390,32 +401,32 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       scope: Scope;
       sql: EventSql;
       ports: EventPorts;
+      audit: (
+        tx: AppTransaction,
+        action: string,
+        targetIds: readonly string[],
+        usage: boolean,
+      ) => Promise<void>;
     }) => Promise<Response>,
   ): Promise<Response> {
     const prep = await prepare(request, context, schema, rsvpAccess);
     if (!prep.ok) {
       return prep.response;
     }
-    const { body, userId, scope, build } = prep;
+    const { body, userId, caller, scope, build } = prep;
     try {
       const response = await deps.checkout("app", async (sql) => {
         const allowed = await withAppTransaction(sql, scope, async (tx) => {
-          const canManage = await holdsPermission(tx, userId, MANAGE);
-          const canPeople = rsvpAccess ? await holdsPermission(tx, userId, PEOPLE_VIEW) : true;
+          const canManage = await holds(tx, caller, MANAGE);
+          const canPeople = rsvpAccess ? await holds(tx, caller, PEOPLE_VIEW) : true;
           if (!canManage || !canPeople) {
-            await appendAuditEvent(tx, {
-              actorKind: "user",
-              actorId: userId,
-              action: DENIED,
-              purpose: DENIED,
-              targetIds: [scope.orgId, scope.communityId],
-            });
+            await auditDenied(tx, caller, scope, { action: DENIED, purpose: DENIED });
             return false;
           }
           return true;
         });
         if (!allowed) {
-          return empty(403);
+          return refusal(caller);
         }
         return work({
           body,
@@ -423,6 +434,8 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
           scope,
           sql,
           ports: build(sql),
+          audit: (tx, action, targetIds, usage) =>
+            record(tx, caller, context.pattern, scope.communityId, action, targetIds, usage),
         });
       });
       return finish(request, response);
@@ -517,12 +530,12 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       context,
       eventsCreateBody,
       false,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const saved = await ports.events.create(
           scope,
           writeInput(body),
           { actorUserId: userId },
-          { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
         );
         const organiser = await organiserOf(sql, scope, userId, saved.authorUserId);
         return Response.json(toDetail(saved, organiser));
@@ -535,7 +548,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       context,
       eventsUpdateBody,
       false,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const saved = await ports.events.update(
           scope,
           {
@@ -543,7 +556,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             id: body.id,
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
           },
-          { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
         );
         const organiser = await organiserOf(sql, scope, userId, saved.authorUserId);
         return Response.json(toDetail(saved, organiser));
@@ -556,7 +569,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       context,
       eventsUnpublishBody,
       false,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const saved = await ports.events.unpublish(
           scope,
           {
@@ -564,7 +577,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
             timeZone: body.timeZone,
           },
-          { onCommitting: (tx, row) => record(tx, userId, UNPUBLISHED, [row.id], false) },
+          { onCommitting: (tx, row) => audit(tx, UNPUBLISHED, [row.id], false) },
         );
         const organiser = await organiserOf(sql, scope, userId, saved.authorUserId);
         return Response.json(toDetail(saved, organiser));
@@ -577,12 +590,12 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       context,
       eventsDuplicateBody,
       false,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const copy = await ports.events.duplicate(
           scope,
           { id: body.id, timeZone: body.timeZone },
           { actorUserId: userId },
-          { onCommitting: (tx, row) => record(tx, userId, DUPLICATED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, DUPLICATED, [row.id], true) },
         );
         const organiser = await organiserOf(sql, scope, userId, copy.authorUserId);
         return Response.json(toDetail(copy, organiser));
@@ -590,11 +603,11 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     );
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventsDeleteBody, false, async ({ body, userId, scope, ports }) => {
+    handle(request, context, eventsDeleteBody, false, async ({ body, scope, ports, audit }) => {
       const deleted = await ports.events.delete(
         scope,
         { id: body.id },
-        { onCommitting: (tx, deletedId) => record(tx, userId, DELETED, [deletedId], false) },
+        { onCommitting: (tx, deletedId) => audit(tx, DELETED, [deletedId], false) },
       );
       const answer: EventsDeleteResponse = deleted;
       return Response.json(answer);
@@ -606,7 +619,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       context,
       eventRsvpsListBody,
       true,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const result = await ports.events.listRsvps(
           scope,
           {
@@ -620,7 +633,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
           {
             onCommitting: async (tx, listed) => {
               if (listed.rsvps.length > 0) {
-                await record(tx, userId, RSVPS_LISTED, [body.eventId], false);
+                await audit(tx, RSVPS_LISTED, [body.eventId], false);
               }
             },
           },
@@ -639,50 +652,62 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     );
 
   const rsvpsExport = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventRsvpsExportBody, true, async ({ body, userId, scope, ports }) => {
-      const rows = await ports.events.listRsvpsForExport(
-        scope,
-        {
-          eventId: body.eventId,
-          timeZone: body.timeZone,
-          actorUserId: userId,
-          ...(body.status === undefined ? {} : { status: body.status }),
-          ...(body.search === undefined ? {} : { search: body.search }),
-        },
-        { onCommitting: (tx) => record(tx, userId, RSVPS_EXPORTED, [body.eventId], false) },
-      );
-      return new Response(rsvpsCsv(rows), {
-        status: 200,
-        headers: {
-          "content-type": "text/csv; charset=utf-8",
-          "cache-control": "private, no-store",
-          "content-disposition": `attachment; filename="${RSVPS_EXPORT_FILE_NAME}"`,
-        },
-      });
-    });
+    handle(
+      request,
+      context,
+      eventRsvpsExportBody,
+      true,
+      async ({ body, userId, scope, ports, audit }) => {
+        const rows = await ports.events.listRsvpsForExport(
+          scope,
+          {
+            eventId: body.eventId,
+            timeZone: body.timeZone,
+            actorUserId: userId,
+            ...(body.status === undefined ? {} : { status: body.status }),
+            ...(body.search === undefined ? {} : { search: body.search }),
+          },
+          { onCommitting: (tx) => audit(tx, RSVPS_EXPORTED, [body.eventId], false) },
+        );
+        return new Response(rsvpsCsv(rows), {
+          status: 200,
+          headers: {
+            "content-type": "text/csv; charset=utf-8",
+            "cache-control": "private, no-store",
+            "content-disposition": `attachment; filename="${RSVPS_EXPORT_FILE_NAME}"`,
+          },
+        });
+      },
+    );
 
   const rsvpsAdd = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventRsvpsAddBody, true, async ({ body, userId, scope, ports }) => {
-      const saved = await ports.events.addRsvp(
-        scope,
-        { eventId: body.eventId, personId: body.personId, status: body.status },
-        { actorUserId: userId },
-        {
-          onCommitting: (tx, row) => record(tx, userId, RSVP_ADDED, [body.eventId, row.id], false),
-        },
-      );
-      const answer: RsvpRow = saved;
-      return noStore(Response.json(answer));
-    });
+    handle(
+      request,
+      context,
+      eventRsvpsAddBody,
+      true,
+      async ({ body, userId, scope, ports, audit }) => {
+        const saved = await ports.events.addRsvp(
+          scope,
+          { eventId: body.eventId, personId: body.personId, status: body.status },
+          { actorUserId: userId },
+          {
+            onCommitting: (tx, row) => audit(tx, RSVP_ADDED, [body.eventId, row.id], false),
+          },
+        );
+        const answer: RsvpRow = saved;
+        return noStore(Response.json(answer));
+      },
+    );
 
   const rsvpsDelete = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventRsvpsDeleteBody, true, async ({ body, userId, scope, ports }) => {
+    handle(request, context, eventRsvpsDeleteBody, true, async ({ body, scope, ports, audit }) => {
       const deleted = await ports.events.deleteRsvp(
         scope,
         { eventId: body.eventId, rsvpId: body.rsvpId },
         {
           onCommitting: (tx, deletedId) =>
-            record(tx, userId, RSVP_DELETED, [body.eventId, deletedId], false),
+            audit(tx, RSVP_DELETED, [body.eventId, deletedId], false),
         },
       );
       const answer: EventRsvpsDeleteResponse = deleted;
