@@ -1,6 +1,25 @@
 import { clearAccessToken, directoryOrigins, readAccessToken } from "./directory";
 import { markCommunitySuspended } from "./suspended-communities";
 
+// The shell is told when a data call is answered 401, so it can end the session in one place and
+// send the person to sign in. A plain subscribe function, not an event bus: the community provider
+// is the only listener.
+type SessionEndedListener = () => void;
+const sessionEndedListeners = new Set<SessionEndedListener>();
+
+export function onSessionEnded(listener: SessionEndedListener): () => void {
+  sessionEndedListeners.add(listener);
+  return () => {
+    sessionEndedListeners.delete(listener);
+  };
+}
+
+function notifySessionEnded(): void {
+  for (const listener of [...sessionEndedListeners]) {
+    listener();
+  }
+}
+
 export type BillingState = "invoiced" | "none" | "ok" | "retrying" | "grace" | "read_only";
 
 export type BillingStatus = {
@@ -182,10 +201,16 @@ async function noteSuspension(response: Response, body: unknown): Promise<void> 
   }
 }
 
+// `announce: false` keeps the shell from being told about a 401, for the one caller that decides for
+// itself whether the answer still counts (the community list, which drops an answer that a newer
+// call has replaced). The token is cleared on a 401 either way.
+type SendOptions = { announce?: boolean };
+
 async function send(
   path: string,
   body: unknown,
   extra: RequestInit,
+  options: SendOptions = {},
 ): Promise<Response | "unavailable"> {
   const origins = directoryOrigins();
   const token = readAccessToken();
@@ -204,6 +229,9 @@ async function send(
     });
     if (response.status === 401) {
       clearAccessToken();
+      if (options.announce !== false) {
+        notifySessionEnded();
+      }
     }
     if (response.status === 423) {
       await noteSuspension(response, body);
@@ -214,8 +242,12 @@ async function send(
   }
 }
 
-export async function post(path: string, body: unknown): Promise<Response | "unavailable"> {
-  return send(path, body, {});
+export async function post(
+  path: string,
+  body: unknown,
+  options?: SendOptions,
+): Promise<Response | "unavailable"> {
+  return send(path, body, {}, options);
 }
 
 // The same call, told not to use or fill any cache.

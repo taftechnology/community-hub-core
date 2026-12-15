@@ -166,6 +166,17 @@ describe("sign-out", () => {
     expect(sessionStorage.getItem(COMMUNITY_SLUG_KEY)).toBeNull();
   });
 
+  it("removes the remembered return page, so the next sign-in lands on the default page", async () => {
+    sessionStorage.setItem("community-hub.return-path", "/contacts");
+    await signOut({
+      readHandle: () => null,
+      fetch: vi.fn<typeof globalThis.fetch>(),
+      navigate: recordNavigate,
+    });
+
+    expect(sessionStorage.getItem("community-hub.return-path")).toBeNull();
+  });
+
   it("Pin 10: clears access token, handle and slug even on 500 or thrown fetch", async () => {
     // 500 case
     sessionStorage.setItem(ACCESS_TOKEN_KEY, "token-500");
@@ -286,6 +297,16 @@ describe("sign-out", () => {
       expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
       expect(sessionStorage.getItem(SIGNOUT_HANDLE_KEY)).toBeNull();
       expect(sessionStorage.getItem(COMMUNITY_SLUG_KEY)).toBeNull();
+    });
+
+    it("removes the remembered return page when the other devices are signed out", async () => {
+      sessionStorage.setItem("community-hub.return-path", "/contacts");
+      await signOutEverywhere({
+        fetch: vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 204 })),
+        navigate: recordNavigate,
+      });
+
+      expect(sessionStorage.getItem("community-hub.return-path")).toBeNull();
     });
 
     it("on 401 clears tokens and goes to /sign-in?signout=expired, never everywhere", async () => {

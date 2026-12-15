@@ -43,6 +43,7 @@ export function SignInPage() {
   const unconfirmed = searchParams.get("signout") === "unconfirmed";
   const everywhere = searchParams.get("signout") === "everywhere";
   const expired = searchParams.get("signout") === "expired";
+  const ended = searchParams.get("signout") === "ended";
   const showPasskey = !passkeyGone && hasWebAuthn();
 
   if (origins === undefined) {
@@ -188,6 +189,7 @@ export function SignInPage() {
           choose Sign out of all devices.
         </Alert>
       ) : null}
+      {ended ? <Alert live="polite">Your session ended. Sign in again to carry on.</Alert> : null}
       <NoticeAlert notice={notice} />
       <form
         className="grid gap-4"

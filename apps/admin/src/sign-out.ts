@@ -5,6 +5,7 @@ import {
   readAccessToken,
   readSignOutHandle,
 } from "./directory";
+import { clearReturnPath } from "./return-path";
 
 export type SignOutDeps = {
   fetch: typeof globalThis.fetch;
@@ -86,6 +87,8 @@ export async function signOut(deps: Partial<SignOutDeps> = defaultDeps): Promise
   } catch {
     // ignore
   }
+  // The next person to sign in on this tab lands on the default page, not on this one's last page.
+  clearReturnPath();
 
   resolved.navigate(confirmed ? "/sign-in" : "/sign-in?signout=unconfirmed");
 }
@@ -140,6 +143,7 @@ export async function signOutEverywhere(
   } catch {
     // ignore
   }
+  clearReturnPath();
 
   if (outcome === "expired") {
     resolved.navigate("/sign-in?signout=expired");

@@ -883,7 +883,7 @@ it("shows no message and does not show page notice on users/list 403", async () 
   expect(screen.queryByText(/Too many users/i)).toBeNull();
 });
 
-it("shows 'Sign in required' when users/list returns 401", async () => {
+it("sends the person to sign in when users/list returns 401", async () => {
   sessionStorage.setItem("community-hub.access-token", TOKEN);
   urlKeyedFetch({
     users: () => new Response(null, { status: 401 }),
@@ -893,8 +893,9 @@ it("shows 'Sign in required' when users/list returns 401", async () => {
   await showUsers();
   await communitiesLoaded();
 
-  expect(await screen.findByText("Sign in required")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Sign in" })).toBeTruthy();
+  expect(await screen.findByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+  expect(router.state.location.pathname).toBe("/sign-in");
+  expect(router.state.location.search).toBe("?signout=ended");
 });
 
 it("does not call users/list when caller lacks access.users.view (exact call count 0)", async () => {
@@ -1795,7 +1796,7 @@ it("ignores a write that finishes after switching to a forbidden community", asy
   expect(screen.queryByRole("button", { name: "Link" })).toBeNull();
 });
 
-it("ignores a write that finishes with 401 after switching to a forbidden community", async () => {
+it("ends the session when a write from the community that was left finishes with 401", async () => {
   sessionStorage.setItem("community-hub.access-token", TOKEN);
   let resolveRevoke!: (value: Response) => void;
   const revokePromise = new Promise<Response>((resolve) => {
@@ -1853,7 +1854,9 @@ it("ignores a write that finishes with 401 after switching to a forbidden commun
     await revokePromise;
   });
 
-  expect(screen.getByText("You cannot manage roles")).toBeTruthy();
+  // A 401 means the token was refused, whichever community the write was for: the session ends.
+  expect(await screen.findByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+  expect(router.state.location.pathname).toBe("/sign-in");
   expect(parishLists).toBe(1);
   expect(screen.queryByText(USER, { exact: false })).toBeNull();
   expect(screen.queryByRole("button", { name: "Grant" })).toBeNull();
@@ -3320,10 +3323,11 @@ describe("Reset two-factor (staff two-factor recovery, task 11)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("a signed-out answer returns to the sign-in prompt", async () => {
+  it("a signed-out answer sends the person to sign in", async () => {
     await open({ resets: [new Response(null, { status: 401 })] });
     await confirmReset(STAFF);
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
+    expect(await screen.findByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
   });
 });
 
@@ -3838,10 +3842,11 @@ describe("Issue set-up code (staff 2FA set-up code, task 8)", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("a signed-out answer returns to the sign-in prompt", async () => {
+  it("a signed-out answer sends the person to sign in", async () => {
     await open({ issues: [new Response(null, { status: 401 })] });
     await issueTo(STAFF);
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
+    expect(await screen.findByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
     expect(documentText()).not.toContain(PLAIN_ONE);
   });
 

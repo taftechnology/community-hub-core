@@ -369,7 +369,7 @@ describe("Account menu and Profile Settings", () => {
     expect(calls.filter((c) => c.path === "/v1/account/profile/update")).toHaveLength(1);
   });
 
-  it("sends a signed-out visitor to sign in, and shows Sign in required on a 401", async () => {
+  it("sends a signed-out visitor to sign in, and a 401 ends the session with the notice", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
       throw new Error("unexpected fetch");
     });
@@ -391,7 +391,9 @@ describe("Account menu and Profile Settings", () => {
     await router.navigate("/profile");
     render(<Shell />);
     await communitiesLoaded();
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
+    expect(await screen.findByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(router.state.location.search).toBe("?signout=ended");
   });
 
   it("keeps the dialog open with error and keeps tokens on network failure during end-all", async () => {

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { post } from "./api";
+import { authCall, onSessionEnded, post, postNoStore } from "./api";
 import { isCommunitySuspendedHere, resetSuspendedCommunities } from "./suspended-communities";
 import { ACCESS_TOKEN_KEY, SIGNOUT_HANDLE_KEY } from "./directory";
 
@@ -115,5 +115,72 @@ describe("admin api client post", () => {
     spy.mockResolvedValueOnce(new Response(null, { status: 402 }));
     await post("/v1/people/create", { communitySlug: "parish" });
     expect(isCommunitySuspendedHere("parish")).toBe(false);
+  });
+});
+
+describe("the session-ended notice", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+    vi.stubEnv("VITE_API_ORIGIN", "https://au.api.example.test");
+    vi.stubEnv("VITE_AUTH_ORIGIN", "https://au.auth.example.test");
+    sessionStorage.setItem(ACCESS_TOKEN_KEY, "test-token-notice");
+  });
+
+  afterEach(() => {
+    sessionStorage.clear();
+    vi.unstubAllEnvs();
+    vi.restoreAllMocks();
+  });
+
+  function answer(status: number): void {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response(null, { status }));
+  }
+
+  it("post and postNoStore tell the listener once on a 401, after the token is cleared", async () => {
+    const seen: (string | null)[] = [];
+    const stop = onSessionEnded(() => {
+      seen.push(sessionStorage.getItem(ACCESS_TOKEN_KEY));
+    });
+    answer(401);
+    await post("/v1/billing/status", {});
+    sessionStorage.setItem(ACCESS_TOKEN_KEY, "test-token-notice-2");
+    await postNoStore("/v1/account/profile/read", {});
+    stop();
+
+    expect(seen).toEqual([null, null]);
+  });
+
+  it("does not tell the listener about other answers, or when the caller opts out", async () => {
+    const listener = vi.fn();
+    const stop = onSessionEnded(listener);
+    answer(403);
+    await post("/v1/billing/status", {});
+    answer(401);
+    await post("/v1/access/communities/list", {}, { announce: false });
+    stop();
+
+    expect(listener).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+  });
+
+  it("an authCall 401, such as a wrong code, keeps the token and tells no one", async () => {
+    const listener = vi.fn();
+    const stop = onSessionEnded(listener);
+    answer(401);
+    const response = await authCall("POST", "/v1/auth/second-factor/fresh", { code: "000000" });
+    stop();
+
+    expect(response).not.toBe("unavailable");
+    expect(listener).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBe("test-token-notice");
+  });
+
+  it("stops telling a listener that unsubscribed", async () => {
+    const listener = vi.fn();
+    onSessionEnded(listener)();
+    answer(401);
+    await post("/v1/billing/status", {});
+
+    expect(listener).not.toHaveBeenCalled();
   });
 });
