@@ -77,6 +77,8 @@ export type FormsPublicDeps = {
   /** Sends the staff notice and the confirmation after the answer. */
   readonly mail: (job: FormMailJob) => Promise<void>;
   readonly tracer?: TargetTracer;
+  /** The answer check. A test hands in one that throws, to show a failed decision is closed. */
+  readonly validate?: typeof validateSubmission;
 };
 
 function errorClassOf(error: unknown): string {
@@ -258,7 +260,7 @@ export function formsPublicRoutes(deps: FormsPublicDeps): GateRoute[] {
       // 10: the answers, against that version.
       let checked;
       try {
-        checked = validateSubmission(
+        checked = (deps.validate ?? validateSubmission)(
           form.version.definition,
           { under18, answers: body.answers },
           deps.now(),

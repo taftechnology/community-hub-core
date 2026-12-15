@@ -458,6 +458,39 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect(rows[0]?.answers).toBeNull();
   });
 
+  it("answers a bare 500 and writes nothing when the age decision itself throws (pin 45, decision failure is closed)", async () => {
+    reset();
+    const w = await aWorld("decfail");
+    h.state.validate = () => {
+      throw new TypeError("the decision broke");
+    };
+    try {
+      const answer = await h.post(h.body(w));
+      expect(answer.status).toBe(500);
+      expect(answer.text).toBe("");
+    } finally {
+      h.state.validate = undefined;
+    }
+    const after = await rowsOf(w);
+    expect(after.submissions).toBe(0);
+    expect(after.persons).toBe(0);
+    expect(h.calls.contact).toHaveLength(0);
+    expect(h.calls.mail).toHaveLength(0);
+  });
+
+  it("leaves no submission row after a 422, so the insert cannot come before the validation (pin 28)", async () => {
+    reset();
+    const w = await aWorld("noinsert");
+    const bad = await h.post(h.body(w, {}, { [w.keys.name]: { first: "", last: "" } }));
+    expect(bad.status).toBe(422);
+    expect((await rowsOf(w)).submissions).toBe(0);
+    const unknown = await h.post(h.body(w, {}, { [newId()]: "x" }));
+    expect(unknown.status).toBe(422);
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect(h.calls.contact).toHaveLength(0);
+    expect(h.calls.mail).toHaveLength(0);
+  });
+
   it("makes a child's submission only for a date of birth under 18, never for another date, even today or later (pin 99)", async () => {
     reset();
     const w = await aWorld("dobkind");

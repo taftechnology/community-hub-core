@@ -163,6 +163,12 @@ describe("public forms answer uniformity", { timeout: 120_000 }, () => {
   });
 
   it("runs the same ordered steps with the same statement counts for every cause, and for a good target (pin 31)", async () => {
+    // One untraced pass first, so every cause meets the same warm caches whichever test ran before.
+    for (const make of [submitFor, readFor]) {
+      for (const cause of causes) {
+        await make(cause)();
+      }
+    }
     const outcomes: { name: string; records: TracerRecord[] }[] = [];
     for (const make of [submitFor, readFor]) {
       for (const cause of causes) {

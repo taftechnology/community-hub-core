@@ -19,6 +19,7 @@ import {
   type FormContactRequest,
   type FormDefinition,
   type FormSealer,
+  validateSubmission,
 } from "@community-hub/forms";
 
 import { createDeferredTracker, type DeferredTracker } from "../deferred.js";
@@ -165,6 +166,8 @@ export function createHarness(options: HarnessOptions) {
     contact: (async () => undefined) as (request: FormContactRequest) => Promise<void>,
     mail: (async () => undefined) as (job: FormMailJob) => Promise<void>,
     tracer: undefined as TracerRecord[] | undefined,
+    /** Replaces the answer check; undefined runs the real one. */
+    validate: undefined as typeof validateSubmission | undefined,
   };
   const logs: { message: string; fields: unknown }[] = [];
   const deferredLogs: { message: string; fields: unknown }[] = [];
@@ -212,6 +215,7 @@ export function createHarness(options: HarnessOptions) {
     },
     deferred,
     sealer,
+    validate: (...args) => (state.validate ?? validateSubmission)(...args),
     ports: (sql) => ({
       submissions: createSubmissionsRepository({
         sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
