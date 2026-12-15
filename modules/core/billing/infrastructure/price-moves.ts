@@ -819,6 +819,7 @@ export interface PriceMoveRunRecord {
   readonly toStripePriceId: string;
   readonly ticketReference: string;
   readonly createdBy: string;
+  readonly drivenBy: string;
   readonly createdAt: Date;
   readonly finishedAt: Date | null;
 }
@@ -829,6 +830,7 @@ type RunRow = {
   to_stripe_price_id: string;
   ticket_reference: string;
   created_by: string;
+  driven_by: string;
   created_at: Date;
   finished_at: Date | null;
 };
@@ -840,6 +842,7 @@ function toRun(row: RunRow): PriceMoveRunRecord {
     toStripePriceId: row.to_stripe_price_id,
     ticketReference: row.ticket_reference,
     createdBy: row.created_by,
+    drivenBy: row.driven_by,
     createdAt: row.created_at,
     finishedAt: row.finished_at,
   };
@@ -850,7 +853,7 @@ export async function readPriceMoveRun(
   id: string,
 ): Promise<PriceMoveRunRecord | null> {
   const rows = await sql<RunRow[]>`
-    select id, plan_key, to_stripe_price_id, ticket_reference, created_by, created_at, finished_at
+    select id, plan_key, to_stripe_price_id, ticket_reference, created_by, driven_by, created_at, finished_at
     from platform.price_move_runs where id = ${id}::uuid
   `;
   return rows[0] === undefined ? null : toRun(rows[0]);
@@ -925,7 +928,7 @@ export async function listPriceMoveRuns(
   { run: PriceMoveRunRecord; toAmountMinor: number | null; progress: PriceMoveRunProgress }[]
 > {
   const runs = await sql<RunRow[]>`
-    select id, plan_key, to_stripe_price_id, ticket_reference, created_by, created_at, finished_at
+    select id, plan_key, to_stripe_price_id, ticket_reference, created_by, driven_by, created_at, finished_at
     from platform.price_move_runs
     order by created_at desc, id desc
     limit ${limit}
@@ -966,10 +969,10 @@ export async function startPriceMoveRun(
     ).filter((candidate) => candidate.outcome === "to_move");
     await tx`
       insert into platform.price_move_runs (
-        id, plan_key, to_stripe_price_id, ticket_reference, created_by, created_at
+        id, plan_key, to_stripe_price_id, ticket_reference, created_by, driven_by, created_at
       ) values (
         ${runId}::uuid, ${input.planKey}, ${target.stripePriceId}, ${input.ticketReference},
-        ${deps.operatorUserId}::uuid, ${deps.now}
+        ${deps.operatorUserId}::uuid, ${deps.operatorUserId}::uuid, ${deps.now}
       )
     `;
     let queued = 0;
@@ -1061,7 +1064,7 @@ export async function continuePriceMoveRun(
   if (run === null) {
     return { ok: false, error: "run_not_found" };
   }
-  if (run.createdBy !== deps.operatorUserId) {
+  if (run.drivenBy !== deps.operatorUserId) {
     return { ok: false, error: "not_run_operator" };
   }
   const batch = await processBatch(deps, run.id);
@@ -1071,7 +1074,7 @@ export async function continuePriceMoveRun(
 }
 
 /**
- * Takes a stopped run up again, with its own ticket, on its frozen membership. Moves that stopped
+ * Takes a stopped run up again on its frozen membership. Who started it and its ticket stay as they were. Moves that stopped
  * after their claim or their notice are queued again (a notice already recorded is not sent again),
  * the run now belongs to the resuming operator, and the first 25 are handled.
  */
@@ -1088,8 +1091,7 @@ export async function resumePriceMoveRun(
   await transact(deps.sql, async (tx) => {
     await tx`
       update platform.price_move_runs
-      set created_by = ${deps.operatorUserId}::uuid, ticket_reference = ${input.ticketReference},
-          finished_at = null
+      set driven_by = ${deps.operatorUserId}::uuid, finished_at = null
       where id = ${run.id}::uuid
     `;
     await tx`

@@ -712,7 +712,7 @@ export const BILLING_ERROR_MESSAGES: Record<string, string> = {
   already_current: "This client is already on the current price.",
   run_not_found: "That run was not found.",
   not_run_operator:
-    "Only the operator who started this run can continue it. Use Resume run with your passkey to take it over.",
+    "Only the operator now driving this run can continue it. Use Resume run with your passkey to take it over.",
   nothing_to_move: "No client is out of date on this plan, or each already has a move.",
   no_billing_contact:
     "This client has no billing contact to email, so the notice was not sent. Add one, then try again.",

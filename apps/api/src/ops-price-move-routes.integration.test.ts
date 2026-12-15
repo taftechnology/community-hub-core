@@ -596,6 +596,41 @@ describe("price moves against Postgres", () => {
       expect(events[0]?.ticket_reference).toBe("SUP-9401");
     });
 
+    it("a resume leaves who started the run and its ticket alone, and only the resumer may continue", async () => {
+      await starterOrg("d1");
+      const started = await startRun(admin, "starter", "SUP-9100");
+      const { runId } = started.json() as { runId: string };
+      const read = async () =>
+        (
+          await h.direct<{ ticket_reference: string; created_by: string; driven_by: string }[]>`
+            select ticket_reference, created_by::text as created_by, driven_by::text as driven_by
+            from platform.price_move_runs where id = ${runId}::uuid
+          `
+        )[0];
+      expect(await read()).toEqual({
+        ticket_reference: "SUP-9100",
+        created_by: admin.userId,
+        driven_by: admin.userId,
+      });
+
+      const resumed = await h.write(admin2, RUN, { action: "resume", runId }, "SUP-9101");
+      expect(resumed.status).toBe(200);
+      // Who started it and the ticket are unchanged; who drives it is the resumer.
+      expect(await read()).toEqual({
+        ticket_reference: "SUP-9100",
+        created_by: admin.userId,
+        driven_by: admin2.userId,
+      });
+      // The resume, with its ticket, is in the operator event.
+      const events = await h.events("price_move_run", admin2.userId);
+      expect(events.map((e) => e.ticket_reference)).toContain("SUP-9101");
+
+      expect((await continueRun(admin2, runId)).status).toBe(200);
+      const refused = await continueRun(admin, runId);
+      expect(refused.status).toBe(403);
+      expect(refused.json()).toEqual({ error: "not_run_operator" });
+    });
+
     it("resume takes up moves that stopped: a failed mail sends again once stale, a recorded notice is not sent again", async () => {
       const orgs = [await starterOrg("s1"), await starterOrg("s2"), await starterOrg("s3")];
       const { runId } = (await startRun(admin)).json() as { runId: string };
@@ -620,12 +655,15 @@ describe("price moves against Postgres", () => {
       const events = await eventsFor("price_move", orgs[0]!);
       expect(events.at(-1)?.ticket_reference).toBe("SUP-9501");
       const row = (
-        await h.direct<{ ticket_reference: string; created_by: string }[]>`
-        select ticket_reference, created_by::text as created_by
+        await h.direct<{ ticket_reference: string; created_by: string; driven_by: string }[]>`
+        select ticket_reference, created_by::text as created_by, driven_by::text as driven_by
         from platform.price_move_runs where id = ${runId}::uuid
       `
       )[0];
-      expect(row).toMatchObject({ ticket_reference: "SUP-9501", created_by: admin.userId });
+      // The record of who started the run and with which ticket is not overwritten by a resume.
+      expect(row?.created_by).toBe(admin.userId);
+      expect(row?.driven_by).toBe(admin.userId);
+      expect(row?.ticket_reference).not.toBe("SUP-9501");
     });
 
     it("a move whose Stripe write failed after the mail is written on resume, with no second email", async () => {

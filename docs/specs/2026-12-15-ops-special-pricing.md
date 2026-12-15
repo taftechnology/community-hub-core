@@ -313,7 +313,7 @@ Checks:
 
 **`platform.price_move_runs`**
 
-- `id`, `plan_key`, `to_stripe_price_id`, `ticket_reference` (internal, operator-entered, the same check as `operator_events.ticket_reference`), `created_by`, `created_at`, `finished_at`.
+- `id`, `plan_key`, `to_stripe_price_id`, `ticket_reference` (internal, operator-entered, the same check as `operator_events.ticket_reference`), `created_by` (who started the run, never changed), `driven_by` (who may continue it now: the starter, then whoever resumed it last), `created_at`, `finished_at`.
 - Counts are derived from `price_moves`; none are stored.
 
 **One open change.** A partial unique index on each table, `(organisation_id) where state in (...open states)`, keeps one open per table. The "one open change across both tables" rule is enforced in the transaction that creates either: it locks the `billing_accounts` row with `select … for update`, then checks the other table. A test pins it.

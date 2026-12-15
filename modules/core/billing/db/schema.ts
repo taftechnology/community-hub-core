@@ -272,6 +272,8 @@ export function billingTables(platform: PgSchema, refs: { organisationId: PgColu
       toStripePriceId: text("to_stripe_price_id").notNull(),
       ticketReference: text("ticket_reference").notNull(),
       createdBy: uuid("created_by").notNull(),
+      // Who may continue the run now: the starter, or whoever resumed it last.
+      drivenBy: uuid("driven_by").notNull(),
       createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
       finishedAt: timestamp("finished_at", { withTimezone: true, mode: "date" }),
     },

@@ -4,6 +4,7 @@ CREATE TABLE "platform"."price_move_runs" (
 	"to_stripe_price_id" text NOT NULL,
 	"ticket_reference" text NOT NULL,
 	"created_by" uuid NOT NULL,
+	"driven_by" uuid NOT NULL,
 	"created_at" timestamp with time zone NOT NULL,
 	"finished_at" timestamp with time zone,
 	CONSTRAINT "price_move_runs_plan_key" CHECK ("platform"."price_move_runs"."plan_key" in ('starter', 'growth')),
@@ -101,4 +102,4 @@ ALTER TABLE "identity"."operator_events" ADD CONSTRAINT "operator_events_target_
 ALTER TABLE "identity"."operator_events" VALIDATE CONSTRAINT "operator_events_action";--> statement-breakpoint
 ALTER TABLE "identity"."operator_events" VALIDATE CONSTRAINT "operator_events_ticket";--> statement-breakpoint
 ALTER TABLE "identity"."operator_events" VALIDATE CONSTRAINT "operator_events_target_organisation";
--- Recovery note: expand only. It adds the special_prices, price_moves and price_move_runs tables in the platform schema, three columns on billing_accounts (setup_fee_override_minor, setup_fee_override_reason, stripe_schedule_id) and the seven special pricing and price move operator event actions. The three widened operator_events checks are added NOT VALID and then validated, so the live table is not scanned under a lock. To undo it before any row exists, drop the three tables and the three columns and restore the three checks as in 0044. After a row is written, roll forward instead.
+-- Recovery note: expand only. It adds the special_prices, price_moves and price_move_runs tables in the platform schema (a run records who started it, created_by, and who drives it now, driven_by), three columns on billing_accounts (setup_fee_override_minor, setup_fee_override_reason, stripe_schedule_id) and the seven special pricing and price move operator event actions. The three widened operator_events checks are added NOT VALID and then validated, so the live table is not scanned under a lock. To undo it before any row exists, drop the three tables and the three columns and restore the three checks as in 0044. After a row is written, roll forward instead.

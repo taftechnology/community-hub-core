@@ -8049,6 +8049,12 @@
           "primaryKey": false,
           "notNull": true
         },
+        "driven_by": {
+          "name": "driven_by",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",

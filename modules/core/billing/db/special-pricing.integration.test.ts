@@ -264,8 +264,8 @@ describe("special pricing tables", () => {
     });
     await expect(
       platformSql`
-        insert into platform.price_move_runs (id, plan_key, to_stripe_price_id, ticket_reference, created_by, created_at)
-        values (${newId()}::uuid, 'starter', 'price_new', 'no', ${newId()}::uuid, now())
+        insert into platform.price_move_runs (id, plan_key, to_stripe_price_id, ticket_reference, created_by, driven_by, created_at)
+        values (${newId()}::uuid, 'starter', 'price_new', 'no', ${newId()}::uuid, ${newId()}::uuid, now())
       `,
     ).rejects.toMatchObject({ constraint_name: "price_move_runs_ticket" });
   });
@@ -273,8 +273,8 @@ describe("special pricing tables", () => {
   it("links a move to its run", async () => {
     const run = newId();
     await platformSql`
-      insert into platform.price_move_runs (id, plan_key, to_stripe_price_id, ticket_reference, created_by, created_at)
-      values (${run}::uuid, 'starter', 'price_new', 'OPS-1234', ${newId()}::uuid, now())
+      insert into platform.price_move_runs (id, plan_key, to_stripe_price_id, ticket_reference, created_by, driven_by, created_at)
+      values (${run}::uuid, 'starter', 'price_new', 'OPS-1234', ${newId()}::uuid, ${newId()}::uuid, now())
     `;
     await move(await organisation(), { runId: run });
     await expect(move(await organisation(), { runId: newId() })).rejects.toMatchObject({
