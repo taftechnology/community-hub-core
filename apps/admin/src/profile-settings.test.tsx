@@ -369,16 +369,18 @@ describe("Account menu and Profile Settings", () => {
     expect(calls.filter((c) => c.path === "/v1/account/profile/update")).toHaveLength(1);
   });
 
-  it("shows Sign in required when signed out or on 401", async () => {
+  it("sends a signed-out visitor to sign in, and a 401 ends the session with the notice", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
       throw new Error("unexpected fetch");
     });
 
     await router.navigate("/profile");
     render(<Shell />);
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+    expect(await screen.findByRole("heading", { name: "Sign in", level: 1 })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(sessionStorage.getItem("community-hub.return-path")).toBe("/profile");
     expect(fetchSpy).not.toHaveBeenCalled();
+    sessionStorage.clear();
 
     cleanup();
     vi.restoreAllMocks();
@@ -389,7 +391,9 @@ describe("Account menu and Profile Settings", () => {
     await router.navigate("/profile");
     render(<Shell />);
     await communitiesLoaded();
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
+    expect(await screen.findByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(router.state.location.search).toBe("?signout=ended");
   });
 
   it("keeps the dialog open with error and keeps tokens on network failure during end-all", async () => {

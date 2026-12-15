@@ -13,6 +13,7 @@ import { labels } from "./labels";
 import { HelpSupportPage } from "./help-support";
 import { PeopleAccessProvider, usePeopleAccess } from "./people-access";
 import { ProfileSettingsPage } from "./profile-settings";
+import { type ShellPath, SHELL_PATHS } from "./routes";
 import { ScreenTitle } from "./screen-title";
 import { SecurityPage } from "./security";
 import { ShellLayout } from "./shell-layout";
@@ -106,6 +107,39 @@ export function SignInLayout() {
   );
 }
 
+// The element for each shell path. Keyed by the one list in routes.ts, so a path cannot be served
+// without being known to the return-path check, nor listed without a screen.
+const SHELL_ELEMENTS: Record<ShellPath, ReactNode> = {
+  "/": <IndexPage />,
+  "/profile": <ProfileSettingsPage />,
+  "/help": (
+    <SupportGate>
+      <HelpSupportPage />
+    </SupportGate>
+  ),
+  "/help/:id": (
+    <SupportGate>
+      <SupportRequestPage />
+    </SupportGate>
+  ),
+  "/settings/general": <GeneralSettingsPage />,
+  "/settings/users": <UsersRolesPage />,
+  "/settings/security": <SecurityPage />,
+  "/settings/modules": <ModuleTogglesPage />,
+  "/contacts": <AllContactsPage />,
+  "/groups": <GroupsPage />,
+  "/groups/:id": <GroupPage />,
+  "/family-records": <FamilyRecordsPage />,
+  "/engagement/service-times": <ServiceTimesPage />,
+  "/engagement/bulletins": <BulletinsPage />,
+  "/engagement/events": <EventsPage />,
+  "/engagement/notices": <NoticesPage />,
+  "/giving/campaigns": <CampaignsPage />,
+  "/giving/donations": <DonationsPage />,
+  "/giving/finance": <FinancePage />,
+  "/giving/settings": <GivingSettingsPage />,
+};
+
 export const router = createBrowserRouter([
   {
     path: "/sign-in",
@@ -114,42 +148,11 @@ export const router = createBrowserRouter([
   {
     path: "/",
     element: <ShellLayout />,
-    children: [
-      { index: true, element: <IndexPage /> },
-      { path: "profile", element: <ProfileSettingsPage /> },
-      {
-        path: "help",
-        element: (
-          <SupportGate>
-            <HelpSupportPage />
-          </SupportGate>
-        ),
-      },
-      {
-        path: "help/:id",
-        element: (
-          <SupportGate>
-            <SupportRequestPage />
-          </SupportGate>
-        ),
-      },
-      { path: "settings/general", element: <GeneralSettingsPage /> },
-      { path: "settings/users", element: <UsersRolesPage /> },
-      { path: "settings/security", element: <SecurityPage /> },
-      { path: "settings/modules", element: <ModuleTogglesPage /> },
-      { path: "contacts", element: <AllContactsPage /> },
-      { path: "groups", element: <GroupsPage /> },
-      { path: "groups/:id", element: <GroupPage /> },
-      { path: "family-records", element: <FamilyRecordsPage /> },
-      { path: "engagement/service-times", element: <ServiceTimesPage /> },
-      { path: "engagement/bulletins", element: <BulletinsPage /> },
-      { path: "engagement/events", element: <EventsPage /> },
-      { path: "engagement/notices", element: <NoticesPage /> },
-      { path: "giving/campaigns", element: <CampaignsPage /> },
-      { path: "giving/donations", element: <DonationsPage /> },
-      { path: "giving/finance", element: <FinancePage /> },
-      { path: "giving/settings", element: <GivingSettingsPage /> },
-    ],
+    children: SHELL_PATHS.map((path) =>
+      path === "/"
+        ? { index: true, element: SHELL_ELEMENTS[path] }
+        : { path: path.slice(1), element: SHELL_ELEMENTS[path] },
+    ),
   },
 ]);
 

@@ -1,10 +1,16 @@
 import { Alert, Button, Field, Input } from "@community-hub/ui";
 import { type FormEvent, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { Navigate, useLocation, useNavigate } from "react-router";
 
 import { useCommunity } from "./community";
-import { directoryOrigins, storeAccessToken, storeSignOutHandle } from "./directory";
+import {
+  directoryOrigins,
+  readAccessToken,
+  storeAccessToken,
+  storeSignOutHandle,
+} from "./directory";
 import { getInviteToken } from "./invite-token";
+import { takeReturnPath } from "./return-path";
 import {
   hasWebAuthn,
   MESSAGES,
@@ -42,7 +48,18 @@ export function SignInPage() {
   const unconfirmed = searchParams.get("signout") === "unconfirmed";
   const everywhere = searchParams.get("signout") === "everywhere";
   const expired = searchParams.get("signout") === "expired";
+  const ended = searchParams.get("signout") === "ended";
   const showPasskey = !passkeyGone && hasWebAuthn();
+  // Decided once, when the page opens: the steps below store the token mid-flow, and the page must
+  // not send the person away before `finish` has chosen where they land. A page asked to show a
+  // sign-out notice always shows the form.
+  const [alreadySignedIn] = useState(
+    () => readAccessToken() !== null && !new URLSearchParams(location.search).has("signout"),
+  );
+
+  if (alreadySignedIn) {
+    return <Navigate to={getInviteToken() === undefined ? "/settings/users" : "/"} replace />;
+  }
 
   if (origins === undefined) {
     return <p>Directory unavailable</p>;
@@ -73,8 +90,11 @@ export function SignInPage() {
     storeAccessToken(token);
     storeSignOutHandle(token);
     refresh();
-    // A person holding an invitation token goes to the accept screen, which is the index route.
-    await navigate(getInviteToken() === undefined ? "/settings/users" : "/");
+    // The remembered page is always taken, so it is gone whichever page is chosen. A person
+    // holding an invitation token goes to the accept screen, which is the index route; otherwise
+    // the page they asked for, if it is one of the admin's; otherwise Users and Roles.
+    const asked = takeReturnPath();
+    await navigate(getInviteToken() === undefined ? (asked ?? "/settings/users") : "/");
   }
 
   function leaveFlow(message: string | undefined): void {
@@ -184,6 +204,7 @@ export function SignInPage() {
           choose Sign out of all devices.
         </Alert>
       ) : null}
+      {ended ? <Alert live="polite">Your session ended. Sign in again to carry on.</Alert> : null}
       <NoticeAlert notice={notice} />
       <form
         className="grid gap-4"

@@ -112,10 +112,10 @@ export function AcceptInvitation() {
         return;
       }
       if (response.status === 401) {
+        // The session ended: the shell sends the person to sign in, and the invitation is kept.
         if (alive.current) {
           setPhase("idle");
         }
-        await navigate("/sign-in", { replace: true });
         return;
       }
       const outcome = await readOutcome(response);

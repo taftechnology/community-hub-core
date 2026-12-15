@@ -12,13 +12,14 @@ import {
   type Theme,
 } from "@community-hub/ui";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
-import { Link, Outlet, useLocation } from "react-router";
+import { Link, Navigate, Outlet, useLocation } from "react-router";
 
 import { postNoStore } from "./api";
 import { BillingBanner } from "./billing-banner";
 import { CommunityMenu, CommunityStateScreen, useCommunity } from "./community";
 import { readAccessToken, readSignOutHandle } from "./directory";
 import { getInviteToken } from "./invite-token";
+import { rememberReturnPath } from "./return-path";
 import { findActiveId, useSidebarItems } from "./nav";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitleProvider, useScreenTitleContext } from "./screen-title";
@@ -61,6 +62,15 @@ const ACCOUNT_MENU_ITEMS = [{ href: "/profile", label: "Profile Settings" }] as 
 // is a community to work in and the service says the feature is switched on.
 const HELP_MENU_ITEM = { href: "/help", label: "Help & Support" } as const;
 
+// Remembers the page that was asked for (its path only) and goes to sign-in, replacing the history
+// entry so Back does not return to a page that cannot be shown.
+function SignedOutRedirect({ pathname, ended }: { pathname: string; ended: boolean }) {
+  useEffect(() => {
+    rememberReturnPath(pathname);
+  }, [pathname]);
+  return <Navigate to={ended ? "/sign-in?signout=ended" : "/sign-in"} replace />;
+}
+
 function ShellLayoutInner() {
   const context = useScreenTitleContext();
   if (!context) {
@@ -71,7 +81,7 @@ function ShellLayoutInner() {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const location = useLocation();
   const { items: allItems, footer: allFooter } = useSidebarItems();
-  const { status, label, communities } = useCommunity();
+  const { status, reason, label, communities } = useCommunity();
   const { access, loaded: accessLoaded } = usePeopleAccess();
   // Until there is a community to work in, the sidebar has no items and the content area says why.
   const waiting = status === "loading" || status === "empty" || status === "error";
@@ -164,6 +174,13 @@ function ShellLayoutInner() {
     } finally {
       signingOutRef.current = false;
     }
+  }
+
+  // A signed-out visitor goes to sign in, and comes back to this page afterwards. Every hook above
+  // has run, so the hook order is the same on every render. Nothing below renders, so no screen
+  // asks the service for anything.
+  if (status === "signed-out") {
+    return <SignedOutRedirect pathname={location.pathname} ended={reason === "ended"} />;
   }
 
   const sidebar = (

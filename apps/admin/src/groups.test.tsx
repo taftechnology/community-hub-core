@@ -1330,7 +1330,10 @@ describe("Groups sign-in guard", () => {
     mockApi();
     await showGroups();
 
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Sign in", level: 1 })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(sessionStorage.getItem("community-hub.return-path")).toBe("/groups");
+    expect(screen.queryByText("Sign in required")).toBeNull();
     await act(async () => {});
   });
 });

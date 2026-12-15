@@ -10,8 +10,8 @@ import {
 } from "react";
 import { useNavigate } from "react-router";
 
-import { post } from "./api";
-import { readAccessToken } from "./directory";
+import { onSessionEnded, post } from "./api";
+import { clearAccessToken, clearSignOutHandle, readAccessToken } from "./directory";
 import { ScreenTitle, useScreenTitleContext } from "./screen-title";
 import { signOut } from "./sign-out";
 
@@ -33,6 +33,9 @@ type CommunityContextValue = {
   communityId: string;
   communities: readonly CommunityItem[];
   status: CommunityStatus;
+  // Why the status is `signed-out`: "ended" when a session that was in use stopped being accepted,
+  // nothing when there never was one in this tab.
+  reason?: "ended";
   version: number;
   // Chooses a listed community by id; an id that is not listed does nothing.
   select: (id: string) => void;
@@ -121,6 +124,7 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<CommunityStatus>(() =>
     hasToken() ? "loading" : "signed-out",
   );
+  const [reason, setReason] = useState<"ended" | undefined>(undefined);
   const [communities, setCommunities] = useState<readonly CommunityItem[]>([]);
   const [selectedId, setSelectedId] = useState("");
   const [version, setVersion] = useState(0);
@@ -132,6 +136,21 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
     selectedRef.current = id;
     setSelectedId(id);
   }, []);
+
+  // A data call was answered 401 while a session was in use: the tab's token and sign-out handle go
+  // (no server call, the session has already ended) and the shell becomes signed out with the reason,
+  // so the guard sends the person to sign in. A list call still in flight is made out of date.
+  const endSession = useCallback(() => {
+    generation.current += 1;
+    clearAccessToken();
+    clearSignOutHandle();
+    setReason("ended");
+    setStatus("signed-out");
+    setCommunities([]);
+    choose("");
+  }, [choose]);
+
+  useEffect(() => onSessionEnded(endSession), [endSession]);
 
   // Every answer is checked against the call that is current now: a newer call, or a sign-out,
   // makes an older answer (its status, its body, or its failure) a no-op.
@@ -145,10 +164,12 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
         choose("");
         return;
       }
+      setReason(undefined);
       setStatus((previous) =>
         previous === "ready" || previous === "empty" ? previous : "loading",
       );
-      const response = await post(LIST_PATH, {});
+      // The 401 of this call is handled below, once it is known that the answer is still current.
+      const response = await post(LIST_PATH, {}, { announce: false });
       if (!isCurrent()) {
         return;
       }
@@ -157,10 +178,7 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (response.status === 401) {
-        setStatus("signed-out");
-        setCommunities([]);
-        choose("");
-        void signOut();
+        endSession();
         return;
       }
       if (response.status !== 200) {
@@ -197,7 +215,7 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
         setStatus("error");
       }
     },
-    [choose],
+    [choose, endSession],
   );
 
   useEffect(() => {
@@ -240,6 +258,7 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
         communityId: selected?.id ?? "",
         communities,
         status,
+        ...(reason === undefined ? {} : { reason }),
         version,
         select,
         setSlug,

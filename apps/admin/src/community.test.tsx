@@ -379,6 +379,7 @@ describe("Community list call", () => {
 
   it("b2 pin 29d: a 401 that arrives after a newer answer does not sign out", async () => {
     otherRoutes();
+    sessionStorage.setItem("community-hub.access-token", "pin29d-" + "token");
     const list = installCommunitiesList([CATHEDRAL]);
     const first = controlled<Response>();
     list.queue.push(() => first.promise);
@@ -392,6 +393,7 @@ describe("Community list call", () => {
     await list.settled();
 
     expect(signOut).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("community-hub.access-token")).toBe("pin29d-" + "token");
     expect(text("status")).toBe("ready");
   });
 });
@@ -789,16 +791,25 @@ describe("Admin shell and the user's communities", () => {
     expect(list.calls).toHaveLength(3);
   });
 
-  it("signs the user out on a 401", async () => {
+  it("ends the session on a 401: the person is sent to sign in with the notice, and no sign-out call is made", async () => {
     otherRoutes();
     const list = installCommunitiesList([MARY]);
     list.queue.push(() => json(401, {}));
+    sessionStorage.setItem("community-hub.signout-handle", "handle-" + "1");
 
-    await showShell();
+    const { router } = await showShell();
     await list.settled();
 
-    expect(signOut).toHaveBeenCalledTimes(1);
+    expect(signOut).not.toHaveBeenCalled();
     expect(list.calls).toHaveLength(1);
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/sign-in");
+    });
+    expect(router.state.location.search).toBe("?signout=ended");
+    expect(screen.getByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+    expect(sessionStorage.getItem("community-hub.access-token")).toBeNull();
+    expect(sessionStorage.getItem("community-hub.signout-handle")).toBeNull();
+    expect(sessionStorage.getItem("community-hub.return-path")).toBe("/");
   });
 
   it("has no text field for the community", async () => {

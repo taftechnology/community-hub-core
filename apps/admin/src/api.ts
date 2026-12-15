@@ -1,6 +1,32 @@
 import { clearAccessToken, directoryOrigins, readAccessToken } from "./directory";
 import { markCommunitySuspended } from "./suspended-communities";
 
+// The shell is told when a data call is answered 401, so it can end the session in one place and
+// send the person to sign in. A plain subscribe function, not an event bus: the community provider
+// is the only listener.
+type SessionEndedListener = () => void;
+const sessionEndedListeners = new Set<SessionEndedListener>();
+
+export function onSessionEnded(listener: SessionEndedListener): () => void {
+  sessionEndedListeners.add(listener);
+  return () => {
+    sessionEndedListeners.delete(listener);
+  };
+}
+
+// The session is over as far as this tab is concerned: the token goes and the shell is told. For the
+// code that decides this itself (the Security screen's factor list), and the path `send` uses.
+export function endSession(): void {
+  clearAccessToken();
+  notifySessionEnded();
+}
+
+function notifySessionEnded(): void {
+  for (const listener of [...sessionEndedListeners]) {
+    listener();
+  }
+}
+
 export type BillingState = "invoiced" | "none" | "ok" | "retrying" | "grace" | "read_only";
 
 export type BillingStatus = {
@@ -182,10 +208,16 @@ async function noteSuspension(response: Response, body: unknown): Promise<void> 
   }
 }
 
+// `announce: false` leaves a 401 to the caller, for the one caller that decides for itself whether
+// the answer still counts (the community list, which drops an answer that a newer call has
+// replaced, and ends the session itself when the answer is current): nothing is cleared here.
+type SendOptions = { announce?: boolean };
+
 async function send(
   path: string,
   body: unknown,
   extra: RequestInit,
+  options: SendOptions = {},
 ): Promise<Response | "unavailable"> {
   const origins = directoryOrigins();
   const token = readAccessToken();
@@ -202,8 +234,10 @@ async function send(
       body: JSON.stringify(body),
       ...extra,
     });
-    if (response.status === 401) {
-      clearAccessToken();
+    // Only while the tab still holds the token this call sent: an answer to a call from an earlier
+    // session must not end a newer one.
+    if (response.status === 401 && options.announce !== false && readAccessToken() === token) {
+      endSession();
     }
     if (response.status === 423) {
       await noteSuspension(response, body);
@@ -214,8 +248,12 @@ async function send(
   }
 }
 
-export async function post(path: string, body: unknown): Promise<Response | "unavailable"> {
-  return send(path, body, {});
+export async function post(
+  path: string,
+  body: unknown,
+  options?: SendOptions,
+): Promise<Response | "unavailable"> {
+  return send(path, body, {}, options);
 }
 
 // The same call, told not to use or fill any cache.

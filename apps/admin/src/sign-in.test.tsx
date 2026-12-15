@@ -2,6 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import axe from "axe-core";
 import { afterEach, beforeEach, type Mock } from "vitest";
 
+import { clearInviteToken, setInviteToken } from "./invite-token";
 import { router, Shell } from "./shell";
 import { installCommunitiesList } from "./test-support/communities-list";
 
@@ -725,4 +726,175 @@ it("shows the expired signout notice when ?signout=expired is present, with axe"
   expect(screen.queryByRole("alert")).toBeNull();
   const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
   expect(resultIds(results, "violations")).toEqual([]);
+});
+
+describe("landing after sign-in", () => {
+  const RETURN_PATH = "community-hub.return-path";
+
+  function installEmailCodeFetch(): void {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/v1/auth/email-otp/start")) {
+        return new Response(null, { status: 200 });
+      }
+      if (url.endsWith("/v1/auth/email-otp/verify")) {
+        return preSessionAnswer();
+      }
+      if (url.endsWith("/v1/auth/second-factor/verify")) {
+        return adminSessionAnswer();
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    installCommunitiesList(["parish"]);
+  }
+
+  async function signInByEmailCode(): Promise<void> {
+    await showSignIn();
+    fireEvent.change(screen.getByRole("textbox", { name: "Email" }), { target: { value: EMAIL } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    fireEvent.change(screen.getByRole("textbox", { name: "Code" }), { target: { value: CODE } });
+    fireEvent.click(screen.getByRole("button", { name: "Verify" }));
+    await completeSecondStep();
+  }
+
+  afterEach(() => {
+    clearInviteToken();
+  });
+
+  it("lands on the remembered page after an email-code sign-in, and forgets it", async () => {
+    installEmailCodeFetch();
+    sessionStorage.setItem(RETURN_PATH, "/contacts");
+    await signInByEmailCode();
+
+    expect(await screen.findByRole("heading", { name: "All Contacts" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/contacts");
+    expect(sessionStorage.getItem(RETURN_PATH)).toBeNull();
+  });
+
+  it("lands on the remembered page after a passkey sign-in", async () => {
+    const { get } = stubWebAuthn();
+    get.mockResolvedValue({
+      id: "ignored",
+      type: "public-key",
+      rawId: buffer(1, 2, 3),
+      response: {
+        clientDataJSON: buffer(4, 5),
+        authenticatorData: buffer(6, 7, 8),
+        signature: buffer(9),
+        userHandle: null,
+      },
+    });
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/v1/auth/passkey/authenticate/options")) {
+        return new Response(
+          JSON.stringify({
+            challenge: b64u(1, 1, 2, 3),
+            rpId: RP_ID,
+            userVerification: "required",
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      }
+      if (url.endsWith("/v1/auth/passkey/authenticate/verify")) {
+        return adminSessionAnswer();
+      }
+      throw new Error(`unexpected ${url}`);
+    });
+    installCommunitiesList(["parish"]);
+    sessionStorage.setItem(RETURN_PATH, "/contacts");
+    await showSignIn();
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Sign in with a passkey" }));
+    });
+
+    expect(await screen.findByRole("heading", { name: "All Contacts" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/contacts");
+    expect(sessionStorage.getItem(RETURN_PATH)).toBeNull();
+  });
+
+  it("ignores a remembered address that is not a page of the admin", async () => {
+    installEmailCodeFetch();
+    sessionStorage.setItem(RETURN_PATH, "//evil.example");
+    await signInByEmailCode();
+
+    expect(await screen.findByRole("heading", { name: "Users & Roles" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/settings/users");
+    expect(sessionStorage.getItem(RETURN_PATH)).toBeNull();
+  });
+
+  it("lands on / with an invitation held, and forgets the remembered page", async () => {
+    installEmailCodeFetch();
+    setInviteToken("invite-" + "token-1");
+    sessionStorage.setItem(RETURN_PATH, "/contacts");
+    await signInByEmailCode();
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/");
+    });
+    expect(sessionStorage.getItem(RETURN_PATH)).toBeNull();
+  });
+
+  it("lands on Users and Roles when nothing is remembered", async () => {
+    installEmailCodeFetch();
+    await signInByEmailCode();
+
+    expect(await screen.findByRole("heading", { name: "Users & Roles" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/settings/users");
+    expect(sessionStorage.getItem(RETURN_PATH)).toBeNull();
+  });
+});
+
+describe("a person who is already signed in", () => {
+  afterEach(() => {
+    clearInviteToken();
+  });
+
+  function stubShellCalls(): void {
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response("{}", { status: 404 }),
+    );
+    installCommunitiesList(["parish"]);
+  }
+
+  it("is sent to Users and Roles when /sign-in opens with a token", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    stubShellCalls();
+    await showSignIn();
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/settings/users");
+    });
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(screen.queryByRole("textbox", { name: "Email" })).toBeNull();
+  });
+
+  it("is sent to / when an invitation is held", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    setInviteToken("invite-" + "token-2");
+    stubShellCalls();
+    await showSignIn();
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/");
+    });
+  });
+
+  it("stays on the sign-in form with ?signout=ended and no token", async () => {
+    await router.navigate("/sign-in?signout=ended");
+    render(<Shell />);
+
+    expect(await screen.findByRole("textbox", { name: "Email" })).toBeTruthy();
+    expect(screen.getByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+  });
+
+  it("stays on the sign-in form when a signout notice is asked for, even with a token", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    await router.navigate("/sign-in?signout=everywhere");
+    render(<Shell />);
+
+    expect(await screen.findByRole("textbox", { name: "Email" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+  });
 });

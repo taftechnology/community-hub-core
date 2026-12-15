@@ -486,29 +486,30 @@ describe("Settings → Security: the list", () => {
     expect(sessionStorage.length).toBe(2);
   });
 
-  it("asks to sign in when there is no token, and calls nothing", async () => {
+  it("sends a signed-out visitor to sign in and calls nothing", async () => {
     const calls = installFetch({});
     await showSecurity(null);
 
-    expect(await screen.findByRole("heading", { name: "Security", level: 1 })).toBeTruthy();
-    expect(screen.getByText("Sign in required")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+    expect(await screen.findByRole("heading", { name: "Sign in", level: 1 })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(sessionStorage.getItem("community-hub.return-path")).toBe("/settings/security");
+    expect(screen.queryByText("Sign in required")).toBeNull();
     expect(calls).toHaveLength(0);
     expect(
       screen.queryByRole("button", { name: /authenticator app|passkey|backup codes/i }),
     ).toBeNull();
   });
 
-  it("a signed-out answer clears the token and asks to sign in", async () => {
+  it("a signed-out answer ends the session and sends the person to sign in", async () => {
     const calls = installFetch({ [LIST]: () => status(401) });
     await showSecurity();
 
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+    expect(await screen.findByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(router.state.location.search).toBe("?signout=ended");
+    expect(sessionStorage.getItem("community-hub.return-path")).toBe("/settings/security");
     expect(sessionStorage.getItem(ACCESS_KEY)).toBeNull();
     expect(sequence(calls)).toEqual([LIST]);
-    expect(screen.queryByRole("alert")).toBeNull();
-    await expectNoAxeViolations();
   });
 
   it("a list that cannot be read says so and can be asked for again", async () => {
@@ -798,8 +799,8 @@ describe("Settings → Security: confirming it's you", () => {
     await type("Authenticator code", TOTP_CODE);
     await press("Confirm");
 
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+    expect(await screen.findByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
     expect(screen.queryByText(MESSAGE.wrong)).toBeNull();
     expect(sessionStorage.getItem(ACCESS_KEY)).toBeNull();
     expect(sequence(calls)).toEqual([LIST, FRESH, LIST]);
@@ -1233,7 +1234,8 @@ describe("Settings → Security: the authenticator app", () => {
     await showSecurity();
     await press("Replace authenticator app");
 
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
+    expect(await screen.findByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
     expect(sessionStorage.getItem(ACCESS_KEY)).toBeNull();
     expect(screen.queryByRole("img")).toBeNull();
   });
