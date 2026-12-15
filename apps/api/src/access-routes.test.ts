@@ -459,6 +459,9 @@ describe("access routes", () => {
       "giving.refund",
       "giving.export",
       "giving.settings",
+      "forms.manage",
+      "enquiries.view",
+      "enquiries.export",
     ]);
     expect(body.grants).toEqual([
       {
@@ -1054,6 +1057,62 @@ describe("access routes", () => {
       }
     });
 
+    it("reports the three forms permissions per built-in role: all three for the admin roles, forms.manage alone for content_editor, none for staff", async () => {
+      const expected: Record<string, readonly [boolean, boolean, boolean]> = {
+        org_owner: [true, true, true],
+        org_admin: [true, true, true],
+        community_admin: [true, true, true],
+        content_editor: [true, false, false],
+        staff: [false, false, false],
+        member: [false, false, false],
+      };
+      for (const [roleKey, [manage, view, exportKey]] of Object.entries(expected)) {
+        const held = new Set(bundle(roleKey) ?? []);
+        access.holdsAnyGrant.mockResolvedValueOnce(true);
+        access.holdsPermission.mockImplementation(
+          async (_tx: unknown, _userId: string, perm: string) => held.has(perm),
+        );
+        const res = await route("/v1/access/capabilities").handle(
+          request(
+            "/v1/access/capabilities",
+            API_HOSTNAME,
+            { communitySlug: "parish" },
+            `Bearer ${TOKEN}`,
+          ),
+        );
+        expect(res.status, roleKey).toBe(200);
+        const data = (await res.json()) as CapabilitiesResponse;
+        expect(data.permissions["forms.manage"], roleKey).toBe(manage);
+        expect(data.permissions["enquiries.view"], roleKey).toBe(view);
+        expect(data.permissions["enquiries.export"], roleKey).toBe(exportKey);
+      }
+    });
+
+    it("reports module.forms from the entitlement check, asked for under that key", async () => {
+      access.holdsAnyGrant.mockResolvedValueOnce(true);
+      access.holdsPermission.mockResolvedValue(true);
+      entitlementGuard.checkEntitlement.mockImplementation(
+        async (_deps: unknown, _scope: unknown, key: string) => key === "module.forms",
+      );
+      const res = await route("/v1/access/capabilities").handle(
+        request(
+          "/v1/access/capabilities",
+          API_HOSTNAME,
+          { communitySlug: "parish" },
+          `Bearer ${TOKEN}`,
+        ),
+      );
+      expect(res.status).toBe(200);
+      const data = (await res.json()) as CapabilitiesResponse;
+      expect(data.entitlements["module.forms"]).toBe(true);
+      expect(data.entitlements["module.giving"]).toBe(false);
+      expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
+        expect.anything(),
+        { orgId: ORG, communityId: COMMUNITY },
+        "module.forms",
+      );
+    });
+
     it("returns 200 with all permissions and entitlements when caller has grants", async () => {
       access.holdsAnyGrant.mockResolvedValueOnce(true);
       access.holdsPermission.mockResolvedValue(true);
@@ -1090,6 +1149,9 @@ describe("access routes", () => {
           "giving.refund": true,
           "giving.export": true,
           "giving.settings": true,
+          "forms.manage": true,
+          "enquiries.view": true,
+          "enquiries.export": true,
         },
         entitlements: {
           "people.directory": true,
@@ -1097,6 +1159,7 @@ describe("access routes", () => {
           "module.engagement": true,
           "groups.basic": true,
           "module.giving": true,
+          "module.forms": true,
         },
         roles: { communityAdmin: true, orgOwner: true, orgAdmin: false },
         suspended: false,
@@ -1305,6 +1368,9 @@ describe("access routes", () => {
         "giving.refund": false,
         "giving.export": false,
         "giving.settings": false,
+        "forms.manage": false,
+        "enquiries.view": false,
+        "enquiries.export": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
@@ -1312,6 +1378,7 @@ describe("access routes", () => {
         "module.engagement": true,
         "groups.basic": true,
         "module.giving": true,
+        "module.forms": true,
       });
       expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
         expect.anything(),
@@ -1412,6 +1479,9 @@ describe("access routes", () => {
         "giving.refund": false,
         "giving.export": false,
         "giving.settings": false,
+        "forms.manage": false,
+        "enquiries.view": false,
+        "enquiries.export": false,
       });
 
       // only people.manage
@@ -1445,6 +1515,9 @@ describe("access routes", () => {
         "giving.refund": false,
         "giving.export": false,
         "giving.settings": false,
+        "forms.manage": false,
+        "enquiries.view": false,
+        "enquiries.export": false,
       });
 
       // only people.restricted.read
@@ -1478,6 +1551,9 @@ describe("access routes", () => {
         "giving.refund": false,
         "giving.export": false,
         "giving.settings": false,
+        "forms.manage": false,
+        "enquiries.view": false,
+        "enquiries.export": false,
       });
 
       // only service_times.manage
@@ -1511,6 +1587,9 @@ describe("access routes", () => {
         "giving.refund": false,
         "giving.export": false,
         "giving.settings": false,
+        "forms.manage": false,
+        "enquiries.view": false,
+        "enquiries.export": false,
       });
 
       // only people.delete
@@ -1544,6 +1623,9 @@ describe("access routes", () => {
         "giving.refund": false,
         "giving.export": false,
         "giving.settings": false,
+        "forms.manage": false,
+        "enquiries.view": false,
+        "enquiries.export": false,
       });
 
       // only groups.manage
@@ -1577,6 +1659,9 @@ describe("access routes", () => {
         "giving.refund": false,
         "giving.export": false,
         "giving.settings": false,
+        "forms.manage": false,
+        "enquiries.view": false,
+        "enquiries.export": false,
       });
 
       // only groups.export
@@ -1610,6 +1695,9 @@ describe("access routes", () => {
         "giving.refund": false,
         "giving.export": false,
         "giving.settings": false,
+        "forms.manage": false,
+        "enquiries.view": false,
+        "enquiries.export": false,
       });
 
       // only notices.manage (a content editor), then only notices.approve
@@ -1644,6 +1732,9 @@ describe("access routes", () => {
           "giving.refund": false,
           "giving.export": false,
           "giving.settings": false,
+          "forms.manage": false,
+          "enquiries.view": false,
+          "enquiries.export": false,
         });
       }
 
@@ -1678,6 +1769,9 @@ describe("access routes", () => {
         "giving.refund": false,
         "giving.export": false,
         "giving.settings": false,
+        "forms.manage": false,
+        "enquiries.view": false,
+        "enquiries.export": false,
       });
 
       // Entitlements toggles
@@ -1701,6 +1795,7 @@ describe("access routes", () => {
         "module.engagement": false,
         "groups.basic": false,
         "module.giving": false,
+        "module.forms": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1722,6 +1817,7 @@ describe("access routes", () => {
         "module.engagement": false,
         "groups.basic": false,
         "module.giving": false,
+        "module.forms": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1743,6 +1839,7 @@ describe("access routes", () => {
         "module.engagement": true,
         "groups.basic": false,
         "module.giving": false,
+        "module.forms": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1764,6 +1861,7 @@ describe("access routes", () => {
         "module.engagement": false,
         "groups.basic": true,
         "module.giving": false,
+        "module.forms": false,
       });
 
       entitlementGuard.checkEntitlement.mockImplementation(
@@ -1784,6 +1882,7 @@ describe("access routes", () => {
         "module.engagement": false,
         "groups.basic": false,
         "module.giving": true,
+        "module.forms": false,
       });
       expect(entitlementGuard.checkEntitlement).toHaveBeenCalledWith(
         expect.anything(),

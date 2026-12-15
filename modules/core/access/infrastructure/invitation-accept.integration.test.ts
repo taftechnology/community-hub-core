@@ -2648,7 +2648,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
     });
   });
 
-  it("pin 24: an invitation to community_admin is void on acceptance when the inviter is Community Admin only in another community, even with all 22 catalogue permissions here", async () => {
+  it("pin 24: an invitation to community_admin is void on acceptance when the inviter is Community Admin only in another community, even with all 25 catalogue permissions here", async () => {
     await withTwoOrgs(async ({ app, orgA, orgB }) => {
       const here = { orgId: orgA.organisationId, communityId: orgA.community1Id };
       const there = { orgId: orgA.organisationId, communityId: orgA.community2Id };
@@ -2658,7 +2658,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       const ownerB = newId();
       const inviter = newId();
 
-      expect(catalogue()).toHaveLength(22);
+      expect(catalogue()).toHaveLength(25);
 
       await runInCommunity(app, here, (tx) =>
         bootstrapOwner(tx, { now: NOW, userId: ownerA, actorUserId: ownerA }),
@@ -2729,7 +2729,7 @@ describe("invitation accept repository integration (pins & behaviour)", () => {
       );
 
       // Revoke the inviter's community_admin grant in `here`; they remain community_admin in `there`
-      // and retain all 22 catalogue permissions in `here` through the custom role.
+      // and retain all 25 catalogue permissions in `here` through the custom role.
       await runInCommunity(app, here, (tx) =>
         revokeRole(tx, {
           now: NOW,

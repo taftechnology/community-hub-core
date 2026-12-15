@@ -34,8 +34,8 @@ describe("permission lists", () => {
     expect(CATALOGUE_PERMISSIONS).toEqual(catalogue());
   });
 
-  it("ends with the Notice Board and Events permissions, then the five Giving permissions, the same sequence as the policy catalogue", () => {
-    expect(CATALOGUE_PERMISSIONS.slice(-8)).toEqual([
+  it("ends with the Notice Board and Events permissions, the five Giving permissions, then the three Forms permissions, the same sequence as the policy catalogue", () => {
+    expect(CATALOGUE_PERMISSIONS.slice(-11)).toEqual([
       "notices.manage",
       "notices.approve",
       "events.manage",
@@ -44,8 +44,20 @@ describe("permission lists", () => {
       "giving.refund",
       "giving.export",
       "giving.settings",
+      "forms.manage",
+      "enquiries.view",
+      "enquiries.export",
     ]);
-    expect(CATALOGUE_PERMISSIONS).toHaveLength(22);
+    expect(CATALOGUE_PERMISSIONS).toHaveLength(25);
+  });
+
+  it("a custom role may hold any subset of the three forms permissions", () => {
+    expect(parsePermissionList(["forms.manage", "enquiries.view", "enquiries.export"])).toEqual([
+      "forms.manage",
+      "enquiries.view",
+      "enquiries.export",
+    ]);
+    expect(parsePermissionList(["enquiries.export"])).toEqual(["enquiries.export"]);
   });
 
   it("pin 18: CATALOGUE_PERMISSIONS includes events.manage and parsePermissionList accepts it", () => {

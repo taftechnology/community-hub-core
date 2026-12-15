@@ -188,6 +188,9 @@ export const CAPABILITIES_PERMISSIONS = [
   "giving.refund",
   "giving.export",
   "giving.settings",
+  "forms.manage",
+  "enquiries.view",
+  "enquiries.export",
 ] as const;
 
 export const CAPABILITIES_ENTITLEMENTS = [
@@ -196,6 +199,7 @@ export const CAPABILITIES_ENTITLEMENTS = [
   "module.engagement",
   "groups.basic",
   "module.giving",
+  "module.forms",
 ] as const;
 
 export type CapabilityPermission = (typeof CAPABILITIES_PERMISSIONS)[number];
@@ -229,6 +233,9 @@ export const capabilitiesResponse = z
         "giving.refund": z.boolean(),
         "giving.export": z.boolean(),
         "giving.settings": z.boolean(),
+        "forms.manage": z.boolean(),
+        "enquiries.view": z.boolean(),
+        "enquiries.export": z.boolean(),
       })
       .strict(),
     entitlements: z
@@ -238,6 +245,7 @@ export const capabilitiesResponse = z
         "module.engagement": z.boolean(),
         "groups.basic": z.boolean(),
         "module.giving": z.boolean(),
+        "module.forms": z.boolean(),
       })
       .strict(),
     roles: z

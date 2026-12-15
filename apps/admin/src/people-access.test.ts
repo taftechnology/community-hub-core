@@ -190,3 +190,39 @@ describe("people-access events key", () => {
     expect(parseAccess(null).permissions["events.manage"]).toBe(false);
   });
 });
+
+describe("people-access forms keys", () => {
+  const PERMISSIONS = ["forms.manage", "enquiries.view", "enquiries.export"] as const;
+
+  it("defaultAccess has the three forms permissions and module.forms as false", () => {
+    for (const key of PERMISSIONS) {
+      expect(defaultAccess.permissions[key], key).toBe(false);
+    }
+    expect(defaultAccess.entitlements["module.forms"]).toBe(false);
+  });
+
+  it("parseAccess reads each forms key only when it is true", () => {
+    for (const key of PERMISSIONS) {
+      expect(parseAccess({ permissions: { [key]: true } }).permissions[key], key).toBe(true);
+      expect(parseAccess({ permissions: { [key]: "true" } }).permissions[key], key).toBe(false);
+      expect(parseAccess({ permissions: { [key]: 1 } }).permissions[key], key).toBe(false);
+    }
+    expect(
+      parseAccess({ entitlements: { "module.forms": true } }).entitlements["module.forms"],
+    ).toBe(true);
+    expect(
+      parseAccess({ entitlements: { "module.forms": "true" } }).entitlements["module.forms"],
+    ).toBe(false);
+  });
+
+  it("an answer that omits the forms keys still parses with them false", () => {
+    const parsed = parseAccess({
+      permissions: { "people.view": true },
+      entitlements: { "module.engagement": true },
+    });
+    for (const key of PERMISSIONS) {
+      expect(parsed.permissions[key], key).toBe(false);
+    }
+    expect(parsed.entitlements["module.forms"]).toBe(false);
+  });
+});
