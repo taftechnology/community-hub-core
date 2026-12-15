@@ -9,7 +9,7 @@ import {
   PLAN_AMOUNTS,
   type Harness,
   type Operator,
-} from "./test-support/ops-billing-harness.js";
+} from "./testing.js";
 
 const SET = `${BILLING}/organisations/special-price/set`;
 const CANCEL = `${BILLING}/organisations/special-price/cancel`;

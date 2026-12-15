@@ -15,12 +15,7 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { billingRoutes } from "./billing-routes.js";
 import { billingWebhookRoutes } from "./billing-webhook.js";
 import type { GateRoute } from "./gate.js";
-import {
-  BILLING,
-  createOpsBillingHarness,
-  type Harness,
-  type Operator,
-} from "./test-support/ops-billing-harness.js";
+import { BILLING, createOpsBillingHarness, type Harness, type Operator } from "./testing.js";
 
 const SET = `${BILLING}/organisations/special-price/set`;
 const FEE = `${BILLING}/organisations/setup-fee/override`;

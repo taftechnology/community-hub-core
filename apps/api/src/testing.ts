@@ -45,12 +45,12 @@ import { setPlanBilling, upsertPlan } from "@community-hub/entitlements";
 import { findOrCreateUserByEmail, type OtpMail } from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 
-import { encodeCbor, type Cbor } from "../../../../modules/core/identity/domain/cbor.js";
-import { createSession } from "../../../../modules/core/identity/infrastructure/session.js";
-import type { Role } from "../checkout.js";
-import { signInWithTotpInProcess } from "./second-factor.js";
-import type { GateRoute } from "../gate.js";
-import { opsRoutes, type OpsDeps } from "../ops-routes.js";
+import { encodeCbor, type Cbor } from "../../../modules/core/identity/domain/cbor.js";
+import { createSession } from "../../../modules/core/identity/infrastructure/session.js";
+import type { Role } from "./checkout.js";
+import { signInWithTotpInProcess } from "./test-support/second-factor.js";
+import type { GateRoute } from "./gate.js";
+import { opsRoutes, type OpsDeps } from "./ops-routes.js";
 
 const KEY_ARN = [
   "arn",
@@ -71,7 +71,7 @@ export const BILLING = "/v1/ops/billing";
 
 const RUNTIME = path.resolve(
   path.dirname(fileURLToPath(import.meta.url)),
-  "../../../../packages/db/test/.runtime.json",
+  "../../../packages/db/test/.runtime.json",
 );
 
 type Runtime = {
