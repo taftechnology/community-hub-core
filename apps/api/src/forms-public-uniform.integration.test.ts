@@ -196,25 +196,36 @@ describe("public forms answer uniformity", { timeout: 120_000 }, () => {
     expect(seen(a.answer)).toEqual(seen(b.answer));
   });
 
-  it("gives the same 201 bytes and headers whether the address is new, held or its contact work fails (pins 64 and 67)", async () => {
-    const email = `sentinel.${newId().slice(-8)}@example.org`;
-    const shape = (answer: Answer) => {
-      const view = seen(answer);
-      return { ...view, body: view.body.replace(/\d{8}-[A-Z0-9]{6}/, "REFERENCE") };
-    };
-    h.state.offsetMs += 7_200_000;
-    const send = () =>
-      h.post(h.body(good, {}, { [good.keys.email]: email }), {
-        origin: "https://parish.example.org",
+  it(
+    "gives the same 201 bytes and headers whether the address is new, held or its contact work fails (pins 64 and 67)",
+    { timeout: 20_000 },
+    async () => {
+      const email = `sentinel.${newId().slice(-8)}@example.org`;
+      const shape = (answer: Answer) => {
+        const view = seen(answer);
+        return { ...view, body: view.body.replace(/\d{8}-[A-Z0-9]{6}/, "REFERENCE") };
+      };
+      h.state.offsetMs += 7_200_000;
+      const send = () =>
+        h.post(h.body(good, {}, { [good.keys.email]: email }), {
+          origin: "https://parish.example.org",
+        });
+      const fresh = shape(await send());
+      // A held address: the contact work is still pending when the answer arrives.
+      let release: () => void = () => undefined;
+      const pending = new Promise<void>((resolve) => {
+        release = resolve;
       });
-    const fresh = shape(await send());
-    const held = shape(await send());
-    h.state.contact = () => Promise.reject(new Error("contact failed"));
-    const failing = shape(await send());
-    h.state.contact = () => Promise.resolve();
-    expect(fresh.status).toBe(201);
-    expect(held).toEqual(fresh);
-    expect(failing).toEqual(fresh);
-    await h.settle();
-  });
+      h.state.contact = () => pending;
+      const held = shape(await send());
+      release();
+      h.state.contact = () => Promise.reject(new Error("contact failed"));
+      const failing = shape(await send());
+      h.state.contact = () => Promise.resolve();
+      expect(fresh.status).toBe(201);
+      expect(held).toEqual(fresh);
+      expect(failing).toEqual(fresh);
+      await h.settle();
+    },
+  );
 });
