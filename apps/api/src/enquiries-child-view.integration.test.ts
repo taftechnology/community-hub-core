@@ -8,6 +8,7 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { createFormsRepository } from "@community-hub/forms";
+import { openChildField } from "@community-hub/forms/child-view";
 import { newId } from "@community-hub/db";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -288,6 +289,31 @@ describe("the Community Admin's View of a child's form field", { timeout: 300_00
         expect(row?.text).not.toContain(value);
       }
     }
+    expect((await rowsOf("forms.child_field.viewed")).length).toBe(viewedBefore);
+  });
+
+  it("review fix: a child's submission gone by the second step writes one ids-only denial row and no value", async () => {
+    const gone = await t.seed(w, {
+      at: CLOCK,
+      child: true,
+      answers: { [w.keys.note]: CHILD_NOTE },
+    });
+    const input = { actorUserId: admin.userId, submissionId: gone.id, fieldKey: w.keys.note };
+    const deps = { access: { allowed: async () => true }, sealer: t.h.sealer };
+    const before = (await rowsOf("forms.permission.denied")).length;
+    const viewedBefore = (await rowsOf("forms.child_field.viewed")).length;
+    // Transaction A found it; it is deleted before transaction B runs.
+    await t.direct`delete from app.form_submissions where id = ${gone.id}::uuid`;
+    const result = await t.inScope(w.scope, (tx) => openChildField(tx, deps, input));
+    expect(result).toEqual({ ok: false, refusal: "not_found" });
+    const denied = await rowsOf("forms.permission.denied");
+    expect(denied.length).toBe(before + 1);
+    expect(denied.at(-1)).toMatchObject({
+      actor_id: admin.userId,
+      purpose: "forms.child_view.field",
+      target_ids: [gone.id],
+    });
+    expect(denied.at(-1)?.text).not.toContain(CHILD_NOTE);
     expect((await rowsOf("forms.child_field.viewed")).length).toBe(viewedBefore);
   });
 

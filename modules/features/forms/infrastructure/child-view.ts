@@ -124,7 +124,9 @@ export async function openChildField(
   const key = await readSubmissionKeyIn(tx, input.submissionId);
   const session = sealed === null || key === null ? null : await deps.sealer.openExisting(tx);
   if (sealed === null || key === null || session === null) {
-    // Deleted, moved or never a child's since the first call: the answer of a submission never there.
+    // Deleted, moved or never a child's since the first call: the answer of a submission never there,
+    // and one ids-only denial row like every other refusal.
+    await finishChildView(tx, input, "denied");
     return { ok: false, refusal: "not_found" };
   }
   const text = await session.openUnderSubmissionKey({
