@@ -11,6 +11,7 @@ import {
 } from "./directory";
 import { getInviteToken } from "./invite-token";
 import { takeReturnPath } from "./return-path";
+import { isSupportSession } from "./support-session";
 import {
   hasWebAuthn,
   MESSAGES,
@@ -58,7 +59,13 @@ export function SignInPage() {
   );
 
   if (alreadySignedIn) {
-    return <Navigate to={getInviteToken() === undefined ? "/settings/users" : "/"} replace />;
+    // An admin session has no Users & Roles screen: it lands on the Dashboard.
+    return (
+      <Navigate
+        to={getInviteToken() === undefined && !isSupportSession() ? "/settings/users" : "/"}
+        replace
+      />
+    );
   }
 
   if (origins === undefined) {

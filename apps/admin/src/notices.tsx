@@ -19,6 +19,7 @@ import {
   StatusBadge,
   Textarea,
 } from "@community-hub/ui";
+import { isSupportSession } from "./support-session.js";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { useCommunity } from "./community";
@@ -759,14 +760,16 @@ export function NoticesPage() {
             Create notice
           </Button>
         ) : null}
-        <Button
-          type="button"
-          variant="outline"
-          disabled={exporting || data === null || data.total === 0}
-          onClick={() => void exportCsv()}
-        >
-          Export CSV
-        </Button>
+        {isSupportSession() ? null : (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={exporting || data === null || data.total === 0}
+            onClick={() => void exportCsv()}
+          >
+            Export CSV
+          </Button>
+        )}
         {canManage && selected.size > 0 ? (
           <Button
             type="button"

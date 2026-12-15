@@ -14,12 +14,14 @@ import {
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { Link, Navigate, Outlet, useLocation } from "react-router";
 
-import { postNoStore } from "./api";
+import { endSupportSession, postNoStore } from "./api";
 import { BillingBanner } from "./billing-banner";
 import { CommunityMenu, CommunityStateScreen, useCommunity } from "./community";
 import { readAccessToken, readSignOutHandle } from "./directory";
 import { getInviteToken } from "./invite-token";
 import { rememberReturnPath } from "./return-path";
+import { SupportBanner, SupportClosedPage } from "./support-banner";
+import { isSupportTab, readSupportSession, SUPPORT_SCREEN_PATHS } from "./support-session";
 import { findActiveId, useSidebarItems } from "./nav";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitleProvider, useScreenTitleContext } from "./screen-title";
@@ -68,6 +70,10 @@ function SignedOutRedirect({ pathname, ended }: { pathname: string; ended: boole
   useEffect(() => {
     rememberReturnPath(pathname);
   }, [pathname]);
+  // An admin session never goes to the staff sign-in page: its own notice is shown instead.
+  if (isSupportTab()) {
+    return null;
+  }
   return <Navigate to={ended ? "/sign-in?signout=ended" : "/sign-in"} replace />;
 }
 
@@ -95,12 +101,14 @@ function ShellLayoutInner() {
   const showHelp = !waiting && accessLoaded !== false && access.supportRequests === true;
   const accountItems = showHelp ? [...ACCOUNT_MENU_ITEMS, HELP_MENU_ITEM] : ACCOUNT_MENU_ITEMS;
   const activeId = findActiveId(items, footer, location.pathname);
-  const signedIn = readSignOutHandle() !== null;
+  // An admin session (ADR 0034): the operator works in one community, as Community Hub support.
+  const support = readSupportSession() !== null;
+  const signedIn = support || readSignOutHandle() !== null;
   const isNarrow = useNarrowViewport();
   const signingOutRef = useRef(false);
   const profileGeneration = useRef(0);
   const [profileState, setProfileState] = useState<ProfileHeaderState>(() =>
-    signedIn && readAccessToken() !== null ? { kind: "loading" } : { kind: "error" },
+    !support && signedIn && readAccessToken() !== null ? { kind: "loading" } : { kind: "error" },
   );
 
   const loadProfile = useCallback(async (keepLoaded: boolean): Promise<void> => {
@@ -138,7 +146,8 @@ function ShellLayoutInner() {
   }, []);
 
   useEffect(() => {
-    if (!signedIn || readAccessToken() === null) {
+    // An operator has no profile in a community, so an admin session makes no profile read.
+    if (support || !signedIn || readAccessToken() === null) {
       setProfileState({ kind: "error" });
       return;
     }
@@ -146,7 +155,7 @@ function ShellLayoutInner() {
     return () => {
       profileGeneration.current += 1;
     };
-  }, [signedIn, loadProfile]);
+  }, [support, signedIn, loadProfile]);
 
   const refreshProfile = useCallback(() => {
     void loadProfile(true);
@@ -170,7 +179,7 @@ function ShellLayoutInner() {
     }
     signingOutRef.current = true;
     try {
-      await signOut();
+      await (support ? endSupportSession() : signOut());
     } finally {
       signingOutRef.current = false;
     }
@@ -189,7 +198,7 @@ function ShellLayoutInner() {
       footer={footer}
       {...(activeId !== undefined ? { activeId } : {})}
       siteTitle="Community Hub"
-      {...(communities.length > 1 ? { switcher: <CommunityMenu /> } : {})}
+      {...(communities.length > 1 && !support ? { switcher: <CommunityMenu /> } : {})}
       {...(!waiting && label !== "" ? { communityName: label } : {})}
       renderLink={(item, props) => (
         <Link to={item.href!} {...props}>
@@ -199,19 +208,20 @@ function ShellLayoutInner() {
     />
   );
 
-  const menuHeader =
-    profileState.kind === "loading" ? (
-      <Skeleton lines={1} className="w-36" />
-    ) : profileState.kind === "ready" ? (
-      <div className="grid gap-0.5">
-        <span className="text-sm font-semibold text-foreground truncate">
-          {profileState.name !== null && profileState.name.trim() !== ""
-            ? profileState.name
-            : "No name set"}
-        </span>
-        <span className="text-xs text-muted-foreground truncate">{profileState.email}</span>
-      </div>
-    ) : undefined;
+  const menuHeader = support ? (
+    <span className="text-sm font-semibold text-foreground">Community Hub support</span>
+  ) : profileState.kind === "loading" ? (
+    <Skeleton lines={1} className="w-36" />
+  ) : profileState.kind === "ready" ? (
+    <div className="grid gap-0.5">
+      <span className="text-sm font-semibold text-foreground truncate">
+        {profileState.name !== null && profileState.name.trim() !== ""
+          ? profileState.name
+          : "No name set"}
+      </span>
+      <span className="text-xs text-muted-foreground truncate">{profileState.email}</span>
+    </div>
+  ) : undefined;
 
   const topBar = (
     <TopBar
@@ -227,7 +237,8 @@ function ShellLayoutInner() {
             signInHref="/sign-in"
             onSignOut={handleSignOut}
             {...(menuHeader !== undefined ? { header: menuHeader } : {})}
-            items={accountItems}
+            items={support ? [] : accountItems}
+            {...(support ? { signOutLabel: "End session" } : {})}
             renderLink={(item, props) => (
               <Link
                 to={item.href}
@@ -259,7 +270,7 @@ function ShellLayoutInner() {
         footer={footer}
         {...(activeId !== undefined ? { activeId } : {})}
         siteTitle="Community Hub"
-        {...(communities.length > 1
+        {...(communities.length > 1 && !support
           ? { switcher: <CommunityMenu onSwitched={() => setDrawerOpen(false)} /> }
           : {})}
         {...(!waiting && label !== "" ? { communityName: label } : {})}
@@ -281,14 +292,20 @@ function ShellLayoutInner() {
   return (
     <AccountProfileContext.Provider value={{ refresh: refreshProfile }}>
       <AppShell sidebar={sidebar} topBar={topBar} drawer={drawer}>
+        {/* On every page of an admin session, whatever the screen is doing. */}
+        {support ? <SupportBanner /> : null}
         {waiting && !showAccept ? (
           <CommunityStateScreen />
         ) : (
           <>
             {/* The accept screen stays mounted when its own answer fills the list. */}
-            {showAccept ? null : <BillingBanner />}
+            {showAccept || support ? null : <BillingBanner />}
             {showAccept ? null : <SuspendedBanner />}
-            <Outlet />
+            {support && !SUPPORT_SCREEN_PATHS.has(location.pathname) ? (
+              <SupportClosedPage />
+            ) : (
+              <Outlet />
+            )}
           </>
         )}
       </AppShell>

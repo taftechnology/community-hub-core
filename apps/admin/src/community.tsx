@@ -10,7 +10,8 @@ import {
 } from "react";
 import { useNavigate } from "react-router";
 
-import { onSessionEnded, post } from "./api";
+import { endSession as endSessionEverywhere, onSessionEnded, post } from "./api";
+import { isSupportSession } from "./support-session";
 import { clearAccessToken, clearSignOutHandle, readAccessToken } from "./directory";
 import { ScreenTitle, useScreenTitleContext } from "./screen-title";
 import { signOut } from "./sign-out";
@@ -178,6 +179,11 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (response.status === 401) {
+        // An admin session ends with its own notice, never the staff sign-in redirect.
+        if (isSupportSession()) {
+          endSessionEverywhere();
+          return;
+        }
         endSession();
         return;
       }

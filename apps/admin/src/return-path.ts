@@ -1,4 +1,5 @@
 import { SHELL_PATHS } from "./routes";
+import { isSupportTab } from "./support-session";
 
 // The page a signed-out visitor asked for, kept for the tab so sign-in can bring them back to it.
 // A pathname only: a query can carry a search term, and personal data never goes in a URL.
@@ -36,6 +37,10 @@ export function isSafeReturnPath(path: string, routes: readonly string[] = SHELL
 }
 
 export function rememberReturnPath(pathname: string): void {
+  // An admin session has no staff sign-in to come back from, so it keeps no page for one.
+  if (isSupportTab()) {
+    return;
+  }
   const end = pathname.search(/[?#]/);
   const path = end === -1 ? pathname : pathname.slice(0, end);
   try {
