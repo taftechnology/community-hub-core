@@ -844,3 +844,57 @@ describe("landing after sign-in", () => {
     expect(sessionStorage.getItem(RETURN_PATH)).toBeNull();
   });
 });
+
+describe("a person who is already signed in", () => {
+  afterEach(() => {
+    clearInviteToken();
+  });
+
+  function stubShellCalls(): void {
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      async () => new Response("{}", { status: 404 }),
+    );
+    installCommunitiesList(["parish"]);
+  }
+
+  it("is sent to Users and Roles when /sign-in opens with a token", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    stubShellCalls();
+    await showSignIn();
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/settings/users");
+    });
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(screen.queryByRole("textbox", { name: "Email" })).toBeNull();
+  });
+
+  it("is sent to / when an invitation is held", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    setInviteToken("invite-" + "token-2");
+    stubShellCalls();
+    await showSignIn();
+
+    await waitFor(() => {
+      expect(router.state.location.pathname).toBe("/");
+    });
+  });
+
+  it("stays on the sign-in form with ?signout=ended and no token", async () => {
+    await router.navigate("/sign-in?signout=ended");
+    render(<Shell />);
+
+    expect(await screen.findByRole("textbox", { name: "Email" })).toBeTruthy();
+    expect(screen.getByText("Your session ended. Sign in again to carry on.")).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+  });
+
+  it("stays on the sign-in form when a signout notice is asked for, even with a token", async () => {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    await router.navigate("/sign-in?signout=everywhere");
+    render(<Shell />);
+
+    expect(await screen.findByRole("textbox", { name: "Email" })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+  });
+});

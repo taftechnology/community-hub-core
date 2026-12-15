@@ -1,9 +1,14 @@
 import { Alert, Button, Field, Input } from "@community-hub/ui";
 import { type FormEvent, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router";
+import { Navigate, useLocation, useNavigate } from "react-router";
 
 import { useCommunity } from "./community";
-import { directoryOrigins, storeAccessToken, storeSignOutHandle } from "./directory";
+import {
+  directoryOrigins,
+  readAccessToken,
+  storeAccessToken,
+  storeSignOutHandle,
+} from "./directory";
 import { getInviteToken } from "./invite-token";
 import { takeReturnPath } from "./return-path";
 import {
@@ -45,6 +50,16 @@ export function SignInPage() {
   const expired = searchParams.get("signout") === "expired";
   const ended = searchParams.get("signout") === "ended";
   const showPasskey = !passkeyGone && hasWebAuthn();
+  // Decided once, when the page opens: the steps below store the token mid-flow, and the page must
+  // not send the person away before `finish` has chosen where they land. A page asked to show a
+  // sign-out notice always shows the form.
+  const [alreadySignedIn] = useState(
+    () => readAccessToken() !== null && !new URLSearchParams(location.search).has("signout"),
+  );
+
+  if (alreadySignedIn) {
+    return <Navigate to={getInviteToken() === undefined ? "/settings/users" : "/"} replace />;
+  }
 
   if (origins === undefined) {
     return <p>Directory unavailable</p>;
