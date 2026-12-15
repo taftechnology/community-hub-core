@@ -59,6 +59,12 @@ const billing = {
   priceAmountMinor: 20_000,
   taxRateCurrent: false,
   setupFeePaidAt: null,
+  specialPricing: null,
+  setupFeeOverride: { amountMinor: null, reason: null },
+  priceMove: null,
+  listPriceMinor: 20_000,
+  onCurrentPrice: true,
+  setupFeePriceMinor: 150_000,
 };
 
 type Deps = ReturnType<typeof stubDeps>;
