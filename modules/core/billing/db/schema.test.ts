@@ -69,3 +69,26 @@ describe("plan prices migration text checks", () => {
     expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
   });
 });
+
+describe("special pricing migration text checks", () => {
+  it("adds the operator event checks as NOT VALID, validates them, grants nothing and touches no app table", () => {
+    const files = readdirSync(DRIZZLE).filter(
+      (name) => name.endsWith("_special_pricing.sql") && /^\d{4}_/.test(name),
+    );
+    expect(files).toHaveLength(1);
+    const sql = readFileSync(path.join(DRIZZLE, files[0]!), "utf8");
+    for (const name of [
+      "operator_events_action",
+      "operator_events_ticket",
+      "operator_events_target_organisation",
+    ]) {
+      expect(sql).toMatch(new RegExp(`ADD CONSTRAINT "${name}" CHECK \\(.*\\) NOT VALID;`));
+      expect(sql).toContain(`VALIDATE CONSTRAINT "${name}";`);
+    }
+    expect(sql).not.toMatch(/\bGRANT\b/i);
+    expect(sql).not.toMatch(/"app"\./i);
+    // expand only: nothing is dropped except the three checks that are replaced
+    expect(sql).not.toMatch(/DROP\s+(TABLE|COLUMN)/i);
+    expect(sql.match(/DROP CONSTRAINT/g)).toHaveLength(3);
+  });
+});

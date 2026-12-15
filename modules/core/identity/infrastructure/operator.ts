@@ -90,9 +90,16 @@ export type PlatformOperatorAction =
   | "entitlements_allocation_remove"
   | "entitlements_allocate_all"
   | "admin_session_started"
-  | "admin_session_ended";
+  | "admin_session_ended"
+  | "special_price_set"
+  | "special_price_cancel"
+  | "special_price_end"
+  | "setup_fee_override"
+  | "price_move"
+  | "price_move_cancel"
+  | "price_move_run";
 
-// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041 and 0043).
+// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041, 0043 and 0045).
 const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
   "organisation_update",
@@ -124,6 +131,13 @@ const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "entitlements_allocate_all",
   "admin_session_started",
   "admin_session_ended",
+  "special_price_set",
+  "special_price_cancel",
+  "special_price_end",
+  "setup_fee_override",
+  "price_move",
+  "price_move_cancel",
+  "price_move_run",
 ]);
 const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -149,6 +163,12 @@ const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperato
   "entitlements_allocate_all",
   "admin_session_started",
   "admin_session_ended",
+  "special_price_set",
+  "special_price_cancel",
+  "special_price_end",
+  "setup_fee_override",
+  "price_move",
+  "price_move_cancel",
 ]);
 const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -192,6 +212,13 @@ const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAct
   "entitlements_allocation_remove",
   "entitlements_allocate_all",
   "admin_session_started",
+  "special_price_set",
+  "special_price_cancel",
+  "special_price_end",
+  "setup_fee_override",
+  "price_move",
+  "price_move_cancel",
+  "price_move_run",
 ]);
 const TICKET_REGEX = /^[A-Za-z0-9-]{3,32}$/;
 // The actions that name one plan, add-on or entitlement key in subject_key (the operator_events_subject_key check).
