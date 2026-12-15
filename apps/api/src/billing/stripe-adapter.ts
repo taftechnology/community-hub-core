@@ -6,6 +6,15 @@ import {
   type CheckoutSessionResult,
   type CheckoutSessionState,
   type CreateCheckoutSessionInput,
+  type CreateCouponInput,
+  type CreateCustomPriceInput,
+  type CreateScheduleInput,
+  type SchedulePhase,
+  type SetSubscriptionDiscountInput,
+  type StripeCoupon,
+  type StripeSchedule,
+  type SubscriptionDiscount,
+  type UpdateSchedulePhasesInput,
   type CreatePlatformPriceInput,
   type CreatePlatformProductInput,
   type CreatePortalSessionInput,
@@ -80,6 +89,33 @@ export interface StripeClient {
       options?: Stripe.RequestOptions,
     ): Promise<Stripe.Subscription>;
   };
+  readonly coupons: {
+    create(
+      params: Stripe.CouponCreateParams,
+      options?: Stripe.RequestOptions,
+    ): Promise<Stripe.Coupon>;
+  };
+  readonly subscriptionSchedules: {
+    create(
+      params: Stripe.SubscriptionScheduleCreateParams,
+      options?: Stripe.RequestOptions,
+    ): Promise<Stripe.SubscriptionSchedule>;
+    retrieve(
+      id: string,
+      params?: Stripe.SubscriptionScheduleRetrieveParams,
+      options?: Stripe.RequestOptions,
+    ): Promise<Stripe.SubscriptionSchedule>;
+    update(
+      id: string,
+      params?: Stripe.SubscriptionScheduleUpdateParams,
+      options?: Stripe.RequestOptions,
+    ): Promise<Stripe.SubscriptionSchedule>;
+    release(
+      id: string,
+      params?: Stripe.SubscriptionScheduleReleaseParams,
+      options?: Stripe.RequestOptions,
+    ): Promise<Stripe.SubscriptionSchedule>;
+  };
   readonly invoices: {
     retrieve(
       id: string,
@@ -136,11 +172,87 @@ export type StripeCallLogFields = {
 
 export interface CreateStripeBillingOptions {
   readonly secret: BillingSecret;
+  // The clock, so a test can say which schedule phases are past. Defaults to the system clock.
+  readonly now?: () => Date;
   readonly clientFor?: (secretKey: string) => StripeClient;
   readonly info?: (fields: StripeCallLogFields) => void;
 }
 
 const PLAN_KEY_TAG = "ch_plan_key";
+// Community Hub's marker on every coupon and schedule it writes. It edits or releases only an
+// object that carries it (spec, "No foreign schedule edits").
+const MANAGED_TAG = "ch_managed";
+const MANAGED_VALUE = "1";
+
+function isManaged(metadata: Stripe.Metadata | null | undefined): boolean {
+  return metadata?.[MANAGED_TAG] === MANAGED_VALUE;
+}
+
+function seconds(date: Date): number {
+  return Math.floor(date.getTime() / 1000);
+}
+
+function idOf(value: string | { readonly id: string } | null | undefined): string | null {
+  if (value === null || value === undefined) {
+    return null;
+  }
+  return typeof value === "string" ? value : value.id;
+}
+
+function mapSchedule(schedule: Stripe.SubscriptionSchedule): StripeSchedule {
+  return {
+    id: schedule.id,
+    chManaged: isManaged(schedule.metadata),
+    phases: schedule.phases.map((phase) => ({
+      startDate: new Date(phase.start_date * 1000),
+      endDate: new Date(phase.end_date * 1000),
+    })),
+  };
+}
+
+// The phase as a write, so a quantity or tax rate change can send the schedule's other phases back
+// unchanged. A phase is written with its Price, quantity, discounts, tax rates, trial end and
+// proration behaviour; nothing Community Hub does not manage is added.
+function phaseParams(
+  phase: Stripe.SubscriptionSchedule.Phase,
+  keepStart: boolean,
+  changes: { readonly quantity?: number; readonly taxRateId?: string },
+  prorationBehavior?: Stripe.SubscriptionScheduleUpdateParams.Phase.ProrationBehavior,
+): Stripe.SubscriptionScheduleUpdateParams.Phase {
+  const taxRates = (phase.default_tax_rates ?? [])
+    .map((rate) => idOf(rate))
+    .filter((id): id is string => id !== null);
+  const discounts = (phase.discounts ?? [])
+    .map((discount) => idOf(discount.coupon))
+    .filter((id): id is string => id !== null);
+  return {
+    ...(keepStart ? { start_date: phase.start_date } : {}),
+    end_date: phase.end_date,
+    items: phase.items.map((item) => ({
+      price: idOf(item.price) ?? "",
+      ...(changes.quantity !== undefined
+        ? { quantity: changes.quantity }
+        : item.quantity !== undefined && item.quantity !== null
+          ? { quantity: item.quantity }
+          : {}),
+    })),
+    ...(changes.taxRateId !== undefined
+      ? { default_tax_rates: [changes.taxRateId] }
+      : taxRates.length > 0
+        ? { default_tax_rates: taxRates }
+        : {}),
+    ...(discounts.length > 0 ? { discounts: discounts.map((coupon) => ({ coupon })) } : {}),
+    ...(phase.trial_end ? { trial_end: phase.trial_end } : {}),
+    ...(prorationBehavior !== undefined
+      ? { proration_behavior: prorationBehavior }
+      : phase.proration_behavior
+        ? {
+            proration_behavior:
+              phase.proration_behavior as Stripe.SubscriptionScheduleUpdateParams.Phase.ProrationBehavior,
+          }
+        : {}),
+  };
+}
 
 function planKeyTagOf(metadata: Stripe.Metadata | null | undefined): string | null {
   const tag = metadata?.[PLAN_KEY_TAG];
@@ -297,11 +409,69 @@ export const rejectingStripeBilling: StripeBilling = {
   async checkoutSessionStatus() {
     throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
   },
+  async createCoupon() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async createCustomPrice() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async createScheduleFromSubscription() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async updateSchedulePhases() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async releaseSchedule() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async setSubscriptionDiscount() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
 };
 
 export function createStripeBilling(options: CreateStripeBillingOptions): StripeBilling {
   const clientFor = options.clientFor ?? defaultStripeClient;
   const info = options.info ?? (() => undefined);
+  const now = options.now ?? (() => new Date());
+
+  // Reads a schedule and refuses one Community Hub did not write.
+  async function managedSchedule(
+    client: StripeClient,
+    scheduleId: string,
+  ): Promise<Stripe.SubscriptionSchedule> {
+    const schedule = await client.subscriptionSchedules.retrieve(scheduleId);
+    if (!isManaged(schedule.metadata)) {
+      throw new BillingUnavailable("STRIPE_SCHEDULE_FOREIGN");
+    }
+    return schedule;
+  }
+
+  // Writes one change to every phase that has not ended, through the schedule, so a later phase
+  // cannot restore the old value. The current phase keeps its start date.
+  async function writeThroughSchedule(
+    client: StripeClient,
+    scheduleId: string,
+    changes: { readonly quantity?: number; readonly taxRateId?: string },
+    prorationBehavior: Stripe.SubscriptionScheduleUpdateParams.Phase.ProrationBehavior | undefined,
+    idempotencyKey: string,
+  ): Promise<void> {
+    const schedule = await managedSchedule(client, scheduleId);
+    const at = seconds(now());
+    const open = schedule.phases.filter((phase) => phase.end_date > at);
+    if (open.length === 0) {
+      throw new BillingUnavailable("STRIPE_API");
+    }
+    await client.subscriptionSchedules.update(
+      scheduleId,
+      {
+        phases: open.map((phase, index) =>
+          phaseParams(phase, index === 0, changes, index === 0 ? prorationBehavior : undefined),
+        ),
+        end_behavior: "release",
+      },
+      { idempotencyKey },
+    );
+  }
 
   async function runStripeCall<T>(fn: (client: StripeClient) => Promise<T>): Promise<T> {
     let secretValues: BillingSecretValues;
@@ -391,9 +561,24 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
 
     async retrieveSubscription(subscriptionId: string): Promise<StripeSubscription> {
       return runStripeCall(async (client) => {
-        const sub = await client.subscriptions.retrieve(subscriptionId);
+        const sub = await client.subscriptions.retrieve(subscriptionId, {
+          expand: ["discounts.source.coupon"],
+        });
         const firstItem = sub.items?.data?.[0];
         const price = firstItem?.price;
+        const discounts: SubscriptionDiscount[] = (sub.discounts ?? []).flatMap((discount) => {
+          if (typeof discount === "string") {
+            // An unexpanded discount cannot be told apart, so it counts as foreign.
+            return [{ couponId: discount, chManaged: false }];
+          }
+          const coupon = discount.source?.coupon;
+          if (coupon === null || coupon === undefined) {
+            return [];
+          }
+          return typeof coupon === "string"
+            ? [{ couponId: coupon, chManaged: false }]
+            : [{ couponId: coupon.id, chManaged: isManaged(coupon.metadata) }];
+        });
         const customerId =
           typeof sub.customer === "string" ? sub.customer : (sub.customer?.id ?? "");
         const taxRate = sub.default_tax_rates?.[0];
@@ -416,6 +601,8 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
           organisationIdMetadata: sub.metadata?.organisation_id ?? null,
           // Read beside the status, never into it: a paused collection leaves the status as is.
           pauseCollection: (sub.pause_collection?.behavior as PauseBehavior | undefined) ?? null,
+          discounts,
+          scheduleId: idOf(sub.schedule),
         };
       });
     },
@@ -464,6 +651,17 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
 
     async updateQuantity(input: UpdateQuantityInput): Promise<void> {
       return runStripeCall(async (client) => {
+        if (input.scheduleId) {
+          await writeThroughSchedule(
+            client,
+            input.scheduleId,
+            { quantity: input.quantity },
+            (input.prorationBehavior ??
+              "create_prorations") as Stripe.SubscriptionScheduleUpdateParams.Phase.ProrationBehavior,
+            input.idempotencyKey,
+          );
+          return;
+        }
         const sub = await client.subscriptions.retrieve(input.subscriptionId);
         const itemId = sub.items?.data?.[0]?.id;
         if (!itemId) {
@@ -483,6 +681,16 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
 
     async updateDefaultTaxRate(input: UpdateDefaultTaxRateInput): Promise<void> {
       return runStripeCall(async (client) => {
+        if (input.scheduleId) {
+          await writeThroughSchedule(
+            client,
+            input.scheduleId,
+            { taxRateId: input.taxRateId },
+            undefined,
+            input.idempotencyKey,
+          );
+          return;
+        }
         await client.subscriptions.update(
           input.subscriptionId,
           {
@@ -638,6 +846,149 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
           default:
             throw new BillingUnavailable("STRIPE_API");
         }
+      });
+    },
+
+    async createCoupon(input: CreateCouponInput): Promise<StripeCoupon> {
+      return runStripeCall(async (client) => {
+        // `applies_to` is always the two plan Products, so the setup fee is never discounted (S8).
+        const created = await client.coupons.create(
+          {
+            name: input.name,
+            applies_to: { products: [...input.productIds] },
+            ...(input.kind === "percent_off"
+              ? { percent_off: input.value }
+              : { amount_off: input.value, currency: "aud" }),
+            duration: input.duration,
+            ...(input.duration === "repeating" && input.months !== undefined
+              ? { duration_in_months: input.months }
+              : {}),
+            metadata: {
+              [MANAGED_TAG]: MANAGED_VALUE,
+              organisation_id: input.organisationId,
+              special_price_id: input.specialPriceId,
+            },
+          },
+          { idempotencyKey: input.idempotencyKey },
+        );
+        return { id: created.id };
+      });
+    },
+
+    async createCustomPrice(input: CreateCustomPriceInput): Promise<StripePrice> {
+      return runStripeCall(async (client) => {
+        // On the plan Product, monthly, tax exclusive, with no lookup key. The tags ADR 0030
+        // requires let `apply.ts` resolve the plan from a custom-price subscription.
+        const created = await client.prices.create(
+          {
+            product: input.productId,
+            currency: "aud",
+            unit_amount: input.amountMinor,
+            recurring: { interval: "month" },
+            tax_behavior: "exclusive",
+            metadata: {
+              [PLAN_KEY_TAG]: input.planKey,
+              [MANAGED_TAG]: MANAGED_VALUE,
+              organisation_id: input.organisationId,
+              special_price_id: input.specialPriceId,
+            },
+          },
+          { idempotencyKey: input.idempotencyKey },
+        );
+        return mapPrice(created);
+      });
+    },
+
+    async createScheduleFromSubscription(input: CreateScheduleInput): Promise<StripeSchedule> {
+      return runStripeCall(async (client) => {
+        // A subscription that already has a schedule is never written over. One of ours, left by
+        // an earlier try that stopped before it was recorded, is handed back.
+        const sub = await client.subscriptions.retrieve(input.subscriptionId);
+        const attached = idOf(sub.schedule);
+        if (attached !== null) {
+          return mapSchedule(await managedSchedule(client, attached));
+        }
+        const created = await client.subscriptionSchedules.create(
+          { from_subscription: input.subscriptionId },
+          { idempotencyKey: input.idempotencyKey },
+        );
+        // Stripe refuses metadata on a schedule created `from_subscription`, so the marker goes in
+        // the update that follows.
+        const marked = await client.subscriptionSchedules.update(
+          created.id,
+          {
+            metadata: {
+              [MANAGED_TAG]: MANAGED_VALUE,
+              organisation_id: input.organisationId,
+              change_id: input.changeId,
+            },
+          },
+          { idempotencyKey: `${input.idempotencyKey}:marker` },
+        );
+        return mapSchedule(marked);
+      });
+    },
+
+    async updateSchedulePhases(input: UpdateSchedulePhasesInput): Promise<StripeSchedule> {
+      return runStripeCall(async (client) => {
+        await managedSchedule(client, input.scheduleId);
+        const updated = await client.subscriptionSchedules.update(
+          input.scheduleId,
+          {
+            // Every boundary is an explicit end date, never a duration.
+            phases: input.phases.map((phase: SchedulePhase) => ({
+              start_date: seconds(phase.startDate),
+              end_date: seconds(phase.endDate),
+              items: [{ price: phase.priceId, quantity: phase.quantity }],
+              ...(phase.taxRateId !== null ? { default_tax_rates: [phase.taxRateId] } : {}),
+              ...(phase.couponId ? { discounts: [{ coupon: phase.couponId }] } : {}),
+              ...(phase.trialEnd ? { trial_end: seconds(phase.trialEnd) } : {}),
+              proration_behavior: phase.prorationBehavior,
+            })),
+            end_behavior: "release",
+            metadata: {
+              [MANAGED_TAG]: MANAGED_VALUE,
+              organisation_id: input.organisationId,
+              change_id: input.changeId,
+            },
+          },
+          { idempotencyKey: input.idempotencyKey },
+        );
+        return mapSchedule(updated);
+      });
+    },
+
+    async releaseSchedule(
+      scheduleId: string,
+      _changeId: string,
+      idempotencyKey: string,
+    ): Promise<void> {
+      return runStripeCall(async (client) => {
+        await managedSchedule(client, scheduleId);
+        await client.subscriptionSchedules.release(scheduleId, {}, { idempotencyKey });
+      });
+    },
+
+    async setSubscriptionDiscount(input: SetSubscriptionDiscountInput): Promise<void> {
+      return runStripeCall(async (client) => {
+        const sub = await client.subscriptions.retrieve(input.subscriptionId, {
+          expand: ["discounts.source.coupon"],
+        });
+        // A discount set outside Community Hub is never replaced or removed.
+        for (const discount of sub.discounts ?? []) {
+          const coupon = typeof discount === "string" ? null : discount.source?.coupon;
+          if (coupon === null || coupon === undefined || typeof coupon === "string") {
+            throw new BillingUnavailable("STRIPE_DISCOUNT_FOREIGN");
+          }
+          if (!isManaged(coupon.metadata)) {
+            throw new BillingUnavailable("STRIPE_DISCOUNT_FOREIGN");
+          }
+        }
+        await client.subscriptions.update(
+          input.subscriptionId,
+          { discounts: input.couponId === null ? "" : [{ coupon: input.couponId }] },
+          { idempotencyKey: input.idempotencyKey },
+        );
       });
     },
 

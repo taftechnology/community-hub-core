@@ -19,6 +19,8 @@ export interface BillingAccount {
   readonly graceUntil: Date | null;
   readonly taxRateId: string | null;
   readonly syncedAt: Date | null;
+  // The Community Hub schedule attached to the subscription, when there is one.
+  readonly stripeScheduleId: string | null;
 }
 
 type BillingAccountRow = {
@@ -36,6 +38,7 @@ type BillingAccountRow = {
   grace_until: Date | null;
   tax_rate_id: string | null;
   synced_at: Date | null;
+  stripe_schedule_id: string | null;
 };
 
 function toBillingAccount(row: BillingAccountRow): BillingAccount {
@@ -54,6 +57,7 @@ function toBillingAccount(row: BillingAccountRow): BillingAccount {
     graceUntil: row.grace_until,
     taxRateId: row.tax_rate_id,
     syncedAt: row.synced_at,
+    stripeScheduleId: row.stripe_schedule_id,
   };
 }
 
@@ -76,7 +80,8 @@ export async function readAccount(
       unpaid_since,
       grace_until,
       tax_rate_id,
-      synced_at
+      synced_at,
+      stripe_schedule_id
     from platform.billing_accounts
     where organisation_id = ${organisationId}::uuid
     limit 1
@@ -106,7 +111,8 @@ export async function findBySubscription(
       unpaid_since,
       grace_until,
       tax_rate_id,
-      synced_at
+      synced_at,
+      stripe_schedule_id
     from platform.billing_accounts
     where stripe_subscription_id = ${subscriptionId}
     limit 1
@@ -133,7 +139,8 @@ export async function findByCustomer(sql: Sql, customerId: string): Promise<Bill
       unpaid_since,
       grace_until,
       tax_rate_id,
-      synced_at
+      synced_at,
+      stripe_schedule_id
     from platform.billing_accounts
     where stripe_customer_id = ${customerId}
     limit 1

@@ -5,6 +5,7 @@ import {
   OPEN_MOVE_STATES,
   OPEN_SPECIAL_PRICE_STATES,
   SPECIAL_PRICE_REASONS,
+  billingDateAfterPeriods,
   firstBillingDateAfter,
   openChange,
   sydneyDate,
@@ -162,32 +163,48 @@ describe("firstBillingDateAfter (S4)", () => {
 
   it("takes the current period end when it is already 30 days away", () => {
     const result = firstBillingDateAfter(
+      at("2026-06-20T01:00:00Z"),
       at("2027-01-20T01:00:00Z"),
       at("2026-12-15T02:00:00Z"),
       30,
     );
     expect(iso(result.endsAt)).toBe("2027-01-20");
-    expect(result.months).toBe(1);
+    expect(result.periods).toBe(1);
   });
 
   it("takes the next billing date when the period end is too soon", () => {
     // 30 days after 15 Dec is 14 Jan; the period ends 2 Jan, so the next billing date is 2 Feb.
     const result = firstBillingDateAfter(
+      at("2026-06-02T01:00:00Z"),
       at("2027-01-02T01:00:00Z"),
       at("2026-12-15T02:00:00Z"),
       30,
     );
     expect(iso(result.endsAt)).toBe("2027-02-02");
-    expect(result.months).toBe(2);
+    expect(result.periods).toBe(2);
   });
 
   it("accepts a billing date exactly 30 days after the notice, and refuses 29", () => {
-    // The notice at 10:00 Sydney on 15 Dec is 15 Dec; 30 days on is 14 Jan.
+    // The notice at 11:00 Sydney on 15 Dec is 15 Dec; 30 days on is 14 Jan.
     expect(
-      iso(firstBillingDateAfter(at("2027-01-14T01:00:00Z"), at("2026-12-15T00:00:00Z"), 30).endsAt),
+      iso(
+        firstBillingDateAfter(
+          at("2026-06-14T01:00:00Z"),
+          at("2027-01-14T01:00:00Z"),
+          at("2026-12-15T00:00:00Z"),
+          30,
+        ).endsAt,
+      ),
     ).toBe("2027-01-14");
     expect(
-      iso(firstBillingDateAfter(at("2027-01-13T01:00:00Z"), at("2026-12-15T00:00:00Z"), 30).endsAt),
+      iso(
+        firstBillingDateAfter(
+          at("2026-06-13T01:00:00Z"),
+          at("2027-01-13T01:00:00Z"),
+          at("2026-12-15T00:00:00Z"),
+          30,
+        ).endsAt,
+      ),
     ).toBe("2027-02-13");
   });
 
@@ -195,75 +212,111 @@ describe("firstBillingDateAfter (S4)", () => {
     // 14:30 UTC on 14 Dec is 01:30 on 15 Dec in Sydney (UTC+11).
     const notice = at("2026-12-14T14:30:00Z");
     expect(sydneyDate(notice)).toBe("2026-12-15");
-    expect(iso(firstBillingDateAfter(at("2027-01-14T01:00:00Z"), notice, 30).endsAt)).toBe(
-      "2027-01-14",
-    );
-    expect(iso(firstBillingDateAfter(at("2027-01-13T01:00:00Z"), notice, 30).endsAt)).toBe(
-      "2027-02-13",
-    );
+    expect(
+      iso(
+        firstBillingDateAfter(at("2026-06-14T01:00:00Z"), at("2027-01-14T01:00:00Z"), notice, 30)
+          .endsAt,
+      ),
+    ).toBe("2027-01-14");
+    expect(
+      iso(
+        firstBillingDateAfter(at("2026-06-13T01:00:00Z"), at("2027-01-13T01:00:00Z"), notice, 30)
+          .endsAt,
+      ),
+    ).toBe("2027-02-13");
   });
 
   it("works across a month with 28 days", () => {
     // Anchor on the 28th: the notice on 1 Feb needs a date on or after 3 Mar.
     const result = firstBillingDateAfter(
+      at("2026-06-28T01:00:00Z"),
       at("2027-02-28T01:00:00Z"),
       at("2027-02-01T02:00:00Z"),
       30,
     );
     expect(iso(result.endsAt)).toBe("2027-03-28");
-    expect(result.months).toBe(2);
+    expect(result.periods).toBe(2);
   });
 
   it("keeps the anchor on the 31st: February clamps to the 28th, March returns to the 31st", () => {
-    // Period end 31 Jan (anchor 31). Notice on 20 Jan 2027: 30 days on is 19 Feb, so 28 Feb.
+    const anchor = at("2026-07-31T01:00:00Z");
+    // Period end 31 Jan. Notice on 20 Jan 2027: 30 days on is 19 Feb, so 28 Feb.
     const first = firstBillingDateAfter(
+      anchor,
       at("2027-01-31T01:00:00Z"),
       at("2027-01-20T02:00:00Z"),
       30,
-      31,
     );
     expect(iso(first.endsAt)).toBe("2027-02-28");
-    expect(first.months).toBe(2);
-    // Notice on 1 Feb: 30 days on is 3 Mar, so 31 Mar (not 28 Mar).
+    expect(first.periods).toBe(2);
+    // Period end 28 Feb (clamped). Notice on 1 Feb: 30 days on is 3 Mar, so 31 Mar (not 28 Mar).
     const second = firstBillingDateAfter(
+      anchor,
       at("2027-02-28T01:00:00Z"),
       at("2027-02-01T02:00:00Z"),
       30,
-      31,
     );
     expect(iso(second.endsAt)).toBe("2027-03-31");
-    expect(second.months).toBe(2);
+    expect(second.periods).toBe(2);
+  });
+
+  it("keeps the anchor day when the current period started on a clamped day", () => {
+    // A 31 Jan anchor, renewed on 28 Feb: the current period runs 28 Feb to 31 Mar. The next
+    // billing dates are 31 Mar, 30 Apr and 31 May, never the 28th.
+    const anchor = at("2026-01-31T01:00:00Z");
+    const periodEnd = at("2027-03-31T01:00:00Z");
+    expect(iso(billingDateAfterPeriods(anchor, periodEnd, 1))).toBe("2027-03-31");
+    expect(iso(billingDateAfterPeriods(anchor, periodEnd, 2))).toBe("2027-04-30");
+    expect(iso(billingDateAfterPeriods(anchor, periodEnd, 3))).toBe("2027-05-31");
+    // Notice on 5 Mar: 30 days on is 4 Apr, so 30 Apr.
+    const result = firstBillingDateAfter(anchor, periodEnd, at("2027-03-05T02:00:00Z"), 30);
+    expect(iso(result.endsAt)).toBe("2027-04-30");
+    expect(result.periods).toBe(2);
+    // The period before it ends on the clamped 28 Feb. The dates after that return to the 31st
+    // and the 30th, from the anchor and not from the clamped end.
+    const clampedEnd = at("2027-02-28T01:00:00Z");
+    expect(iso(billingDateAfterPeriods(anchor, clampedEnd, 1))).toBe("2027-02-28");
+    expect(iso(billingDateAfterPeriods(anchor, clampedEnd, 2))).toBe("2027-03-31");
+    expect(iso(billingDateAfterPeriods(anchor, clampedEnd, 3))).toBe("2027-04-30");
+  });
+
+  it("takes the anchor day, not the day of a clamped period end", () => {
+    // The period end is itself the clamped 28 Feb. The next date is 31 Mar, from the anchor.
+    const anchor = at("2026-01-31T01:00:00Z");
+    expect(iso(billingDateAfterPeriods(anchor, at("2027-02-28T01:00:00Z"), 2))).toBe("2027-03-31");
   });
 
   it("clamps anchors on the 29th and 30th in a common year and a leap year", () => {
     // 2027 is a common year: 29 and 30 clamp to 28 Feb. 2028 is a leap year: 29 stays, 30 clamps.
+    const a29 = at("2026-07-29T01:00:00Z");
+    const a30 = at("2026-07-30T01:00:00Z");
     expect(
       iso(
-        firstBillingDateAfter(at("2027-01-29T01:00:00Z"), at("2026-12-20T02:00:00Z"), 30, 29)
+        firstBillingDateAfter(a29, at("2027-01-29T01:00:00Z"), at("2026-12-20T02:00:00Z"), 30)
           .endsAt,
       ),
     ).toBe("2027-01-29");
     expect(
       iso(
-        firstBillingDateAfter(at("2027-01-29T01:00:00Z"), at("2027-01-10T02:00:00Z"), 30, 29)
+        firstBillingDateAfter(a29, at("2027-01-29T01:00:00Z"), at("2027-01-10T02:00:00Z"), 30)
           .endsAt,
       ),
     ).toBe("2027-02-28");
     expect(
       iso(
-        firstBillingDateAfter(at("2027-01-30T01:00:00Z"), at("2027-01-10T02:00:00Z"), 30, 30)
+        firstBillingDateAfter(a30, at("2027-01-30T01:00:00Z"), at("2027-01-10T02:00:00Z"), 30)
           .endsAt,
       ),
     ).toBe("2027-02-28");
     expect(
       iso(
-        firstBillingDateAfter(at("2028-01-29T01:00:00Z"), at("2028-01-10T02:00:00Z"), 30, 29)
+        firstBillingDateAfter(a29, at("2028-01-29T01:00:00Z"), at("2028-01-10T02:00:00Z"), 30)
           .endsAt,
       ),
     ).toBe("2028-02-29");
     expect(
       iso(
-        firstBillingDateAfter(at("2028-01-30T01:00:00Z"), at("2028-01-10T02:00:00Z"), 30, 30)
+        firstBillingDateAfter(a30, at("2028-01-30T01:00:00Z"), at("2028-01-10T02:00:00Z"), 30)
           .endsAt,
       ),
     ).toBe("2028-02-29");
@@ -271,21 +324,29 @@ describe("firstBillingDateAfter (S4)", () => {
 
   it("rolls over a year end", () => {
     const result = firstBillingDateAfter(
+      at("2026-06-20T01:00:00Z"),
       at("2026-12-20T01:00:00Z"),
       at("2026-12-15T02:00:00Z"),
       30,
     );
     expect(iso(result.endsAt)).toBe("2027-01-20");
-    expect(result.months).toBe(2);
+    expect(result.periods).toBe(2);
   });
 
-  it("keeps the time of day of the period end", () => {
+  it("takes the time of day from the anchor", () => {
     const result = firstBillingDateAfter(
-      at("2027-03-05T07:08:09Z"),
+      at("2026-06-05T07:08:09Z"),
+      at("2027-03-05T00:00:00Z"),
       at("2026-12-15T02:00:00Z"),
       30,
     );
     expect(result.endsAt.toISOString()).toBe("2027-03-05T07:08:09.000Z");
+  });
+
+  it("refuses fewer than one period", () => {
+    expect(() =>
+      billingDateAfterPeriods(at("2026-01-31T01:00:00Z"), at("2027-03-31T01:00:00Z"), 0),
+    ).toThrow();
   });
 });
 

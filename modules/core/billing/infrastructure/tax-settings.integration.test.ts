@@ -242,9 +242,41 @@ describe("tax settings functions integration", () => {
       expect(updateDefaultTaxRate).toHaveBeenCalledWith({
         subscriptionId,
         taxRateId: "txr_current",
+        scheduleId: null,
         idempotencyKey: `taxmove:${subscriptionId}:${settings.id}`,
       });
       expect((await readAccount(tx, orgId))?.taxRateId).toBe("txr_current");
+    });
+  });
+
+  it("applyCurrentTaxRate passes the recorded schedule so every open phase takes the rate", async () => {
+    await rolledBack(platformSql, async (tx) => {
+      await insertSettings(tx, {
+        gstRateBps: 1000,
+        pricesIncludeGst: false,
+        trialDays: 30,
+        graceDays: 7,
+        stripeTaxRateId: "txr_sched",
+        note: "current",
+        createdAt: new Date("2099-03-01T00:00:00.000Z"),
+      });
+      const orgId = newId();
+      await tx`
+        insert into platform.organisations (id, slug, region, kind)
+        values (${orgId}::uuid, ${`org-${orgId}`}, 'au', 'explicit')
+      `;
+      await setMode(tx, orgId, "self_serve");
+      await tx`
+        update platform.billing_accounts
+        set stripe_customer_id = ${`cus_${newId()}`}, stripe_subscription_id = ${`sub_${newId()}`},
+          stripe_status = 'active', stripe_schedule_id = 'sub_sched_test'
+        where organisation_id = ${orgId}::uuid
+      `;
+      const { stripe, updateDefaultTaxRate } = fakeStripe();
+      await applyCurrentTaxRate({ platform: tx, stripe }, { organisationId: orgId });
+      expect(updateDefaultTaxRate).toHaveBeenCalledWith(
+        expect.objectContaining({ taxRateId: "txr_sched", scheduleId: "sub_sched_test" }),
+      );
     });
   });
 

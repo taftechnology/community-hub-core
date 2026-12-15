@@ -225,54 +225,68 @@ function daysInMonth(year: number, month: number): number {
   return new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
 }
 
-// The billing date `months` after the first one, keeping the anchor day: a month shorter than the
-// anchor clamps to its last day, and the next month goes back to the anchor (Stripe's rule; the
-// sandbox probe in the plan records it). The time of day is the period end's.
-function billingDateAt(first: Date, anchorDay: number, months: number): Date {
-  const total = first.getUTCFullYear() * 12 + first.getUTCMonth() + months;
+// A billing date: the day of month and time of day come from the subscription's
+// `billing_cycle_anchor`, clamped to the last day of a shorter month (Stripe's rule: a clamped month
+// goes back to the anchor day the next month; the sandbox probe in the plan records it). `ref` only
+// gives the calendar month the count starts from. The period end's own day is never used, because a
+// clamped period start or end would carry its clamped day into later months.
+function billingDateAt(anchor: Date, ref: Date, months: number): Date {
+  const total = ref.getUTCFullYear() * 12 + ref.getUTCMonth() + months;
   const year = Math.floor(total / 12);
   const month = total - year * 12;
-  const day = Math.min(anchorDay, daysInMonth(year, month));
+  const day = Math.min(anchor.getUTCDate(), daysInMonth(year, month));
   return new Date(
     Date.UTC(
       year,
       month,
       day,
-      first.getUTCHours(),
-      first.getUTCMinutes(),
-      first.getUTCSeconds(),
-      first.getUTCMilliseconds(),
+      anchor.getUTCHours(),
+      anchor.getUTCMinutes(),
+      anchor.getUTCSeconds(),
+      anchor.getUTCMilliseconds(),
     ),
   );
 }
 
 export interface BillingDate {
   readonly endsAt: Date;
-  // The number of billing periods from the current period's start to `endsAt`: 1 is the current
-  // period's end. This is the `interval_count` of the schedule's first phase.
-  readonly months: number;
+  // The number of billing periods after the current period's start: 1 is the current period's end.
+  readonly periods: number;
 }
 
-// S4: the first billing date at least `days` days after `from`, counted in Sydney calendar days, as
-// a whole number of months from the current period's start. `currentPeriodEnd` is the first
-// candidate. `anchorDay` is the day of the month the subscription bills on; it defaults to the
-// period end's own day, which is wrong only when that end was itself clamped.
+// The billing date `periods` billing periods after the current period's start: 1 is the current
+// period's end. Every schedule phase end goes through this function (the move or ending start, the
+// N-months end of a custom price, and the one-period last phase). `anchor` is the subscription's
+// `billing_cycle_anchor` and is required.
+export function billingDateAfterPeriods(
+  anchor: Date,
+  currentPeriodEnd: Date,
+  periods: number,
+): Date {
+  if (!Number.isInteger(periods) || periods < 1) {
+    throw new Error("periods must be a whole number of at least 1");
+  }
+  return billingDateAt(anchor, currentPeriodEnd, periods - 1);
+}
+
+// S4: the first billing date at least `days` days after `from`, counted in Sydney calendar days.
+// `currentPeriodEnd` is the first candidate.
 export function firstBillingDateAfter(
+  anchor: Date,
   currentPeriodEnd: Date,
   from: Date,
   days: number,
-  anchorDay: number = currentPeriodEnd.getUTCDate(),
 ): BillingDate {
   const fromDay = dayNumber(sydneyDate(from));
   if (fromDay === null) {
     throw new Error("Invalid notice date");
   }
   const earliest = fromDay + days;
-  for (let months = 1; months <= 120; months += 1) {
-    const candidate = billingDateAt(currentPeriodEnd, anchorDay, months - 1);
+  for (let periods = 1; periods <= 120; periods += 1) {
+    const candidate = billingDateAfterPeriods(anchor, currentPeriodEnd, periods);
     const candidateDay = dayNumber(sydneyDate(candidate));
     if (candidateDay !== null && candidateDay >= earliest) {
-      return { endsAt: candidate, months };
+      return { endsAt: candidate, periods };
     }
   }
   throw new Error("No billing date found");

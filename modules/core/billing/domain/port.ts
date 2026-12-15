@@ -8,7 +8,11 @@ export type BillingErrorCode =
   | "STRIPE_INVALID_REQUEST"
   | "STRIPE_IDEMPOTENCY"
   | "STRIPE_CONNECTION"
-  | "STRIPE_API";
+  | "STRIPE_API"
+  // A schedule or discount on the subscription that Community Hub did not write (no `ch_managed`
+  // marker). Community Hub never edits or replaces one.
+  | "STRIPE_SCHEDULE_FOREIGN"
+  | "STRIPE_DISCOUNT_FOREIGN";
 
 // BillingUnavailable.code is restricted to BillingErrorCode; arbitrary strings are rejected at compile time.
 export class BillingUnavailable extends Error {
@@ -41,6 +45,17 @@ export interface StripeSubscription {
   // The first item's Price ID and its `metadata.ch_plan_key` tag (null when absent or untagged).
   readonly priceId: string | null;
   readonly planKeyTag: string | null;
+  // The subscription's discounts, each with whether its coupon carries Community Hub's `ch_managed`
+  // marker. Empty when there is none.
+  // Absent is the same as none.
+  readonly discounts?: readonly SubscriptionDiscount[];
+  // The attached subscription schedule's Id, or null.
+  readonly scheduleId?: string | null;
+}
+
+export interface SubscriptionDiscount {
+  readonly couponId: string;
+  readonly chManaged: boolean;
 }
 
 export type PriceTaxBehavior = "inclusive" | "exclusive" | "unspecified";
@@ -125,6 +140,10 @@ export interface CreateTaxRateInput {
 
 export interface UpdateQuantityInput {
   readonly subscriptionId: string;
+  // `billing_accounts.stripe_schedule_id`. When set, the quantity goes through the schedule's phases
+  // (a later phase must not restore the old quantity), after the schedule is read and found to
+  // carry `ch_managed`. A schedule without it refuses with STRIPE_SCHEDULE_FOREIGN.
+  readonly scheduleId?: string | null;
   readonly quantity: number;
   readonly prorationBehavior?: "create_prorations" | "none" | "always_invoice" | string;
   readonly idempotencyKey: string;
@@ -132,6 +151,8 @@ export interface UpdateQuantityInput {
 
 export interface UpdateDefaultTaxRateInput {
   readonly subscriptionId: string;
+  // As for UpdateQuantityInput: when set, every phase takes the tax rate through the schedule.
+  readonly scheduleId?: string | null;
   readonly taxRateId: string;
   readonly idempotencyKey: string;
 }
@@ -177,6 +198,81 @@ export interface CheckoutLineItem {
   readonly planKeyTag: string | null;
 }
 
+// The two plan Products a coupon applies to. The setup fee is never discounted (S8).
+export interface CreateCouponInput {
+  readonly specialPriceId: string;
+  readonly productIds: readonly [string, string];
+  // The text on the invoice (S11).
+  readonly name: string;
+  readonly kind: "percent_off" | "amount_off";
+  // Whole percent for percent_off; integer AUD cents for amount_off.
+  readonly value: number;
+  // `repeating` needs `months`; `forever` and `once` need none.
+  readonly duration: "once" | "forever" | "repeating";
+  readonly months?: number;
+  readonly organisationId: string;
+  readonly idempotencyKey: string;
+}
+
+export interface StripeCoupon {
+  readonly id: string;
+}
+
+export interface CreateCustomPriceInput {
+  readonly specialPriceId: string;
+  readonly organisationId: string;
+  readonly productId: string;
+  // Integer AUD cents, monthly.
+  readonly amountMinor: number;
+  readonly planKey: string;
+  readonly idempotencyKey: string;
+}
+
+// One phase of a schedule. Every boundary is an explicit `endDate` (a billing date from the
+// domain's `firstBillingDateAfter` or `billingDateAfterPeriods`), never a `duration`.
+export interface SchedulePhase {
+  readonly startDate: Date;
+  readonly endDate: Date;
+  readonly priceId: string;
+  readonly quantity: number;
+  readonly taxRateId: string | null;
+  readonly couponId?: string | null;
+  readonly trialEnd?: Date | null;
+  readonly prorationBehavior: "none" | "create_prorations";
+}
+
+export interface StripeSchedule {
+  readonly id: string;
+  // True when the schedule's metadata carries Community Hub's `ch_managed` marker.
+  readonly chManaged: boolean;
+  readonly phases: readonly { readonly startDate: Date; readonly endDate: Date }[];
+}
+
+export interface CreateScheduleInput {
+  readonly subscriptionId: string;
+  readonly organisationId: string;
+  readonly changeId: string;
+  readonly step: string;
+  readonly idempotencyKey: string;
+}
+
+export interface UpdateSchedulePhasesInput {
+  readonly scheduleId: string;
+  readonly organisationId: string;
+  readonly phases: readonly SchedulePhase[];
+  // Written by the update that writes the phases, because Stripe refuses metadata on a schedule
+  // created `from_subscription`.
+  readonly changeId: string;
+  readonly idempotencyKey: string;
+}
+
+export interface SetSubscriptionDiscountInput {
+  readonly subscriptionId: string;
+  // null removes Community Hub's own discount.
+  readonly couponId: string | null;
+  readonly idempotencyKey: string;
+}
+
 export type CheckoutSessionState = "open" | "complete" | "expired";
 
 export interface StripeBilling {
@@ -211,4 +307,16 @@ export interface StripeBilling {
   // `expired: false` when Stripe answers invalid_request_error (the session is not open).
   expireCheckoutSession(sessionId: string): Promise<{ readonly expired: boolean }>;
   checkoutSessionStatus(sessionId: string): Promise<CheckoutSessionState>;
+  createCoupon(input: CreateCouponInput): Promise<StripeCoupon>;
+  createCustomPrice(input: CreateCustomPriceInput): Promise<StripePrice>;
+  // Idempotency key: `schedule:${organisationId}:${changeId}:${step}`.
+  createScheduleFromSubscription(input: CreateScheduleInput): Promise<StripeSchedule>;
+  // Refuses with STRIPE_SCHEDULE_FOREIGN when the schedule lacks `ch_managed` and was not just
+  // created by Community Hub.
+  updateSchedulePhases(input: UpdateSchedulePhasesInput): Promise<StripeSchedule>;
+  // Idempotency key: `release:${scheduleId}:${changeId}`. Refuses a foreign schedule.
+  releaseSchedule(scheduleId: string, changeId: string, idempotencyKey: string): Promise<void>;
+  // Refuses with STRIPE_DISCOUNT_FOREIGN when the subscription has a discount whose coupon lacks
+  // `ch_managed`.
+  setSubscriptionDiscount(input: SetSubscriptionDiscountInput): Promise<void>;
 }

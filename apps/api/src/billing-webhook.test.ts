@@ -150,6 +150,12 @@ function createFakePort(overrides?: Partial<StripeBilling>): StripeBilling {
     checkoutSessionLineItems: vi.fn(),
     expireCheckoutSession: vi.fn(),
     checkoutSessionStatus: vi.fn(),
+    createCoupon: vi.fn(),
+    createCustomPrice: vi.fn(),
+    createScheduleFromSubscription: vi.fn(),
+    updateSchedulePhases: vi.fn(),
+    releaseSchedule: vi.fn(),
+    setSubscriptionDiscount: vi.fn(),
     ...overrides,
   };
 }

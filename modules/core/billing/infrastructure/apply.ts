@@ -174,6 +174,7 @@ export async function syncQuantity(
   await port.updateQuantity({
     subscriptionId: account.stripeSubscriptionId,
     quantity: communityIds.length,
+    scheduleId: account.stripeScheduleId,
     prorationBehavior: "create_prorations",
     idempotencyKey,
   });

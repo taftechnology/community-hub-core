@@ -1020,6 +1020,7 @@ describe("the reads", () => {
       graceUntil: null,
       taxRateId: "txr_1",
       syncedAt: null,
+      stripeScheduleId: null,
     });
     mInfo.mockResolvedValue({ stripePriceId: "price_new", setupFeePaidAt: NOW });
     mSettings.mockResolvedValue({
@@ -1080,6 +1081,7 @@ describe("the reads", () => {
       graceUntil: null,
       taxRateId: "txr_old",
       syncedAt: null,
+      stripeScheduleId: null,
     });
     mInfo.mockResolvedValue({ stripePriceId: "price_gone", setupFeePaidAt: null });
     mSettings.mockResolvedValue({
