@@ -252,6 +252,8 @@ export const opsOrganisationDetailCommunitySchema = z
 export const opsBillingCollectionSchema = z.strictObject({
   expected: z.enum(["paused", "active"]),
   actual: z.enum(["paused", "active", "unknown"]),
+  // The schedule Community Hub recorded against the one Stripe shows on the subscription.
+  scheduleDrift: z.enum(["none", "released_in_stripe", "unrecorded"]).optional(),
 });
 
 export type OpsBillingCollection = z.infer<typeof opsBillingCollectionSchema>;

@@ -26,6 +26,7 @@ export {
   type CreateCheckoutSessionInput,
   type CreateCouponInput,
   type CreateCustomPriceInput,
+  type CreateSetupFeePriceInput,
   type CreateScheduleInput,
   type SchedulePhase,
   type SetSubscriptionDiscountInput,
@@ -259,3 +260,11 @@ export {
   type StripeFailureCode,
   type SubscriptionCheck,
 } from "../infrastructure/schedule-support.js";
+
+export {
+  attachWaitingSpecialPrice,
+  checkoutSetupFeePrice,
+  checkoutSpecialPricing,
+  type AttachResult,
+  type CheckoutSpecialPricing,
+} from "../infrastructure/special-pricing-checkout.js";

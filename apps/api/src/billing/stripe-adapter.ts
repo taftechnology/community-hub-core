@@ -8,6 +8,7 @@ import {
   type CreateCheckoutSessionInput,
   type CreateCouponInput,
   type CreateCustomPriceInput,
+  type CreateSetupFeePriceInput,
   type CreateScheduleInput,
   type SchedulePhase,
   type SetSubscriptionDiscountInput,
@@ -417,6 +418,9 @@ export const rejectingStripeBilling: StripeBilling = {
   async createCustomPrice() {
     throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
   },
+  async createSetupFeePrice() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
   async createScheduleFromSubscription() {
     throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
   },
@@ -535,6 +539,9 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
             metadata: {
               organisation_id: input.organisationId,
             },
+            ...(input.discountCouponId !== undefined
+              ? { discounts: [{ coupon: input.discountCouponId }] }
+              : {}),
             subscription_data: {
               metadata: {
                 organisation_id: input.organisationId,
@@ -564,6 +571,9 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
           {
             customer: input.customerId,
             return_url: input.returnUrl,
+            ...(input.configurationId !== undefined
+              ? { configuration: input.configurationId }
+              : {}),
           },
           { idempotencyKey: input.idempotencyKey },
         );
@@ -911,6 +921,27 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
               [MANAGED_TAG]: MANAGED_VALUE,
               organisation_id: input.organisationId,
               special_price_id: input.specialPriceId,
+            },
+          },
+          { idempotencyKey: input.idempotencyKey },
+        );
+        return mapPrice(created);
+      });
+    },
+
+    async createSetupFeePrice(input: CreateSetupFeePriceInput): Promise<StripePrice> {
+      return runStripeCall(async (client) => {
+        // One-time, on the setup fee Product, tax exclusive, no lookup key (the list fee keeps it).
+        const created = await client.prices.create(
+          {
+            product: input.productId,
+            currency: "aud",
+            unit_amount: input.amountMinor,
+            tax_behavior: "exclusive",
+            metadata: {
+              [PLAN_KEY_TAG]: "setup_fee",
+              [MANAGED_TAG]: MANAGED_VALUE,
+              organisation_id: input.organisationId,
             },
           },
           { idempotencyKey: input.idempotencyKey },

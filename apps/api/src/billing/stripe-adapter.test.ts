@@ -305,6 +305,33 @@ describe("stripe-adapter", () => {
       const params = spies.checkoutCreate.mock.calls[0]?.[0] as Record<string, unknown>;
       expect(params.line_items).toEqual([{ price: "price_plan", quantity: 1 }]);
       expect("expires_at" in params).toBe(false);
+      expect("discounts" in params).toBe(false);
+    });
+
+    it("puts a special price's coupon on the session as a discount", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.checkoutCreate.mockResolvedValueOnce({
+        id: "cs_test_session_5",
+        url: "https://checkout.stripe.test/c/pay/cs_test_session_5",
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await billing.createCheckoutSession({
+        priceId: "price_plan",
+        quantity: 1,
+        taxRateId: "txr_au_gst",
+        discountCouponId: "co_special_1",
+        organisationId: "12345678-1234-4234-8234-1234567890ab",
+        successUrl: "https://admin.example.test/?billing=done",
+        cancelUrl: "https://admin.example.test/?billing=cancelled",
+        idempotencyKey: "checkout:12345678-1234-4234-8234-1234567890ab:req_checkout_5",
+      });
+
+      const params = spies.checkoutCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(params.discounts).toEqual([{ coupon: "co_special_1" }]);
     });
   });
 
@@ -336,6 +363,29 @@ describe("stripe-adapter", () => {
           idempotencyKey: "portal:12345678-1234-4234-8234-1234567890ab:req_portal_1",
         },
       );
+    });
+
+    it("uses the given portal configuration, and none otherwise", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.portalCreate.mockResolvedValue({ url: "https://billing.stripe.test/p/session/x" });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+      const base = {
+        customerId: "cus_test1",
+        returnUrl: "https://admin.example.test/?billing=portal",
+      };
+      await billing.createPortalSession({ ...base, idempotencyKey: "portal:a" });
+      await billing.createPortalSession({
+        ...base,
+        configurationId: "bpc_noswitch1",
+        idempotencyKey: "portal:b",
+      });
+      const first = spies.portalCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      const second = spies.portalCreate.mock.calls[1]?.[0] as Record<string, unknown>;
+      expect("configuration" in first).toBe(false);
+      expect(second.configuration).toBe("bpc_noswitch1");
     });
   });
 
@@ -1847,6 +1897,42 @@ describe("stripe-adapter", () => {
         );
         const params = spies.pricesCreate.mock.calls[0]?.[0] as Record<string, unknown>;
         expect(params.lookup_key).toBeUndefined();
+      });
+    });
+
+    describe("createSetupFeePrice", () => {
+      it("is one-time, tax exclusive, tagged setup_fee and managed, with no lookup key", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.pricesCreate.mockResolvedValueOnce({
+          id: "price_fee_org",
+          product: "prod_fee",
+          currency: "aud",
+          metadata: { ch_plan_key: "setup_fee" },
+          unit_amount: 25000,
+          recurring: null,
+          tax_behavior: "exclusive",
+        });
+        const price = await billingWith(client).createSetupFeePrice({
+          organisationId: "org_1",
+          productId: "prod_fee",
+          amountMinor: 25000,
+          idempotencyKey: "setupfee:org_1:25000",
+        });
+        expect(price.planKeyTag).toBe("setup_fee");
+        expect(price.recurring).toBe(false);
+        expect(spies.pricesCreate).toHaveBeenCalledWith(
+          {
+            product: "prod_fee",
+            currency: "aud",
+            unit_amount: 25000,
+            tax_behavior: "exclusive",
+            metadata: { ch_plan_key: "setup_fee", ch_managed: "1", organisation_id: "org_1" },
+          },
+          { idempotencyKey: "setupfee:org_1:25000" },
+        );
+        const params = spies.pricesCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+        expect(params.lookup_key).toBeUndefined();
+        expect(params.recurring).toBeUndefined();
       });
     });
 

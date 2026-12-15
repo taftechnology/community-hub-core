@@ -13,19 +13,27 @@ import {
   setMode,
   type BillingNoticeErrorCode,
   type BillingNotices,
+  type CheckoutSessionState,
+  type CreateCheckoutSessionInput,
   type CreateCouponInput,
   type CreateCustomPriceInput,
+  type CreatePortalSessionInput,
   type CreateScheduleInput,
+  type CreateSetupFeePriceInput,
   type SchedulePhase,
   type SetSubscriptionDiscountInput,
   type StripeBilling,
+  type StripePrice,
   type StripeSchedule,
   type StripeSubscription,
+  type StripeWebhookEvent,
   type UpdateSchedulePhasesInput,
 } from "@community-hub/billing";
+import { bootstrapOwner, grantRole } from "@community-hub/access";
+import { addMember } from "@community-hub/access/testing";
 import { opsPasskeyAuthenticateOptionsResponse } from "@community-hub/contracts/ops";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
-import { applyProductMigrations, newId } from "@community-hub/db";
+import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
   createPlaintextAppSql,
   createPlaintextDirectSql,
@@ -39,6 +47,7 @@ import { withRequest } from "@community-hub/kernel";
 import { encodeCbor, type Cbor } from "../../../../modules/core/identity/domain/cbor.js";
 import { createSession } from "../../../../modules/core/identity/infrastructure/session.js";
 import type { Role } from "../checkout.js";
+import { signInWithTotpInProcess } from "./second-factor.js";
 import type { GateRoute } from "../gate.js";
 import { opsRoutes, type OpsDeps } from "../ops-routes.js";
 
@@ -165,6 +174,7 @@ export type FakeSubscription = {
   couponId: string | null;
   couponManaged: boolean;
   scheduleId: string | null;
+  organisationId: string | null;
 };
 
 export type FakeSchedule = {
@@ -181,6 +191,15 @@ export class FakeStripe {
   readonly customPrices = new Map<string, CreateCustomPriceInput & { id: string }>();
   // Every Stripe write, in order, as `method` or `method:detail`.
   calls: string[] = [];
+  // The plan Prices by lookup key, and each Price's lookup key and `ch_plan_key` tag (for the tenant
+  // routes and the webhook, which read a subscription's plan from them).
+  readonly lookups = new Map<string, StripePrice>();
+  readonly priceTags = new Map<string, { lookupKey: string | null; planKeyTag: string | null }>();
+  readonly checkoutSessions: (CreateCheckoutSessionInput & { id: string })[] = [];
+  readonly portalSessions: CreatePortalSessionInput[] = [];
+  readonly setupFeePrices = new Map<string, CreateSetupFeePriceInput & { id: string }>();
+  // The event `verifyEvent` answers with.
+  nextEvent: StripeWebhookEvent | null = null;
   // The next call to one of these methods throws.
   failNext = new Map<string, BillingUnavailable>();
   // The next schedule update is refused as if the phase had already begun.
@@ -227,6 +246,7 @@ export class FakeStripe {
       couponId: null,
       couponManaged: true,
       scheduleId: null,
+      organisationId: null,
       ...input,
     };
     this.subscriptions.set(sub.id, sub);
@@ -258,7 +278,94 @@ export class FakeStripe {
     };
   }
 
+  // What Stripe does when a customer pays a Checkout session: it makes the subscription the session
+  // describes, with the session's coupon and trial.
+  completeCheckout(
+    sessionId: string,
+    start: Date,
+  ): { subscription: FakeSubscription; session: CreateCheckoutSessionInput & { id: string } } {
+    const session = this.checkoutSessions.find((item) => item.id === sessionId);
+    if (session === undefined) {
+      throw new Error(`no checkout session ${sessionId}`);
+    }
+    const trialEnd =
+      session.trialDays === undefined
+        ? null
+        : new Date(start.getTime() + session.trialDays * 86_400_000);
+    const end = new Date(start);
+    end.setUTCMonth(end.getUTCMonth() + 1);
+    const subscription = this.addSubscription({
+      id: `sub_cs_${newId().replaceAll("-", "").slice(-12)}`,
+      priceId: session.priceId,
+      quantity: session.quantity,
+      status: trialEnd === null ? "active" : "trialing",
+      trialEnd,
+      currentPeriodStart: start,
+      currentPeriodEnd: trialEnd ?? end,
+      billingCycleAnchor: trialEnd ?? start,
+      taxRateId: session.taxRateId,
+      couponId: session.discountCouponId ?? null,
+      organisationId: session.organisationId,
+    });
+    return { subscription, session };
+  }
+
   readonly port = {
+    findPriceByLookupKey: async (key: string): Promise<StripePrice | null> =>
+      this.lookups.get(key) ?? null,
+    createCheckoutSession: async (input: CreateCheckoutSessionInput) => {
+      this.maybeFail("createCheckoutSession");
+      const id = `cs_h_${newId().replaceAll("-", "").slice(-10)}`;
+      this.checkoutSessions.push({ ...input, id });
+      return { id, url: `https://checkout.example.test/${id}` };
+    },
+    createPortalSession: async (input: CreatePortalSessionInput) => {
+      this.maybeFail("createPortalSession");
+      this.portalSessions.push(input);
+      return { url: "https://portal.example.test/session" };
+    },
+    createSetupFeePrice: async (input: CreateSetupFeePriceInput): Promise<StripePrice> => {
+      this.maybeFail("createSetupFeePrice");
+      const price = this.once(input.idempotencyKey, () => {
+        this.calls.push("createSetupFeePrice");
+        const created = { ...input, id: this.id("price_fee") };
+        this.setupFeePrices.set(created.id, created);
+        this.priceTags.set(created.id, { lookupKey: null, planKeyTag: "setup_fee" });
+        return created;
+      });
+      return {
+        id: price.id,
+        lookupKey: null,
+        productId: input.productId,
+        currency: "aud",
+        planKeyTag: "setup_fee",
+        unitAmount: input.amountMinor,
+        recurring: false,
+        interval: null,
+        intervalCount: null,
+        taxBehavior: "exclusive",
+      };
+    },
+    checkoutSessionLineItems: async (sessionId: string) => {
+      const session = this.checkoutSessions.find((item) => item.id === sessionId);
+      const lines = [
+        { priceId: session?.priceId ?? "", planKeyTag: null as string | null },
+        ...(session?.extraLineItems ?? []).map((line) => ({
+          priceId: line.priceId,
+          planKeyTag: this.priceTags.get(line.priceId)?.planKeyTag ?? null,
+        })),
+      ];
+      return lines;
+    },
+    expireCheckoutSession: async () => ({ expired: true }),
+    checkoutSessionStatus: async (): Promise<CheckoutSessionState> => "expired",
+    setPauseCollection: async () => undefined,
+    verifyEvent: async (): Promise<StripeWebhookEvent> => {
+      if (this.nextEvent === null) {
+        throw new BillingUnavailable("STRIPE_API");
+      }
+      return this.nextEvent;
+    },
     retrieveSubscription: async (id: string): Promise<StripeSubscription> => {
       this.maybeFail("retrieveSubscription");
       const sub = this.subscriptions.get(id);
@@ -269,16 +376,19 @@ export class FakeStripe {
         id: sub.id,
         customerId: sub.customerId,
         status: sub.status,
-        lookupKey: null,
+        lookupKey: this.priceTags.get(sub.priceId)?.lookupKey ?? null,
         quantity: sub.quantity,
         currentPeriodEnd: sub.currentPeriodEnd,
         currentPeriodStart: sub.currentPeriodStart,
         billingCycleAnchor: sub.billingCycleAnchor,
         trialEnd: sub.trialEnd,
         taxRateId: sub.taxRateId,
-        organisationIdMetadata: null,
+        organisationIdMetadata: sub.organisationId,
         priceId: sub.priceId,
-        planKeyTag: null,
+        planKeyTag:
+          this.customPrices.get(sub.priceId)?.planKey ??
+          this.priceTags.get(sub.priceId)?.planKeyTag ??
+          null,
         discounts:
           sub.couponId === null ? [] : [{ couponId: sub.couponId, chManaged: sub.couponManaged }],
         scheduleId: sub.scheduleId,
@@ -466,6 +576,8 @@ export async function createOpsBillingHarness() {
   const userIds: string[] = [];
   const challengeIds: string[] = [];
   const orgIds: string[] = [];
+  const communityIds: string[] = [];
+  const tenantUserIds: string[] = [];
   const productIds: string[] = [];
   const priceIds: string[] = [];
 
@@ -511,6 +623,23 @@ export async function createOpsBillingHarness() {
     const priceId = `price_h_${key}_${newId().slice(-8)}`;
     listPriceIds[key] = priceId;
     priceIds.push(priceId);
+    const lookupKey = key === "setup_fee" ? "setup_fee" : `${key}_monthly`;
+    stripe.priceTags.set(priceId, {
+      lookupKey,
+      planKeyTag: key === "setup_fee" ? "setup_fee" : null,
+    });
+    stripe.lookups.set(lookupKey, {
+      id: priceId,
+      lookupKey,
+      productId: existing.stripeProductId,
+      currency: "aud",
+      planKeyTag: key === "setup_fee" ? "setup_fee" : null,
+      unitAmount: PLAN_AMOUNTS[key],
+      recurring: key !== "setup_fee",
+      interval: key === "setup_fee" ? null : "month",
+      intervalCount: key === "setup_fee" ? null : 1,
+      taxBehavior: "exclusive",
+    });
     await appendPlanPrice(platform, {
       priceKey: key,
       amountMinor: PLAN_AMOUNTS[key],
@@ -683,6 +812,7 @@ export async function createOpsBillingHarness() {
         priceId,
         quantity: s.quantity ?? 1,
         trialEnd: s.trialEnd ?? null,
+        organisationId: orgId,
         ...(s.currentPeriodStart === undefined ? {} : { currentPeriodStart: s.currentPeriodStart }),
         ...(s.currentPeriodEnd === undefined ? {} : { currentPeriodEnd: s.currentPeriodEnd }),
         ...(s.billingCycleAnchor === undefined ? {} : { billingCycleAnchor: s.billingCycleAnchor }),
@@ -697,6 +827,57 @@ export async function createOpsBillingHarness() {
       `;
     }
     return orgId;
+  }
+
+  // A community for an organisation, so tenant routes can address it by slug.
+  async function newCommunity(orgId: string): Promise<{ communityId: string; slug: string }> {
+    const communityId = newId();
+    const slug = `spc-${communityId.replaceAll("-", "").slice(-10)}`;
+    await platform`
+      insert into platform.communities (id, organisation_id, slug, region)
+      values (${communityId}::uuid, ${orgId}::uuid, ${slug}, 'au')
+    `;
+    communityIds.push(communityId);
+    return { communityId, slug };
+  }
+
+  // A signed-in tenant user: the community's owner, or a plain member (no billing permission).
+  async function newTenantUser(
+    orgId: string,
+    communityId: string,
+    role: "owner" | "member",
+    owner?: { userId: string },
+  ): Promise<{ userId: string; accessToken: string }> {
+    const session = await signInWithTotpInProcess(
+      identity,
+      kms,
+      KEY_ARN,
+      `tenant-${role}-${newId().slice(-8)}@example.com`,
+      clock.now,
+    );
+    tenantUserIds.push(session.userId);
+    userIds.push(session.userId);
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, { orgId, communityId }, async (tx) => {
+        if (role === "owner") {
+          await bootstrapOwner(tx, {
+            now: clock.now,
+            userId: session.userId,
+            actorUserId: session.userId,
+          });
+          return;
+        }
+        await addMember(tx, session.userId);
+        await grantRole(tx, {
+          now: clock.now,
+          userId: session.userId,
+          roleKey: "member",
+          customRoleId: null,
+          actorUserId: owner?.userId ?? session.userId,
+        });
+      }),
+    );
+    return session;
   }
 
   async function specialPrices(orgId: string) {
@@ -783,6 +964,15 @@ export async function createOpsBillingHarness() {
         [orgIds],
       );
     }
+    if (communityIds.length > 0) {
+      await direct.unsafe(
+        "delete from platform.community_allocations where community_id = any($1::uuid[])",
+        [communityIds],
+      );
+      await direct.unsafe("delete from platform.communities where id = any($1::uuid[])", [
+        communityIds,
+      ]);
+    }
     if (userIds.length > 0) {
       await direct.unsafe("delete from identity.operator_events where user_id = any($1::uuid[])", [
         userIds,
@@ -794,16 +984,26 @@ export async function createOpsBillingHarness() {
         "sessions",
         "totp_credentials",
         "setup_codes",
+        "backup_codes",
       ]) {
         await direct.unsafe(`delete from identity.${table} where user_id = any($1::uuid[])`, [
           userIds,
         ]);
       }
     }
+    if (tenantUserIds.length > 0) {
+      await direct.unsafe("delete from identity.users where id = any($1::uuid[])", [tenantUserIds]);
+    }
     if (challengeIds.length > 0) {
       await direct.unsafe("delete from identity.passkey_challenges where id = any($1::uuid[])", [
         challengeIds.filter((id) => id !== ""),
       ]);
+    }
+    if (orgIds.length > 0) {
+      await direct.unsafe(
+        "delete from platform.organisation_plans where organisation_id = any($1::uuid[])",
+        [orgIds],
+      );
     }
     for (const orgId of orgIds) {
       await direct`delete from platform.billing_accounts where organisation_id = ${orgId}::uuid`;
@@ -824,11 +1024,18 @@ export async function createOpsBillingHarness() {
     direct,
     platform,
     identity,
+    app,
+    kms,
+    keyArn: KEY_ARN,
+    adminOrigin: ADMIN_ORIGIN,
+    checkout,
     post,
     write,
     events,
     newOperator,
     newOrganisation,
+    newCommunity,
+    newTenantUser,
     specialPrices,
     account,
     // A second connection as the migrator, for a test that holds a lock open.

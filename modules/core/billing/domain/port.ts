@@ -116,6 +116,9 @@ export interface CreateCheckoutSessionInput {
   readonly extraLineItems?: readonly { readonly priceId: string; readonly taxRateId: string }[];
   // When the session expires. Stripe's minimum is 30 minutes after creation.
   readonly expiresAt?: Date;
+  // A special price's coupon, put on the session as a discount. Never set for a trial (S5). The
+  // custom Price and the override setup fee Price go in `priceId` and `extraLineItems`.
+  readonly discountCouponId?: string;
 }
 
 export interface CheckoutSessionResult {
@@ -128,6 +131,9 @@ export interface CreatePortalSessionInput {
   readonly customerId: string;
   readonly returnUrl: string;
   readonly idempotencyKey: string;
+  // The Billing portal configuration to use. Set to the one without plan switching while a
+  // Community Hub schedule is on the subscription. Absent: Stripe's default configuration.
+  readonly configurationId?: string;
 }
 
 export interface PortalSessionResult {
@@ -220,6 +226,16 @@ export interface CreateCouponInput {
 
 export interface StripeCoupon {
   readonly id: string;
+}
+
+// A one-time setup fee Price for one organisation, on the setup fee Product, tagged like every other
+// platform Price (ADR 0030) so the fee line is still recorded as paid.
+export interface CreateSetupFeePriceInput {
+  readonly organisationId: string;
+  readonly productId: string;
+  // Integer AUD cents.
+  readonly amountMinor: number;
+  readonly idempotencyKey: string;
 }
 
 export interface CreateCustomPriceInput {
@@ -326,6 +342,7 @@ export interface StripeBilling {
   checkoutSessionStatus(sessionId: string): Promise<CheckoutSessionState>;
   createCoupon(input: CreateCouponInput): Promise<StripeCoupon>;
   createCustomPrice(input: CreateCustomPriceInput): Promise<StripePrice>;
+  createSetupFeePrice(input: CreateSetupFeePriceInput): Promise<StripePrice>;
   // Idempotency key: `schedule:${organisationId}:${changeId}:${step}`.
   createScheduleFromSubscription(input: CreateScheduleInput): Promise<StripeSchedule>;
   // Refuses with STRIPE_SCHEDULE_FOREIGN when the schedule lacks `ch_managed` and was not just

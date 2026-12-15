@@ -241,7 +241,7 @@ export async function lockAccount(tx: TransactionSql, organisationId: string): P
   return rows.length > 0;
 }
 
-async function failRow(sql: Sql | TransactionSql, id: string, code: string): Promise<void> {
+export async function failRow(sql: Sql | TransactionSql, id: string, code: string): Promise<void> {
   await sql`
     update platform.special_prices
     set state = 'failed', failure_code = ${code}

@@ -7,6 +7,7 @@ import {
   type BillingAccount,
   type LinkSubscriptionResult,
   type ApplySubscriptionResult,
+  type AttachResult,
   type ReconcileOutcome,
   type StripeBilling,
   type StripeSubscription,
@@ -61,6 +62,14 @@ const billingRepo = vi.hoisted(() => ({
   clearCheckoutSlot:
     vi.fn<(sql: Sql, organisationId: string, heldId: string) => Promise<boolean>>(),
   markSetupFeePaid: vi.fn<(sql: Sql, organisationId: string, now: Date) => Promise<boolean>>(),
+  attachWaitingSpecialPrice:
+    vi.fn<
+      (
+        deps: { sql: Sql; stripe: StripeBilling; now: Date },
+        subscriptionId: string,
+        sub: StripeSubscription,
+      ) => Promise<AttachResult>
+    >(),
   reconcileCollection:
     vi.fn<
       (
@@ -84,6 +93,7 @@ vi.mock("@community-hub/billing", async () => {
     readAccount: billingRepo.readAccount,
     clearCheckoutSlot: billingRepo.clearCheckoutSlot,
     markSetupFeePaid: billingRepo.markSetupFeePaid,
+    attachWaitingSpecialPrice: billingRepo.attachWaitingSpecialPrice,
   };
 });
 
@@ -152,6 +162,7 @@ function createFakePort(overrides?: Partial<StripeBilling>): StripeBilling {
     checkoutSessionStatus: vi.fn(),
     createCoupon: vi.fn(),
     createCustomPrice: vi.fn(),
+    createSetupFeePrice: vi.fn(),
     createScheduleFromSubscription: vi.fn(),
     updateSchedulePhases: vi.fn(),
     releaseSchedule: vi.fn(),
@@ -778,6 +789,82 @@ describe("billing-webhook", () => {
 
   describe("checkout.session.completed", () => {
     const validOrgId = "12345678-1234-4234-8234-1234567890ab";
+
+    function completedPort(type: string) {
+      return createFakePort({
+        verifyEvent: vi.fn(async () => ({
+          id: "evt_attach",
+          type,
+          data: {
+            object: {
+              id: type.startsWith("checkout") ? "cs_attach" : "sub_test1",
+              client_reference_id: validOrgId,
+              customer: "cus_test1",
+              subscription: "sub_test1",
+              status: "complete",
+            },
+          },
+        })),
+      });
+    }
+
+    it("attaches a waiting special price after the link and before the apply", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      const order: string[] = [];
+      billingRepo.linkSubscription.mockImplementationOnce(async () => {
+        order.push("link");
+        return "linked";
+      });
+      billingRepo.attachWaitingSpecialPrice.mockImplementationOnce(async () => {
+        order.push("attach");
+        return "scheduled";
+      });
+      billingRepo.applySubscription.mockImplementationOnce(async () => {
+        order.push("apply");
+        return "applied";
+      });
+      const port = completedPort("checkout.session.completed");
+      const { deps } = createTestDeps({ port });
+      const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+      const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+      expect(res.status).toBe(200);
+      expect(order).toEqual(["link", "attach", "apply"]);
+      expect(billingRepo.attachWaitingSpecialPrice).toHaveBeenCalledWith(
+        expect.objectContaining({ stripe: port, now: FROZEN_NOW }),
+        "sub_test1",
+        expect.objectContaining({ id: "sub_test1" }),
+      );
+    });
+
+    it("answers 500 and leaves the event received when the attach must be retried", async () => {
+      billingRepo.recordReceived.mockResolvedValueOnce("received");
+      billingRepo.linkSubscription.mockResolvedValueOnce("linked");
+      billingRepo.attachWaitingSpecialPrice.mockResolvedValueOnce("retry");
+      const { deps } = createTestDeps({ port: completedPort("checkout.session.completed") });
+      const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+      const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+      expect(res.status).toBe(500);
+      expect(billingRepo.applySubscription).not.toHaveBeenCalled();
+      expect(billingRepo.markOutcome).not.toHaveBeenCalled();
+    });
+
+    it("attaches on customer.subscription.created, and not on customer.subscription.updated", async () => {
+      for (const [type, attaches] of [
+        ["customer.subscription.created", true],
+        ["customer.subscription.updated", false],
+      ] as const) {
+        vi.clearAllMocks();
+        billingRepo.recordReceived.mockResolvedValueOnce("received");
+        billingRepo.applySubscription.mockResolvedValueOnce("applied");
+        billingRepo.attachWaitingSpecialPrice.mockResolvedValue("none");
+        const { deps } = createTestDeps({ port: completedPort(type) });
+        const route = billingWebhookRoutes(deps).find((r) => r.pattern === "/v1/stripe/webhook")!;
+        const res = await route.handle(makeWebhookRequest("{}", { "stripe-signature": "dummy" }));
+        expect(res.status).toBe(200);
+        expect(billingRepo.attachWaitingSpecialPrice).toHaveBeenCalledTimes(attaches ? 1 : 0);
+        expect(billingRepo.applySubscription).toHaveBeenCalledTimes(1);
+      }
+    });
 
     it("valid session links with status from retrieveSubscription, then applies", async () => {
       billingRepo.recordReceived.mockResolvedValueOnce("received");

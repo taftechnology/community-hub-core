@@ -278,6 +278,7 @@ describe("reconcileCollection against Postgres", () => {
     expect(await readCollectionState({ sql, port: stripe.port }, orgId)).toEqual({
       expected: "paused",
       actual: "active",
+      scheduleDrift: "none",
     });
 
     stripe.failNext.retrieve = true;
@@ -287,6 +288,7 @@ describe("reconcileCollection against Postgres", () => {
     expect(await readCollectionState({ sql, port: stripe.port }, orgId)).toEqual({
       expected: "paused",
       actual: "active",
+      scheduleDrift: "none",
     });
 
     expect(await reconcileCollection({ sql, port: stripe.port }, orgId, { eventId: "evt-9" })).toBe(
@@ -296,6 +298,7 @@ describe("reconcileCollection against Postgres", () => {
     expect(await readCollectionState({ sql, port: stripe.port }, orgId)).toEqual({
       expected: "paused",
       actual: "paused",
+      scheduleDrift: "none",
     });
     // Neither the failures nor the pause touched the mirrored billing state (spec setting 12).
     expect(await readAccount(sql, orgId)).toEqual(before);
@@ -312,6 +315,7 @@ describe("reconcileCollection against Postgres", () => {
     expect(await readCollectionState({ sql, port: stripe.port }, orgId)).toEqual({
       expected: "active",
       actual: "active",
+      scheduleDrift: "none",
     });
     await suspend(sql, communityIds[1]!);
     stripe.failNext.retrieve = true;

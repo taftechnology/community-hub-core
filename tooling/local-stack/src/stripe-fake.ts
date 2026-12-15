@@ -11,6 +11,7 @@ import {
   type CreateCheckoutSessionInput,
   type CreateCouponInput,
   type CreateCustomPriceInput,
+  type CreateSetupFeePriceInput,
   type CreateScheduleInput,
   type SetSubscriptionDiscountInput,
   type StripeCoupon,
@@ -340,6 +341,20 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
     createCoupon(input: CreateCouponInput): Promise<StripeCoupon> {
       void input;
       return Promise.resolve({ id: `coupon_local_${randomHex(6)}` });
+    },
+    createSetupFeePrice(input: CreateSetupFeePriceInput): Promise<StripePrice> {
+      return Promise.resolve({
+        id: `price_local_${randomHex(6)}`,
+        lookupKey: null,
+        productId: input.productId,
+        currency: "aud",
+        planKeyTag: "setup_fee",
+        unitAmount: input.amountMinor,
+        recurring: false,
+        interval: null,
+        intervalCount: null,
+        taxBehavior: "exclusive",
+      });
     },
     createCustomPrice(input: CreateCustomPriceInput): Promise<StripePrice> {
       const price: StripePrice = {

@@ -17,6 +17,10 @@ export type ReconcileOutcome = "paused" | "resumed" | "unchanged" | "failed";
 export type CollectionState = {
   readonly expected: "paused" | "active";
   readonly actual: "paused" | "active" | "unknown";
+  // The Community Hub schedule id on the billing account against what Stripe shows: `none` when they
+  // agree, `released_in_stripe` when we hold an id and Stripe has no schedule on the subscription,
+  // `unrecorded` when Stripe has a schedule we hold no id for. Absent when Stripe could not be read.
+  readonly scheduleDrift?: "none" | "released_in_stripe" | "unrecorded";
 };
 
 export interface ReconcileDeps {
@@ -36,6 +40,7 @@ type LockedAccountRow = {
   mode: string;
   stripe_subscription_id: string | null;
   stripe_status: string | null;
+  stripe_schedule_id: string | null;
 };
 
 // A subscription that has ended has no collection to pause.
@@ -69,7 +74,7 @@ export async function reconcileCollection(
       // The lock applySubscription takes while it calls Stripe. Two reconciles of one
       // organisation run one after the other, and each reads the communities after it holds it.
       const rows = await tx<LockedAccountRow[]>`
-        select mode, stripe_subscription_id, stripe_status
+        select mode, stripe_subscription_id, stripe_status, stripe_schedule_id
         from platform.billing_accounts
         where organisation_id = ${organisationId}::uuid
         for update
@@ -87,6 +92,14 @@ export async function reconcileCollection(
       const subscription = await deps.port.retrieveSubscription(account.stripe_subscription_id);
       if (ENDED_STATUSES.has(subscription.status)) {
         return "unchanged";
+      }
+      // A schedule that Stripe released, completed or cancelled no longer manages the subscription.
+      if (account.stripe_schedule_id !== null && (subscription.scheduleId ?? null) === null) {
+        await tx`
+          update platform.billing_accounts set stripe_schedule_id = null
+          where organisation_id = ${organisationId}::uuid
+            and stripe_schedule_id = ${account.stripe_schedule_id}
+        `;
       }
       const isPaused = (subscription.pauseCollection ?? null) !== null;
       if (wantPaused === isPaused) {
@@ -118,7 +131,7 @@ export async function readCollectionState(
     return null;
   }
   const rows = await deps.sql<LockedAccountRow[]>`
-    select mode, stripe_subscription_id, stripe_status
+    select mode, stripe_subscription_id, stripe_status, stripe_schedule_id
     from platform.billing_accounts
     where organisation_id = ${organisationId}::uuid
   `;
@@ -134,9 +147,17 @@ export async function readCollectionState(
     if (ENDED_STATUSES.has(subscription.status)) {
       return null;
     }
+    const inStripe = (subscription.scheduleId ?? null) !== null;
+    const recorded = account.stripe_schedule_id !== null;
     return {
       expected,
       actual: (subscription.pauseCollection ?? null) !== null ? "paused" : "active",
+      scheduleDrift:
+        recorded && !inStripe
+          ? "released_in_stripe"
+          : !recorded && inStripe
+            ? "unrecorded"
+            : "none",
     };
   } catch {
     return { expected, actual: "unknown" };

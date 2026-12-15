@@ -54,6 +54,12 @@ export type ServiceEnv = {
   SES_CONFIGURATION_SET?: string;
   BILLING_SECRET_ARN?: string;
   /**
+   * The Stripe Billing portal configuration without plan switching (`bpc_...`). The portal session
+   * uses it while a Community Hub schedule is on the subscription, so a plan switch cannot fight the
+   * schedule. Not a secret. Without it, a portal session for such an organisation is refused.
+   */
+  BILLING_PORTAL_NO_SWITCH_CONFIG_ID?: string;
+  /**
    * The `${name}-giving` secret: JSON with `base_url`, `api_key`, `webhook_secret`, `return_origin` and `rate_limit_key` (see
    * `parseGivingSecret` in `@community-hub/payments`). Only the ARN is in the environment; the
    * values are read lazily from Secrets Manager on the first giving call, as billing's are.
@@ -111,6 +117,8 @@ export function isProofInboxDomain(value: string): boolean {
 }
 
 const CONFIG_SET_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+
+const PORTAL_CONFIGURATION_ID = /^bpc_[A-Za-z0-9]{6,64}$/;
 
 const BILLING_SECRET_ARN =
   /^arn:aws:secretsmanager:ap-southeast-2:[0-9]{12}:secret:[^\s:]+-billing-[A-Za-z0-9]{6}$/;
@@ -227,6 +235,11 @@ export function readServiceEnv(
     return { ok: false };
   }
 
+  const portalConfigurationId = text(source, "BILLING_PORTAL_NO_SWITCH_CONFIG_ID");
+  if (portalConfigurationId !== undefined && !PORTAL_CONFIGURATION_ID.test(portalConfigurationId)) {
+    return { ok: false };
+  }
+
   const givingSecretArn = text(source, "GIVING_SECRET_ARN");
   if (givingSecretArn !== undefined && !GIVING_SECRET_ARN.test(givingSecretArn)) {
     return { ok: false };
@@ -333,6 +346,10 @@ export function readServiceEnv(
 
   if (billingSecretArn !== undefined && adminOrigin !== undefined) {
     env.BILLING_SECRET_ARN = billingSecretArn;
+  }
+
+  if (portalConfigurationId !== undefined) {
+    env.BILLING_PORTAL_NO_SWITCH_CONFIG_ID = portalConfigurationId;
   }
 
   if (givingSecretArn !== undefined) {

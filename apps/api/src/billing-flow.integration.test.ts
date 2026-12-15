@@ -182,6 +182,7 @@ describe("billing flow (two organisations)", () => {
       checkoutSessionStatus: vi.fn(async () => statusAnswer),
       createCoupon: vi.fn(),
       createCustomPrice: vi.fn(),
+      createSetupFeePrice: vi.fn(),
       createScheduleFromSubscription: vi.fn(),
       updateSchedulePhases: vi.fn(),
       releaseSchedule: vi.fn(),

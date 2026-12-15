@@ -37,6 +37,10 @@ const billing = vi.hoisted(() => ({
   clearCheckoutSlot: vi.fn(),
   releasePendingClaim: vi.fn(),
   storeCheckoutSession: vi.fn(),
+  checkoutSpecialPricing: vi.fn(),
+  checkoutSetupFeePrice: vi.fn(),
+  readOpenSpecialPrice: vi.fn(),
+  readPriceMove: vi.fn(),
 }));
 
 const entitlements = vi.hoisted(() => ({
@@ -79,6 +83,10 @@ vi.mock("@community-hub/billing", async () => {
     clearCheckoutSlot: billing.clearCheckoutSlot,
     releasePendingClaim: billing.releasePendingClaim,
     storeCheckoutSession: billing.storeCheckoutSession,
+    checkoutSpecialPricing: billing.checkoutSpecialPricing,
+    checkoutSetupFeePrice: billing.checkoutSetupFeePrice,
+    readOpenSpecialPrice: billing.readOpenSpecialPrice,
+    readPriceMove: billing.readPriceMove,
   };
 });
 
@@ -218,6 +226,10 @@ describe("billing routes", () => {
     billing.clearCheckoutSlot.mockReset();
     billing.releasePendingClaim.mockReset();
     billing.storeCheckoutSession.mockReset();
+    billing.checkoutSpecialPricing.mockReset().mockResolvedValue({});
+    billing.checkoutSetupFeePrice.mockReset().mockResolvedValue({ kind: "list" });
+    billing.readOpenSpecialPrice.mockReset().mockResolvedValue(null);
+    billing.readPriceMove.mockReset().mockResolvedValue(null);
 
     db.withAppTransaction.mockImplementation(
       async (_sql: unknown, _scope: unknown, fn: (tx: unknown) => Promise<unknown>) => fn({}),
@@ -1449,6 +1461,61 @@ describe("billing routes", () => {
       });
     });
 
+    describe("while a Community Hub schedule is on the subscription", () => {
+      const account = (stripeScheduleId: string | null) => ({
+        organisationId: ORG,
+        mode: "self_serve",
+        stripeCustomerId: "cus_test1",
+        stripeSubscriptionId: "sub_test1",
+        stripeStatus: "active",
+        planLookupKey: "starter_monthly",
+        quantity: 1,
+        currentPeriodEnd: null,
+        trialEnd: null,
+        trialUsedAt: null,
+        unpaidSince: null,
+        graceUntil: null,
+        taxRateId: null,
+        syncedAt: null,
+        stripeScheduleId,
+      });
+      const open = (bound: BillingRoutesDeps) =>
+        withRequest({ requestId: REQUEST_ID }, async () =>
+          route("/v1/billing/portal", bound).handle(
+            request(
+              "/v1/billing/portal",
+              API_HOSTNAME,
+              { communitySlug: "parish" },
+              "Bearer token",
+            ),
+          ),
+        );
+
+      it("uses the portal configuration without plan switching", async () => {
+        billing.readAccount.mockResolvedValueOnce(account("sub_sched_1"));
+        const res = await open(deps({ portalNoSwitchConfigurationId: "bpc_noswitch01" }));
+        expect(res.status).toBe(200);
+        expect(port.createPortalSession).toHaveBeenCalledWith(
+          expect.objectContaining({ configurationId: "bpc_noswitch01" }),
+        );
+      });
+
+      it("refuses the portal, rather than use the default configuration, when none is set", async () => {
+        billing.readAccount.mockResolvedValueOnce(account("sub_sched_1"));
+        const res = await open(deps());
+        expect(res.status).toBe(503);
+        expect(port.createPortalSession).not.toHaveBeenCalled();
+      });
+
+      it("sends no configuration when there is no schedule", async () => {
+        billing.readAccount.mockResolvedValueOnce(account(null));
+        const res = await open(deps({ portalNoSwitchConfigurationId: "bpc_noswitch01" }));
+        expect(res.status).toBe(200);
+        const input = port.createPortalSession.mock.calls[0]?.[0] as Record<string, unknown>;
+        expect("configurationId" in input).toBe(false);
+      });
+    });
+
     it("answers 503 with an empty body when the port throws BillingUnavailable", async () => {
       port.createPortalSession.mockRejectedValueOnce(new BillingUnavailable("STRIPE_API"));
       const target = route("/v1/billing/portal");
@@ -1666,6 +1733,7 @@ describe("billing routes", () => {
         { role: "platform" }, // currentSettings
         { role: "platform" }, // setupFeePaid
         { role: "platform" }, // listCommunityIds
+        { role: "platform" }, // a waiting special price
         { role: "platform" }, // claimCheckoutSlot
         { role: "platform" }, // storeCheckoutSession
       ]);
@@ -1727,10 +1795,13 @@ describe("billing routes", () => {
         expect.anything(),
       );
 
+      // ... then the open special price and the price move
       expect(checkoutCalls.map((c) => c.role)).toEqual([
         "identity",
         "platform",
         "app",
+        "platform",
+        "platform",
         "platform",
         "platform",
       ]);
@@ -1776,6 +1847,8 @@ describe("billing routes", () => {
         "identity",
         "platform",
         "app",
+        "platform",
+        "platform",
         "platform",
         "platform",
         "platform",
