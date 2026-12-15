@@ -1,7 +1,7 @@
 # Spec: Special pricing and price moves in the ops console
 
 Slug: ops-special-pricing
-Status: approved (2026-12-15, Abdus Salam)
+Status: approved (2026-12-15, Abdus Salam); amended 2026-12-15 after the Task 3 Stripe probe (explicit phase end dates)
 Architecture refs: §10.2 (pricing), §14 (payments), §11.4 (operators); ADR 0014, ADR 0030; `docs/specs/2026-12-06-ops-plan-prices.md` (A6a, its S1 to S11); owner decisions 2026-12-06 (price changes and special pricing) and 2026-12-15 (S1 to S11 as recommended, and E1 to E3 below)
 Work split: lane A, row A6b. Sensitive: money. The owner's assistant runs the second review when the PR opens.
 
@@ -390,19 +390,22 @@ All are `POST`, under `/v1/ops/billing/`, with JSON bodies and no personal data 
 
 ADR 0035 records this. Community Hub schedules nothing itself. Stripe applies each future change on its date through a subscription schedule created from the subscription (`from_subscription`).
 
-| Change                              | How it is written                                                                                                                                                            |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Percent or amount off, starts now   | A coupon (`duration` once, repeating with `duration_in_months`, or forever; `applies_to` the plan Products; `name` the invoice label), set on the subscription. No schedule. |
-| Percent or amount off, during trial | A schedule: phase 1 with `end_date = trial_end` and `trial_end = trial_end`; phase 2 with `discounts: [{coupon}]` and `duration` one month; `end_behavior: release`.         |
-| Any special price on a date         | A schedule: phase 1 to the date, phase 2 with the coupon or custom Price.                                                                                                    |
-| Custom price, N months              | Phase with the custom Price for N months, then a phase with the plan's current list Price, then release.                                                                     |
-| Price move                          | Phase 1 to the start date (a billing date), phase 2 with the target Price, `proration_behavior: none`, then release.                                                         |
-| End special pricing                 | Phase 1 to the end date (a billing date), phase 2 with the discount removed or the list Price, then release.                                                                 |
+| Change                              | How it is written                                                                                                                                                                |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Percent or amount off, starts now   | A coupon (`duration` once, repeating with `duration_in_months`, or forever; `applies_to` the plan Products; `name` the invoice label), set on the subscription. No schedule.     |
+| Percent or amount off, during trial | A schedule: phase 1 with `end_date = trial_end` and `trial_end = trial_end`; phase 2 with `discounts: [{coupon}]` and `end_date` the next billing date; `end_behavior: release`. |
+| Any special price on a date         | A schedule: phase 1 to the date, phase 2 with the coupon or custom Price.                                                                                                        |
+| Custom price, N months              | Phase with the custom Price for N months, then a phase with the plan's current list Price, then release.                                                                         |
+| Price move                          | Phase 1 to the start date (a billing date), phase 2 with the target Price, `proration_behavior: none`, then release.                                                             |
+| End special pricing                 | Phase 1 to the end date (a billing date), phase 2 with the discount removed or the list Price, then release.                                                                     |
 
 - **Billing dates.** A start or end date for a move or ending is always a billing period boundary, so no proration is created.
-  - Phase 1 is written with `duration: { interval: "month", interval_count: k }` from the current period's start. Stripe computes the end date with its own anchor rules, including months shorter than the anchor day.
-  - The domain function picks the smallest `k` whose Stripe end date is at least 30 days after `notice_sent_at`, using the same clamped-month arithmetic. Stripe's returned `end_date` is then recorded as `starts_on`, and the S4 table check holds it.
-- **The last phase** of every schedule lasts one billing period and has `end_behavior: release`. Stripe releases the schedule when that phase ends. The subscription keeps the last phase's settings, and the webhook or reconcile clears `stripe_schedule_id`.
+  - **Every phase boundary is an explicit `end_date`**, never a `duration`. The Task 3 sandbox probe (2026-12-15) showed that a phase's `duration` counts from the phase's own start day. A phase starting on a clamped day (a 31st anchor renewed on 28 February) then ends on the 28th of later months, which isn't a billing date. Renewals themselves keep the anchor day: anchors on the 29th, 30th and 31st fall to the month's last day and return to the anchor day.
+  - The domain function computes billing dates from the subscription's `billing_cycle_anchor`: its day of month and its time of day, clamped to the month's last day. It never uses the current period end's own day. It picks the first billing date at least 30 days after `notice_sent_at`.
+  - The same function gives the end of every later phase: N months for a custom price, and the one-period last phase before release.
+  - Stripe's returned `end_date` is recorded as `starts_on`, and the S4 table check holds it.
+- **The last phase** of every schedule lasts one billing period (an explicit `end_date` at the next billing date) and has `end_behavior: release`. Stripe releases the schedule when that phase ends. The subscription keeps the last phase's settings, and the webhook or reconcile clears `stripe_schedule_id`.
+- **`ch_managed`** can't be set when a schedule is created `from_subscription`. It is set by the schedule update that writes the phases, and a schedule without it is treated as foreign.
 - **Replays.** Before writing a schedule, the code reads `billing_accounts.stripe_schedule_id` and the change's state in the same transaction. A replayed webhook or retried request finds the schedule already recorded and writes nothing. Idempotency keys only last 24 hours, and Stripe retries webhooks for longer.
 - **On-date special prices** start on the operator's date. The client is then billed pro rata for the rest of that period, with `proration_behavior: create_prorations`, as Stripe does for any mid-period price change. A lower price makes that a credit.
 - **Custom Prices** are created on the plan Product, monthly, with `tax_behavior: exclusive` and no lookup key. Their metadata holds the tags ADR 0030 requires on every platform Price (`ch_plan_key` set to the plan, `starter` or `growth`), plus the organisation and special price ids. That way `apply.ts` resolves the plan, and a custom-price subscription never answers `unknown_price`.

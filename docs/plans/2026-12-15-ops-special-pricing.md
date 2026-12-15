@@ -54,7 +54,7 @@ Must-fail runs: weaken each of these, see its test fail, then restore it.
 - the S7 reason list (accept any text);
 - the open-state lists (drop `waiting` or `ending`).
 
-Also, `firstBillingDateAfter` is tested against Stripe's clamped-month rule. Anchors on the 29th, 30th and 31st, across February and a leap year, must match the end dates the Task 3 sandbox probe records.
+Also, `firstBillingDateAfter` is tested against Stripe's clamped-month rule. Anchors on the 29th, 30th and 31st, across February and a leap year, must match the renewal dates the Task 3 sandbox probe recorded. The anchor day and time come from `billing_cycle_anchor` and are required; there is no default from the period end. (Amended in Task 3 after the probe: see the spec's Billing dates.)
 
 Rule: platform tables have no `org_id` (§1 rule 2).
 
@@ -94,7 +94,7 @@ Must-fail runs:
 
 1. A trialing subscription with a schedule built `from_subscription`. Phase 1 ends at `trial_end`, and phase 2 adds `discounts` and lasts one month with `end_behavior: release`. Check that the coupon's first discounted invoice is the first paid one (S5), and that the schedule releases after phase 2.
 2. Change the quantity on a schedule-attached subscription through the schedule. Check that the next phase keeps the new quantity. Also show what a direct `subscriptions.update` does to the next phase.
-3. A `duration` of k months from period start, with anchors on the 29th, 30th and 31st. Record Stripe's end dates.
+3. Phases with explicit `end_date`s from `firstBillingDateAfter`, with anchors on the 29th, 30th and 31st. Include a subscription anchored on the 31st whose current period started on a clamped day. Advance the test clock across each boundary, and check that the price changes on the renewal invoice with no proration lines. (The first run used `duration`, which counts from a clamped start day; the spec now uses explicit dates.)
 4. `pause_collection` set before a phase transition survives it.
 5. A Billing portal session for a schedule-attached subscription offers no plan switch.
 
