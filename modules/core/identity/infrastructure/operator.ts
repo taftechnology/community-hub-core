@@ -88,7 +88,9 @@ export type PlatformOperatorAction =
   | "entitlements_exception_revoke"
   | "entitlements_allocation_add"
   | "entitlements_allocation_remove"
-  | "entitlements_allocate_all";
+  | "entitlements_allocate_all"
+  | "admin_session_started"
+  | "admin_session_ended";
 
 // These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041 and 0043).
 const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
@@ -120,6 +122,8 @@ const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "entitlements_allocation_add",
   "entitlements_allocation_remove",
   "entitlements_allocate_all",
+  "admin_session_started",
+  "admin_session_ended",
 ]);
 const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -143,6 +147,8 @@ const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperato
   "entitlements_allocation_add",
   "entitlements_allocation_remove",
   "entitlements_allocate_all",
+  "admin_session_started",
+  "admin_session_ended",
 ]);
 const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -156,6 +162,8 @@ const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAc
   "giving_stripe_emails_off",
   "entitlements_allocation_add",
   "entitlements_allocation_remove",
+  "admin_session_started",
+  "admin_session_ended",
 ]);
 const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -183,6 +191,7 @@ const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAct
   "entitlements_allocation_add",
   "entitlements_allocation_remove",
   "entitlements_allocate_all",
+  "admin_session_started",
 ]);
 const TICKET_REGEX = /^[A-Za-z0-9-]{3,32}$/;
 // The actions that name one plan, add-on or entitlement key in subject_key (the operator_events_subject_key check).
@@ -194,6 +203,7 @@ const SUBJECT_KEY_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>
   "entitlements_exception_revoke",
   "entitlements_allocation_add",
   "entitlements_allocation_remove",
+  "admin_session_ended",
 ]);
 const SUBJECT_KEY_REGEX = /^(?:[a-z][a-z0-9_]{1,31}|[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+)$/;
 

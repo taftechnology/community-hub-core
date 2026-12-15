@@ -1,5 +1,4 @@
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
-import { holdsPermission } from "@community-hub/access";
 import {
   FILE_UPLOAD_EXPIRES_SECONDS,
   filesCompleteBody,
@@ -9,7 +8,7 @@ import {
   type FilesRejectedResponse,
   type FilesUploadResponse,
 } from "@community-hub/contracts/files";
-import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
+import { withAppTransaction } from "@community-hub/db";
 import {
   FileRejected,
   FilesError,
@@ -29,6 +28,14 @@ import { FilesFailed } from "./files/s3-object-store.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { empty } from "./people-routes.js";
+import {
+  auditDenied,
+  auditWrite,
+  callerOf,
+  holds,
+  supportInScope,
+  type Caller,
+} from "./support-actor.js";
 
 type FilesSql = Parameters<typeof readSession>[0];
 
@@ -77,14 +84,6 @@ function jsonMediaType(request: Request): boolean {
   return raw.split(";")[0]?.trim().toLowerCase() === "application/json";
 }
 
-function bearer(request: Request): string | undefined {
-  const raw = request.headers.get("authorization");
-  if (raw === null) {
-    return undefined;
-  }
-  return /^Bearer (\S+)$/i.exec(raw)?.[1];
-}
-
 function failure(status: number, error: string): Response {
   return Response.json({ error }, { status });
 }
@@ -99,36 +98,39 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     return response;
   }
 
-  async function sessionUser(request: Request): Promise<{ userId: string } | Response> {
-    const token = bearer(request);
-    if (token === undefined) {
-      return empty(401);
-    }
-    const session = await deps.checkout("identity", (sql) =>
-      readSession(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
-    );
-    if (session === null) {
-      return empty(401);
-    }
-    return { userId: session.userId };
+  async function sessionCaller(
+    request: Request,
+    context: RouteContext,
+  ): Promise<Caller | Response> {
+    const caller = await callerOf(deps, request, context.pattern);
+    return caller === null ? empty(401) : caller;
   }
 
   async function communityScope(
     slug: string,
     context: RouteContext,
-    userId: string,
+    caller: Caller,
   ): Promise<Scope | Response | null> {
     const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
     if (found === null) {
-      return null;
+      return caller.kind === "support" ? empty(404) : null;
     }
     const scope = { orgId: found.organisationId, communityId: found.id };
+    if (!supportInScope(caller, scope)) {
+      return empty(404);
+    }
     const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
     const blockedEntitlement = await guardEntitlement(guardDeps, scope, ENGAGEMENT_ENTITLEMENT);
     if (blockedEntitlement !== null) {
       return blockedEntitlement;
     }
-    const blockedBilling = await guardWrite(guardDeps, scope, userId, context);
+    const blockedBilling = await guardWrite(
+      guardDeps,
+      scope,
+      caller.userId,
+      context,
+      caller.kind === "support" ? { always: true } : {},
+    );
     if (blockedBilling !== null) {
       return blockedBilling;
     }
@@ -139,7 +141,7 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     | {
         ok: true;
         body: T;
-        userId: string;
+        caller: Caller;
         scope: Scope;
         build: (sql: FilesSql) => FilesServiceLike;
       }
@@ -170,40 +172,40 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     if (!parsed.success) {
       return { ok: false, response: finish(request, empty(400)) };
     }
-    const actor = await sessionUser(request);
+    const actor = await sessionCaller(request, context);
     if (actor instanceof Response) {
       return { ok: false, response: finish(request, actor) };
     }
-    const scope = await communityScope(parsed.data.communitySlug, context, actor.userId);
+    const scope = await communityScope(parsed.data.communitySlug, context, actor);
     if (scope === null) {
       return { ok: false, response: finish(request, empty(403)) };
     }
     if (scope instanceof Response) {
       return { ok: false, response: finish(request, scope) };
     }
-    return { ok: true, body: parsed.data, userId: actor.userId, scope, build };
+    return { ok: true, body: parsed.data, caller: actor, scope, build };
   }
 
   /** The permissions the files service checks, read inside the caller's own tenant scope. */
-  async function actorFor(sql: FilesSql, scope: Scope, userId: string): Promise<FileActor> {
+  async function actorFor(sql: FilesSql, scope: Scope, caller: Caller): Promise<FileActor> {
     const needed = [...new Set(Object.values(PURPOSES).map((rule) => rule.permission))];
     const held = await withAppTransaction(sql, scope, async (tx) => {
       const out: string[] = [];
       for (const permission of needed) {
-        if (await holdsPermission(tx, userId, permission)) {
+        if (await holds(tx, caller, permission)) {
           out.push(permission);
         }
       }
       return out;
     });
-    return { userId, permissions: held };
+    return { userId: caller.userId, permissions: held };
   }
 
   /** Runs the call, and audits a permission denial with IDs only, as the bulletin routes do. */
   async function auditingDenial<R>(
     sql: FilesSql,
     scope: Scope,
-    userId: string,
+    caller: Caller,
     run: () => Promise<R>,
   ): Promise<R> {
     try {
@@ -211,17 +213,52 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     } catch (error) {
       if (error instanceof FilesError && error.code === "forbidden") {
         await withAppTransaction(sql, scope, (tx) =>
-          appendAuditEvent(tx, {
-            actorKind: "user",
-            actorId: userId,
-            action: DENIED,
-            purpose: DENIED,
-            targetIds: [scope.orgId, scope.communityId],
-          }),
+          auditDenied(tx, caller, scope, { action: DENIED, purpose: DENIED }),
         );
       }
       throw error;
     }
+  }
+
+  /**
+   * A staff upload writes no audit row. An operator's does: one support.session.action row, in the
+   * same transaction as the upload step, so a failed audit write undoes the step. The service
+   * is built on a handle whose `begin` opens a savepoint in that transaction. A rejected file keeps
+   * its writes (the row is removed) and no action row is written, as for staff.
+   */
+  async function withSupportAction<R>(
+    sql: FilesSql,
+    scope: Scope,
+    caller: Caller,
+    pattern: string,
+    build: (sql: FilesSql) => FilesServiceLike,
+    call: (service: FilesServiceLike) => Promise<R>,
+  ): Promise<R> {
+    if (caller.kind !== "support") {
+      return call(build(sql));
+    }
+    const rejected: { error: FileRejected | null } = { error: null };
+    const result = await withAppTransaction(sql, scope, async (tx) => {
+      const inTransaction = {
+        begin: (fn: (savepoint: unknown) => Promise<unknown>) => tx.savepoint(fn as never),
+      } as unknown as FilesSql;
+      let value: R;
+      try {
+        value = await call(build(inTransaction));
+      } catch (error) {
+        if (error instanceof FileRejected) {
+          rejected.error = error;
+          return undefined as R;
+        }
+        throw error;
+      }
+      await auditWrite(tx, caller, pattern, scope.communityId, null);
+      return value;
+    });
+    if (rejected.error !== null) {
+      throw rejected.error;
+    }
+    return result;
   }
 
   function mapError(request: Request, error: unknown): Response {
@@ -257,16 +294,18 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     if (!prep.ok) {
       return prep.response;
     }
-    const { body, userId, scope, build } = prep;
+    const { body, caller, scope, build } = prep;
     try {
       const result = await deps.checkout("app", async (sql) => {
-        const actor = await actorFor(sql, scope, userId);
-        return auditingDenial(sql, scope, userId, () =>
-          build(sql).createUpload(scope, actor, {
-            purpose: body.purpose,
-            contentType: body.contentType,
-            size: body.size,
-          }),
+        const actor = await actorFor(sql, scope, caller);
+        return auditingDenial(sql, scope, caller, () =>
+          withSupportAction(sql, scope, caller, context.pattern, build, (service) =>
+            service.createUpload(scope, actor, {
+              purpose: body.purpose,
+              contentType: body.contentType,
+              size: body.size,
+            }),
+          ),
         );
       });
       const response: FilesUploadResponse = {
@@ -288,12 +327,14 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     if (!prep.ok) {
       return prep.response;
     }
-    const { body, userId, scope, build } = prep;
+    const { body, caller, scope, build } = prep;
     try {
       const fileId = await deps.checkout("app", async (sql) => {
-        const actor = await actorFor(sql, scope, userId);
-        return auditingDenial(sql, scope, userId, () =>
-          build(sql).completeUpload(scope, actor, body.uploadId),
+        const actor = await actorFor(sql, scope, caller);
+        return auditingDenial(sql, scope, caller, () =>
+          withSupportAction(sql, scope, caller, context.pattern, build, (service) =>
+            service.completeUpload(scope, actor, body.uploadId),
+          ),
         );
       });
       const response: FilesCompleteResponse = { fileId };

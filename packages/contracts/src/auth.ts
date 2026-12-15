@@ -107,6 +107,16 @@ export const refreshSessionBody = z.strictObject({
 
 export const endSessionBody = z.strictObject({});
 
+// The one-time code the ops console puts in the admin's URL fragment (ADR 0034).
+export const claimSupportSessionBody = z.strictObject({
+  code: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
+});
+
+export type ClaimSupportSessionResponse = {
+  accessToken: string;
+  community: { slug: string; name: string | null };
+};
+
 export const totpStartBody = z.strictObject({});
 
 export const totpStartAnswer = z.strictObject({

@@ -106,9 +106,18 @@ export function identityTables(identity: PgSchema) {
       consumedAt: tz("consumed_at"),
       rpId: text("rp_id"),
       userVerification: text("user_verification").notNull().default("preferred"),
+      // An admin-session challenge records the organisation, community and ticket it was issued for
+      // (classification: internal). All three or none.
+      boundOrganisationId: uuid("bound_organisation_id"),
+      boundCommunityId: uuid("bound_community_id"),
+      boundTicket: text("bound_ticket"),
     },
     (t) => [
       unique("passkey_challenges_challenge_unique").on(t.challenge),
+      check(
+        "passkey_challenges_binding",
+        sql`((${t.boundOrganisationId} is not null) = (${t.boundCommunityId} is not null)) and ((${t.boundOrganisationId} is not null) = (${t.boundTicket} is not null)) and (${t.boundTicket} is null or ${t.boundTicket} ~ '^[A-Za-z0-9-]{3,32}$')`,
+      ),
       check("passkey_challenges_kind", sql`${t.kind} in ('register', 'authenticate')`),
       check(
         "passkey_challenges_user_verification",
@@ -138,18 +147,30 @@ export function identityTables(identity: PgSchema) {
       recoveryUntil: tz("recovery_until"),
       secondFactorAttempts: integer("second_factor_attempts").notNull().default(0),
       setupCodeAcceptedAt: tz("setup_code_accepted_at"),
+      // Set only on a `support` session (an admin session, ADR 0034): the organisation and community
+      // it is bound to, and the operator session family that started it (classification: internal).
+      supportOrgId: uuid("support_org_id"),
+      supportCommunityId: uuid("support_community_id"),
+      operatorFamily: uuid("operator_family"),
     },
     (t) => [
       unique("sessions_access_hash_unique").on(t.accessHash),
+      index("sessions_operator_family_idx")
+        .on(t.operatorFamily)
+        .where(sql`${t.operatorFamily} is not null`),
       unique("sessions_refresh_hash_unique").on(t.refreshHash),
       index("sessions_refresh_family_idx").on(t.refreshFamily),
       check(
         "sessions_kind_v2",
-        sql`${t.kind} in ('tenant', 'operator', 'enrolment', 'second_factor')`,
+        sql`${t.kind} in ('tenant', 'operator', 'enrolment', 'second_factor', 'support')`,
       ),
       check(
         "sessions_absolute_expiry",
-        sql`(${t.kind} = 'operator') = (${t.absoluteExpiresAt} is not null)`,
+        sql`(${t.kind} in ('operator', 'support')) = (${t.absoluteExpiresAt} is not null)`,
+      ),
+      check(
+        "sessions_support_binding",
+        sql`((${t.kind} = 'support') = (${t.supportOrgId} is not null)) and ((${t.kind} = 'support') = (${t.supportCommunityId} is not null)) and ((${t.kind} = 'support') = (${t.operatorFamily} is not null))`,
       ),
       check(
         "sessions_factor",
@@ -215,7 +236,7 @@ export function identityTables(identity: PgSchema) {
     (t) => [
       check(
         "operator_events_action",
-        sql`${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_started', 'passkey_registered', 'activated', 'signed_in', 'sign_in_refused', 'signed_out', 'second_factor_reset', 'setup_code_issue', 'community_create', 'organisation_update', 'community_update', 'community_type_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all')`,
+        sql`${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_started', 'passkey_registered', 'activated', 'signed_in', 'sign_in_refused', 'signed_out', 'second_factor_reset', 'setup_code_issue', 'community_create', 'organisation_update', 'community_update', 'community_type_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started', 'admin_session_ended')`,
       ),
       check(
         "operator_events_role_key",
@@ -227,7 +248,7 @@ export function identityTables(identity: PgSchema) {
       ),
       check(
         "operator_events_ticket",
-        sql`((${t.ticketReference} is not null) = (${t.action} in ('second_factor_reset', 'setup_code_issue', 'community_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all') or (${t.action} in ('granted', 'revoked', 'recovery_regrant') and ${t.actorUserId} is not null))) and (${t.ticketReference} is null or ${t.ticketReference} ~ '^[A-Za-z0-9-]{3,32}$')`,
+        sql`((${t.ticketReference} is not null) = (${t.action} in ('second_factor_reset', 'setup_code_issue', 'community_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started') or (${t.action} in ('granted', 'revoked', 'recovery_regrant') and ${t.actorUserId} is not null))) and (${t.ticketReference} is null or ${t.ticketReference} ~ '^[A-Za-z0-9-]{3,32}$')`,
       ),
       check(
         "operator_events_actor",
@@ -237,16 +258,16 @@ export function identityTables(identity: PgSchema) {
       // Both lists are extended when a later chunk adds an action.
       check(
         "operator_events_target_organisation",
-        sql`(${t.targetOrganisationId} is not null) = (${t.action} in ('community_create', 'organisation_update', 'community_update', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all'))`,
+        sql`(${t.targetOrganisationId} is not null) = (${t.action} in ('community_create', 'organisation_update', 'community_update', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started', 'admin_session_ended'))`,
       ),
       check(
         "operator_events_target_community",
-        sql`(${t.targetCommunityId} is not null) = (${t.action} in ('community_create', 'community_update', 'community_suspend', 'community_unsuspend', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_stripe_emails_off', 'entitlements_allocation_add', 'entitlements_allocation_remove'))`,
+        sql`(${t.targetCommunityId} is not null) = (${t.action} in ('community_create', 'community_update', 'community_suspend', 'community_unsuspend', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_stripe_emails_off', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'admin_session_started', 'admin_session_ended'))`,
       ),
-      // subject_key holds one plan, add-on or entitlement key, only on the actions that name one.
+      // subject_key holds one plan, add-on or entitlement key, only on the actions that name one. On admin_session_ended it holds the reason the session ended.
       check(
         "operator_events_subject_key",
-        sql`(${t.subjectKey} is not null) = (${t.action} in ('entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove')) and (${t.subjectKey} is null or (length(${t.subjectKey}) <= 64 and (${t.subjectKey} ~ '^[a-z][a-z0-9_]{1,31}$' or ${t.subjectKey} ~ '^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)+$')))`,
+        sql`(${t.subjectKey} is not null) = (${t.action} in ('entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'admin_session_ended')) and (${t.subjectKey} is null or (length(${t.subjectKey}) <= 64 and (${t.subjectKey} ~ '^[a-z][a-z0-9_]{1,31}$' or ${t.subjectKey} ~ '^[a-z][a-z0-9_]*([.][a-z][a-z0-9_]*)+$')))`,
       ),
       // The audit view pages newest first by (occurred_at, id).
       index("operator_events_occurred_at_id_idx").on(
@@ -371,6 +392,21 @@ export function identityTables(identity: PgSchema) {
     ],
   );
 
+  const supportHandoffs = identity.table(
+    "support_handoffs",
+    {
+      id: uuid("id").primaryKey(),
+      sessionId: uuid("session_id")
+        .notNull()
+        .references(() => sessions.id),
+      // An HMAC with the identity key. The code is never stored in clear.
+      codeHash: bytea("code_hash").notNull(),
+      expiresAt: tz("expires_at").notNull(),
+      usedAt: tz("used_at"),
+    },
+    (t) => [unique("support_handoffs_code_hash_unique").on(t.codeHash)],
+  );
+
   const sessionEvents = identity.table(
     "session_events",
     {
@@ -437,6 +473,7 @@ export function identityTables(identity: PgSchema) {
     secondFactorEvents,
     supportResetRecords,
     setupCodes,
+    supportHandoffs,
     sessionEvents,
     emailChanges,
   };

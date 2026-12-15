@@ -1,5 +1,4 @@
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
-import { holdsPermission } from "@community-hub/access";
 import {
   bulletinsDeleteBody,
   bulletinsDownloadBody,
@@ -16,7 +15,7 @@ import {
   type BulletinsListResponse,
   type BulletinsUrlResponse,
 } from "@community-hub/contracts/bulletins";
-import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 import {
   BulletinsError,
   recordBulletinUsage,
@@ -35,6 +34,15 @@ import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { empty } from "./people-routes.js";
+import {
+  auditDenied,
+  auditWrite,
+  callerOf,
+  holds,
+  refusal,
+  supportInScope,
+  type Caller,
+} from "./support-actor.js";
 
 type BulletinSql = Parameters<typeof readSession>[0];
 
@@ -101,14 +109,6 @@ function jsonMediaType(request: Request): boolean {
   return raw.split(";")[0]?.trim().toLowerCase() === "application/json";
 }
 
-function bearer(request: Request): string | undefined {
-  const raw = request.headers.get("authorization");
-  if (raw === null) {
-    return undefined;
-  }
-  return /^Bearer (\S+)$/i.exec(raw)?.[1];
-}
-
 function failure(status: number, error: string): Response {
   return Response.json({ error }, { status });
 }
@@ -151,30 +151,27 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     return response;
   }
 
-  async function sessionUser(request: Request): Promise<{ userId: string } | Response> {
-    const token = bearer(request);
-    if (token === undefined) {
-      return empty(401);
-    }
-    const session = await deps.checkout("identity", (sql) =>
-      readSession(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
-    );
-    if (session === null) {
-      return empty(401);
-    }
-    return { userId: session.userId };
+  async function sessionCaller(
+    request: Request,
+    context: RouteContext,
+  ): Promise<Caller | Response> {
+    const caller = await callerOf(deps, request, context.pattern);
+    return caller === null ? empty(401) : caller;
   }
 
   async function communityScope(
     slug: string,
     context: RouteContext,
-    userId: string,
+    caller: Caller,
   ): Promise<Scope | Response | null> {
     const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
     if (found === null) {
-      return null;
+      return caller.kind === "support" ? empty(404) : null;
     }
     const scope = { orgId: found.organisationId, communityId: found.id };
+    if (!supportInScope(caller, scope)) {
+      return empty(404);
+    }
     const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
     const blockedEntitlement = await guardEntitlement(guardDeps, scope, ENGAGEMENT_ENTITLEMENT);
     if (blockedEntitlement !== null) {
@@ -182,7 +179,13 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     }
     // guardWrite acts only on routes marked "write". Reads, and the housekeeping a list runs,
     // are not user writes and are never blocked by a read-only community.
-    const blockedBilling = await guardWrite(guardDeps, scope, userId, context);
+    const blockedBilling = await guardWrite(
+      guardDeps,
+      scope,
+      caller.userId,
+      context,
+      caller.kind === "support" ? { always: true } : {},
+    );
     if (blockedBilling !== null) {
       return blockedBilling;
     }
@@ -194,6 +197,7 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
         ok: true;
         body: T;
         userId: string;
+        caller: Caller;
         scope: Scope;
         build: (sql: BulletinSql) => BulletinPorts;
       }
@@ -224,18 +228,18 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     if (!parsed.success) {
       return { ok: false, response: finish(request, empty(400)) };
     }
-    const actor = await sessionUser(request);
+    const actor = await sessionCaller(request, context);
     if (actor instanceof Response) {
       return { ok: false, response: finish(request, actor) };
     }
-    const scope = await communityScope(parsed.data.communitySlug, context, actor.userId);
+    const scope = await communityScope(parsed.data.communitySlug, context, actor);
     if (scope === null) {
       return { ok: false, response: finish(request, empty(403)) };
     }
     if (scope instanceof Response) {
       return { ok: false, response: finish(request, scope) };
     }
-    return { ok: true, body: parsed.data, userId: actor.userId, scope, build };
+    return { ok: true, body: parsed.data, userId: actor.userId, caller: actor, scope, build };
   }
 
   function mapError(request: Request, error: unknown): Response {
@@ -265,14 +269,14 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
    */
   async function record(
     tx: AppTransaction,
-    userId: string,
+    caller: Caller,
+    pattern: string,
+    communityId: string,
     action: string,
     targetIds: readonly string[],
     usage: boolean,
   ): Promise<void> {
-    await appendAuditEvent(tx, {
-      actorKind: "user",
-      actorId: userId,
+    await auditWrite(tx, caller, pattern, communityId, {
       action,
       purpose: action,
       targetIds,
@@ -293,35 +297,45 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     work: (input: {
       body: T;
       userId: string;
+      caller: Caller;
       scope: Scope;
       sql: BulletinSql;
       ports: BulletinPorts;
+      audit: (
+        tx: AppTransaction,
+        action: string,
+        targetIds: readonly string[],
+        usage: boolean,
+      ) => Promise<void>;
     }) => Promise<Response>,
   ): Promise<Response> {
     const prep = await prepare(request, context, schema);
     if (!prep.ok) {
       return prep.response;
     }
-    const { body, userId, scope, build } = prep;
+    const { body, userId, caller, scope, build } = prep;
     try {
       const response = await deps.checkout("app", async (sql) => {
         const allowed = await withAppTransaction(sql, scope, async (tx) => {
-          const held = await holdsPermission(tx, userId, MANAGE);
+          const held = await holds(tx, caller, MANAGE);
           if (!held) {
-            await appendAuditEvent(tx, {
-              actorKind: "user",
-              actorId: userId,
-              action: DENIED,
-              purpose: DENIED,
-              targetIds: [scope.orgId, scope.communityId],
-            });
+            await auditDenied(tx, caller, scope, { action: DENIED, purpose: DENIED });
           }
           return held;
         });
         if (!allowed) {
-          return empty(403);
+          return refusal(caller);
         }
-        return work({ body, userId, scope, sql, ports: build(sql) });
+        return work({
+          body,
+          userId,
+          caller,
+          scope,
+          sql,
+          ports: build(sql),
+          audit: (tx, action, targetIds, usage) =>
+            record(tx, caller, context.pattern, scope.communityId, action, targetIds, usage),
+        });
       });
       return finish(request, response);
     } catch (error) {
@@ -391,11 +405,20 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     });
 
   const viewOne = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, bulletinsViewBody, async ({ body, userId, scope, sql, ports }) => {
-      const found = await ports.bulletins.view(scope, body.id);
-      const author = await authorOf(sql, scope, userId, found.authorUserId);
-      return Response.json(toDetail(found, author));
-    });
+    handle(
+      request,
+      context,
+      bulletinsViewBody,
+      async ({ body, userId, caller, scope, sql, ports }) => {
+        // An operator's look is not a parishioner's view: it counts nothing.
+        const found =
+          caller.kind === "support"
+            ? await ports.bulletins.get(scope, body.id)
+            : await ports.bulletins.view(scope, body.id);
+        const author = await authorOf(sql, scope, userId, found.authorUserId);
+        return Response.json(toDetail(found, author));
+      },
+    );
 
   const openOne = (request: Request, context: RouteContext): Promise<Response> =>
     handle(request, context, bulletinsOpenBody, async ({ body, scope, ports }) => {
@@ -405,44 +428,51 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     });
 
   const downloadOne = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, bulletinsDownloadBody, async ({ body, scope, ports }) => {
-      const url = await ports.bulletins.download(scope, body.id);
+    handle(request, context, bulletinsDownloadBody, async ({ body, caller, scope, ports }) => {
+      const url = await ports.bulletins.download(scope, body.id, {
+        count: caller.kind !== "support",
+      });
       const response: BulletinsUrlResponse = { url };
       return Response.json(response);
     });
 
   const save = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, bulletinsSaveBody, async ({ body, userId, scope, sql, ports }) => {
-      const saved = await ports.bulletins.save(
-        scope,
-        {
-          ...(body.id === undefined ? {} : { id: body.id }),
-          title: body.title,
-          kind: body.kind,
-          ...(body.html === undefined ? {} : { html: body.html }),
-          ...(body.fileId === undefined ? {} : { fileId: body.fileId }),
-          status: body.status,
-          publishAt: body.publishAt === undefined ? null : new Date(body.publishAt),
-          publishDate: body.publishDate ?? null,
-          timeZone: body.timeZone,
-          actorUserId: userId,
-        },
-        { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id], true) },
-      );
-      const author = await authorOf(sql, scope, userId, saved.authorUserId);
-      return Response.json(toDetail(saved, author));
-    });
+    handle(
+      request,
+      context,
+      bulletinsSaveBody,
+      async ({ body, userId, scope, sql, ports, audit }) => {
+        const saved = await ports.bulletins.save(
+          scope,
+          {
+            ...(body.id === undefined ? {} : { id: body.id }),
+            title: body.title,
+            kind: body.kind,
+            ...(body.html === undefined ? {} : { html: body.html }),
+            ...(body.fileId === undefined ? {} : { fileId: body.fileId }),
+            status: body.status,
+            publishAt: body.publishAt === undefined ? null : new Date(body.publishAt),
+            publishDate: body.publishDate ?? null,
+            timeZone: body.timeZone,
+            actorUserId: userId,
+          },
+          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
+        );
+        const author = await authorOf(sql, scope, userId, saved.authorUserId);
+        return Response.json(toDetail(saved, author));
+      },
+    );
 
   const setStatus = (request: Request, context: RouteContext): Promise<Response> =>
     handle(
       request,
       context,
       bulletinsSetStatusBody,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const changed = await ports.bulletins.setStatus(
           scope,
           { id: body.id, status: body.status, timeZone: body.timeZone },
-          { onCommitting: (tx, row) => record(tx, userId, STATUS_CHANGED, [row.id], false) },
+          { onCommitting: (tx, row) => audit(tx, STATUS_CHANGED, [row.id], false) },
         );
         const author = await authorOf(sql, scope, userId, changed.authorUserId);
         return Response.json(toDetail(changed, author));
@@ -454,11 +484,11 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       request,
       context,
       bulletinsDuplicateBody,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const copy = await ports.bulletins.duplicate(
           scope,
           { id: body.id, actorUserId: userId },
-          { onCommitting: (tx, row) => record(tx, userId, DUPLICATED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, DUPLICATED, [row.id], true) },
         );
         const author = await authorOf(sql, scope, userId, copy.authorUserId);
         return Response.json(toDetail(copy, author));
@@ -466,9 +496,9 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     );
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, bulletinsDeleteBody, async ({ body, userId, scope, ports }) => {
+    handle(request, context, bulletinsDeleteBody, async ({ body, scope, ports, audit }) => {
       const deleted = await ports.bulletins.deleteMany(scope, body.ids, {
-        onCommitting: (tx, ids) => record(tx, userId, DELETED, ids, false),
+        onCommitting: (tx, ids) => audit(tx, DELETED, ids, false),
       });
       const response: BulletinsDeleteResponse = { deleted };
       return Response.json(response);

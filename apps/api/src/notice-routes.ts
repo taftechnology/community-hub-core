@@ -1,5 +1,4 @@
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
-import { holdsPermission } from "@community-hub/access";
 import {
   noticesApproveBody,
   noticesCreateBody,
@@ -19,7 +18,7 @@ import {
   type NoticesDeleteResponse,
   type NoticesListResponse,
 } from "@community-hub/contracts/notices";
-import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 import {
   NoticesError,
   noticesCsv,
@@ -41,6 +40,15 @@ import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { empty } from "./people-routes.js";
+import {
+  auditDenied,
+  auditWrite,
+  callerOf,
+  holds,
+  refusal,
+  supportInScope,
+  type Caller,
+} from "./support-actor.js";
 
 type NoticeSql = Parameters<typeof readSession>[0];
 
@@ -109,14 +117,6 @@ function jsonMediaType(request: Request): boolean {
     return false;
   }
   return raw.split(";")[0]?.trim().toLowerCase() === "application/json";
-}
-
-function bearer(request: Request): string | undefined {
-  const raw = request.headers.get("authorization");
-  if (raw === null) {
-    return undefined;
-  }
-  return /^Bearer (\S+)$/i.exec(raw)?.[1];
 }
 
 function failure(status: number, error: string): Response {
@@ -196,30 +196,27 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
     return response;
   }
 
-  async function sessionUser(request: Request): Promise<{ userId: string } | Response> {
-    const token = bearer(request);
-    if (token === undefined) {
-      return empty(401);
-    }
-    const session = await deps.checkout("identity", (sql) =>
-      readSession(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
-    );
-    if (session === null) {
-      return empty(401);
-    }
-    return { userId: session.userId };
+  async function sessionCaller(
+    request: Request,
+    context: RouteContext,
+  ): Promise<Caller | Response> {
+    const caller = await callerOf(deps, request, context.pattern);
+    return caller === null ? empty(401) : caller;
   }
 
   async function communityScope(
     slug: string,
     context: RouteContext,
-    userId: string,
+    caller: Caller,
   ): Promise<Scope | Response | null> {
     const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
     if (found === null) {
-      return null;
+      return caller.kind === "support" ? empty(404) : null;
     }
     const scope = { orgId: found.organisationId, communityId: found.id };
+    if (!supportInScope(caller, scope)) {
+      return empty(404);
+    }
     const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
     // The entitlement comes before the permission: a community without it learns nothing, and no
     // denial row is written for it.
@@ -229,7 +226,13 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
     }
     // guardWrite acts only on routes marked "write": a read is never blocked by a read-only or
     // suspended community.
-    const blockedBilling = await guardWrite(guardDeps, scope, userId, context);
+    const blockedBilling = await guardWrite(
+      guardDeps,
+      scope,
+      caller.userId,
+      context,
+      caller.kind === "support" ? { always: true } : {},
+    );
     if (blockedBilling !== null) {
       return blockedBilling;
     }
@@ -241,6 +244,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
         ok: true;
         body: T;
         userId: string;
+        caller: Caller;
         scope: Scope;
         build: (sql: NoticeSql) => NoticePorts;
       }
@@ -267,18 +271,25 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
     if (!parsed.success) {
       return { ok: false, response: finish(request, empty(400)) };
     }
-    const actor = await sessionUser(request);
+    const actor = await sessionCaller(request, context);
     if (actor instanceof Response) {
       return { ok: false, response: finish(request, actor) };
     }
-    const scope = await communityScope(parsed.data.communitySlug, context, actor.userId);
+    const scope = await communityScope(parsed.data.communitySlug, context, actor);
     if (scope === null) {
       return { ok: false, response: finish(request, empty(403)) };
     }
     if (scope instanceof Response) {
       return { ok: false, response: finish(request, scope) };
     }
-    return { ok: true, body: parsed.data, userId: actor.userId, scope, build: deps.ports };
+    return {
+      ok: true,
+      body: parsed.data,
+      userId: actor.userId,
+      caller: actor,
+      scope,
+      build: deps.ports,
+    };
   }
 
   function mapError(request: Request, error: unknown): Response {
@@ -304,14 +315,14 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
    */
   async function record(
     tx: AppTransaction,
-    userId: string,
+    caller: Caller,
+    pattern: string,
+    communityId: string,
     action: string,
     targetIds: readonly string[],
     usage: boolean,
   ): Promise<void> {
-    await appendAuditEvent(tx, {
-      actorKind: "user",
-      actorId: userId,
+    await auditWrite(tx, caller, pattern, communityId, {
       action,
       purpose: action,
       targetIds,
@@ -321,17 +332,14 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
     }
   }
 
-  async function permitted(tx: AppTransaction, userId: string, need: Need): Promise<boolean> {
+  async function permitted(tx: AppTransaction, caller: Caller, need: Need): Promise<boolean> {
     switch (need) {
       case "manage":
-        return holdsPermission(tx, userId, MANAGE);
+        return holds(tx, caller, MANAGE);
       case "approve":
-        return holdsPermission(tx, userId, APPROVE);
+        return holds(tx, caller, APPROVE);
       case "either":
-        return (
-          (await holdsPermission(tx, userId, MANAGE)) ||
-          (await holdsPermission(tx, userId, APPROVE))
-        );
+        return (await holds(tx, caller, MANAGE)) || (await holds(tx, caller, APPROVE));
     }
   }
 
@@ -349,44 +357,48 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
     work: (input: {
       body: T;
       userId: string;
+      caller: Caller;
       scope: Scope;
       sql: NoticeSql;
       ports: NoticePorts;
       canApprove: boolean;
+      audit: (
+        tx: AppTransaction,
+        action: string,
+        targetIds: readonly string[],
+        usage: boolean,
+      ) => Promise<void>;
     }) => Promise<Response>,
   ): Promise<Response> {
     const prep = await prepare(request, context, schema);
     if (!prep.ok) {
       return prep.response;
     }
-    const { body, userId, scope, build } = prep;
+    const { body, userId, caller, scope, build } = prep;
     try {
       const response = await deps.checkout("app", async (sql) => {
         const decision = await withAppTransaction(sql, scope, async (tx) => {
-          const held = await permitted(tx, userId, need);
+          const held = await permitted(tx, caller, need);
           if (!held) {
-            await appendAuditEvent(tx, {
-              actorKind: "user",
-              actorId: userId,
-              action: DENIED,
-              purpose: DENIED,
-              targetIds: [scope.orgId, scope.communityId],
-            });
+            await auditDenied(tx, caller, scope, { action: DENIED, purpose: DENIED });
             return { held: false, canApprove: false };
           }
-          const canApprove = wantsCanApprove ? await holdsPermission(tx, userId, APPROVE) : false;
+          const canApprove = wantsCanApprove ? await holds(tx, caller, APPROVE) : false;
           return { held: true, canApprove };
         });
         if (!decision.held) {
-          return empty(403);
+          return refusal(caller);
         }
         return work({
           body,
           userId,
+          caller,
           scope,
           sql,
           ports: build(sql),
           canApprove: decision.canApprove,
+          audit: (tx, action, targetIds, usage) =>
+            record(tx, caller, context.pattern, scope.communityId, action, targetIds, usage),
         });
       });
       return finish(request, response);
@@ -461,8 +473,13 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesViewBody,
       "either",
       false,
-      async ({ body, userId, scope, sql, ports }) => {
-        const found = await ports.notices.view(scope, { id: body.id, timeZone: body.timeZone });
+      async ({ body, userId, caller, scope, sql, ports }) => {
+        // An operator's look is not a parishioner's view: it counts nothing.
+        const input = { id: body.id, timeZone: body.timeZone };
+        const found =
+          caller.kind === "support"
+            ? await ports.notices.get(scope, input)
+            : await ports.notices.view(scope, input);
         const author = await authorOf(sql, scope, userId, found.authorUserId);
         return Response.json(toDetail(found, author));
       },
@@ -503,12 +520,12 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesCreateBody,
       "manage",
       true,
-      async ({ body, userId, scope, sql, ports, canApprove }) => {
+      async ({ body, userId, scope, sql, ports, canApprove, audit }) => {
         const saved = await ports.notices.create(
           scope,
           writeInput(body),
           { userId, canApprove },
-          { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
         );
         const author = await authorOf(sql, scope, userId, saved.authorUserId);
         return Response.json(toDetail(saved, author));
@@ -522,7 +539,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesUpdateBody,
       "manage",
       true,
-      async ({ body, userId, scope, sql, ports, canApprove }) => {
+      async ({ body, userId, scope, sql, ports, canApprove, audit }) => {
         const saved = await ports.notices.update(
           scope,
           {
@@ -531,7 +548,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
             expectedUpdatedAt: new Date(body.expectedUpdatedAt),
           },
           { userId, canApprove },
-          { onCommitting: (tx, row) => record(tx, userId, SAVED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, SAVED, [row.id], true) },
         );
         const author = await authorOf(sql, scope, userId, saved.authorUserId);
         return Response.json(toDetail(saved, author));
@@ -545,12 +562,12 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesDuplicateBody,
       "manage",
       true,
-      async ({ body, userId, scope, sql, ports, canApprove }) => {
+      async ({ body, userId, scope, sql, ports, canApprove, audit }) => {
         const copy = await ports.notices.duplicate(
           scope,
           { id: body.id, timeZone: body.timeZone },
           { userId, canApprove },
-          { onCommitting: (tx, row) => record(tx, userId, DUPLICATED, [row.id], true) },
+          { onCommitting: (tx, row) => audit(tx, DUPLICATED, [row.id], true) },
         );
         const author = await authorOf(sql, scope, userId, copy.authorUserId);
         return Response.json(toDetail(copy, author));
@@ -564,9 +581,9 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesDeleteBody,
       "manage",
       false,
-      async ({ body, userId, scope, ports }) => {
+      async ({ body, scope, ports, audit }) => {
         const deleted = await ports.notices.deleteMany(scope, body.ids, {
-          onCommitting: (tx, ids) => record(tx, userId, DELETED, ids, false),
+          onCommitting: (tx, ids) => audit(tx, DELETED, ids, false),
         });
         const answer: NoticesDeleteResponse = { deleted };
         return Response.json(answer);
@@ -580,7 +597,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesApproveBody,
       "approve",
       false,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const approved = await ports.notices.approve(
           scope,
           {
@@ -589,7 +606,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
             timeZone: body.timeZone,
           },
           { userId },
-          { onCommitting: (tx, row) => record(tx, userId, APPROVED, [row.id], false) },
+          { onCommitting: (tx, row) => audit(tx, APPROVED, [row.id], false) },
         );
         const author = await authorOf(sql, scope, userId, approved.authorUserId);
         return Response.json(toDetail(approved, author));
@@ -603,7 +620,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesRejectBody,
       "approve",
       false,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const rejected = await ports.notices.reject(
           scope,
           {
@@ -613,7 +630,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
             ...(body.reason === undefined ? {} : { reason: body.reason }),
           },
           { userId },
-          { onCommitting: (tx, row) => record(tx, userId, REJECTED, [row.id], false) },
+          { onCommitting: (tx, row) => audit(tx, REJECTED, [row.id], false) },
         );
         const author = await authorOf(sql, scope, userId, rejected.authorUserId);
         return Response.json(toDetail(rejected, author));
@@ -627,11 +644,11 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesPinBody,
       "approve",
       false,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const pinned = await ports.notices.pin(
           scope,
           { id: body.id, timeZone: body.timeZone },
-          { onCommitting: (tx, row) => record(tx, userId, PINNED, [row.id], false) },
+          { onCommitting: (tx, row) => audit(tx, PINNED, [row.id], false) },
         );
         const author = await authorOf(sql, scope, userId, pinned.authorUserId);
         return Response.json(toDetail(pinned, author));
@@ -645,11 +662,11 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesUnpinBody,
       "approve",
       false,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, audit }) => {
         const unpinned = await ports.notices.unpin(
           scope,
           { id: body.id, timeZone: body.timeZone },
-          { onCommitting: (tx, row) => record(tx, userId, UNPINNED, [row.id], false) },
+          { onCommitting: (tx, row) => audit(tx, UNPINNED, [row.id], false) },
         );
         const author = await authorOf(sql, scope, userId, unpinned.authorUserId);
         return Response.json(toDetail(unpinned, author));

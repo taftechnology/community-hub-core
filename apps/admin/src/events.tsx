@@ -17,6 +17,7 @@ import {
   StatusBadge,
   Tabs,
 } from "@community-hub/ui";
+import { isSupportSession } from "./support-session.js";
 import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
 
 import { useCommunity } from "./community";
@@ -764,16 +765,18 @@ export function EventsPage() {
             Create event
           </Button>
         )}
-        <Button
-          type="button"
-          variant="outline"
-          disabled={exporting || data === null || data.total === 0}
-          focusableWhenDisabled
-          className="aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:hover:bg-muted"
-          onClick={() => void exportCsv()}
-        >
-          Export CSV
-        </Button>
+        {isSupportSession() ? null : (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={exporting || data === null || data.total === 0}
+            focusableWhenDisabled
+            className="aria-disabled:cursor-not-allowed aria-disabled:border-border aria-disabled:bg-muted aria-disabled:text-muted-foreground aria-disabled:hover:bg-muted"
+            onClick={() => void exportCsv()}
+          >
+            Export CSV
+          </Button>
+        )}
       </div>
 
       <div role="status" aria-live="polite" className="text-sm font-medium text-primary-ink">

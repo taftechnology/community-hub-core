@@ -309,6 +309,13 @@
       "when": 1797269711339,
       "tag": "0043_ops_modules_events",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1797310603408,
+      "tag": "0044_admin_sessions",
+      "breakpoints": true
     }
   ]
 }

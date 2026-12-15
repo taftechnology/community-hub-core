@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { setInviteToken } from "./invite-token";
+import { handleSupportFragment } from "./support-handoff";
 import "./index.css";
 
 const root = document.getElementById("root");
@@ -21,10 +22,15 @@ if (window.location.hash.startsWith(INVITE_PREFIX)) {
   window.history.replaceState(null, "", window.location.pathname + window.location.search);
 }
 
-void import("./shell").then(({ Shell }) => {
-  createRoot(root).render(
-    <StrictMode>
-      <Shell />
-    </StrictMode>,
-  );
-});
+// The ops console's link carries a one-time code in the fragment (an admin session). The fragment is
+// removed before the router is loaded, as above, and the code is claimed before the shell starts, so
+// the first list call is made with the session's token.
+void handleSupportFragment()
+  .then(() => import("./shell"))
+  .then(({ Shell }) => {
+    createRoot(root).render(
+      <StrictMode>
+        <Shell />
+      </StrictMode>,
+    );
+  });

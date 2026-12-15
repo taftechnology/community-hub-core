@@ -71,6 +71,9 @@ export type AuthContextValue = {
   // Whether the operator may see support requests AND the switch is on (`supportRequests` in
   // `GET /v1/ops/me`). Undefined until it has been read; the link and the screens wait for true.
   canViewSupport?: boolean | undefined;
+  // Whether it grants opening a community's admin as support (`ops.admin_sessions.open`, held by
+  // all three platform roles). Undefined until read; the button waits for true.
+  canOpenAdmin?: boolean | undefined;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);

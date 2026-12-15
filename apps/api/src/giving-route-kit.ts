@@ -1,5 +1,4 @@
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
-import { holdsPermission } from "@community-hub/access";
 import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import { GivingError } from "@community-hub/giving";
 import { consumeFreshFactor, readSession, readSessionFreshness } from "@community-hub/identity";
@@ -13,6 +12,15 @@ import { guardEntitlement } from "./entitlement-guard.js";
 import type { RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
 import { empty } from "./people-routes.js";
+import {
+  auditDenied,
+  auditWrite,
+  callerOf,
+  holds,
+  refusal,
+  supportInScope,
+  type Caller,
+} from "./support-actor.js";
 
 export type GivingSql = Parameters<typeof readSession>[0];
 
@@ -69,6 +77,7 @@ export type Prepared<T, P> =
       ok: true;
       body: T;
       userId: string;
+      caller: Caller;
       token: string;
       scope: Scope;
       build: (sql: GivingSql) => P;
@@ -93,30 +102,29 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
 
   async function sessionUser(
     request: Request,
-  ): Promise<{ userId: string; token: string } | Response> {
+    context: RouteContext,
+  ): Promise<{ caller: Caller; token: string } | Response> {
     const token = bearerOf(request);
     if (token === undefined) {
       return empty(401);
     }
-    const session = await deps.checkout("identity", (sql) =>
-      readSession(sql, deps.kms, deps.keyArn, { accessToken: token, now: deps.now() }),
-    );
-    if (session === null) {
-      return empty(401);
-    }
-    return { userId: session.userId, token };
+    const caller = await callerOf(deps, request, context.pattern);
+    return caller === null ? empty(401) : { caller, token };
   }
 
   async function communityScope(
     slug: string,
     context: RouteContext,
-    userId: string,
+    caller: Caller,
   ): Promise<Scope | Response | null> {
     const found = await deps.checkout("platform", (sql) => findCommunityBySlug(sql, slug));
     if (found === null) {
-      return null;
+      return caller.kind === "support" ? empty(404) : null;
     }
     const scope = { orgId: found.organisationId, communityId: found.id };
+    if (!supportInScope(caller, scope)) {
+      return empty(404);
+    }
     const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
     const blockedEntitlement = await guardEntitlement(guardDeps, scope, GIVING_ENTITLEMENT);
     if (blockedEntitlement !== null) {
@@ -124,7 +132,13 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
     }
     // guardWrite acts only on routes marked "write": a read is never blocked by a read-only or
     // suspended community.
-    const blockedBilling = await guardWrite(guardDeps, scope, userId, context);
+    const blockedBilling = await guardWrite(
+      guardDeps,
+      scope,
+      caller.userId,
+      context,
+      caller.kind === "support" ? { always: true } : {},
+    );
     if (blockedBilling !== null) {
       return blockedBilling;
     }
@@ -152,11 +166,11 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
     if (!parsed.success) {
       return { ok: false, response: finish(request, empty(400)) };
     }
-    const actor = await sessionUser(request);
+    const actor = await sessionUser(request, context);
     if (actor instanceof Response) {
       return { ok: false, response: finish(request, actor) };
     }
-    const scope = await communityScope(parsed.data.communitySlug, context, actor.userId);
+    const scope = await communityScope(parsed.data.communitySlug, context, actor.caller);
     if (scope === null) {
       return { ok: false, response: finish(request, empty(403)) };
     }
@@ -166,7 +180,8 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
     return {
       ok: true,
       body: parsed.data,
-      userId: actor.userId,
+      userId: actor.caller.userId,
+      caller: actor.caller,
       token: actor.token,
       scope,
       build: deps.ports,
@@ -239,26 +254,45 @@ export function givingKit<P>(deps: GivingRouteDeps<P>) {
       scope: Scope;
       sql: GivingSql;
       ports: P;
+      /** Writes the caller's audit row: actor kind support, plus the support action row, for an operator. */
+      audit: (tx: AppTransaction, action: string, targetIds: readonly string[]) => Promise<void>;
     }) => Promise<Response>,
+    /** What a support caller needs where it differs from staff: viewing campaigns needs giving.manage. */
+    options: { supportPermission?: string } = {},
   ): Promise<Response> {
     const prep = await prepare(request, context, schema);
     if (!prep.ok) {
       return prep.response;
     }
-    const { body, userId, token, scope, build } = prep;
+    const { body, userId, caller, token, scope, build } = prep;
     try {
       const response = await deps.checkout("app", async (sql) => {
         const held = await withAppTransaction(sql, scope, async (tx) => {
-          if (await holdsPermission(tx, userId, permission)) {
+          const needed =
+            caller.kind === "support" ? (options.supportPermission ?? permission) : permission;
+          if (await holds(tx, caller, needed)) {
             return true;
           }
-          await record(tx, userId, GIVING_DENIED, [scope.orgId, scope.communityId]);
+          await auditDenied(tx, caller, scope, { action: GIVING_DENIED, purpose: GIVING_DENIED });
           return false;
         });
         if (!held) {
-          return empty(403);
+          return refusal(caller);
         }
-        return work({ body, userId, token, scope, sql, ports: build(sql) });
+        return work({
+          body,
+          userId,
+          token,
+          scope,
+          sql,
+          ports: build(sql),
+          audit: (tx, action, targetIds) =>
+            auditWrite(tx, caller, context.pattern, scope.communityId, {
+              action,
+              purpose: action,
+              targetIds,
+            }),
+        });
       });
       return finish(request, response);
     } catch (error) {

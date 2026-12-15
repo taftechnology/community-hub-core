@@ -267,6 +267,29 @@ describe("access bodies", () => {
       );
     });
 
+    it("capabilities response carries supportSession only as a named community, and nothing else", () => {
+      const base = {
+        userId: "00000000-0000-4000-8000-000000000002",
+        permissions: Object.fromEntries(
+          CAPABILITIES_ALLOW_LIST.permissions.map((key) => [key, false]),
+        ),
+        entitlements: Object.fromEntries(
+          CAPABILITIES_ALLOW_LIST.entitlements.map((key) => [key, false]),
+        ),
+        roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+        suspended: false,
+        supportRequests: false,
+      };
+      expect(capabilitiesResponse.safeParse(base).success).toBe(true);
+      expect(
+        capabilitiesResponse.safeParse({ ...base, supportSession: { communityName: "St Brigid" } })
+          .success,
+      ).toBe(true);
+      for (const supportSession of [{}, { communityName: "" }, { communityName: "A", extra: 1 }]) {
+        expect(capabilitiesResponse.safeParse({ ...base, supportSession }).success).toBe(false);
+      }
+    });
+
     it("matches the allow-list exactly and rejects unknown keys in response", () => {
       const validResponse = {
         userId: "00000000-0000-4000-8000-000000000002",
