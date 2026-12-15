@@ -19,6 +19,7 @@ export {
 export { ColourField, type ColourFieldProps } from "./colour-field.js";
 export { Combobox, type ComboboxOption, type ComboboxProps } from "./combobox.js";
 export { DataTable, type DataTableColumn, type DataTableProps } from "./data-table.js";
+export { DateRangeFilter, type DateRange, type DateRangeFilterProps } from "./date-range-filter.js";
 export {
   DescriptionList,
   type DescriptionListItem,
@@ -36,6 +37,7 @@ export { Input } from "./input.js";
 export { Logo, type LogoProps } from "./logo.js";
 export { Pagination, type PaginationProps } from "./pagination.js";
 export { Panel, type PanelProps } from "./panel.js";
+export { PrintSheet, type PrintSheetProps } from "./print-sheet.js";
 export { RadioCards, type RadioCardOption, type RadioCardsProps } from "./radio-cards.js";
 export { RestrictedValue, type RestrictedValueProps } from "./restricted-value.js";
 export {
@@ -44,6 +46,7 @@ export {
   type SearchableListProps,
 } from "./searchable-list.js";
 export { Select, type SelectProps } from "./select.js";
+export { SortableList, type SortableListItem, type SortableListProps } from "./sortable-list.js";
 export { Skeleton, type SkeletonProps } from "./skeleton.js";
 export { StatCard, type StatCardProps } from "./stat-card.js";
 export { StatusBadge, type StatusBadgeProps, type StatusBadgeTone } from "./status-badge.js";
