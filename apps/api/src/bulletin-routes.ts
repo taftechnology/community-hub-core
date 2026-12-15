@@ -297,6 +297,7 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     work: (input: {
       body: T;
       userId: string;
+      caller: Caller;
       scope: Scope;
       sql: BulletinSql;
       ports: BulletinPorts;
@@ -328,6 +329,7 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
         return work({
           body,
           userId,
+          caller,
           scope,
           sql,
           ports: build(sql),
@@ -403,11 +405,20 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     });
 
   const viewOne = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, bulletinsViewBody, async ({ body, userId, scope, sql, ports }) => {
-      const found = await ports.bulletins.view(scope, body.id);
-      const author = await authorOf(sql, scope, userId, found.authorUserId);
-      return Response.json(toDetail(found, author));
-    });
+    handle(
+      request,
+      context,
+      bulletinsViewBody,
+      async ({ body, userId, caller, scope, sql, ports }) => {
+        // An operator's look is not a parishioner's view: it counts nothing.
+        const found =
+          caller.kind === "support"
+            ? await ports.bulletins.get(scope, body.id)
+            : await ports.bulletins.view(scope, body.id);
+        const author = await authorOf(sql, scope, userId, found.authorUserId);
+        return Response.json(toDetail(found, author));
+      },
+    );
 
   const openOne = (request: Request, context: RouteContext): Promise<Response> =>
     handle(request, context, bulletinsOpenBody, async ({ body, scope, ports }) => {
@@ -417,8 +428,10 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
     });
 
   const downloadOne = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, bulletinsDownloadBody, async ({ body, scope, ports }) => {
-      const url = await ports.bulletins.download(scope, body.id);
+    handle(request, context, bulletinsDownloadBody, async ({ body, caller, scope, ports }) => {
+      const url = await ports.bulletins.download(scope, body.id, {
+        count: caller.kind !== "support",
+      });
       const response: BulletinsUrlResponse = { url };
       return Response.json(response);
     });

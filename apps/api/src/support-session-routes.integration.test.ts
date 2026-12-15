@@ -631,6 +631,61 @@ describe("the routes an admin session may call", () => {
     }
   });
 
+  it("does not count an operator's view of a bulletin, a notice or an event", async () => {
+    const bulletin = await call(
+      "/v1/engagement/bulletins/save",
+      {
+        communitySlug: a.slug,
+        title: "Views check",
+        kind: "text",
+        html: "<p>Picnic</p>",
+        status: "draft",
+        timeZone: ZONE,
+      },
+      token,
+    );
+    expect(bulletin.status).toBe(200);
+    const notice = await call(
+      "/v1/engagement/notices/create",
+      {
+        communitySlug: a.slug,
+        timeZone: ZONE,
+        title: "Views check",
+        html: "<p>The hall is closed.</p>",
+        category: "facility",
+        priority: "medium",
+        publishDate: "2026-12-14",
+        isActive: true,
+      },
+      token,
+    );
+    expect(notice.status).toBe(200);
+    const event = await call(
+      "/v1/engagement/events/create",
+      { communitySlug: a.slug, timeZone: ZONE, title: "Views check", action: "draft" },
+      token,
+    );
+    expect(event.status).toBe(200);
+    const viewsOf = async (table: string, id: unknown): Promise<number> => {
+      const rows = (await directSql.unsafe(
+        `select views from app.${table} where id = '${String(id)}'::uuid`,
+      )) as unknown as { views: number }[];
+      return Number(rows[0]?.views);
+    };
+    for (const [table, pattern, payload] of [
+      ["bulletins", "/v1/engagement/bulletins/view", {}],
+      ["notices", "/v1/engagement/notices/view", { timeZone: ZONE }],
+      ["events", "/v1/engagement/events/view", { timeZone: ZONE }],
+    ] as const) {
+      const id = { bulletins: bulletin, notices: notice, events: event }[table].json?.id;
+      const before = await viewsOf(table, id);
+      const viewed = await call(pattern, { communitySlug: a.slug, id, ...payload }, token);
+      expect(viewed.status, pattern).toBe(200);
+      expect(viewed.json?.id, pattern).toBe(id);
+      expect(await viewsOf(table, id), pattern).toBe(before);
+    }
+  });
+
   it("answers 404 for any other community's slug on every opted-in route", async () => {
     const bodies: Record<string, Record<string, unknown>> = {
       "/v1/access/capabilities": {},

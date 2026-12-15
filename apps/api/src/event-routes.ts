@@ -398,6 +398,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     work: (input: {
       body: T;
       userId: string;
+      caller: Caller;
       scope: Scope;
       sql: EventSql;
       ports: EventPorts;
@@ -431,6 +432,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
         return work({
           body,
           userId,
+          caller,
           scope,
           sql,
           ports: build(sql),
@@ -491,11 +493,22 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     });
 
   const viewOne = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventsViewBody, false, async ({ body, userId, scope, sql, ports }) => {
-      const found = await ports.events.view(scope, { id: body.id, timeZone: body.timeZone });
-      const organiser = await organiserOf(sql, scope, userId, found.authorUserId);
-      return Response.json(toDetail(found, organiser));
-    });
+    handle(
+      request,
+      context,
+      eventsViewBody,
+      false,
+      async ({ body, userId, caller, scope, sql, ports }) => {
+        // An operator's look is not a parishioner's view: it counts nothing.
+        const input = { id: body.id, timeZone: body.timeZone };
+        const found =
+          caller.kind === "support"
+            ? await ports.events.get(scope, input)
+            : await ports.events.view(scope, input);
+        const organiser = await organiserOf(sql, scope, userId, found.authorUserId);
+        return Response.json(toDetail(found, organiser));
+      },
+    );
 
   const exportAll = (request: Request, context: RouteContext): Promise<Response> =>
     handle(

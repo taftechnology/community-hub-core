@@ -673,9 +673,16 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     return pdfUrl(scope, id, "inline");
   }
 
-  /** A 5-minute link, and one download. */
-  async function download(scope: BulletinScope, id: string): Promise<string> {
+  /** A 5-minute link, and one download unless `count` is false (an operator's does not count). */
+  async function download(
+    scope: BulletinScope,
+    id: string,
+    options?: { count?: boolean },
+  ): Promise<string> {
     const url = await pdfUrl(scope, id, "attachment");
+    if (options?.count === false) {
+      return url;
+    }
     await withAppTransaction(sql, scope, async (tx) => {
       await tx`
         update app.bulletins

@@ -357,6 +357,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
     work: (input: {
       body: T;
       userId: string;
+      caller: Caller;
       scope: Scope;
       sql: NoticeSql;
       ports: NoticePorts;
@@ -391,6 +392,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
         return work({
           body,
           userId,
+          caller,
           scope,
           sql,
           ports: build(sql),
@@ -471,8 +473,13 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesViewBody,
       "either",
       false,
-      async ({ body, userId, scope, sql, ports }) => {
-        const found = await ports.notices.view(scope, { id: body.id, timeZone: body.timeZone });
+      async ({ body, userId, caller, scope, sql, ports }) => {
+        // An operator's look is not a parishioner's view: it counts nothing.
+        const input = { id: body.id, timeZone: body.timeZone };
+        const found =
+          caller.kind === "support"
+            ? await ports.notices.get(scope, input)
+            : await ports.notices.view(scope, input);
         const author = await authorOf(sql, scope, userId, found.authorUserId);
         return Response.json(toDetail(found, author));
       },
