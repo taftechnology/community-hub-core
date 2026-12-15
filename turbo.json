@@ -68,6 +68,9 @@
     "@community-hub/giving#test": {
       "dependsOn": ["^build", "@community-hub/support#test"]
     },
+    "@community-hub/forms#test": {
+      "dependsOn": ["^build", "@community-hub/giving#test"]
+    },
     "build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**"]
