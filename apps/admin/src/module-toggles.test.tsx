@@ -39,14 +39,15 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-it("asks for sign-in and does not fetch without a token", async () => {
+it("sends a signed-out visitor to sign in, remembers the page, and fetches nothing", async () => {
   const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
     throw new Error("fetch called");
   });
   await showModules();
-  expect(screen.getByRole("heading", { name: "Module Toggles" })).toBeTruthy();
-  expect(screen.getByText("Sign in required")).toBeTruthy();
-  expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+  expect(await screen.findByRole("heading", { name: "Sign in", level: 1 })).toBeTruthy();
+  expect(router.state.location.pathname).toBe("/sign-in");
+  expect(sessionStorage.getItem("community-hub.return-path")).toBe("/settings/modules");
+  expect(screen.queryByRole("heading", { name: "Module Toggles" })).toBeNull();
   expect(fetchSpy).not.toHaveBeenCalled();
 });
 

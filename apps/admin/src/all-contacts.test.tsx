@@ -248,14 +248,15 @@ describe("Admin Nav Contacts item (Pin 15)", () => {
 });
 
 describe("All Contacts Screen", () => {
-  it("asks for sign in when no token is present", async () => {
+  it("sends a signed-out visitor to sign in, remembers the page, and fetches nothing", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
       throw new Error("fetch called");
     });
     await showContacts();
-    expect(screen.getByRole("heading", { name: "All Contacts" })).toBeTruthy();
-    expect(screen.getByText("Sign in required")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+    expect(await screen.findByRole("heading", { name: "Sign in", level: 1 })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(sessionStorage.getItem("community-hub.return-path")).toBe("/contacts");
+    expect(screen.queryByRole("heading", { name: "All Contacts" })).toBeNull();
     expect(fetchSpy).not.toHaveBeenCalled();
   });
 

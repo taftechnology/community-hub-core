@@ -486,13 +486,14 @@ describe("Settings → Security: the list", () => {
     expect(sessionStorage.length).toBe(2);
   });
 
-  it("asks to sign in when there is no token, and calls nothing", async () => {
+  it("sends a signed-out visitor to sign in and calls nothing", async () => {
     const calls = installFetch({});
     await showSecurity(null);
 
-    expect(await screen.findByRole("heading", { name: "Security", level: 1 })).toBeTruthy();
-    expect(screen.getByText("Sign in required")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+    expect(await screen.findByRole("heading", { name: "Sign in", level: 1 })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(sessionStorage.getItem("community-hub.return-path")).toBe("/settings/security");
+    expect(screen.queryByText("Sign in required")).toBeNull();
     expect(calls).toHaveLength(0);
     expect(
       screen.queryByRole("button", { name: /authenticator app|passkey|backup codes/i }),

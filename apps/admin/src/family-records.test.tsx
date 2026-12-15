@@ -405,12 +405,14 @@ describe("Admin Nav Family Records item (Pin 21)", () => {
 });
 
 describe("Authentication & capabilities gating for Family Records page", () => {
-  it("shows sign in required when token is missing", async () => {
+  it("sends a signed-out visitor to sign in and remembers the page", async () => {
     mockApi();
     await showFamilyRecords();
 
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Sign in", level: 1 })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(sessionStorage.getItem("community-hub.return-path")).toBe("/family-records");
+    expect(screen.queryByText("Sign in required")).toBeNull();
   });
 
   it("shows Not allowed when caller lacks people.households entitlement", async () => {

@@ -369,16 +369,18 @@ describe("Account menu and Profile Settings", () => {
     expect(calls.filter((c) => c.path === "/v1/account/profile/update")).toHaveLength(1);
   });
 
-  it("shows Sign in required when signed out or on 401", async () => {
+  it("sends a signed-out visitor to sign in, and shows Sign in required on a 401", async () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
       throw new Error("unexpected fetch");
     });
 
     await router.navigate("/profile");
     render(<Shell />);
-    expect(await screen.findByText("Sign in required")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sign in" }).getAttribute("href")).toBe("/sign-in");
+    expect(await screen.findByRole("heading", { name: "Sign in", level: 1 })).toBeTruthy();
+    expect(router.state.location.pathname).toBe("/sign-in");
+    expect(sessionStorage.getItem("community-hub.return-path")).toBe("/profile");
     expect(fetchSpy).not.toHaveBeenCalled();
+    sessionStorage.clear();
 
     cleanup();
     vi.restoreAllMocks();

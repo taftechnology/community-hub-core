@@ -5,6 +5,7 @@ import { StrictMode } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { labels } from "./labels";
+import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 import { PeopleAccessContext, type PeopleAccess } from "./people-access";
 import { router, Shell } from "./shell";
 import { ShellLayout } from "./shell-layout";
@@ -105,6 +106,16 @@ function mockMatchMedia(initialMatches: boolean) {
   return { mql, matchMediaMock };
 }
 
+const SHELL_TOKEN = "shell-test-" + "token";
+
+// The shell shows only to a visitor with a session. This gives the tab a token and answers every
+// call the shell makes with an empty 404, except the community list, which names one community.
+async function signedInShell(): Promise<void> {
+  sessionStorage.setItem("community-hub.access-token", SHELL_TOKEN);
+  vi.spyOn(globalThis, "fetch").mockImplementation(async () => new Response("{}", { status: 404 }));
+  installCommunitiesList(["parish"]);
+}
+
 describe("Shell and ShellLayout", () => {
   const originalMatchMedia = window.matchMedia;
   let storage: Storage;
@@ -131,8 +142,10 @@ describe("Shell and ShellLayout", () => {
     expect(labels[1]).toBe("Enquiries");
   });
 
-  it("with no entitlements, the navigation named Admin lists links in order and contains no slug controls", () => {
+  it("with no entitlements, the navigation named Admin lists links in order and contains no slug controls", async () => {
+    await signedInShell();
     const { container } = render(<Shell />);
+    await communitiesLoaded();
 
     const nav = screen.getByRole("navigation", { name: "Admin" });
     const links = within(nav).getAllByRole("link");
@@ -425,8 +438,10 @@ describe("Shell and ShellLayout", () => {
     expect(child?.element).toBeTruthy();
   });
 
-  it("theme toggle: clicking Dark mode sets data-theme to dark and stores it", () => {
+  it("theme toggle: clicking Dark mode sets data-theme to dark and stores it", async () => {
+    await signedInShell();
     render(<Shell />);
+    await communitiesLoaded();
 
     // With nothing stored, data-theme is not set on load
     expect(document.documentElement.dataset.theme).toBeUndefined();
@@ -443,7 +458,9 @@ describe("Shell and ShellLayout", () => {
   });
 
   it("drawer: below lg the menu button opens Menu dialog, choosing a link closes it and focuses top-bar h1", async () => {
+    await signedInShell();
     const { container } = render(<Shell />);
+    await communitiesLoaded();
 
     const menuBtn = screen.getByRole("button", { name: "Open menu" });
     fireEvent.click(menuBtn);
@@ -464,8 +481,11 @@ describe("Shell and ShellLayout", () => {
   });
 
   it("axe reports no violations on the full shell in light and dark", async () => {
+    await signedInShell();
     const { container } = render(<Shell />);
+    await communitiesLoaded();
 
+    expect(screen.getByRole("navigation", { name: "Admin" })).toBeTruthy();
     const lightResults = await axe.run(container, {
       rules: {
         "color-contrast": { enabled: false },
@@ -485,11 +505,14 @@ describe("Shell and ShellLayout", () => {
     expect(resultIds(darkResults, "violations")).toEqual([]);
   });
 
-  it("reloads the document on Refresh click and does not call fetch", () => {
+  it("reloads the document on Refresh click and does not call fetch", async () => {
     const reload = vi.fn();
-    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => {
-      throw new Error("fetch called");
-    });
+    sessionStorage.setItem("community-hub.access-token", SHELL_TOKEN);
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => new Response("{}", { status: 404 }));
+    // The community list is answered by the double and never reaches the spy above.
+    installCommunitiesList(["parish"]);
     const location = window.location;
     vi.stubGlobal("location", {
       ancestorOrigins: location.ancestorOrigins,
@@ -508,13 +531,14 @@ describe("Shell and ShellLayout", () => {
     });
 
     render(<Shell />);
+    await communitiesLoaded();
+    // The signed-in shell asks for its own data as it loads: only what Refresh does is counted.
+    fetchSpy.mockClear();
     expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(reload).toHaveBeenCalledOnce();
-    fetchSpy.mockRestore();
-    vi.unstubAllGlobals();
   });
 
   it("flags a control with no accessible name", async () => {
@@ -528,9 +552,11 @@ describe("Shell and ShellLayout", () => {
     expect(resultIds(results, "violations")).toContain("button-name");
   });
 
-  it("without a handle, renders a 'Sign in' link to /sign-in and no Account button", () => {
+  it("without a handle, renders a 'Sign in' link to /sign-in and no Account button", async () => {
     sessionStorage.removeItem("community-hub.signout-handle");
+    await signedInShell();
     render(<Shell />);
+    await communitiesLoaded();
 
     const header = screen.getByRole("banner");
     const signInLink = within(header).getByRole("link", { name: /sign in/i });
@@ -540,6 +566,7 @@ describe("Shell and ShellLayout", () => {
   });
 
   it("with a handle, renders an 'Account' button that opens menu with 'Sign out', and clicking Sign out twice quickly sends one POST", async () => {
+    sessionStorage.setItem("community-hub.access-token", SHELL_TOKEN);
     sessionStorage.setItem("community-hub.signout-handle", "fake-" + "handle-1");
     vi.stubEnv("VITE_AUTH_ORIGIN", "https://au.auth.example.test");
     vi.stubEnv("VITE_API_ORIGIN", "https://au.api.example.test");
@@ -568,8 +595,11 @@ describe("Shell and ShellLayout", () => {
     });
 
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() => pendingFetch);
+    // The community list is answered by the double and never reaches the spy above.
+    installCommunitiesList(["parish"]);
 
     render(<Shell />);
+    await communitiesLoaded();
 
     const header = screen.getByRole("banner");
     expect(within(header).queryByRole("link", { name: "Sign in" })).toBeNull();
@@ -586,7 +616,10 @@ describe("Shell and ShellLayout", () => {
     fireEvent.click(signOutBtn);
     fireEvent.click(signOutBtn);
 
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    // The signed-in shell asks for the profile too: it is the sign-out calls that are counted.
+    const signOutCalls = () =>
+      fetchSpy.mock.calls.filter(([url]) => String(url).endsWith("/v1/auth/session/end"));
+    expect(signOutCalls()).toHaveLength(1);
 
     // Resolve the in-flight fetch
     await act(async () => {
@@ -599,6 +632,7 @@ describe("Shell and ShellLayout", () => {
   });
 
   it("render once inside <StrictMode> and assert a single POST per click", async () => {
+    sessionStorage.setItem("community-hub.access-token", SHELL_TOKEN);
     sessionStorage.setItem("community-hub.signout-handle", "fake-" + "handle-2");
     vi.stubEnv("VITE_AUTH_ORIGIN", "https://au.auth.example.test");
     vi.stubEnv("VITE_API_ORIGIN", "https://au.api.example.test");
@@ -624,12 +658,14 @@ describe("Shell and ShellLayout", () => {
     const fetchSpy = vi
       .spyOn(globalThis, "fetch")
       .mockResolvedValue(new Response(null, { status: 204 }));
+    installCommunitiesList(["parish"]);
 
     render(
       <StrictMode>
         <Shell />
       </StrictMode>,
     );
+    await communitiesLoaded();
 
     const accountBtn = screen.getByRole("button", { name: "Account" });
     fireEvent.click(accountBtn);
@@ -637,7 +673,10 @@ describe("Shell and ShellLayout", () => {
     const signOutBtn = await screen.findByRole("menuitem", { name: "Sign out" });
     fireEvent.click(signOutBtn);
 
-    expect(fetchSpy).toHaveBeenCalledTimes(1);
+    const signOutCalls = fetchSpy.mock.calls.filter(([url]) =>
+      String(url).endsWith("/v1/auth/session/end"),
+    );
+    expect(signOutCalls).toHaveLength(1);
     await waitFor(() => {
       expect(assignMock).toHaveBeenCalledWith("/sign-in");
     });
@@ -731,7 +770,9 @@ describe("Shell and ShellLayout", () => {
 
   it("axe reports no violations on shell with the user menu open in light and dark", async () => {
     sessionStorage.setItem("community-hub.signout-handle", "fake-" + "handle-3");
+    await signedInShell();
     const { container } = render(<Shell />);
+    await communitiesLoaded();
 
     const accountBtn = screen.getByRole("button", { name: "Account" });
     await act(async () => {
@@ -764,7 +805,9 @@ describe("Shell and ShellLayout", () => {
   it("with matchMedia mocked to not match, opening Account focuses Profile Settings first, ArrowDown reaches Sign out, and there is no Dark mode item in the DOM", async () => {
     mockMatchMedia(false);
     sessionStorage.setItem("community-hub.signout-handle", "fake-" + "handle-desktop");
+    await signedInShell();
     render(<Shell />);
+    await communitiesLoaded();
 
     const accountBtn = screen.getByRole("button", { name: "Account" });
     await act(async () => {
@@ -790,7 +833,9 @@ describe("Shell and ShellLayout", () => {
   it("user menu contains Dark mode toggle for phones in extraItems that toggles theme", async () => {
     mockMatchMedia(true);
     sessionStorage.setItem("community-hub.signout-handle", "fake-" + "handle-4");
+    await signedInShell();
     render(<Shell />);
+    await communitiesLoaded();
 
     const accountBtn = screen.getByRole("button", { name: "Account" });
     await act(async () => {
@@ -830,7 +875,9 @@ describe("Shell and ShellLayout", () => {
   it("firing a change event on the media query list updates the menu", async () => {
     const { mql } = mockMatchMedia(false);
     sessionStorage.setItem("community-hub.signout-handle", "fake-" + "handle-responsive");
+    await signedInShell();
     render(<Shell />);
+    await communitiesLoaded();
 
     const accountBtn = screen.getByRole("button", { name: "Account" });
     await act(async () => {

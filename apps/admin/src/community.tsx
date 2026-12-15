@@ -33,6 +33,9 @@ type CommunityContextValue = {
   communityId: string;
   communities: readonly CommunityItem[];
   status: CommunityStatus;
+  // Why the status is `signed-out`: "ended" when a session that was in use stopped being accepted,
+  // nothing when there never was one in this tab.
+  reason?: "ended";
   version: number;
   // Chooses a listed community by id; an id that is not listed does nothing.
   select: (id: string) => void;
