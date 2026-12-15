@@ -18,7 +18,8 @@ import {
   type Scope,
 } from "../test/fixtures/support.js";
 import { createFormsRepository, findActiveFormIn, remapKeys } from "./forms.js";
-import { withAppTransaction } from "@community-hub/db";
+import { createOriginsRepository } from "./origins.js";
+import { newId, withAppTransaction } from "@community-hub/db";
 
 const NOW = new Date("2026-12-15T09:00:00Z");
 const ACTOR = randomUUID();
@@ -328,5 +329,175 @@ describe("forms repository", () => {
       where org_id = ${own.orgId}::uuid and feature_key = 'forms.forms'
     `;
     expect(rows[0]?.n).toBe(1);
+  });
+});
+
+describe("forms repository hooks and the delete lock", () => {
+  const BOOM = new Error("the audit append failed");
+  const fail = async (): Promise<void> => {
+    throw BOOM;
+  };
+
+  async function rawSubmission(own: Scope, formId: string, versionId: string): Promise<void> {
+    await withAppTransaction(app, own, async (tx) => {
+      await tx`set local lock_timeout = '1ms'`;
+      await tx`
+        insert into app.form_submissions (
+          org_id, community_id, id, form_id, version_id, reference, token, is_minor,
+          submitted_at, answers
+        ) values (
+          current_setting('app.org_id')::uuid, current_setting('app.community_id')::uuid,
+          ${newId()}::uuid, ${formId}::uuid, ${versionId}::uuid,
+          ${`20261215-${newId()
+            .slice(-6)
+            .toUpperCase()
+            .replace(/[01OI]/g, "2")}`},
+          ${newId()}::uuid, false, ${NOW}, ${Buffer.from([1, 2, 3])}
+        )
+      `;
+    });
+  }
+
+  async function formRows(own: Scope, formId: string): Promise<number> {
+    const rows = await direct<{ n: string }[]>`
+      select count(*)::text as n from app.forms
+      where org_id = ${own.orgId}::uuid and id = ${formId}::uuid
+    `;
+    return Number(rows[0]?.n);
+  }
+
+  it("pin 8-audit: a hook that throws rolls back create, save, publish, set-status and delete", async () => {
+    const own = await makeScope(direct);
+    await expect(
+      forms().createForm(
+        own,
+        {
+          actorUserId: ACTOR,
+          title: "Rolled back",
+          definition: sampleDefinition(),
+          settings: SETTINGS,
+        },
+        { onCommitting: fail },
+      ),
+    ).rejects.toBe(BOOM);
+    expect((await forms().listForms(own)).forms).toHaveLength(0);
+
+    const made = await forms().createForm(own, {
+      actorUserId: ACTOR,
+      title: "Stays as it was",
+      definition: sampleDefinition(),
+      settings: SETTINGS,
+    });
+    await expect(
+      forms().saveDraft(
+        own,
+        {
+          formId: made.id,
+          expectedRowVersion: made.rowVersion,
+          title: "Changed",
+          definition: sampleDefinition(),
+          settings: SETTINGS,
+        },
+        { onCommitting: fail },
+      ),
+    ).rejects.toBe(BOOM);
+    await expect(
+      forms().publish(
+        own,
+        { formId: made.id, expectedRowVersion: made.rowVersion },
+        { onCommitting: fail },
+      ),
+    ).rejects.toBe(BOOM);
+    await expect(
+      forms().setStatus(own, { formId: made.id, action: "archive" }, { onCommitting: fail }),
+    ).rejects.toBe(BOOM);
+    await expect(
+      forms().duplicateForm(own, { formId: made.id, actorUserId: ACTOR }, { onCommitting: fail }),
+    ).rejects.toBe(BOOM);
+    const same = await forms().getForm(own, made.id);
+    expect(same.title).toBe("Stays as it was");
+    expect(same.rowVersion).toBe(made.rowVersion);
+    expect(same.status).toBe("draft");
+    expect(same.published).toBeNull();
+    expect((await forms().listForms(own)).forms).toHaveLength(1);
+
+    const other = await makeScope(direct);
+    await expect(
+      forms().installReadyMade(other, { actorUserId: ACTOR }, { onCommitting: fail }),
+    ).rejects.toBe(BOOM);
+    expect((await forms().listForms(other)).forms).toHaveLength(0);
+
+    const published = await publishedForm(forms(), own, "Delete rolled back", ACTOR);
+    await expect(forms().deleteForm(own, published.formId, { onCommitting: fail })).rejects.toBe(
+      BOOM,
+    );
+    expect(await formRows(own, published.formId)).toBe(1);
+    expect((await forms().getForm(own, published.formId)).published).not.toBeNull();
+  });
+
+  it("pin 8-audit: a hook that throws rolls back an origins save", async () => {
+    const own = await makeScope(direct);
+    const origins = createOriginsRepository({ sql: app });
+    await origins.save(own, ["https://one.example.org"], NOW);
+    await expect(
+      origins.save(own, ["https://two.example.org"], NOW, { onCommitting: fail }),
+    ).rejects.toBe(BOOM);
+    expect(await origins.read(own)).toEqual(["https://one.example.org"]);
+  });
+
+  it("pin 19b: a submission cannot land between the delete's lock and its count", async () => {
+    const own = await makeScope(direct);
+    const made = await publishedForm(forms(), own, "Lock first", ACTOR);
+    const versionId = (await forms().getForm(own, made.formId)).published!.id;
+    let reached!: () => void;
+    const locked = new Promise<void>((resolve) => {
+      reached = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let counted = -1;
+    const deleting = forms().deleteForm(own, made.formId, {
+      onLocked: async (_tx, info) => {
+        counted = info.submissionCount;
+        reached();
+        await gate;
+        return true;
+      },
+    });
+    await locked;
+    // The form row is locked FOR UPDATE here: the foreign key's key-share lock cannot be taken.
+    await expect(rawSubmission(own, made.formId, versionId)).rejects.toMatchObject({
+      code: "55P03",
+    });
+    release();
+    const result = await deleting;
+    expect(counted).toBe(0);
+    expect(result).toEqual({ submissionsDeleted: 0, refused: false });
+    expect(await formRows(own, made.formId)).toBe(0);
+  });
+
+  it("pin 19b: a submission made before the lock is counted and the refusal leaves every row", async () => {
+    const own = await makeScope(direct);
+    const made = await publishedForm(forms(), own, "Counted first", ACTOR);
+    const versionId = (await forms().getForm(own, made.formId)).published!.id;
+    await rawSubmission(own, made.formId, versionId);
+    let refusals = 0;
+    let committed = 0;
+    const result = await forms().deleteForm(own, made.formId, {
+      onLocked: async (_tx, info) => info.submissionCount === 0,
+      onRefused: async () => {
+        refusals += 1;
+      },
+      onCommitting: async () => {
+        committed += 1;
+      },
+    });
+    expect(result).toEqual({ submissionsDeleted: 0, refused: true });
+    expect(refusals).toBe(1);
+    expect(committed).toBe(0);
+    expect(await formRows(own, made.formId)).toBe(1);
+    expect((await forms().getForm(own, made.formId)).submissionCount).toBe(1);
   });
 });

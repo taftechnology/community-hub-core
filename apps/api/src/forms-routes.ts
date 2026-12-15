@@ -27,6 +27,8 @@ import {
   type FormScope,
   type FormVersionRecord,
   type FormsRepository,
+  readRecipientIdsIn,
+  saveRecipientsIn,
   type OriginsRepository,
   type RecipientsRepository,
 } from "@community-hub/forms";
@@ -207,26 +209,30 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
     return finish(request, empty(500));
   }
 
-  async function audit(
-    sql: FormsSql,
-    scope: FormScope,
+  /**
+   * Appends one audit row in the transaction the repository write is already in (its
+   * onCommitting hook), so the row and the change commit together or not at all.
+   */
+  async function record(
+    tx: AppTransaction,
     userId: string,
     action: string,
     targetIds: readonly string[],
   ): Promise<void> {
-    await withAppTransaction(sql, scope, (tx) =>
-      appendAuditEvent(tx, {
-        actorKind: "user",
-        actorId: userId,
-        action,
-        purpose: action,
-        targetIds,
-      }),
-    );
+    await appendAuditEvent(tx, {
+      actorKind: "user",
+      actorId: userId,
+      action,
+      purpose: action,
+      targetIds,
+    });
   }
 
+  /** A denial writes nothing else, so it has a transaction of its own. */
   async function deny(sql: FormsSql, scope: FormScope, userId: string): Promise<void> {
-    await audit(sql, scope, userId, DENIED, [scope.orgId, scope.communityId]);
+    await withAppTransaction(sql, scope, (tx) =>
+      record(tx, userId, DENIED, [scope.orgId, scope.communityId]),
+    );
   }
 
   type Work<T> = (input: {
@@ -384,18 +390,25 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
       if (wanted !== undefined && !(await allHoldView(sql, scope, wanted))) {
         return refusal(422, "recipient_not_eligible");
       }
-      const detail = await ports.forms.createForm(scope, {
-        actorUserId: userId,
-        title: body.title,
-        description: body.description,
-        definition: body.definition,
-        settings: body.settings,
-      });
-      const saved =
-        wanted === undefined
-          ? []
-          : await ports.recipients.save(scope, detail.id, wanted, deps.now());
-      await audit(sql, scope, userId, CREATED, [detail.id]);
+      let saved: string[] = [];
+      const detail = await ports.forms.createForm(
+        scope,
+        {
+          actorUserId: userId,
+          title: body.title,
+          description: body.description,
+          definition: body.definition,
+          settings: body.settings,
+        },
+        {
+          onCommitting: async (tx, made) => {
+            if (wanted !== undefined) {
+              saved = await saveRecipientsIn(tx, made.id, wanted, deps.now());
+            }
+            await record(tx, userId, CREATED, [made.id]);
+          },
+        },
+      );
       return answer(detailJson(detail, saved));
     });
 
@@ -405,71 +418,81 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
       if (wanted !== undefined && !(await allHoldView(sql, scope, wanted))) {
         return refusal(422, "recipient_not_eligible");
       }
-      const detail = await ports.forms.saveDraft(scope, {
-        formId: body.formId,
-        expectedRowVersion: body.expectedRowVersion,
-        title: body.title,
-        description: body.description,
-        definition: body.definition,
-        settings: body.settings,
-      });
-      const saved =
-        wanted === undefined
-          ? await ports.recipients.read(scope, detail.id)
-          : await ports.recipients.save(scope, detail.id, wanted, deps.now());
-      await audit(sql, scope, userId, UPDATED, [detail.id]);
+      let saved: readonly string[] = [];
+      const detail = await ports.forms.saveDraft(
+        scope,
+        {
+          formId: body.formId,
+          expectedRowVersion: body.expectedRowVersion,
+          title: body.title,
+          description: body.description,
+          definition: body.definition,
+          settings: body.settings,
+        },
+        {
+          onCommitting: async (tx, made) => {
+            saved =
+              wanted === undefined
+                ? await readRecipientIdsIn(tx, made.id)
+                : await saveRecipientsIn(tx, made.id, wanted, deps.now());
+            await record(tx, userId, UPDATED, [made.id]);
+          },
+        },
+      );
       return answer(detailJson(detail, saved));
     });
 
   const publish = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, formsPublishBody, async ({ body, userId, scope, sql, ports }) => {
-      const detail = await ports.forms.publish(scope, {
-        formId: body.formId,
-        expectedRowVersion: body.expectedRowVersion,
-      });
-      await audit(sql, scope, userId, PUBLISHED, [detail.id]);
+    handle(request, context, formsPublishBody, async ({ body, userId, scope, ports }) => {
+      const detail = await ports.forms.publish(
+        scope,
+        { formId: body.formId, expectedRowVersion: body.expectedRowVersion },
+        { onCommitting: (tx, made) => record(tx, userId, PUBLISHED, [made.id]) },
+      );
       return answer(detailJson(detail, await ports.recipients.read(scope, detail.id)));
     });
 
   const setStatus = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, formsSetStatusBody, async ({ body, userId, scope, sql, ports }) => {
-      const detail = await ports.forms.setStatus(scope, {
-        formId: body.formId,
-        action: body.action,
-        ...(body.expectedRowVersion === undefined
-          ? {}
-          : { expectedRowVersion: body.expectedRowVersion }),
-      });
-      await audit(sql, scope, userId, STATUS_CHANGED, [detail.id]);
+    handle(request, context, formsSetStatusBody, async ({ body, userId, scope, ports }) => {
+      const detail = await ports.forms.setStatus(
+        scope,
+        {
+          formId: body.formId,
+          action: body.action,
+          ...(body.expectedRowVersion === undefined
+            ? {}
+            : { expectedRowVersion: body.expectedRowVersion }),
+        },
+        { onCommitting: (tx, made) => record(tx, userId, STATUS_CHANGED, [made.id]) },
+      );
       return answer(detailJson(detail, await ports.recipients.read(scope, detail.id)));
     });
 
   const duplicate = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, formsDuplicateBody, async ({ body, userId, scope, sql, ports }) => {
-      const detail = await ports.forms.duplicateForm(scope, {
-        formId: body.formId,
-        actorUserId: userId,
-      });
-      await audit(sql, scope, userId, DUPLICATED, [body.formId, detail.id]);
+    handle(request, context, formsDuplicateBody, async ({ body, userId, scope, ports }) => {
+      const detail = await ports.forms.duplicateForm(
+        scope,
+        { formId: body.formId, actorUserId: userId },
+        { onCommitting: (tx, made) => record(tx, userId, DUPLICATED, [body.formId, made.id]) },
+      );
       // A copy never carries the recipients.
       return answer(detailJson(detail, []));
     });
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, formsDeleteBody, async ({ body, userId, scope, sql, ports }) => {
-      const existing = await ports.forms.getForm(scope, body.formId);
-      if (existing.submissionCount > 0) {
-        // A content editor may archive such a form but not destroy what they cannot read.
-        const mayRead = await withAppTransaction(sql, scope, (tx) =>
-          holdsPermission(tx, userId, ENQUIRIES_VIEW),
-        );
-        if (!mayRead) {
-          await deny(sql, scope, userId);
-          return empty(403);
-        }
+    handle(request, context, formsDeleteBody, async ({ body, userId, scope, ports }) => {
+      // The form row is locked, its submissions counted, the permission checked and the delete
+      // made in one transaction, so a submission cannot arrive between the check and the delete.
+      const removed = await ports.forms.deleteForm(scope, body.formId, {
+        // A content editor may archive a form with submissions but not destroy what they cannot read.
+        onLocked: async (tx, { submissionCount }) =>
+          submissionCount === 0 || (await holdsPermission(tx, userId, ENQUIRIES_VIEW)),
+        onRefused: (tx) => record(tx, userId, DENIED, [scope.orgId, scope.communityId]),
+        onCommitting: (tx, gone) => record(tx, userId, DELETED, [gone.formId]),
+      });
+      if (removed.refused) {
+        return empty(403);
       }
-      const removed = await ports.forms.deleteForm(scope, body.formId);
-      await audit(sql, scope, userId, DELETED, [body.formId]);
       const response: FormsDeleteResponse = { submissionsDeleted: removed.submissionsDeleted };
       return answer(response);
     });
@@ -489,23 +512,21 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
     });
 
   const originsSave = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, formsOriginsSaveBody, async ({ body, userId, scope, sql, ports }) => {
-      const saved = await ports.origins.save(scope, body.origins, deps.now());
-      await audit(sql, scope, userId, ORIGINS_CHANGED, [scope.communityId]);
+    handle(request, context, formsOriginsSaveBody, async ({ body, userId, scope, ports }) => {
+      const saved = await ports.origins.save(scope, body.origins, deps.now(), {
+        onCommitting: (tx) => record(tx, userId, ORIGINS_CHANGED, [scope.communityId]),
+      });
       const response: FormsOriginsResponse = { origins: saved };
       return answer(response);
     });
 
   const installReadyMade = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, formsInstallReadyMadeBody, async ({ userId, scope, sql, ports }) => {
-      const result = await ports.forms.installReadyMade(scope, { actorUserId: userId });
-      if (result.created.length > 0) {
-        const all = await ports.forms.listForms(scope);
-        const ids = all.forms
-          .filter((row) => result.created.includes(row.slug))
-          .map((row) => row.id);
-        await audit(sql, scope, userId, CREATED, ids);
-      }
+    handle(request, context, formsInstallReadyMadeBody, async ({ userId, scope, ports }) => {
+      const result = await ports.forms.installReadyMade(
+        scope,
+        { actorUserId: userId },
+        { onCommitting: (tx, made) => record(tx, userId, CREATED, made.ids) },
+      );
       const response: FormsInstallReadyMadeResponse = { created: result.created };
       return answer(response);
     });

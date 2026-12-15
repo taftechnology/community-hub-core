@@ -42,8 +42,11 @@ export {
   type FormListResult,
   type FormListRow,
   type FormListStats,
+  type FormDeleteHooks,
+  type FormInstallHooks,
   type FormsRepository,
   type FormStatus,
+  type FormWriteHooks,
   type FormVersionRecord,
   type SaveDraftInput,
   type StatusAction,
@@ -52,6 +55,7 @@ export {
 export {
   createRecipientsRepository,
   readRecipientIdsIn,
+  saveRecipientsIn,
   MAX_RECIPIENTS,
   type RecipientsRepository,
 } from "../infrastructure/recipients.js";
@@ -62,6 +66,7 @@ export {
   readOriginsIn,
   MAX_ORIGINS,
   type OriginsRepository,
+  type OriginsWriteHooks,
 } from "../infrastructure/origins.js";
 export {
   createSubmissionsRepository,

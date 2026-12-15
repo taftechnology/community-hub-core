@@ -887,6 +887,76 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
     expect(audit.some((row) => row.target_ids.includes(withSubmission.id))).toBe(true);
   });
 
+  it("pin 8-audit: an audit append that fails rolls the write back and the answer is 500", async () => {
+    const { a, manager } = world;
+    const scope = a.scopes[0] as Scope;
+    const form = await createForm(a.owner.accessToken, a.slug);
+    const origin = "https://kept.example.org";
+    const kept = await post(
+      `${BASE}/origins/save`,
+      { communitySlug: a.slug, origins: [origin] },
+      manager.accessToken,
+    );
+    expect(kept.status, kept.text).toBe(200);
+    const before = await formCount(scope);
+    const fn = `forms_audit_fail_${a.tag.replace(/[^a-z0-9]/g, "")}`;
+    await direct.unsafe(`
+      create function public.${fn}() returns trigger language plpgsql as $$
+      begin
+        if new.org_id = '${a.orgId}'::uuid and new.action like 'forms.form.%' then
+          raise exception 'synthetic audit failure';
+        end if;
+        return new;
+      end $$
+    `);
+    await direct.unsafe(
+      `create trigger ${fn} before insert on app.audit_events for each row execute function public.${fn}()`,
+    );
+    try {
+      const attempts: [string, Record<string, unknown>][] = [
+        ["create", bodyFor("create", a.slug, form)],
+        ["save-draft", bodyFor("save-draft", a.slug, form)],
+        ["publish", bodyFor("publish", a.slug, form)],
+        ["set-status", bodyFor("set-status", a.slug, form)],
+        ["duplicate", bodyFor("duplicate", a.slug, form)],
+        ["delete", bodyFor("delete", a.slug, form)],
+        ["origins/save", { communitySlug: a.slug, origins: ["https://lost.example.org"] }],
+      ];
+      for (const [route, body] of attempts) {
+        const res = await post(`${BASE}/${route}`, body, manager.accessToken);
+        expect(res.status, `${route}: ${res.text}`).toBe(500);
+      }
+      // The other community of the organisation has none installed yet.
+      const install = await post(
+        `${BASE}/install-ready-made`,
+        { communitySlug: a.slug2 },
+        a.owner.accessToken,
+      );
+      expect(install.status, install.text).toBe(500);
+    } finally {
+      await direct.unsafe(`drop trigger if exists ${fn} on app.audit_events`);
+      await direct.unsafe(`drop function if exists public.${fn}()`);
+    }
+    expect(await formCount(scope)).toBe(before);
+    expect(await formCount(a.scopes[1] as Scope)).toBe(0);
+    const after = await post(
+      `${BASE}/get`,
+      { communitySlug: a.slug, formId: form.id },
+      a.owner.accessToken,
+    );
+    const same = formDetailJson.parse(json(after));
+    expect(same.rowVersion).toBe(form.rowVersion);
+    expect(same.status).toBe("draft");
+    expect(same.title).toBe(form.title);
+    expect(same.published).toBeNull();
+    const origins = await post(
+      `${BASE}/origins/get`,
+      { communitySlug: a.slug },
+      manager.accessToken,
+    );
+    expect(formsOriginsResponse.parse(json(origins)).origins).toEqual([origin]);
+  });
+
   it("install-ready-made creates contact and prayer-mass-request as inactive and is idempotent", async () => {
     const { b } = world;
     const first = await post(

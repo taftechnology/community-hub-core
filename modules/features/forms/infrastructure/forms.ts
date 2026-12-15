@@ -192,23 +192,63 @@ export function remapKeys(
   };
 }
 
+/**
+ * Runs inside the write's own transaction, after the write and before the commit. A hook that
+ * throws rolls the whole write back, so an audit row and the change it records commit together.
+ */
+export interface FormWriteHooks {
+  readonly onCommitting?: (tx: AppTransaction, detail: FormDetail) => Promise<void>;
+}
+
+export interface FormInstallHooks {
+  readonly onCommitting?: (
+    tx: AppTransaction,
+    created: { slugs: readonly string[]; ids: readonly string[] },
+  ) => Promise<void>;
+}
+
+export interface FormDeleteHooks {
+  /**
+   * Runs once the form row is locked FOR UPDATE and its submissions are counted, in the same
+   * transaction as the delete. A public submission's insert needs a key-share lock on that row, so
+   * none can land after the count. Return false to refuse: nothing is deleted.
+   */
+  readonly onLocked?: (tx: AppTransaction, info: { submissionCount: number }) => Promise<boolean>;
+  /** Runs, in the same transaction, when onLocked refused. The transaction then commits with no delete. */
+  readonly onRefused?: (tx: AppTransaction) => Promise<void>;
+  readonly onCommitting?: (
+    tx: AppTransaction,
+    removed: { formId: string; submissionsDeleted: number },
+  ) => Promise<void>;
+}
+
 export interface FormsRepository {
-  createForm(scope: FormScope, input: CreateFormInput): Promise<FormDetail>;
-  saveDraft(scope: FormScope, input: SaveDraftInput): Promise<FormDetail>;
+  createForm(scope: FormScope, input: CreateFormInput, hooks?: FormWriteHooks): Promise<FormDetail>;
+  saveDraft(scope: FormScope, input: SaveDraftInput, hooks?: FormWriteHooks): Promise<FormDetail>;
   publish(
     scope: FormScope,
     input: { formId: string; expectedRowVersion: number },
+    hooks?: FormWriteHooks,
   ): Promise<FormDetail>;
   setStatus(
     scope: FormScope,
     input: { formId: string; action: StatusAction; expectedRowVersion?: number },
+    hooks?: FormWriteHooks,
   ): Promise<FormDetail>;
   duplicateForm(
     scope: FormScope,
     input: { formId: string; actorUserId: string },
+    hooks?: FormWriteHooks,
   ): Promise<FormDetail>;
-  /** Deletes the form, its versions, recipients and submissions (and so every child's key). */
-  deleteForm(scope: FormScope, formId: string): Promise<{ submissionsDeleted: number }>;
+  /**
+   * Deletes the form, its versions, recipients and submissions (and so every child's key), in one
+   * transaction that first locks the form row. `refused` is true when `onLocked` said no.
+   */
+  deleteForm(
+    scope: FormScope,
+    formId: string,
+    hooks?: FormDeleteHooks,
+  ): Promise<{ submissionsDeleted: number; refused: boolean }>;
   listForms(
     scope: FormScope,
     query?: { search?: string; status?: FormStatus },
@@ -217,6 +257,7 @@ export interface FormsRepository {
   installReadyMade(
     scope: FormScope,
     input: { actorUserId: string },
+    hooks?: FormInstallHooks,
   ): Promise<{ created: string[] }>;
 }
 
@@ -428,7 +469,7 @@ export function createFormsRepository(deps: {
   }
 
   return {
-    async createForm(scope, input) {
+    async createForm(scope, input, hooks) {
       requireScope(scope);
       const title = cleanTitle(input.title);
       const description = cleanDescription(input.description);
@@ -458,11 +499,13 @@ export function createFormsRepository(deps: {
           now,
         });
         await recordFormUsage(tx, now);
-        return loadDetail(tx, id);
+        const detail = await loadDetail(tx, id);
+        await hooks?.onCommitting?.(tx, detail);
+        return detail;
       });
     },
 
-    async saveDraft(scope, input) {
+    async saveDraft(scope, input, hooks) {
       requireScope(scope);
       const formId = requireUuid(input.formId);
       const title = cleanTitle(input.title);
@@ -506,11 +549,13 @@ export function createFormsRepository(deps: {
             now,
           });
         }
-        return loadDetail(tx, formId);
+        const detail = await loadDetail(tx, formId);
+        await hooks?.onCommitting?.(tx, detail);
+        return detail;
       });
     },
 
-    async publish(scope, input) {
+    async publish(scope, input, hooks) {
       requireScope(scope);
       const formId = requireUuid(input.formId);
       const now = deps.clock.now();
@@ -554,11 +599,13 @@ export function createFormsRepository(deps: {
             and community_id = current_setting('app.community_id')::uuid
             and id = ${formId}::uuid
         `;
-        return loadDetail(tx, formId);
+        const detail = await loadDetail(tx, formId);
+        await hooks?.onCommitting?.(tx, detail);
+        return detail;
       });
     },
 
-    async setStatus(scope, input) {
+    async setStatus(scope, input, hooks) {
       requireScope(scope);
       const formId = requireUuid(input.formId);
       const now = deps.clock.now();
@@ -584,11 +631,13 @@ export function createFormsRepository(deps: {
             and id = ${formId}::uuid
         `;
         await touch(tx, formId, now);
-        return loadDetail(tx, formId);
+        const detail = await loadDetail(tx, formId);
+        await hooks?.onCommitting?.(tx, detail);
+        return detail;
       });
     },
 
-    async duplicateForm(scope, input) {
+    async duplicateForm(scope, input, hooks) {
       requireScope(scope);
       const formId = requireUuid(input.formId);
       const actor = requireUuid(input.actorUserId);
@@ -643,15 +692,32 @@ export function createFormsRepository(deps: {
           now,
         });
         await recordFormUsage(tx, now);
-        return loadDetail(tx, id);
+        const detail = await loadDetail(tx, id);
+        await hooks?.onCommitting?.(tx, detail);
+        return detail;
       });
     },
 
-    async deleteForm(scope, formId) {
+    async deleteForm(scope, formId, hooks) {
       requireScope(scope);
       requireUuid(formId);
       return withAppTransaction(sql, scope, async (tx) => {
         await lockForm(tx, formId);
+        if (hooks?.onLocked !== undefined) {
+          const counted = await tx<{ n: string }[]>`
+            select count(*)::text as n from app.form_submissions
+            where org_id = current_setting('app.org_id')::uuid
+              and community_id = current_setting('app.community_id')::uuid
+              and form_id = ${formId}::uuid
+          `;
+          const allowed = await hooks.onLocked(tx, {
+            submissionCount: Number(counted[0]?.n ?? "0"),
+          });
+          if (!allowed) {
+            await hooks.onRefused?.(tx);
+            return { submissionsDeleted: 0, refused: true };
+          }
+        }
         const removed = await tx<{ id: string }[]>`
           delete from app.form_submissions
           where org_id = current_setting('app.org_id')::uuid
@@ -677,7 +743,8 @@ export function createFormsRepository(deps: {
             and community_id = current_setting('app.community_id')::uuid
             and id = ${formId}::uuid
         `;
-        return { submissionsDeleted: removed.length };
+        await hooks?.onCommitting?.(tx, { formId, submissionsDeleted: removed.length });
+        return { submissionsDeleted: removed.length, refused: false };
       });
     },
 
@@ -740,12 +807,13 @@ export function createFormsRepository(deps: {
       return withAppTransaction(sql, scope, (tx) => loadDetail(tx, formId));
     },
 
-    async installReadyMade(scope, input) {
+    async installReadyMade(scope, input, hooks) {
       requireScope(scope);
       const actor = requireUuid(input.actorUserId);
       const now = deps.clock.now();
       return withAppTransaction(sql, scope, async (tx) => {
         const created: string[] = [];
+        const ids: string[] = [];
         for (const item of readyMadeForms(makeId)) {
           const existing = await tx<{ id: string }[]>`
             select id::text as id from app.forms
@@ -780,6 +848,10 @@ export function createFormsRepository(deps: {
           });
           await recordFormUsage(tx, now);
           created.push(item.slug);
+          ids.push(id);
+        }
+        if (created.length > 0) {
+          await hooks?.onCommitting?.(tx, { slugs: created, ids });
         }
         return { created };
       });

@@ -45,10 +45,20 @@ export async function isAllowedOriginIn(tx: AppTransaction, origin: string): Pro
   return rows[0]?.found === true;
 }
 
+/** Runs in the save's own transaction before it commits; a throw rolls the save back. */
+export interface OriginsWriteHooks {
+  readonly onCommitting?: (tx: AppTransaction, origins: readonly string[]) => Promise<void>;
+}
+
 export interface OriginsRepository {
   read(scope: FormScope): Promise<string[]>;
   /** Replaces the community's addresses with `origins` (up to 20). */
-  save(scope: FormScope, origins: readonly unknown[], now: Date): Promise<string[]>;
+  save(
+    scope: FormScope,
+    origins: readonly unknown[],
+    now: Date,
+    hooks?: OriginsWriteHooks,
+  ): Promise<string[]>;
   isAllowed(scope: FormScope, origin: string): Promise<boolean>;
 }
 
@@ -58,7 +68,7 @@ export function createOriginsRepository(deps: { readonly sql: Sql }): OriginsRep
       requireScope(scope);
       return withAppTransaction(deps.sql, scope, (tx) => readOriginsIn(tx));
     },
-    async save(scope, origins, now) {
+    async save(scope, origins, now, hooks) {
       requireScope(scope);
       const clean = [...new Set(origins.map(cleanOrigin))].sort();
       if (clean.length > MAX_ORIGINS) {
@@ -79,6 +89,7 @@ export function createOriginsRepository(deps: { readonly sql: Sql }): OriginsRep
             )
           `;
         }
+        await hooks?.onCommitting?.(tx, clean);
         return clean;
       });
     },
