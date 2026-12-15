@@ -29,7 +29,9 @@ export interface RawWriter {
 export type DevMailRecord =
   | { kind: "otp"; to: string; code: string }
   | { kind: "invitation"; to: string; link: string }
-  | { kind: "notice"; to: string; noticeKind: string };
+  | { kind: "notice"; to: string; noticeKind: string }
+  | { kind: "form_notice"; to: string }
+  | { kind: "form_confirmation"; to: string };
 
 /** What a started stack gives the command. All values are made up for this run. */
 export interface DevStack {
@@ -342,6 +344,12 @@ export function mailLine(record: DevMailRecord): string {
   }
   if (record.kind === "invitation") {
     return `[mail] invitation for ${record.to}: ${record.link}\n`;
+  }
+  if (record.kind === "form_notice") {
+    return `[mail] form notice to ${record.to}\n`;
+  }
+  if (record.kind === "form_confirmation") {
+    return `[mail] form confirmation to ${record.to}\n`;
   }
   return `[mail] notice (${record.noticeKind}) to ${record.to}\n`;
 }
