@@ -164,13 +164,16 @@ describe(
       t.h.state.contact = async () => {
         throw new Error(`contact save failed for ${SENTINEL.email}`);
       };
-      const adult = record(
-        "public/submit adult",
-        await t.h.post(t.h.body(w, { token: newId() }, answersFor()), { origin: ORIGIN }),
-      );
-      expect(adult.status, adult.text).toBe(201);
-      await t.h.settle();
-      t.h.state.contact = realContact;
+      try {
+        const adult = record(
+          "public/submit adult",
+          await t.h.post(t.h.body(w, { token: newId() }, answersFor()), { origin: ORIGIN }),
+        );
+        expect(adult.status, adult.text).toBe(201);
+        await t.h.settle();
+      } finally {
+        t.h.state.contact = realContact;
+      }
       const childBody = t.h.body(w, { token: newId(), under_18: true }, answersFor());
       const child = record("public/submit child", await t.h.post(childBody, { origin: ORIGIN }));
       expect(child.status, child.text).toBe(201);
