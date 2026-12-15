@@ -11,6 +11,7 @@ import {
   withAppTransaction,
   type AppTransaction,
   type createAppSql,
+  type createDirectSql,
   type createIdentitySql,
   type createPlatformSql,
 } from "@community-hub/db";
@@ -83,7 +84,7 @@ export async function createEnquiriesHarness(port: number, lib: EnquiriesLib) {
   const url = (role: "app" | "identity" | "platform") =>
     `postgres://${role}:${encodeURIComponent(runtime.passwords[role])}@127.0.0.1:5432/hub_product_only`;
 
-  type Direct = ReturnType<typeof import("@community-hub/db/plaintext").createPlaintextDirectSql>;
+  type Direct = ReturnType<typeof createDirectSql>;
   const migration = lib.plaintext.direct(runtime.productOnlyUrl) as Direct;
   try {
     await applyProductMigrations(migration);
