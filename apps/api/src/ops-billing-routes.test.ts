@@ -7,12 +7,16 @@ import {
   changeTaxSettings,
   createPrice,
   currentSettings,
+  latestPlanPrice,
   markSetupFeePaid,
   planPriceByStripeId,
   planPriceHistory,
   previewSync,
   readAccount,
   readAccountPriceInfo,
+  readPriceMove,
+  readSetupFeeOverride,
+  readSpecialPrice,
   recordSync,
   subscriptionsOnOlderPrice,
   subscriptionsWithUnknownPrice,
@@ -44,12 +48,16 @@ vi.mock("@community-hub/billing", async (importOriginal) => ({
   changeTaxSettings: vi.fn(),
   createPrice: vi.fn(),
   currentSettings: vi.fn(),
+  latestPlanPrice: vi.fn(),
   markSetupFeePaid: vi.fn(),
   planPriceByStripeId: vi.fn(),
   planPriceHistory: vi.fn(),
   previewSync: vi.fn(),
   readAccount: vi.fn(),
   readAccountPriceInfo: vi.fn(),
+  readPriceMove: vi.fn(),
+  readSetupFeeOverride: vi.fn(),
+  readSpecialPrice: vi.fn(),
   recordSync: vi.fn(),
   subscriptionsOnOlderPrice: vi.fn(),
   subscriptionsWithUnknownPrice: vi.fn(),
@@ -305,6 +313,17 @@ const READS: [string, unknown][] = [
 
 beforeEach(() => {
   vi.resetAllMocks();
+  // Special pricing, a price move and a setup fee override: none, unless a test sets one.
+  vi.mocked(readSpecialPrice).mockResolvedValue(null);
+  vi.mocked(readPriceMove).mockResolvedValue(null);
+  vi.mocked(readSetupFeeOverride).mockResolvedValue({ amountMinor: null, reason: null });
+  vi.mocked(latestPlanPrice).mockImplementation(async (_sql, key) =>
+    price({
+      priceKey: key,
+      amountMinor: key === "setup_fee" ? 100000 : 20000,
+      stripePriceId: "price_new",
+    }),
+  );
   logged = [];
   order = [];
   stripeCalls.length = 0;
@@ -1039,12 +1058,18 @@ describe("the reads", () => {
     expect(answer.status).toBe(200);
     const parsed = JSON.parse(answer.text) as Record<string, unknown>;
     expect(Object.keys(parsed).sort()).toEqual([
+      "listPriceMinor",
       "mode",
+      "onCurrentPrice",
       "organisationId",
       "planKey",
       "priceAmountMinor",
+      "priceMove",
       "quantity",
+      "setupFeeOverride",
       "setupFeePaidAt",
+      "setupFeePriceMinor",
+      "specialPricing",
       "state",
       "stripePriceId",
       "taxRateCurrent",
@@ -1059,6 +1084,12 @@ describe("the reads", () => {
       priceAmountMinor: 20000,
       taxRateCurrent: true,
       setupFeePaidAt: NOW.toISOString(),
+      specialPricing: null,
+      priceMove: null,
+      setupFeeOverride: { amountMinor: null, reason: null },
+      listPriceMinor: 20000,
+      onCurrentPrice: true,
+      setupFeePriceMinor: 100000,
     });
     expect(answer.text).not.toContain("cus_secret");
     expect(answer.text).not.toContain("sub_secret");

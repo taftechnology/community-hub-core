@@ -1,4 +1,4 @@
-import type { StripeBilling } from "@community-hub/billing";
+import type { BillingNotices, StripeBilling } from "@community-hub/billing";
 import {
   opsEnrolmentStartBody,
   opsEnrolmentVerifyBody,
@@ -49,6 +49,7 @@ import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
 import type { Checkout } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
 import { opsBillingRoutes } from "./ops-billing-routes.js";
+import { opsSpecialPricingRoutes } from "./ops-special-pricing-routes.js";
 import { opsAdminSessionRoutes } from "./ops-admin-session-routes.js";
 import { opsEntitlementRoutes } from "./ops-entitlement-routes.js";
 import { opsGivingRoutes } from "./ops-giving-routes.js";
@@ -175,6 +176,9 @@ export type OpsDeps = {
   // so. The mail port carries the answer notice; without it a send is refused and only logged.
   supportRequestsEnabled?: boolean | undefined;
   supportMail?: SupportReceiptMail | undefined;
+  // Billing notices for special pricing and price moves. Without it those routes answer
+  // `mail_unavailable` before anything is written (fail closed).
+  billingNotices?: BillingNotices | undefined;
 };
 
 export function opsRoutes(deps: OpsDeps): GateRoute[] {
@@ -869,6 +873,26 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get stripe() {
           return deps.stripe ?? rejectingStripeBilling;
+        },
+        get now() {
+          return deps.now;
+        },
+        get log() {
+          return deps.log;
+        },
+      },
+      guard,
+    ),
+    ...opsSpecialPricingRoutes(
+      {
+        get checkout() {
+          return deps.checkout;
+        },
+        get stripe() {
+          return deps.stripe ?? rejectingStripeBilling;
+        },
+        get notices() {
+          return deps.billingNotices;
         },
         get now() {
           return deps.now;

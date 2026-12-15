@@ -19,7 +19,15 @@ import {
   type SecondFactorNotice,
 } from "@community-hub/identity";
 import { healthRequest } from "@community-hub/kernel";
-import { type StripeBilling } from "@community-hub/billing";
+import {
+  createBillingNotices,
+  rejectingBillingNoticeMail,
+  type BillingNoticeMail,
+  type BillingNotices,
+  type StripeBilling,
+} from "@community-hub/billing";
+import { billingContactsFromCheckout } from "./billing-contacts.js";
+import { createSesBillingNoticeMail } from "./mail/ses-billing-notice-mail.js";
 import { createLogger, type LogFields, type Logger } from "@community-hub/observability";
 
 import { authRoutes, type AuthDeps } from "./auth-routes.js";
@@ -213,6 +221,7 @@ export type ServiceOverrides = {
   readonly secondFactorNotice?: SecondFactorNotice;
   readonly invitationMail?: InvitationMail;
   readonly supportReceiptMail?: SupportReceiptMail;
+  readonly billingNoticeMail?: BillingNoticeMail;
   readonly givingReceiptMail?: ReceiptMail;
   readonly stripeBilling?: StripeBilling;
   readonly givingProvider?: PaymentProvider;
@@ -367,6 +376,25 @@ export function bindServices(
           },
         })
       : rejectingSupportReceiptMail);
+
+  // Billing notices (special pricing, price moves) go to an organisation's `billing.manage` holders.
+  // With no mail configured every send is refused, and the ops routes answer `mail_unavailable`.
+  const billingNoticeMail: BillingNoticeMail =
+    overrides?.billingNoticeMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesBillingNoticeMail({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : rejectingBillingNoticeMail);
+  let billingNotices: BillingNotices | undefined;
 
   // A giving receipt goes out from this region through the same client. With no mail configured
   // every send is refused, so the receipt is marked Failed and the admin can resend.
@@ -886,6 +914,25 @@ export function bindServices(
       adminOrigin: env.ADMIN_ORIGIN,
       supportRequestsEnabled: env.SUPPORT_REQUESTS_ENABLED,
       supportMail: supportReceiptMail,
+      // Built on first use: the contacts need the KMS port, which is itself built lazily.
+      get billingNotices() {
+        billingNotices ??= createBillingNotices({
+          contacts: billingContactsFromCheckout({
+            checkout: shared.checkout as never,
+            kms: shared.kms,
+            keyArn: shared.keyArn,
+          }),
+          mail: billingNoticeMail,
+          log: (fields) => {
+            // Counts and a class name only, never an address.
+            logger.info(
+              `billing_notice_${fields.kind}`,
+              fields.errorClass === undefined ? {} : { errorClass: fields.errorClass },
+            );
+          },
+        });
+        return billingNotices;
+      },
     },
     invitations: {
       checkout: shared.checkout,

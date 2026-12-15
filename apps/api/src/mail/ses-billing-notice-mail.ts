@@ -79,10 +79,13 @@ function setBody(notice: SpecialPricingSetNotice): { subject: string; text: stri
     notice.startsOn === null
       ? "starting with your next paid invoice"
       : `starting on ${formatDate(notice.startsOn)}`;
+  const months = notice.durationMonths ?? null;
   const end =
-    notice.endsOn === null
+    notice.endsOn === null && months === null
       ? "There is no end date."
-      : `It ends on ${formatDate(notice.endsOn)}. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`;
+      : notice.endsOn === null
+        ? `It runs for ${months} ${months === 1 ? "month" : "months"} from your first paid invoice. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`
+        : `It ends on ${formatDate(notice.endsOn)}. After that your price returns to ${formatAud(notice.listPriceMinor)} per community per month. You will not get another notice.`;
   return {
     subject: `Special pricing on your Community Hub ${notice.planName} plan`,
     text: [

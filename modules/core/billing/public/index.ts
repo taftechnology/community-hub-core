@@ -181,3 +181,81 @@ export {
   type NoticeLogFields,
   type NoticeResult,
 } from "../infrastructure/notices.js";
+
+export {
+  billingDateAfterPeriods,
+  firstBillingDateAfter,
+  FULL_DISCOUNT_MAX_MONTHS,
+  INVOICE_LABEL_PATTERN,
+  MONTHS_MAX,
+  MONTHS_MIN,
+  NOTICE_DAYS,
+  openChange,
+  OPEN_MOVE_STATES,
+  OPEN_SPECIAL_PRICE_STATES,
+  SPECIAL_PRICE_DURATIONS,
+  SPECIAL_PRICE_KINDS,
+  SPECIAL_PRICE_REASONS,
+  SPECIAL_PRICE_STARTS,
+  START_DATE_MAX_DAYS_AHEAD,
+  sydneyDate,
+  validateSpecialPrice,
+  type PriceMoveState,
+  type SpecialPriceDuration,
+  type SpecialPriceKind,
+  type SpecialPriceReason,
+  type SpecialPriceRefusal,
+  type SpecialPriceStart,
+  type SpecialPriceState,
+} from "../domain/special-pricing.js";
+
+export {
+  movePhases,
+  specialPhases,
+  specialWindow,
+  sydneyStartOfDay,
+  type PhaseContext,
+  type SpecialWindow,
+} from "../domain/schedule-phases.js";
+
+export {
+  cancelSpecialPrice,
+  endSpecialPrice,
+  ensureStripeObjects,
+  lockAccount,
+  openChangeOf,
+  overrideSetupFee,
+  readOpenSpecialPrice,
+  readSetupFeeOverride,
+  readSpecialPrice,
+  readSpecialPriceById,
+  setSpecialPrice,
+  specialMonthlyTotal,
+  writeSpecialPrice,
+  type SetSpecialPriceInput,
+  type SetupFeeOverrideInput,
+  type SpecialPriceRecord,
+  type SpecialPricingDeps,
+  type SpecialPricingError,
+  type SpecialPricingResult,
+} from "../infrastructure/special-pricing.js";
+
+export { readPriceMove, type PriceMoveRecord } from "../infrastructure/price-move-records.js";
+
+export {
+  checkSubscription,
+  communityCount,
+  createAndRecordSchedule,
+  currentPhaseStart,
+  hasLiveSubscription,
+  isPlanKey,
+  loadBillingContext,
+  phaseContext,
+  planName,
+  stripeFailureOf,
+  transact,
+  type BillingContext,
+  type PlanKey,
+  type StripeFailureCode,
+  type SubscriptionCheck,
+} from "../infrastructure/schedule-support.js";

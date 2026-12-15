@@ -36,6 +36,10 @@ export interface StripeSubscription {
   readonly lookupKey: string | null;
   readonly quantity: number | null;
   readonly currentPeriodEnd: Date | null;
+  // The start of the current period, and the subscription's `billing_cycle_anchor`. Billing dates
+  // for a schedule come from the anchor (spec "Billing dates"). Absent is the same as unknown.
+  readonly currentPeriodStart?: Date | null;
+  readonly billingCycleAnchor?: Date | null;
   readonly trialEnd: Date | null;
   readonly taxRateId: string | null;
   readonly organisationIdMetadata: string | null;
@@ -245,7 +249,14 @@ export interface StripeSchedule {
   readonly id: string;
   // True when the schedule's metadata carries Community Hub's `ch_managed` marker.
   readonly chManaged: boolean;
-  readonly phases: readonly { readonly startDate: Date; readonly endDate: Date }[];
+  // Each phase's first item Price and discount coupon are read back so a caller can tell which
+  // phase is current and what it holds. Absent is the same as none.
+  readonly phases: readonly {
+    readonly startDate: Date;
+    readonly endDate: Date;
+    readonly priceId?: string | null;
+    readonly couponId?: string | null;
+  }[];
 }
 
 export interface CreateScheduleInput {
@@ -253,6 +264,10 @@ export interface CreateScheduleInput {
   readonly organisationId: string;
   readonly changeId: string;
   readonly step: string;
+  // `billing_accounts.stripe_schedule_id`. A schedule already on the subscription is Community
+  // Hub's own when it carries `ch_managed` or its id is this one (ADR 0035, decision 3): the id is
+  // recorded right after the schedule is created, before the update that sets the marker.
+  readonly recordedScheduleId?: string | null;
   readonly idempotencyKey: string;
 }
 
@@ -263,6 +278,8 @@ export interface UpdateSchedulePhasesInput {
   // Written by the update that writes the phases, because Stripe refuses metadata on a schedule
   // created `from_subscription`.
   readonly changeId: string;
+  // As for CreateScheduleInput: the id stored on the billing account counts as Community Hub's own.
+  readonly recordedScheduleId?: string | null;
   readonly idempotencyKey: string;
 }
 
@@ -315,7 +332,15 @@ export interface StripeBilling {
   // created by Community Hub.
   updateSchedulePhases(input: UpdateSchedulePhasesInput): Promise<StripeSchedule>;
   // Idempotency key: `release:${scheduleId}:${changeId}`. Refuses a foreign schedule.
-  releaseSchedule(scheduleId: string, changeId: string, idempotencyKey: string): Promise<void>;
+  releaseSchedule(
+    scheduleId: string,
+    changeId: string,
+    idempotencyKey: string,
+    recordedScheduleId?: string | null,
+  ): Promise<void>;
+  // Reads a schedule, ours or not (`chManaged` says which), so a caller can tell whether a later
+  // phase has started. A read never refuses.
+  readSchedule(scheduleId: string): Promise<StripeSchedule>;
   // Refuses with STRIPE_DISCOUNT_FOREIGN when the subscription has a discount whose coupon lacks
   // `ch_managed`.
   setSubscriptionDiscount(input: SetSubscriptionDiscountInput): Promise<void>;

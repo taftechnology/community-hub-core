@@ -15,8 +15,12 @@ export interface SpecialPricingSetNotice {
   readonly invoiceLabel: string;
   // YYYY-MM-DD in Sydney, or null for "at your next paid invoice".
   readonly startsOn: string | null;
-  // YYYY-MM-DD, or null for "no end date".
+  // YYYY-MM-DD, or null when the date is not known yet.
   readonly endsOn: string | null;
+  // The number of months it runs for, or null for "no end date". Used when `endsOn` is not known
+  // yet (the client has no subscription): the email says it runs for that long from the first paid
+  // invoice, and returns to the list price after.
+  readonly durationMonths?: number | null;
   // The list price per community the client returns to, AUD cents.
   readonly listPriceMinor: number;
   readonly quantity: number;

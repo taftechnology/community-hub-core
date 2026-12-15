@@ -206,6 +206,8 @@ function mapSchedule(schedule: Stripe.SubscriptionSchedule): StripeSchedule {
     phases: schedule.phases.map((phase) => ({
       startDate: new Date(phase.start_date * 1000),
       endDate: new Date(phase.end_date * 1000),
+      priceId: idOf(phase.items?.[0]?.price),
+      couponId: idOf(phase.discounts?.[0]?.coupon),
     })),
   };
 }
@@ -424,6 +426,9 @@ export const rejectingStripeBilling: StripeBilling = {
   async releaseSchedule() {
     throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
   },
+  async readSchedule() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
   async setSubscriptionDiscount() {
     throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
   },
@@ -435,12 +440,19 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
   const now = options.now ?? (() => new Date());
 
   // Reads a schedule and refuses one Community Hub did not write.
+  // Community Hub's own: it carries `ch_managed`, or its id is the one recorded on the billing
+  // account (written right after creation, before the marker).
   async function managedSchedule(
     client: StripeClient,
     scheduleId: string,
+    recordedScheduleId?: string | null,
   ): Promise<Stripe.SubscriptionSchedule> {
     const schedule = await client.subscriptionSchedules.retrieve(scheduleId);
-    if (!isManaged(schedule.metadata)) {
+    const recorded =
+      recordedScheduleId !== undefined &&
+      recordedScheduleId !== null &&
+      recordedScheduleId === schedule.id;
+    if (!isManaged(schedule.metadata) && !recorded) {
       throw new BillingUnavailable("STRIPE_SCHEDULE_FOREIGN");
     }
     return schedule;
@@ -586,6 +598,12 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
         const currentPeriodEnd = firstItem?.current_period_end
           ? new Date(firstItem.current_period_end * 1000)
           : null;
+        const currentPeriodStart = firstItem?.current_period_start
+          ? new Date(firstItem.current_period_start * 1000)
+          : null;
+        const billingCycleAnchor = sub.billing_cycle_anchor
+          ? new Date(sub.billing_cycle_anchor * 1000)
+          : null;
         const trialEnd = sub.trial_end ? new Date(sub.trial_end * 1000) : null;
         return {
           id: sub.id,
@@ -596,6 +614,8 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
           planKeyTag: planKeyTagOf(price?.metadata),
           quantity: firstItem?.quantity ?? null,
           currentPeriodEnd,
+          currentPeriodStart,
+          billingCycleAnchor,
           trialEnd,
           taxRateId,
           organisationIdMetadata: sub.metadata?.organisation_id ?? null,
@@ -906,7 +926,7 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
         const sub = await client.subscriptions.retrieve(input.subscriptionId);
         const attached = idOf(sub.schedule);
         if (attached !== null) {
-          return mapSchedule(await managedSchedule(client, attached));
+          return mapSchedule(await managedSchedule(client, attached, input.recordedScheduleId));
         }
         const created = await client.subscriptionSchedules.create(
           { from_subscription: input.subscriptionId },
@@ -931,7 +951,7 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
 
     async updateSchedulePhases(input: UpdateSchedulePhasesInput): Promise<StripeSchedule> {
       return runStripeCall(async (client) => {
-        await managedSchedule(client, input.scheduleId);
+        await managedSchedule(client, input.scheduleId, input.recordedScheduleId);
         const updated = await client.subscriptionSchedules.update(
           input.scheduleId,
           {
@@ -962,11 +982,18 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
       scheduleId: string,
       _changeId: string,
       idempotencyKey: string,
+      recordedScheduleId?: string | null,
     ): Promise<void> {
       return runStripeCall(async (client) => {
-        await managedSchedule(client, scheduleId);
+        await managedSchedule(client, scheduleId, recordedScheduleId);
         await client.subscriptionSchedules.release(scheduleId, {}, { idempotencyKey });
       });
+    },
+
+    async readSchedule(scheduleId: string): Promise<StripeSchedule> {
+      return runStripeCall(async (client) =>
+        mapSchedule(await client.subscriptionSchedules.retrieve(scheduleId)),
+      );
     },
 
     async setSubscriptionDiscount(input: SetSubscriptionDiscountInput): Promise<void> {

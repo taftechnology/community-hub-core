@@ -156,6 +156,7 @@ function createFakePort(overrides?: Partial<StripeBilling>): StripeBilling {
     updateSchedulePhases: vi.fn(),
     releaseSchedule: vi.fn(),
     setSubscriptionDiscount: vi.fn(),
+    readSchedule: vi.fn(),
     ...overrides,
   };
 }

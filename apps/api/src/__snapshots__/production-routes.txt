@@ -197,6 +197,10 @@ POST /v1/ops/billing/settings/change ops exempt
 POST /v1/ops/billing/organisations/get ops exempt
 POST /v1/ops/billing/organisations/apply-tax-rate ops exempt
 POST /v1/ops/billing/organisations/setup-fee-paid ops exempt
+POST /v1/ops/billing/organisations/special-price/set ops exempt
+POST /v1/ops/billing/organisations/special-price/cancel ops exempt
+POST /v1/ops/billing/organisations/special-price/end ops exempt
+POST /v1/ops/billing/organisations/setup-fee/override ops exempt
 POST /v1/ops/entitlements/organisations/get ops exempt
 POST /v1/ops/entitlements/plan/options ops exempt
 POST /v1/ops/entitlements/add-ons/options ops exempt

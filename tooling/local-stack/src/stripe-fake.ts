@@ -381,10 +381,18 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
         phases: input.phases.map((phase) => ({
           startDate: phase.startDate,
           endDate: phase.endDate,
+          priceId: phase.priceId,
+          couponId: phase.couponId ?? null,
         })),
       };
       schedules.set(updated.id, updated);
       return Promise.resolve(updated);
+    },
+    readSchedule(scheduleId: string): Promise<StripeSchedule> {
+      const found = schedules.get(scheduleId);
+      return found === undefined
+        ? Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"))
+        : Promise.resolve(found);
     },
     releaseSchedule(scheduleId: string): Promise<void> {
       schedules.delete(scheduleId);

@@ -186,6 +186,7 @@ describe("billing flow (two organisations)", () => {
       updateSchedulePhases: vi.fn(),
       releaseSchedule: vi.fn(),
       setSubscriptionDiscount: vi.fn(),
+      readSchedule: vi.fn(),
       verifyEvent: vi.fn(),
     };
 

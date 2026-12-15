@@ -10,6 +10,7 @@ const spies = vi.hoisted(() => ({
   sesNotice: vi.fn(),
   sesInvitation: vi.fn(),
   sesSupport: vi.fn(),
+  sesBillingNotice: vi.fn(),
   sesGiving: vi.fn(),
   stripe: vi.fn(),
   s3Store: vi.fn(),
@@ -37,6 +38,9 @@ vi.mock("./mail/ses-second-factor-notice.js", () => ({
 }));
 vi.mock("./mail/ses-invitation-mail.js", () => ({ createSesInvitationMail: spies.sesInvitation }));
 vi.mock("./mail/ses-support-receipt.js", () => ({ createSesSupportReceipt: spies.sesSupport }));
+vi.mock("./mail/ses-billing-notice-mail.js", () => ({
+  createSesBillingNoticeMail: spies.sesBillingNotice,
+}));
 vi.mock("./mail/ses-giving-receipt.js", () => ({ createSesGivingReceipt: spies.sesGiving }));
 vi.mock("./billing/stripe-adapter.js", async () => {
   const actual = await vi.importActual<typeof import("./billing/stripe-adapter.js")>(
@@ -59,7 +63,7 @@ vi.mock("@community-hub/files", async () => {
 });
 
 import type { InvitationMail } from "@community-hub/access";
-import type { StripeBilling } from "@community-hub/billing";
+import type { BillingNoticeMail, StripeBilling } from "@community-hub/billing";
 import type { KmsPort } from "@community-hub/crypto";
 import type { ObjectStore, PublicFileCdn } from "@community-hub/files";
 import type { OtpMail, SecondFactorNotice } from "@community-hub/identity";
@@ -137,6 +141,7 @@ describe("bindServices overrides", () => {
     spies.sesNotice.mockReturnValue(sentinel("ses-notice"));
     spies.sesInvitation.mockReturnValue(sentinel("ses-invitation"));
     spies.sesSupport.mockReturnValue(sentinel("ses-support"));
+    spies.sesBillingNotice.mockReturnValue(sentinel("ses-billing-notice"));
     spies.sesGiving.mockReturnValue(sentinel("ses-giving"));
     spies.stripe.mockReturnValue(sentinel("aws-stripe"));
     spies.s3Store.mockReturnValue(sentinel("s3-store"));
@@ -152,6 +157,7 @@ describe("bindServices overrides", () => {
     expect(bound.auth.notice).toBe(spies.sesNotice.mock.results[0]?.value);
     expect(bound.invitations.mail).toBe(spies.sesInvitation.mock.results[0]?.value);
     expect(bound.support.receiptMail).toBe(spies.sesSupport.mock.results[0]?.value);
+    expect(spies.sesBillingNotice).toHaveBeenCalledTimes(1);
     expect(bound.billing.port).toBe(spies.stripe.mock.results[0]?.value);
     expect(spies.secretsClient).toHaveBeenCalledTimes(1);
 
@@ -182,6 +188,7 @@ describe("bindServices overrides", () => {
       secondFactorNotice: sentinel("notice-override") as SecondFactorNotice,
       invitationMail: sentinel("invitation-override") as InvitationMail,
       supportReceiptMail: sentinel("support-receipt-override") as SupportReceiptMail,
+      billingNoticeMail: sentinel("billing-notice-override") as BillingNoticeMail,
       givingReceiptMail: sentinel("giving-receipt-override") as ReceiptMail,
       stripeBilling: sentinel("stripe-override") as StripeBilling,
       objectStore: sentinel("store-override") as ObjectStore,
@@ -214,6 +221,7 @@ describe("bindServices overrides", () => {
       spies.sesNotice,
       spies.sesInvitation,
       spies.sesSupport,
+      spies.sesBillingNotice,
       spies.sesGiving,
       spies.stripe,
       spies.s3Store,

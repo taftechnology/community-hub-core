@@ -10,7 +10,7 @@
     "composite": true
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/**/*.test.ts"],
+  "exclude": ["src/**/*.test.ts", "src/test-support/ops-billing-harness.ts"],
   "references": [
     { "path": "../../packages/contracts" },
     { "path": "../../packages/kernel" },

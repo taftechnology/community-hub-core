@@ -352,6 +352,7 @@ describe("stripe-adapter", () => {
               id: "si_item1",
               quantity: 4,
               current_period_end: 1770000000,
+              current_period_start: 1767400000,
               price: {
                 id: "price_growth_1",
                 lookup_key: "growth_monthly",
@@ -361,6 +362,7 @@ describe("stripe-adapter", () => {
           ],
         },
         trial_end: 1765000000,
+        billing_cycle_anchor: 1767400000,
         default_tax_rates: [{ id: "txr_test1" }],
         metadata: {
           organisation_id: "12345678-1234-4234-8234-1234567890ab",
@@ -384,6 +386,8 @@ describe("stripe-adapter", () => {
         lookupKey: "growth_monthly",
         quantity: 4,
         currentPeriodEnd: new Date(1770000000 * 1000),
+        currentPeriodStart: new Date(1767400000 * 1000),
+        billingCycleAnchor: new Date(1767400000 * 1000),
         trialEnd: new Date(1765000000 * 1000),
         taxRateId: "txr_test1",
         organisationIdMetadata: "12345678-1234-4234-8234-1234567890ab",
@@ -445,6 +449,8 @@ describe("stripe-adapter", () => {
         lookupKey: null,
         quantity: null,
         currentPeriodEnd: null,
+        currentPeriodStart: null,
+        billingCycleAnchor: null,
         trialEnd: null,
         taxRateId: null,
         organisationIdMetadata: null,
@@ -1903,6 +1909,86 @@ describe("stripe-adapter", () => {
         });
         expect(schedule.id).toBe("sub_sched_1");
         expect(spies.schedCreate).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("a schedule recorded on the billing account but not yet marked (crash window)", () => {
+      it("createScheduleFromSubscription hands back an unmarked schedule whose id is the recorded one", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValueOnce({ id: "sub_1", schedule: "sub_sched_1" });
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule({ metadata: {} }));
+        const schedule = await billingWith(client).createScheduleFromSubscription({
+          subscriptionId: "sub_1",
+          organisationId: "org_1",
+          changeId: "chg_1",
+          step: "create",
+          recordedScheduleId: "sub_sched_1",
+          idempotencyKey: "k",
+        });
+        expect(schedule.id).toBe("sub_sched_1");
+        expect(spies.schedCreate).not.toHaveBeenCalled();
+      });
+
+      it("a different recorded id does not make an unmarked schedule ours", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValueOnce({ id: "sub_1", schedule: "sub_sched_x" });
+        spies.schedRetrieve.mockResolvedValueOnce({ id: "sub_sched_x", metadata: {}, phases: [] });
+        await expect(
+          billingWith(client).createScheduleFromSubscription({
+            subscriptionId: "sub_1",
+            organisationId: "org_1",
+            changeId: "chg_1",
+            step: "create",
+            recordedScheduleId: "sub_sched_1",
+            idempotencyKey: "k",
+          }),
+        ).rejects.toMatchObject({ code: "STRIPE_SCHEDULE_FOREIGN" });
+      });
+
+      it("updateSchedulePhases marks and updates an unmarked schedule with the recorded id", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule({ metadata: {} }));
+        spies.schedUpdate.mockResolvedValueOnce(ourSchedule());
+        await billingWith(client).updateSchedulePhases({
+          scheduleId: "sub_sched_1",
+          organisationId: "org_1",
+          changeId: "chg_1",
+          recordedScheduleId: "sub_sched_1",
+          idempotencyKey: "k",
+          phases: [],
+        });
+        const params = spies.schedUpdate.mock.calls[0]?.[1] as { metadata: Record<string, string> };
+        expect(params.metadata.ch_managed).toBe("1");
+      });
+
+      it("releaseSchedule releases an unmarked schedule with the recorded id", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule({ metadata: {} }));
+        spies.schedRelease.mockResolvedValueOnce({});
+        await billingWith(client).releaseSchedule("sub_sched_1", "chg_1", "k", "sub_sched_1");
+        expect(spies.schedRelease).toHaveBeenCalled();
+      });
+    });
+
+    describe("readSchedule", () => {
+      it("reads a schedule, ours or not, with each phase's price and coupon", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(
+          ourSchedule({
+            metadata: {},
+            phases: [
+              {
+                start_date: secs("2027-01-31T03:00:00Z"),
+                end_date: secs("2027-02-28T03:00:00Z"),
+                items: [{ price: "price_a", quantity: 1 }],
+                discounts: [{ coupon: "co_1" }],
+              },
+            ],
+          }),
+        );
+        const schedule = await billingWith(client).readSchedule("sub_sched_1");
+        expect(schedule.chManaged).toBe(false);
+        expect(schedule.phases[0]).toMatchObject({ priceId: "price_a", couponId: "co_1" });
       });
     });
 

@@ -129,6 +129,27 @@ describe("createSesBillingNoticeMail", () => {
     expect(`${first}${second}`).not.toMatch(/https?:|price_|sub_|cus_/i);
   });
 
+  it("a time-limited price with no date yet says how long it runs from the first paid invoice", async () => {
+    const { mail, commands } = setup();
+    await mail.sendSpecialPricingSet({
+      to,
+      planName: "Starter",
+      kind: "percent_off",
+      percentOff: 50,
+      amountMinor: null,
+      invoiceLabel: "Migration",
+      startsOn: null,
+      endsOn: null,
+      durationMonths: 6,
+      listPriceMinor: 20000,
+      quantity: 1,
+    });
+    const text = textOf(commands[0]).text;
+    expect(text).toContain("6 months from your first paid invoice");
+    expect(text).toContain("AUD 200");
+    expect(text.toLowerCase()).not.toContain("no end date");
+  });
+
   it("the amount-off notice reads 'AUD X off each month'", async () => {
     const { mail, commands } = setup();
     await mail.sendSpecialPricingSet({
