@@ -43,8 +43,9 @@ export type AuthLog = (message: string, fields: Record<string, unknown>) => void
 
 export type AuthDeps = {
   checkout: Checkout<IdentitySql>;
-  // Admin sessions (ADR 0034). The auth host holds only the identity role, so the community lookup
-  // and the tenant audit row come in as ports built in support-session-ports.ts.
+  // Admin sessions (ADR 0034). The auth checkout itself opens only the identity role. The community
+  // lookup (platform role) and the tenant audit row on end (app role) come in as ports built in
+  // support-session-ports.ts, which open those roles through their own checkouts.
   support?: SupportSessionPorts | undefined;
   kms: IdentityKms;
   keyArn: string;
