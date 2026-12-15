@@ -10,6 +10,7 @@ import {
   plansPausedLine,
   priceChangeLine,
   specialPricingLine,
+  timestampDateText,
 } from "./billing-price-lines";
 import { BillingStatusContext } from "./billing-status";
 import { CommunityProvider } from "./community";
@@ -74,9 +75,9 @@ describe("the billing panel's special pricing and price change lines", () => {
     expect(calendarDateText("2027-06-30")).toBe("30 June 2027");
     expect(calendarDateText("2027-03-01")).toBe("1 March 2027");
     expect(calendarDateText("nonsense")).toBe("nonsense");
-    expect(audText(22_000)).toBe("AUD 220");
+    expect(audText(22_000)).toBe("AUD 220.00");
     expect(audText(22_050)).toBe("AUD 220.50");
-    expect(audText(150_000)).toBe("AUD 1,500");
+    expect(audText(150_000)).toBe("AUD 1,500.00");
     expect(specialPricingLine(special)).toBe("Partner discount, 20% off until 30 June 2027.");
     expect(specialPricingLine({ ...special, endsOn: null })).toBe(
       "Partner discount, 20% off with no end date.",
@@ -88,7 +89,7 @@ describe("the billing panel's special pricing and price change lines", () => {
         percentOff: null,
         amountMinor: 5_000,
       }),
-    ).toBe("Partner discount, AUD 50 off per community per month until 30 June 2027.");
+    ).toBe("Partner discount, AUD 50.00 off per community per month until 30 June 2027.");
     expect(
       specialPricingLine({
         ...special,
@@ -98,11 +99,19 @@ describe("the billing panel's special pricing and price change lines", () => {
       }),
     ).toBe("Partner discount, AUD 150.50 per community per month until 30 June 2027.");
     expect(priceChangeLine(change)).toBe(
-      "Your price changes on 1 March 2027 to AUD 220 per community per month, plus GST.",
+      "Your price changes on 1 March 2027 to AUD 220.00 per community per month, plus GST.",
     );
     expect(plansPausedLine(change)).toBe(
       "Plan changes are paused until your price change on 1 March 2027.",
     );
+  });
+
+  it("prints a period end as the Sydney day it falls on, in words, and money with two decimals", () => {
+    // 13:00 UTC on 13 Jan is 00:00 on 14 Jan in Sydney.
+    expect(timestampDateText("2027-01-13T13:00:00.000Z")).toBe("14 January 2027");
+    expect(timestampDateText("2027-01-13T12:59:00.000Z")).toBe("13 January 2027");
+    expect(timestampDateText("not a date")).toBe("not a date");
+    expect(audText(123_456_700)).toBe("AUD 1,234,567.00");
   });
 
   it("shows both lines, read-only, from the status fields", async () => {
@@ -112,7 +121,7 @@ describe("the billing panel's special pricing and price change lines", () => {
     expect(screen.getByText("Price change")).not.toBeNull();
     expect(
       screen.getByText(
-        "Your price changes on 1 March 2027 to AUD 220 per community per month, plus GST.",
+        "Your price changes on 1 March 2027 to AUD 220.00 per community per month, plus GST.",
       ),
     ).not.toBeNull();
     // Read-only: no control, and the pause line is for the people who manage billing.

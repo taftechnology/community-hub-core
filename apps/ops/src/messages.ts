@@ -1150,14 +1150,25 @@ export function runsPreviewText(count: number, plan: string, to: string): string
   return `${count} ${count === 1 ? "client" : "clients"} on ${plan} will move to ${to}.`;
 }
 export const RUNS_PREVIEW_SKIPPED_HEADING = "Left alone:";
-export const RUNS_SKIPPED_WORDS: Record<string, string> = {
-  specialPricing: "have special pricing",
-  invoiced: "are invoiced",
-  openChange: "have another open change",
-  noSubscription: "have no live subscription",
-  alreadyCurrent: "are already on the current price",
-  priceUnknown: "are on a price Community Hub has not recorded",
+const RUNS_SKIPPED_WORDS: Record<string, { one: string; many: string }> = {
+  specialPricing: { one: "has special pricing", many: "have special pricing" },
+  invoiced: { one: "is invoiced", many: "are invoiced" },
+  openChange: { one: "has another open change", many: "have another open change" },
+  noSubscription: { one: "has no live subscription", many: "have no live subscription" },
+  alreadyCurrent: {
+    one: "is already on the current price",
+    many: "are already on the current price",
+  },
+  priceUnknown: {
+    one: "is on a price Community Hub has not recorded",
+    many: "are on a price Community Hub has not recorded",
+  },
 };
+// "1 has another open change", "3 have another open change": the verb follows the count.
+export function runsSkippedText(key: string, count: number): string {
+  const words = RUNS_SKIPPED_WORDS[key];
+  return `${count} ${words === undefined ? key : count === 1 ? words.one : words.many}`;
+}
 export const RUNS_NOTHING_TO_MOVE = "No client on this plan is out of date.";
 export const RUNS_STARTED_MESSAGE = "The run started. Keep this page open while it works.";
 export const RUNS_DONE_MESSAGE = "The run is finished.";

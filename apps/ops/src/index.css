@@ -2,3 +2,25 @@
 @import "@community-hub/tokens/tokens.css";
 @import "@community-hub/ui/theme.css";
 @import "@community-hub/ui/fonts.css";
+
+:root {
+  color-scheme: light;
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    color-scheme: dark;
+  }
+}
+
+/* The signed-in shell sets a background and no text colour, so table cells and description
+   values take their colour from here. Without it they stay the browser's black in dark mode. */
+body {
+  font-family: var(--font-sans);
+  background-color: var(--ch-background);
+  color: var(--ch-foreground);
+}

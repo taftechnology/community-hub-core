@@ -1,4 +1,4 @@
-import { configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, configure, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -99,10 +99,61 @@ describe("Move clients to the current price", () => {
     expect(section.getByText("3 have special pricing")).not.toBeNull();
     expect(section.getByText("2 are invoiced")).not.toBeNull();
     expect(section.getByText("4 have no live subscription")).not.toBeNull();
-    expect(section.getByText("1 are already on the current price")).not.toBeNull();
+    expect(section.getByText("1 is already on the current price")).not.toBeNull();
     expect(section.queryByText(/have another open change/)).toBeNull();
     expect(callsTo(deps, BILLING_PATHS.movesPreview)[0]!.body).toEqual({ planKey: "starter" });
     expect(deps.credentials.get).not.toHaveBeenCalled();
+  });
+
+  it("uses the singular verb for a count of one and the plural for the rest, for every reason", async () => {
+    const answer = (n: number) => ({
+      ...previewAnswer,
+      skipped: {
+        specialPricing: n,
+        invoiced: n,
+        openChange: n,
+        noSubscription: n,
+        alreadyCurrent: n,
+        priceUnknown: n,
+      },
+    });
+    for (const [n, words] of [
+      [
+        1,
+        [
+          "has special pricing",
+          "is invoiced",
+          "has another open change",
+          "has no live subscription",
+          "is already on the current price",
+          "is on a price Community Hub has not recorded",
+        ],
+      ],
+      [
+        2,
+        [
+          "have special pricing",
+          "are invoiced",
+          "have another open change",
+          "have no live subscription",
+          "are already on the current price",
+          "are on a price Community Hub has not recorded",
+        ],
+      ],
+    ] as const) {
+      const deps = stubDeps(
+        routes(adminMe, {
+          [`POST ${BILLING_PATHS.movesPreview}`]: { status: 200, body: answer(n) },
+        }),
+      );
+      const section = within(await openRuns(deps));
+      fireEvent.click(section.getByRole("button", { name: RUNS_PREVIEW_LABEL }));
+      await section.findByText(/clients on Starter will move/);
+      for (const word of words) {
+        expect(section.getByText(`${n} ${word}`)).not.toBeNull();
+      }
+      cleanup();
+    }
   });
 
   it("says when nobody is out of date, and offers no start", async () => {

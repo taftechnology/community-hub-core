@@ -71,8 +71,8 @@ describe("createSesBillingNoticeMail", () => {
     const { subject, text } = textOf(command);
     expect(subject).toContain("Starter");
     for (const part of [
-      "AUD 200",
-      "AUD 220",
+      "Your current price is AUD 200 per community per month.",
+      "The new price is AUD 220 per community per month.",
       "AUD 660",
       "1 March 2027",
       "3 communities",

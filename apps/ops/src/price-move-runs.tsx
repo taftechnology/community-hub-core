@@ -39,7 +39,7 @@ import {
   RUNS_PLAN_LABEL,
   RUNS_PREVIEW_LABEL,
   RUNS_PREVIEW_SKIPPED_HEADING,
-  RUNS_SKIPPED_WORDS,
+  runsSkippedText,
   RUNS_RESUME_DIALOG_DESCRIPTION,
   RUNS_RESUME_DIALOG_TITLE,
   RUNS_RESUME_LABEL,
@@ -359,9 +359,7 @@ export function PriceMoveRuns({ deps, say, endSession, basis }: PriceMoveRunsPro
                   {Object.entries(preview.skipped)
                     .filter(([, n]) => n > 0)
                     .map(([key, n]) => (
-                      <li key={key}>
-                        {n} {RUNS_SKIPPED_WORDS[key] ?? key}
-                      </li>
+                      <li key={key}>{runsSkippedText(key, n)}</li>
                     ))}
                 </ul>
               </div>

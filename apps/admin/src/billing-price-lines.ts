@@ -18,12 +18,25 @@ export function calendarDateText(date: string): string {
   return Number.isNaN(value.getTime()) ? date : LONG_DATE.format(value);
 }
 
-// "AUD 220" for whole dollars, "AUD 220.50" otherwise.
+// "14 January 2027" from a timestamp such as 2027-01-13T13:00:00Z, read as the Sydney day it falls
+// on (billing dates are Sydney days). An unreadable value is shown as it came.
+const SYDNEY_LONG_DATE = new Intl.DateTimeFormat("en-AU", {
+  day: "numeric",
+  month: "long",
+  year: "numeric",
+  timeZone: "Australia/Sydney",
+});
+
+export function timestampDateText(value: string): string {
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? value : SYDNEY_LONG_DATE.format(date);
+}
+
+// "AUD 220.00": always two decimals, as everywhere else in billing.
 export function audText(cents: number): string {
   const dollars = Math.floor(cents / 100);
   const rest = cents % 100;
-  const whole = dollars.toLocaleString("en-AU");
-  return rest === 0 ? `AUD ${whole}` : `AUD ${whole}.${String(rest).padStart(2, "0")}`;
+  return `AUD ${dollars.toLocaleString("en-AU")}.${String(rest).padStart(2, "0")}`;
 }
 
 /** "Partner discount, 20% off until 30 June 2027." or "..., with no end date." */
