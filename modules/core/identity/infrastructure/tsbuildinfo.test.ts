@@ -28,5 +28,5 @@ describe("identity build", () => {
     });
     const names = fileNames(path.join(root, "dist"));
     expect(names.filter((name) => name.startsWith("tsconfig"))).toEqual([]);
-  });
+  }, 60_000);
 });

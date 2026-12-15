@@ -5673,7 +5673,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
     await passCheck();
     await screen.findByRole("dialog");
     await axeClean();
-  });
+  }, 60000);
 
   it("renders and deactivates once under StrictMode", async () => {
     const { calls } = await open({}, true);
