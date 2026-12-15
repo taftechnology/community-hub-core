@@ -4,8 +4,9 @@ import { vi } from "vitest";
 
 import { BillingStatusContext } from "../billing-status";
 import { CommunityProvider, useCommunity } from "../community";
+import { FormBuilder } from "../form-builder";
 import { FormsPage } from "../forms";
-import type { FormRow, FormsList } from "../forms-api";
+import type { FormDetail, FormRow, FormsList } from "../forms-api";
 import { PeopleAccessContext, type PeopleAccess } from "../people-access";
 import { installCommunitiesList } from "./communities-list";
 import { SLUG, OTHER_SLUG } from "./events-harness";
@@ -94,6 +95,28 @@ export const SET_STATUS = `${BASE}/set-status`;
 export const DUPLICATE = `${BASE}/duplicate`;
 export const DELETE = `${BASE}/delete`;
 export const INSTALL = `${BASE}/install-ready-made`;
+export const GET = `${BASE}/get`;
+export const CREATE = `${BASE}/create`;
+export const SAVE_DRAFT = `${BASE}/save-draft`;
+export const PUBLISH = `${BASE}/publish`;
+
+/** A form as the get, create, save-draft and publish routes answer it. */
+export function makeDetail(over: Partial<FormDetail> = {}, definition?: unknown): FormDetail {
+  const row = makeForm();
+  return {
+    id: row.id,
+    title: row.title,
+    description: null,
+    status: "draft",
+    rowVersion: 1,
+    draft: {
+      definition: definition ?? { fields: [], confirmationMessage: "Thank you." },
+      settings: { saveContacts: true, confirmationFieldKey: null },
+    },
+    published: null,
+    ...over,
+  };
+}
 
 function ChooseCommunityControls() {
   const { communities, setSlug } = useCommunity();
@@ -147,6 +170,37 @@ export function renderForms(
           <ChooseCommunityControls />
           <RouterProvider router={router} />
         </BillingStatusContext.Provider>
+      </CommunityProvider>
+    </PeopleAccessContext.Provider>,
+  );
+  return { ...rendered, router };
+}
+
+/** The builder on its own, inside the router the unsaved guard needs. */
+export function renderBuilder(
+  access: PeopleAccess = manager,
+  props: { editingId?: string | null; onLeave?: () => void } = {},
+): RenderResult & { router: ReturnType<typeof createMemoryRouter> } {
+  sessionStorage.setItem("community-hub.access-token", "test-token");
+  sessionStorage.setItem("community-hub.community", SLUG);
+  const router = createMemoryRouter(
+    [
+      {
+        path: "/forms",
+        element: (
+          <FormBuilder editingId={props.editingId ?? null} onLeave={props.onLeave ?? (() => {})} />
+        ),
+      },
+      { path: "*", element: <div>Elsewhere</div> },
+    ],
+    { initialEntries: ["/forms"] },
+  );
+  installCommunitiesList([SLUG, OTHER_SLUG]);
+  const rendered = render(
+    <PeopleAccessContext.Provider value={{ access }}>
+      <CommunityProvider>
+        <ChooseCommunityControls />
+        <RouterProvider router={router} />
       </CommunityProvider>
     </PeopleAccessContext.Provider>,
   );

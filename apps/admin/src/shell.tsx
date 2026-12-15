@@ -9,7 +9,7 @@ import { CommunityProvider } from "./community";
 import { readAccessToken } from "./directory";
 import { EnquiriesPage } from "./enquiries";
 import { EventsPage } from "./events";
-import { FormsPage } from "./forms";
+import { FormsScreen } from "./forms-screen";
 import { getInviteToken } from "./invite-token";
 import { labels } from "./labels";
 import { HelpSupportPage } from "./help-support";
@@ -133,7 +133,7 @@ const SHELL_ELEMENTS: Record<ShellPath, ReactNode> = {
   "/groups/:id": <GroupPage />,
   "/family-records": <FamilyRecordsPage />,
   "/enquiries": <EnquiriesPage />,
-  "/forms": <FormsPage />,
+  "/forms": <FormsScreen />,
   "/engagement/service-times": <ServiceTimesPage />,
   "/engagement/bulletins": <BulletinsPage />,
   "/engagement/events": <EventsPage />,
