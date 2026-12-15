@@ -24,6 +24,7 @@ describe("core.tenancy manifest", () => {
         "ops.operators.manage",
         "ops.operators.recover",
         "ops.audit.view",
+        "ops.admin_sessions.open",
       ],
       dataClasses: {
         "organisations.id": "internal",

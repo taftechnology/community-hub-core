@@ -207,6 +207,10 @@ POST /v1/ops/entitlements/exceptions/grant ops exempt
 POST /v1/ops/entitlements/exceptions/revoke ops exempt
 POST /v1/ops/entitlements/allocations/set ops exempt
 POST /v1/ops/entitlements/allocations/all ops exempt
+POST /v1/ops/admin-sessions/options ops exempt
+POST /v1/ops/admin-sessions/start ops exempt
+POST /v1/ops/admin-sessions/list ops exempt
+POST /v1/ops/admin-sessions/end ops exempt
 POST /v1/ops/giving/receipt-default/get ops exempt
 POST /v1/ops/giving/receipt-default/options ops exempt
 POST /v1/ops/giving/receipt-default/set ops exempt

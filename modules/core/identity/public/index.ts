@@ -1,3 +1,16 @@
+import { defineAuditAction, defineAuditPurpose } from "@community-hub/kernel/module";
+
+// The tenant audit rows of an admin session (ADR 0034). Written with actor kind `support` and the
+// operator's user id. Audit names have three parts.
+defineAuditAction("support.session.started");
+defineAuditAction("support.session.ended");
+defineAuditAction("support.session.action");
+defineAuditAction("support.session.refused");
+defineAuditPurpose("support.session.started");
+defineAuditPurpose("support.session.ended");
+defineAuditPurpose("support.session.action");
+defineAuditPurpose("support.session.refused");
+
 export { IdentityError } from "../domain/error.js";
 export {
   OtpMailUnavailable,
@@ -90,6 +103,7 @@ export {
   verifyPasskeyAssertion,
   type PasskeyAuthenticationOptions,
   type PasskeyBeforeStore,
+  type PasskeyBinding,
   type PasskeyOnStored,
   type PasskeyRegistrationOnStored,
   type PasskeyRegistrationOptions,

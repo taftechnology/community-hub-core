@@ -206,6 +206,8 @@ export async function finishPasskeyRegistration(
   }
 }
 
+export type PasskeyBinding = { organisationId: string; communityId: string; ticket: string };
+
 export async function beginPasskeyAuthentication(
   sql: Sql | TransactionSql,
   input: {
@@ -213,6 +215,9 @@ export async function beginPasskeyAuthentication(
     now: Date;
     userVerification?: "preferred" | "required" | undefined;
     challengeUserId?: string | undefined;
+    // An admin-session challenge is issued for one organisation, community and ticket, and only an
+    // assertion that names the same three can use it (ADR 0034).
+    binding?: PasskeyBinding | undefined;
   },
 ): Promise<PasskeyAuthenticationOptions> {
   const userVerification = input.userVerification ?? "preferred";
@@ -221,8 +226,16 @@ export async function beginPasskeyAuthentication(
   crypto.getRandomValues(challenge);
   const expiresAt = new Date(input.now.getTime() + FIVE_MINUTES_MS).toISOString();
   await sql`
-    insert into identity.passkey_challenges (id, user_id, kind, challenge, expires_at, rp_id, user_verification)
-    values (${newId()}, ${challengeUserId}, 'authenticate', ${challenge}, ${expiresAt}::timestamptz, ${input.rpId}, ${userVerification})
+    insert into identity.passkey_challenges (
+      id, user_id, kind, challenge, expires_at, rp_id, user_verification,
+      bound_organisation_id, bound_community_id, bound_ticket
+    )
+    values (
+      ${newId()}, ${challengeUserId}, 'authenticate', ${challenge}, ${expiresAt}::timestamptz,
+      ${input.rpId}, ${userVerification},
+      ${input.binding?.organisationId ?? null}, ${input.binding?.communityId ?? null},
+      ${input.binding?.ticket ?? null}
+    )
   `;
   const options: PasskeyAuthenticationOptions = { challenge, rpId: input.rpId };
   if (userVerification === "required") {
@@ -243,6 +256,9 @@ export type VerifyPasskeyAssertionInput = {
   requireUserVerified?: boolean | undefined;
   challengeUserId?: string | undefined;
   expectedUserId?: string | undefined;
+  // The organisation, community and ticket the challenge must have been issued for. Without it, a
+  // challenge that was issued for a binding is refused.
+  expectedBinding?: PasskeyBinding | undefined;
 };
 
 type CredentialLookupRow = {
@@ -305,6 +321,13 @@ async function checkPasskeyAssertion(
     const challenge = decodeBase64Url(client.challenge);
     const now = input.now.toISOString();
     const challengeUserId = input.challengeUserId ?? null;
+    const binding = input.expectedBinding;
+    const bindingFilter =
+      binding === undefined
+        ? db`and bound_organisation_id is null`
+        : db`and bound_organisation_id = ${binding.organisationId}::uuid
+              and bound_community_id = ${binding.communityId}::uuid
+              and bound_ticket = ${binding.ticket}`;
     const rows =
       challengeUserId === null
         ? await db<{ id: string; user_verification: string }[]>`
@@ -315,6 +338,7 @@ async function checkPasskeyAssertion(
               and consumed_at is null
               and expires_at >= ${now}::timestamptz
               and (rp_id = ${input.rpId} or (rp_id is null and ${acceptLegacy}))
+              ${bindingFilter}
           `
         : await db<{ id: string; user_verification: string }[]>`
             select id, user_verification from identity.passkey_challenges
@@ -324,6 +348,7 @@ async function checkPasskeyAssertion(
               and consumed_at is null
               and expires_at >= ${now}::timestamptz
               and (rp_id = ${input.rpId} or (rp_id is null and ${acceptLegacy}))
+              ${bindingFilter}
           `;
     const row = rows[0];
     if (row === undefined) {

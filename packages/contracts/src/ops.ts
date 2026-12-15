@@ -534,6 +534,8 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   giving_receipt_default_update: "Receipt wording default changed",
   giving_stripe_emails_off: "Stripe donor emails recorded off",
   entitlements_plan_set: "Plan set",
+  admin_session_started: "Admin session started",
+  admin_session_ended: "Admin session ended",
   entitlements_add_on_add: "Add-on added",
   entitlements_add_on_remove: "Add-on removed",
   entitlements_exception_grant: "Contract exception granted",
@@ -878,3 +880,35 @@ export type OpsEntitlementsGetResponse = z.infer<typeof opsEntitlementsGetRespon
 
 // A write answers how many communities were told about it, so the console can say what changed.
 export type OpsEntitlementsWriteResponse = { saved: true; communities: number };
+
+// Admin sessions (ADR 0034). An operator opens a community's admin from the ops console, with a
+// ticket reference and a fresh passkey assertion. The passkey challenge is issued for the
+// organisation, community and ticket in the options body, and the start body must repeat them.
+export const opsAdminSessionOptionsBody = z.strictObject({
+  organisationId: uuid,
+  communityId: uuid,
+  ticketReference,
+});
+
+export const opsAdminSessionStartBody = z.strictObject({
+  organisationId: uuid,
+  communityId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export const opsAdminSessionListBody = z.strictObject({});
+
+export const opsAdminSessionEndBody = z.strictObject({ sessionId: uuid });
+
+// The one-time code goes to the admin app in the URL fragment, never in a path or query.
+export type OpsAdminSessionStartResponse = { handoffCode: string };
+export type OpsAdminSessionListResponse = {
+  sessions: {
+    sessionId: string;
+    organisationId: string;
+    communityId: string;
+    communityName: string | null;
+  }[];
+};
+export type OpsAdminSessionErrorCode = "community_not_found" | "community_closed" | "incomplete";

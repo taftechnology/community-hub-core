@@ -49,6 +49,7 @@ import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
 import type { Checkout } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
 import { opsBillingRoutes } from "./ops-billing-routes.js";
+import { opsAdminSessionRoutes } from "./ops-admin-session-routes.js";
 import { opsEntitlementRoutes } from "./ops-entitlement-routes.js";
 import { opsGivingRoutes } from "./ops-giving-routes.js";
 import { opsCommunityRoutes } from "./ops-community-routes.js";
@@ -90,7 +91,7 @@ type AppSql = Parameters<typeof withUnscopedAppTransaction>[0];
 // setting 1). Support requests (inbox, open, answer, close, remove text) belong to `platform_support`
 // and `platform_admin`; `platform_security` holds neither support permission (spec
 // 2026-12-12-ops-support-requests, O2). The default receipt wording is viewed by `platform_admin` and
-// `platform_support` and edited by `platform_admin` alone (Giving spec, "Ops console"). Recording that Stripe's own donor emails are off for a community (`ops.giving.stripe_emails_off`) is `platform_admin` alone. Modules per community: `ops.entitlements.view` is held by `platform_admin` and `platform_support`; `ops.entitlements.manage` by `platform_admin` alone.
+// `platform_support` and edited by `platform_admin` alone (Giving spec, "Ops console"). Recording that Stripe's own donor emails are off for a community (`ops.giving.stripe_emails_off`) is `platform_admin` alone. Modules per community: `ops.entitlements.view` is held by `platform_admin` and `platform_support`; `ops.entitlements.manage` by `platform_admin` alone. Opening an admin session in a community (`ops.admin_sessions.open`, ADR 0034) is held by all three roles.
 export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = new Map([
   [
     "platform_admin",
@@ -113,6 +114,7 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.giving.stripe_emails_off",
       "ops.entitlements.view",
       "ops.entitlements.manage",
+      "ops.admin_sessions.open",
     ],
   ],
   [
@@ -126,6 +128,7 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.support.answer",
       "ops.giving.receipt_default.view",
       "ops.entitlements.view",
+      "ops.admin_sessions.open",
     ],
   ],
   [
@@ -139,6 +142,7 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.operators.manage",
       "ops.operators.recover",
       "ops.audit.view",
+      "ops.admin_sessions.open",
     ],
   ],
 ]);
@@ -881,6 +885,29 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get appCheckout() {
           return deps.appCheckout;
+        },
+        get now() {
+          return deps.now;
+        },
+        get log() {
+          return deps.log;
+        },
+      },
+      guard,
+    ),
+    ...opsAdminSessionRoutes(
+      {
+        get checkout() {
+          return deps.checkout;
+        },
+        get appCheckout() {
+          return deps.appCheckout;
+        },
+        get kms() {
+          return deps.kms;
+        },
+        get keyArn() {
+          return deps.keyArn;
         },
         get now() {
           return deps.now;
