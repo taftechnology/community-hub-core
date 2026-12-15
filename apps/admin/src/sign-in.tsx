@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from "react-router";
 import { useCommunity } from "./community";
 import { directoryOrigins, storeAccessToken, storeSignOutHandle } from "./directory";
 import { getInviteToken } from "./invite-token";
+import { takeReturnPath } from "./return-path";
 import {
   hasWebAuthn,
   MESSAGES,
@@ -73,8 +74,11 @@ export function SignInPage() {
     storeAccessToken(token);
     storeSignOutHandle(token);
     refresh();
-    // A person holding an invitation token goes to the accept screen, which is the index route.
-    await navigate(getInviteToken() === undefined ? "/settings/users" : "/");
+    // The remembered page is always taken, so it is gone whichever page is chosen. A person
+    // holding an invitation token goes to the accept screen, which is the index route; otherwise
+    // the page they asked for, if it is one of the admin's; otherwise Users and Roles.
+    const asked = takeReturnPath();
+    await navigate(getInviteToken() === undefined ? (asked ?? "/settings/users") : "/");
   }
 
   function leaveFlow(message: string | undefined): void {
