@@ -159,11 +159,18 @@ describe(
 
       // The public routes: the schema read, an adult's submit, a child's submit, a replay.
       record("public/schema", await t.h.get(w.scope.communityId, w.slug, { origin: ORIGIN }));
+      // The adult's contact save throws an error whose own message holds the sentinel email.
+      const realContact = t.h.state.contact;
+      t.h.state.contact = async () => {
+        throw new Error(`contact save failed for ${SENTINEL.email}`);
+      };
       const adult = record(
         "public/submit adult",
         await t.h.post(t.h.body(w, { token: newId() }, answersFor()), { origin: ORIGIN }),
       );
       expect(adult.status, adult.text).toBe(201);
+      await t.h.settle();
+      t.h.state.contact = realContact;
       const childBody = t.h.body(w, { token: newId(), under_18: true }, answersFor());
       const child = record("public/submit child", await t.h.post(childBody, { origin: ORIGIN }));
       expect(child.status, child.text).toBe(201);
@@ -337,6 +344,24 @@ describe(
       ).toEqual([]);
       // The 500's own error text never reached a log.
       expect(leaks(JSON.stringify(t.h.logs))).toEqual([]);
+    });
+
+    it("review fix: a contact save that throws with a personal value in its message is logged by class only", async () => {
+      const failed = [...t.h.logs, ...t.h.deferredLogs].filter(
+        (l) => l.message === "forms_contact_failed",
+      );
+      expect(failed).toHaveLength(1);
+      expect(JSON.stringify(failed[0]?.fields)).toBe(JSON.stringify({ errorClass: "Error" }));
+      const everything = JSON.stringify([
+        ...t.h.logs,
+        ...t.h.deferredLogs,
+        ...t.log,
+        ...mailLogs,
+        responses.map((r) => (r.reader ? "" : r.text)),
+        (await t.auditRows(w.scope.orgId)).map((r) => r.text),
+      ]);
+      expect(leaks(everything)).toEqual([]);
+      expect(everything).not.toContain("contact save failed");
     });
 
     it("pin 49: the staff notice and the confirmation hold no answer, name, phone or address, and no reply-to", () => {

@@ -523,4 +523,34 @@ describe("form contact work after the answer", { timeout: 120_000 }, () => {
     expect(await inScope(a.scope, (tx) => linkContactIn(tx, row.id, own))).toBe(true);
     expect((await h.submissionRows(a.scope))[0]?.person_id).toBe(own);
   });
+
+  it("links no person of another community of the same organisation: the statement's own predicate refuses, with row level security out of the way", async () => {
+    reset();
+    const a = await h.newWorld("link-same-org");
+    h.state.contact = () => Promise.resolve();
+    const { row } = await submit(a);
+    const otherCommunityId = newId();
+    await direct`
+      insert into platform.communities (id, organisation_id, slug, region)
+      values (${otherCommunityId}::uuid, ${a.scope.orgId}::uuid, ${`frm-so-${otherCommunityId.slice(-12)}`}, 'au')
+    `;
+    const otherScope: Scope = { orgId: a.scope.orgId, communityId: otherCommunityId };
+    const sibling = await addAdult(otherScope, { email: email() });
+
+    // The owner connection is not subject to the tenant policies, so the sibling's person row is
+    // visible inside the submission's own scope: only the statement's `community_id` predicate can
+    // refuse the link.
+    const outcome = await direct.begin(async (tx) => {
+      await tx`select set_config('app.org_id', ${a.scope.orgId}, true)`;
+      await tx`select set_config('app.community_id', ${a.scope.communityId}, true)`;
+      const visible = await tx<{ n: string }[]>`
+        select count(*)::text as n from app.persons where id = ${sibling}::uuid
+      `;
+      const linked = await linkContactIn(tx as never, row.id, sibling);
+      return { visible: visible[0]?.n, linked };
+    });
+    expect(outcome.visible).toBe("1");
+    expect(outcome.linked).toBe(false);
+    expect((await h.submissionRows(a.scope))[0]?.person_id).toBeNull();
+  });
 });

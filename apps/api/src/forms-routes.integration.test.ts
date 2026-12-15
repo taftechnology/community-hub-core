@@ -32,6 +32,7 @@ import {
   createRecipientsRepository,
 } from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
+import { createHousehold, createPerson } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Role } from "./checkout.js";
@@ -1049,6 +1050,85 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
       select user_id::text as user_id from app.form_recipients where form_id = ${form.id}::uuid
     `;
     expect(rows).toHaveLength(2);
+  });
+
+  it("recipient candidate names: a linked adult shows their name, a linked minor, an unlinked holder show Unknown, and only userId and name are returned", async () => {
+    const { a } = world;
+    const scope = a.scopes[0] as Scope;
+    const adultHolder = await holder(a, "frm_cand_adult", ["enquiries.view"]);
+    const minorHolder = await holder(a, "frm_cand_minor", ["enquiries.view"]);
+    const unlinkedHolder = await holder(a, "frm_cand_none", ["enquiries.view"]);
+    const adultPerson = await inScope(
+      scope,
+      async (tx) =>
+        (
+          await createPerson(tx, kms, KEY_ARN, {
+            now: CLOCK,
+            declaredAdult: true,
+            householdId: null,
+            dateOfBirth: null,
+            givenName: "Given",
+            familyName: "Family",
+            email: `cand-adult-${a.tag}@example.org`,
+            phone: "0491 570 101",
+            actorUserId: a.owner.userId,
+          })
+        ).personId,
+    );
+    const minorPerson = await inScope(scope, async (tx) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: CLOCK,
+        label: "Candidate Test Household",
+        actorUserId: a.owner.userId,
+      });
+      return (
+        await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: false,
+          householdId: household.householdId,
+          dateOfBirth: "2022-05-01",
+          givenName: "Little",
+          familyName: "Person",
+          email: null,
+          phone: null,
+          actorUserId: a.owner.userId,
+        })
+      ).personId;
+    });
+    for (const [user, person] of [
+      [adultHolder, adultPerson],
+      [minorHolder, minorPerson],
+    ] as const) {
+      await direct`
+        insert into app.user_links (id, org_id, community_id, user_id, person_id)
+        values (${newId()}::uuid, ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${user.userId}::uuid, ${person}::uuid)
+      `;
+    }
+
+    const res = await post(
+      `${BASE}/recipient-candidates`,
+      { communitySlug: a.slug },
+      world.manager.accessToken,
+    );
+    expect(res.status, res.text).toBe(200);
+    const candidates = formsRecipientCandidatesResponse.parse(json(res)).candidates;
+    const nameOf = (user: Session) => candidates.find((c) => c.userId === user.userId)?.name;
+    expect(nameOf(adultHolder)).toBe("Given Family");
+    expect(nameOf(minorHolder)).toBe("Unknown");
+    expect(nameOf(unlinkedHolder)).toBe("Unknown");
+    for (const raw of (JSON.parse(res.text) as { candidates: object[] }).candidates) {
+      expect(Object.keys(raw).sort()).toEqual(["name", "userId"]);
+    }
+    for (const leaked of [
+      "example.org",
+      "0491 570",
+      adultPerson,
+      minorPerson,
+      "Little",
+      "Person",
+    ]) {
+      expect(res.text).not.toContain(leaked);
+    }
   });
 
   it("every write writes one ids-only audit row, and no answer carries a stored personal value", async () => {
