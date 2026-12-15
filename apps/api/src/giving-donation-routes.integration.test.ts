@@ -666,6 +666,11 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
              ('00000000-0000-4000-a000-' || lpad(i::text, 12, '0'))::uuid, 'once', false
       from generate_series(1, ${count}) i
     `;
+    // A bulk insert leaves the tables with no statistics until autovacuum looks at them, about a
+    // minute later. Until then Postgres plans the export's count as a nested loop over both tables
+    // (50,001 x 50,001 row pairs), which takes minutes. A real import is analysed the same way.
+    await direct`analyze app.payments`;
+    await direct`analyze app.donations`;
   }
 
   async function auditRows(orgId: string) {
