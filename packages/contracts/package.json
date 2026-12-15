@@ -71,6 +71,10 @@
       "types": "./dist/giving.d.ts",
       "import": "./dist/giving.js"
     },
+    "./forms": {
+      "types": "./dist/forms.d.ts",
+      "import": "./dist/forms.js"
+    },
     "./support": {
       "types": "./dist/support.d.ts",
       "import": "./dist/support.js"
