@@ -599,9 +599,31 @@ export function authRoutes(deps: AuthDeps): GateRoute[] {
         });
         if (community === null || community.suspended) {
           // The community went between the two reads: do not leave a live session behind.
-          await identity((sql) =>
-            endSupportSession(sql, { sessionId: claimed.sessionId, now: deps.now() }),
-          );
+          const now = deps.now();
+          await identity((sql) => endSupportSession(sql, { sessionId: claimed.sessionId, now }));
+          try {
+            await identity((sql) =>
+              recordPlatformOperatorEvent(sql, {
+                operatorUserId: claimed.userId,
+                action: "admin_session_ended",
+                targetOrganisationId: claimed.orgId,
+                targetCommunityId: claimed.communityId,
+                subjectKey: "incomplete",
+                requestId: getRequestContext().requestId,
+                now,
+              }),
+            );
+          } catch {
+            deps.log("admin_session_end_event_failed", {});
+          }
+          try {
+            await deps.support.auditEnded(
+              { orgId: claimed.orgId, communityId: claimed.communityId },
+              claimed.userId,
+            );
+          } catch {
+            deps.log("admin_session_end_audit_failed", {});
+          }
           return invalid();
         }
         return Response.json(

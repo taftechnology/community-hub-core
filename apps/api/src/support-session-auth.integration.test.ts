@@ -174,6 +174,8 @@ describe("the support session on the auth host", () => {
     return started.handoffCode;
   }
 
+  let raceAfter: number | null = null;
+
   async function auditActions(s: { orgId: string; communityId: string }): Promise<string[]> {
     return withAppTransaction(app, { orgId: s.orgId, communityId: s.communityId }, async (tx) =>
       (
@@ -201,7 +203,21 @@ describe("the support session on the auth host", () => {
     await identity`delete from identity.identity_keys`;
     const deps: AuthDeps = {
       checkout: checkout as AuthDeps["checkout"],
-      support: supportSessionPorts(checkout as never),
+      support: (() => {
+        const real = supportSessionPorts(checkout as never);
+        return {
+          ...real,
+          // `raceAfter` lets that many lookups through, then reports the community as closed.
+          findCommunity: async (input) => {
+            const found = await real.findCommunity(input);
+            if (raceAfter === null) {
+              return found;
+            }
+            raceAfter -= 1;
+            return raceAfter < 0 && found !== null ? { ...found, suspended: true } : found;
+          },
+        } satisfies NonNullable<AuthDeps["support"]>;
+      })(),
       kms,
       keyArn: KEY_ARN,
       mail,
@@ -304,6 +320,29 @@ describe("the support session on the auth host", () => {
     expect(refused.status).toBe(401);
     expect(JSON.parse(refused.text)).toEqual({ error: "invalid_code" });
     expect(await unused(closed.communityId)).toEqual([true]);
+  });
+
+  it("ends the session and records an incomplete end when the community closes between peek and claim", async () => {
+    const s = await seed();
+    const code = await startFor(s);
+    raceAfter = 1;
+    try {
+      const answer = await post(CLAIM, { code });
+      expect(answer.status).toBe(401);
+    } finally {
+      raceAfter = null;
+    }
+    const rows = await direct<{ revoked: boolean }[]>`
+      select revoked_at is not null as revoked from identity.sessions
+      where kind = 'support' and support_community_id = ${s.communityId}::uuid
+    `;
+    expect(rows).toEqual([{ revoked: true }]);
+    const events = await direct<{ action: string; subject_key: string | null }[]>`
+      select action, subject_key from identity.operator_events
+      where target_organisation_id = ${s.orgId}::uuid
+    `;
+    expect(events).toEqual([{ action: "admin_session_ended", subject_key: "incomplete" }]);
+    expect(await auditActions(s)).toEqual(["support.session.ended:support"]);
   });
 
   it("ends a support session: both rows are written and the token then answers 401", async () => {
