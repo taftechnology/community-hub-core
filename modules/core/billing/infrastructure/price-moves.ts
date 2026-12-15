@@ -290,7 +290,8 @@ async function queueMove(
       notice_sent_at = null, notice_recipients = null, starts_on = null, stripe_schedule_id = null,
       created_by = excluded.created_by, created_at = excluded.created_at, cancelled_by = null,
       cancelled_at = null
-    where price_moves.state in ('cancelled', 'failed')
+    where price_moves.state = 'cancelled'
+       or (price_moves.state = 'failed' and price_moves.notice_sent_at is null)
     returning id
   `;
   return rows[0]?.id ?? null;
@@ -317,7 +318,8 @@ async function skipMove(
 ): Promise<MoveOutcome> {
   await sql`
     update platform.price_moves
-    set state = 'failed', failure_code = ${reason}, send_claimed_at = null
+    set state = case when notice_sent_at is null then 'failed' else 'noticed' end,
+        failure_code = ${reason}, send_claimed_at = null
     where id = ${id}::uuid and state in ('queued', 'noticing', 'noticed')
   `;
   return { kind: "skipped", reason };

@@ -811,6 +811,34 @@ describe("price moves against Postgres", () => {
       expect(noticesOf("price_move_notice")).toHaveLength(2);
     });
 
+    it("a move that was noticed never becomes failed, and a new run does not notice it again", async () => {
+      const org = await starterOrg("sticky");
+      const { runId } = (await startRun(admin)).json() as { runId: string };
+      h.stripe.failNext.set("updateSchedulePhases", new BillingUnavailable("STRIPE_API"));
+      await continueRun(admin, runId);
+      expect((await h.priceMoves(org))[0]).toMatchObject({ state: "noticed" });
+      // The client goes onto an invoice after the notice: the move is skipped, but it is not failed.
+      await h.direct`
+        update platform.billing_accounts set mode = 'invoiced' where organisation_id = ${org}::uuid
+      `;
+      const resumed = await h.write(admin, RUN, { action: "resume", runId }, "SUP-9503");
+      expect(resumed.status).toBe(200);
+      expect((await h.priceMoves(org))[0]).toMatchObject({
+        state: "noticed",
+        failure_code: "invoiced",
+      });
+      await h.direct`
+        update platform.billing_accounts set mode = 'self_serve' where organisation_id = ${org}::uuid
+      `;
+      h.notices.calls = [];
+      const second = (await startRun(admin, "starter", "SUP-9504")).json() as { runId: string };
+      await continueRun(admin, second.runId);
+      expect(noticesOf("price_move_notice")).toHaveLength(0);
+      const rows = await h.priceMoves(org);
+      expect(rows).toHaveLength(1);
+      expect(rows[0]).toMatchObject({ state: "noticed", run_id: runId });
+    });
+
     it("an operator event that cannot be written stops the batch, gives the claim back and sends nothing", async () => {
       const orgs = [await starterOrg("e1"), await starterOrg("e2")];
       const { runId } = (await startRun(admin)).json() as { runId: string };
