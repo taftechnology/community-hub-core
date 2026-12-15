@@ -330,6 +330,41 @@ async function skipMove(
   return { kind: "skipped", reason };
 }
 
+// A noticed move whose subscription is gone cannot be priced and must not hold the organisation's
+// one open change: it is cancelled, under the account lock, and the client is told it is cancelled.
+// The email is best effort (the notices module logs a failure by kind and count) and never undoes
+// the cancel.
+async function cancelForNoSubscription(
+  deps: PriceMoveDeps,
+  move: PriceMoveRecord,
+  planKey: string | null,
+): Promise<MoveOutcome> {
+  const cancelled = await transact(deps.sql, async (tx) => {
+    if (!(await lockAccount(tx, move.organisationId))) {
+      return false;
+    }
+    const rows = await tx<{ id: string }[]>`
+      update platform.price_moves
+      set state = 'cancelled', failure_code = 'no_subscription', cancelled_at = ${deps.now},
+          send_claimed_at = null
+      where id = ${move.id}::uuid and state in ('queued', 'noticing', 'noticed')
+        and notice_sent_at is not null
+      returning id
+    `;
+    return rows.length > 0;
+  });
+  if (cancelled) {
+    try {
+      await deps.notices.priceMoveCancelled(move.organisationId, {
+        planName: planName(planKey ?? move.planKey),
+      });
+    } catch {
+      // Nothing is left to price; the cancel stands.
+    }
+  }
+  return { kind: "skipped", reason: "no_subscription" };
+}
+
 // ---------------------------------------------------------------------------------------------
 // One move.
 
@@ -405,6 +440,9 @@ export async function advanceMove(
     return skipMove(deps.sql, move.id, "invoiced");
   }
   if (!liveSubscription(account)) {
+    if (move.noticeSentAt !== null) {
+      return cancelForNoSubscription(deps, move, context.planKey);
+    }
     return skipMove(deps.sql, move.id, "no_subscription");
   }
   if ((await readOpenSpecialPrice(deps.sql, move.organisationId)) !== null) {

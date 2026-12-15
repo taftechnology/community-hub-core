@@ -811,6 +811,51 @@ describe("price moves against Postgres", () => {
       expect(noticesOf("price_move_notice")).toHaveLength(2);
     });
 
+    describe("a noticed move whose subscription is gone", () => {
+      async function noticedThenGone(label: string) {
+        const org = await starterOrg(label);
+        const { runId } = (await startRun(admin)).json() as { runId: string };
+        h.stripe.failNext.set("updateSchedulePhases", new BillingUnavailable("STRIPE_API"));
+        await continueRun(admin, runId);
+        expect((await h.priceMoves(org))[0]).toMatchObject({ state: "noticed" });
+        await h.direct`
+          update platform.billing_accounts set stripe_status = 'canceled'
+          where organisation_id = ${org}::uuid
+        `;
+        h.notices.calls = [];
+        return { org, runId };
+      }
+
+      it("is cancelled with no_subscription, tells the client, and frees the organisation", async () => {
+        const { org, runId } = await noticedThenGone("gone");
+        const resumed = await h.write(admin, RUN, { action: "resume", runId }, "SUP-9511");
+        expect(resumed.status).toBe(200);
+        expect((await h.priceMoves(org))[0]).toMatchObject({
+          state: "cancelled",
+          failure_code: "no_subscription",
+        });
+        expect(noticesOf("price_move_cancelled")).toHaveLength(1);
+        // The slot is free: a later special price or move is no longer refused as an open change.
+        await h.direct`
+          update platform.billing_accounts set stripe_status = 'active'
+          where organisation_id = ${org}::uuid
+        `;
+        const again = await h.write(admin, START, { organisationId: org });
+        expect(again.status).toBe(200);
+      });
+
+      it("is still cancelled when the cancelled email cannot be sent", async () => {
+        const { org, runId } = await noticedThenGone("gone-mail");
+        h.notices.failure = "mail_unavailable";
+        const resumed = await h.write(admin, RUN, { action: "resume", runId }, "SUP-9512");
+        expect(resumed.status).toBe(200);
+        expect((await h.priceMoves(org))[0]).toMatchObject({
+          state: "cancelled",
+          failure_code: "no_subscription",
+        });
+      });
+    });
+
     it("a move that was noticed never becomes failed, and a new run does not notice it again", async () => {
       const org = await starterOrg("sticky");
       const { runId } = (await startRun(admin)).json() as { runId: string };
