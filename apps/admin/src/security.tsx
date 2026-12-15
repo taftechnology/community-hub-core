@@ -9,8 +9,8 @@ import {
 } from "react";
 import { Link } from "react-router";
 
-import { authCall } from "./api";
-import { clearAccessToken, readAccessToken } from "./directory";
+import { authCall, endSession } from "./api";
+import { readAccessToken } from "./directory";
 import { FRESH_TEXT, FreshCheck, type FreshOutcome, useHeadingFocus } from "./fresh-check";
 import { ScreenTitle } from "./screen-title";
 import {
@@ -329,10 +329,10 @@ export function SecurityPage() {
       return "failed";
     }
     if (response.status === 401) {
-      // The session is gone. The token is no use any more, as the other screens find when the
-      // service says so.
+      // The session is gone. The token is no use any more, and the shell is told, as it is when
+      // the other screens find it: it sends the person to sign in.
+      endSession();
       if (alive.current) {
-        clearAccessToken();
         setPhase("signed_out");
       }
       return "signed_out";
