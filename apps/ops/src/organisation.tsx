@@ -19,6 +19,7 @@ import type {
   OpsOrganisationDetailResponse,
 } from "@community-hub/contracts/ops";
 
+import { AdminSessions, OpenAdmin } from "./admin-sessions.js";
 import { useAuthState, NO_COMMUNITY_CAPS } from "./auth-state.js";
 import {
   isCommunityTypeList,
@@ -148,6 +149,9 @@ type Shared = {
   say: ReturnType<typeof useNotice>["say"];
   reload: () => Promise<void>;
   endSession: () => void;
+  // Bumped when an admin session starts, so the list of open sessions reads again.
+  adminSessionsKey: number;
+  adminSessionsChanged: () => void;
 };
 
 function nameOf(name: string | null, slug: string): string {
@@ -231,11 +235,13 @@ export function Organisation({ deps }: OrganisationProps) {
   }, [sessionClient, caps.edit]);
 
   const reload = useCallback(() => load(true), [load]);
+  const [adminSessionsKey, setAdminSessionsKey] = useState(0);
+  const adminSessionsChanged = useCallback(() => setAdminSessionsKey((key) => key + 1), []);
 
   const title = state.status === "loaded" ? nameOf(state.detail.name, state.detail.slug) : "";
 
   const shared: Shared | undefined = sessionClient
-    ? { sessionClient, deps, say, reload, endSession }
+    ? { sessionClient, deps, say, reload, endSession, adminSessionsKey, adminSessionsChanged }
     : undefined;
 
   return (
@@ -341,6 +347,7 @@ function Loaded({
   const activeCount = detail.communities.filter((c) => c.suspendedAt === null).length;
   const everyCommunitySuspended =
     detail.communities.length > 0 && detail.communities.every((c) => c.suspendedAt !== null);
+  const { canOpenAdmin } = useAuthState();
 
   const hasBilling = detail.billingCollection !== null || showBilling;
   return (
@@ -398,6 +405,15 @@ function Loaded({
         />
       )}
 
+      {canOpenAdmin && (
+        <AdminSessions
+          sessionClient={shared.sessionClient}
+          say={shared.say}
+          endSession={shared.endSession}
+          refreshKey={shared.adminSessionsKey}
+        />
+      )}
+
       <Panel title={organisationCommunitiesHeading(detail.communities.length)}>
         <ul className="m-0 flex list-none flex-col gap-4 p-0">
           {detail.communities.map((community) => (
@@ -413,6 +429,7 @@ function Loaded({
                 lastActive={community.suspendedAt === null && activeCount === 1}
                 payingThroughStripe={detail.billingCollection !== null}
                 everyCommunitySuspended={everyCommunitySuspended}
+                organisationId={detail.id}
               />
             </li>
           ))}
@@ -697,6 +714,7 @@ type CardProps = {
   lastActive: boolean;
   payingThroughStripe: boolean;
   everyCommunitySuspended: boolean;
+  organisationId: string;
 };
 
 function CommunityCard({
@@ -707,10 +725,11 @@ function CommunityCard({
   lastActive,
   payingThroughStripe,
   everyCommunitySuspended,
+  organisationId,
 }: CardProps) {
   const label = nameOf(community.name, community.slug);
   const suspended = community.suspendedAt !== null;
-  const { canConfirmStripeEmailsOff } = useAuthState();
+  const { canConfirmStripeEmailsOff, canOpenAdmin } = useAuthState();
   return (
     <>
       <div className="flex flex-wrap items-center gap-3">
@@ -742,6 +761,18 @@ function CommunityCard({
             : []),
         ]}
       />
+      {canOpenAdmin === true && !suspended && (
+        <OpenAdmin
+          organisationId={organisationId}
+          communityId={community.id}
+          label={label}
+          sessionClient={shared.sessionClient}
+          deps={shared.deps}
+          say={shared.say}
+          endSession={shared.endSession}
+          onChanged={shared.adminSessionsChanged}
+        />
+      )}
       {caps.edit && (
         <CommunityEditForm
           key={`${community.id}:${community.name ?? ""}:${community.typeKey}:${community.verticalPack}`}

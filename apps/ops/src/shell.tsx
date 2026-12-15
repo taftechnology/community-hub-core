@@ -201,6 +201,15 @@ function modulesCapsFrom(body: unknown): ModulesCaps {
   };
 }
 
+// Opening a community's admin as support is held by all three platform roles.
+function canOpenAdminFrom(body: unknown): boolean {
+  return (
+    grants(body, ADMIN_ROLE, "ops.admin_sessions.open") ||
+    grants(body, SUPPORT_ROLE, "ops.admin_sessions.open") ||
+    grants(body, SECURITY_ROLE, "ops.admin_sessions.open")
+  );
+}
+
 // Support requests belong to `platform_admin` and `platform_support`, and only while the switch is
 // on: `GET /v1/ops/me` carries `supportRequests`, and anything but `true` hides them.
 function canViewSupportFrom(body: unknown): boolean {
@@ -461,6 +470,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   const [givingCaps, setGivingCaps] = useState<GivingCaps | undefined>(undefined);
   const [modulesCaps, setModulesCaps] = useState<ModulesCaps | undefined>(undefined);
   const [canViewSupport, setCanViewSupport] = useState<boolean | undefined>(undefined);
+  const [canOpenAdmin, setCanOpenAdmin] = useState<boolean | undefined>(undefined);
   const [roles, setRoles] = useState<string[] | undefined>(undefined);
   const [pageTitle, setPageTitle] = useState<string | undefined>(undefined);
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -485,6 +495,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       setGivingCaps(givingCapsFrom(res.body));
       setModulesCaps(modulesCapsFrom(res.body));
       setCanViewSupport(canViewSupportFrom(res.body));
+      setCanOpenAdmin(canOpenAdminFrom(res.body));
       setRoles(rolesFrom(res.body));
       setStatus("signed-in");
     } else if (res.kind === "ended" || (res.kind === "response" && res.status === 401)) {
@@ -516,6 +527,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     setGivingCaps(undefined);
     setModulesCaps(undefined);
     setCanViewSupport(undefined);
+    setCanOpenAdmin(undefined);
     setRoles(undefined);
     setDrawerOpen(false);
   }, []);
@@ -539,6 +551,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         givingCaps !== undefined &&
         modulesCaps !== undefined &&
         canViewSupport !== undefined &&
+        canOpenAdmin !== undefined &&
         roles !== undefined)
     ) {
       return;
@@ -555,6 +568,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         setGivingCaps(ok ? givingCapsFrom(res.body) : NO_GIVING);
         setModulesCaps(ok ? modulesCapsFrom(res.body) : NO_MODULES);
         setCanViewSupport(ok && canViewSupportFrom(res.body));
+        setCanOpenAdmin(ok && canOpenAdminFrom(res.body));
         setRoles(ok ? rolesFrom(res.body) : []);
       }
     });
@@ -571,6 +585,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     givingCaps,
     modulesCaps,
     canViewSupport,
+    canOpenAdmin,
     roles,
     sessionClient,
   ]);
@@ -623,6 +638,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       canViewModules: modulesCaps?.view,
       canEditModules: modulesCaps?.edit,
       canViewSupport,
+      canOpenAdmin,
     }),
     [
       status,
@@ -640,6 +656,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       givingCaps,
       modulesCaps,
       canViewSupport,
+      canOpenAdmin,
     ],
   );
 
