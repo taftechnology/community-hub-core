@@ -7,7 +7,9 @@ import { BulletinsPage } from "./bulletins";
 import { BillingStatusProvider } from "./billing-status";
 import { CommunityProvider } from "./community";
 import { readAccessToken } from "./directory";
+import { EnquiriesPage } from "./enquiries";
 import { EventsPage } from "./events";
+import { FormsPage } from "./forms";
 import { getInviteToken } from "./invite-token";
 import { labels } from "./labels";
 import { HelpSupportPage } from "./help-support";
@@ -130,6 +132,8 @@ const SHELL_ELEMENTS: Record<ShellPath, ReactNode> = {
   "/groups": <GroupsPage />,
   "/groups/:id": <GroupPage />,
   "/family-records": <FamilyRecordsPage />,
+  "/enquiries": <EnquiriesPage />,
+  "/forms": <FormsPage />,
   "/engagement/service-times": <ServiceTimesPage />,
   "/engagement/bulletins": <BulletinsPage />,
   "/engagement/events": <EventsPage />,
