@@ -13,6 +13,7 @@ import {
   type CreateCustomPriceInput,
   type CreateSetupFeePriceInput,
   type CreateScheduleInput,
+  type MarkScheduleInput,
   type SetSubscriptionDiscountInput,
   type StripeCoupon,
   type StripeSchedule,
@@ -385,6 +386,15 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
       schedules.set(schedule.id, schedule);
       subscriptions.set(found.id, { ...found, scheduleId: schedule.id });
       return Promise.resolve(schedule);
+    },
+    markSchedule(input: MarkScheduleInput): Promise<StripeSchedule> {
+      const found = schedules.get(input.scheduleId);
+      if (found === undefined) {
+        return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
+      }
+      const marked: StripeSchedule = { ...found, chManaged: true };
+      schedules.set(marked.id, marked);
+      return Promise.resolve(marked);
     },
     updateSchedulePhases(input: UpdateSchedulePhasesInput): Promise<StripeSchedule> {
       const found = schedules.get(input.scheduleId);
