@@ -104,10 +104,13 @@ describe("createBillingNotices", () => {
     });
   });
 
-  it("counts a notice as sent when at least one recipient is reached", async () => {
+  it("does not count a notice as sent when any one recipient's send fails", async () => {
     const { mail, sent } = mailSpy([A]);
     const notices = createBillingNotices({ contacts: contacts([A, B]), mail });
-    expect(await notices.priceMoveNotice(ORG, MOVE)).toEqual({ recipients: 1 });
+    await expect(notices.priceMoveNotice(ORG, MOVE)).rejects.toMatchObject({
+      code: "mail_unavailable",
+    });
+    // The other recipient was still tried; a retry sends to everyone again.
     expect(sent).toEqual([{ to: B, method: "move" }]);
   });
 

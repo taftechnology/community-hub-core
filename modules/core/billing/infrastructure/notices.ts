@@ -55,9 +55,9 @@ function errorClassOf(error: unknown): string {
 
 /**
  * Sends one notice email to each of the organisation's billing contacts. With no contact it throws
- * `no_billing_contact` and sends nothing. If every send fails it throws `mail_unavailable`. If at
- * least one reaches a contact the notice counts as sent, and the result is the number of contacts
- * it reached. The log gets the kind and counts, never an address.
+ * `no_billing_contact` and sends nothing. If any send fails it throws `mail_unavailable`: a notice
+ * counts as sent only when every contact was reached, and a retry sends to everyone again. The
+ * result is the number of contacts reached. The log gets the kind and counts, never an address.
  */
 export function createBillingNotices(deps: {
   contacts: BillingContacts;
@@ -99,7 +99,7 @@ export function createBillingNotices(deps: {
       failed,
       ...(errorClass === undefined ? {} : { errorClass }),
     });
-    if (sent === 0) {
+    if (failed > 0) {
       throw new BillingNoticeError("mail_unavailable");
     }
     return { recipients: sent };
