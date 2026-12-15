@@ -124,7 +124,13 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 
 **Built (A6a, `ops-plan-prices`, [ADR 0030](adr/0030-plan-prices-and-setup-fee.md)).** **Plans and prices** shows each plan and the setup fee with its amount, lookup key, since when and how many subscriptions are on an older Price; **Tag current Prices**, **Create a price**, **Change price** (the amount repeated in words), **Sync from Stripe** with **Record**, and **GST settings**. Each organisation page has a **Billing** panel: state, mode, plan, quantity, the Price the client is on, whether its GST rate is current, **Apply current GST settings** and **Mark setup fee paid**. Routes are `POST /v1/ops/billing/...` (spec Contracts). `ops.billing.view` is held by `platform_admin` and `platform_support`; `ops.billing.edit` by `platform_admin`. Checkout adds the setup fee once per organisation. Runbook: **Plan prices in the ops console** in `docs/runbooks/apply-staging-au.md`.
 
-**Still to build (A6b, `ops-special-pricing`).** Special pricing per client, pending special prices, notices, and moving existing clients to a new price. The routes and permissions below were the earlier proposal; A6a's are the ones built.
+**Built (A6b, `ops-special-pricing`, [ADR 0035](adr/0035-special-pricing-through-stripe-schedules.md)).** Each organisation's **Billing** panel gains:
+
+- **Special pricing:** give it (percentage off, amount off each month, or custom price per community; one month, N months or forever; from the next paid invoice or a date; reason, ticket and invoice label), cancel it before it starts, or end it early with 30 days' notice.
+- **Change setup fee for this client:** waive, reduce or clear, until the fee is paid.
+- **Move to current price:** with an emailed notice and a start on the first billing date at least 30 days later.
+
+**Plans and prices** gains **Move clients to the current price**: a preview of counts, then a run whose membership is frozen at start, processed 25 at a time and resumable with a passkey. The project owner's decisions S1 to S11 and E1 to E3 (2026-12-15) are in the spec, `docs/specs/2026-12-15-ops-special-pricing.md`. Steps: **Special pricing and price moves** in `docs/runbooks/apply-staging-au.md`. The routes and permissions below were the earlier proposal; A6a's and A6b's are the ones built.
 
 **What operators can do (target).** Edit the two plan prices (AUD 200 and AUD 500 per month), the AUD 1,500 one-off setup fee, and GST handling (listed prices exclude GST; tax charged on top); sync Stripe Billing products and prices from the regional service; view billing mode and account state per organisation.
 
