@@ -19,6 +19,7 @@ import {
   type CreateCustomPriceInput,
   type CreatePortalSessionInput,
   type CreateScheduleInput,
+  type MarkScheduleInput,
   type CreateSetupFeePriceInput,
   type SchedulePhase,
   type SetSubscriptionDiscountInput,
@@ -460,6 +461,15 @@ export class FakeStripe {
       };
       this.schedules.set(schedule.id, schedule);
       sub.scheduleId = schedule.id;
+      return this.toSchedule(schedule);
+    },
+    markSchedule: async (input: MarkScheduleInput): Promise<StripeSchedule> => {
+      this.maybeFail("markSchedule");
+      const schedule = this.scheduleOf(input.scheduleId);
+      if (!this.ours(schedule, input.recordedScheduleId)) {
+        throw new BillingUnavailable("STRIPE_SCHEDULE_FOREIGN");
+      }
+      schedule.chManaged = true;
       return this.toSchedule(schedule);
     },
     updateSchedulePhases: async (input: UpdateSchedulePhasesInput): Promise<StripeSchedule> => {

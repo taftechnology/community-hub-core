@@ -10,6 +10,7 @@ import {
   type CreateCustomPriceInput,
   type CreateSetupFeePriceInput,
   type CreateScheduleInput,
+  type MarkScheduleInput,
   type SchedulePhase,
   type SetSubscriptionDiscountInput,
   type StripeCoupon,
@@ -423,6 +424,9 @@ export const rejectingStripeBilling: StripeBilling = {
     throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
   },
   async createScheduleFromSubscription() {
+    throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
+  },
+  async markSchedule() {
     throw new BillingUnavailable("BILLING_KEY_UNAVAILABLE");
   },
   async updateSchedulePhases() {
@@ -957,14 +961,21 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
         if (attached !== null) {
           return mapSchedule(await managedSchedule(client, attached, input.recordedScheduleId));
         }
+        // Stripe refuses metadata on a schedule created `from_subscription`, and the caller records
+        // the id before the marker is set (markSchedule), so this hands back the schedule unmarked.
         const created = await client.subscriptionSchedules.create(
           { from_subscription: input.subscriptionId },
           { idempotencyKey: input.idempotencyKey },
         );
-        // Stripe refuses metadata on a schedule created `from_subscription`, so the marker goes in
-        // the update that follows.
+        return mapSchedule(created);
+      });
+    },
+
+    async markSchedule(input: MarkScheduleInput): Promise<StripeSchedule> {
+      return runStripeCall(async (client) => {
+        await managedSchedule(client, input.scheduleId, input.recordedScheduleId);
         const marked = await client.subscriptionSchedules.update(
-          created.id,
+          input.scheduleId,
           {
             metadata: {
               [MANAGED_TAG]: MANAGED_VALUE,
@@ -972,7 +983,7 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
               change_id: input.changeId,
             },
           },
-          { idempotencyKey: `${input.idempotencyKey}:marker` },
+          { idempotencyKey: input.idempotencyKey },
         );
         return mapSchedule(marked);
       });

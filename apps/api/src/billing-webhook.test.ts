@@ -164,6 +164,7 @@ function createFakePort(overrides?: Partial<StripeBilling>): StripeBilling {
     createCustomPrice: vi.fn(),
     createSetupFeePrice: vi.fn(),
     createScheduleFromSubscription: vi.fn(),
+    markSchedule: vi.fn(),
     updateSchedulePhases: vi.fn(),
     releaseSchedule: vi.fn(),
     setSubscriptionDiscount: vi.fn(),
@@ -701,7 +702,7 @@ describe("billing-webhook", () => {
       expect(billingRepo.reconcileCollection).toHaveBeenCalledWith(
         { sql: expect.anything(), port },
         validOrgId,
-        { eventId: "evt_pause_1" },
+        { eventId: "evt_pause_1", now: expect.any(Date) },
       );
       expect(billingRepo.applySubscription.mock.invocationCallOrder[0]).toBeLessThan(
         billingRepo.reconcileCollection.mock.invocationCallOrder[0] as number,

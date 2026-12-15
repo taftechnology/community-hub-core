@@ -33,6 +33,7 @@ export {
   type StripeCoupon,
   type StripeSchedule,
   type SubscriptionDiscount,
+  type MarkScheduleInput,
   type UpdateSchedulePhasesInput,
   type CreatePlatformPriceInput,
   type CreatePlatformProductInput,

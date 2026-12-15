@@ -287,6 +287,15 @@ export interface CreateScheduleInput {
   readonly idempotencyKey: string;
 }
 
+export interface MarkScheduleInput {
+  readonly scheduleId: string;
+  readonly organisationId: string;
+  readonly changeId: string;
+  // The id stored on the billing account: the schedule is Community Hub's own by that id alone.
+  readonly recordedScheduleId?: string | null;
+  readonly idempotencyKey: string;
+}
+
 export interface UpdateSchedulePhasesInput {
   readonly scheduleId: string;
   readonly organisationId: string;
@@ -343,8 +352,13 @@ export interface StripeBilling {
   createCoupon(input: CreateCouponInput): Promise<StripeCoupon>;
   createCustomPrice(input: CreateCustomPriceInput): Promise<StripePrice>;
   createSetupFeePrice(input: CreateSetupFeePriceInput): Promise<StripePrice>;
-  // Idempotency key: `schedule:${organisationId}:${changeId}:${step}`.
+  // Idempotency key: `schedule:${organisationId}:${changeId}:${step}`. Hands back the schedule
+  // WITHOUT its marker: the caller records the id first, then calls markSchedule, so a crash after
+  // the create never leaves a schedule that nothing knows to be its own.
   createScheduleFromSubscription(input: CreateScheduleInput): Promise<StripeSchedule>;
+  // Sets `ch_managed`. Refuses a schedule that is neither marked nor the recorded one. Safe to
+  // repeat.
+  markSchedule(input: MarkScheduleInput): Promise<StripeSchedule>;
   // Refuses with STRIPE_SCHEDULE_FOREIGN when the schedule lacks `ch_managed` and was not just
   // created by Community Hub.
   updateSchedulePhases(input: UpdateSchedulePhasesInput): Promise<StripeSchedule>;

@@ -219,5 +219,13 @@ export async function createAndRecordSchedule(
     where organisation_id = ${input.organisationId}::uuid
   `;
   await input.record(schedule.id);
-  return schedule;
+  // Only now, with the id recorded, is the marker set. A crash before this leaves a schedule known
+  // by its recorded id; the next try finds it and marks it.
+  return deps.stripe.markSchedule({
+    scheduleId: schedule.id,
+    organisationId: input.organisationId,
+    changeId: input.changeId,
+    recordedScheduleId: schedule.id,
+    idempotencyKey: `schedule:${input.organisationId}:${input.changeId}:mark`,
+  });
 }

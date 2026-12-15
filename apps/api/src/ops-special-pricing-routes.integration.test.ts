@@ -492,8 +492,26 @@ describe("special pricing and the setup fee override against Postgres", () => {
     expect(first.status).toBe(502);
     expect(first.json()).toEqual({ error: "stripe_unavailable" });
     const schedule = await h.scheduleOf(org);
-    expect(schedule?.chManaged).toBe(false);
+    // The marker was set before the phases were written.
+    expect(schedule?.chManaged).toBe(true);
     // The id was recorded before the failed update.
+    expect((await h.account(org))?.stripe_schedule_id).toBe(schedule?.id);
+
+    const second = await h.write(admin, SET, body);
+    expect(second.status).toBe(200);
+    expect((await h.scheduleOf(org))?.id).toBe(schedule?.id);
+    expect((await h.scheduleOf(org))?.chManaged).toBe(true);
+  });
+
+  it("a crash after the schedule is created and recorded, before it is marked, is finished by the next try", async () => {
+    const org = await h.newOrganisation("crash-mark", { subscription: {} });
+    const body = setBody(org, { kind: "custom_price", percentOff: null, amountMinor: 15000 });
+    h.stripe.failNext.set("markSchedule", new BillingUnavailable("STRIPE_API"));
+    const first = await h.write(admin, SET, body);
+    expect(first.status).toBe(502);
+    const schedule = await h.scheduleOf(org);
+    expect(schedule?.chManaged).toBe(false);
+    // The id is recorded before the marker is set, so the next try knows the schedule is ours.
     expect((await h.account(org))?.stripe_schedule_id).toBe(schedule?.id);
 
     const second = await h.write(admin, SET, body);

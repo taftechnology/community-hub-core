@@ -184,6 +184,7 @@ describe("billing flow (two organisations)", () => {
       createCustomPrice: vi.fn(),
       createSetupFeePrice: vi.fn(),
       createScheduleFromSubscription: vi.fn(),
+      markSchedule: vi.fn(),
       updateSchedulePhases: vi.fn(),
       releaseSchedule: vi.fn(),
       setSubscriptionDiscount: vi.fn(),

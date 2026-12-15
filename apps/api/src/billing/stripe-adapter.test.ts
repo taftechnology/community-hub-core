@@ -1930,15 +1930,10 @@ describe("stripe-adapter", () => {
     });
 
     describe("createScheduleFromSubscription", () => {
-      it("creates from the subscription, then marks it in the update that follows", async () => {
+      it("creates from the subscription and hands it back unmarked", async () => {
         const { client, spies } = createFakeStripeClient();
         spies.subRetrieve.mockResolvedValueOnce({ id: "sub_1", schedule: null });
         spies.schedCreate.mockResolvedValueOnce({ id: "sub_sched_1", metadata: {}, phases: [] });
-        spies.schedUpdate.mockResolvedValueOnce({
-          id: "sub_sched_1",
-          metadata: { ch_managed: "1" },
-          phases: [],
-        });
         const schedule = await billingWith(client).createScheduleFromSubscription({
           subscriptionId: "sub_1",
           organisationId: "org_1",
@@ -1946,17 +1941,53 @@ describe("stripe-adapter", () => {
           step: "create",
           idempotencyKey: "schedule:org_1:chg_1:create",
         });
-        expect(schedule.chManaged).toBe(true);
-        // Stripe refuses metadata on a create from a subscription.
+        expect(schedule.id).toBe("sub_sched_1");
+        expect(schedule.chManaged).toBe(false);
+        // Stripe refuses metadata on a create from a subscription, and the caller records the id
+        // before the marker, so the create makes no update.
         expect(spies.schedCreate).toHaveBeenCalledWith(
           { from_subscription: "sub_1" },
           { idempotencyKey: "schedule:org_1:chg_1:create" },
         );
+        expect(spies.schedUpdate).not.toHaveBeenCalled();
+      });
+
+      it("markSchedule sets the marker on a schedule known by its recorded id", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce({ id: "sub_sched_1", metadata: {}, phases: [] });
+        spies.schedUpdate.mockResolvedValueOnce({
+          id: "sub_sched_1",
+          metadata: { ch_managed: "1" },
+          phases: [],
+        });
+        const schedule = await billingWith(client).markSchedule({
+          scheduleId: "sub_sched_1",
+          organisationId: "org_1",
+          changeId: "chg_1",
+          recordedScheduleId: "sub_sched_1",
+          idempotencyKey: "schedule:org_1:chg_1:mark",
+        });
+        expect(schedule.chManaged).toBe(true);
         expect(spies.schedUpdate).toHaveBeenCalledWith(
           "sub_sched_1",
           { metadata: { ch_managed: "1", organisation_id: "org_1", change_id: "chg_1" } },
-          { idempotencyKey: "schedule:org_1:chg_1:create:marker" },
+          { idempotencyKey: "schedule:org_1:chg_1:mark" },
         );
+      });
+
+      it("markSchedule refuses a schedule that is neither marked nor the recorded one", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce({ id: "sub_sched_x", metadata: {}, phases: [] });
+        await expect(
+          billingWith(client).markSchedule({
+            scheduleId: "sub_sched_x",
+            organisationId: "org_1",
+            changeId: "chg_1",
+            recordedScheduleId: "sub_sched_1",
+            idempotencyKey: "k",
+          }),
+        ).rejects.toMatchObject({ code: "STRIPE_SCHEDULE_FOREIGN" });
+        expect(spies.schedUpdate).not.toHaveBeenCalled();
       });
 
       it("refuses a subscription that already has a schedule Community Hub did not write", async () => {
