@@ -55,7 +55,7 @@ In:
 
 - **Special pricing per organisation:**
   - percentage off, fixed amount off per invoice, or custom monthly price per community;
-  - for one month, N months, or forever;
+  - for one month, N months, or forever. "N months" means N full billing periods; a special price that starts on a date mid-period also covers the rest of that first period;
   - starting at the next paid invoice or on a date;
   - with a reason, a ticket and an invoice label;
   - cancel before it starts;
@@ -118,7 +118,7 @@ The organisation's **Billing** panel gains a **Special pricing** section.
   - any special pricing on an `invoiced` organisation;
   - any special pricing while another change is open.
 - **Before a subscription exists:** special pricing can be set for an organisation with no subscription yet, for example a migrating parish. It waits and is applied when Checkout creates the subscription (see Checkout below).
-- **Notice at set-up (E1).** Setting special pricing emails the organisation's `billing.manage` holders: the kind, the value, the invoice label, the start, and the end date or "no end date". For a time-limited special price this email is the notice for the later return to the list price, so it must succeed. With no recipient the set is refused with `no_billing_contact`, and SES failure answers `mail_unavailable`. A forever special price sends the same email; if it can't be sent, the set still goes ahead and the panel shows "Client not emailed". The email is sent after the row is recorded and before anything is written to Stripe.
+- **Notice at set-up (E1).** Setting special pricing emails the organisation's `billing.manage` holders: the kind, the value, the invoice label, the start, and the end date or "no end date". For a time-limited special price this email is the notice for the later return to the list price, so it must succeed: with no recipient the set is refused with `no_billing_contact`, and an SES failure answers `mail_unavailable`. A forever special price sends the same email; with no recipient or an SES failure the set still goes ahead and the panel shows "Client not emailed". The email is sent after the row is recorded and before anything is written to Stripe.
 - **When set:** the section shows the kind, value, duration, start, reason, invoice label, who set it and when, and the state (`waiting for subscription`, `scheduled`, `active`, `ending`, `ended`, `cancelled` or `failed`).
 - **Cancel:** with a ticket, until it starts. The same live read as for a move: `409 already_started` once Stripe has applied it.
 - **End special pricing:** for an active special price. Ending it raises the client's price, so it works like a price move:
@@ -208,6 +208,12 @@ It contains no other personal data and no link that carries an id. The same mail
 - "special pricing ending" (the old and new monthly totals and the date).
 
 The move or special price records the send time and the number of recipients, never the addresses.
+
+**A notice counts as sent only when every recipient's send succeeded.** If any send fails, the notice is treated as not sent: the claim goes stale and a retry sends to everyone again. Recipients who already got it may get a second copy, which the spec accepts over anyone missing a price rise.
+
+**Once a move's notice is sent, the move never becomes `failed`.** A later Stripe or S9 problem leaves it `noticed` with a `failure_code`, retried by the next run or the single-move action, until it is scheduled or cancelled. Cancelling it sends "price change cancelled". A new run never re-queues it, so the client is never noticed twice (S9).
+
+**A stale start date.** If a retry happens so late that the recorded start date has passed or is less than a day away, the start becomes the next billing date after that, still at least 30 days after the notice. No new notice is needed, because the client was told the price would change no sooner than the date in the email.
 
 If the organisation has no one holding `billing.manage`, the move is refused with `no_billing_contact`, and nothing is sent or scheduled.
 
