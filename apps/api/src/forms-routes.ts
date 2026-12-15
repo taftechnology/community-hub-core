@@ -1,4 +1,4 @@
-import { holdsPermission } from "@community-hub/access";
+import { holdsPermission, listMembersHoldingPermission } from "@community-hub/access";
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import {
   formsCreateBody,
@@ -331,26 +331,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
     userId: string,
   ): Promise<FormsRecipientCandidatesResponse["candidates"]> {
     return withAppTransaction(sql, scope, async (tx: AppTransaction) => {
-      const rows = await tx<{ user_id: string }[]>`
-        select distinct g.user_id::text as user_id
-        from (
-          select user_id, org_id from app.organisation_role_grants
-          where org_id = current_setting('app.org_id')::uuid
-          union
-          select user_id, org_id from app.community_role_grants
-          where org_id = current_setting('app.org_id')::uuid
-            and community_id = current_setting('app.community_id')::uuid
-        ) g
-        join app.organisation_members m
-          on m.org_id = g.org_id and m.user_id = g.user_id and m.status = 'active'
-        order by user_id
-      `;
-      const holders: string[] = [];
-      for (const row of rows) {
-        if (await holdsPermission(tx, row.user_id, ENQUIRIES_VIEW)) {
-          holders.push(row.user_id);
-        }
-      }
+      const holders = await listMembersHoldingPermission(tx, ENQUIRIES_VIEW);
       const names = await authorNames(tx, deps, userId, holders);
       return holders.map((id) => ({ userId: id, name: names.get(id) ?? UNKNOWN_AUTHOR }));
     });
