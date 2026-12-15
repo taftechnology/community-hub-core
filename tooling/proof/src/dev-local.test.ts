@@ -327,9 +327,11 @@ describe("dev: the mail", () => {
     w.records.push(
       { kind: "invitation", to: "guest@inbox.proof.localhost", link: "https://admin.localhost/x" },
       { kind: "notice", to: OWNER.email, noticeKind: "backup_code_used" },
+      { kind: "form_notice", to: OWNER.email },
+      { kind: "form_confirmation", to: "guest@inbox.proof.localhost" },
     );
     w.tick();
-    await until(() => w.raw().includes("[mail] notice"));
+    await until(() => w.raw().includes("[mail] form confirmation"));
     w.tick();
     await settle();
     const mail = w
@@ -340,6 +342,8 @@ describe("dev: the mail", () => {
       `[mail] sign-in code for ${OWNER.email}: 12345678`,
       "[mail] invitation for guest@inbox.proof.localhost: https://admin.localhost/x",
       `[mail] notice (backup_code_used) to ${OWNER.email}`,
+      `[mail] form notice to ${OWNER.email}`,
+      "[mail] form confirmation to guest@inbox.proof.localhost",
     ]);
     expect(mail.map((line) => `${line}\n`)).toEqual(w.records.map((record) => mailLine(record)));
     w.fire("SIGINT");

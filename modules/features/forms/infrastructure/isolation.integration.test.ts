@@ -1,0 +1,261 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { applyProductMigrations } from "@community-hub/db";
+
+import { FormsError } from "../domain/error.js";
+import {
+  adultInput,
+  childInput,
+  connect,
+  createFakeSealer,
+  fixedRandom,
+  makeCommunity,
+  makeScope,
+  manualClock,
+  publishedForm,
+  submit,
+  type AppSql,
+  type Direct,
+  type Scope,
+} from "../test/fixtures/support.js";
+import { createEnquiriesRepository } from "./enquiries.js";
+import { createFormsRepository } from "./forms.js";
+import { createOriginsRepository } from "./origins.js";
+import { createFormsRateLimiter, FORMS_LIMITS } from "./rate-limit.js";
+import { createRecipientsRepository } from "./recipients.js";
+import { createSubmissionsRepository } from "./submissions.js";
+
+const NOW = new Date("2026-12-15T09:00:00Z");
+const ACTOR = randomUUID();
+const TOKEN = randomUUID();
+const CHILD_TOKEN = randomUUID();
+const USER = randomUUID();
+const SHARED_ORIGIN = "https://parish.example.org";
+const KEY_HASH = new Uint8Array(32).fill(5);
+
+type Seeded = {
+  scope: Scope;
+  formId: string;
+  versionId: string;
+  adultId: string;
+  childId: string;
+  reference: string;
+};
+
+let direct: Direct;
+let app: AppSql;
+const clock = manualClock(NOW);
+const sealer = createFakeSealer();
+// The same random bytes in every scope, so every scope draws the same reference.
+const adultRandom = fixedRandom([1, 2, 3, 4, 5, 6]);
+const childRandom = fixedRandom([9, 8, 7, 6, 5, 4]);
+
+let o1c1: Seeded;
+let o1c2: Seeded;
+let o2c1: Seeded;
+let all: Seeded[];
+
+const forms = () => createFormsRepository({ sql: app, clock });
+const subsFor = (random: (length: number) => Uint8Array) =>
+  createSubmissionsRepository({ sql: app, clock, random });
+const enquiries = () => createEnquiriesRepository({ sql: app, clock, sealer });
+const recipients = () => createRecipientsRepository({ sql: app });
+const origins = () => createOriginsRepository({ sql: app });
+
+async function seed(scope: Scope): Promise<Seeded> {
+  const form = await publishedForm(forms(), scope, "Contact", ACTOR);
+  const adult = await submit(app, sealer, subsFor(adultRandom), scope, adultInput(form, TOKEN));
+  const child = await submit(
+    app,
+    sealer,
+    subsFor(childRandom),
+    scope,
+    childInput(form, CHILD_TOKEN),
+  );
+  await recipients().save(scope, form.formId, [USER], NOW);
+  await origins().save(scope, [SHARED_ORIGIN], NOW);
+  return {
+    scope,
+    formId: form.formId,
+    versionId: form.versionId,
+    adultId: adult.id,
+    childId: child.id,
+    reference: adult.reference,
+  };
+}
+
+beforeAll(async () => {
+  const connection = connect();
+  direct = connection.direct;
+  app = connection.app;
+  await applyProductMigrations(direct);
+  const first = await makeScope(direct);
+  const second = await makeCommunity(direct, first.orgId);
+  const third = await makeScope(direct);
+  o1c1 = await seed(first);
+  o1c2 = await seed(second);
+  o2c1 = await seed(third);
+  all = [o1c1, o1c2, o2c1];
+});
+
+afterAll(async () => {
+  await app.end({ timeout: 1 });
+  await direct.end({ timeout: 1 });
+});
+
+async function code(promise: Promise<unknown>): Promise<string> {
+  return promise.then(
+    () => "no error",
+    (error: unknown) => (error instanceof FormsError ? error.code : `other: ${String(error)}`),
+  );
+}
+
+describe("isolation across two organisations and two communities of one", () => {
+  it("every scope holds the same slug, reference and token", () => {
+    expect(new Set(all.map((s) => s.reference)).size).toBe(1);
+    expect(all.every((s) => s.reference === all[0]!.reference)).toBe(true);
+  });
+
+  it("pin 2: listing forms returns only the caller's organisation and community", async () => {
+    for (const s of all) {
+      const listed = await forms().listForms(s.scope);
+      expect(listed.forms.map((f) => f.id)).toEqual([s.formId]);
+      expect(listed.stats.total).toBe(1);
+      expect(listed.stats.totalSubmissions).toBe(2);
+    }
+  });
+
+  it("pin 3: a form of another community of the same organisation, or another organisation, is not found", async () => {
+    for (const s of all) {
+      for (const other of all.filter((o) => o !== s)) {
+        expect(await code(forms().getForm(s.scope, other.formId))).toBe("not_found");
+        expect(await code(forms().deleteForm(s.scope, other.formId))).toBe("not_found");
+        expect(
+          await code(forms().setStatus(s.scope, { formId: other.formId, action: "archive" })),
+        ).toBe("not_found");
+        expect(
+          await code(forms().duplicateForm(s.scope, { formId: other.formId, actorUserId: ACTOR })),
+        ).toBe("not_found");
+        expect(
+          await code(forms().publish(s.scope, { formId: other.formId, expectedRowVersion: 1 })),
+        ).toBe("not_found");
+      }
+      expect((await forms().getForm(s.scope, s.formId)).id).toBe(s.formId);
+    }
+    const rows = await direct<
+      { n: string }[]
+    >`select count(*)::text as n from app.forms where id = any(${all.map((s) => s.formId)}::uuid[])`;
+    expect(rows[0]!.n).toBe("3");
+  });
+
+  it("pin 4: the inbox lists, counts, reads and exports only the caller's rows", async () => {
+    for (const s of all) {
+      const list = await enquiries().list(s.scope, {});
+      expect(list.total).toBe(2);
+      expect(list.rows.map((r) => r.id).sort()).toEqual([s.adultId, s.childId].sort());
+      const summary = await enquiries().summary(s.scope);
+      expect(summary.total).toBe(2);
+      const recent = await enquiries().recent(s.scope, 10);
+      expect(recent.map((r) => r.id).sort()).toEqual([s.adultId, s.childId].sort());
+      const exported = await enquiries().export(s.scope, {});
+      expect(exported.rows.map((r) => r.id)).toEqual([s.adultId]);
+      expect(exported.leftOut).toBe(1);
+      for (const other of all.filter((o) => o !== s)) {
+        expect(await code(enquiries().get(s.scope, other.adultId))).toBe("not_found");
+      }
+      const byReference = await enquiries().list(s.scope, {
+        filters: { search: s.reference.toLowerCase() },
+      });
+      expect(byReference.rows.map((r) => r.id)).toEqual([s.adultId]);
+    }
+  });
+
+  it("pin 5: a delete by id in another scope removes nothing, with the same reference and token in both", async () => {
+    for (const s of all) {
+      for (const other of all.filter((o) => o !== s)) {
+        expect(await subsFor(adultRandom).deleteSubmission(s.scope, other.adultId)).toBe(false);
+        expect(await subsFor(adultRandom).deleteSubmission(s.scope, other.childId)).toBe(false);
+      }
+    }
+    const rows = await direct<{ n: string }[]>`
+      select count(*)::text as n from app.form_submissions
+      where id = any(${all.flatMap((s) => [s.adultId, s.childId])}::uuid[])
+    `;
+    expect(rows[0]!.n).toBe("6");
+  });
+
+  it("pin 5: linking a contact across scopes links nothing", async () => {
+    const link = subsFor(adultRandom);
+    for (const s of all) {
+      for (const other of all.filter((o) => o !== s)) {
+        expect(await link.linkContact(s.scope, other.adultId, randomUUID())).toBe(false);
+      }
+    }
+  });
+
+  it("pin 6: a child's key row is unreadable from any other community or organisation", async () => {
+    const reader = subsFor(childRandom);
+    for (const s of all) {
+      const own = await reader.readSubmissionKey(s.scope, s.childId);
+      expect(own).not.toBeNull();
+      for (const other of all.filter((o) => o !== s)) {
+        expect(await reader.readSubmissionKey(s.scope, other.childId)).toBeNull();
+      }
+    }
+  });
+
+  it("pin 7: the limiter, recipients and origins of one community are invisible and untouched from another", async () => {
+    const limiter = createFormsRateLimiter({ sql: app, now: clock.now });
+    // Same key hash in every scope: each counts on its own.
+    clock.set(NOW);
+    for (let i = 0; i < 10; i += 1) {
+      expect(await limiter.hit(o1c1.scope, FORMS_LIMITS.submit, KEY_HASH)).toBe(true);
+    }
+    expect(await limiter.hit(o1c1.scope, FORMS_LIMITS.submit, KEY_HASH)).toBe(false);
+    expect(await limiter.hit(o1c2.scope, FORMS_LIMITS.submit, KEY_HASH)).toBe(true);
+    expect(await limiter.hit(o2c1.scope, FORMS_LIMITS.submit, KEY_HASH)).toBe(true);
+
+    // A stale row of one community survives a later hit by another community of the same organisation.
+    clock.set(new Date(NOW.getTime() - 10 * 60_000));
+    const stale = new Uint8Array(32).fill(6);
+    expect(await limiter.hit(o1c2.scope, FORMS_LIMITS.submit, stale)).toBe(true);
+    clock.set(NOW);
+    expect(await limiter.hit(o1c1.scope, FORMS_LIMITS.submit, stale)).toBe(true);
+    const staleRows = await direct<{ n: string }[]>`
+      select count(*)::text as n from app.public_rate_limits
+      where community_id = ${o1c2.scope.communityId}::uuid and key_hash = ${Buffer.from(stale)}
+    `;
+    expect(staleRows[0]!.n).toBe("1");
+
+    // Recipients: each form keeps its own list, and another community's form id is refused.
+    const other = randomUUID();
+    await recipients().save(o1c2.scope, o1c2.formId, [other], NOW);
+    expect(await recipients().read(o1c1.scope, o1c1.formId)).toEqual([USER]);
+    expect(await recipients().read(o1c2.scope, o1c2.formId)).toEqual([other]);
+    expect(await recipients().read(o1c1.scope, o1c2.formId)).toEqual([]);
+    expect(await code(recipients().save(o1c1.scope, o1c2.formId, [USER], NOW))).toBe("not_found");
+    expect(await recipients().read(o1c2.scope, o1c2.formId)).toEqual([other]);
+
+    // Origins: the same address in every community, saved and checked separately.
+    await origins().save(o1c1.scope, [SHARED_ORIGIN, "https://only-one.example.org"], NOW);
+    expect(await origins().read(o1c1.scope)).toEqual([
+      "https://only-one.example.org",
+      SHARED_ORIGIN,
+    ]);
+    expect(await origins().read(o1c2.scope)).toEqual([SHARED_ORIGIN]);
+    expect(await origins().read(o2c1.scope)).toEqual([SHARED_ORIGIN]);
+    expect(await origins().isAllowed(o1c2.scope, "https://only-one.example.org")).toBe(false);
+    expect(await origins().isAllowed(o1c1.scope, "https://only-one.example.org")).toBe(true);
+    await origins().save(o1c1.scope, [SHARED_ORIGIN], NOW);
+    expect(await origins().read(o1c2.scope)).toEqual([SHARED_ORIGIN]);
+  });
+
+  it("the ready-made install in one scope creates nothing in another", async () => {
+    const own = await makeScope(direct);
+    const before = await forms().listForms(o1c1.scope);
+    await forms().installReadyMade(own, { actorUserId: ACTOR });
+    expect(await forms().listForms(o1c1.scope)).toEqual(before);
+    expect((await forms().listForms(own)).forms).toHaveLength(2);
+  });
+});

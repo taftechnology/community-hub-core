@@ -1,0 +1,126 @@
+import { describe, expect, it } from "vitest";
+
+import {
+  FORM_FIELD_TYPES,
+  formSubmitBody,
+  formSubmitResponse,
+  publicFormField,
+  publicFormSchema,
+  publicFormSchemaQuery,
+} from "./forms.js";
+
+const community = "00000000-0000-4000-8000-0000000000aa";
+const token = "00000000-0000-4000-8000-0000000000bb";
+const fieldKey = "00000000-0000-4000-8000-000000000001";
+
+const goodBody = {
+  community,
+  form: "contact",
+  version: 3,
+  token,
+  turnstile_token: "synthetic-token",
+  under_18: false,
+  answers: { [fieldKey]: "hello" },
+};
+
+describe("formSubmitBody", () => {
+  it("accepts a well-formed body", () => {
+    expect(formSubmitBody.parse(goodBody)).toEqual(goodBody);
+  });
+
+  it("refuses an unknown key", () => {
+    expect(formSubmitBody.safeParse({ ...goodBody, extra: 1 }).success).toBe(false);
+  });
+
+  it.each([
+    ["community not a uuid", { community: "nope" }],
+    ["slug with capitals", { form: "Contact" }],
+    ["slug over 80", { form: "a".repeat(81) }],
+    ["version zero", { version: 0 }],
+    ["version a string", { version: "3" }],
+    ["token not a uuid", { token: "abc" }],
+    ["empty turnstile token", { turnstile_token: "" }],
+    ["turnstile token over 2048", { turnstile_token: "a".repeat(2049) }],
+    ["under_18 a string", { under_18: "false" }],
+    ["answers an array", { answers: [] }],
+    ["answers missing", { answers: undefined }],
+  ])("refuses %s", (_name, over) => {
+    expect(formSubmitBody.safeParse({ ...goodBody, ...over }).success).toBe(false);
+  });
+
+  it("requires under_18 to be present, so a missing one is a bare 400 at the gate", () => {
+    const rest: Record<string, unknown> = { ...goodBody };
+    delete rest["under_18"];
+    expect(formSubmitBody.safeParse(rest).success).toBe(false);
+  });
+});
+
+describe("formSubmitResponse", () => {
+  it("is a reference and nothing else", () => {
+    expect(formSubmitResponse.parse({ reference: "20261215-K7QX2M" })).toEqual({
+      reference: "20261215-K7QX2M",
+    });
+    expect(formSubmitResponse.safeParse({ reference: "20261215-K7QX2M", id: "x" }).success).toBe(
+      false,
+    );
+    expect(formSubmitResponse.safeParse({ reference: "20261215-k7qx2m" }).success).toBe(false);
+    expect(formSubmitResponse.safeParse({ reference: "20261215-K7QX2I" }).success).toBe(false);
+  });
+});
+
+describe("publicFormSchemaQuery", () => {
+  it("takes a community uuid and a slug", () => {
+    expect(publicFormSchemaQuery.safeParse({ community, form: "contact" }).success).toBe(true);
+    expect(
+      publicFormSchemaQuery.safeParse({ community, form: "contact", extra: "x" }).success,
+    ).toBe(false);
+    expect(publicFormSchemaQuery.safeParse({ community: "x", form: "contact" }).success).toBe(
+      false,
+    );
+  });
+});
+
+describe("publicFormSchema", () => {
+  const item = { key: fieldKey, type: "text", label: "Question", required: true, width: "full" };
+  const schema = {
+    form: { slug: "contact", title: "Contact Us", description: null },
+    version: 1,
+    asks_under_18: true,
+    confirmation_message: "Thanks.",
+    fields: [
+      item,
+      {
+        key: "00000000-0000-4000-8000-000000000002",
+        type: "section",
+        label: "Group",
+        required: false,
+        width: "full",
+        layout: { columns: 2, tabletColumns: 2, mobileColumns: 1, direction: "row" },
+        fields: [item],
+      },
+    ],
+  };
+
+  it("accepts the projection, including a section that holds fields", () => {
+    expect(publicFormSchema.safeParse(schema).success).toBe(true);
+  });
+
+  it("pin 85: refuses a field that carries a classification, a mapping or a dateKind", () => {
+    for (const extra of [
+      { classification: "restricted" },
+      { mapping: "email" },
+      { dateKind: "date_of_birth" },
+    ]) {
+      expect(publicFormField.safeParse({ ...item, ...extra }).success).toBe(false);
+    }
+  });
+
+  it("refuses recipients, settings or any other key at the top", () => {
+    expect(publicFormSchema.safeParse({ ...schema, recipients: [] }).success).toBe(false);
+    expect(publicFormSchema.safeParse({ ...schema, asks_under_18: false }).success).toBe(false);
+  });
+
+  it("lists the thirteen field types", () => {
+    expect(FORM_FIELD_TYPES).toHaveLength(13);
+  });
+});

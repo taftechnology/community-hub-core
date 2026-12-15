@@ -10,6 +10,8 @@ import {
   type Surface,
   type BillingMarking,
   type RouteContext,
+  PUBLIC_FORMS_SCHEMA,
+  PUBLIC_FORMS_SUBMIT,
 } from "./gate.js";
 
 const HOSTS = {
@@ -780,6 +782,149 @@ describe("assertRoutes", () => {
         },
       ]),
     ).not.toThrow();
+  });
+
+  describe("public form preflight", () => {
+    function formsGate() {
+      const handle = vi.fn(() => new Response("handled"));
+      const gate = createGate({
+        hostnames: HOSTS,
+        routes: [
+          {
+            method: "POST",
+            pattern: PUBLIC_FORMS_SUBMIT,
+            surface: "tenant",
+            billing: "exempt",
+            largeBody: "forms",
+            handle,
+          },
+          {
+            method: "GET",
+            pattern: PUBLIC_FORMS_SCHEMA,
+            surface: "tenant",
+            billing: "exempt",
+            handle,
+          },
+          {
+            method: "POST",
+            pattern: "/v1/access/grants",
+            surface: "tenant",
+            billing: "write",
+            handle,
+          },
+        ],
+        info: () => undefined,
+      });
+      return { gate, handle };
+    }
+
+    function preflight(
+      gate: ReturnType<typeof formsGate>["gate"],
+      host: string,
+      path: string,
+      origin?: string,
+    ) {
+      const headers = new Headers({ "x-community-hub-hostname": host });
+      if (origin !== undefined) {
+        headers.set("origin", origin);
+      }
+      return gate({
+        request: new Request(`https://api.test${path}`, { method: "OPTIONS", headers }),
+        remoteAddress: "10.0.0.8",
+      });
+    }
+
+    it("pin 38: answers the two public paths on the api hostname with the echoed origin and no credentials", async () => {
+      const { gate, handle } = formsGate();
+      for (const path of [PUBLIC_FORMS_SCHEMA, PUBLIC_FORMS_SUBMIT]) {
+        const response = await preflight(gate, HOSTS.api, path, "https://parish.example.org");
+        expect(response.status).toBe(204);
+        expect(await response.text()).toBe("");
+        expect(response.headers.get("access-control-allow-origin")).toBe(
+          "https://parish.example.org",
+        );
+        expect(response.headers.get("access-control-allow-methods")).toBe("GET, POST, OPTIONS");
+        expect(response.headers.get("access-control-allow-headers")).toBe("content-type");
+        expect(response.headers.get("access-control-max-age")).toBe("600");
+        expect(response.headers.get("vary")).toBe("origin");
+        expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+      }
+      expect(handle).not.toHaveBeenCalled();
+    });
+
+    it("pin 38: a preflight with no Origin carries no allow-origin", async () => {
+      const { gate } = formsGate();
+      const response = await preflight(gate, HOSTS.api, PUBLIC_FORMS_SUBMIT);
+      expect(response.status).toBe(204);
+      expect(response.headers.get("access-control-allow-origin")).toBeNull();
+    });
+
+    it("pin 38: every other path, and the auth hostname, keeps the bare 204", async () => {
+      const { gate } = formsGate();
+      const others: Array<[string, string]> = [
+        [HOSTS.api, "/v1/access/grants"],
+        [HOSTS.api, "/v1/public/forms/other"],
+        [HOSTS.api, "/v1/public/giving/checkouts"],
+        [HOSTS.auth, PUBLIC_FORMS_SUBMIT],
+      ];
+      for (const [host, path] of others) {
+        const response = await preflight(gate, host, path, "https://parish.example.org");
+        expect(response.status, path).toBe(204);
+        expect(
+          [...response.headers.keys()].filter((key) => key.startsWith("access-control")),
+        ).toEqual([]);
+        expect(response.headers.get("vary")).toBeNull();
+      }
+    });
+  });
+
+  it('accepts largeBody: "forms" only on POST of the public submit path and the two staff save paths', () => {
+    const handle = () => new Response(null, { status: 204 });
+    expect(() =>
+      assertRoutes([
+        {
+          method: "POST",
+          pattern: PUBLIC_FORMS_SUBMIT,
+          surface: "tenant",
+          billing: "exempt",
+          largeBody: "forms",
+          handle,
+        },
+      ]),
+    ).not.toThrow();
+    for (const pattern of ["/v1/forms/create", "/v1/forms/save-draft"]) {
+      expect(() =>
+        assertRoutes([
+          {
+            method: "POST",
+            pattern,
+            surface: "tenant",
+            billing: "write",
+            largeBody: "forms",
+            handle,
+          },
+        ]),
+      ).not.toThrow();
+      // Never on the ops surface.
+      expect(() =>
+        assertRoutes([
+          { method: "POST", pattern, surface: "ops", billing: "write", largeBody: "forms", handle },
+        ]),
+      ).toThrow(RoutesRejected);
+    }
+    for (const [method, pattern] of [
+      ["GET", PUBLIC_FORMS_SUBMIT],
+      ["POST", PUBLIC_FORMS_SCHEMA],
+      ["POST", "/v1/forms/publish"],
+      ["POST", "/v1/forms/list"],
+      ["POST", "/v1/giving/campaigns/create"],
+    ] as const) {
+      expect(() =>
+        assertRoutes([
+          { method, pattern, surface: "tenant", billing: "exempt", largeBody: "forms", handle },
+        ]),
+      ).toThrow(RoutesRejected);
+    }
   });
 
   it('accepts largeBody: "giving" only on POST create and update of /v1/giving/campaigns, on the tenant surface', () => {

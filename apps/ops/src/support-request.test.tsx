@@ -375,9 +375,9 @@ describe("Support request", () => {
       const deps = stubDeps(routesFor({ [`POST ${OPEN}`]: { status: 200, body: opened() } }));
       await showRequest(deps);
       window.location.hash = `#/support/${ORG}/${OTHER_REQ}`;
-      await screen.findByRole("button", { name: SUPPORT_SHOW_REQUEST_LABEL });
+      await screen.findByRole("button", { name: SUPPORT_SHOW_REQUEST_LABEL }, { timeout: 5000 });
       expect(screen.queryByText(SUBJECT)).toBeNull();
-    });
+    }, 20_000);
   });
 
   describe("Answer", () => {

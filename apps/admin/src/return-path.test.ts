@@ -17,12 +17,16 @@ afterEach(() => {
 });
 
 describe("isSafeReturnPath", () => {
-  it.each(["/contacts", `/groups/${UUID}`, "/settings/security", "/engagement/events"])(
-    "accepts %s",
-    (path) => {
-      expect(isSafeReturnPath(path)).toBe(true);
-    },
-  );
+  it.each([
+    "/contacts",
+    `/groups/${UUID}`,
+    "/settings/security",
+    "/engagement/events",
+    "/forms",
+    "/enquiries",
+  ])("accepts %s", (path) => {
+    expect(isSafeReturnPath(path)).toBe(true);
+  });
 
   it.each([
     ["a protocol-relative address", "//evil.example"],

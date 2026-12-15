@@ -34,6 +34,10 @@ export type PeopleAccess = {
     "giving.refund"?: boolean;
     "giving.export"?: boolean;
     "giving.settings"?: boolean;
+    // The Forms keys: absent means not granted.
+    "forms.manage"?: boolean;
+    "enquiries.view"?: boolean;
+    "enquiries.export"?: boolean;
   };
   entitlements: {
     "people.directory": boolean;
@@ -42,6 +46,8 @@ export type PeopleAccess = {
     "groups.basic"?: boolean;
     // Absent means the plan does not include Giving.
     "module.giving"?: boolean;
+    // Absent means the plan does not include Forms.
+    "module.forms"?: boolean;
   };
   // The caller's own user id, as the service answers it, so a list can tell which row is theirs.
   // Null when it is missing: whatever needs it then stays hidden. It is never written to the
@@ -84,6 +90,9 @@ export const defaultAccess: PeopleAccess = {
     "giving.refund": false,
     "giving.export": false,
     "giving.settings": false,
+    "forms.manage": false,
+    "enquiries.view": false,
+    "enquiries.export": false,
   },
   entitlements: {
     "people.directory": false,
@@ -91,6 +100,7 @@ export const defaultAccess: PeopleAccess = {
     "module.engagement": false,
     "groups.basic": false,
     "module.giving": false,
+    "module.forms": false,
   },
   userId: null,
   roles: {
@@ -149,6 +159,9 @@ export function parseAccess(value: unknown): PeopleAccess {
       "giving.refund": perms["giving.refund"] === true,
       "giving.export": perms["giving.export"] === true,
       "giving.settings": perms["giving.settings"] === true,
+      "forms.manage": perms["forms.manage"] === true,
+      "enquiries.view": perms["enquiries.view"] === true,
+      "enquiries.export": perms["enquiries.export"] === true,
     },
     entitlements: {
       "people.directory": ents["people.directory"] === true,
@@ -156,6 +169,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "module.engagement": ents["module.engagement"] === true,
       "groups.basic": ents["groups.basic"] === true,
       "module.giving": ents["module.giving"] === true,
+      "module.forms": ents["module.forms"] === true,
     },
     roles: {
       communityAdmin: roles.communityAdmin === true,

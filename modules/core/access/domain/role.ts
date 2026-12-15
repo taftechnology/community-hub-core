@@ -46,6 +46,9 @@ export const CATALOGUE_PERMISSIONS = [
   "giving.refund",
   "giving.export",
   "giving.settings",
+  "forms.manage",
+  "enquiries.view",
+  "enquiries.export",
 ] as const;
 
 const KEY = /^[a-z][a-z0-9_]{1,31}$/;

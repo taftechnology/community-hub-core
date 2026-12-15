@@ -72,6 +72,19 @@ describe("the stack refuses names that are not .localhost", () => {
     expect(env.BILLING_SECRET_ARN).toMatch(/:000000000000:secret:.+-billing-[A-Za-z0-9]{6}$/);
   });
 
+  it("gives the public routes a limiter key of 32 bytes, a secret and the mail switch off", () => {
+    const { env } = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
+    expect(env.PUBLIC_RATE_LIMIT_KEY).toHaveLength(32);
+    expect(env.TURNSTILE_SECRET?.length ?? 0).toBeGreaterThan(8);
+    expect(env.FORM_MAIL_ENABLED).toBe(false);
+    const again = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
+    expect(
+      Buffer.from(again.env.PUBLIC_RATE_LIMIT_KEY ?? []).equals(
+        Buffer.from(env.PUBLIC_RATE_LIMIT_KEY ?? []),
+      ),
+    ).toBe(false);
+  });
+
   it("gives a proof inbox domain that the API's own validator accepts", () => {
     const { env } = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
     const domain = env.PROOF_INBOX_DOMAIN;

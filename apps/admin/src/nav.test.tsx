@@ -527,3 +527,62 @@ describe("AdminNav Groups item", () => {
     expect(screen.queryByRole("link", { name: "All Contacts" })).toBeNull();
   });
 });
+
+describe("AdminNav: Enquiries and Forms (pin 86)", () => {
+  function links(): string[] {
+    return screen.queryAllByRole("link").map((link) => link.textContent ?? "");
+  }
+
+  it("shows Enquiries under Dashboard and Forms in its frozen place for a person who holds both", () => {
+    renderNav({
+      permissions: { "forms.manage": true, "enquiries.view": true },
+      entitlements: { "module.forms": true },
+    });
+    const shown = links();
+    expect(shown).toContain("Enquiries");
+    expect(shown).toContain("Forms");
+    expect(shown.indexOf("Dashboard")).toBeLessThan(shown.indexOf("Enquiries"));
+    expect(screen.getByRole("link", { name: "Enquiries" }).getAttribute("href")).toBe("/enquiries");
+    expect(screen.getByRole("link", { name: "Forms" }).getAttribute("href")).toBe("/forms");
+  });
+
+  it("hides Forms without forms.manage and Enquiries without enquiries.view", () => {
+    renderNav({
+      permissions: { "enquiries.view": true },
+      entitlements: { "module.forms": true },
+    });
+    expect(links()).toContain("Enquiries");
+    expect(links()).not.toContain("Forms");
+    cleanup();
+    renderNav({
+      permissions: { "forms.manage": true },
+      entitlements: { "module.forms": true },
+    });
+    expect(links()).toContain("Forms");
+    expect(links()).not.toContain("Enquiries");
+  });
+
+  it("shows neither without a forms permission, even when the community has module.forms", () => {
+    renderNav({ entitlements: { "module.forms": true } });
+    expect(links()).not.toContain("Forms");
+    expect(links()).not.toContain("Enquiries");
+  });
+
+  it("still lists them for a permission holder in an unentitled community: the page shows the upgrade prompt", () => {
+    renderNav({
+      permissions: { "forms.manage": true, "enquiries.view": true },
+      entitlements: { "module.forms": false },
+    });
+    expect(links()).toContain("Forms");
+    expect(links()).toContain("Enquiries");
+  });
+
+  it("marks Forms active on /forms and Enquiries on /enquiries", () => {
+    const items = [
+      { id: "enquiries", label: "Enquiries", href: "/enquiries" },
+      { id: "forms", label: "Forms", href: "/forms" },
+    ];
+    expect(findActiveId(items, [], "/forms")).toBe("forms");
+    expect(findActiveId(items, [], "/enquiries")).toBe("enquiries");
+  });
+});

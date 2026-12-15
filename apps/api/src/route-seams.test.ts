@@ -130,6 +130,53 @@ describe("event routes in the production table", () => {
   });
 });
 
+describe("forms staff routes in the production table", () => {
+  it("pin 90: the twelve staff forms routes are POST tenant routes, four reads and eight writes, with no id or path parameter", () => {
+    const routes = productionRoutes(serviceEnv(), pem).filter((r) =>
+      r.pattern.startsWith("/v1/forms/"),
+    );
+    expect(routes.map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`)).toEqual([
+      "POST /v1/forms/list tenant read",
+      "POST /v1/forms/get tenant read",
+      "POST /v1/forms/create tenant write",
+      "POST /v1/forms/save-draft tenant write",
+      "POST /v1/forms/publish tenant write",
+      "POST /v1/forms/set-status tenant write",
+      "POST /v1/forms/duplicate tenant write",
+      "POST /v1/forms/delete tenant write",
+      "POST /v1/forms/recipient-candidates tenant read",
+      "POST /v1/forms/origins/get tenant read",
+      "POST /v1/forms/origins/save tenant write",
+      "POST /v1/forms/install-ready-made tenant write",
+    ]);
+    for (const route of routes) {
+      expect(route.method, route.pattern).toBe("POST");
+      expect(route.pattern, route.pattern).not.toMatch(/[:{}]|[0-9a-f]{8}-/);
+    }
+  });
+});
+
+describe("enquiries routes in the production table", () => {
+  it("pin 90: the seven enquiries routes are POST tenant routes, six reads and one write, with no id or path parameter", () => {
+    const routes = productionRoutes(serviceEnv(), pem).filter((r) =>
+      r.pattern.startsWith("/v1/enquiries/"),
+    );
+    expect(routes.map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`)).toEqual([
+      "POST /v1/enquiries/list tenant read",
+      "POST /v1/enquiries/summary tenant read",
+      "POST /v1/enquiries/recent tenant read",
+      "POST /v1/enquiries/get tenant read",
+      "POST /v1/enquiries/export tenant read",
+      "POST /v1/enquiries/delete tenant write",
+      "POST /v1/enquiries/child-field/view tenant read",
+    ]);
+    for (const route of routes) {
+      expect(route.method, route.pattern).toBe("POST");
+      expect(route.pattern, route.pattern).not.toMatch(/[:{}]|[0-9a-f]{8}-/);
+    }
+  });
+});
+
 describe("buildRoutes", () => {
   it("holds the production list in the same order, with the static routes last", () => {
     const env = serviceEnv();

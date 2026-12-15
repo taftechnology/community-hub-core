@@ -20,7 +20,9 @@ export type MessageKind = "sign-in" | "invitation";
 export type SinkRecord =
   | { kind: "otp"; to: string; code: string; at: Date }
   | { kind: "invitation"; to: string; link: string; at: Date }
-  | { kind: "notice"; to: string; at: Date };
+  | { kind: "notice"; to: string; at: Date }
+  | { kind: "form_notice"; to: string; at: Date }
+  | { kind: "form_confirmation"; to: string; at: Date };
 
 /**
  * The local target's inbox: the rehearsal's own mail sink, read in the same process. Nothing is
