@@ -181,6 +181,8 @@ export type FakeSchedule = {
   id: string;
   subscriptionId: string;
   chManaged: boolean;
+  // Stripe's status; absent is `active`.
+  status?: string;
   phases: SchedulePhase[];
 };
 
@@ -204,6 +206,8 @@ export class FakeStripe {
   failNext = new Map<string, BillingUnavailable>();
   // The next schedule update is refused as if the phase had already begun.
   refuseNextScheduleUpdate = false;
+  // Runs just before the named method does its work (for races: something else happens first).
+  readonly before = new Map<string, () => Promise<void>>();
   now = (): Date => new Date();
   private counter = 0;
   private readonly byKey = new Map<string, unknown>();
@@ -269,6 +273,7 @@ export class FakeStripe {
     return {
       id: schedule.id,
       chManaged: schedule.chManaged,
+      status: schedule.status ?? "active",
       phases: schedule.phases.map((phase) => ({
         startDate: phase.startDate,
         endDate: phase.endDate,
@@ -424,6 +429,7 @@ export class FakeStripe {
     },
     createScheduleFromSubscription: async (input: CreateScheduleInput): Promise<StripeSchedule> => {
       this.maybeFail("createScheduleFromSubscription");
+      await this.before.get("createScheduleFromSubscription")?.();
       const sub = this.subscriptions.get(input.subscriptionId);
       if (sub === undefined) {
         throw new BillingUnavailable("STRIPE_INVALID_REQUEST");
@@ -458,6 +464,7 @@ export class FakeStripe {
     },
     updateSchedulePhases: async (input: UpdateSchedulePhasesInput): Promise<StripeSchedule> => {
       this.maybeFail("updateSchedulePhases");
+      await this.before.get("updateSchedulePhases")?.();
       const schedule = this.scheduleOf(input.scheduleId);
       if (!this.ours(schedule, input.recordedScheduleId)) {
         throw new BillingUnavailable("STRIPE_SCHEDULE_FOREIGN");

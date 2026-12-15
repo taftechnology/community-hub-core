@@ -262,6 +262,9 @@ export interface StripeSchedule {
   readonly id: string;
   // True when the schedule's metadata carries Community Hub's `ch_managed` marker.
   readonly chManaged: boolean;
+  // Stripe's schedule status: `not_started`, `active`, `completed`, `released` or `canceled`. Absent
+  // is the same as unknown.
+  readonly status?: string;
   // Each phase's first item Price and discount coupon are read back so a caller can tell which
   // phase is current and what it holds. Absent is the same as none.
   readonly phases: readonly {

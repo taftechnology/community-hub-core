@@ -67,6 +67,20 @@ describe("special pricing and the setup fee override against Postgres", () => {
     await h.stop();
   });
 
+  // Waits until some statement is blocked on a lock, so a race is set up for certain.
+  async function waitForLockWaiter(): Promise<void> {
+    for (let i = 0; i < 200; i += 1) {
+      const rows = await h.direct<{ n: number }[]>`
+        select count(*)::int as n from pg_locks where not granted
+      `;
+      if ((rows[0]?.n ?? 0) > 0) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error("nothing waited for the lock");
+  }
+
   async function eventsFor(action: string, orgId: string) {
     return (await h.events(action, admin.userId)).filter((e) => e.target_organisation_id === orgId);
   }
@@ -529,6 +543,52 @@ describe("special pricing and the setup fee override against Postgres", () => {
       expect(answer.json()).toEqual({ error: "already_started" });
       expect(h.stripe.calls).toEqual([]);
       expect((await h.specialPrices(org))[0]?.state).toBe("scheduled");
+    });
+
+    it("answers 'already started' for a schedule that is no longer active", async () => {
+      const org = await h.newOrganisation("cancel-status", { subscription: {} });
+      await h.write(
+        admin,
+        SET,
+        setBody(org, { kind: "custom_price", percentOff: null, amountMinor: 15000 }),
+      );
+      (await h.scheduleOf(org))!.status = "released";
+      h.stripe.calls = [];
+      const answer = await h.write(admin, CANCEL, { organisationId: org });
+      expect(answer.json()).toEqual({ error: "already_started" });
+      expect(h.stripe.calls).toEqual([]);
+      expect((await h.specialPrices(org))[0]?.state).toBe("scheduled");
+    });
+
+    it("answers 'already started' once the recorded start has passed", async () => {
+      const org = await h.newOrganisation("cancel-recorded", { subscription: {} });
+      await h.write(admin, SET, setBody(org));
+      await h.direct`
+        update platform.special_prices set starts_at = ${new Date(h.clock.now.getTime() - 1000)}
+        where organisation_id = ${org}::uuid
+      `;
+      h.stripe.calls = [];
+      const answer = await h.write(admin, CANCEL, { organisationId: org });
+      expect(answer.json()).toEqual({ error: "already_started" });
+      expect(h.stripe.calls).toEqual([]);
+    });
+
+    it("takes the account lock and reads the state again, so a cancel that waited sees what changed", async () => {
+      const org = await h.newOrganisation("cancel-lock", { subscription: {} });
+      await h.write(admin, SET, setBody(org));
+      h.stripe.calls = [];
+      let answer: Promise<{ status: number; json(): unknown }> | undefined;
+      const holder = h.openDirect();
+      await holder.begin(async (tx) => {
+        await tx`select 1 from platform.billing_accounts where organisation_id = ${org}::uuid for update`;
+        answer = h.write(admin, CANCEL, { organisationId: org });
+        await waitForLockWaiter();
+        await tx`update platform.special_prices set state = 'active' where organisation_id = ${org}::uuid`;
+      });
+      await holder.end({ timeout: 1 });
+      const result = await answer!;
+      expect(result.json()).toEqual({ error: "already_started" });
+      expect(h.stripe.calls).toEqual([]);
     });
 
     it("a schedule whose later phase has begun is not edited", async () => {

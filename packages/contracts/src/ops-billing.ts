@@ -188,6 +188,7 @@ export const OPS_SPECIAL_PRICING_ERROR_CODES = [
   "no_billing_contact",
   "mail_unavailable",
   "mail_claimed",
+  "notice_in_progress",
   "stripe_unavailable",
   "stripe_schedule_foreign",
   "stripe_discount_foreign",

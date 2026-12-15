@@ -143,6 +143,23 @@ export function checkSubscription(
   };
 }
 
+// True when the change has begun as far as Stripe shows: the schedule is no longer active, or a
+// phase after the first (or any phase on the new Price) has started.
+export function newPhaseHasBegun(
+  schedule: StripeSchedule,
+  now: Date,
+  newPriceId: string | null,
+): boolean {
+  if (schedule.status !== undefined && schedule.status !== "active") {
+    return true;
+  }
+  return schedule.phases.some(
+    (phase, index) =>
+      phase.startDate.getTime() <= now.getTime() &&
+      (index >= 1 || (newPriceId !== null && phase.priceId === newPriceId)),
+  );
+}
+
 // The start of the phase that is current now.
 export function currentPhaseStart(schedule: StripeSchedule, now: Date): Date {
   const started = schedule.phases.filter((phase) => phase.startDate.getTime() <= now.getTime());

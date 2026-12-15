@@ -33,6 +33,7 @@ import {
   type PlanKey,
   type StripeFailureCode,
   SEND_CLAIM_STALE_MS,
+  newPhaseHasBegun,
 } from "./schedule-support.js";
 import { lockAccount, readOpenSpecialPrice } from "./special-pricing.js";
 
@@ -61,6 +62,7 @@ export type PriceMoveError =
   | "not_run_operator"
   | "nothing_to_move"
   | "mail_claimed"
+  | "notice_in_progress"
   | "unavailable"
   | SkipReason
   | BillingNoticeErrorCode
@@ -330,6 +332,34 @@ export type MoveOutcome =
   | { readonly kind: "failed"; readonly error: PriceMoveError }
   | { readonly kind: "busy" };
 
+// Releases a schedule this caller wrote for a move that was cancelled in the meantime, and clears
+// the id recorded on the billing account. Its phase has not begun (the start is at least 30 days
+// out), so releasing leaves the subscription as it was.
+async function dropWrittenSchedule(
+  deps: PriceMoveDeps,
+  move: PriceMoveRecord,
+  scheduleId: string,
+): Promise<void> {
+  try {
+    await deps.stripe.releaseSchedule(
+      scheduleId,
+      move.id,
+      `release:${scheduleId}:${move.id}`,
+      scheduleId,
+    );
+  } catch (thrown) {
+    if (stripeFailureOf(thrown) === null) {
+      throw thrown;
+    }
+    // Stripe did not answer: the id stays recorded, so the next change finds and replaces it.
+    return;
+  }
+  await deps.sql`
+    update platform.billing_accounts set stripe_schedule_id = null
+    where organisation_id = ${move.organisationId}::uuid and stripe_schedule_id = ${scheduleId}
+  `;
+}
+
 /**
  * Carries one move as far as it will go: claim the send, send the notice, record it, write the
  * Stripe schedule, record `scheduled` with Stripe's own start date. A retry picks up where the move
@@ -508,6 +538,19 @@ export async function advanceMove(
     noticeSentAt = deps.now;
   }
 
+  // Read again under the billing account lock just before Stripe is written: a cancel may have
+  // taken the move while the notice was being sent.
+  const stillOpen = await transact(deps.sql, async (tx) => {
+    if (!(await lockAccount(tx, move.organisationId))) {
+      return false;
+    }
+    const fresh = await readPriceMoveById(tx, move.id);
+    return fresh !== null && (fresh.state === "noticing" || fresh.state === "noticed");
+  });
+  if (!stillOpen) {
+    return { kind: "failed", error: "not_open" };
+  }
+
   const found = firstBillingDateAfter(
     checked.anchor,
     checked.currentPeriodEnd,
@@ -559,12 +602,18 @@ export async function advanceMove(
     await setFailure(deps.sql, move.id, code, { releaseClaim: false });
     return { kind: "failed", error: code };
   }
-  await deps.sql`
+  const recordedScheduled = await deps.sql<{ id: string }[]>`
     update platform.price_moves
     set state = 'scheduled', starts_on = ${startsOn}::date, stripe_schedule_id = ${scheduleId},
         failure_code = null, send_claimed_at = null
     where id = ${move.id}::uuid and state in ('noticing', 'noticed')
+    returning id
   `;
+  if (recordedScheduled.length === 0) {
+    // A cancel took the move after the re-read: the schedule just written must not stay.
+    await dropWrittenSchedule(deps, move, scheduleId);
+    return { kind: "failed", error: "not_open" };
+  }
   return { kind: "scheduled", startsOn };
 }
 
@@ -692,8 +741,7 @@ async function undoSchedule(
     if (!schedule.chManaged && schedule.id !== account.stripeScheduleId) {
       return { ok: false, error: "stripe_schedule_foreign" };
     }
-    const later = schedule.phases[1];
-    if (later !== undefined && later.startDate.getTime() <= deps.now.getTime()) {
+    if (newPhaseHasBegun(schedule, deps.now, move.toStripePriceId)) {
       return { ok: false, error: "already_started" };
     }
     const first = schedule.phases[0];
@@ -746,45 +794,77 @@ async function undoSchedule(
   }
 }
 
+const OPEN_MOVE_STATES: ReadonlySet<string> = new Set([
+  "queued",
+  "noticing",
+  "noticed",
+  "scheduled",
+]);
+
+// Takes the billing account lock and reads the move again under it, so a cancel never acts on a
+// state another caller has moved on from. A move whose notice is being sent right now is refused:
+// the client would be told of a change this cancel then undoes before the notice is recorded.
 async function cancelMove(
   deps: PriceMoveDeps,
   move: PriceMoveRecord,
 ): Promise<PriceMoveResult<{ noticeSent: boolean }>> {
-  const account = await readAccount(deps.sql as Sql, move.organisationId);
-  if (account === null) {
-    return { ok: false, error: "not_found" };
-  }
-  if (move.stripeScheduleId !== null || move.state === "scheduled") {
-    const undone = await undoSchedule(deps, move, account);
-    if (!undone.ok) {
-      if (undone.error === "already_started") {
-        // Left alone, and not tried again by a run's cancel.
-        await deps.sql`
-          update platform.price_moves set failure_code = 'already_started'
-          where id = ${move.id}::uuid and state in ('queued', 'noticing', 'noticed', 'scheduled')
-        `;
-      }
-      return undone;
+  const staleBefore = new Date(deps.now.getTime() - SEND_CLAIM_STALE_MS);
+  const outcome = await transact(deps.sql, async (tx) => {
+    if (!(await lockAccount(tx, move.organisationId))) {
+      return { ok: false as const, error: "not_found" as const };
     }
-  }
-  const done = await deps.sql<{ id: string }[]>`
-    update platform.price_moves
-    set state = 'cancelled', cancelled_by = ${deps.operatorUserId}::uuid,
-        cancelled_at = ${deps.now}, send_claimed_at = null
-    where id = ${move.id}::uuid and state in ('queued', 'noticing', 'noticed', 'scheduled')
-    returning id
-  `;
-  if (done.length === 0) {
-    return { ok: false, error: "already_started" };
+    const fresh = await readPriceMoveById(tx, move.id);
+    if (fresh === null || !OPEN_MOVE_STATES.has(fresh.state)) {
+      return { ok: false as const, error: "not_open" as const };
+    }
+    if (
+      fresh.state === "noticing" &&
+      fresh.sendClaimedAt !== null &&
+      fresh.sendClaimedAt.getTime() >= staleBefore.getTime()
+    ) {
+      return { ok: false as const, error: "notice_in_progress" as const };
+    }
+    const inner: PriceMoveDeps = { ...deps, sql: tx };
+    const account = await readAccount(tx as unknown as Sql, fresh.organisationId);
+    if (account === null) {
+      return { ok: false as const, error: "not_found" as const };
+    }
+    if (fresh.stripeScheduleId !== null || fresh.state === "scheduled") {
+      const undone = await undoSchedule(inner, fresh, account);
+      if (!undone.ok) {
+        if (undone.error === "already_started") {
+          // Left alone, and not tried again by a run's cancel.
+          await tx`
+            update platform.price_moves set failure_code = 'already_started'
+            where id = ${fresh.id}::uuid and state in ('queued', 'noticing', 'noticed', 'scheduled')
+          `;
+        }
+        return { ok: false as const, error: undone.error };
+      }
+    }
+    const done = await tx<{ id: string }[]>`
+      update platform.price_moves
+      set state = 'cancelled', cancelled_by = ${deps.operatorUserId}::uuid,
+          cancelled_at = ${deps.now}, send_claimed_at = null
+      where id = ${fresh.id}::uuid and state in ('queued', 'noticing', 'noticed', 'scheduled')
+      returning id
+    `;
+    if (done.length === 0) {
+      return { ok: false as const, error: "already_started" as const };
+    }
+    return { ok: true as const, noticeSentAt: fresh.noticeSentAt, planKey: fresh.planKey };
+  });
+  if (!outcome.ok) {
+    return { ok: false, error: outcome.error };
   }
   // The client was told only if the notice went out. The short email follows the cancel and never
   // undoes it.
   let noticeSent = false;
-  if (move.noticeSentAt !== null) {
+  if (outcome.noticeSentAt !== null) {
     try {
       const context = await loadBillingContext(deps.sql, move.organisationId);
       await deps.notices.priceMoveCancelled(move.organisationId, {
-        planName: planName(context?.planKey ?? move.planKey),
+        planName: planName(context?.planKey ?? outcome.planKey),
       });
       noticeSent = true;
     } catch {

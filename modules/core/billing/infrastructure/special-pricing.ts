@@ -35,6 +35,7 @@ import {
   transact,
   type StripeFailureCode,
   SEND_CLAIM_STALE_MS,
+  newPhaseHasBegun,
 } from "./schedule-support.js";
 import { productFor } from "./stripe-products.js";
 
@@ -615,6 +616,20 @@ export async function cancelSpecialPrice(
   deps: SpecialPricingDeps,
   input: { organisationId: string },
 ): Promise<SpecialPricingResult> {
+  // Under the billing account lock, with the state read again under it, so a cancel never acts on
+  // a state another caller (Checkout's attach, an end, the webhook) has moved on from.
+  return transact(deps.sql, async (tx) => {
+    if (!(await lockAccount(tx, input.organisationId))) {
+      return { ok: false, error: "not_found" } as const;
+    }
+    return cancelUnderLock({ ...deps, sql: tx }, input);
+  });
+}
+
+async function cancelUnderLock(
+  deps: SpecialPricingDeps,
+  input: { organisationId: string },
+): Promise<SpecialPricingResult> {
   const context = await loadBillingContext(deps.sql, input.organisationId);
   if (context === null) {
     return { ok: false, error: "not_found" };
@@ -624,6 +639,10 @@ export async function cancelSpecialPrice(
     return { ok: false, error: "not_open" };
   }
   if (record.state === "active" || record.state === "ending") {
+    return { ok: false, error: "already_started" };
+  }
+  // The recorded start has passed: Stripe applies it on its own, whatever Stripe's read says next.
+  if (record.startsAt !== null && record.startsAt.getTime() <= deps.now.getTime()) {
     return { ok: false, error: "already_started" };
   }
   const { account } = context;
@@ -636,8 +655,7 @@ export async function cancelSpecialPrice(
         if (!schedule.chManaged && schedule.id !== account.stripeScheduleId) {
           return { ok: false, error: "stripe_schedule_foreign" };
         }
-        const second = schedule.phases[1];
-        if (second !== undefined && second.startDate.getTime() <= deps.now.getTime()) {
+        if (newPhaseHasBegun(schedule, deps.now, record.stripePriceId)) {
           return { ok: false, error: "already_started" };
         }
         const first = schedule.phases[0];

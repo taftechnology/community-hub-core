@@ -718,6 +718,8 @@ export const BILLING_ERROR_MESSAGES: Record<string, string> = {
     "This client has no billing contact to email, so the notice was not sent. Add one, then try again.",
   mail_unavailable:
     "The notice email could not be sent just now. Nothing was changed in Stripe. Try again in a few minutes.",
+  notice_in_progress:
+    "The notice for this move is being sent right now. Wait ten minutes, then try again to cancel it.",
   mail_claimed:
     "A notice for this client may already be on its way. Wait ten minutes, then try again.",
   stripe_unavailable:

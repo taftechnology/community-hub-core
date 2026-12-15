@@ -204,6 +204,7 @@ function mapSchedule(schedule: Stripe.SubscriptionSchedule): StripeSchedule {
   return {
     id: schedule.id,
     chManaged: isManaged(schedule.metadata),
+    status: schedule.status,
     phases: schedule.phases.map((phase) => ({
       startDate: new Date(phase.start_date * 1000),
       endDate: new Date(phase.end_date * 1000),

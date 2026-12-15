@@ -65,6 +65,7 @@ const STATUS: Record<PriceMoveError, number> = {
   already_started: 409,
   nothing_to_move: 409,
   mail_claimed: 409,
+  notice_in_progress: 409,
   invoiced: 409,
   open_change: 409,
   no_subscription: 409,

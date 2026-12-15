@@ -92,6 +92,20 @@ describe("price moves against Postgres", () => {
     return h.write(operator, RUN, { action: "start", planKey }, ticket);
   }
 
+  // Waits until some statement is blocked on a lock, so a race is set up for certain.
+  async function waitForLockWaiter(): Promise<void> {
+    for (let i = 0; i < 200; i += 1) {
+      const rows = await h.direct<{ n: number }[]>`
+        select count(*)::int as n from pg_locks where not granted
+      `;
+      if ((rows[0]?.n ?? 0) > 0) {
+        return;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    throw new Error("nothing waited for the lock");
+  }
+
   const noticesOf = (kind: string) => h.notices.calls.filter((call) => call.kind === kind);
 
   describe("one organisation", () => {
@@ -315,6 +329,26 @@ describe("price moves against Postgres", () => {
       expect(noticesOf("price_move_cancelled")).toHaveLength(0);
     });
 
+    it("answers already started for a schedule that is no longer active, or any phase on the new price that has begun", async () => {
+      const done = await growthOrg("cancel-status");
+      await h.write(admin, START, { organisationId: done });
+      (await h.scheduleOf(done))!.status = "completed";
+      h.stripe.calls = [];
+      const a = await h.write(admin, CANCEL, { organisationId: done });
+      expect(a.json()).toEqual({ error: "already_started" });
+      expect(h.stripe.calls).toEqual([]);
+
+      const phased = await growthOrg("cancel-newprice");
+      await h.write(admin, START, { organisationId: phased });
+      const schedule = (await h.scheduleOf(phased))!;
+      // The new Price is on the first phase and has begun: not only a second phase is looked at.
+      (schedule.phases[0] as { priceId: string }).priceId = newGrowth;
+      h.stripe.calls = [];
+      const b = await h.write(admin, CANCEL, { organisationId: phased });
+      expect(b.json()).toEqual({ error: "already_started" });
+      expect(h.stripe.calls).toEqual([]);
+    });
+
     it("a refused edit (the phase began between the read and the write) is already started too", async () => {
       const org = await growthOrg("cancel-race");
       await h.write(admin, START, { organisationId: org });
@@ -325,9 +359,105 @@ describe("price moves against Postgres", () => {
       expect((await h.priceMoves(org))[0]?.state).toBe("scheduled");
     });
 
+    it("refuses a move whose notice is being sent (notice_in_progress), until the claim is stale", async () => {
+      const org = await growthOrg("cancel-claimed");
+      h.notices.failure = "mail_unavailable";
+      await h.write(admin, START, { organisationId: org });
+      expect((await h.priceMoves(org))[0]).toMatchObject({ state: "noticing" });
+      const refused = await h.write(admin, CANCEL, { organisationId: org });
+      expect(refused.status).toBe(409);
+      expect(refused.json()).toEqual({ error: "notice_in_progress" });
+      expect((await h.priceMoves(org))[0]?.state).toBe("noticing");
+      h.clock.now = new Date(h.clock.now.getTime() + STALE_MS);
+      const later = await h.write(admin, CANCEL, { organisationId: org });
+      expect(later.status).toBe(200);
+      expect((await h.priceMoves(org))[0]?.state).toBe("cancelled");
+    });
+
+    it("a run's cancel leaves a move whose notice is being sent, and says it remains", async () => {
+      const org = await starterOrg("cancel-run-claimed");
+      const { runId } = (await startRun(admin2)).json() as { runId: string };
+      h.notices.failure = "mail_unavailable";
+      await continueRun(admin2, runId);
+      h.notices.failure = null;
+      const answer = await h.write(admin2, CANCEL_RUN, { runId }, "SUP-9610");
+      expect(answer.status).toBe(200);
+      expect(answer.json()).toMatchObject({ cancelled: 0, remaining: 1 });
+      expect((await h.priceMoves(org))[0]?.state).toBe("noticing");
+    });
+
+    it("takes the account lock and reads the state again: a cancel that waits for the lock sees what changed", async () => {
+      const org = await growthOrg("cancel-lock");
+      await h.write(admin, START, { organisationId: org });
+      h.stripe.calls = [];
+      let answer: Promise<{ status: number; json(): unknown }> | undefined;
+      const holder = h.openDirect();
+      await holder.begin(async (tx) => {
+        await tx`select 1 from platform.billing_accounts where organisation_id = ${org}::uuid for update`;
+        answer = h.write(admin, CANCEL, { organisationId: org });
+        await waitForLockWaiter();
+        // While the cancel waits, the move is cancelled by someone else.
+        await tx`update platform.price_moves set state = 'cancelled' where organisation_id = ${org}::uuid`;
+      });
+      await holder.end({ timeout: 1 });
+      const result = await answer!;
+      expect(result.status).toBe(409);
+      expect(result.json()).toEqual({ error: "not_open" });
+      expect(h.stripe.calls).toEqual([]);
+    });
+
+    it("a move cancelled while its notice goes out writes nothing to Stripe", async () => {
+      const org = await growthOrg("advance-reread");
+      let finish: () => void = () => undefined;
+      const held = new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+      h.notices.onSend = async () => {
+        h.notices.onSend = undefined;
+        // Another caller takes the account lock and, once the notice is recorded and this advance
+        // waits for the lock, cancels the move.
+        let locked: () => void = () => undefined;
+        const ready = new Promise<void>((resolve) => {
+          locked = resolve;
+        });
+        void h.openDirect().begin(async (tx) => {
+          await tx`select 1 from platform.billing_accounts where organisation_id = ${org}::uuid for update`;
+          locked();
+          await held;
+          await tx`update platform.price_moves set state = 'cancelled' where organisation_id = ${org}::uuid`;
+        });
+        await ready;
+        void waitForLockWaiter().then(finish);
+      };
+      const result = await h.write(admin, START, { organisationId: org });
+      expect(result.json()).toEqual({ error: "not_open" });
+      expect(h.stripe.calls).toEqual([]);
+      expect(await h.scheduleOf(org)).toBeUndefined();
+      expect((await h.priceMoves(org))[0]?.state).toBe("cancelled");
+    });
+
+    it("a cancel that lands after the re-read: the schedule it wrote is released and the move stays cancelled", async () => {
+      const org = await growthOrg("advance-late-cancel");
+      h.stripe.before.set("createScheduleFromSubscription", async () => {
+        h.stripe.before.delete("createScheduleFromSubscription");
+        // The move has no schedule recorded yet, so this cancel needs no Stripe call.
+        await h.direct`
+          update platform.price_moves set state = 'cancelled', cancelled_at = now()
+          where organisation_id = ${org}::uuid
+        `;
+      });
+      const answer = await h.write(admin, START, { organisationId: org });
+      expect(answer.json()).toEqual({ error: "not_open" });
+      expect((await h.priceMoves(org))[0]?.state).toBe("cancelled");
+      expect(await h.scheduleOf(org)).toBeUndefined();
+      expect((await h.account(org))?.stripe_schedule_id).toBeNull();
+      expect(h.stripe.calls).toContain("releaseSchedule");
+    });
+
     it("cancels a move that never sent its notice with no email, and answers 409 when none is open", async () => {
       const org = await growthOrg("cancel-quiet");
-      h.notices.failure = "mail_unavailable";
+      // No address: nothing was sent and the claim is given back, so a cancel may go at once.
+      h.notices.failure = "no_billing_contact";
       await h.write(admin, START, { organisationId: org });
       h.notices.calls = [];
       const answer = await h.write(admin, CANCEL, { organisationId: org });
