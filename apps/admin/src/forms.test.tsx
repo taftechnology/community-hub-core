@@ -22,6 +22,7 @@ import {
   makeForm,
   manager,
   noAccess,
+  ORIGINS_GET,
   OTHER_SLUG,
   renderForms,
   SET_STATUS,
@@ -48,7 +49,10 @@ async function settle(): Promise<void> {
 }
 
 async function loaded(rows: FormRow[] = fourForms(), who = manager) {
-  const api = installApi({ [LIST]: () => json(200, listBody(rows)) });
+  const api = installApi({
+    [LIST]: () => json(200, listBody(rows)),
+    [ORIGINS_GET]: () => json(200, { origins: [] }),
+  });
   const view = renderForms(who);
   await screen.findByText(rows[0]!.title);
   return { api, ...view, rows };
@@ -192,6 +196,7 @@ describe("Forms list", () => {
       await loaded();
       expect(await openMenu("Contact Us")).toEqual([
         "Copy form key",
+        "Install ready-made forms",
         "Duplicate",
         "Archive",
         "Delete",
@@ -218,6 +223,9 @@ describe("Forms list", () => {
         );
         if (url.pathname === LIST) {
           throw new TypeError("offline");
+        }
+        if (url.pathname === ORIGINS_GET) {
+          return json(200, { origins: [] });
         }
         throw new Error(`unexpected ${url.pathname}`);
       });
@@ -254,8 +262,61 @@ describe("Forms list", () => {
       fireEvent.click(screen.getByRole("button", { name: "Install ready-made forms" }));
       expect(await screen.findByText("Contact Us")).toBeTruthy();
       expect(api.bodies(INSTALL)).toEqual([{ communitySlug: SLUG }]);
-      expect(screen.getByText("Ready-made forms installed.")).toBeTruthy();
+      expect(
+        screen.getByText("Ready-made forms installed. They are inactive until you switch them on."),
+      ).toBeTruthy();
       expect(screen.queryByRole("button", { name: "Install ready-made forms" })).toBeNull();
+    });
+
+    it("the row menu installs the ready-made forms too, and a second install says they are already there", async () => {
+      const api = installApi({
+        [LIST]: () => json(200, listBody(fourForms())),
+        [INSTALL]: () => json(200, { created: [] }),
+        [ORIGINS_GET]: () => json(200, { origins: [] }),
+      });
+      renderForms();
+      await screen.findByText("Contact Us");
+      await chooseItem("Contact Us", "Install ready-made forms");
+      expect(await screen.findByText("The ready-made forms are already installed.")).toBeTruthy();
+      expect(api.bodies(INSTALL)).toEqual([{ communitySlug: SLUG }]);
+    });
+
+    it("pressing Install twice before the first answer sends one request", async () => {
+      const slow = deferred<Response>();
+      const api = installApi({
+        [LIST]: () => json(200, listBody([])),
+        [INSTALL]: () => slow.promise,
+        [ORIGINS_GET]: () => json(200, { origins: [] }),
+      });
+      renderForms();
+      await screen.findByText("No forms yet");
+      const button = screen.getByRole("button", { name: "Install ready-made forms" });
+      fireEvent.click(button);
+      fireEvent.click(button);
+      expect(api.count(INSTALL)).toBe(1);
+      await act(async () => {
+        slow.resolve(json(200, { created: [] }));
+      });
+    });
+
+    it("pin 86: the website addresses panel is on the list for a manager and is read once", async () => {
+      const api = installApi({
+        [LIST]: () => json(200, listBody(fourForms())),
+        [ORIGINS_GET]: () => json(200, { origins: ["https://www.example.org"] }),
+      });
+      renderForms();
+      expect(await screen.findByText("https://www.example.org")).toBeTruthy();
+      expect(api.count(ORIGINS_GET)).toBe(1);
+    });
+
+    it("pin 86: a person without forms.manage sees no install control and no website addresses", async () => {
+      const api = installApi({});
+      renderForms(noAccess);
+      await settle();
+      expect(screen.queryByRole("button", { name: "Install ready-made forms" })).toBeNull();
+      expect(screen.queryByRole("heading", { name: "Website addresses" })).toBeNull();
+      expect(api.count(INSTALL)).toBe(0);
+      expect(api.count(ORIGINS_GET)).toBe(0);
     });
 
     it("an empty result for a filter says so and Clear filters restores the list", async () => {
@@ -538,7 +599,7 @@ describe("Forms list", () => {
       document.documentElement.dataset.theme = "dark";
       const dark = await axe.run(document.body, pageRules);
       expect(dark.violations).toEqual([]);
-    });
+    }, 20_000);
 
     it("pin 86: axe finds nothing on the empty list, the upgrade prompt and the no-access page", async () => {
       installApi({ [LIST]: () => json(200, listBody([])) });

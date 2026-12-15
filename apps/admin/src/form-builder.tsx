@@ -14,9 +14,11 @@ import { useBlocker } from "react-router";
 
 import { useCommunity } from "./community";
 import { controlId, FormFieldPanel, type UsedMappings } from "./form-field-panel";
+import { FormSettings } from "./form-settings";
 import {
   createFormDraft,
   DEFAULT_CONFIRMATION,
+  DEFAULT_SETTINGS,
   FIELD_TYPE_LABELS,
   FIELD_TYPES,
   FORM_LIMITS,
@@ -27,11 +29,13 @@ import {
   publishForm,
   saveFormDraft,
   toBuilderDefinition,
+  toSettingsValue,
   type BuilderColumn,
   type BuilderDefinition,
   type BuilderField,
   type FieldType,
   type FormDetail,
+  type FormSettingsValue,
   type IsCurrent,
 } from "./forms-api";
 import { ScreenTitle } from "./screen-title";
@@ -360,6 +364,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     fields: [],
     confirmationMessage: DEFAULT_CONFIRMATION,
   });
+  const [settings, setSettings] = useState<FormSettingsValue>(DEFAULT_SETTINGS);
+  const [recipientUserIds, setRecipientUserIds] = useState<readonly string[]>([]);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [addTo, setAddTo] = useState("");
   const [previewing, setPreviewing] = useState(false);
@@ -379,6 +385,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
           title: "",
           description: "",
           definition: { fields: [], confirmationMessage: DEFAULT_CONFIRMATION },
+          settings: DEFAULT_SETTINGS,
+          recipientUserIds: [],
         })
       : "",
   );
@@ -396,7 +404,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     };
   }, []);
 
-  const snapshotOf = (): string => JSON.stringify({ title, description, definition });
+  const snapshotOf = (): string =>
+    JSON.stringify({ title, description, definition, settings, recipientUserIds });
   const dirty = load.kind === "ready" && snapshotOf() !== baseline;
 
   const guard = useCallback((): IsCurrent => {
@@ -430,10 +439,14 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     const version = detail.draft ?? detail.published;
     const loaded = toBuilderDefinition(version?.definition);
     const loadedDescription = detail.description ?? "";
+    const loadedSettings = toSettingsValue(version?.settings);
+    const loadedRecipients = detail.recipientUserIds ?? [];
     saved.current = { id: detail.id, rowVersion: detail.rowVersion };
     setTitle(detail.title);
     setDescription(loadedDescription);
     setDefinition(loaded);
+    setSettings(loadedSettings);
+    setRecipientUserIds(loadedRecipients);
     // A form with only a published version has no draft yet, so the first save must create one.
     setBaseline(
       detail.draft === null
@@ -442,6 +455,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
             title: detail.title,
             description: loadedDescription,
             definition: loaded,
+            settings: loadedSettings,
+            recipientUserIds: loadedRecipients,
           }),
     );
   }
@@ -571,7 +586,13 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       return null;
     }
     const sent = snapshotOf();
-    const input = { title: title.trim(), description: description.trim(), definition };
+    const input = {
+      title: title.trim(),
+      description: description.trim(),
+      definition,
+      settings,
+      recipientUserIds,
+    };
     const outcome =
       saved.current === null
         ? await createFormDraft(slug, input, isCurrent)
@@ -804,6 +825,26 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
           </Field>
         </div>
       </Panel>
+
+      <FormSettings
+        slug={slug}
+        settings={settings}
+        emailFields={everyField(fields)}
+        confirmationMessage={definition.confirmationMessage}
+        recipientUserIds={recipientUserIds}
+        onSettings={(next) => {
+          setSettings(next);
+          setMessage("");
+        }}
+        onConfirmationMessage={(next) => {
+          setDefinition({ ...definition, confirmationMessage: next });
+          setMessage("");
+        }}
+        onRecipients={(next) => {
+          setRecipientUserIds(next);
+          setMessage("");
+        }}
+      />
 
       <div>
         <Button

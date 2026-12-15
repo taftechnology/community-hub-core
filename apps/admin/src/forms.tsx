@@ -38,6 +38,7 @@ import {
   setFormStatus,
   type StatusAction,
 } from "./forms-api";
+import { FormOrigins } from "./form-origins";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 
@@ -59,6 +60,7 @@ const TEXT = {
   restoreFailed: "The form could not be restored. Try again.",
   duplicateFailed: "The form could not be duplicated. Try again.",
   deleteFailed: "The form could not be deleted. Try again.",
+  installedAlready: "The ready-made forms are already installed.",
   installFailed: "The ready-made forms could not be installed. Try again.",
   copyFailed: "The form key could not be copied.",
 } as const;
@@ -367,7 +369,11 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
       setProblem(failureText(outcome, TEXT.installFailed));
       return;
     }
-    setMessage("Ready-made forms installed.");
+    setMessage(
+      outcome.data.created.length === 0
+        ? TEXT.installedAlready
+        : "Ready-made forms installed. They are inactive until you switch them on.",
+    );
     reload();
   }
 
@@ -411,6 +417,11 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
     }
     entries.push(
       { label: "Copy form key", onSelect: () => void copyKey(row) },
+      {
+        label: "Install ready-made forms",
+        disabled: busy || installing,
+        onSelect: () => void install(),
+      },
       { label: "Duplicate", disabled: busy, onSelect: () => ask({ kind: "duplicate", row }) },
       row.status === "archived"
         ? {
@@ -613,6 +624,8 @@ export function FormsPage({ onCreate, onEdit }: FormsPageProps = {}) {
           />
         ) : null}
       </Panel>
+
+      {canUse ? <FormOrigins /> : null}
 
       <ConfirmDialog
         open={asked !== null}

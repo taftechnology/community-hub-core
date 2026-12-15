@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FIELD_TYPES, FIELD_TYPE_LABELS, newField, toWireDefinition } from "./forms-api";
 import { communitiesLoaded } from "./test-support/communities-list";
 import {
+  CANDIDATES,
   CREATE,
   deferred,
   GET,
@@ -51,6 +52,11 @@ const stored = {
   confirmationMessage: "Thank you.",
 };
 
+const STAFF = [
+  { userId: "00000000-0000-4000-8000-0000000000c1", name: "Sentinel Alpha" },
+  { userId: "00000000-0000-4000-8000-0000000000c2", name: "Sentinel Beta" },
+];
+
 const pageRules = { rules: { region: { enabled: false } } };
 
 async function settle(): Promise<void> {
@@ -61,7 +67,7 @@ async function settle(): Promise<void> {
 async function openNew(
   handlers: Record<string, (body: Record<string, unknown>) => Response | Promise<Response>> = {},
 ) {
-  const api = installApi(handlers);
+  const api = installApi({ [CANDIDATES]: () => json(200, { candidates: STAFF }), ...handlers });
   const view = renderBuilder();
   await communitiesLoaded();
   await screen.findByRole("heading", { name: "New form" });
@@ -73,7 +79,11 @@ async function openEdit(
   handlers: Record<string, (body: Record<string, unknown>) => Response | Promise<Response>> = {},
 ) {
   const detail = makeDetail({ title: "Contact Us" }, definition);
-  const api = installApi({ [GET]: () => json(200, detail), ...handlers });
+  const api = installApi({
+    [GET]: () => json(200, detail),
+    [CANDIDATES]: () => json(200, { candidates: STAFF }),
+    ...handlers,
+  });
   const onLeave = vi.fn();
   const view = renderBuilder(undefined, { editingId: detail.id, onLeave });
   await communitiesLoaded();
@@ -662,5 +672,81 @@ describe("FormBuilder", () => {
       }
       await settle();
     }, 60_000);
+  });
+  describe("form settings and recipients (pin 107, settings half)", () => {
+    it("Save draft sends the settings and the picked staff with the draft", async () => {
+      const { api } = await openEdit(stored, {
+        [SAVE_DRAFT]: () => json(200, makeDetail({ rowVersion: 2 }, stored)),
+      });
+      fireEvent.click(
+        screen.getByRole("switch", {
+          name: "Add each person who fills in this form to your contacts",
+        }),
+      );
+      fireEvent.change(screen.getByLabelText(/Send a confirmation email to/), {
+        target: { value: K2 },
+      });
+      fireEvent.change(screen.getByLabelText(/Message shown after the form is sent/), {
+        target: { value: "We will be in touch." },
+      });
+      fireEvent.click(await screen.findByLabelText("Sentinel Beta"));
+      fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+      await waitFor(() => expect(api.count(SAVE_DRAFT)).toBe(1));
+      const body = lastBody(api, SAVE_DRAFT);
+      expect(body.settings).toEqual({ saveContacts: false, confirmationFieldKey: K2 });
+      expect(body.recipientUserIds).toEqual([STAFF[1]!.userId]);
+      expect(body.definition).toMatchObject({ confirmationMessage: "We will be in touch." });
+    });
+
+    it("a form that was saved with settings and staff shows them again", async () => {
+      const detail = makeDetail(
+        { title: "Contact Us", recipientUserIds: [STAFF[0]!.userId] },
+        stored,
+      );
+      const withSettings = {
+        ...detail,
+        draft: {
+          definition: stored,
+          settings: { saveContacts: false, confirmationFieldKey: K2 },
+        },
+      };
+      installApi({
+        [GET]: () => json(200, withSettings),
+        [CANDIDATES]: () => json(200, { candidates: STAFF }),
+      });
+      renderBuilder(undefined, { editingId: detail.id, onLeave: vi.fn() });
+      await communitiesLoaded();
+      await screen.findByDisplayValue("Contact Us");
+      expect(
+        (
+          screen.getByRole("switch", {
+            name: "Add each person who fills in this form to your contacts",
+          }) as HTMLInputElement
+        ).checked,
+      ).toBe(false);
+      expect(
+        (screen.getByLabelText(/Send a confirmation email to/) as HTMLSelectElement).value,
+      ).toBe(K2);
+      expect(((await screen.findByLabelText("Sentinel Alpha")) as HTMLInputElement).checked).toBe(
+        true,
+      );
+    });
+
+    it("changing only a setting makes the form unsaved, and saving clears that", async () => {
+      const { api } = await openEdit(stored, {
+        [SAVE_DRAFT]: () => json(200, makeDetail({ rowVersion: 2 }, stored)),
+      });
+      const before = screen.queryByText("Draft saved.");
+      expect(before).toBeNull();
+      fireEvent.click(await screen.findByLabelText("Sentinel Alpha"));
+      fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+      await waitFor(() => expect(api.count(SAVE_DRAFT)).toBe(1));
+      expect(await screen.findByText("Draft saved.")).toBeTruthy();
+    });
+
+    it("the Alert for no recipients shows until someone is picked", async () => {
+      await openNew();
+      expect(await screen.findByText(/No staff email will be sent/)).toBeTruthy();
+    });
   });
 });

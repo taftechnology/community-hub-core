@@ -600,6 +600,29 @@ export interface FormVersionView {
   readonly settings: unknown;
 }
 
+/** What a form does with an answer: whether it adds a contact, and which email field gets a receipt. */
+export interface FormSettingsValue {
+  readonly saveContacts: boolean;
+  readonly confirmationFieldKey: string | null;
+}
+
+export const DEFAULT_SETTINGS: FormSettingsValue = {
+  saveContacts: true,
+  confirmationFieldKey: null,
+};
+
+/** Reads stored settings into editor state; anything not understood falls back to the default. */
+export function toSettingsValue(raw: unknown): FormSettingsValue {
+  if (!isRecord(raw)) {
+    return DEFAULT_SETTINGS;
+  }
+  return {
+    saveContacts: raw.saveContacts === false ? false : true,
+    confirmationFieldKey:
+      typeof raw.confirmationFieldKey === "string" ? raw.confirmationFieldKey : null,
+  };
+}
+
 export interface FormDetail {
   readonly id: string;
   readonly title: string;
@@ -608,6 +631,8 @@ export interface FormDetail {
   readonly rowVersion: number;
   readonly draft: FormVersionView | null;
   readonly published: FormVersionView | null;
+  /** The staff who are emailed about a new enquiry: user ids only. */
+  readonly recipientUserIds?: readonly string[];
 }
 
 function isVersion(value: unknown): value is FormVersionView {
@@ -632,6 +657,15 @@ export interface FormDraftInput {
   readonly title: string;
   readonly description: string;
   readonly definition: BuilderDefinition;
+  readonly settings: FormSettingsValue;
+  readonly recipientUserIds: readonly string[];
+}
+
+function toWireSettings(settings: FormSettingsValue): Record<string, unknown> {
+  return {
+    saveContacts: settings.saveContacts,
+    confirmationFieldKey: settings.confirmationFieldKey,
+  };
 }
 
 export const getForm = (communitySlug: string, formId: string, isCurrent: IsCurrent) =>
@@ -649,6 +683,8 @@ export const createFormDraft = (
       title: input.title,
       description: input.description === "" ? null : input.description,
       definition: toWireDefinition(input.definition),
+      settings: toWireSettings(input.settings),
+      recipientUserIds: input.recipientUserIds,
     },
     isDetail,
     isCurrent,
@@ -670,6 +706,8 @@ export const saveFormDraft = (
       title: input.title,
       description: input.description === "" ? null : input.description,
       definition: toWireDefinition(input.definition),
+      settings: toWireSettings(input.settings),
+      recipientUserIds: input.recipientUserIds,
     },
     isDetail,
     isCurrent,
@@ -681,3 +719,64 @@ export const publishForm = (
   expectedRowVersion: number,
   isCurrent: IsCurrent,
 ) => call("publish", { communitySlug, formId, expectedRowVersion }, isDetail, isCurrent);
+
+// ---- Settings: recipients and website addresses ------------------------------------------------
+
+export interface RecipientCandidate {
+  readonly userId: string;
+  readonly name: string;
+}
+
+function isCandidates(value: unknown): value is { candidates: RecipientCandidate[] } {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.candidates) &&
+    value.candidates.every(
+      (item) => isRecord(item) && typeof item.userId === "string" && typeof item.name === "string",
+    )
+  );
+}
+
+function isOrigins(value: unknown): value is { origins: string[] } {
+  return (
+    isRecord(value) &&
+    Array.isArray(value.origins) &&
+    value.origins.every((item) => typeof item === "string")
+  );
+}
+
+/** The staff who may be picked to be emailed: only what the route returns is ever offered. */
+export const getRecipientCandidates = (communitySlug: string, isCurrent: IsCurrent) =>
+  call("recipient-candidates", { communitySlug }, isCandidates, isCurrent);
+
+export const getOrigins = (communitySlug: string, isCurrent: IsCurrent) =>
+  call("origins/get", { communitySlug }, isOrigins, isCurrent);
+
+export const saveOrigins = (
+  communitySlug: string,
+  origins: readonly string[],
+  isCurrent: IsCurrent,
+) => call("origins/save", { communitySlug, origins }, isOrigins, isCurrent);
+
+export const ORIGIN_MAX = 200;
+
+/**
+ * An address a website may send this community's forms from: an https origin and nothing else, so
+ * no path, query, fragment or sign-in part. Returns the normalised origin, or null when refused.
+ */
+export function normaliseOrigin(input: string): string | null {
+  const text = input.trim();
+  if (text === "" || text.length > ORIGIN_MAX) {
+    return null;
+  }
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  if (url.protocol !== "https:" || url.origin === "null") {
+    return null;
+  }
+  return text.toLowerCase() === url.origin ? url.origin : null;
+}
