@@ -29,6 +29,11 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
     classification: "decision reader",
     reason: "holdsPermission (pin 10b) reads grants for active members only.",
   },
+  "modules/core/access/infrastructure/permission-holders.ts": {
+    classification: "decision reader",
+    reason:
+      "listPermissionHolders reads organisation grants for active members only, as holdsPermission does, to find who holds one permission.",
+  },
   "modules/core/access/infrastructure/holds-any-grant.ts": {
     classification: "decision reader",
     reason: "holdsAnyGrant (pin 10c) reads grants for active members only.",

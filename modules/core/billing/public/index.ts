@@ -152,3 +152,23 @@ export {
   type TagResult,
   type TagStatus,
 } from "../infrastructure/price-operations.js";
+
+export {
+  BillingNoticeError,
+  BillingNoticeMailUnavailable,
+  rejectingBillingNoticeMail,
+  type BillingContacts,
+  type BillingNoticeErrorCode,
+  type BillingNoticeMail,
+  type PriceMoveCancelledNotice,
+  type PriceMoveNotice,
+  type SpecialPricingEndingNotice,
+  type SpecialPricingSetNotice,
+} from "../domain/notice-mail.js";
+
+export {
+  createBillingNotices,
+  type BillingNotices,
+  type NoticeLogFields,
+  type NoticeResult,
+} from "../infrastructure/notices.js";
