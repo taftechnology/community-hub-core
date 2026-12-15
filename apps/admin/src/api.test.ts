@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { authCall, onSessionEnded, post, postNoStore } from "./api";
+import { authCall, endSession, onSessionEnded, post, postNoStore } from "./api";
 import { isCommunitySuspendedHere, resetSuspendedCommunities } from "./suspended-communities";
 import { ACCESS_TOKEN_KEY, SIGNOUT_HANDLE_KEY } from "./directory";
 
@@ -160,7 +160,7 @@ describe("the session-ended notice", () => {
     stop();
 
     expect(listener).not.toHaveBeenCalled();
-    expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+    expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBe("test-token-notice");
   });
 
   it("an authCall 401, such as a wrong code, keeps the token and tells no one", async () => {
@@ -173,6 +173,37 @@ describe("the session-ended notice", () => {
     expect(response).not.toBe("unavailable");
     expect(listener).not.toHaveBeenCalled();
     expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBe("test-token-notice");
+  });
+
+  it("a late 401 from a call sent under an earlier token leaves the newer session alone", async () => {
+    const listener = vi.fn();
+    const stop = onSessionEnded(listener);
+    let release: (response: Response) => void = () => {};
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      () =>
+        new Promise<Response>((resolve) => {
+          release = resolve;
+        }),
+    );
+    const pending = post("/v1/billing/status", {});
+    // The person signs in again as someone else while the call is out.
+    sessionStorage.setItem(ACCESS_TOKEN_KEY, "test-token-session-b");
+    release(new Response(null, { status: 401 }));
+    await pending;
+    stop();
+
+    expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBe("test-token-session-b");
+    expect(listener).not.toHaveBeenCalled();
+  });
+
+  it("endSession clears the token and tells the listener", () => {
+    const listener = vi.fn();
+    const stop = onSessionEnded(listener);
+    endSession();
+    stop();
+
+    expect(sessionStorage.getItem(ACCESS_TOKEN_KEY)).toBeNull();
+    expect(listener).toHaveBeenCalledTimes(1);
   });
 
   it("stops telling a listener that unsubscribed", async () => {

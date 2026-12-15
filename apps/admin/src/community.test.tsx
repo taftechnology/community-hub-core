@@ -379,6 +379,7 @@ describe("Community list call", () => {
 
   it("b2 pin 29d: a 401 that arrives after a newer answer does not sign out", async () => {
     otherRoutes();
+    sessionStorage.setItem("community-hub.access-token", "pin29d-" + "token");
     const list = installCommunitiesList([CATHEDRAL]);
     const first = controlled<Response>();
     list.queue.push(() => first.promise);
@@ -392,6 +393,7 @@ describe("Community list call", () => {
     await list.settled();
 
     expect(signOut).not.toHaveBeenCalled();
+    expect(sessionStorage.getItem("community-hub.access-token")).toBe("pin29d-" + "token");
     expect(text("status")).toBe("ready");
   });
 });

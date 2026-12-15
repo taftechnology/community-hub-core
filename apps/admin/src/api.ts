@@ -14,6 +14,13 @@ export function onSessionEnded(listener: SessionEndedListener): () => void {
   };
 }
 
+// The session is over as far as this tab is concerned: the token goes and the shell is told. For the
+// code that decides this itself (the Security screen's factor list), and the path `send` uses.
+export function endSession(): void {
+  clearAccessToken();
+  notifySessionEnded();
+}
+
 function notifySessionEnded(): void {
   for (const listener of [...sessionEndedListeners]) {
     listener();
@@ -201,9 +208,9 @@ async function noteSuspension(response: Response, body: unknown): Promise<void> 
   }
 }
 
-// `announce: false` keeps the shell from being told about a 401, for the one caller that decides for
-// itself whether the answer still counts (the community list, which drops an answer that a newer
-// call has replaced). The token is cleared on a 401 either way.
+// `announce: false` leaves a 401 to the caller, for the one caller that decides for itself whether
+// the answer still counts (the community list, which drops an answer that a newer call has
+// replaced, and ends the session itself when the answer is current): nothing is cleared here.
 type SendOptions = { announce?: boolean };
 
 async function send(
@@ -227,11 +234,10 @@ async function send(
       body: JSON.stringify(body),
       ...extra,
     });
-    if (response.status === 401) {
-      clearAccessToken();
-      if (options.announce !== false) {
-        notifySessionEnded();
-      }
+    // Only while the tab still holds the token this call sent: an answer to a call from an earlier
+    // session must not end a newer one.
+    if (response.status === 401 && options.announce !== false && readAccessToken() === token) {
+      endSession();
     }
     if (response.status === 423) {
       await noteSuspension(response, body);
