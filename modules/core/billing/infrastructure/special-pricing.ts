@@ -101,6 +101,9 @@ export interface SpecialPriceRecord {
   readonly state: SpecialPriceState;
   readonly failureCode: string | null;
   readonly endsOn: string | null;
+  // The start and end of the special price's schedule phase (null until it is written to Stripe).
+  readonly startsAt: Date | null;
+  readonly endsAt: Date | null;
   readonly setNoticeSentAt: Date | null;
   readonly setNoticeRecipients: number | null;
   readonly endNoticeSentAt: Date | null;
@@ -128,6 +131,8 @@ type Row = {
   state: string;
   failure_code: string | null;
   ends_on: string | null;
+  starts_at: Date | null;
+  ends_at: Date | null;
   set_notice_sent_at: Date | null;
   set_notice_recipients: number | null;
   end_notice_sent_at: Date | null;
@@ -156,6 +161,8 @@ export function toSpecialPrice(row: Row): SpecialPriceRecord {
     state: row.state as SpecialPriceState,
     failureCode: row.failure_code,
     endsOn: row.ends_on,
+    startsAt: row.starts_at,
+    endsAt: row.ends_at,
     setNoticeSentAt: row.set_notice_sent_at,
     setNoticeRecipients: row.set_notice_recipients,
     endNoticeSentAt: row.end_notice_sent_at,
@@ -171,6 +178,7 @@ export function toSpecialPrice(row: Row): SpecialPriceRecord {
 const COLUMNS = `
   id, organisation_id, kind, percent_off, amount_minor, plan_key, duration, duration_months, starts,
   starts_on::text as starts_on, reason, invoice_label, state, failure_code, ends_on::text as ends_on,
+  starts_at, ends_at,
   set_notice_sent_at, set_notice_recipients, end_notice_sent_at, end_notice_recipients,
   stripe_coupon_id, stripe_price_id, stripe_schedule_id, created_by, created_at
 `;
@@ -387,7 +395,9 @@ export async function writeSpecialPrice(
       idempotencyKey: `discount:${record.id}`,
     });
     await deps.sql`
-      update platform.special_prices set ends_on = ${endsOn}::date where id = ${record.id}::uuid
+      update platform.special_prices
+      set ends_on = ${endsOn}::date, starts_at = ${window.startAt}, ends_at = ${window.endAt}
+      where id = ${record.id}::uuid
     `;
     return { ok: true, endsOn, scheduled: false };
   }
@@ -426,7 +436,9 @@ export async function writeSpecialPrice(
     idempotencyKey: `schedule:${record.organisationId}:${record.id}:phases`,
   });
   await deps.sql`
-    update platform.special_prices set ends_on = ${endsOn}::date where id = ${record.id}::uuid
+    update platform.special_prices
+    set ends_on = ${endsOn}::date, starts_at = ${window.startAt}, ends_at = ${window.endAt}
+    where id = ${record.id}::uuid
   `;
   return { ok: true, endsOn, scheduled: true };
 }
@@ -846,7 +858,9 @@ export async function endSpecialPrice(
   }
   const endsOn = sydneyDate(found.endsAt);
   await deps.sql`
-    update platform.special_prices set ends_on = ${endsOn}::date where id = ${record.id}::uuid
+    update platform.special_prices
+    set ends_on = ${endsOn}::date, ends_at = ${found.endsAt}
+    where id = ${record.id}::uuid
   `;
   return { ok: true, endsOn };
 }

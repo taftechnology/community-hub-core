@@ -2,6 +2,7 @@ import { isUuid, organisationSuspensionState } from "@community-hub/tenancy";
 import type { Sql, TransactionSql } from "postgres";
 
 import type { StripeBilling } from "../domain/port.js";
+import { advanceChanges } from "./apply.js";
 
 // Keeps the organisation's Stripe collection in step with its communities' suspension (spec
 // "Billing reconcile"). One function for every caller: suspend, unsuspend, community create, the
@@ -34,6 +35,8 @@ export interface ReconcileOptions {
   readonly eventId: string;
   // Runs after the billing account row is locked. For tests, as in applySubscription.
   readonly afterLock?: () => Promise<void>;
+  // The time the special price and price move states are judged at. Defaults to now.
+  readonly now?: Date;
 }
 
 type LockedAccountRow = {
@@ -93,14 +96,15 @@ export async function reconcileCollection(
       if (ENDED_STATUSES.has(subscription.status)) {
         return "unchanged";
       }
-      // A schedule that Stripe released, completed or cancelled no longer manages the subscription.
-      if (account.stripe_schedule_id !== null && (subscription.scheduleId ?? null) === null) {
-        await tx`
-          update platform.billing_accounts set stripe_schedule_id = null
-          where organisation_id = ${organisationId}::uuid
-            and stripe_schedule_id = ${account.stripe_schedule_id}
-        `;
-      }
+      // Moves a special price and a price move along from what Stripe reports, and clears a schedule
+      // that Stripe released, completed or cancelled (it no longer manages the subscription).
+      await advanceChanges(
+        tx,
+        organisationId,
+        account.stripe_schedule_id,
+        subscription,
+        options.now ?? new Date(),
+      );
       const isPaused = (subscription.pauseCollection ?? null) !== null;
       if (wantPaused === isPaused) {
         return "unchanged";

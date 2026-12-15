@@ -59,7 +59,7 @@ async function resolvePlan(
 // Moves a special price and a price move along from what the subscription shows now, and clears a
 // schedule id Stripe has released (the schedule ended, or was removed in the Dashboard). Called with
 // the billing account row locked, from the subscription Stripe just returned.
-async function advanceChanges(
+export async function advanceChanges(
   tx: TransactionSql,
   organisationId: string,
   recordedScheduleId: string | null,
@@ -76,17 +76,28 @@ async function advanceChanges(
         ? special.stripePriceId !== null && sub.priceId === special.stripePriceId
         : special.stripeCouponId !== null &&
           (sub.discounts ?? []).some((d) => d.couponId === special.stripeCouponId);
-    // The discount reaches an invoice only once a period has begun after it was set.
-    const begun =
-      sub.currentPeriodStart !== undefined &&
-      sub.currentPeriodStart !== null &&
-      sub.currentPeriodStart.getTime() >= special.createdAt.getTime();
-    if (special.state === "scheduled" && inEffect && begun && !trialing) {
+    // The states follow the special price's own window, recorded from the schedule phase or coupon
+    // period written to Stripe, and what Stripe reports of the subscription. A `once` coupon is gone
+    // from the subscription after its invoice, so its absence alone says nothing about the start.
+    const startedByClock = special.startsAt !== null && now.getTime() >= special.startsAt.getTime();
+    const endedByClock = special.endsAt !== null && now.getTime() >= special.endsAt.getTime();
+    let state: string = special.state;
+    if (
+      state === "scheduled" &&
+      startedByClock &&
+      !trialing &&
+      (special.kind !== "custom_price" || inEffect || endedByClock)
+    ) {
+      state = "active";
       await tx`
         update platform.special_prices set state = 'active'
         where id = ${special.id}::uuid and state = 'scheduled'
       `;
-    } else if ((special.state === "active" || special.state === "ending") && !inEffect) {
+    }
+    // Over once its last period is past and Stripe no longer applies it. One with no end ends when
+    // Stripe stops applying it (removed in the Dashboard, or an early end took effect).
+    const over = special.endsAt === null ? !inEffect : endedByClock && !inEffect;
+    if ((state === "active" || state === "ending") && over) {
       await tx`
         update platform.special_prices set state = 'ended'
         where id = ${special.id}::uuid and state in ('active', 'ending')

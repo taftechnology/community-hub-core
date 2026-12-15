@@ -202,6 +202,11 @@ export function billingTables(platform: PgSchema, refs: { organisationId: PgColu
       state: text("state").notNull(),
       failureCode: text("failure_code"),
       endsOn: date("ends_on", { mode: "string" }),
+      // When the special price starts to apply and when it returns to the list price: the start and end
+      // of its schedule phase (or its coupon's first invoice and last period). The states are derived from
+      // these and from what Stripe reports.
+      startsAt: timestamp("starts_at", { withTimezone: true, mode: "date" }),
+      endsAt: timestamp("ends_at", { withTimezone: true, mode: "date" }),
       setNoticeSentAt: timestamp("set_notice_sent_at", { withTimezone: true, mode: "date" }),
       setNoticeRecipients: integer("set_notice_recipients"),
       endNoticeSentAt: timestamp("end_notice_sent_at", { withTimezone: true, mode: "date" }),

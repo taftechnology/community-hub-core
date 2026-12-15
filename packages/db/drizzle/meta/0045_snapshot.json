@@ -8793,6 +8793,18 @@
           "primaryKey": false,
           "notNull": false
         },
+        "starts_at": {
+          "name": "starts_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ends_at": {
+          "name": "ends_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "set_notice_sent_at": {
           "name": "set_notice_sent_at",
           "type": "timestamp with time zone",

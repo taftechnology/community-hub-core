@@ -198,13 +198,17 @@ export async function attachWaitingSpecialPrice(
     try {
       if (appliedAtCheckout(record, sub)) {
         const n = months(record);
+        // The first paid invoice: the one just paid, or the one at the end of the trial.
+        const startsAt = trialing && sub.trialEnd !== null ? sub.trialEnd : checked.anchor;
         let endsOn: string | null = null;
+        let endsAt: Date | null = null;
         if (n !== null) {
           // The months count from the first paid invoice: the invoice just paid, or the one at the
           // end of the trial.
           const periods = n + (trialing ? 1 : 0);
           const endAt = billingDateAfterPeriods(checked.anchor, checked.currentPeriodEnd, periods);
           endsOn = sydneyDate(endAt);
+          endsAt = endAt;
           if (record.kind === "custom_price") {
             await returnToListPrice(
               { sql: tx, stripe: deps.stripe, now: deps.now },
@@ -227,7 +231,8 @@ export async function attachWaitingSpecialPrice(
         }
         await tx`
           update platform.special_prices
-          set state = 'scheduled', ends_on = ${endsOn}::date
+          set state = 'scheduled', ends_on = ${endsOn}::date,
+              starts_at = ${startsAt}, ends_at = ${endsAt}
           where id = ${record.id}::uuid and state = 'waiting'
         `;
         return "applied" as const;

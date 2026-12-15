@@ -212,6 +212,7 @@ const handleCompleted: Handler = async (context) => {
       reconciled = await deps.checkout("platform", (sql) =>
         reconcileCollection({ sql: sql as BillingSql, port: deps.port }, orgId, {
           eventId: event.id,
+          now: deps.now(),
         }),
       );
     } catch {

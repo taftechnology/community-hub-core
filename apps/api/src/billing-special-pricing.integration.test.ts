@@ -10,7 +10,7 @@ import {
 import { currentPlan, setPlanBilling } from "@community-hub/entitlements";
 import { newId } from "@community-hub/db";
 import { withRequest } from "@community-hub/kernel";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { billingRoutes } from "./billing-routes.js";
 import { billingWebhookRoutes } from "./billing-webhook.js";
@@ -535,7 +535,28 @@ describe("the state moves and the schedule id in apply and reconcile", () => {
     );
   }
 
-  it("moves a special price from scheduled to active to ended as the subscription changes", async () => {
+  const DAY = 86_400_000;
+  const T0 = new Date("2026-12-20T12:00:00Z");
+  // The operator's session is tied to the clock, so each test puts it back.
+  afterEach(() => {
+    h.clock.now = T0;
+  });
+
+  async function windowOf(orgId: string) {
+    const [row] = await h.direct<{ state: string; starts_at: Date | null; ends_at: Date | null }[]>`
+      select state, starts_at, ends_at from platform.special_prices
+      where organisation_id = ${orgId}::uuid order by created_at desc limit 1
+    `;
+    return row!;
+  }
+
+  // Stripe moves the subscription on to the next period at the billing date.
+  function rollTo(sub: { currentPeriodStart: Date; currentPeriodEnd: Date }, at: Date) {
+    sub.currentPeriodStart = at;
+    sub.currentPeriodEnd = new Date(at.getTime() + 30 * DAY);
+  }
+
+  it("moves a forever special price from scheduled to active to ended", async () => {
     const orgId = await h.newOrganisation("states", { subscription: {} });
     const set = await h.write(
       admin,
@@ -543,25 +564,150 @@ describe("the state moves and the schedule id in apply and reconcile", () => {
       setBody(orgId, { duration: "forever", durationMonths: null }),
     );
     expect(set.status).toBe(200);
-    const [row] = await h.specialPrices(orgId);
     const subId = (await h.account(orgId))!.stripe_subscription_id!;
     const sub = h.stripe.subscriptions.get(subId)!;
-    expect(row?.state).toBe("scheduled");
+    const win = await windowOf(orgId);
+    expect(win.state).toBe("scheduled");
+    expect(win.ends_at).toBeNull();
 
-    // The coupon is on the subscription, but the period that began before it was set is not
-    // discounted: still scheduled.
+    // The period that began before it was set is not discounted: still scheduled.
     await apply(orgId);
-    expect((await h.specialPrices(orgId))[0]?.state).toBe("scheduled");
+    expect((await windowOf(orgId)).state).toBe("scheduled");
 
     // The next period begins with the coupon on it: active.
-    sub.currentPeriodStart = new Date(h.clock.now.getTime() + 30 * 86_400_000);
+    h.clock.now = new Date(win.starts_at!.getTime() + 60_000);
+    rollTo(sub, win.starts_at!);
     await apply(orgId);
-    expect((await h.specialPrices(orgId))[0]?.state).toBe("active");
+    expect((await windowOf(orgId)).state).toBe("active");
 
-    // The coupon is gone from the subscription: ended.
+    // The coupon is gone from the subscription (removed in the Dashboard): ended.
     sub.couponId = null;
     await apply(orgId);
-    expect((await h.specialPrices(orgId))[0]?.state).toBe("ended");
+    expect((await windowOf(orgId)).state).toBe("ended");
+  });
+
+  it("moves a once special price scheduled, active, ended, though Stripe drops its coupon at the first invoice", async () => {
+    const orgId = await h.newOrganisation("states-once", { subscription: {} });
+    expect(
+      (await h.write(admin, SET, setBody(orgId, { duration: "once", durationMonths: null })))
+        .status,
+    ).toBe(200);
+    const sub = h.stripe.subscriptions.get((await h.account(orgId))!.stripe_subscription_id!)!;
+    const win = await windowOf(orgId);
+    expect(win.state).toBe("scheduled");
+    expect(win.ends_at!.getTime()).toBeGreaterThan(win.starts_at!.getTime());
+
+    // The discounted invoice is raised at the billing date, and the coupon goes with it.
+    h.clock.now = new Date(win.starts_at!.getTime() + 60_000);
+    rollTo(sub, win.starts_at!);
+    sub.couponId = null;
+    await apply(orgId);
+    expect((await windowOf(orgId)).state).toBe("active");
+
+    // The period ends: the special price is over.
+    h.clock.now = new Date(win.ends_at!.getTime() + 60_000);
+    rollTo(sub, win.ends_at!);
+    await apply(orgId);
+    expect((await windowOf(orgId)).state).toBe("ended");
+  });
+
+  it("moves an on-date special price that starts mid-period through the same states", async () => {
+    const orgId = await h.newOrganisation("states-ondate", { subscription: {} });
+    expect(
+      (
+        await h.write(
+          admin,
+          SET,
+          setBody(orgId, {
+            duration: "once",
+            durationMonths: null,
+            starts: "on_date",
+            startsOn: "2026-12-28",
+          }),
+        )
+      ).status,
+    ).toBe(200);
+    const sub = h.stripe.subscriptions.get((await h.account(orgId))!.stripe_subscription_id!)!;
+    const win = await windowOf(orgId);
+    expect(win.state).toBe("scheduled");
+    // It starts on the date, inside the period, not at a billing date.
+    expect(win.starts_at!.toISOString()).toBe("2026-12-27T13:00:00.000Z");
+
+    await apply(orgId);
+    expect((await windowOf(orgId)).state).toBe("scheduled");
+
+    h.clock.now = new Date(win.starts_at!.getTime() + 60_000);
+    await apply(orgId);
+    expect((await windowOf(orgId)).state).toBe("active");
+
+    // The coupon is consumed at the invoice, but the special price runs to its end date.
+    sub.couponId = null;
+    await apply(orgId);
+    expect((await windowOf(orgId)).state).toBe("active");
+
+    h.clock.now = new Date(win.ends_at!.getTime() + 60_000);
+    rollTo(sub, win.ends_at!);
+    await apply(orgId);
+    expect((await windowOf(orgId)).state).toBe("ended");
+  });
+
+  it("moves an N-month special price through the states, and allows a later change once it has ended", async () => {
+    const orgId = await h.newOrganisation("states-months", { subscription: {} });
+    expect((await h.write(admin, SET, setBody(orgId))).status).toBe(200);
+    const sub = h.stripe.subscriptions.get((await h.account(orgId))!.stripe_subscription_id!)!;
+    const win = await windowOf(orgId);
+    expect(win.ends_at!.getTime() - win.starts_at!.getTime()).toBeGreaterThan(80 * DAY);
+
+    h.clock.now = new Date(win.starts_at!.getTime() + 60_000);
+    rollTo(sub, win.starts_at!);
+    await apply(orgId);
+    expect((await windowOf(orgId)).state).toBe("active");
+
+    // Another change is refused while it is open.
+    h.clock.now = T0;
+    const refused = await h.write(admin, SET, setBody(orgId, { percentOff: 30 }));
+    expect(refused.status).toBe(409);
+
+    // Mid-way, with the coupon still on: stays active.
+    h.clock.now = new Date(win.starts_at!.getTime() + 40 * DAY);
+    await apply(orgId);
+    expect((await windowOf(orgId)).state).toBe("active");
+
+    // The last discounted period ends and Stripe takes the coupon off.
+    h.clock.now = new Date(win.ends_at!.getTime() + 60_000);
+    rollTo(sub, win.ends_at!);
+    sub.couponId = null;
+    await apply(orgId);
+    expect((await windowOf(orgId)).state).toBe("ended");
+
+    h.clock.now = T0;
+    const later = await h.write(admin, SET, setBody(orgId, { percentOff: 30 }));
+    expect(later.status).toBe(200);
+  });
+
+  it("settles the states from reconcile as well as the webhook", async () => {
+    const orgId = await h.newOrganisation("states-reconcile", { subscription: {} });
+    expect(
+      (await h.write(admin, SET, setBody(orgId, { duration: "once", durationMonths: null })))
+        .status,
+    ).toBe(200);
+    const sub = h.stripe.subscriptions.get((await h.account(orgId))!.stripe_subscription_id!)!;
+    const win = await windowOf(orgId);
+    h.clock.now = new Date(win.starts_at!.getTime() + 60_000);
+    rollTo(sub, win.starts_at!);
+    sub.couponId = null;
+    await reconcileCollection({ sql: h.platform, port: h.stripe.asStripe }, orgId, {
+      eventId: newId(),
+      now: h.clock.now,
+    });
+    expect((await windowOf(orgId)).state).toBe("active");
+    h.clock.now = new Date(win.ends_at!.getTime() + 60_000);
+    rollTo(sub, win.ends_at!);
+    await reconcileCollection({ sql: h.platform, port: h.stripe.asStripe }, orgId, {
+      eventId: newId(),
+      now: h.clock.now,
+    });
+    expect((await windowOf(orgId)).state).toBe("ended");
   });
 
   it("does not make a special price active while the client is on a trial", async () => {

@@ -56,6 +56,8 @@ CREATE TABLE "platform"."special_prices" (
 	"state" text NOT NULL,
 	"failure_code" text,
 	"ends_on" date,
+	"starts_at" timestamp with time zone,
+	"ends_at" timestamp with time zone,
 	"set_notice_sent_at" timestamp with time zone,
 	"set_notice_recipients" integer,
 	"end_notice_sent_at" timestamp with time zone,
