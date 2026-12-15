@@ -239,7 +239,7 @@ The admin's Billing panel shows them read-only:
 
 These fields hold no personal data and are shown only to holders of `billing.view`. The end date of a time-limited special price shows from the day it is set (E1).
 
-While Community Hub has a schedule on the subscription, the Billing portal's plan switch is turned off for that organisation, as the portal session is created. The panel then says "Plan changes are paused until your price change on <date>." Stripe doesn't apply a portal switch to a subscription that a schedule manages.
+While Community Hub has a schedule on the subscription, the Billing portal offers no plan switch for that organisation. Stripe's portal does this itself for any subscription with a schedule attached; the Task 3 sandbox probe confirmed it with the same portal configuration, so Community Hub adds no second configuration. The panel then says "Plan changes are paused until your price change on <date>."
 
 ### Empty, error and offline states
 

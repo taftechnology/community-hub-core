@@ -160,7 +160,7 @@ Must-fail runs:
 Files:
 
 - `modules/core/billing/domain/port.ts`: `CreateCheckoutSessionInput` gains `discountCouponId`, `recurringPriceId` and `setupFeePriceId`.
-- The Billing portal session uses a portal configuration without plan switching while `stripe_schedule_id` is set.
+- The Billing portal needs no change: Stripe offers no plan switch for a subscription with a schedule attached (probe item 5). The admin panel shows the paused message.
 - The reconcile route clears a released `stripe_schedule_id` and reports drift.
 - `apps/api/src/billing-routes.ts` (Checkout):
   - a waiting coupon goes on the session unless there is a trial;
@@ -186,7 +186,6 @@ Must-fail runs:
 
 - put the coupon on a trialing session (S5);
 - drop the DB replay check, keeping only the idempotency key;
-- use the default portal configuration while a schedule is attached.
 
 ## Task 7: Price moves
 
@@ -291,4 +290,3 @@ Files:
 | No foreign discount replaced             | adapter "foreign discount refused"                        | ignore it                            |
 | E1 set-up notice for time-limited prices | the set route test "time-limited needs email"             | go ahead without the email           |
 | No second schedule on replay             | the webhook replay test (DB check)                        | check only the idempotency key       |
-| No portal plan switch while scheduled    | the portal session test                                   | use the default portal configuration |
