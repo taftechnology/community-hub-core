@@ -82,6 +82,10 @@
     "./ops-support": {
       "types": "./dist/ops-support.d.ts",
       "import": "./dist/ops-support.js"
+    },
+    "./ops-billing": {
+      "types": "./dist/ops-billing.d.ts",
+      "import": "./dist/ops-billing.js"
     }
   },
   "scripts": {

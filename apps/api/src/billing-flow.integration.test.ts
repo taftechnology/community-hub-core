@@ -180,6 +180,15 @@ describe("billing flow (two organisations)", () => {
         return expireAnswer;
       }),
       checkoutSessionStatus: vi.fn(async () => statusAnswer),
+      createCoupon: vi.fn(),
+      createCustomPrice: vi.fn(),
+      createSetupFeePrice: vi.fn(),
+      createScheduleFromSubscription: vi.fn(),
+      markSchedule: vi.fn(),
+      updateSchedulePhases: vi.fn(),
+      releaseSchedule: vi.fn(),
+      setSubscriptionDiscount: vi.fn(),
+      readSchedule: vi.fn(),
       verifyEvent: vi.fn(),
     };
 

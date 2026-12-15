@@ -17,6 +17,16 @@ export const BILLING_PATHS = {
   orgGet: "/v1/ops/billing/organisations/get",
   applyTax: "/v1/ops/billing/organisations/apply-tax-rate",
   setupPaid: "/v1/ops/billing/organisations/setup-fee-paid",
+  specialSet: "/v1/ops/billing/organisations/special-price/set",
+  specialCancel: "/v1/ops/billing/organisations/special-price/cancel",
+  specialEnd: "/v1/ops/billing/organisations/special-price/end",
+  setupFee: "/v1/ops/billing/organisations/setup-fee/override",
+  moveStart: "/v1/ops/billing/organisations/price-move/start",
+  moveCancel: "/v1/ops/billing/organisations/price-move/cancel",
+  movesPreview: "/v1/ops/billing/price-moves/preview",
+  movesRun: "/v1/ops/billing/price-moves/run",
+  movesCancelRun: "/v1/ops/billing/price-moves/cancel-run",
+  movesRuns: "/v1/ops/billing/price-moves/runs/list",
 } as const;
 
 export const sampleOptions = {
@@ -132,6 +142,7 @@ export function pricesRoutes(
     [`POST ${BILLING_PATHS.list}`]: list,
     [`POST ${BILLING_PATHS.settingsGet}`]: settings,
     [`POST ${BILLING_PATHS.options}`]: { status: 200, body: sampleOptions },
+    [`POST ${BILLING_PATHS.movesRuns}`]: { status: 200, body: { runs: [] } },
     ...directory,
     ...extra,
   };

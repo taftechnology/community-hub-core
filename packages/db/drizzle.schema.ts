@@ -52,6 +52,9 @@ export const billingSettings = billingRows.billingSettings;
 export const billingStripeEvents = billingRows.billingStripeEvents;
 export const planPrices = billingRows.planPrices;
 export const stripeProducts = billingRows.stripeProducts;
+export const specialPrices = billingRows.specialPrices;
+export const priceMoves = billingRows.priceMoves;
+export const priceMoveRuns = billingRows.priceMoveRuns;
 
 const identityRows = identityTables(identity);
 

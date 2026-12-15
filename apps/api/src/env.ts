@@ -54,6 +54,11 @@ export type ServiceEnv = {
   SES_CONFIGURATION_SET?: string;
   BILLING_SECRET_ARN?: string;
   /**
+   * The Stripe Billing portal configuration without plan switching (`bpc_...`). The portal session
+   * uses it while a Community Hub schedule is on the subscription, so a plan switch cannot fight the
+   * schedule. Not a secret. Without it, a portal session for such an organisation is refused.
+   */
+  /**
    * The `${name}-giving` secret: JSON with `base_url`, `api_key`, `webhook_secret`, `return_origin` and `rate_limit_key` (see
    * `parseGivingSecret` in `@community-hub/payments`). Only the ARN is in the environment; the
    * values are read lazily from Secrets Manager on the first giving call, as billing's are.

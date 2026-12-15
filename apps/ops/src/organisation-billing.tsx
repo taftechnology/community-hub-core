@@ -1,13 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { opsBillingSettingsGetResponse } from "@community-hub/contracts/ops";
 import {
-  opsBillingOrganisationGetResponse,
-  opsBillingSettingsGetResponse,
-  type OpsBillingOrganisationGetResponse,
-} from "@community-hub/contracts/ops";
-import { CircleCheck, RefreshCw } from "lucide-react";
+  opsBillingOrganisationDetailResponse,
+  type OpsBillingOrganisationDetailResponse,
+} from "@community-hub/contracts/ops-billing";
+import { ArrowUpRight, CircleCheck, Percent, RefreshCw, Undo2, X } from "lucide-react";
 import { Alert, Button, DescriptionList, Panel } from "@community-hub/ui";
 
-import { planAmountText, type GstBasis } from "./amount-words.js";
+import { formatAud, planAmountText, type GstBasis } from "./amount-words.js";
 import { useAuthState } from "./auth-state.js";
 import { BillingDialog, restoreFocus, useBillingWriter } from "./billing-write.js";
 import { formatDate } from "./dates.js";
@@ -35,7 +35,31 @@ import {
   ORG_BILLING_SETUP_NOT_PAID,
   ORG_BILLING_STATE_LABEL,
   ORG_BILLING_STATE_WORDS,
+  CANCEL_MOVE_DONE_MESSAGE,
+  CANCEL_MOVE_DONE_NO_EMAIL_MESSAGE,
+  CANCEL_SPECIAL_DONE_MESSAGE,
+  CANCEL_SPECIAL_DIALOG_DESCRIPTION,
+  CANCEL_SPECIAL_DIALOG_TITLE,
+  END_SPECIAL_DIALOG_DESCRIPTION,
+  END_SPECIAL_DIALOG_TITLE,
+  endSpecialDoneMessage,
+  MOVE_CANCEL_LABEL,
+  MOVE_DONE_MESSAGE,
+  moveDoneWithDate,
+  MOVE_START_LABEL,
   PRICE_PLAN_NAMES,
+  SETUP_FEE_DONE_MESSAGE,
+  SETUP_FEE_OVERRIDE_LABEL,
+  setupFeeOverrideText,
+  SPECIAL_CANCEL_LABEL,
+  SPECIAL_CLIENT_NOT_EMAILED,
+  SPECIAL_DONE_MESSAGE,
+  SPECIAL_DONE_NOT_EMAILED_MESSAGE,
+  SPECIAL_END_LABEL,
+  SPECIAL_LABEL,
+  SPECIAL_ON_CURRENT_PRICE,
+  SPECIAL_PRICE_MOVE_LABEL,
+  SPECIAL_SET_LABEL,
   SETUP_PAID_DIALOG_DESCRIPTION,
   SETUP_PAID_DIALOG_TITLE,
   SETUP_PAID_DONE_MESSAGE,
@@ -45,13 +69,28 @@ import {
 } from "./messages.js";
 import { errorCode } from "./operator-form.js";
 import type { useNotice } from "./notice.js";
+import { CancelPriceMoveDialog, PriceMoveDialog } from "./price-move-dialog.js";
+import { SetupFeeDialog, SpecialPricingDialog } from "./special-pricing-dialog.js";
+import type { SpecialBodyFields } from "./special-pricing-form.js";
+import {
+  moveLines,
+  OPEN_MOVE_STATES,
+  OPEN_SPECIAL_STATES,
+  specialLines,
+} from "./special-pricing-summary.js";
 
 const GET_PATH = "/v1/ops/billing/organisations/get";
 const SETTINGS_PATH = "/v1/ops/billing/settings/get";
 const APPLY_PATH = "/v1/ops/billing/organisations/apply-tax-rate";
 const SETUP_PAID_PATH = "/v1/ops/billing/organisations/setup-fee-paid";
+const SPECIAL_SET_PATH = "/v1/ops/billing/organisations/special-price/set";
+const SPECIAL_CANCEL_PATH = "/v1/ops/billing/organisations/special-price/cancel";
+const SPECIAL_END_PATH = "/v1/ops/billing/organisations/special-price/end";
+const SETUP_FEE_PATH = "/v1/ops/billing/organisations/setup-fee/override";
+const MOVE_START_PATH = "/v1/ops/billing/organisations/price-move/start";
+const MOVE_CANCEL_PATH = "/v1/ops/billing/organisations/price-move/cancel";
 
-type Billing = OpsBillingOrganisationGetResponse;
+type Billing = OpsBillingOrganisationDetailResponse;
 
 type State =
   | { status: "loading" }
@@ -59,7 +98,15 @@ type State =
   | { status: "none" }
   | { status: "failed" };
 
-type Action = "apply" | "setup_paid";
+type Action =
+  | "apply"
+  | "setup_paid"
+  | "special_set"
+  | "special_cancel"
+  | "special_end"
+  | "setup_fee"
+  | "move_start"
+  | "move_cancel";
 
 export type OrganisationBillingProps = {
   organisationId: string;
@@ -122,7 +169,7 @@ export function OrganisationBilling({
           return;
         }
         const parsed =
-          res.status === 200 ? opsBillingOrganisationGetResponse.safeParse(res.body) : undefined;
+          res.status === 200 ? opsBillingOrganisationDetailResponse.safeParse(res.body) : undefined;
         if (parsed?.success) {
           setState({ status: "loaded", billing: parsed.data });
           return;
@@ -142,14 +189,13 @@ export function OrganisationBilling({
     restoreFocus(trigger.current);
   };
 
-  const confirm = async (ticketReference: string) => {
-    if (action === undefined) {
-      return;
-    }
-    const result = await write(action === "apply" ? APPLY_PATH : SETUP_PAID_PATH, {
-      organisationId,
-      ticketReference,
-    });
+  // Every write ends the same way: the dialog closes, the answer is said, the panel is read again.
+  const run = async (
+    path: string,
+    fields: Record<string, unknown>,
+    done: (body: unknown) => string,
+  ) => {
+    const result = await write(path, fields);
     if (result === undefined) {
       return;
     }
@@ -159,8 +205,51 @@ export function OrganisationBilling({
     } else if (result.kind === "error") {
       say(result.message, "error");
     } else {
-      say(action === "apply" ? APPLY_GST_DONE_MESSAGE : SETUP_PAID_DONE_MESSAGE, "success");
+      say(done(result.body), "success");
       await load(true);
+    }
+  };
+
+  const confirm = async (ticketReference: string, extra: Record<string, unknown> = {}) => {
+    if (action === undefined) {
+      return;
+    }
+    const base = { organisationId, ticketReference, ...extra };
+    switch (action) {
+      case "apply":
+        return run(APPLY_PATH, base, () => APPLY_GST_DONE_MESSAGE);
+      case "setup_paid":
+        return run(SETUP_PAID_PATH, base, () => SETUP_PAID_DONE_MESSAGE);
+      case "special_set":
+        return run(SPECIAL_SET_PATH, base, (body) =>
+          (body as { noticeSent?: boolean }).noticeSent === false
+            ? SPECIAL_DONE_NOT_EMAILED_MESSAGE
+            : SPECIAL_DONE_MESSAGE,
+        );
+      case "special_cancel":
+        return run(SPECIAL_CANCEL_PATH, base, () => CANCEL_SPECIAL_DONE_MESSAGE);
+      case "special_end":
+        return run(SPECIAL_END_PATH, base, (body) =>
+          endSpecialDoneMessage(
+            formatDate(
+              (body as { endsOn?: string }).endsOn ?? "",
+              (body as { endsOn?: string }).endsOn ?? "",
+            ),
+          ),
+        );
+      case "setup_fee":
+        return run(SETUP_FEE_PATH, base, () => SETUP_FEE_DONE_MESSAGE);
+      case "move_start":
+        return run(MOVE_START_PATH, base, (body) => {
+          const date = (body as { startsOn?: string }).startsOn;
+          return date === undefined ? MOVE_DONE_MESSAGE : moveDoneWithDate(formatDate(date, date));
+        });
+      case "move_cancel":
+        return run(MOVE_CANCEL_PATH, base, (body) =>
+          (body as { noticeSent?: boolean }).noticeSent === false
+            ? CANCEL_MOVE_DONE_NO_EMAIL_MESSAGE
+            : CANCEL_MOVE_DONE_MESSAGE,
+        );
     }
   };
 
@@ -169,30 +258,73 @@ export function OrganisationBilling({
     setAction(next);
   };
 
+  const billing = state.status === "loaded" ? state.billing : undefined;
+  const openSpecial =
+    billing?.specialPricing != null && OPEN_SPECIAL_STATES.includes(billing.specialPricing.state);
+  const openMove = billing?.priceMove != null && OPEN_MOVE_STATES.includes(billing.priceMove.state);
+  const selfServe = billing?.mode === "self_serve";
+  const special = billing?.specialPricing ?? null;
+  const move = billing?.priceMove ?? null;
+
+  const canSetSpecial =
+    billing !== undefined &&
+    selfServe &&
+    !openSpecial &&
+    !openMove &&
+    billing.planKey !== null &&
+    billing.listPriceMinor !== null;
+  const canCancelSpecial =
+    special !== null && (special.state === "waiting" || special.state === "scheduled");
+  const canEndSpecial = special !== null && special.state === "active";
+  const canChangeSetupFee =
+    billing !== undefined &&
+    selfServe &&
+    billing.state === "none" &&
+    billing.setupFeePaidAt === null &&
+    billing.setupFeePriceMinor !== null;
+  const canMove =
+    billing !== undefined &&
+    selfServe &&
+    !openSpecial &&
+    !openMove &&
+    billing.state !== "none" &&
+    !billing.onCurrentPrice &&
+    billing.listPriceMinor !== null &&
+    billing.priceAmountMinor !== null &&
+    billing.planKey !== null;
+  const canCancelMove = move !== null && ["noticing", "noticed", "scheduled"].includes(move.state);
+
+  const actionButton = (label: string, next: Action, icon: ReactNode) => (
+    <Button type="button" variant="outline" onClick={(event) => start(next, event.currentTarget)}>
+      {icon}
+      {label}
+    </Button>
+  );
+
+  const submitFields = (fields: Record<string, unknown>) => (ticket: string) =>
+    void confirm(ticket, fields);
+
   return (
     <Panel
       title={ORG_BILLING_HEADING}
       actions={
-        state.status === "loaded" && canEdit ? (
+        billing !== undefined && canEdit ? (
           <>
-            <Button
-              type="button"
-              variant="outline"
-              onClick={(event) => start("apply", event.currentTarget)}
-            >
-              <RefreshCw aria-hidden="true" />
-              {APPLY_GST_LABEL}
-            </Button>
-            {state.billing.setupFeePaidAt === null && (
-              <Button
-                type="button"
-                variant="outline"
-                onClick={(event) => start("setup_paid", event.currentTarget)}
-              >
-                <CircleCheck aria-hidden="true" />
-                {SETUP_PAID_LABEL}
-              </Button>
-            )}
+            {actionButton(APPLY_GST_LABEL, "apply", <RefreshCw aria-hidden="true" />)}
+            {billing.setupFeePaidAt === null &&
+              actionButton(SETUP_PAID_LABEL, "setup_paid", <CircleCheck aria-hidden="true" />)}
+            {canSetSpecial &&
+              actionButton(SPECIAL_SET_LABEL, "special_set", <Percent aria-hidden="true" />)}
+            {canCancelSpecial &&
+              actionButton(SPECIAL_CANCEL_LABEL, "special_cancel", <X aria-hidden="true" />)}
+            {canEndSpecial &&
+              actionButton(SPECIAL_END_LABEL, "special_end", <Undo2 aria-hidden="true" />)}
+            {canChangeSetupFee &&
+              actionButton(SETUP_FEE_OVERRIDE_LABEL, "setup_fee", <Percent aria-hidden="true" />)}
+            {canMove &&
+              actionButton(MOVE_START_LABEL, "move_start", <ArrowUpRight aria-hidden="true" />)}
+            {canCancelMove &&
+              actionButton(MOVE_CANCEL_LABEL, "move_cancel", <X aria-hidden="true" />)}
           </>
         ) : undefined
       }
@@ -218,14 +350,65 @@ export function OrganisationBilling({
         <p className="m-0 text-sm text-foreground">{NO_BILLING_RECORD_MESSAGE}</p>
       )}
       {state.status === "loaded" && <Details billing={state.billing} basis={basis} />}
-      {action !== undefined && (
+      {billing !== undefined && action === "special_set" && billing.listPriceMinor !== null && (
+        <SpecialPricingDialog
+          listPriceMinor={billing.listPriceMinor}
+          pending={pending}
+          onConfirm={(fields: SpecialBodyFields, ticket) => void confirm(ticket, fields)}
+          onCancel={cancel}
+        />
+      )}
+      {billing !== undefined && action === "setup_fee" && billing.setupFeePriceMinor !== null && (
+        <SetupFeeDialog
+          listFeeMinor={billing.setupFeePriceMinor}
+          pending={pending}
+          onConfirm={(fields, ticket) => void confirm(ticket, fields)}
+          onCancel={cancel}
+        />
+      )}
+      {billing !== undefined &&
+        action === "move_start" &&
+        billing.listPriceMinor !== null &&
+        billing.priceAmountMinor !== null &&
+        billing.planKey !== null && (
+          <PriceMoveDialog
+            planKey={billing.planKey}
+            fromAmountMinor={billing.priceAmountMinor}
+            toAmountMinor={billing.listPriceMinor}
+            basis={basis}
+            pending={pending}
+            onConfirm={submitFields({})}
+            onCancel={cancel}
+          />
+        )}
+      {action === "move_cancel" && (
+        <CancelPriceMoveDialog pending={pending} onConfirm={submitFields({})} onCancel={cancel} />
+      )}
+      {(action === "apply" ||
+        action === "setup_paid" ||
+        action === "special_cancel" ||
+        action === "special_end") && (
         <BillingDialog
-          title={action === "apply" ? APPLY_GST_DIALOG_TITLE : SETUP_PAID_DIALOG_TITLE}
+          title={
+            action === "apply"
+              ? APPLY_GST_DIALOG_TITLE
+              : action === "setup_paid"
+                ? SETUP_PAID_DIALOG_TITLE
+                : action === "special_cancel"
+                  ? CANCEL_SPECIAL_DIALOG_TITLE
+                  : END_SPECIAL_DIALOG_TITLE
+          }
           description={
-            action === "apply" ? APPLY_GST_DIALOG_DESCRIPTION : SETUP_PAID_DIALOG_DESCRIPTION
+            action === "apply"
+              ? APPLY_GST_DIALOG_DESCRIPTION
+              : action === "setup_paid"
+                ? SETUP_PAID_DIALOG_DESCRIPTION
+                : action === "special_cancel"
+                  ? CANCEL_SPECIAL_DIALOG_DESCRIPTION
+                  : END_SPECIAL_DIALOG_DESCRIPTION
           }
           pending={pending}
-          onConfirm={(ticket) => void confirm(ticket)}
+          onConfirm={submitFields({})}
           onCancel={cancel}
         />
       )}
@@ -243,7 +426,24 @@ function priceText(billing: Billing, basis: GstBasis | undefined): string {
   return planAmountText(billing.planKey ?? "", billing.priceAmountMinor, basis);
 }
 
+function Lines({ lines }: { lines: string[] }) {
+  return (
+    <span className="flex flex-col gap-1">
+      {lines.map((line) => (
+        <span key={line}>{line}</span>
+      ))}
+    </span>
+  );
+}
+
 function Details({ billing, basis }: { billing: Billing; basis: GstBasis | undefined }) {
+  const special = billing.specialPricing;
+  const notEmailed =
+    special !== null &&
+    special.duration === "forever" &&
+    special.setNoticeSentAt === null &&
+    special.state !== "cancelled" &&
+    special.state !== "failed";
   return (
     <DescriptionList
       items={[
@@ -280,6 +480,44 @@ function Details({ billing, basis }: { billing: Billing; basis: GstBasis | undef
               <time dateTime={billing.setupFeePaidAt}>
                 {setupPaidText(formatDate(billing.setupFeePaidAt, billing.setupFeePaidAt))}
               </time>
+            ),
+        },
+        ...(billing.setupFeeOverride.amountMinor === null
+          ? []
+          : [
+              {
+                term: SETUP_FEE_OVERRIDE_LABEL,
+                value: setupFeeOverrideText(
+                  billing.setupFeeOverride.amountMinor,
+                  billing.setupFeeOverride.reason,
+                ),
+              },
+            ]),
+        {
+          term: SPECIAL_LABEL,
+          value:
+            special === null ? (
+              ORG_BILLING_NONE
+            ) : (
+              <span className="flex flex-col gap-1">
+                <Lines lines={specialLines(special, basis)} />
+                {notEmailed && <strong>{SPECIAL_CLIENT_NOT_EMAILED}</strong>}
+              </span>
+            ),
+        },
+        {
+          term: SPECIAL_PRICE_MOVE_LABEL,
+          value:
+            billing.priceMove === null ? (
+              billing.onCurrentPrice ? (
+                SPECIAL_ON_CURRENT_PRICE
+              ) : billing.listPriceMinor === null ? (
+                ORG_BILLING_NONE
+              ) : (
+                `Not on the current price of ${formatAud(billing.listPriceMinor)} a month`
+              )
+            ) : (
+              <Lines lines={moveLines(billing.priceMove, basis)} />
             ),
         },
       ]}

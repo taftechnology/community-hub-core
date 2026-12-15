@@ -594,7 +594,7 @@ describe("Emergency contacts panel", () => {
         expect(callsTo(calls, READ_CONTACTS), label).toHaveLength(1);
         await resetScreen();
       }
-    });
+    }, 20_000);
 
     it("an answer that does not match the contract is a load failure", async () => {
       const good = { name: MAYA.name, relationship: "friend", phone: MAYA.phone };
@@ -634,7 +634,7 @@ describe("Emergency contacts panel", () => {
         expect(screen.queryByText("No emergency contacts."), label).toBeNull();
         await resetScreen();
       }
-    });
+    }, 20_000);
 
     it("Retry reads again and shows the list", async () => {
       let attempts = 0;

@@ -1805,6 +1805,17 @@ ADR 0030 moves list prices, the setup fee and GST into the ops console (**Plans 
 
 **Rollback.** Reverting the merge leaves the new tables and columns, which is harmless. After the first **Change price**, do not roll back to a build without the tag lookup: that build finds the plan only by lookup key, so a webhook for a client on an older Price returns `unknown_price` and clears `plan_lookup_key`. If a rollback is unavoidable, move each lookup key back to the Price most clients are on, in the Stripe Dashboard, before the old build takes traffic. A Price is never deleted. Going back to GST-inclusive is a new settings row.
 
+### Special pricing and price moves (owner, after `ops-special-pricing` merges)
+
+ADR 0036. Every future-dated price change is a phase on a Stripe subscription schedule that Community Hub creates.
+
+1. **Key rights (production).** Add **Coupons write** and **Subscription schedules write** to the restricted key, alongside the A6a rights above. Without them, special pricing and price moves answer `503 stripe_unavailable`.
+2. **Email.** Price moves, ending special pricing early and time-limited special pricing send a notice through SES. Until production SES is out of the sandbox, they fail closed with `mail_unavailable`. Forever special pricing and the setup fee override still work.
+3. **Never add a schedule or discount in the Stripe Dashboard** to a client with an open Community Hub change. Community Hub refuses to edit one it didn't create (`stripe_schedule_foreign`, `stripe_discount_foreign`) until it is removed there.
+4. **A stopped run.** Open **Plans and prices**, then **Resume run** (passkey and ticket). A resumed run only works through the organisations frozen when it started. A notice whose send timed out may be sent a second time; that is expected.
+5. **Drift.** **Reconcile** on the organisation page reads the schedule from Stripe, clears a released one and shows any difference.
+6. **Rollback.** Reverting the merge leaves the new tables, which is harmless. Schedules and coupons already in Stripe stay valid. Find them in the Dashboard by metadata `ch_managed=1`, and release or remove them there if needed.
+
 ## Stripe billing proof
 
 This section is the operator path for Stripe billing proof on staging (`docs/specs/2026-10-21-stripe-billing-proof.md`). The human owner runs every apply, secret write, Stripe dashboard action, browser step, and held-value command. The owner's assistant is read-only.

@@ -9,6 +9,15 @@ import {
   type CheckoutSessionResult,
   type CheckoutSessionState,
   type CreateCheckoutSessionInput,
+  type CreateCouponInput,
+  type CreateCustomPriceInput,
+  type CreateSetupFeePriceInput,
+  type CreateScheduleInput,
+  type MarkScheduleInput,
+  type SetSubscriptionDiscountInput,
+  type StripeCoupon,
+  type StripeSchedule,
+  type UpdateSchedulePhasesInput,
   type CreatePlatformPriceInput,
   type CreatePlatformProductInput,
   type CreatePortalSessionInput,
@@ -140,6 +149,7 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
   const priceLookupById = new Map<string, string>();
   const pricesById = new Map<string, StripePrice>();
   const customersByOrg = new Map<string, string>();
+  const schedules = new Map<string, StripeSchedule>();
   let taxRates = 0;
   let target: WebhookTarget | undefined;
   let server: Server | undefined;
@@ -329,6 +339,106 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
       }
       return Promise.resolve(session.paid ? "complete" : session.expired ? "expired" : "open");
     },
+    createCoupon(input: CreateCouponInput): Promise<StripeCoupon> {
+      void input;
+      return Promise.resolve({ id: `coupon_local_${randomHex(6)}` });
+    },
+    createSetupFeePrice(input: CreateSetupFeePriceInput): Promise<StripePrice> {
+      return Promise.resolve({
+        id: `price_local_${randomHex(6)}`,
+        lookupKey: null,
+        productId: input.productId,
+        currency: "aud",
+        planKeyTag: "setup_fee",
+        unitAmount: input.amountMinor,
+        recurring: false,
+        interval: null,
+        intervalCount: null,
+        taxBehavior: "exclusive",
+      });
+    },
+    createCustomPrice(input: CreateCustomPriceInput): Promise<StripePrice> {
+      const price: StripePrice = {
+        id: `price_local_${randomHex(6)}`,
+        lookupKey: null,
+        productId: input.productId,
+        currency: "aud",
+        planKeyTag: input.planKey,
+        unitAmount: input.amountMinor,
+        recurring: true,
+        interval: "month",
+        intervalCount: 1,
+        taxBehavior: "exclusive",
+      };
+      pricesById.set(price.id, price);
+      return Promise.resolve(price);
+    },
+    createScheduleFromSubscription(input: CreateScheduleInput): Promise<StripeSchedule> {
+      const found = subscriptions.get(input.subscriptionId);
+      if (found === undefined) {
+        return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
+      }
+      const schedule: StripeSchedule = {
+        id: found.scheduleId ?? `sub_sched_local_${randomHex(6)}`,
+        chManaged: true,
+        phases: [],
+      };
+      schedules.set(schedule.id, schedule);
+      subscriptions.set(found.id, { ...found, scheduleId: schedule.id });
+      return Promise.resolve(schedule);
+    },
+    markSchedule(input: MarkScheduleInput): Promise<StripeSchedule> {
+      const found = schedules.get(input.scheduleId);
+      if (found === undefined) {
+        return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
+      }
+      const marked: StripeSchedule = { ...found, chManaged: true };
+      schedules.set(marked.id, marked);
+      return Promise.resolve(marked);
+    },
+    updateSchedulePhases(input: UpdateSchedulePhasesInput): Promise<StripeSchedule> {
+      const found = schedules.get(input.scheduleId);
+      if (found === undefined) {
+        return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
+      }
+      const updated: StripeSchedule = {
+        ...found,
+        phases: input.phases.map((phase) => ({
+          startDate: phase.startDate,
+          endDate: phase.endDate,
+          priceId: phase.priceId,
+          couponId: phase.couponId ?? null,
+        })),
+      };
+      schedules.set(updated.id, updated);
+      return Promise.resolve(updated);
+    },
+    readSchedule(scheduleId: string): Promise<StripeSchedule> {
+      const found = schedules.get(scheduleId);
+      return found === undefined
+        ? Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"))
+        : Promise.resolve(found);
+    },
+    releaseSchedule(scheduleId: string): Promise<void> {
+      schedules.delete(scheduleId);
+      for (const [id, sub] of subscriptions) {
+        if (sub.scheduleId === scheduleId) {
+          subscriptions.set(id, { ...sub, scheduleId: null });
+        }
+      }
+      return Promise.resolve();
+    },
+    setSubscriptionDiscount(input: SetSubscriptionDiscountInput): Promise<void> {
+      const found = subscriptions.get(input.subscriptionId);
+      if (found === undefined) {
+        return Promise.reject(new BillingUnavailable("STRIPE_INVALID_REQUEST"));
+      }
+      subscriptions.set(found.id, {
+        ...found,
+        discounts: input.couponId === null ? [] : [{ couponId: input.couponId, chManaged: true }],
+      });
+      return Promise.resolve();
+    },
   };
 
   function webhookRequest(payload: Buffer): Promise<number> {
@@ -385,6 +495,8 @@ export function createFakeStripe(options: FakeStripeOptions): FakeStripe {
       trialEnd: null,
       taxRateId: input.taxRateId,
       organisationIdMetadata: input.organisationId,
+      discounts: [],
+      scheduleId: null,
     });
     const payload = Buffer.from(
       JSON.stringify({

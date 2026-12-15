@@ -1,5 +1,6 @@
 import {
   applySubscription,
+  attachWaitingSpecialPrice,
   clearCheckoutSlot,
   isReplayOutcome,
   linkSubscription,
@@ -13,6 +14,7 @@ import {
   type BillingErrorCode,
   type BillingEventOutcome,
   type StripeBilling,
+  type StripeSubscription,
   type StripeWebhookEvent,
 } from "@community-hub/billing";
 import type { LogFields } from "@community-hub/observability";
@@ -142,6 +144,30 @@ async function applyAndMap(
   return outcomeFromApplyResult(applyResult);
 }
 
+// Writes a waiting special price to Stripe where Checkout did not apply it (a trial, a start date, a
+// custom price that returns to the list Price). Runs before the subscription is applied, so the
+// state moves follow from what Stripe then shows. A Stripe failure throws, which answers 500 and
+// leaves the event received for Stripe's retry; the retry finds the recorded schedule.
+async function attachSpecialPrice(
+  { deps }: HandlerContext,
+  subscriptionId: string,
+  sub: StripeSubscription,
+): Promise<void> {
+  const result = await deps.checkout("platform", (sql) =>
+    attachWaitingSpecialPrice(
+      { sql: sql as BillingSql, stripe: deps.port, now: deps.now() },
+      subscriptionId,
+      sub,
+    ),
+  );
+  if (result === "retry") {
+    throw new Error("BILLING_SPECIAL_PRICE_ATTACH_RETRY");
+  }
+  if (result === "failed" || result === "plan_changed") {
+    deps.log("webhook_special_price", { operation: "stripe_webhook", outcome: "failed" });
+  }
+}
+
 const handleCompleted: Handler = async (context) => {
   const { event, deps } = context;
   const obj = event.data.object;
@@ -175,6 +201,7 @@ const handleCompleted: Handler = async (context) => {
   if (linkResult === "duplicate") {
     result = { outcome: "ignored", errorCode: "BILLING_DUPLICATE_SUBSCRIPTION" };
   } else if (linkResult === "linked") {
+    await attachSpecialPrice(context, subscriptionId, sub);
     result = await applyAndMap(context, subscriptionId);
 
     // The subscription is linked now. When every community of the organisation
@@ -185,6 +212,7 @@ const handleCompleted: Handler = async (context) => {
       reconciled = await deps.checkout("platform", (sql) =>
         reconcileCollection({ sql: sql as BillingSql, port: deps.port }, orgId, {
           eventId: event.id,
+          now: deps.now(),
         }),
       );
     } catch {
@@ -246,6 +274,15 @@ const handleExpired: Handler = async (context) => {
 const handleSubscriptionEvent: Handler = (context) =>
   applyAndMap(context, context.event.data.object.id);
 
+// A new subscription: attach a waiting special price first (when it is linked already; otherwise the
+// checkout event does it), then apply.
+const handleSubscriptionCreated: Handler = async (context) => {
+  const subscriptionId = context.event.data.object.id;
+  const sub = await context.deps.port.retrieveSubscription(subscriptionId);
+  await attachSpecialPrice(context, subscriptionId, sub);
+  return applyAndMap(context, subscriptionId);
+};
+
 const handleInvoiceEvent: Handler = async (context) => {
   const { event, deps } = context;
   const subscriptionId = await deps.port.subscriptionForInvoice(event.data.object.id);
@@ -260,7 +297,7 @@ export const webhookHandlers: Record<HandledEventType, Handler> = {
   "checkout.session.completed": handleCompleted,
   "checkout.session.expired": handleExpired,
   "checkout.session.async_payment_succeeded": handleAsyncPaymentSucceeded,
-  "customer.subscription.created": handleSubscriptionEvent,
+  "customer.subscription.created": handleSubscriptionCreated,
   "customer.subscription.updated": handleSubscriptionEvent,
   "customer.subscription.deleted": handleSubscriptionEvent,
   "invoice.paid": handleInvoiceEvent,
