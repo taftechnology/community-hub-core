@@ -646,6 +646,51 @@ describe("the state moves and the schedule id in apply and reconcile", () => {
     expect((await windowOf(orgId)).state).toBe("ended");
   });
 
+  it("an on-date price starting mid-period goes active and ended on its recorded dates, by the webhook or reconcile, with the period start unchanged", async () => {
+    for (const how of ["webhook", "reconcile"] as const) {
+      const orgId = await h.newOrganisation(`ondate-${how}`, { subscription: {} });
+      expect(
+        (
+          await h.write(
+            admin,
+            SET,
+            setBody(orgId, {
+              duration: "once",
+              durationMonths: null,
+              starts: "on_date",
+              startsOn: "2026-12-28",
+            }),
+          )
+        ).status,
+      ).toBe(200);
+      const sub = h.stripe.subscriptions.get((await h.account(orgId))!.stripe_subscription_id!)!;
+      const periodStart = sub.currentPeriodStart;
+      const win = await windowOf(orgId);
+      const run = async () => {
+        if (how === "webhook") {
+          await apply(orgId);
+        } else {
+          await reconcileCollection({ sql: h.platform, port: h.stripe.asStripe }, orgId, {
+            eventId: newId(),
+            now: h.clock.now,
+          });
+        }
+      };
+      h.clock.now = new Date(win.starts_at!.getTime() + 60_000);
+      await run();
+      expect((await windowOf(orgId)).state).toBe("active");
+      // Stripe has not moved to a new period: the start is judged by the recorded date.
+      expect(sub.currentPeriodStart).toBe(periodStart);
+      sub.couponId = null;
+      h.clock.now = new Date(win.ends_at!.getTime() + 60_000);
+      await run();
+      expect((await windowOf(orgId)).state).toBe("ended");
+      expect(sub.currentPeriodStart).toBe(periodStart);
+      // The operator's session is tied to the clock.
+      h.clock.now = T0;
+    }
+  });
+
   it("moves an N-month special price through the states, and allows a later change once it has ended", async () => {
     const orgId = await h.newOrganisation("states-months", { subscription: {} });
     expect((await h.write(admin, SET, setBody(orgId))).status).toBe(200);
