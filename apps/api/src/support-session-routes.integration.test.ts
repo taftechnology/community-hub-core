@@ -255,6 +255,8 @@ describe("the routes an admin session may call", () => {
 
   beforeAll(async () => {
     await applyProductMigrations(directSql);
+    // The shared database may hold an identity key another file wrapped with its own local KMS key.
+    await directSql`delete from identity.identity_keys`;
     a = await seedCommunity("a", "active");
     b = await seedCommunity("b", "active");
     readOnly = await seedCommunity("ro", "canceled");
