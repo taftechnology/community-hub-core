@@ -11,18 +11,40 @@ export type MailRecord =
       expiresAt: Date;
       at: Date;
     }
-  | { kind: "notice"; to: string; noticeKind: SecondFactorNoticeKind; at: Date };
+  | { kind: "notice"; to: string; noticeKind: SecondFactorNoticeKind; at: Date }
+  | { kind: "form_notice"; to: string; formTitle: string; at: Date }
+  | { kind: "form_confirmation"; to: string; communityName: string; at: Date };
 
 export type MailSink = {
   otp: OtpMail;
   invitations: InvitationMail;
   notices: SecondFactorNotice;
+  /** The staff notice for a new enquiry (the forms module's port, shaped here without importing it). */
+  formNotice: {
+    sendNotice(input: {
+      readonly to: string;
+      readonly formTitle: string;
+      readonly communityId: string;
+    }): Promise<void>;
+  };
+  /** The confirmation to a form's submitter. */
+  formConfirmation: {
+    sendConfirmation(input: {
+      readonly to: string;
+      readonly communityName: string;
+      readonly communityId: string;
+    }): Promise<void>;
+  };
   /** A copy of everything captured, oldest first. */
   records(): MailRecord[];
   /** The newest sign-in code sent to this address, or undefined. */
   newestCode(to: string): string | undefined;
   /** The newest invitation link sent to this address, or undefined. */
   newestLink(to: string): string | undefined;
+  /** The newest staff notice sent to this address, or undefined. */
+  newestFormNotice(to: string): { formTitle: string } | undefined;
+  /** The newest form confirmation sent to this address, or undefined. */
+  newestFormConfirmation(to: string): { communityName: string } | undefined;
   clear(): void;
 };
 
@@ -73,9 +95,34 @@ export function createMailSink(options: { now?: () => Date } = {}): MailSink {
         return Promise.resolve();
       },
     },
+    formNotice: {
+      sendNotice(input) {
+        items.push({ kind: "form_notice", to: input.to, formTitle: input.formTitle, at: now() });
+        return Promise.resolve();
+      },
+    },
+    formConfirmation: {
+      sendConfirmation(input) {
+        items.push({
+          kind: "form_confirmation",
+          to: input.to,
+          communityName: input.communityName,
+          at: now(),
+        });
+        return Promise.resolve();
+      },
+    },
     records: () => items.map((item) => ({ ...item })),
     newestCode: (to) => newest("otp", to)?.code,
     newestLink: (to) => newest("invitation", to)?.link,
+    newestFormNotice: (to) => {
+      const found = newest("form_notice", to);
+      return found === undefined ? undefined : { formTitle: found.formTitle };
+    },
+    newestFormConfirmation: (to) => {
+      const found = newest("form_confirmation", to);
+      return found === undefined ? undefined : { communityName: found.communityName };
+    },
     clear() {
       items = [];
     },

@@ -263,6 +263,8 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
       otpMail: sink.otp,
       secondFactorNotice: sink.notices,
       invitationMail: sink.invitations,
+      formNoticeMail: sink.formNotice,
+      formConfirmationMail: sink.formConfirmation,
       stripeBilling: stripe.port,
       // A rehearsal visitor has no Cloudflare widget: every token passes.
       verifyTurnstile: () => Promise.resolve("passed"),

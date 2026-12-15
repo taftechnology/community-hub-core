@@ -97,6 +97,7 @@ export {
   type RateLimitRule,
 } from "../infrastructure/rate-limit.js";
 export {
+  splitFullName,
   validateSubmission,
   type MappedValues,
   type ValidatedSubmission,

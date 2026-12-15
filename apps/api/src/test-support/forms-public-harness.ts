@@ -139,6 +139,10 @@ export type WorldOptions = {
   /** `ok` is a paid account; `read_only` a cancelled one. */
   billing?: "ok" | "read_only";
   origins?: readonly string[];
+  /** Whether the community holds `people.directory` (default yes). */
+  directory?: boolean;
+  /** The form's contact switch (default on). */
+  saveContacts?: boolean;
 };
 
 export type TracerRecord = { step: TargetStep; statements: number };
@@ -395,7 +399,13 @@ export function createHarness(options: HarnessOptions) {
   });
 
   async function newWorld(label: string, world: WorldOptions = {}): Promise<World> {
-    const { entitled = true, billing = "ok", origins = [ORIGIN] } = world;
+    const {
+      entitled = true,
+      billing = "ok",
+      origins = [ORIGIN],
+      directory = true,
+      saveContacts = true,
+    } = world;
     const orgId = newId();
     const communityId = newId();
     const tag = orgId.slice(-12);
@@ -412,7 +422,10 @@ export function createHarness(options: HarnessOptions) {
     const planKey = `synth_forms_plan_${tag}`;
     await upsertPlan(platform, {
       key: planKey,
-      entitlements: entitled ? [{ key: "module.forms", limit: null }] : [],
+      entitlements: [
+        ...(entitled ? [{ key: "module.forms", limit: null }] : []),
+        ...(directory ? [{ key: "people.directory", limit: null }] : []),
+      ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now: CLOCK });
     await platform`
@@ -436,7 +449,7 @@ export function createHarness(options: HarnessOptions) {
       familyName: newId(),
       familyBorn: newId(),
     };
-    const made = await addForm(scope, keys, `Contact ${tag}`);
+    const made = await addForm(scope, keys, `Contact ${tag}`, "active", saveContacts);
     return { scope, keys, ...made };
   }
 
@@ -446,13 +459,14 @@ export function createHarness(options: HarnessOptions) {
     keys: World["keys"],
     title: string,
     stage: "active" | "draft" | "inactive" | "archived" = "active",
+    saveContacts = true,
   ): Promise<{ slug: string; formId: string; version: number }> {
     const forms = createFormsRepository({ sql: app as never, clock });
     const created = await forms.createForm(scope, {
       actorUserId: newId(),
       title,
       definition: definition(keys),
-      settings: { saveContacts: true, confirmationFieldKey: keys.email },
+      settings: { saveContacts, confirmationFieldKey: keys.email },
     });
     if (stage === "draft") {
       return { slug: created.slug, formId: created.id, version: 1 };

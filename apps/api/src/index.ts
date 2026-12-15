@@ -12,6 +12,7 @@ import {
   type SqlTarget,
 } from "@community-hub/db";
 import {
+  readUserEmails,
   rejectingOtpMail,
   rejectingSecondFactorNotice,
   type OtpMail,
@@ -50,7 +51,7 @@ import {
   type ReceiptMail,
   ReceiptMailUnavailable,
 } from "@community-hub/giving";
-import { getGivingReceiptDefault } from "@community-hub/tenancy";
+import { getGivingReceiptDefault, readCommunityName } from "@community-hub/tenancy";
 import type { PaymentProvider } from "@community-hub/payments";
 import { givingSettingsRoutes, type GivingSettingsPorts } from "./giving-settings-routes.js";
 import type { GivingRouteDeps } from "./giving-route-kit.js";
@@ -63,7 +64,19 @@ import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
-import { createFormsRateLimiter, createSubmissionsRepository } from "@community-hub/forms";
+import {
+  createFormsRateLimiter,
+  createSubmissionsRepository,
+  FORMS_LIMITS,
+  readRecipientIdsIn,
+  type FormMailPort,
+} from "@community-hub/forms";
+import { withAppTransaction } from "@community-hub/db";
+import { createFormContactPort } from "./forms-contact-port.js";
+import { createFormsMail } from "./forms-mail.js";
+import { createFormRecipients } from "./forms-recipients.js";
+import { createSesFormConfirmation } from "./mail/ses-form-confirmation.js";
+import { createSesFormNotice, FormMailUnavailable } from "./mail/ses-form-notice.js";
 import type { GivingCampaignPorts } from "./giving-campaign-routes.js";
 import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
@@ -225,6 +238,10 @@ export type ServiceOverrides = {
   readonly invitationMail?: InvitationMail;
   readonly supportReceiptMail?: SupportReceiptMail;
   readonly givingReceiptMail?: ReceiptMail;
+  /** The staff notice for a new enquiry. A rehearsal passes one that keeps it in memory. */
+  readonly formNoticeMail?: Pick<FormMailPort, "sendNotice">;
+  /** The confirmation to a submitter. */
+  readonly formConfirmationMail?: Pick<FormMailPort, "sendConfirmation">;
   readonly stripeBilling?: StripeBilling;
   readonly givingProvider?: PaymentProvider;
   readonly objectStore?: ObjectStore;
@@ -407,6 +424,40 @@ export function bindServices(
       : {
           send: () => Promise.reject(new ReceiptMailUnavailable()),
         });
+
+  // The two form mails go out from this region through the same client. Without mail configured
+  // each send is refused (and class-logged), and the submission is unaffected.
+  const formNoticeMail: Pick<FormMailPort, "sendNotice"> =
+    overrides?.formNoticeMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesFormNotice({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          adminOrigin: env.ADMIN_ORIGIN,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : { sendNotice: () => Promise.reject(new FormMailUnavailable()) });
+  const formConfirmationMail: Pick<FormMailPort, "sendConfirmation"> =
+    overrides?.formConfirmationMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesFormConfirmation({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : { sendConfirmation: () => Promise.reject(new FormMailUnavailable()) });
 
   // The files clients are built on first use. Without the four files variables there are none.
   let filesStore: ObjectStore | undefined;
@@ -779,9 +830,53 @@ export function bindServices(
           now: shared.now,
         }),
       }),
-      // Task 7 supplies the real contact and mail work. Until then neither does anything.
-      contact: { saveContact: () => Promise.resolve() },
-      mail: () => Promise.resolve(),
+      contact: createFormContactPort({
+        checkout: shared.checkout,
+        kms: () => shared.kms,
+        keyArn: shared.keyArn,
+        now: shared.now,
+        guardLog: (message: string, fields: { errorClass: string }) => {
+          logger.info(message, fields);
+        },
+      }),
+      mail: createFormsMail({
+        enabled: () => env.FORM_MAIL_ENABLED,
+        recipients: createFormRecipients({
+          checkout: shared.checkout,
+          readEmails: (userIds) =>
+            shared.checkout("identity", (sql) =>
+              readUserEmails(
+                sql as Parameters<typeof readUserEmails>[0],
+                shared.kms,
+                shared.keyArn,
+                userIds,
+              ),
+            ),
+        }),
+        readRecipientIds: (scope, formId) =>
+          shared.checkout("app", (sql) =>
+            withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, (tx) =>
+              readRecipientIdsIn(tx, formId),
+            ),
+          ),
+        notice: formNoticeMail,
+        confirmation: formConfirmationMail,
+        confirmWithin: (scope, keyHash) =>
+          shared.checkout("app", (sql) =>
+            createFormsRateLimiter({
+              sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+              now: shared.now,
+            }).hit(scope, FORMS_LIMITS.confirm, keyHash),
+          ),
+        limiterKey: () => env.PUBLIC_RATE_LIMIT_KEY,
+        communityName: (communityId) =>
+          shared.checkout("platform", (sql) =>
+            readCommunityName(sql as Parameters<typeof readCommunityName>[0], communityId),
+          ),
+        log: (message: string, fields: { errorClass: string }) => {
+          logger.info(message, fields);
+        },
+      }),
     },
     givingCheckout: {
       checkout: shared.checkout,

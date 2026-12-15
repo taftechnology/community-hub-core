@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import type { FormMailPort } from "@community-hub/forms";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const spies = vi.hoisted(() => ({
@@ -184,6 +185,11 @@ describe("bindServices overrides", () => {
       invitationMail: sentinel("invitation-override") as InvitationMail,
       supportReceiptMail: sentinel("support-receipt-override") as SupportReceiptMail,
       givingReceiptMail: sentinel("giving-receipt-override") as ReceiptMail,
+      formNoticeMail: sentinel("form-notice-override") as Pick<FormMailPort, "sendNotice">,
+      formConfirmationMail: sentinel("form-confirmation-override") as Pick<
+        FormMailPort,
+        "sendConfirmation"
+      >,
       stripeBilling: sentinel("stripe-override") as StripeBilling,
       objectStore: sentinel("store-override") as ObjectStore,
       publicFileCdn: sentinel("cdn-override") as PublicFileCdn,
