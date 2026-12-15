@@ -65,6 +65,7 @@ const STATUS: Record<SpecialPricingError, number> = {
   fee_paid: 409,
   has_subscription: 409,
   no_billing_contact: 409,
+  mail_claimed: 409,
   mail_unavailable: 502,
   stripe_unavailable: 502,
   stripe_schedule_foreign: 409,

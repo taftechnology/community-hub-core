@@ -634,6 +634,54 @@ describe("special pricing and the setup fee override against Postgres", () => {
       expect(h.notices.calls).toHaveLength(1);
     });
 
+    it("two callers ending at once send one notice; the other is told a notice is on its way", async () => {
+      const org = await activeSpecialPrice("end-claim");
+      h.notices.calls = [];
+      let release: () => void = () => undefined;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      h.notices.onSend = async () => {
+        await gate;
+      };
+      const first = h.write(admin, END, { organisationId: org });
+      // Wait until the first caller is inside its send, holding the claim.
+      for (let i = 0; i < 100 && h.notices.calls.length === 0; i += 1) {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      expect(h.notices.calls).toHaveLength(1);
+      const second = await h.write(admin, END, { organisationId: org });
+      expect(second.status).toBe(409);
+      expect(second.json()).toEqual({ error: "mail_claimed" });
+      release();
+      h.notices.onSend = undefined;
+      expect((await first).status).toBe(200);
+      expect(h.notices.calls).toHaveLength(1);
+    });
+
+    it("a claim older than ten minutes is stale, and the notice is sent again", async () => {
+      const org = await activeSpecialPrice("end-stale");
+      h.notices.calls = [];
+      await h.direct`
+        update platform.special_prices
+        set state = 'ending', end_send_claimed_at = ${new Date(h.clock.now.getTime() - 11 * 60_000)}
+        where organisation_id = ${org}::uuid
+      `;
+      expect((await h.write(admin, END, { organisationId: org })).status).toBe(200);
+      expect(h.notices.calls).toHaveLength(1);
+    });
+
+    it("a fresh claim left by a failed send keeps a retry out until it goes stale", async () => {
+      const org = await activeSpecialPrice("end-held");
+      h.notices.failure = "mail_unavailable";
+      expect((await h.write(admin, END, { organisationId: org })).status).toBe(502);
+      h.notices.failure = null;
+      h.notices.calls = [];
+      const retry = await h.write(admin, END, { organisationId: org });
+      expect(retry.status).toBe(409);
+      expect(h.notices.calls).toEqual([]);
+    });
+
     it("needs an active special price", async () => {
       const org = await h.newOrganisation("end-none", { subscription: {} });
       expect((await h.write(admin, END, { organisationId: org })).json()).toEqual({

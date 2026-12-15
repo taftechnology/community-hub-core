@@ -8829,6 +8829,12 @@
           "primaryKey": false,
           "notNull": false
         },
+        "end_send_claimed_at": {
+          "name": "end_send_claimed_at",
+          "type": "timestamp with time zone",
+          "primaryKey": false,
+          "notNull": false
+        },
         "stripe_coupon_id": {
           "name": "stripe_coupon_id",
           "type": "text",

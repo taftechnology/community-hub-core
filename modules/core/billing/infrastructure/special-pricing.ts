@@ -34,6 +34,7 @@ import {
   stripeFailureOf,
   transact,
   type StripeFailureCode,
+  SEND_CLAIM_STALE_MS,
 } from "./schedule-support.js";
 import { productFor } from "./stripe-products.js";
 
@@ -51,6 +52,7 @@ export type SpecialPricingError =
   | "already_started"
   | "fee_paid"
   | "has_subscription"
+  | "mail_claimed"
   | BillingNoticeErrorCode
   | StripeFailureCode;
 
@@ -748,23 +750,37 @@ export async function endSpecialPrice(
   }
   const quantity = await communityCount(deps.sql, account);
 
-  // Claim: only the caller whose update returns the row sends. A retry of an `ending` one whose
-  // notice was already recorded sends nothing.
+  // Claim: only the caller whose update returns the row sends, as for a move. A notice already
+  // recorded needs no send, so a retry after a Stripe failure goes straight to the schedule. A claim
+  // taken less than ten minutes ago is live: another caller may be sending.
+  const staleBefore = new Date(deps.now.getTime() - SEND_CLAIM_STALE_MS);
   const claimed = await transact(deps.sql, async (tx) => {
     if (!(await lockAccount(tx, input.organisationId))) {
       return null;
     }
     const rows = await tx<{ end_notice_sent_at: Date | null }[]>`
       update platform.special_prices
-      set state = 'ending'
+      set state = 'ending',
+          end_send_claimed_at = case
+            when end_notice_sent_at is null then ${deps.now} else end_send_claimed_at end
       where id = ${record.id}::uuid and state in ('active', 'ending')
+        and (end_notice_sent_at is not null or end_send_claimed_at is null
+          or end_send_claimed_at < ${staleBefore})
       returning end_notice_sent_at
     `;
     return rows[0] ?? null;
   });
   if (claimed === null) {
-    return { ok: false, error: "not_active" };
+    const now = await readSpecialPriceById(deps.sql, record.id);
+    return {
+      ok: false,
+      error:
+        now !== null && (now.state === "active" || now.state === "ending")
+          ? "mail_claimed"
+          : "not_active",
+    };
   }
+  const claimedAt = claimed.end_notice_sent_at === null ? deps.now : null;
 
   let noticeSentAt = claimed.end_notice_sent_at;
   const baseAmount =
@@ -786,19 +802,30 @@ export async function endSpecialPrice(
         endsOn: sydneyDate(endAt),
       });
       noticeSentAt = deps.now;
-      await deps.sql`
+      const recorded = await deps.sql<{ id: string }[]>`
         update platform.special_prices
         set end_notice_sent_at = ${deps.now}, end_notice_recipients = ${sent.recipients},
-            ends_on = ${sydneyDate(endAt)}::date
-        where id = ${record.id}::uuid
+            end_send_claimed_at = null, ends_on = ${sydneyDate(endAt)}::date
+        where id = ${record.id}::uuid and state = 'ending' and end_send_claimed_at = ${claimedAt}
+        returning id
       `;
+      if (recorded.length === 0) {
+        // The claim went stale during a slow send and another caller took it over.
+        return { ok: false, error: "mail_claimed" };
+      }
     } catch (thrown) {
-      // Not sent: the special price is active again, and the operator may try again.
+      // Not sent: the special price is active again. With no address nothing was sent, so the claim
+      // is given back; a failed send may still have reached someone, so its claim is kept until it
+      // goes stale.
+      const code = noticeFailure(thrown);
       await deps.sql`
-        update platform.special_prices set state = 'active'
+        update platform.special_prices
+        set state = 'active',
+            end_send_claimed_at = case
+              when ${code === "no_billing_contact"} then null else end_send_claimed_at end
         where id = ${record.id}::uuid and end_notice_sent_at is null
       `;
-      return { ok: false, error: noticeFailure(thrown) };
+      return { ok: false, error: code };
     }
   }
 

@@ -32,11 +32,11 @@ import {
   transact,
   type PlanKey,
   type StripeFailureCode,
+  SEND_CLAIM_STALE_MS,
 } from "./schedule-support.js";
 import { lockAccount, readOpenSpecialPrice } from "./special-pricing.js";
 
-// A `noticing` claim older than this is stale: its sender may have crashed, so a retry sends again.
-export const SEND_CLAIM_STALE_MS = 10 * 60_000;
+export { SEND_CLAIM_STALE_MS };
 // The moves one `continue`, `resume` or `cancel-run` call handles.
 export const RUN_BATCH_SIZE = 25;
 

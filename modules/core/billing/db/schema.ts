@@ -211,6 +211,9 @@ export function billingTables(platform: PgSchema, refs: { organisationId: PgColu
       setNoticeRecipients: integer("set_notice_recipients"),
       endNoticeSentAt: timestamp("end_notice_sent_at", { withTimezone: true, mode: "date" }),
       endNoticeRecipients: integer("end_notice_recipients"),
+      // The claim on sending the ending notice: only the caller that sets it sends, and it goes stale
+      // after ten minutes.
+      endSendClaimedAt: timestamp("end_send_claimed_at", { withTimezone: true, mode: "date" }),
       stripeCouponId: text("stripe_coupon_id"),
       stripePriceId: text("stripe_price_id"),
       stripeScheduleId: text("stripe_schedule_id"),

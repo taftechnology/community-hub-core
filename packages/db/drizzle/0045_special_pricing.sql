@@ -62,6 +62,7 @@ CREATE TABLE "platform"."special_prices" (
 	"set_notice_recipients" integer,
 	"end_notice_sent_at" timestamp with time zone,
 	"end_notice_recipients" integer,
+	"end_send_claimed_at" timestamp with time zone,
 	"stripe_coupon_id" text,
 	"stripe_price_id" text,
 	"stripe_schedule_id" text,

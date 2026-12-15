@@ -17,6 +17,9 @@ import { latestPlanPrice, type PlanPrice } from "./plan-prices.js";
 
 export type PlanKey = "starter" | "growth";
 
+// A send claim older than this is stale: its sender may have crashed, so a retry sends again.
+export const SEND_CLAIM_STALE_MS = 10 * 60_000;
+
 export async function transact<T>(
   sql: Sql | TransactionSql,
   fn: (tx: TransactionSql) => Promise<T>,
