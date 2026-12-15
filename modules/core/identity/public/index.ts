@@ -232,3 +232,16 @@ export {
   type RunSupportResetS3Result,
   type SendResetNoticeInput,
 } from "../infrastructure/second-factor-reset.js";
+
+export {
+  claimSupportHandoff,
+  endSupportSession,
+  listSupportSessions,
+  readOperatorFamily,
+  readSupportSession,
+  startSupportSession,
+  type ClaimedSupportSession,
+  type EndedSupportSession,
+  type StartSupportSessionInput,
+  type SupportSessionRead,
+} from "../infrastructure/support-session.js";
