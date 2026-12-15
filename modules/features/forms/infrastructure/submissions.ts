@@ -112,6 +112,11 @@ export async function readSubmissionKeyIn(
     : { keyId: row.id, parentKeyId: row.parent_key_id, wrapped: new Uint8Array(row.wrapped) };
 }
 
+export interface SubmissionDeleteHooks {
+  /** Runs in the delete's own transaction when a row was deleted, so the audit row commits with it. */
+  readonly onCommitting?: (tx: AppTransaction) => Promise<void>;
+}
+
 export interface SubmissionsRepository {
   /**
    * Seals and inserts one submission in the transaction the caller opened for the public submit, then
@@ -125,7 +130,11 @@ export interface SubmissionsRepository {
   /** Links a contact to an adult's submission (see `linkContactIn`). */
   linkContact(scope: FormScope, submissionId: string, personId: string): Promise<boolean>;
   /** Deletes the submission; its key row goes with it (cascade). True when a row was deleted. */
-  deleteSubmission(scope: FormScope, submissionId: string): Promise<boolean>;
+  deleteSubmission(
+    scope: FormScope,
+    submissionId: string,
+    hooks?: SubmissionDeleteHooks,
+  ): Promise<boolean>;
   readSubmissionKey(scope: FormScope, submissionId: string): Promise<SubmissionKeyRecord | null>;
 }
 
@@ -271,7 +280,7 @@ export function createSubmissionsRepository(deps: {
       return withAppTransaction(deps.sql, scope, (tx) => linkContactIn(tx, submissionId, personId));
     },
 
-    async deleteSubmission(scope, submissionId) {
+    async deleteSubmission(scope, submissionId, hooks = {}) {
       requireScope(scope);
       requireUuid(submissionId);
       return withAppTransaction(deps.sql, scope, async (tx) => {
@@ -282,6 +291,9 @@ export function createSubmissionsRepository(deps: {
             and id = ${submissionId}::uuid
           returning id::text as id
         `;
+        if (rows.length === 1) {
+          await hooks.onCommitting?.(tx);
+        }
         return rows.length === 1;
       });
     },

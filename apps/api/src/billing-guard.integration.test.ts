@@ -21,9 +21,11 @@ import {
 } from "@community-hub/db/plaintext";
 import { createEventsRepository, createNoticesRepository } from "@community-hub/engagement";
 import {
+  createEnquiriesRepository,
   createFormsRepository,
   createOriginsRepository,
   createRecipientsRepository,
+  createSubmissionsRepository,
 } from "@community-hub/forms";
 import { createCampaignRepository, createSettingsRepository } from "@community-hub/giving";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
@@ -69,6 +71,8 @@ import { givingDonationRoutes } from "./giving-donation-routes.js";
 import { givingSettingsRoutes } from "./giving-settings-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
 import { filesRoutes } from "./files-routes.js";
+import { enquiriesRoutes } from "./enquiries-routes.js";
+import { createFormSealer } from "./forms-sealer.js";
 import { formsRoutes } from "./forms-routes.js";
 import { entitlementRoutes } from "./entitlement-routes.js";
 import { groupsRoutes } from "./groups-routes.js";
@@ -968,7 +972,57 @@ describe("billing guard against a real database", () => {
     return { id: published.id, rowVersion: published.rowVersion };
   }
 
+  // An adult submission with opaque bytes: the delete route never opens it.
+  async function seedSubmission(setup: OrgSetup): Promise<string> {
+    const form = await seedForm(setup, { publish: true });
+    const submissionId = newId();
+    await withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        await tx`
+          insert into app.form_submissions (
+            org_id, community_id, id, form_id, version_id, reference, token, is_minor,
+            submitted_at, answers
+          )
+          select current_setting('app.org_id')::uuid, current_setting('app.community_id')::uuid,
+                 ${submissionId}::uuid, ${form.id}::uuid, v.id, ${`20261215-${newId()
+                   .slice(-6)
+                   .toUpperCase()
+                   .replace(/[01OI]/g, "2")}`},
+                 ${newId()}::uuid, false, ${setup.now}, ${Buffer.from([1, 2, 3])}
+          from app.form_versions v
+          where v.form_id = ${form.id}::uuid and v.state = 'published'
+        `;
+      },
+    );
+    return submissionId;
+  }
+
+  async function submissionCount(setup: OrgSetup): Promise<number> {
+    return withAppTransaction(
+      app,
+      { orgId: setup.orgId, communityId: setup.communityId },
+      async (tx) => {
+        const rows = await tx<{ n: number }[]>`
+          select count(*)::int as n from app.form_submissions
+        `;
+        return rows[0]!.n;
+      },
+    );
+  }
+
   const fixtureMap = new Map<string, Fixture>([
+    [
+      "POST /v1/enquiries/delete",
+      {
+        path: "/v1/enquiries/delete",
+        prepare: async (setup) => ({
+          body: { communitySlug: setup.slug, submissionId: await seedSubmission(setup) },
+          count: () => submissionCount(setup),
+        }),
+      },
+    ],
     [
       "POST /v1/forms/create",
       {
@@ -2780,6 +2834,26 @@ describe("billing guard against a real database", () => {
             sql: sql as typeof app,
             people: createEventRsvpPeoplePort({ kms, keyArn: KEY_ARN }),
             now: () => now,
+          }),
+        }),
+      }),
+      ...enquiriesRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        ports: (sql) => ({
+          enquiries: createEnquiriesRepository({
+            sql: sql as typeof app,
+            clock: { now: () => now },
+            sealer: createFormSealer({ kms: () => kms, keyArn: KEY_ARN }),
+          }),
+          submissions: createSubmissionsRepository({
+            sql: sql as typeof app,
+            clock: { now: () => now },
           }),
         }),
       }),

@@ -99,3 +99,16 @@ export function periodBounds(now: Date, zone: string = DEFAULT_TIME_ZONE): Perio
     weekEnd: zonedMidnight(shiftDay(monday, 7), zone),
   };
 }
+
+/**
+ * The instants a calendar day `YYYY-MM-DD` covers in the zone: `start` is 00:00 on the day and
+ * `end` is 00:00 on the next day (exclusive). Used for an inclusive "from" and "to" date range.
+ */
+export function civilDayBounds(
+  day: string,
+  zone: string = DEFAULT_TIME_ZONE,
+): { start: Date; end: Date } {
+  const [y, m, d] = day.split("-").map(Number) as [number, number, number];
+  const parts = { y, m, d };
+  return { start: zonedMidnight(parts, zone), end: zonedMidnight(shiftDay(parts, 1), zone) };
+}

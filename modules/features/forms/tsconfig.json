@@ -9,6 +9,7 @@
     "module.manifest.ts",
     "domain/**/*.ts",
     "public/**/*.ts",
+    "child-view/**/*.ts",
     "db/**/*.ts",
     "infrastructure/**/*.ts"
   ],

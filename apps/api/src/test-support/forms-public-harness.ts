@@ -78,7 +78,7 @@ function secretArn(name: string): string {
   ].join(":");
 }
 
-function envFor(port: number): ServiceEnv {
+export function envFor(port: number): ServiceEnv {
   const pem = readFileSync(path.join(here, "../../certs/rds-ap-southeast-2-bundle.pem"), "utf8");
   const read = readServiceEnv(
     {

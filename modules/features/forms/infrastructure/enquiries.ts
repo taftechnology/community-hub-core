@@ -148,12 +148,23 @@ export interface EnquiriesRepository {
   ): Promise<EnquiryList>;
   summary(scope: FormScope, zone?: string): Promise<EnquirySummary>;
   recent(scope: FormScope, limit: number): Promise<RecentEnquiry[]>;
-  get(
+  get(scope: FormScope, submissionId: string, options?: EnquiryGetOptions): Promise<EnquiryRecord>;
+  export(
     scope: FormScope,
-    submissionId: string,
-    options?: { includeRestricted?: boolean },
-  ): Promise<EnquiryRecord>;
-  export(scope: FormScope, filters?: EnquiryFilters): Promise<EnquiryExport>;
+    filters?: EnquiryFilters,
+    hooks?: EnquiryExportHooks,
+  ): Promise<EnquiryExport>;
+}
+
+export interface EnquiryGetOptions {
+  readonly includeRestricted?: boolean;
+  /** Runs in the read's own transaction after the row is shaped, so an audit row commits with it. */
+  readonly onCommitting?: (tx: AppTransaction, record: EnquiryRecord) => Promise<void>;
+}
+
+export interface EnquiryExportHooks {
+  /** Runs in the export's own transaction, before any row leaves it. */
+  readonly onCommitting?: (tx: AppTransaction, result: EnquiryExport) => Promise<void>;
 }
 
 export function createEnquiriesRepository(deps: {
@@ -419,7 +430,9 @@ export function createEnquiriesRepository(deps: {
           personId: row.person_id,
         };
         if (row.is_minor || row.answers === null) {
-          return { ...base, confidential: {}, restricted: {} };
+          const withheld: EnquiryRecord = { ...base, confidential: {}, restricted: {} };
+          await options.onCommitting?.(tx, withheld);
+          return withheld;
         }
         const key = await deps.sealer.openExisting(tx);
         if (key === null) {
@@ -430,11 +443,13 @@ export function createEnquiriesRepository(deps: {
           options.includeRestricted === true && row.answers_restricted !== null
             ? await openAnswers(key, row.id, SEAL_LABELS.restricted, row.answers_restricted)
             : {};
-        return { ...base, confidential, restricted };
+        const record: EnquiryRecord = { ...base, confidential, restricted };
+        await options.onCommitting?.(tx, record);
+        return record;
       });
     },
 
-    async export(scope, filters = {}) {
+    async export(scope, filters = {}, hooks = {}) {
       requireScope(scope);
       const parsed = searchOf(filters);
       return withAppTransaction(deps.sql, scope, async (tx) => {
@@ -484,12 +499,14 @@ export function createEnquiriesRepository(deps: {
           `;
           versions = found.map((row) => row.definition);
         }
-        return {
+        const result: EnquiryExport = {
           rows: out,
           truncated: rows.length > EXPORT_MAX_ROWS,
           leftOut: Number(left[0]?.n ?? "0"),
           versions,
         };
+        await hooks.onCommitting?.(tx, result);
+        return result;
       });
     },
   };

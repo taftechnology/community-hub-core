@@ -1041,6 +1041,25 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ["POST /v1/forms/origins/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/forms/origins/save", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/forms/install-ready-made", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/enquiries/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/enquiries/summary", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/enquiries/recent", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/enquiries/get",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, submissionId: ZERO_UUID } },
+  ],
+  ["POST /v1/enquiries/export", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/enquiries/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, submissionId: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/enquiries/child-field/view",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, submissionId: ZERO_UUID, fieldKey: ZERO_UUID },
+    },
+  ],
   [
     "POST /v1/engagement/events/rsvps/list",
     {

@@ -160,6 +160,13 @@ POST /v1/forms/recipient-candidates tenant read
 POST /v1/forms/origins/get tenant read
 POST /v1/forms/origins/save tenant write
 POST /v1/forms/install-ready-made tenant write
+POST /v1/enquiries/list tenant read
+POST /v1/enquiries/summary tenant read
+POST /v1/enquiries/recent tenant read
+POST /v1/enquiries/get tenant read
+POST /v1/enquiries/export tenant read
+POST /v1/enquiries/delete tenant write
+POST /v1/enquiries/child-field/view tenant read
 POST /v1/support/requests/create tenant write
 POST /v1/support/requests/list tenant read
 POST /v1/support/requests/get tenant read

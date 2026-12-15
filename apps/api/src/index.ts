@@ -65,7 +65,13 @@ import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
 import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
+import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
 import {
+  enquiriesChildViewRoutes,
+  type ChildViewRouteDeps,
+} from "./enquiries-child-view-routes.js";
+import {
+  createEnquiriesRepository,
   createFormsRepository,
   createOriginsRepository,
   createRecipientsRepository,
@@ -285,6 +291,8 @@ export type BoundServices = {
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
   formsPublic: FormsPublicDeps;
   forms: FormsRouteDeps;
+  enquiries: EnquiriesRouteDeps;
+  enquiriesChildView: ChildViewRouteDeps;
 };
 
 export function bindServices(
@@ -834,6 +842,44 @@ export function bindServices(
         };
       },
     },
+    enquiries: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      ports: (sql) => {
+        const typed = sql as unknown as Parameters<typeof createEnquiriesRepository>[0]["sql"];
+        return {
+          enquiries: createEnquiriesRepository({
+            sql: typed,
+            clock: { now: shared.now },
+            sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+          }),
+          submissions: createSubmissionsRepository({ sql: typed, clock: { now: shared.now } }),
+        };
+      },
+    },
+    enquiriesChildView: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+    },
     formsPublic: {
       checkout: shared.checkout as FormsPublicDeps["checkout"],
       now: shared.now,
@@ -1117,6 +1163,8 @@ export function buildRoutes(
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
     ...formsRoutes(bound.forms),
+    ...enquiriesRoutes(bound.enquiries),
+    ...enquiriesChildViewRoutes(bound.enquiriesChildView),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

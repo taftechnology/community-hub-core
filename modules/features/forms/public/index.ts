@@ -75,6 +75,7 @@ export {
   INDEX_PURPOSES,
   SEAL_LABELS,
   type InsertSubmissionInput,
+  type SubmissionDeleteHooks,
   type InsertSubmissionResult,
   type SubmissionKeyRecord,
   type SubmissionsRepository,
@@ -86,7 +87,9 @@ export {
   type EnquiriesRepository,
   type EnquiryCursor,
   type EnquiryExport,
+  type EnquiryExportHooks,
   type EnquiryFilters,
+  type EnquiryGetOptions,
   type EnquiryList,
   type EnquiryListRow,
   type EnquiryRecord,
@@ -108,6 +111,16 @@ export {
   type ValidatedSubmission,
 } from "../domain/answers.js";
 export { projectPublicSchema, type PublicSchema } from "../domain/projection.js";
+export {
+  shapeEnquiry,
+  listCells,
+  type EnquiryView,
+  type ViewItem,
+  type Viewer,
+} from "../domain/enquiry-view.js";
+export { allFormsCsv, formCsv, type CsvResult } from "../domain/csv.js";
+export { civilDayBounds } from "../domain/periods.js";
+export { DEFAULT_TIME_ZONE } from "../domain/limits.js";
 export {
   FIELD_TYPES,
   strippedPhone,
