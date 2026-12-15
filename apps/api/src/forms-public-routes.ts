@@ -1,0 +1,371 @@
+import { publicFormSchemaQuery, formSubmitBody } from "@community-hub/contracts/forms";
+import { withAppTransaction } from "@community-hub/db";
+import {
+  findActiveFormIn,
+  FormsError,
+  FORMS_LIMITS,
+  projectPublicSchema,
+  strippedPhone,
+  validateSubmission,
+  type ActiveForm,
+  type FormContactPort,
+  type FormScope,
+  type FormSealer,
+  type FormsRateLimiter,
+  type SubmissionsRepository,
+} from "@community-hub/forms";
+import { getRequestContext } from "@community-hub/kernel";
+
+import type { Checkout } from "./checkout.js";
+import type { DeferredTracker } from "./deferred.js";
+import type { EntitlementGuardDeps } from "./entitlement-guard.js";
+import type { GateRoute } from "./gate.js";
+import { PUBLIC_FORMS_SCHEMA, PUBLIC_FORMS_SUBMIT } from "./gate.js";
+import {
+  CLIENT_IP_HEADER,
+  bare,
+  checkConfig,
+  isJsonRequest,
+  jsonAnswer,
+  limiterHash,
+  notFound,
+  onApiHostname,
+  publicCors,
+  rateLimited,
+  readJsonBody,
+  readOrigin,
+  resolvePublicTarget,
+  turnstileRefusal,
+  unavailable,
+  type PublicConfig,
+  type TargetTracer,
+} from "./public-submit-kit.js";
+import { PUBLIC_RATE_LIMIT_KEY_MIN_BYTES } from "./env.js";
+import type { TurnstileVerifier } from "./turnstile.js";
+
+export const FORMS_ENTITLEMENT = "module.forms" as const;
+
+/** What the deferred mail work is told. Personal values stay in memory and are never logged. */
+export type FormMailJob = {
+  readonly scope: FormScope;
+  readonly submissionId: string;
+  readonly formId: string;
+  readonly formTitle: string;
+  readonly isChild: boolean;
+  /** The typed address of the form's chosen confirmation field. Adults only; null otherwise. */
+  readonly confirmationTo: string | null;
+};
+
+export type FormsPublicPorts = {
+  readonly submissions: SubmissionsRepository;
+  readonly limiter: FormsRateLimiter;
+};
+
+export type FormsPublicDeps = {
+  readonly checkout: Checkout<unknown>;
+  readonly now: () => Date;
+  readonly apiHostname: string;
+  readonly log: (message: string, fields?: Record<string, unknown>) => void;
+  readonly guardLog?: EntitlementGuardDeps["guardLog"];
+  readonly config: PublicConfig;
+  readonly verifyTurnstile: TurnstileVerifier;
+  readonly deferred: DeferredTracker;
+  readonly sealer: FormSealer;
+  readonly ports: (sql: unknown) => FormsPublicPorts;
+  /** Saves a contact after the answer. The route only hands it the request. */
+  readonly contact: FormContactPort;
+  /** Sends the staff notice and the confirmation after the answer. */
+  readonly mail: (job: FormMailJob) => Promise<void>;
+  readonly tracer?: TargetTracer;
+};
+
+function errorClassOf(error: unknown): string {
+  if (typeof error === "object" && error !== null && "constructor" in error) {
+    const name = (error as { constructor?: { name?: unknown } }).constructor?.name;
+    if (typeof name === "string" && name.length > 0) {
+      return name;
+    }
+  }
+  return typeof error;
+}
+
+/**
+ * A missing or non-boolean `under_18` is a 422 `invalid_answers`, not a 400: the rest of the body is
+ * checked as the contract says, and the question's own value is judged by `validateSubmission`.
+ */
+function splitUnder18(value: unknown): { candidate: unknown; under18: unknown } {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return { candidate: value, under18: undefined };
+  }
+  const under18 = (value as Record<string, unknown>)["under_18"];
+  return typeof under18 === "boolean"
+    ? { candidate: value, under18 }
+    : { candidate: { ...(value as object), under_18: false }, under18 };
+}
+
+export function formsPublicRoutes(deps: FormsPublicDeps): GateRoute[] {
+  const targetDeps = {
+    checkout: deps.checkout,
+    now: deps.now,
+    ...(deps.guardLog === undefined ? {} : { guardLog: deps.guardLog }),
+    ...(deps.tracer === undefined ? {} : { tracer: deps.tracer }),
+  };
+
+  function finish(pattern: string, response: Response): Response {
+    // The pattern, never the path or the query: a community id and a form slug stay out of logs.
+    deps.log("request", {
+      path: pattern,
+      status: response.status,
+      requestId: getRequestContext().requestId,
+    });
+    return response;
+  }
+
+  const schema: GateRoute["handle"] = async (request) => {
+    const done = (response: Response) => finish(PUBLIC_FORMS_SCHEMA, response);
+    if (!onApiHostname(request, deps.apiHostname)) {
+      return done(bare(404));
+    }
+    const query = publicFormSchemaQuery.safeParse(
+      Object.fromEntries(new URL(request.url).searchParams),
+    );
+    if (!query.success) {
+      return done(bare(400));
+    }
+    const key = deps.config.limiterKey;
+    const address = request.headers.get(CLIENT_IP_HEADER)?.trim();
+    if (
+      key === undefined ||
+      key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES ||
+      address === undefined ||
+      address.length === 0 ||
+      address.length > 64
+    ) {
+      return done(unavailable());
+    }
+    const origin = readOrigin(request);
+    if (origin.kind === "malformed") {
+      return done(notFound());
+    }
+    const originValue = origin.kind === "present" ? origin.origin : undefined;
+    try {
+      const target = await resolvePublicTarget<ActiveForm>(targetDeps, {
+        communityId: query.data.community,
+        origin: originValue,
+        entitlement: FORMS_ENTITLEMENT,
+        find: (tx) => findActiveFormIn(tx, query.data.form),
+      });
+      if (target.scope !== null) {
+        const within = await deps.checkout("app", (sql) =>
+          deps
+            .ports(sql)
+            .limiter.hit(
+              target.scope as FormScope,
+              FORMS_LIMITS.read,
+              limiterHash(key, query.data.community, address),
+            ),
+        );
+        if (!within) {
+          return done(rateLimited());
+        }
+      }
+      if (!target.ok) {
+        return done(notFound());
+      }
+      const projected = projectPublicSchema(
+        {
+          slug: target.target.slug,
+          title: target.target.title,
+          description: target.target.description,
+        },
+        { number: target.target.version.number, definition: target.target.version.definition },
+      );
+      return done(jsonAnswer(200, projected, publicCors(originValue)));
+    } catch {
+      return done(bare(500));
+    }
+  };
+
+  const submit: GateRoute["handle"] = async (request) => {
+    const done = (response: Response) => finish(PUBLIC_FORMS_SUBMIT, response);
+    // 1 to 3: hostname, media type, body.
+    if (!onApiHostname(request, deps.apiHostname)) {
+      return done(bare(404));
+    }
+    if (!isJsonRequest(request)) {
+      return done(bare(415));
+    }
+    const raw = await readJsonBody(request);
+    if (!raw.ok) {
+      return done(bare(400));
+    }
+    const { candidate, under18 } = splitUnder18(raw.value);
+    const parsed = formSubmitBody.safeParse(candidate);
+    if (!parsed.success) {
+      return done(bare(400));
+    }
+    const body = parsed.data;
+    // 4: the secrets and the client address, before anything is counted or called.
+    const config = checkConfig(deps.config, request);
+    if (!config.ok) {
+      return done(config.response);
+    }
+    // 5: the origin's syntax.
+    const origin = readOrigin(request);
+    if (origin.kind === "malformed") {
+      return done(notFound());
+    }
+    const originValue = origin.kind === "present" ? origin.origin : undefined;
+    try {
+      // 6: Turnstile. Nothing is read from the database for a caller who has not solved it.
+      const refusal = turnstileRefusal(await deps.verifyTurnstile(body.turnstile_token));
+      if (refusal !== null) {
+        return done(refusal);
+      }
+      // 7: the target, with the same steps whatever is wrong.
+      const target = await resolvePublicTarget<ActiveForm>(targetDeps, {
+        communityId: body.community,
+        origin: originValue,
+        entitlement: FORMS_ENTITLEMENT,
+        find: (tx) => findActiveFormIn(tx, body.form),
+      });
+      // 8: the limiter, only when a community was found, whatever else was wrong.
+      if (target.scope !== null) {
+        const scope = target.scope;
+        const within = await deps.checkout("app", (sql) =>
+          deps
+            .ports(sql)
+            .limiter.hit(
+              scope,
+              FORMS_LIMITS.submit,
+              limiterHash(config.key, body.community, config.address),
+            ),
+        );
+        if (!within) {
+          return done(rateLimited());
+        }
+      }
+      if (!target.ok) {
+        return done(notFound());
+      }
+      const cors = publicCors(originValue);
+      const { scope } = target;
+      const form = target.target;
+      // 9: the version the visitor saw.
+      if (body.version !== form.version.number) {
+        return done(jsonAnswer(409, { error: "form_changed" }, cors));
+      }
+      // 10: the answers, against that version.
+      let checked;
+      try {
+        checked = validateSubmission(
+          form.version.definition,
+          { under18, answers: body.answers },
+          deps.now(),
+        );
+      } catch (error) {
+        if (error instanceof FormsError && error.code === "invalid_answers") {
+          return done(
+            jsonAnswer(422, { error: "invalid_answers", fields: [...error.fields] }, cors),
+          );
+        }
+        throw error;
+      }
+      // 11: one transaction, one open of the community keys.
+      const phone =
+        checked.mapped.phone === undefined ? undefined : strippedPhone(checked.mapped.phone);
+      const stored = await deps.checkout("app", (sql) =>
+        withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, async (tx) => {
+          const session = await deps.sealer.openOrCreate(tx);
+          // The contact indexes are made for an adult only, from the same session: no extra KMS call.
+          const contactIndexes = checked.isChild
+            ? { emailBidx: null, phoneBidx: null }
+            : await session.contactIndexes({
+                email: checked.mapped.email ?? null,
+                phone: phone ?? null,
+              });
+          const inserted = await deps.ports(sql).submissions.insertIn(tx, session, {
+            formId: form.formId,
+            versionId: form.version.id,
+            token: body.token,
+            isChild: checked.isChild,
+            confidential: checked.confidential,
+            restricted: checked.restricted,
+            childAnswers: checked.childAnswers,
+            email: checked.mapped.email,
+            phone,
+          });
+          return { inserted, contactIndexes };
+        }),
+      );
+      // 12: the answer, with nothing after the commit awaited.
+      const answer = jsonAnswer(201, { reference: stored.inserted.reference }, cors);
+      // 13: contact saving, then mail, after the answer and only for a new submission.
+      if (!stored.inserted.replay) {
+        const job = {
+          scope,
+          submissionId: stored.inserted.id,
+          formId: form.formId,
+          formTitle: form.title,
+          isChild: checked.isChild,
+          confirmationTo: confirmationAddress(form, checked),
+        } satisfies FormMailJob;
+        deps.deferred.run(async () => {
+          if (!checked.isChild && form.version.settings.saveContacts) {
+            try {
+              await deps.contact.saveContact({
+                orgId: scope.orgId,
+                communityId: scope.communityId,
+                submissionId: stored.inserted.id,
+                mapped: { ...checked.mapped, ...(phone === undefined ? {} : { phone }) },
+                emailBidx: stored.contactIndexes.emailBidx,
+                phoneBidx: stored.contactIndexes.phoneBidx,
+              });
+            } catch (error) {
+              // A failed contact save changes neither the submission nor the mail that follows.
+              deps.log("forms_contact_failed", { errorClass: errorClassOf(error) });
+            }
+          }
+          await deps.mail(job);
+        });
+      }
+      return done(answer);
+    } catch (error) {
+      if (error instanceof FormsError && error.code === "unavailable") {
+        return done(unavailable());
+      }
+      return done(bare(500));
+    }
+  };
+
+  return [
+    {
+      method: "GET",
+      pattern: PUBLIC_FORMS_SCHEMA,
+      surface: "tenant",
+      billing: "exempt",
+      handle: schema,
+    },
+    {
+      method: "POST",
+      pattern: PUBLIC_FORMS_SUBMIT,
+      surface: "tenant",
+      billing: "exempt",
+      largeBody: "forms",
+      handle: submit,
+    },
+  ];
+}
+
+/** The address typed in the form's chosen confirmation field, for an adult; otherwise nothing. */
+function confirmationAddress(
+  form: ActiveForm,
+  checked: { readonly isChild: boolean; readonly confidential: Record<string, unknown> },
+): string | null {
+  const key = form.version.settings.confirmationFieldKey;
+  if (checked.isChild || key === null) {
+    return null;
+  }
+  const value = checked.confidential[key];
+  return typeof value === "string" && value.trim() !== "" ? value.trim() : null;
+}

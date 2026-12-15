@@ -61,6 +61,9 @@ import { createDeferredTracker, type DeferredTracker } from "./deferred.js";
 import type { PublicConfig } from "./public-submit-kit.js";
 import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
+import { createFormSealer } from "./forms-sealer.js";
+import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
+import { createFormsRateLimiter, createSubmissionsRepository } from "@community-hub/forms";
 import type { GivingCampaignPorts } from "./giving-campaign-routes.js";
 import { supportRoutes, type SupportDeps } from "./support-routes.js";
 import { filesRoutes, type FilesRouteDeps } from "./files-routes.js";
@@ -259,6 +262,7 @@ export type BoundServices = {
   deferred: DeferredTracker;
   /** What every public write route needs: the secrets, read once, and Cloudflare's check. */
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
+  formsPublic: FormsPublicDeps;
 };
 
 export function bindServices(
@@ -753,6 +757,32 @@ export function bindServices(
         }),
       }),
     },
+    formsPublic: {
+      checkout: shared.checkout as FormsPublicDeps["checkout"],
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: { errorClass: string }) => {
+        logger.info(message, fields);
+      },
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+      deferred,
+      sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      ports: (sql) => ({
+        submissions: createSubmissionsRepository({
+          sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
+          clock: { now: shared.now },
+        }),
+        limiter: createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      }),
+      // Task 7 supplies the real contact and mail work. Until then neither does anything.
+      contact: { saveContact: () => Promise.resolve() },
+      mail: () => Promise.resolve(),
+    },
     givingCheckout: {
       checkout: shared.checkout,
       now: shared.now,
@@ -964,6 +994,7 @@ export function buildRoutes(
     ...givingSettingsRoutes(bound.giving),
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingWebhookRoutes(bound.givingWebhook),
+    ...formsPublicRoutes(bound.formsPublic),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

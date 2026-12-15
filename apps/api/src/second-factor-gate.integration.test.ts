@@ -196,6 +196,8 @@ const PUBLIC_ROUTES = new Set<string>([
   "POST /v1/webhooks/giving/stripe",
   "POST /v1/public/giving/checkouts",
   "GET /v1/public/giving/checkouts/{session_id}",
+  "GET /v1/public/forms/schema",
+  "POST /v1/public/forms/submissions",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([

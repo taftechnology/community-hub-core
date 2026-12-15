@@ -930,7 +930,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(228);
+    expect(routes).toHaveLength(230);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1104,6 +1104,8 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/webhooks/giving/stripe", "exempt"],
         ["POST /v1/public/giving/checkouts", "exempt"],
         ["GET /v1/public/giving/checkouts/{session_id}", "exempt"],
+        ["GET /v1/public/forms/schema", "exempt"],
+        ["POST /v1/public/forms/submissions", "exempt"],
         ["POST /v1/support/requests/create", "write"],
         ["POST /v1/support/requests/reply", "write"],
         ["POST /v1/support/requests/close", "write"],
@@ -1184,6 +1186,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
       "POST /v1/engagement/events/update": "event",
       "POST /v1/giving/campaigns/create": "giving",
       "POST /v1/giving/campaigns/update": "giving",
+      "POST /v1/public/forms/submissions": "forms",
       "POST /v1/support/requests/create": "support",
       "POST /v1/support/requests/reply": "support",
       "POST /v1/ops/support/requests/answer": "support",

@@ -96,6 +96,18 @@ export {
   type FormsRateLimiter,
   type RateLimitRule,
 } from "../infrastructure/rate-limit.js";
+export {
+  validateSubmission,
+  type MappedValues,
+  type ValidatedSubmission,
+} from "../domain/answers.js";
+export { projectPublicSchema, type PublicSchema } from "../domain/projection.js";
+export {
+  FIELD_TYPES,
+  strippedPhone,
+  type FormDefinition,
+  type FormSettings,
+} from "../domain/field-types.js";
 export { readyMadeForms, type ReadyMadeForm } from "../infrastructure/ready-made.js";
 export type {
   FormClock,
