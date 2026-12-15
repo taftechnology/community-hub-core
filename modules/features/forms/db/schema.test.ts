@@ -10,7 +10,7 @@ import { formsTables } from "./schema.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DRIZZLE = path.resolve(HERE, "../../../../packages/db/drizzle");
-const MIGRATION = path.join(DRIZZLE, "0044_forms.sql");
+const MIGRATION = path.join(DRIZZLE, "0045_forms.sql");
 
 const APP_TABLES = [
   "forms",
@@ -73,7 +73,7 @@ describe("forms schema", () => {
   });
 });
 
-describe("forms migration 0044", () => {
+describe("forms migration 0045", () => {
   const sql = readFileSync(MIGRATION, "utf8");
 
   it("creates the seven tables with ENABLE and FORCE ROW LEVEL SECURITY and a community policy", () => {

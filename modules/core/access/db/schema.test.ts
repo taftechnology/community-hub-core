@@ -279,9 +279,9 @@ describe("access grant tables", () => {
     );
   });
 
-  it("widens the custom_role_permissions CHECK for the forms permissions in 0044", () => {
+  it("widens the custom_role_permissions CHECK for the forms permissions in 0045", () => {
     const files = readdirSync(DRIZZLE).filter(
-      (name) => name.startsWith("0044_") && name.endsWith(".sql"),
+      (name) => name.startsWith("0045_") && name.endsWith(".sql"),
     );
     expect(files).toHaveLength(1);
     const sql = readFileSync(path.join(DRIZZLE, files[0] ?? ""), "utf8");

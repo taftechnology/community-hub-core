@@ -172,7 +172,7 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
           foreignColumns: [formVersions.orgId, formVersions.communityId, formVersions.id],
           name: "form_submissions_version_fk",
         }).onDelete("restrict"),
-        // Hand-edited to NOT VALID in 0044, as event_rsvps_person_fk (ADR 0020).
+        // Hand-edited to NOT VALID in 0045, as event_rsvps_person_fk (ADR 0020).
         foreignKey({
           columns: [t.orgId, t.personId],
           foreignColumns: [refs.persons.orgId, refs.persons.id],
