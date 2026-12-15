@@ -43,7 +43,7 @@ const editRule: OpsRule = { permission: BILLING_EDIT };
 
 // Fail closed: with no notice service every send is refused, so a time-limited special price is
 // refused before anything reaches Stripe.
-const rejectingNotices: BillingNotices = {
+export const rejectingNotices: BillingNotices = {
   specialPricingSet: () => Promise.reject(new BillingNoticeError("mail_unavailable")),
   priceMoveNotice: () => Promise.reject(new BillingNoticeError("mail_unavailable")),
   priceMoveCancelled: () => Promise.reject(new BillingNoticeError("mail_unavailable")),

@@ -241,7 +241,31 @@ export {
   type SpecialPricingResult,
 } from "../infrastructure/special-pricing.js";
 
-export { readPriceMove, type PriceMoveRecord } from "../infrastructure/price-move-records.js";
+export {
+  readOpenPriceMove,
+  readPriceMove,
+  type PriceMoveRecord,
+} from "../infrastructure/price-move-records.js";
+
+export {
+  cancelPriceMove,
+  cancelPriceMoveRun,
+  continuePriceMoveRun,
+  listPriceMoveRuns,
+  previewPriceMoves,
+  readPriceMoveRun,
+  resumePriceMoveRun,
+  startPriceMove,
+  startPriceMoveRun,
+  RUN_BATCH_SIZE,
+  SEND_CLAIM_STALE_MS,
+  type PriceMoveCounts,
+  type PriceMoveDeps,
+  type PriceMoveError,
+  type PriceMoveResult,
+  type PriceMoveRunProgress,
+  type PriceMoveRunRecord,
+} from "../infrastructure/price-moves.js";
 
 export {
   checkSubscription,

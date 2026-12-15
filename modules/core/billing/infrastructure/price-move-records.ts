@@ -89,3 +89,28 @@ export async function readPriceMove(
   );
   return rows[0] === undefined ? null : toPriceMove(rows[0]);
 }
+
+export async function readPriceMoveById(
+  sql: Sql | TransactionSql,
+  id: string,
+): Promise<PriceMoveRecord | null> {
+  const rows = await sql.unsafe<Row[]>(
+    `select ${PRICE_MOVE_COLUMNS} from platform.price_moves where id = $1::uuid`,
+    [id],
+  );
+  return rows[0] === undefined ? null : toPriceMove(rows[0]);
+}
+
+/** The organisation's open move, when there is one. */
+export async function readOpenPriceMove(
+  sql: Sql | TransactionSql,
+  organisationId: string,
+): Promise<PriceMoveRecord | null> {
+  const rows = await sql.unsafe<Row[]>(
+    `select ${PRICE_MOVE_COLUMNS} from platform.price_moves
+     where organisation_id = $1::uuid and state in ('queued','noticing','noticed','scheduled')
+     limit 1`,
+    [organisationId],
+  );
+  return rows[0] === undefined ? null : toPriceMove(rows[0]);
+}

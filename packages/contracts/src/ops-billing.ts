@@ -181,6 +181,10 @@ export const OPS_SPECIAL_PRICING_ERROR_CODES = [
   "already_started",
   "fee_paid",
   "has_subscription",
+  "already_current",
+  "run_not_found",
+  "not_run_operator",
+  "nothing_to_move",
   "no_billing_contact",
   "mail_unavailable",
   "mail_claimed",
@@ -196,3 +200,112 @@ export const opsSpecialPricingErrorResponse = z.strictObject({
   // For `invalid`: the rule that refused, so the console can name the field.
   refusal: z.string().optional(),
 });
+
+// ---------------------------------------------------------------------------------------------
+// Price moves (spec "Price moves"). `continue` is the one write with no passkey: it needs the same
+// operator and a live session, and it only advances moves frozen when the run started.
+
+export const OPS_PRICE_MOVE_PLAN_KEYS = ["starter", "growth"] as const;
+const planKey = z.enum(OPS_PRICE_MOVE_PLAN_KEYS);
+
+export const opsPriceMoveStartBody = z.strictObject(organisationWrite);
+export const opsPriceMoveCancelBody = z.strictObject(organisationWrite);
+
+// No passkey, ticket or event, like `prices/sync`: the preview only reads.
+export const opsPriceMovesPreviewBody = z.strictObject({ planKey });
+
+export const opsPriceMoveRunStartBody = z.strictObject({
+  action: z.literal("start"),
+  planKey,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+export const opsPriceMoveRunContinueBody = z.strictObject({
+  action: z.literal("continue"),
+  runId: uuid,
+});
+export const opsPriceMoveRunResumeBody = z.strictObject({
+  action: z.literal("resume"),
+  runId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+export const opsPriceMoveRunBody = z.discriminatedUnion("action", [
+  opsPriceMoveRunStartBody,
+  opsPriceMoveRunContinueBody,
+  opsPriceMoveRunResumeBody,
+]);
+
+export const opsPriceMoveCancelRunBody = z.strictObject({
+  runId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export const opsPriceMoveRunsListBody = z.strictObject({});
+
+export type OpsPriceMoveRunBody = z.infer<typeof opsPriceMoveRunBody>;
+
+export const opsPriceMoveStartResponse = z.strictObject({
+  priceMoveId: uuid,
+  startsOn: calendarDate,
+});
+export const opsPriceMoveCancelResponse = z.strictObject({
+  cancelled: z.literal(true),
+  // False when the "price change cancelled" email was not sent: the move is cancelled either way.
+  noticeSent: z.boolean(),
+});
+
+export const opsPriceMovesPreviewResponse = z.strictObject({
+  planKey,
+  targetAmountMinor: z.number().int(),
+  toMove: z.number().int(),
+  skipped: z.strictObject({
+    specialPricing: z.number().int(),
+    invoiced: z.number().int(),
+    openChange: z.number().int(),
+    noSubscription: z.number().int(),
+    alreadyCurrent: z.number().int(),
+    priceUnknown: z.number().int(),
+  }),
+});
+
+export const opsPriceMoveRunProgress = z.strictObject({
+  total: z.number().int(),
+  moved: z.number().int(),
+  skipped: z.number().int(),
+  failed: z.number().int(),
+  cancelled: z.number().int(),
+  remaining: z.number().int(),
+  done: z.boolean(),
+});
+export type OpsPriceMoveRunProgress = z.infer<typeof opsPriceMoveRunProgress>;
+
+export const opsPriceMoveRunResponse = z.strictObject({
+  runId: uuid,
+  // The moves this call handled.
+  processed: z.number().int(),
+  // True when the operator event for a move could not be written and the batch stopped.
+  stopped: z.boolean(),
+  progress: opsPriceMoveRunProgress,
+});
+
+export const opsPriceMoveCancelRunResponse = z.strictObject({
+  runId: uuid,
+  cancelled: z.number().int(),
+  remaining: z.number().int(),
+  progress: opsPriceMoveRunProgress,
+});
+
+export const opsPriceMoveRunSummary = z.strictObject({
+  id: uuid,
+  planKey,
+  toAmountMinor: z.number().int().nullable(),
+  createdAt: isoInstant,
+  finishedAt: isoInstant.nullable(),
+  progress: opsPriceMoveRunProgress,
+});
+export const opsPriceMoveRunsListResponse = z.strictObject({
+  runs: z.array(opsPriceMoveRunSummary),
+});
+export type OpsPriceMoveRunSummary = z.infer<typeof opsPriceMoveRunSummary>;

@@ -907,6 +907,55 @@ export async function createOpsBillingHarness() {
     `;
   }
 
+  // The plan's list Price goes up: a new Price is recorded as the current one. Subscriptions seeded
+  // afterwards on `listPriceIds[planKey]` (the older Price) are out of date.
+  async function raiseListPrice(
+    planKey: "starter" | "growth",
+    amountMinor: number,
+    createdAt: Date = new Date("2026-12-10T00:00:00Z"),
+  ): Promise<string> {
+    const priceId = `price_h_${planKey}_new_${newId().slice(-8)}`;
+    priceIds.push(priceId);
+    stripe.priceTags.set(priceId, { lookupKey: null, planKeyTag: null });
+    await appendPlanPrice(platform, {
+      priceKey: planKey,
+      amountMinor,
+      stripePriceId: priceId,
+      previousStripePriceId: listPriceIds[planKey] ?? null,
+      reason: "changed",
+      operatorUserId: harnessUser,
+      createdAt,
+    });
+    return priceId;
+  }
+
+  async function priceMoves(orgId: string) {
+    return direct<
+      {
+        id: string;
+        run_id: string | null;
+        state: string;
+        failure_code: string | null;
+        send_claimed_at: Date | null;
+        notice_sent_at: Date | null;
+        notice_recipients: number | null;
+        starts_on: string | null;
+        stripe_schedule_id: string | null;
+        from_amount_minor: number;
+        to_amount_minor: number;
+        from_stripe_price_id: string;
+        to_stripe_price_id: string;
+        quantity: number;
+      }[]
+    >`
+      select id, run_id, state, failure_code, send_claimed_at, notice_sent_at, notice_recipients,
+             starts_on::text as starts_on, stripe_schedule_id, from_amount_minor, to_amount_minor,
+             from_stripe_price_id, to_stripe_price_id, quantity
+      from platform.price_moves where organisation_id = ${orgId}::uuid
+      order by created_at, id
+    `;
+  }
+
   async function account(orgId: string) {
     const rows = await direct<
       {
@@ -1037,6 +1086,8 @@ export async function createOpsBillingHarness() {
     newCommunity,
     newTenantUser,
     specialPrices,
+    raiseListPrice,
+    priceMoves,
     account,
     // A second connection as the migrator, for a test that holds a lock open.
     openDirect: () => createPlaintextDirectSql(runtime.productOnlyUrl),
