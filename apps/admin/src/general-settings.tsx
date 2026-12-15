@@ -16,6 +16,7 @@ import {
   type BillingUrlResponse,
   post,
 } from "./api";
+import { plansPausedLine, priceChangeLine, specialPricingLine } from "./billing-price-lines";
 import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { planLabels } from "./labels";
@@ -339,6 +340,12 @@ export function GeneralSettingsPage() {
               },
             ]
           : []),
+        ...(status.specialPricing
+          ? [{ term: "Special pricing", value: specialPricingLine(status.specialPricing) }]
+          : []),
+        ...(status.priceChange
+          ? [{ term: "Price change", value: priceChangeLine(status.priceChange) }]
+          : []),
       ]
     : [];
 
@@ -365,6 +372,8 @@ export function GeneralSettingsPage() {
         {status && (status.canView || status.canManage) && status.state !== "invoiced" && (
           <>
             {status.canView && <DescriptionList items={billingItems} />}
+
+            {status.canManage && status.priceChange && <p>{plansPausedLine(status.priceChange)}</p>}
 
             {status.canManage && (
               <div>
