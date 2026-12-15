@@ -207,7 +207,6 @@ export type BillingDeps = {
   readonly apiHostname: string;
   readonly webhooksHostname: string;
   readonly adminOrigin?: string | undefined;
-  readonly portalNoSwitchConfigurationId?: string | undefined;
   readonly log: (message: string, fields?: BillingLogFields) => void;
   readonly guardLog: (message: string, fields: BillingLogFields) => void;
 };
@@ -531,7 +530,6 @@ export function bindServices(
     apiHostname: env.API_HOSTNAME,
     webhooksHostname: env.WEBHOOKS_HOSTNAME,
     adminOrigin: env.BILLING_SECRET_ARN === undefined ? undefined : env.ADMIN_ORIGIN,
-    portalNoSwitchConfigurationId: env.BILLING_PORTAL_NO_SWITCH_CONFIG_ID,
     log: billingLog,
     guardLog: billingLog,
   };

@@ -131,9 +131,6 @@ export interface CreatePortalSessionInput {
   readonly customerId: string;
   readonly returnUrl: string;
   readonly idempotencyKey: string;
-  // The Billing portal configuration to use. Set to the one without plan switching while a
-  // Community Hub schedule is on the subscription. Absent: Stripe's default configuration.
-  readonly configurationId?: string;
 }
 
 export interface PortalSessionResult {

@@ -63,7 +63,6 @@ export type BillingRoutesDeps = {
   readonly adminOrigin?: string | undefined;
   // The Billing portal configuration without plan switching, for an organisation whose subscription
   // has a Community Hub schedule. Without it such a portal session is refused.
-  readonly portalNoSwitchConfigurationId?: string | undefined;
   readonly port: StripeBilling;
   readonly log: BillingRouteLog;
   readonly guardLog: (message: string, fields: BillingLogFields) => void;
@@ -528,21 +527,12 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       const requestId = getRequestContext().requestId;
       const idempotencyKey = `portal:${scope.orgId}:${requestId}`;
 
-      // While a Community Hub schedule manages the subscription, the portal must not offer a plan
-      // switch (Stripe would not apply it). No configuration to use means no portal: the default
-      // configuration is never the fallback.
-      const scheduled = (account.stripeScheduleId ?? null) !== null;
-      if (scheduled && deps.portalNoSwitchConfigurationId === undefined) {
-        deps.log("billing", { errorCode: "BILLING_PORTAL_CONFIGURATION_MISSING" });
-        return finish(request, empty(503));
-      }
+      // Stripe's portal offers no plan switch for a subscription that has a schedule attached, so a
+      // scheduled organisation opens the portal as any other does.
       const session = await deps.port.createPortalSession({
         customerId: account.stripeCustomerId,
         returnUrl: `${adminBase}/?billing=portal`,
         idempotencyKey,
-        ...(scheduled && deps.portalNoSwitchConfigurationId !== undefined
-          ? { configurationId: deps.portalNoSwitchConfigurationId }
-          : {}),
       });
 
       return finish(request, Response.json({ url: session.url }));

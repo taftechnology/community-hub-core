@@ -377,15 +377,8 @@ describe("stripe-adapter", () => {
         returnUrl: "https://admin.example.test/?billing=portal",
       };
       await billing.createPortalSession({ ...base, idempotencyKey: "portal:a" });
-      await billing.createPortalSession({
-        ...base,
-        configurationId: "bpc_noswitch1",
-        idempotencyKey: "portal:b",
-      });
       const first = spies.portalCreate.mock.calls[0]?.[0] as Record<string, unknown>;
-      const second = spies.portalCreate.mock.calls[1]?.[0] as Record<string, unknown>;
       expect("configuration" in first).toBe(false);
-      expect(second.configuration).toBe("bpc_noswitch1");
     });
   });
 

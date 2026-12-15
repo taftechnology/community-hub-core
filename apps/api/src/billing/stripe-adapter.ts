@@ -571,9 +571,6 @@ export function createStripeBilling(options: CreateStripeBillingOptions): Stripe
           {
             customer: input.customerId,
             return_url: input.returnUrl,
-            ...(input.configurationId !== undefined
-              ? { configuration: input.configurationId }
-              : {}),
           },
           { idempotencyKey: input.idempotencyKey },
         );

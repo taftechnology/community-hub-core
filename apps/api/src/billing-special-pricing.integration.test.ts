@@ -26,7 +26,6 @@ const SET = `${BILLING}/organisations/special-price/set`;
 const FEE = `${BILLING}/organisations/setup-fee/override`;
 const API_HOSTNAME = "au.api.example.test";
 const WEBHOOKS_HOSTNAME = "au.webhooks.example.test";
-const PORTAL_CONFIGURATION = "bpc_noswitch01";
 
 function setBody(organisationId: string, over: Record<string, unknown> = {}) {
   return {
@@ -77,7 +76,7 @@ describe("special pricing at Checkout and in the webhook", () => {
     h.notices.failure = null;
   });
 
-  function tenantRoutes(portalConfig?: string): GateRoute[] {
+  function tenantRoutes(): GateRoute[] {
     return billingRoutes({
       checkout: h.checkout,
       kms: h.kms,
@@ -86,7 +85,6 @@ describe("special pricing at Checkout and in the webhook", () => {
       apiHostname: API_HOSTNAME,
       adminOrigin: h.adminOrigin,
       port: h.stripe.asStripe,
-      portalNoSwitchConfigurationId: portalConfig,
       log: () => undefined,
       guardLog: () => undefined,
     });
@@ -440,34 +438,20 @@ describe("special pricing at Checkout and in the webhook", () => {
     it("uses Stripe's default configuration when no schedule is attached", async () => {
       const t = await liveTenant("portal-plain");
       h.stripe.portalSessions.length = 0;
-      expect((await portalOf(tenantRoutes(PORTAL_CONFIGURATION), t.slug, t.token)).status).toBe(
-        200,
-      );
-      expect(h.stripe.portalSessions[0]?.configurationId).toBeUndefined();
+      expect((await portalOf(tenantRoutes(), t.slug, t.token)).status).toBe(200);
+      expect(h.stripe.portalSessions[0]).not.toHaveProperty("configurationId");
     });
 
-    it("uses the configuration without plan switching while a schedule is attached", async () => {
+    it("opens the portal normally, with the default configuration, while a schedule is attached", async () => {
       const t = await liveTenant("portal-scheduled");
       await h.direct`
         update platform.billing_accounts set stripe_schedule_id = 'sub_sched_portal'
         where organisation_id = ${t.orgId}::uuid
       `;
       h.stripe.portalSessions.length = 0;
-      expect((await portalOf(tenantRoutes(PORTAL_CONFIGURATION), t.slug, t.token)).status).toBe(
-        200,
-      );
-      expect(h.stripe.portalSessions[0]?.configurationId).toBe(PORTAL_CONFIGURATION);
-    });
-
-    it("is refused, never the default configuration, when none is set", async () => {
-      const t = await liveTenant("portal-unconfigured");
-      await h.direct`
-        update platform.billing_accounts set stripe_schedule_id = 'sub_sched_portal2'
-        where organisation_id = ${t.orgId}::uuid
-      `;
-      h.stripe.portalSessions.length = 0;
-      expect((await portalOf(tenantRoutes(undefined), t.slug, t.token)).status).toBe(503);
-      expect(h.stripe.portalSessions).toHaveLength(0);
+      expect((await portalOf(tenantRoutes(), t.slug, t.token)).status).toBe(200);
+      expect(h.stripe.portalSessions).toHaveLength(1);
+      expect(h.stripe.portalSessions[0]).not.toHaveProperty("configurationId");
     });
   });
 

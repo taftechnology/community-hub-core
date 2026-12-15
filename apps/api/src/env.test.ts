@@ -201,26 +201,6 @@ describe("readServiceEnv", () => {
     });
   });
 
-  describe("BILLING_PORTAL_NO_SWITCH_CONFIG_ID", () => {
-    it("is absent unless set, and carried through when it is a portal configuration id", () => {
-      const without = readServiceEnv(complete(), pem);
-      expect(without.ok && "BILLING_PORTAL_NO_SWITCH_CONFIG_ID" in without.env).toBe(false);
-      const read = readServiceEnv(
-        { ...complete(), BILLING_PORTAL_NO_SWITCH_CONFIG_ID: "bpc_noswitch01" },
-        pem,
-      );
-      expect(read.ok && read.env.BILLING_PORTAL_NO_SWITCH_CONFIG_ID).toBe("bpc_noswitch01");
-    });
-
-    it("refuses a value that is not a portal configuration id", () => {
-      for (const bad of ["noswitch01", "bpc_", "bpc_has space", "price_abc123456"]) {
-        expect(
-          readServiceEnv({ ...complete(), BILLING_PORTAL_NO_SWITCH_CONFIG_ID: bad }, pem).ok,
-        ).toBe(false);
-      }
-    });
-  });
-
   describe("billing variables (BILLING_SECRET_ARN and ADMIN_ORIGIN)", () => {
     const validBillingArn =
       "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:ch-staging-billing-Ab12Cd";
