@@ -261,6 +261,36 @@ describe("the Community Admin's View of a child's form field", { timeout: 300_00
     expect(opened.status).toBe(200);
   });
 
+  it("review fix: a refusal for an adult's submission or a field not in the version writes one ids-only denial row and no value", async () => {
+    await fresh(admin.userId);
+    const viewedBefore = (await rowsOf("forms.child_field.viewed")).length;
+    const before = (await rowsOf("forms.permission.denied")).length;
+    const strangeField = newId();
+    const notChild = await view(admin, { submissionId: adult.id, fieldKey: w.keys.name });
+    const notInVersion = await view(admin, { submissionId: child.id, fieldKey: strangeField });
+    expect(notChild.status).toBe(404);
+    expect(notInVersion.status).toBe(404);
+    const denied = await rowsOf("forms.permission.denied");
+    expect(denied.length).toBe(before + 2);
+    const [first, second] = denied.slice(-2);
+    expect(first).toMatchObject({
+      actor_id: admin.userId,
+      purpose: "forms.child_view.field",
+      target_ids: [adult.id],
+    });
+    expect(second).toMatchObject({
+      actor_id: admin.userId,
+      purpose: "forms.child_view.field",
+      target_ids: [child.id],
+    });
+    for (const row of [first, second]) {
+      for (const value of [CHILD_NOTE, CHILD_SECRET, CHILD_NAME.first, strangeField]) {
+        expect(row?.text).not.toContain(value);
+      }
+    }
+    expect((await rowsOf("forms.child_field.viewed")).length).toBe(viewedBefore);
+  });
+
   it("pin 26: one viewed row per View and one denial row per refusal, and a refusal at the check writes no viewed row", async () => {
     await fresh(admin.userId);
     const viewed = (await rowsOf("forms.child_field.viewed")).length;

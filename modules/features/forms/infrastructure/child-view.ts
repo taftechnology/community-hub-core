@@ -95,6 +95,9 @@ export async function prepareChildView(
     row === undefined ||
     !answerableFields(row.definition).some((f) => f.key === input.fieldKey)
   ) {
+    // A refusal for an id that is not a child's, or a field that is not in its version, leaves one
+    // ids-only denial row too: the same shape as the role refusal, with no field value.
+    await finishChildView(tx, input, "denied");
     return "not_found";
   }
   return null;
