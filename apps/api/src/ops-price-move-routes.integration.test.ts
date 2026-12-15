@@ -839,6 +839,32 @@ describe("price moves against Postgres", () => {
       expect(rows[0]).toMatchObject({ state: "noticed", run_id: runId });
     });
 
+    it("a start that is under a day away when the Stripe write is retried rolls to the next billing date", async () => {
+      const org = await growthOrg("stale-start");
+      h.stripe.failNext.set("updateSchedulePhases", new BillingUnavailable("STRIPE_API"));
+      const first = await h.write(admin, START, { organisationId: org });
+      expect(first.status).toBe(502);
+      expect((await h.priceMoves(org))[0]?.state).toBe("noticed");
+      // Weeks on, the billing date that suited the notice is twelve hours away.
+      const now = h.clock.now;
+      await h.direct`
+        update platform.price_moves set notice_sent_at = ${new Date(now.getTime() - 40 * 86_400_000)}
+        where organisation_id = ${org}::uuid
+      `;
+      const sub = h.stripe.subscriptions.get((await h.account(org))!.stripe_subscription_id!)!;
+      sub.currentPeriodEnd = new Date(now.getTime() + 12 * 3_600_000);
+      // A monthly cycle that ends in twelve hours began one month before that.
+      sub.billingCycleAnchor = new Date(sub.currentPeriodEnd);
+      sub.billingCycleAnchor.setUTCMonth(sub.billingCycleAnchor.getUTCMonth() - 1);
+      const again = await h.write(admin, START, { organisationId: org });
+      expect(again.status).toBe(200);
+      const move = (await h.priceMoves(org))[0];
+      expect(move?.state).toBe("scheduled");
+      const phase = (await h.scheduleOf(org))!.phases[0]!;
+      expect(phase.endDate.getTime()).toBeGreaterThanOrEqual(now.getTime() + 86_400_000);
+      expect(noticesOf("price_move_notice")).toHaveLength(1);
+    });
+
     it("an operator event that cannot be written stops the batch, gives the claim back and sends nothing", async () => {
       const orgs = [await starterOrg("e1"), await starterOrg("e2")];
       const { runId } = (await startRun(admin)).json() as { runId: string };

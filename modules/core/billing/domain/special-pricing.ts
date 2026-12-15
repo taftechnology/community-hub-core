@@ -271,11 +271,16 @@ export function billingDateAfterPeriods(
 
 // S4: the first billing date at least `days` days after `from`, counted in Sydney calendar days.
 // `currentPeriodEnd` is the first candidate.
+//
+// `notBefore` is for a retry: the date worked out when the notice went out may have passed, or be
+// under a day away, by the time Stripe is written. The start then rolls to the next billing date
+// that is also at least `notBefore` (a day on from now), so the schedule never starts in the past.
 export function firstBillingDateAfter(
   anchor: Date,
   currentPeriodEnd: Date,
   from: Date,
   days: number,
+  notBefore?: Date,
 ): BillingDate {
   const fromDay = dayNumber(sydneyDate(from));
   if (fromDay === null) {
@@ -285,11 +290,24 @@ export function firstBillingDateAfter(
   for (let periods = 1; periods <= 120; periods += 1) {
     const candidate = billingDateAfterPeriods(anchor, currentPeriodEnd, periods);
     const candidateDay = dayNumber(sydneyDate(candidate));
-    if (candidateDay !== null && candidateDay >= earliest) {
+    if (
+      candidateDay !== null &&
+      candidateDay >= earliest &&
+      (notBefore === undefined || candidate.getTime() >= notBefore.getTime())
+    ) {
       return { endsAt: candidate, periods };
     }
   }
   throw new Error("No billing date found");
+}
+
+// S4 as the table states it (`price_moves_notice_days`): the start is at least `days` Sydney days
+// after the day the notice was sent. Checked before Stripe is written, so the table can never
+// refuse the row after the schedule exists.
+export function startMeetsNotice(startsOn: string, noticeSentAt: Date, days: number): boolean {
+  const start = dayNumber(startsOn);
+  const sent = dayNumber(sydneyDate(noticeSentAt));
+  return start !== null && sent !== null && start >= sent + days;
 }
 
 export type OpenChange = "special_price" | "price_move";

@@ -7,6 +7,7 @@ import {
   SPECIAL_PRICE_REASONS,
   billingDateAfterPeriods,
   firstBillingDateAfter,
+  startMeetsNotice,
   openChange,
   sydneyDate,
   validateSpecialPrice,
@@ -206,6 +207,27 @@ describe("firstBillingDateAfter (S4)", () => {
         ).endsAt,
       ),
     ).toBe("2027-02-13");
+  });
+
+  it("rolls a start that is under a day away, or past, to the next billing date (retry)", () => {
+    const anchor = at("2026-06-20T01:00:00Z");
+    const periodEnd = at("2027-01-20T01:00:00Z");
+    const notice = at("2026-12-15T02:00:00Z");
+    // Retried at 20 Jan 00:00 UTC (not before 21 Jan): the 20 Jan billing date is an hour away.
+    const result = firstBillingDateAfter(anchor, periodEnd, notice, 30, at("2027-01-21T00:00:00Z"));
+    expect(iso(result.endsAt)).toBe("2027-02-20");
+    expect(result.periods).toBe(2);
+    // With nothing to roll past, the date is unchanged.
+    expect(
+      iso(firstBillingDateAfter(anchor, periodEnd, notice, 30, at("2026-12-16T00:00:00Z")).endsAt),
+    ).toBe("2027-01-20");
+  });
+
+  it("checks S4 the way the table does, in Sydney days", () => {
+    const notice = at("2026-12-15T02:00:00Z");
+    expect(startMeetsNotice("2027-01-14", notice, 30)).toBe(true);
+    expect(startMeetsNotice("2027-01-13", notice, 30)).toBe(false);
+    expect(startMeetsNotice("not a date", notice, 30)).toBe(false);
   });
 
   it("counts the notice day in Sydney, not UTC", () => {

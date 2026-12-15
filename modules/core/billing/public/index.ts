@@ -186,6 +186,7 @@ export {
 export {
   billingDateAfterPeriods,
   firstBillingDateAfter,
+  startMeetsNotice,
   FULL_DISCOUNT_MAX_MONTHS,
   INVOICE_LABEL_PATTERN,
   MONTHS_MAX,

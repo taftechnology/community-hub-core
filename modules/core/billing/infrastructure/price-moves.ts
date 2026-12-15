@@ -10,7 +10,12 @@ import type { Sql, TransactionSql } from "postgres";
 import { BillingNoticeError, type BillingNoticeErrorCode } from "../domain/notice-mail.js";
 import { BillingUnavailable, type StripeBilling, type StripeSubscription } from "../domain/port.js";
 import { movePhases } from "../domain/schedule-phases.js";
-import { firstBillingDateAfter, NOTICE_DAYS, sydneyDate } from "../domain/special-pricing.js";
+import {
+  firstBillingDateAfter,
+  NOTICE_DAYS,
+  startMeetsNotice,
+  sydneyDate,
+} from "../domain/special-pricing.js";
 import { readAccount, readAccountPriceInfo, type BillingAccount } from "./accounts.js";
 import type { BillingNotices } from "./notices.js";
 import { latestPlanPrice, planPriceByStripeId, type PlanPrice } from "./plan-prices.js";
@@ -553,12 +558,20 @@ export async function advanceMove(
     return { kind: "failed", error: "not_open" };
   }
 
+  // A start worked out for the notice may have passed, or be under a day away, by a retry: roll it
+  // to the next billing date that is at least a day from now (and still 30 days after the notice).
   const found = firstBillingDateAfter(
     checked.anchor,
     checked.currentPeriodEnd,
     noticeSentAt,
     NOTICE_DAYS,
+    new Date(deps.now.getTime() + 24 * 60 * 60 * 1000),
   );
+  // S4, before any Stripe write, so the table's own check can never refuse the row afterwards.
+  if (!startMeetsNotice(sydneyDate(found.endsAt), noticeSentAt, NOTICE_DAYS)) {
+    await setFailure(deps.sql, move.id, "unavailable", { releaseClaim: true });
+    return { kind: "failed", error: "unavailable" };
+  }
   let startsOn: string;
   let scheduleId: string;
   try {
