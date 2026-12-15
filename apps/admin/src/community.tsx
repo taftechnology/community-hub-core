@@ -11,7 +11,7 @@ import {
 import { useNavigate } from "react-router";
 
 import { onSessionEnded, post } from "./api";
-import { clearSignOutHandle, readAccessToken } from "./directory";
+import { clearAccessToken, clearSignOutHandle, readAccessToken } from "./directory";
 import { ScreenTitle, useScreenTitleContext } from "./screen-title";
 import { signOut } from "./sign-out";
 
@@ -142,6 +142,7 @@ export function CommunityProvider({ children }: { children: ReactNode }) {
   // so the guard sends the person to sign in. A list call still in flight is made out of date.
   const endSession = useCallback(() => {
     generation.current += 1;
+    clearAccessToken();
     clearSignOutHandle();
     setReason("ended");
     setStatus("signed-out");
