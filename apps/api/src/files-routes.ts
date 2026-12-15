@@ -220,19 +220,45 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     }
   }
 
-  /** A staff upload writes no audit row. An operator's does: one support.session.action row. */
-  async function recordSupportAction(
+  /**
+   * A staff upload writes no audit row. An operator's does: one support.session.action row, in the
+   * same transaction as the upload step, so a failed audit write undoes the step. The service
+   * is built on a handle whose `begin` opens a savepoint in that transaction. A rejected file keeps
+   * its writes (the row is removed) and no action row is written, as for staff.
+   */
+  async function withSupportAction<R>(
     sql: FilesSql,
     scope: Scope,
     caller: Caller,
     pattern: string,
-  ): Promise<void> {
+    build: (sql: FilesSql) => FilesServiceLike,
+    call: (service: FilesServiceLike) => Promise<R>,
+  ): Promise<R> {
     if (caller.kind !== "support") {
-      return;
+      return call(build(sql));
     }
-    await withAppTransaction(sql, scope, (tx) =>
-      auditWrite(tx, caller, pattern, scope.communityId, null),
-    );
+    const rejected: { error: FileRejected | null } = { error: null };
+    const result = await withAppTransaction(sql, scope, async (tx) => {
+      const inTransaction = {
+        begin: (fn: (savepoint: unknown) => Promise<unknown>) => tx.savepoint(fn as never),
+      } as unknown as FilesSql;
+      let value: R;
+      try {
+        value = await call(build(inTransaction));
+      } catch (error) {
+        if (error instanceof FileRejected) {
+          rejected.error = error;
+          return undefined as R;
+        }
+        throw error;
+      }
+      await auditWrite(tx, caller, pattern, scope.communityId, null);
+      return value;
+    });
+    if (rejected.error !== null) {
+      throw rejected.error;
+    }
+    return result;
   }
 
   function mapError(request: Request, error: unknown): Response {
@@ -272,15 +298,15 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     try {
       const result = await deps.checkout("app", async (sql) => {
         const actor = await actorFor(sql, scope, caller);
-        const created = await auditingDenial(sql, scope, caller, () =>
-          build(sql).createUpload(scope, actor, {
-            purpose: body.purpose,
-            contentType: body.contentType,
-            size: body.size,
-          }),
+        return auditingDenial(sql, scope, caller, () =>
+          withSupportAction(sql, scope, caller, context.pattern, build, (service) =>
+            service.createUpload(scope, actor, {
+              purpose: body.purpose,
+              contentType: body.contentType,
+              size: body.size,
+            }),
+          ),
         );
-        await recordSupportAction(sql, scope, caller, context.pattern);
-        return created;
       });
       const response: FilesUploadResponse = {
         uploadId: result.uploadId,
@@ -305,11 +331,11 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     try {
       const fileId = await deps.checkout("app", async (sql) => {
         const actor = await actorFor(sql, scope, caller);
-        const completed = await auditingDenial(sql, scope, caller, () =>
-          build(sql).completeUpload(scope, actor, body.uploadId),
+        return auditingDenial(sql, scope, caller, () =>
+          withSupportAction(sql, scope, caller, context.pattern, build, (service) =>
+            service.completeUpload(scope, actor, body.uploadId),
+          ),
         );
-        await recordSupportAction(sql, scope, caller, context.pattern);
-        return completed;
       });
       const response: FilesCompleteResponse = { fileId };
       return finish(request, Response.json(response));

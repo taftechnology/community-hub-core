@@ -527,6 +527,110 @@ describe("the routes an admin session may call", () => {
     expect(rows.every((row) => row.actor_kind === "support")).toBe(true);
   });
 
+  it("rolls a support upload step back when its audit row cannot be written", async () => {
+    const store = new FakeObjectStore();
+    const fileRoutes = filesRoutes({
+      checkout: (async (role: Role, run: (sql: unknown) => Promise<unknown>) =>
+        run(role === "app" ? appSql : role === "identity" ? identitySql : platformSql)) as never,
+      kms: localKms,
+      keyArn: KEY_ARN,
+      now: () => now,
+      apiHostname: API_HOSTNAME,
+      log: () => undefined,
+      guardLog: () => undefined,
+      files: (sql) =>
+        createFilesService({
+          sql: sql as never,
+          store,
+          cdn: new FakePublicFileCdn(),
+          now: () => now,
+        }),
+    });
+    const post = async (pattern: string, body: unknown) => {
+      const route = fileRoutes.find((r) => r.pattern === pattern)!;
+      const response = await withRequest({ requestId: REQUEST_ID }, () =>
+        Promise.resolve(
+          route.handle(
+            new Request(`http://127.0.0.1${pattern}`, {
+              method: "POST",
+              headers: {
+                "content-type": "application/json",
+                "x-community-hub-hostname": API_HOSTNAME,
+                authorization: `Bearer ${token}`,
+              },
+              body: JSON.stringify(body),
+            }),
+            { billing: route.billing, pattern: route.pattern },
+          ),
+        ),
+      );
+      const text = await response.text();
+      return { status: response.status, json: text === "" ? {} : JSON.parse(text) };
+    };
+    const failAudit = async (purpose: string): Promise<void> => {
+      await dropAuditSeam();
+      await directSql.unsafe(`
+        create function app.test_as_fail_audit() returns trigger
+        language plpgsql security definer as $$
+        begin
+          if new.purpose = '${purpose}' then
+            raise exception 'seam: audit write failed';
+          end if;
+          return new;
+        end;
+        $$
+      `);
+      await directSql.unsafe(`
+        create trigger test_as_fail_audit before insert on app.audit_events
+        for each row execute function app.test_as_fail_audit()
+      `);
+    };
+    const dropAuditSeam = async (): Promise<void> => {
+      await directSql.unsafe("drop trigger if exists test_as_fail_audit on app.audit_events");
+      await directSql.unsafe("drop function if exists app.test_as_fail_audit()");
+    };
+    const fileStatuses = async (): Promise<string[]> =>
+      (
+        (await directSql.unsafe(
+          `select status from app.files where org_id = '${a.orgId}'::uuid order by created_at, id`,
+        )) as unknown as { status: string }[]
+      ).map((r) => r.status);
+    try {
+      const before = await fileStatuses();
+      await failAudit("support.action.files_upload");
+      const refused = await post("/v1/files/uploads", {
+        communitySlug: a.slug,
+        purpose: "bulletin_pdf",
+        contentType: "application/pdf",
+        size: 2048,
+      });
+      expect(refused.status).toBe(500);
+      expect(await fileStatuses()).toEqual(before);
+
+      await dropAuditSeam();
+      const started = await post("/v1/files/uploads", {
+        communitySlug: a.slug,
+        purpose: "bulletin_pdf",
+        contentType: "application/pdf",
+        size: 2048,
+      });
+      expect(started.status).toBe(200);
+      const bytes = new Uint8Array(2048).fill(0x20);
+      bytes.set(new TextEncoder().encode("%PDF-1.7"), 0);
+      store.put(`uploads/${a.orgId}/${a.communityId}/${String(started.json.uploadId)}`, bytes);
+      const pending = await fileStatuses();
+      await failAudit("support.action.files_complete");
+      const notDone = await post("/v1/files/uploads/complete", {
+        communitySlug: a.slug,
+        uploadId: started.json.uploadId,
+      });
+      expect(notDone.status).toBe(500);
+      expect(await fileStatuses()).toEqual(pending);
+    } finally {
+      await dropAuditSeam();
+    }
+  });
+
   it("answers 404 for any other community's slug on every opted-in route", async () => {
     const bodies: Record<string, Record<string, unknown>> = {
       "/v1/access/capabilities": {},
