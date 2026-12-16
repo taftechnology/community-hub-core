@@ -668,6 +668,7 @@ const sampleRsvp = {
   phone: "0491 570 156",
   status: "attending" as const,
   appliedAt: "2026-12-12",
+  source: "staff" as const,
 };
 
 describe("event responses", () => {
@@ -706,6 +707,9 @@ describe("event responses", () => {
 
   it("parses strict RSVP rows, stats and report responses", () => {
     expect(rsvpRow.safeParse(sampleRsvp).success).toBe(true);
+    expect(rsvpRow.safeParse({ ...sampleRsvp, source: "public" }).success).toBe(true);
+    expect(rsvpRow.safeParse({ ...sampleRsvp, source: "other" }).success).toBe(false);
+    expect(rsvpRow.safeParse({ ...sampleRsvp, source: undefined }).success).toBe(false);
     expect(
       rsvpRow.safeParse({
         id: RSVP_ID,
@@ -715,6 +719,7 @@ describe("event responses", () => {
         phone: null,
         status: "pending",
         appliedAt: "2026-12-12",
+        source: "public",
       }).success,
     ).toBe(true);
     expect(
@@ -726,6 +731,7 @@ describe("event responses", () => {
         phone: null,
         status: "pending",
         appliedAt: "2026-12-12",
+        source: "public",
       }).success,
     ).toBe(false);
 

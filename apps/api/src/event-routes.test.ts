@@ -244,6 +244,7 @@ function rsvpRecord(overrides: Record<string, unknown> = {}) {
     phone: CONTACT_PHONE,
     status: "attending" as const,
     appliedAt: "2026-12-12",
+    source: "staff" as const,
     ...overrides,
   };
 }

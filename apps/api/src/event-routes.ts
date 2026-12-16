@@ -33,7 +33,6 @@ import {
   type EventFilters,
   type EventListRow,
   type EventsRepository,
-  type RsvpListRow,
 } from "@community-hub/engagement";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
@@ -223,20 +222,6 @@ function eventFiltersOf(body: {
     ...(body.category === undefined ? {} : { category: body.category }),
     ...(body.status === undefined ? {} : { status: body.status }),
     ...(body.lifecycle === undefined ? {} : { lifecycle: body.lifecycle }),
-  };
-}
-
-// The RSVP row's `source` reaches the contract in the next task; until then the answers keep
-// their current shape.
-function withoutSource(row: RsvpListRow): RsvpRow {
-  return {
-    id: row.id,
-    kind: row.kind,
-    name: row.name,
-    email: row.email,
-    phone: row.phone,
-    status: row.status,
-    appliedAt: row.appliedAt,
   };
 }
 
@@ -670,7 +655,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
         const answer: RsvpsListResponse = {
           event: toDetail(result.event, organiser),
           stats: result.stats,
-          rsvps: result.rsvps.map(withoutSource),
+          rsvps: [...result.rsvps],
           page: result.page,
           pageSize: result.pageSize,
           total: result.total,
@@ -723,7 +708,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             onCommitting: (tx, row) => audit(tx, RSVP_ADDED, [body.eventId, row.id], false),
           },
         );
-        const answer: RsvpRow = withoutSource(saved);
+        const answer: RsvpRow = { ...saved };
         return noStore(Response.json(answer));
       },
     );
