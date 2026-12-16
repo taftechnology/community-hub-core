@@ -60,6 +60,10 @@ export const opsSupportListBody = z
   .strict();
 export type OpsSupportListBody = z.infer<typeof opsSupportListBody>;
 
+// The counts of requests by status, for the inbox tabs. No body: it takes no filter.
+export const opsSupportCountsBody = z.object({}).strict();
+export type OpsSupportCountsBody = z.infer<typeof opsSupportCountsBody>;
+
 export const opsSupportFindBody = z.object({ reference: referenceInput }).strict();
 export type OpsSupportFindBody = z.infer<typeof opsSupportFindBody>;
 
@@ -122,6 +126,20 @@ export const opsSupportListResponse = z
   })
   .strict();
 export type OpsSupportListResponse = z.infer<typeof opsSupportListResponse>;
+
+// One whole number for each status, zero included. No row data: a status and its count.
+export const opsSupportCountsResponse = z
+  .object({
+    counts: z
+      .object({
+        open: z.number().int().nonnegative(),
+        answered: z.number().int().nonnegative(),
+        closed: z.number().int().nonnegative(),
+      })
+      .strict(),
+  })
+  .strict();
+export type OpsSupportCountsResponse = z.infer<typeof opsSupportCountsResponse>;
 
 export const opsSupportFindResponse = z
   .object({ requests: z.array(opsSupportRequestRow) })

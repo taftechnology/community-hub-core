@@ -796,6 +796,9 @@ export const SUPPORT_FILTER_OPEN_LABEL = "Waiting on support";
 export const SUPPORT_FILTER_ANSWERED_LABEL = "Answered";
 export const SUPPORT_FILTER_CLOSED_LABEL = "Closed";
 export const SUPPORT_FILTER_ALL_LABEL = "All";
+// A tab's name with its count, when the counts have loaded.
+export const supportTabLabel = (label: string, count: number | undefined): string =>
+  count === undefined ? label : `${label} (${count})`;
 export const SUPPORT_INBOX_NOTICE =
   "The inbox never shows a subject or a message. Open a request and show it with your passkey to read it.";
 // The card title: the tab shown and how many rows the screen has loaded for it.
@@ -851,6 +854,13 @@ export const SUPPORT_OPEN_NOTICE =
 export const SUPPORT_SHOW_REQUEST_LABEL = "Show request";
 export const SUPPORT_SUBJECT_HEADING = "Subject";
 export const SUPPORT_THREAD_HEADING = "Messages";
+export const SUPPORT_ACTIVITY_HEADING = "Activity";
+export const SUPPORT_ACTIVITY_SENT = "Sent by the community";
+export const SUPPORT_ACTIVITY_REPLY = "Reply from the community";
+export const SUPPORT_ACTIVITY_ANSWER = "Answer from Community Hub support";
+export const SUPPORT_ACTIVITY_REMOVED_BY_SUPPORT = "Text removed by support";
+export const SUPPORT_ACTIVITY_REMOVED_BY_STAFF = "Text removed by the community";
+export const SUPPORT_ACTIVITY_CLOSED = "Request closed";
 export const SUPPORT_AUTHOR_STAFF = "Staff member";
 export const SUPPORT_AUTHOR_SUPPORT = "Community Hub support";
 export const SUPPORT_REMOVED_BY_STAFF = "Text removed by the staff member";

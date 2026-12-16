@@ -1,12 +1,14 @@
 import {
   opsSupportAnswerBody,
   opsSupportCloseBody,
+  opsSupportCountsBody,
   opsSupportFindBody,
   opsSupportListBody,
   opsSupportOpenBody,
   opsSupportOptionsBody,
   opsSupportRemoveTextBody,
   type OpsSupportAnswerResponse,
+  type OpsSupportCountsResponse,
   type OpsSupportFindResponse,
   type OpsSupportListResponse,
   type OpsSupportOpenResponse,
@@ -29,6 +31,7 @@ import {
   type SupportReceiptMail,
 } from "@community-hub/support";
 import {
+  inboxCounts,
   inboxFind,
   inboxList,
   locateRequest,
@@ -347,6 +350,25 @@ export function opsSupportRoutes(deps: OpsSupportDeps, guard: OpsGuardDeps): Gat
           return empty(400);
         }
         deps.log("ops_support_list_failed");
+        return empty(500);
+      }
+    }),
+
+    route(`/v1/ops/support/requests/counts`, async (request) => {
+      const operator = await requireOperator(guard, request, viewRule);
+      if (operator instanceof Response) {
+        return operator;
+      }
+      const body = await readJson(request, opsSupportCountsBody);
+      if (body === undefined) {
+        return empty(400);
+      }
+      try {
+        const counts = await unscoped((tx) => inboxCounts(tx));
+        const answer: OpsSupportCountsResponse = { counts };
+        return jsonResponse(200, answer);
+      } catch {
+        deps.log("ops_support_counts_failed");
         return empty(500);
       }
     }),

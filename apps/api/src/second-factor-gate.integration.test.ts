@@ -283,6 +283,7 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/billing/price-moves/cancel-run",
   "POST /v1/ops/billing/price-moves/runs/list",
   "POST /v1/ops/support/requests/list",
+  "POST /v1/ops/support/requests/counts",
   "POST /v1/ops/support/requests/find",
   "POST /v1/ops/support/requests/options",
   "POST /v1/ops/support/requests/open",

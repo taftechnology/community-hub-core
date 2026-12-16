@@ -701,4 +701,72 @@ describe("Support request", () => {
     results = await axe.run(container, axeOptions);
     expect(results.violations).toEqual([]);
   }, 30_000);
+  describe("activity", () => {
+    function activityPanel(): HTMLElement {
+      return screen.getByRole("heading", { level: 2, name: "Activity" }).closest("section")!;
+    }
+
+    it("lists what happened, oldest first, in words and times only", async () => {
+      const deps = stubDeps(
+        routesFor({
+          [`POST ${OPEN}`]: {
+            status: 200,
+            body: opened({
+              request: {
+                status: "closed",
+                subject: null,
+                subjectRemoved: { by: "support", at: "2026-12-05T06:00:00.000Z" },
+                closedAt: "2026-12-08T04:00:00.000Z",
+              },
+            }),
+          },
+        }),
+      );
+      renderAt(HASH, deps);
+      fireEvent.click(await screen.findByRole("button", { name: SUPPORT_SHOW_REQUEST_LABEL }));
+      await screen.findByRole("heading", { level: 2, name: "Activity" });
+      const panel = activityPanel();
+      expect(
+        within(panel)
+          .getAllByRole("term")
+          .map((term) => term.textContent),
+      ).toEqual([
+        "Sent by the community",
+        "Text removed by support",
+        "Answer from Community Hub support",
+        "Reply from the community",
+        "Text removed by the community",
+        "Request closed",
+      ]);
+      // Words and times: none of the request's text, and no name of a person.
+      expect(panel.textContent).not.toContain(SUBJECT);
+      expect(panel.textContent).not.toContain("rota");
+      expect(panel.textContent).not.toContain(SUPPORT_TEXT);
+    });
+
+    it("adds the answer and the close to the list as they happen", async () => {
+      const deps = stubDeps(
+        routesFor({
+          [`POST ${OPEN}`]: { status: 200, body: opened() },
+          [`POST ${ANSWER}`]: {
+            status: 200,
+            body: { id: MSG_NEW, createdAt: "2026-12-09T01:00:00.000Z" },
+          },
+          [`POST ${CLOSE}`]: { status: 204 },
+        }),
+      );
+      await showRequest(deps);
+      const before = within(activityPanel()).getAllByRole("term").length;
+      fireEvent.change(screen.getByLabelText(SUPPORT_ANSWER_LABEL), {
+        target: { value: "Thanks" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: SUPPORT_ANSWER_SEND_LABEL }));
+      await waitFor(() =>
+        expect(within(activityPanel()).getAllByRole("term")).toHaveLength(before + 1),
+      );
+      const terms = within(activityPanel()).getAllByRole("term");
+      expect(terms[terms.length - 1]!.textContent).toBe("Answer from Community Hub support");
+      expect(within(activityPanel()).queryByText("Thanks")).toBeNull();
+    });
+  });
 });

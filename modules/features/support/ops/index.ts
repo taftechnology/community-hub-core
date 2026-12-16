@@ -3,9 +3,11 @@
 // does not export these.
 export {
   INBOX_PAGE_SIZE,
+  inboxCounts,
   inboxFind,
   inboxList,
   locateRequest,
+  type InboxCounts,
   type InboxPage,
   type InboxRow,
 } from "../infrastructure/inbox.js";

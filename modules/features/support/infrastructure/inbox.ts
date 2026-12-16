@@ -141,3 +141,21 @@ export async function locateRequest(
   const row = rows[0];
   return row === undefined ? null : { communityId: row.community_id };
 }
+
+export type InboxCounts = Record<SupportStatus, number>;
+
+// How many requests hold each status across every community, from app.support_inbox_counts
+// (migration 0047). It returns a status and a count and no row data. Every status is present: one
+// with no requests is zero. Like the other inbox reads it takes an UNSCOPED app transaction.
+export async function inboxCounts(tx: TransactionSql): Promise<InboxCounts> {
+  const rows = await tx<{ status: string; count: string | number }[]>`
+    select status, count from app.support_inbox_counts()
+  `;
+  const counts: InboxCounts = { open: 0, answered: 0, closed: 0 };
+  for (const row of rows) {
+    if (row.status === "open" || row.status === "answered" || row.status === "closed") {
+      counts[row.status] = Number(row.count);
+    }
+  }
+  return counts;
+}

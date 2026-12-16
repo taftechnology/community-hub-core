@@ -249,6 +249,7 @@ POST /v1/ops/giving/receipt-default/set ops exempt
 POST /v1/ops/giving/stripe-emails-off/options ops exempt
 POST /v1/ops/giving/stripe-emails-off/confirm ops exempt
 POST /v1/ops/support/requests/list ops exempt
+POST /v1/ops/support/requests/counts ops exempt
 POST /v1/ops/support/requests/find ops exempt
 POST /v1/ops/support/requests/options ops exempt
 POST /v1/ops/support/requests/open ops exempt
