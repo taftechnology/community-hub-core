@@ -39,6 +39,11 @@ defineAuditPurpose("support.action.campaigns_delete");
 
 export { IdentityError } from "../domain/error.js";
 export {
+  OperatorEnrolmentMailUnavailable,
+  rejectingOperatorEnrolmentMail,
+  type OperatorEnrolmentMail,
+} from "../domain/operator-enrolment-mail.js";
+export {
   OtpMailUnavailable,
   rejectingOtpMail,
   type OtpMail,
@@ -151,6 +156,7 @@ export { lastSignIns } from "../infrastructure/session-events.js";
 export {
   beginOperatorAuthentication,
   beginOperatorPasskeyRegistration,
+  changeOperatorRolesAs,
   endOperatorSession,
   finishOperatorAuthentication,
   finishOperatorPasskeyRegistration,
@@ -163,10 +169,12 @@ export {
   refreshOperatorSession,
   revokeOperator,
   revokeOperatorAs,
+  sendEnrolmentLinkAs,
   startOperatorEnrolment,
   verifyOperatorEnrolment,
   type BeginOperatorAuthenticationInput,
   type BeginOperatorPasskeyRegistrationInput,
+  type ChangeOperatorRolesAsInput,
   type EndOperatorSessionInput,
   type FinishOperatorAuthenticationInput,
   type FinishOperatorPasskeyRegistrationInput,
@@ -181,6 +189,7 @@ export {
   type RefreshOperatorSessionInput,
   type RevokeOperatorAsInput,
   type RevokeOperatorInput,
+  type SendEnrolmentLinkAsInput,
   type StartOperatorEnrolmentInput,
   type VerifyOperatorEnrolmentInput,
   type VerifyOperatorEnrolmentResult,

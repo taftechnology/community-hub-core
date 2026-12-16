@@ -19,6 +19,9 @@ export function platformTables(platform: PgSchema) {
       region: text("region").notNull(),
       kind: text("kind").notNull(),
       name: text("name"),
+      // Null for every organisation that existed before migration 0047: no record gives a reliable
+      // creation date. Set to now() for new rows by the column default.
+      createdAt: timestamp("created_at", { withTimezone: true }).defaultNow(),
     },
     (t) => [
       unique("organisations_slug_unique").on(t.slug),

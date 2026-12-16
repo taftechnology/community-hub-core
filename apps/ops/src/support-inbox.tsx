@@ -3,8 +3,10 @@ import { Link, useNavigate } from "react-router";
 import { ChevronDown, CircleCheck, Clock, Info } from "lucide-react";
 import {
   normaliseSupportReference,
+  opsSupportCountsResponse,
   opsSupportFindResponse,
   opsSupportListResponse,
+  type OpsSupportCountsResponse,
   type OpsSupportRequestRow,
 } from "@community-hub/contracts/ops-support";
 import {
@@ -55,6 +57,7 @@ import {
   SUPPORT_TABLE_LABEL,
   supportListHeading,
   supportSearchHeading,
+  supportTabLabel,
 } from "./messages.js";
 import { formatDate } from "./dates.js";
 import { nameOrSlug, SUPPORT_PATHS, supportRequestPath } from "./support-api.js";
@@ -144,6 +147,10 @@ export function SupportInbox() {
   const [failed, setFailed] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
 
+  // The tab counts. Not known (undefined) until read, and again if they cannot be: the tabs and the
+  // list work the same without them.
+  const [counts, setCounts] = useState<OpsSupportCountsResponse["counts"] | undefined>(undefined);
+
   const [referenceDraft, setReferenceDraft] = useState("");
   const [found, setFound] = useState<OpsSupportRequestRow[] | undefined>(undefined);
   const [findFailed, setFindFailed] = useState(false);
@@ -197,9 +204,26 @@ export function SupportInbox() {
     [sessionClient, endSession],
   );
 
+  const readCounts = useCallback(async () => {
+    if (!sessionClient) {
+      return;
+    }
+    const res = await sessionClient.authedPost(SUPPORT_PATHS.counts, {});
+    if (res.kind === "ended") {
+      endSession();
+      return;
+    }
+    const parsed =
+      res.kind === "response" && res.status === 200
+        ? opsSupportCountsResponse.safeParse(res.body)
+        : undefined;
+    setCounts(parsed?.success ? parsed.data.counts : undefined);
+  }, [sessionClient, endSession]);
+
   useEffect(() => {
     void read("open", undefined);
-  }, [read]);
+    void readCounts();
+  }, [read, readCounts]);
 
   const changeFilter = (next: StatusFilter) => {
     setFilter(next);
@@ -209,12 +233,14 @@ export function SupportInbox() {
     setFound(undefined);
     setFindFailed(false);
     void read(next, undefined);
+    void readCounts();
   };
 
   const retry = () => {
     setRows(undefined);
     setFailed(false);
     void read(filter, undefined);
+    void readCounts();
   };
 
   const loadMore = () => {
@@ -289,10 +315,22 @@ export function SupportInbox() {
             variant="segmented"
             label={SUPPORT_STATUS_FILTER_LABEL}
             items={[
-              { value: "open", label: SUPPORT_FILTER_OPEN_LABEL },
-              { value: "answered", label: SUPPORT_FILTER_ANSWERED_LABEL },
-              { value: "closed", label: SUPPORT_FILTER_CLOSED_LABEL },
-              { value: "all", label: SUPPORT_FILTER_ALL_LABEL },
+              { value: "open", label: supportTabLabel(SUPPORT_FILTER_OPEN_LABEL, counts?.open) },
+              {
+                value: "answered",
+                label: supportTabLabel(SUPPORT_FILTER_ANSWERED_LABEL, counts?.answered),
+              },
+              {
+                value: "closed",
+                label: supportTabLabel(SUPPORT_FILTER_CLOSED_LABEL, counts?.closed),
+              },
+              {
+                value: "all",
+                label: supportTabLabel(
+                  SUPPORT_FILTER_ALL_LABEL,
+                  counts === undefined ? undefined : counts.open + counts.answered + counts.closed,
+                ),
+              },
             ]}
             value={filter}
             onValueChange={(next) => changeFilter(next as StatusFilter)}

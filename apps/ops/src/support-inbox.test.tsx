@@ -20,6 +20,7 @@ import { renderAt, stubDeps, type StubRoutes } from "./test-support.js";
 
 const LIST = "/v1/ops/support/requests/list";
 const FIND = "/v1/ops/support/requests/find";
+const COUNTS = "/v1/ops/support/requests/counts";
 
 const ORG_A = "00000000-0000-4000-8000-0000000000a1";
 const ORG_B = "00000000-0000-4000-8000-0000000000a2";
@@ -510,4 +511,56 @@ describe("Support inbox", () => {
     results = await axe.run(container, axeOptions);
     expect(results.violations).toEqual([]);
   }, 30_000);
+  describe("tab counts", () => {
+    const counts = { status: 200, body: { counts: { open: 3, answered: 5, closed: 0 } } };
+
+    it("shows each tab's count, with All as their sum, and asks for them with an empty body", async () => {
+      const deps = stubDeps(
+        routesFor({ [`POST ${LIST}`]: page([row()]), [`POST ${COUNTS}`]: counts }),
+      );
+      await openInbox(deps);
+      const tabs = screen.getByRole("tablist", { name: SUPPORT_STATUS_FILTER_LABEL });
+      expect(
+        await within(tabs).findByRole("tab", { name: "Waiting on support (3)" }),
+      ).not.toBeNull();
+      expect(within(tabs).getByRole("tab", { name: "Answered (5)" })).not.toBeNull();
+      expect(within(tabs).getByRole("tab", { name: "Closed (0)" })).not.toBeNull();
+      expect(within(tabs).getByRole("tab", { name: "All (8)" })).not.toBeNull();
+      expect(callsTo(deps, COUNTS)[0]!.body).toEqual({});
+    });
+
+    it("leaves the tabs and the list working, without counts, when the counts cannot be read", async () => {
+      const deps = stubDeps(
+        routesFor({
+          [`POST ${LIST}`]: page([row()]),
+          [`POST ${COUNTS}`]: { status: 500 },
+        }),
+      );
+      await openInbox(deps);
+      await screen.findByText(REFERENCE);
+      const tabs = screen.getByRole("tablist", { name: SUPPORT_STATUS_FILTER_LABEL });
+      expect(within(tabs).getByRole("tab", { name: "Waiting on support" })).not.toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      fireEvent.click(within(tabs).getByRole("tab", { name: "Closed" }));
+      await waitFor(() => expect(callsTo(deps, LIST)).toHaveLength(2));
+    });
+
+    it("reads the counts again when the inbox is opened again, and after a tab change", async () => {
+      const deps = stubDeps(
+        routesFor({
+          [`POST ${LIST}`]: page([row()]),
+          [`POST ${COUNTS}`]: [
+            { status: 200, body: { counts: { open: 2, answered: 0, closed: 0 } } },
+            { status: 200, body: { counts: { open: 1, answered: 1, closed: 0 } } },
+          ],
+        }),
+      );
+      await openInbox(deps);
+      const tabs = screen.getByRole("tablist", { name: SUPPORT_STATUS_FILTER_LABEL });
+      await within(tabs).findByRole("tab", { name: "Waiting on support (2)" });
+      fireEvent.click(within(tabs).getByRole("tab", { name: /^Answered/ }));
+      await within(tabs).findByRole("tab", { name: "Waiting on support (1)" });
+      expect(callsTo(deps, COUNTS)).toHaveLength(2);
+    });
+  });
 });

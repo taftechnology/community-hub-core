@@ -1388,7 +1388,8 @@ describe("ops flow integration", () => {
       expect(foundOrg).toBeDefined();
       const org = foundOrg!;
       expect(Object.keys(org).sort()).toEqual(
-        ["communities", "id", "kind", "name", "region", "slug"].sort(),
+        // This operator holds ops.billing.view, so the billing key is in the answer.
+        ["billing", "communities", "createdAt", "id", "kind", "name", "region", "slug"].sort(),
       );
       expect(org.name).toBeNull();
       expect(org.slug).toBe(testOrgSlug);

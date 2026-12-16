@@ -26,6 +26,13 @@ import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
 import { usePageTitle } from "./page-title.js";
 import {
+  SUPPORT_ACTIVITY_ANSWER,
+  SUPPORT_ACTIVITY_CLOSED,
+  SUPPORT_ACTIVITY_HEADING,
+  SUPPORT_ACTIVITY_REMOVED_BY_STAFF,
+  SUPPORT_ACTIVITY_REMOVED_BY_SUPPORT,
+  SUPPORT_ACTIVITY_REPLY,
+  SUPPORT_ACTIVITY_SENT,
   SUPPORT_ANSWER_EMPTY_MESSAGE,
   SUPPORT_ANSWER_HEADING,
   SUPPORT_ANSWER_HELP,
@@ -101,6 +108,48 @@ function rowFromState(state: unknown): OpsSupportRequestRow | undefined {
   }
   const parsed = opsSupportRequestRow.safeParse((state as { row: unknown }).row);
   return parsed.success ? parsed.data : undefined;
+}
+
+type ActivityEntry = { key: string; at: string; label: string };
+
+// What happened to a request and when, oldest first. Words and times only: no text, no names. The
+// first message by the community is the request itself, so it is the "sent" line and not a reply.
+function activityOf(data: Opened): ActivityEntry[] {
+  const entries: ActivityEntry[] = [
+    { key: "sent", at: data.request.createdAt, label: SUPPORT_ACTIVITY_SENT },
+  ];
+  const removedWords = (removed: NonNullable<Removed>) =>
+    removed.by === "staff"
+      ? SUPPORT_ACTIVITY_REMOVED_BY_STAFF
+      : SUPPORT_ACTIVITY_REMOVED_BY_SUPPORT;
+  if (data.request.subjectRemoved) {
+    entries.push({
+      key: "subject-removed",
+      at: data.request.subjectRemoved.at,
+      label: removedWords(data.request.subjectRemoved),
+    });
+  }
+  data.messages.forEach((message, index) => {
+    if (!(index === 0 && message.author === "staff")) {
+      entries.push({
+        key: `message-${message.id}`,
+        at: message.createdAt,
+        label: message.author === "staff" ? SUPPORT_ACTIVITY_REPLY : SUPPORT_ACTIVITY_ANSWER,
+      });
+    }
+    if (message.removed) {
+      entries.push({
+        key: `removed-${message.id}`,
+        at: message.removed.at,
+        label: removedWords(message.removed),
+      });
+    }
+  });
+  if (data.request.closedAt) {
+    entries.push({ key: "closed", at: data.request.closedAt, label: SUPPORT_ACTIVITY_CLOSED });
+  }
+  // Array.prototype.sort is stable, so entries at the same time keep the order they were added.
+  return entries.sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 }
 
 function removedLabel(removed: NonNullable<Removed>): string {
@@ -334,7 +383,14 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
       current.kind === "shown"
         ? {
             kind: "shown",
-            data: { ...current.data, request: { ...current.data.request, status: "closed" } },
+            data: {
+              ...current.data,
+              request: {
+                ...current.data.request,
+                status: "closed",
+                closedAt: new Date().toISOString(),
+              },
+            },
           }
         : current,
     );
@@ -549,11 +605,27 @@ export function SupportRequest({ deps }: { deps: OpsDeps }) {
             </>
           )}
         </div>
-        {row && (
-          <Panel title={SUPPORT_DETAILS_HEADING} level={2}>
-            <Details row={row} />
-          </Panel>
-        )}
+        <div className="flex min-w-0 flex-col gap-6">
+          {row && (
+            <Panel title={SUPPORT_DETAILS_HEADING} level={2}>
+              <Details row={row} />
+            </Panel>
+          )}
+          {shown && (
+            <Panel title={SUPPORT_ACTIVITY_HEADING} level={2}>
+              <dl className="m-0 grid gap-2 text-sm">
+                {activityOf(shown).map((entry) => (
+                  <div key={entry.key} className="flex flex-col">
+                    <dt className="font-medium text-foreground">{entry.label}</dt>
+                    <dd className="m-0 text-muted-foreground">
+                      <time dateTime={entry.at}>{formatDateTime(entry.at)}</time>
+                    </dd>
+                  </div>
+                ))}
+              </dl>
+            </Panel>
+          )}
+        </div>
       </div>
 
       <ConfirmDialog

@@ -15,7 +15,7 @@ const MAX_UUID = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 const MICROS_UTC = `YYYY-MM-DD"T"HH24:MI:SS.US"Z"`;
 const TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 
-export type OperatorRoleStatus = "active" | "pending" | "window_closed";
+export type OperatorRoleStatus = "active" | "pending" | "window_closed" | "revoked";
 
 export type OperatorRosterRole = {
   roleKey: PlatformRoleKey;
@@ -31,6 +31,8 @@ export type OperatorRosterRow = {
   passkeyCount: number;
   lastSignedInAt: Date | null;
   grantedAt: Date;
+  /** Set only on a revoked operator (no live grant): when their last roles were revoked. */
+  revokedAt: Date | null;
   isYou: boolean;
 };
 
@@ -39,6 +41,8 @@ export type ListOperatorsInput = {
   /** The ops relying-party ID; only passkeys registered for it are counted. */
   opsRpId: string;
   now: Date;
+  /** Also list users whose every grant is revoked, after the live ones. */
+  includeRevoked?: boolean | undefined;
 };
 
 type RosterQueryRow = {
@@ -98,13 +102,78 @@ export async function listOperators(
         passkeyCount: row.passkey_count,
         lastSignedInAt: row.last_signed_in_at,
         grantedAt: row.granted_at,
+        revokedAt: null,
         isYou: row.user_id === input.viewerUserId,
       });
     } else {
       existing.roles.push(role);
     }
   }
-  return [...byUser.values()];
+  const live = [...byUser.values()];
+  if (input.includeRevoked !== true) {
+    return live;
+  }
+
+  // A user with grants and no live one: every role they had revoked (each once), and the latest time.
+  const revoked = await sql<
+    {
+      user_id: string;
+      role_key: string;
+      granted_at: Date;
+      revoked_at: Date;
+      last_signed_in_at: Date | null;
+    }[]
+  >`
+    select
+      g.user_id,
+      g.role_key,
+      min(g.granted_at) as granted_at,
+      max(g.revoked_at) as revoked_at,
+      (
+        select max(e.occurred_at) from identity.operator_events e
+        where e.user_id = g.user_id and e.action = 'signed_in'
+      ) as last_signed_in_at
+    from identity.operator_grants g
+    where g.revoked_at is not null
+      and not exists (
+        select 1 from identity.operator_grants l
+        where l.user_id = g.user_id and l.revoked_at is null
+      )
+    group by g.user_id, g.role_key
+    order by max(g.revoked_at) desc, g.user_id, g.role_key
+  `;
+  const gone = new Map<string, OperatorRosterRow>();
+  for (const row of revoked) {
+    if (!isPlatformRoleKey(row.role_key)) {
+      continue;
+    }
+    const role: OperatorRosterRole = {
+      roleKey: row.role_key,
+      status: "revoked",
+      enrolmentExpiresAt: null,
+    };
+    const existing = gone.get(row.user_id);
+    if (existing === undefined) {
+      gone.set(row.user_id, {
+        userId: row.user_id,
+        roles: [role],
+        passkeyCount: 0,
+        lastSignedInAt: row.last_signed_in_at,
+        grantedAt: row.granted_at,
+        revokedAt: row.revoked_at,
+        isYou: row.user_id === input.viewerUserId,
+      });
+    } else {
+      existing.roles.push(role);
+      if (row.granted_at < existing.grantedAt) {
+        existing.grantedAt = row.granted_at;
+      }
+      if (existing.revokedAt === null || row.revoked_at > existing.revokedAt) {
+        existing.revokedAt = row.revoked_at;
+      }
+    }
+  }
+  return [...live, ...gone.values()];
 }
 
 /**
@@ -145,6 +214,10 @@ export type OperatorEventRow = {
 
 export type ListOperatorEventsInput = {
   subjectId?: string | undefined;
+  /** Only events whose target organisation is this one. */
+  organisationId?: string | undefined;
+  /** Only this action. An explicit action is returned even when it is routine. */
+  action?: string | undefined;
   includeRoutine: boolean;
   cursor?: string | undefined;
   limit: number;
@@ -260,6 +333,9 @@ export async function listOperatorEvents(
   if (input.subjectId !== undefined && !UUID_REGEX.test(input.subjectId)) {
     throw new IdentityError("invalid_input");
   }
+  if (input.organisationId !== undefined && !UUID_REGEX.test(input.organisationId)) {
+    throw new IdentityError("invalid_input");
+  }
   const after = input.cursor === undefined ? null : decodeCursor(input.cursor);
   const limit = Math.min(Math.max(Math.trunc(input.limit), 1), MAX_EVENT_LIMIT);
   const windowStart = new Date(input.now.getTime() - FIRST_PAGE_DAYS * DAY_MS);
@@ -269,9 +345,16 @@ export async function listOperatorEvents(
     subject === undefined
       ? sql``
       : sql`and (e.user_id = ${subject}::uuid or e.actor_user_id = ${subject}::uuid or e.target_user_id = ${subject}::uuid)`;
-  const routineClause = input.includeRoutine
-    ? sql``
-    : sql`and e.action not in ('signed_in', 'signed_out')`;
+  const organisationClause =
+    input.organisationId === undefined
+      ? sql``
+      : sql`and e.target_organisation_id = ${input.organisationId}::uuid`;
+  const actionClause = input.action === undefined ? sql`` : sql`and e.action = ${input.action}`;
+  // Naming an action overrides the routine exclusion: asking for sign-ins returns them.
+  const routineClause =
+    input.includeRoutine || input.action !== undefined
+      ? sql``
+      : sql`and e.action not in ('signed_in', 'signed_out')`;
   const cursorClause =
     after === null
       ? sql`and e.occurred_at > ${windowStart.toISOString()}::timestamptz`
@@ -286,6 +369,8 @@ export async function listOperatorEvents(
     from identity.operator_events e
     where true
       ${subjectClause}
+      ${organisationClause}
+      ${actionClause}
       ${routineClause}
       ${cursorClause}
     order by e.occurred_at desc, e.id desc
@@ -309,6 +394,8 @@ export async function listOperatorEvents(
       select e.id from identity.operator_events e
       where (e.occurred_at, e.id) < (${lastPosition.t}::timestamptz, ${lastPosition.i}::uuid)
         ${subjectClause}
+        ${organisationClause}
+        ${actionClause}
         ${routineClause}
       limit 1
     `;

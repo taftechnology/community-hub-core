@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
+import { useEffect, useState, type FormEvent } from "react";
+import { useNavigate, useSearchParams } from "react-router";
 import { Alert, Button } from "@community-hub/ui";
 
 import { createApi } from "./api.js";
@@ -39,11 +39,33 @@ export type EnrolProps = {
   deps: OpsDeps;
 };
 
+// A code from the emailed link: letters, digits and dashes only, and no longer than a code can be.
+const LINK_CODE_PATTERN = /^[A-Za-z0-9-]{8,64}$/;
+
 export function Enrol({ deps }: EnrolProps) {
+  // The emailed link carries the code in the URL fragment (`#/enrol?code=...`). It is read once,
+  // put in the field, and taken out of the address bar at once, so it does not stay in the history,
+  // a screenshot or a copied address.
+  const [searchParams, setSearchParams] = useSearchParams();
   const [step, setStep] = useState<1 | 2 | 3 | 4>(1);
   const [email, setEmail] = useState("");
   const [emailCode, setEmailCode] = useState("");
-  const [enrolmentCode, setEnrolmentCode] = useState("");
+  const [enrolmentCode, setEnrolmentCode] = useState(() => {
+    const fromLink = searchParams.get("code")?.trim() ?? "";
+    return LINK_CODE_PATTERN.test(fromLink) ? fromLink : "";
+  });
+  useEffect(() => {
+    if (searchParams.has("code")) {
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          next.delete("code");
+          return next;
+        },
+        { replace: true },
+      );
+    }
+  }, [searchParams, setSearchParams]);
   const [errorMessage, setErrorMessage] = useState<string | undefined>(undefined);
   const [isPending, setIsPending] = useState(false);
 

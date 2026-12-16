@@ -621,6 +621,7 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
                   account.taxRateId === settings.stripeTaxRateId,
                 setupFeePaidAt:
                   info.setupFeePaidAt === null ? null : info.setupFeePaidAt.toISOString(),
+                currentPeriodEnd: account.currentPeriodEnd?.toISOString() ?? null,
                 specialPricing: specialView,
                 setupFeeOverride: override,
                 priceMove: moveView,

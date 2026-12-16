@@ -158,6 +158,40 @@ export const OPERATORS_ROLE_NAMES: Readonly<Record<string, string>> = {
 export const OPERATORS_STATUS_ACTIVE = "Active";
 export const OPERATORS_STATUS_WAITING = "Waiting for enrolment";
 export const OPERATORS_STATUS_CLOSED = "Enrolment window closed";
+export const OPERATORS_STATUS_REVOKED = "Revoked";
+export const OPERATORS_FILTER_LABEL = "Show";
+export const OPERATORS_FILTER_ALL = "All operators";
+export const OPERATORS_FILTER_NONE_MESSAGE = "No operators match this filter.";
+export const OPERATORS_REVOKED_ON = "revoked ";
+export const OPERATORS_REGRANT_BUTTON_LABEL = "Grant";
+export const OPERATORS_REGRANT_HINT =
+  "The roles this person last held are ticked in Grant operator below. Type their email address and a ticket reference to grant access again.";
+export const OPERATORS_CHANGE_ROLES_BUTTON_LABEL = "Change roles";
+export const OPERATORS_CHANGE_ROLES_HEADING = "Change roles";
+export const OPERATORS_CHANGE_ROLES_SUBMIT_LABEL = "Change roles";
+export const OPERATORS_CHANGE_ROLES_DIALOG_TITLE = "Change this operator's roles?";
+export const OPERATORS_CHANGE_ROLES_DIALOG_CONFIRM_LABEL = "Change roles and check my passkey";
+export const OPERATORS_CHANGE_ROLES_DONE_MESSAGE =
+  "Done. The roles change on their next request. They stay signed in and keep their passkeys.";
+export const OPERATORS_CHANGE_ROLES_EMPTY_MESSAGE =
+  "Choose at least one role. To remove every role, use Revoke.";
+export const OPERATORS_CHANGE_ROLES_UNCHANGED_MESSAGE = "Those are the roles this person has now.";
+export const OPERATORS_LINK_BUTTON_LABEL = "Send a new enrolment link";
+export const OPERATORS_LINK_HEADING = "Send a new enrolment link";
+export const OPERATORS_LINK_SUBMIT_LABEL = "Send link";
+export const OPERATORS_LINK_DIALOG_TITLE = "Send a new enrolment link?";
+export const OPERATORS_LINK_DIALOG_DESCRIPTION =
+  "A new link is emailed to the address this person signs in with. It works for 24 hours, and any earlier code stops working. You confirm with your own passkey next.";
+export const OPERATORS_LINK_DIALOG_CONFIRM_LABEL = "Send and check my passkey";
+export const OPERATORS_LINK_SENT_MESSAGE = "Enrolment link sent";
+export const OPERATORS_LINK_FAILED_MESSAGE =
+  "The email could not be sent. Any link that arrives will not work. Send again.";
+export const OPERATORS_ALREADY_ENROLLED_MESSAGE =
+  "This person has already enrolled. Use Change roles or Revoke instead.";
+export const OPERATORS_FORBIDDEN_ROLE_MESSAGE =
+  "Platform security is added and removed, and its holders are changed, only by a platform security operator. Nothing was changed.";
+export const OPERATORS_NOT_ACTIVE_MESSAGE =
+  "This person has not finished enrolling. Their roles can be changed once they have.";
 export const operatorsListHeading = (count: number): string => `Operators (${count})`;
 export const OPERATORS_FIND_HEADING = "Find by email";
 export const OPERATORS_FIND_DESCRIPTION =
@@ -249,6 +283,50 @@ export const DIRECTORY_INTRO_MESSAGE =
   "Every organisation and community in the Australian region. Names and slugs only: the ops console never shows people's details.";
 export const DIRECTORY_ACTIVE_LABEL = "Active";
 export const directoryListHeading = (count: number): string => `Organisations (${count})`;
+export const DIRECTORY_COLUMN_BILLING = "Billing";
+export const DIRECTORY_COLUMN_PLAN = "Plan";
+export const DIRECTORY_COLUMN_CREATED = "Created";
+export const DIRECTORY_BILLING_FILTER_LABEL = "Billing";
+export const DIRECTORY_BILLING_FILTER_ALL = "All billing states";
+export const DIRECTORY_BILLING_NOT_SET_UP = "Not set up";
+export const DIRECTORY_NOT_RECORDED = "Not recorded";
+// The words for each derived billing state, as the admin shows them.
+export const DIRECTORY_BILLING_LABELS: Record<string, string> = {
+  ok: "Active",
+  retrying: "Past due",
+  grace: "Grace period",
+  read_only: "Read-only",
+  invoiced: "Invoiced",
+  none: DIRECTORY_BILLING_NOT_SET_UP,
+};
+// The filter's options, in the order shown. "none" also covers an organisation with no account.
+export const DIRECTORY_BILLING_FILTER_STATES = [
+  "ok",
+  "retrying",
+  "grace",
+  "read_only",
+  "invoiced",
+  "none",
+] as const;
+export const directoryReadOnlyCount = (count: number): string => `${count} read-only`;
+export const directoryPlanText = (
+  planLookupKey: string | null,
+  quantity: number | null,
+): string => {
+  if (planLookupKey === null) {
+    return "None";
+  }
+  const key = planLookupKey.toLowerCase();
+  const name = key.includes("starter")
+    ? "Starter"
+    : key.includes("growth")
+      ? "Growth"
+      : planLookupKey;
+  if (quantity === null) {
+    return name;
+  }
+  return `${name}, ${quantity} ${quantity === 1 ? "community" : "communities"}`;
+};
 export const DIRECTORY_STAT_ORGANISATIONS_LABEL = "Organisations";
 export const DIRECTORY_STAT_COMMUNITIES_LABEL = "Communities";
 export const DIRECTORY_STAT_SUSPENDED_LABEL = "Suspended communities";
@@ -328,6 +406,7 @@ export const ORGANISATION_TERM_ID = "Organisation ID";
 export const ORGANISATION_TERM_SLUG = "Slug";
 export const ORGANISATION_TERM_KIND = "Kind";
 export const ORGANISATION_TERM_REGION = "Region";
+export const ORGANISATION_TERM_CREATED = "Created";
 export const ORGANISATION_COMMUNITIES_HEADING = "Communities";
 export const organisationCommunitiesHeading = (count: number): string => `Communities (${count})`;
 export const ORGANISATION_DETAILS_HEADING = "Details";
@@ -461,7 +540,14 @@ export const AUDIT_FILTER_ID_HINT = "Matches the actor, the subject and the targ
 export const AUDIT_FILTER_ID_INVALID_MESSAGE =
   "Enter a full ID, for example from the Operators page.";
 export const AUDIT_ROUTINE_LABEL = "Include routine sign-ins and sign-outs";
+export const ORGANISATION_AUDIT_HEADING = "Recent operator actions";
+export const ORGANISATION_AUDIT_EMPTY_MESSAGE = "No operator actions on this organisation yet.";
+export const ORGANISATION_AUDIT_VIEW_ALL_LABEL = "View all in Audit";
 export const AUDIT_APPLY_LABEL = "Apply filters";
+export const AUDIT_ACTION_FILTER_LABEL = "Action";
+export const AUDIT_ACTION_FILTER_ALL = "All actions";
+export const AUDIT_ORGANISATION_CHIP_LABEL = "Organisation";
+export const AUDIT_ORGANISATION_CHIP_REMOVE_LABEL = "Remove the organisation filter";
 export const AUDIT_LOAD_MORE_LABEL = "Load more";
 export const AUDIT_LOADING_MESSAGE = "Loading events.";
 export const AUDIT_EMPTY_MESSAGE = "No events match these filters.";
@@ -630,6 +716,8 @@ export const ORG_BILLING_QUANTITY_LABEL = "Quantity";
 export const ORG_BILLING_PRICE_LABEL = "Price";
 export const ORG_BILLING_GST_LABEL = "GST rate";
 export const ORG_BILLING_SETUP_LABEL = "Setup fee";
+export const ORG_BILLING_PERIOD_LABEL = "Current period ends";
+export const ORG_BILLING_NO_PERIOD = "No current period";
 export const ORG_BILLING_NOT_RECORDED = "Not recorded";
 export const ORG_BILLING_NONE = "None";
 export const ORG_BILLING_STATE_WORDS: Record<string, string> = {
@@ -742,6 +830,9 @@ export const SUPPORT_FILTER_OPEN_LABEL = "Waiting on support";
 export const SUPPORT_FILTER_ANSWERED_LABEL = "Answered";
 export const SUPPORT_FILTER_CLOSED_LABEL = "Closed";
 export const SUPPORT_FILTER_ALL_LABEL = "All";
+// A tab's name with its count, when the counts have loaded.
+export const supportTabLabel = (label: string, count: number | undefined): string =>
+  count === undefined ? label : `${label} (${count})`;
 export const SUPPORT_INBOX_NOTICE =
   "The inbox never shows a subject or a message. Open a request and show it with your passkey to read it.";
 // The card title: the tab shown and how many rows the screen has loaded for it.
@@ -797,6 +888,13 @@ export const SUPPORT_OPEN_NOTICE =
 export const SUPPORT_SHOW_REQUEST_LABEL = "Show request";
 export const SUPPORT_SUBJECT_HEADING = "Subject";
 export const SUPPORT_THREAD_HEADING = "Messages";
+export const SUPPORT_ACTIVITY_HEADING = "Activity";
+export const SUPPORT_ACTIVITY_SENT = "Sent by the community";
+export const SUPPORT_ACTIVITY_REPLY = "Reply from the community";
+export const SUPPORT_ACTIVITY_ANSWER = "Answer from Community Hub support";
+export const SUPPORT_ACTIVITY_REMOVED_BY_SUPPORT = "Text removed by support";
+export const SUPPORT_ACTIVITY_REMOVED_BY_STAFF = "Text removed by the community";
+export const SUPPORT_ACTIVITY_CLOSED = "Request closed";
 export const SUPPORT_AUTHOR_STAFF = "Staff member";
 export const SUPPORT_AUTHOR_SUPPORT = "Community Hub support";
 export const SUPPORT_REMOVED_BY_STAFF = "Text removed by the staff member";

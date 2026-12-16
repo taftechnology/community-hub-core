@@ -53,9 +53,9 @@ describe("listDirectory", () => {
       try {
         await sql.begin(async (tx) => {
           await tx`
-            insert into platform.organisations (id, slug, region, kind) values
-              (${org1Id}, ${`${prefix}-b`}, 'au', 'explicit'),
-              (${org2Id}, ${`${prefix}-a`}, 'au', 'implicit')
+            insert into platform.organisations (id, slug, region, kind, created_at) values
+              (${org1Id}, ${`${prefix}-b`}, 'au', 'explicit', '2026-12-03T01:00:00Z'),
+              (${org2Id}, ${`${prefix}-a`}, 'au', 'implicit', null)
           `;
           await tx`update platform.organisations set name = 'Org B' where id = ${org1Id}`;
           await tx`
@@ -85,9 +85,14 @@ describe("listDirectory", () => {
               "name",
               "kind",
               "region",
+              "createdAt",
               "communities",
             ]);
           }
+
+          // An organisation from before creation dates were kept has none; a dated one has an ISO time.
+          expect(orgs[0]?.createdAt).toBeNull();
+          expect(orgs[1]?.createdAt).toBe("2026-12-03T01:00:00.000Z");
 
           // A name of null is a community or organisation from before names existed.
           expect(orgs[0]?.name).toBeNull();

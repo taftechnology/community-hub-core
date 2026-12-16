@@ -110,6 +110,7 @@ describe("the special pricing bodies", () => {
       priceAmountMinor: 50000,
       taxRateCurrent: true,
       setupFeePaidAt: null,
+      currentPeriodEnd: null,
       specialPricing: null,
       setupFeeOverride: { amountMinor: null, reason: null },
       priceMove: null,

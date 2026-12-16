@@ -242,6 +242,7 @@ export function opsCommunityRoutes(deps: OpsCommunityDeps, guard: OpsGuardDeps):
             name: detail.name,
             kind: detail.kind,
             region: detail.region,
+            createdAt: detail.createdAt === null ? null : detail.createdAt.toISOString(),
             communities: detail.communities.map((community) => ({
               id: community.id,
               slug: community.slug,

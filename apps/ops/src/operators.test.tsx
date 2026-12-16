@@ -4,6 +4,21 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   OPERATORS_ACTION_CANCEL_LABEL,
+  OPERATORS_CHANGE_ROLES_DIALOG_CONFIRM_LABEL,
+  OPERATORS_CHANGE_ROLES_DONE_MESSAGE,
+  OPERATORS_CHANGE_ROLES_EMPTY_MESSAGE,
+  OPERATORS_CHANGE_ROLES_SUBMIT_LABEL,
+  OPERATORS_CHANGE_ROLES_UNCHANGED_MESSAGE,
+  OPERATORS_ALREADY_ENROLLED_MESSAGE,
+  OPERATORS_FILTER_LABEL,
+  OPERATORS_LINK_DIALOG_CONFIRM_LABEL,
+  OPERATORS_FAILED_MESSAGE,
+  OPERATORS_LINK_FAILED_MESSAGE,
+  OPERATORS_LINK_SENT_MESSAGE,
+  OPERATORS_LINK_SUBMIT_LABEL,
+  OPERATORS_FORBIDDEN_ROLE_MESSAGE,
+  OPERATORS_NOT_ACTIVE_MESSAGE,
+  OPERATORS_REGRANT_HINT,
   OPERATORS_ALREADY_OPERATOR_MESSAGE,
   OPERATORS_CODE_HIDE_LABEL,
   OPERATORS_CODE_INSTRUCTION,
@@ -48,6 +63,10 @@ const OPTIONS_PATH = "/v1/ops/operators/options";
 const GRANT_PATH = "/v1/ops/operators/grant";
 const REVOKE_PATH = "/v1/ops/operators/revoke";
 const RECOVER_PATH = "/v1/ops/operators/recover";
+const ROLES_PATH = "/v1/ops/operators/roles";
+const LINK_PATH = "/v1/ops/operators/enrolment-link";
+const ACTIVE_ID = "55555555-5555-4555-8555-555555555555";
+const REVOKED_ID = "66666666-6666-4666-8666-666666666666";
 
 const ME_ID = "11111111-1111-4111-8111-111111111111";
 const OTHER_ID = "22222222-2222-4222-8222-222222222222";
@@ -71,6 +90,7 @@ const roster = {
       passkeyCount: 2,
       lastSignedInAt: "2026-12-01T01:00:00.000Z",
       grantedAt: "2026-11-01T01:00:00.000Z",
+      revokedAt: null,
       isYou: true,
     },
     {
@@ -86,6 +106,7 @@ const roster = {
       passkeyCount: 2,
       lastSignedInAt: null,
       grantedAt: "2026-11-02T01:00:00.000Z",
+      revokedAt: null,
       isYou: false,
     },
     {
@@ -100,6 +121,7 @@ const roster = {
       passkeyCount: 0,
       lastSignedInAt: null,
       grantedAt: "2026-12-08T01:00:00.000Z",
+      revokedAt: null,
       isYou: false,
     },
     {
@@ -114,6 +136,7 @@ const roster = {
       passkeyCount: 0,
       lastSignedInAt: null,
       grantedAt: "2026-11-19T01:00:00.000Z",
+      revokedAt: null,
       isYou: false,
     },
   ],
@@ -323,6 +346,7 @@ describe("Operators screen", () => {
           passkeyCount: 1,
           lastSignedInAt: null,
           grantedAt: "2026-11-03T01:00:00.000Z",
+          revokedAt: null,
           isYou: false,
         },
       ],
@@ -566,6 +590,298 @@ describe("Operators screen", () => {
     results = await axe.run(document.body, options);
     expect(results.violations).toEqual([]);
   }, 30_000);
+});
+
+const activeRow = {
+  userId: ACTIVE_ID,
+  roles: [
+    { roleKey: "platform_admin", status: "active", enrolmentExpiresAt: null },
+    { roleKey: "platform_support", status: "active", enrolmentExpiresAt: null },
+  ],
+  passkeyCount: 1,
+  lastSignedInAt: null,
+  grantedAt: "2026-11-03T01:00:00.000Z",
+  revokedAt: null,
+  isYou: false,
+};
+
+const revokedRow = {
+  userId: REVOKED_ID,
+  roles: [{ roleKey: "platform_support", status: "revoked", enrolmentExpiresAt: null }],
+  passkeyCount: 0,
+  lastSignedInAt: null,
+  grantedAt: "2026-10-01T01:00:00.000Z",
+  revokedAt: "2026-11-30T01:00:00.000Z",
+  isYou: false,
+};
+
+describe("Operators: revoked rows and Change roles", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+    vi.restoreAllMocks();
+  });
+
+  function withActive(extra: StubRoutes = {}, me = securityMe) {
+    return stubDeps(
+      routesFor(me, {
+        [`POST ${LIST_PATH}`]: async (req: Request) => {
+          const asked = (await req.json().catch(() => ({}))) as { includeRevoked?: boolean };
+          return Response.json({
+            operators: [
+              ...roster.operators,
+              activeRow,
+              ...(asked.includeRevoked ? [revokedRow] : []),
+            ],
+          });
+        },
+        ...extra,
+      }),
+    );
+  }
+
+  it("hides revoked operators until the filter asks, then shows only them, with the date and Grant", async () => {
+    const deps = withActive();
+    await openScreen(deps);
+    expect(callsTo(deps, LIST_PATH)[0]!.body).toEqual({});
+    expect(screen.queryByText(shortId(REVOKED_ID))).toBeNull();
+
+    fireEvent.change(screen.getByLabelText(OPERATORS_FILTER_LABEL), {
+      target: { value: "revoked" },
+    });
+    await screen.findByText(shortId(REVOKED_ID));
+    expect(callsTo(deps, LIST_PATH).at(-1)!.body).toEqual({ includeRevoked: true });
+    expect(screen.queryByText(shortId(OTHER_ID))).toBeNull();
+    const row = rowOf(REVOKED_ID);
+    expect(within(row).getByText("Revoked")).not.toBeNull();
+    expect(row.textContent).toContain("revoked 30 Nov 2026");
+    expect(within(row).queryByRole("button", { name: /^Revoke/ })).toBeNull();
+    expect(within(row).queryByRole("button", { name: /change roles/i })).toBeNull();
+
+    fireEvent.click(within(row).getByRole("button", { name: /^Grant operator/ }));
+    await screen.findByText(OPERATORS_REGRANT_HINT);
+    const form = screen.getByRole("form", { name: "Grant operator" });
+    const support = within(form).getByRole("checkbox", {
+      name: "Platform support",
+    }) as HTMLInputElement;
+    expect(support.checked).toBe(true);
+    expect((screen.getByLabelText(OPERATORS_GRANT_EMAIL_LABEL) as HTMLInputElement).value).toBe("");
+  });
+
+  it("filters the live rows by status", async () => {
+    const deps = withActive();
+    await openScreen(deps);
+    fireEvent.change(screen.getByLabelText(OPERATORS_FILTER_LABEL), {
+      target: { value: "window_closed" },
+    });
+    expect(screen.getByText(shortId(CLOSED_ID))).not.toBeNull();
+    expect(screen.queryByText(shortId(ACTIVE_ID))).toBeNull();
+    fireEvent.change(screen.getByLabelText(OPERATORS_FILTER_LABEL), {
+      target: { value: "active" },
+    });
+    expect(screen.getByText(shortId(ACTIVE_ID))).not.toBeNull();
+    expect(screen.queryByText(shortId(CLOSED_ID))).toBeNull();
+    expect(callsTo(deps, LIST_PATH)).toHaveLength(1);
+  });
+
+  it("offers Change roles on an enrolled operator only, never on yourself, a waiting row or a security row for a non-security viewer", async () => {
+    const deps = withActive();
+    await openScreen(deps);
+    const change = (id: string) =>
+      within(rowOf(id)).queryByRole("button", { name: /change roles/i });
+    expect(change(ACTIVE_ID)).not.toBeNull();
+    expect(change(ME_ID)).toBeNull();
+    expect(change(WAITING_ID)).toBeNull();
+    expect(change(CLOSED_ID)).toBeNull();
+    expect(change(OTHER_ID)).toBeNull();
+  });
+
+  it("changes roles: the current set ticked, the passkey step, then the call and a done message", async () => {
+    const deps = withActive({ [`POST ${ROLES_PATH}`]: { status: 204 } });
+    await openScreen(deps);
+    fireEvent.click(within(rowOf(ACTIVE_ID)).getByRole("button", { name: /change roles/i }));
+    const form = screen.getByRole("form", { name: "Change roles" });
+    const box = (name: string) => within(form).getByRole("checkbox", { name }) as HTMLInputElement;
+    expect([
+      box("Platform admin").checked,
+      box("Platform support").checked,
+      box("Platform security").checked,
+    ]).toEqual([true, true, false]);
+    fireEvent.click(box("Platform admin"));
+    fireEvent.change(within(form).getByLabelText(OPERATORS_TICKET_LABEL), {
+      target: { value: TICKET },
+    });
+    fireEvent.click(
+      within(form).getByRole("button", { name: OPERATORS_CHANGE_ROLES_SUBMIT_LABEL }),
+    );
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain("Platform support");
+    expect(callsTo(deps, ROLES_PATH)).toHaveLength(0);
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: OPERATORS_CHANGE_ROLES_DIALOG_CONFIRM_LABEL }),
+    );
+    await screen.findByText(OPERATORS_CHANGE_ROLES_DONE_MESSAGE);
+    expect(deps.credentials.get).toHaveBeenCalledTimes(1);
+    const sent = callsTo(deps, ROLES_PATH)[0]!.body as Record<string, unknown>;
+    expect(sent.userId).toBe(ACTIVE_ID);
+    expect(sent.roleKeys).toEqual(["platform_support"]);
+    expect(sent.ticketReference).toBe(TICKET);
+    expect(sent.assertion).toBeDefined();
+    await waitFor(() => expect(callsTo(deps, LIST_PATH).length).toBeGreaterThan(1));
+  });
+
+  it("refuses an empty or unchanged set before the passkey step", async () => {
+    const deps = withActive({ [`POST ${ROLES_PATH}`]: { status: 204 } });
+    await openScreen(deps);
+    fireEvent.click(within(rowOf(ACTIVE_ID)).getByRole("button", { name: /change roles/i }));
+    const form = screen.getByRole("form", { name: "Change roles" });
+    fireEvent.change(within(form).getByLabelText(OPERATORS_TICKET_LABEL), {
+      target: { value: TICKET },
+    });
+    fireEvent.click(
+      within(form).getByRole("button", { name: OPERATORS_CHANGE_ROLES_SUBMIT_LABEL }),
+    );
+    await screen.findByText(OPERATORS_CHANGE_ROLES_UNCHANGED_MESSAGE);
+    fireEvent.click(within(form).getByRole("checkbox", { name: "Platform admin" }));
+    fireEvent.click(within(form).getByRole("checkbox", { name: "Platform support" }));
+    fireEvent.click(
+      within(form).getByRole("button", { name: OPERATORS_CHANGE_ROLES_SUBMIT_LABEL }),
+    );
+    await screen.findByText(OPERATORS_CHANGE_ROLES_EMPTY_MESSAGE);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(deps.credentials.get).not.toHaveBeenCalled();
+  });
+
+  const refusals: Array<[string, { status: number; body?: unknown }, string]> = [
+    ["self", { status: 403, body: { error: "self" } }, OPERATORS_SELF_MESSAGE],
+    [
+      "forbidden_role",
+      { status: 403, body: { error: "forbidden_role" } },
+      OPERATORS_FORBIDDEN_ROLE_MESSAGE,
+    ],
+    ["last_holder", { status: 409, body: { error: "last_holder" } }, OPERATORS_LAST_HOLDER_MESSAGE],
+    ["not_active", { status: 409, body: { error: "not_active" } }, OPERATORS_NOT_ACTIVE_MESSAGE],
+    [
+      "unchanged",
+      { status: 409, body: { error: "unchanged" } },
+      OPERATORS_CHANGE_ROLES_UNCHANGED_MESSAGE,
+    ],
+    ["empty", { status: 409, body: { error: "empty" } }, OPERATORS_CHANGE_ROLES_EMPTY_MESSAGE],
+    [
+      "fresh_required",
+      { status: 403, body: { error: "fresh_required" } },
+      RESET_PASSKEY_FAILED_MESSAGE,
+    ],
+  ];
+
+  for (const [name, answer, message] of refusals) {
+    it(`shows the sentence for ${name} from Change roles`, async () => {
+      const deps = withActive({ [`POST ${ROLES_PATH}`]: answer });
+      await openScreen(deps);
+      fireEvent.click(within(rowOf(ACTIVE_ID)).getByRole("button", { name: /change roles/i }));
+      const form = screen.getByRole("form", { name: "Change roles" });
+      fireEvent.click(within(form).getByRole("checkbox", { name: "Platform admin" }));
+      fireEvent.change(within(form).getByLabelText(OPERATORS_TICKET_LABEL), {
+        target: { value: TICKET },
+      });
+      fireEvent.click(
+        within(form).getByRole("button", { name: OPERATORS_CHANGE_ROLES_SUBMIT_LABEL }),
+      );
+      const dialog = await screen.findByRole("dialog");
+      fireEvent.click(
+        within(dialog).getByRole("button", { name: OPERATORS_CHANGE_ROLES_DIALOG_CONFIRM_LABEL }),
+      );
+      await screen.findByText(message);
+      expect(screen.queryByText(OPERATORS_CHANGE_ROLES_DONE_MESSAGE)).toBeNull();
+    });
+  }
+
+  async function sendLink(deps: ReturnType<typeof stubDeps>, id = WAITING_ID) {
+    await openScreen(deps);
+    fireEvent.click(within(rowOf(id)).getByRole("button", { name: /new enrolment link/i }));
+    const form = screen.getByRole("form", { name: "Send a new enrolment link" });
+    fireEvent.change(within(form).getByLabelText(OPERATORS_TICKET_LABEL), {
+      target: { value: TICKET },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: OPERATORS_LINK_SUBMIT_LABEL }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: OPERATORS_LINK_DIALOG_CONFIRM_LABEL }),
+    );
+  }
+
+  it("offers the new enrolment link on waiting and window-closed rows only, never on yourself or an enrolled operator", async () => {
+    const deps = withActive();
+    await openScreen(deps);
+    const link = (id: string) =>
+      within(rowOf(id)).queryByRole("button", { name: /new enrolment link/i });
+    expect(link(WAITING_ID)).not.toBeNull();
+    expect(link(CLOSED_ID)).not.toBeNull();
+    expect(link(ACTIVE_ID)).toBeNull();
+    expect(link(ME_ID)).toBeNull();
+  });
+
+  it("sends the link after the passkey step, says it was sent, and never shows a code or an address", async () => {
+    const deps = withActive({ [`POST ${LINK_PATH}`]: { status: 204 } });
+    await sendLink(deps);
+    await screen.findByText(OPERATORS_LINK_SENT_MESSAGE);
+    expect(deps.credentials.get).toHaveBeenCalledTimes(1);
+    const sent = callsTo(deps, LINK_PATH)[0]!.body as Record<string, unknown>;
+    expect(Object.keys(sent).sort()).toEqual(["assertion", "ticketReference", "userId"]);
+    expect(sent.userId).toBe(WAITING_ID);
+    expect(sent.ticketReference).toBe(TICKET);
+    expect(document.body.textContent).not.toContain("@");
+    expect(document.body.textContent).not.toMatch(/code=/);
+  });
+
+  it("says the email could not be sent, and what to do", async () => {
+    const deps = withActive({
+      [`POST ${LINK_PATH}`]: { status: 502, body: { error: "email_failed" } },
+    });
+    await sendLink(deps);
+    await screen.findByText(OPERATORS_LINK_FAILED_MESSAGE);
+    expect(OPERATORS_LINK_FAILED_MESSAGE).toBe(
+      "The email could not be sent. Any link that arrives will not work. Send again.",
+    );
+    expect(screen.queryByText(OPERATORS_LINK_SENT_MESSAGE)).toBeNull();
+  });
+
+  it("says the same thing when the link route fails with a 503, because an email may have gone out", async () => {
+    const deps = withActive({ [`POST ${LINK_PATH}`]: { status: 503 } });
+    await sendLink(deps);
+    await screen.findByText(OPERATORS_LINK_FAILED_MESSAGE);
+    expect(screen.queryByText(OPERATORS_FAILED_MESSAGE)).toBeNull();
+  });
+
+  it("maps already_enrolled and forbidden_role from the link route", async () => {
+    const deps = withActive({
+      [`POST ${LINK_PATH}`]: [
+        { status: 409, body: { error: "already_enrolled" } },
+        { status: 403, body: { error: "forbidden_role" } },
+      ],
+    });
+    await sendLink(deps);
+    await screen.findByText(OPERATORS_ALREADY_ENROLLED_MESSAGE);
+  });
+
+  it("shows a security row's Change roles only to a platform security viewer", async () => {
+    const securityRow = {
+      ...activeRow,
+      userId: OTHER_ID,
+      roles: [{ roleKey: "platform_security", status: "active", enrolmentExpiresAt: null }],
+    };
+    const make = (me: StubRoutes[string]) =>
+      stubDeps(
+        routesFor(me, {
+          [`POST ${LIST_PATH}`]: { status: 200, body: { operators: [securityRow] } },
+        }),
+      );
+    const asAdmin = make(adminMe);
+    const first = await openScreen(asAdmin);
+    expect(within(rowOf(OTHER_ID)).queryByRole("button", { name: /change roles/i })).toBeNull();
+    first.unmount();
+    await openScreen(make(securityMe));
+    expect(within(rowOf(OTHER_ID)).queryByRole("button", { name: /change roles/i })).not.toBeNull();
+  });
 });
 
 describe("Operators screen dates", () => {

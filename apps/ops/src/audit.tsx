@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router";
-import { ChevronDown } from "lucide-react";
+import { useNavigate, useSearchParams } from "react-router";
+import { ChevronDown, X } from "lucide-react";
 import {
+  OPERATOR_ACTION_LABELS,
   operatorActionLabel,
   opsAuditEventsResponse,
   type OpsAuditEvent,
@@ -13,6 +14,7 @@ import {
   DataTable,
   Field,
   Panel,
+  Select,
   type DataTableColumn,
 } from "@community-hub/ui";
 
@@ -24,6 +26,8 @@ import { useFocusHeading } from "./focus.js";
 import { usePageTitle } from "./page-title.js";
 import { SearchInput } from "./search-input.js";
 import {
+  AUDIT_ACTION_FILTER_ALL,
+  AUDIT_ACTION_FILTER_LABEL,
   AUDIT_APPLY_LABEL,
   AUDIT_COLUMN_ACTION,
   AUDIT_COLUMN_ACTOR,
@@ -43,6 +47,8 @@ import {
   AUDIT_LOADING_MESSAGE,
   AUDIT_NONE,
   AUDIT_NOT_FROM_CONSOLE,
+  AUDIT_ORGANISATION_CHIP_LABEL,
+  AUDIT_ORGANISATION_CHIP_REMOVE_LABEL,
   AUDIT_ROUTINE_LABEL,
   AUDIT_TABLE_LABEL,
   GENERIC_ERROR_MESSAGE,
@@ -55,9 +61,22 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 // For these three, `userId` is the person the grant belongs to and `actorUserId` is who did it from
 // the console; an empty actor was not done from the operator page. For every other action `userId` is the
 // actor (spec "ops-operators", Audit page).
-const GRANT_ACTIONS: ReadonlySet<string> = new Set(["granted", "revoked", "recovery_regrant"]);
+export const GRANT_ACTIONS: ReadonlySet<string> = new Set([
+  "granted",
+  "revoked",
+  "recovery_regrant",
+]);
 
-type Filters = { subjectId?: string; includeRoutine: boolean };
+type Filters = {
+  subjectId?: string;
+  organisationId?: string;
+  action?: string;
+  includeRoutine: boolean;
+};
+
+const ACTION_OPTIONS = Object.entries(OPERATOR_ACTION_LABELS).sort((a, b) =>
+  a[1].localeCompare(b[1]),
+);
 
 function utc(iso: string): string {
   const date = new Date(iso);
@@ -154,6 +173,12 @@ const columns: DataTableColumn<OpsAuditEvent>[] = [
 export function Audit() {
   const { sessionClient, ended } = useAuthState();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+  // The organisation page's "View all" arrives with the organisation in the console's own hash
+  // route; it is sent to the API in the body only.
+  const rawOrganisation = searchParams.get("organisationId");
+  const organisationFromUrl =
+    rawOrganisation !== null && UUID.test(rawOrganisation) ? rawOrganisation : undefined;
   usePageTitle(AUDIT_HEADING);
   useFocusHeading();
 
@@ -164,6 +189,7 @@ export function Audit() {
 
   const [idDraft, setIdDraft] = useState("");
   const [routineDraft, setRoutineDraft] = useState(false);
+  const [actionDraft, setActionDraft] = useState("");
   const [idInvalid, setIdInvalid] = useState(false);
   const [filters, setFilters] = useState<Filters>({ includeRoutine: false });
 
@@ -180,6 +206,12 @@ export function Audit() {
       const body: Record<string, unknown> = {};
       if (active.subjectId !== undefined) {
         body.subjectId = active.subjectId;
+      }
+      if (active.organisationId !== undefined) {
+        body.organisationId = active.organisationId;
+      }
+      if (active.action !== undefined) {
+        body.action = active.action;
       }
       if (active.includeRoutine) {
         body.includeRoutine = true;
@@ -216,9 +248,28 @@ export function Audit() {
     [sessionClient, ended, navigate],
   );
 
+  // The filters last applied, so a change of organisation in the URL keeps the others.
+  const applied = useRef<Filters>(filters);
+  applied.current = filters;
+
   useEffect(() => {
-    void read({ includeRoutine: false }, undefined);
-  }, [read]);
+    const next: Filters = { ...applied.current };
+    if (organisationFromUrl === undefined) {
+      delete next.organisationId;
+    } else {
+      next.organisationId = organisationFromUrl;
+    }
+    setFilters(next);
+    setEvents(undefined);
+    setNextCursor(null);
+    setFailed(false);
+    void read(next, undefined);
+  }, [read, organisationFromUrl]);
+
+  const removeOrganisation = () => {
+    // The URL is the source of the organisation: clearing it re-reads the list.
+    setSearchParams({}, { replace: true });
+  };
 
   const apply = (event: FormEvent) => {
     event.preventDefault();
@@ -231,6 +282,12 @@ export function Audit() {
     const next: Filters = { includeRoutine: routineDraft };
     if (id !== "") {
       next.subjectId = id;
+    }
+    if (organisationFromUrl !== undefined) {
+      next.organisationId = organisationFromUrl;
+    }
+    if (actionDraft !== "") {
+      next.action = actionDraft;
     }
     setFilters(next);
     setEvents(undefined);
@@ -274,6 +331,36 @@ export function Audit() {
               />
             </Field>
           </div>
+          <div className="w-full sm:w-56">
+            <Field label={AUDIT_ACTION_FILTER_LABEL}>
+              <Select value={actionDraft} onChange={(e) => setActionDraft(e.target.value)}>
+                <option value="">{AUDIT_ACTION_FILTER_ALL}</option>
+                {ACTION_OPTIONS.map(([key, label]) => (
+                  <option key={key} value={key}>
+                    {label}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+          </div>
+          {organisationFromUrl !== undefined && (
+            <div className="flex min-h-(--ch-size-control) items-center">
+              <span className="inline-flex items-center gap-1 rounded-full border border-border bg-muted px-3 py-1 text-sm">
+                {AUDIT_ORGANISATION_CHIP_LABEL}{" "}
+                <span title={organisationFromUrl} className="font-mono">
+                  {shortId(organisationFromUrl)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={AUDIT_ORGANISATION_CHIP_REMOVE_LABEL}
+                  className="ml-1 inline-flex size-5 items-center justify-center rounded-full hover:bg-accent"
+                  onClick={removeOrganisation}
+                >
+                  <X aria-hidden="true" className="size-3.5" />
+                </button>
+              </span>
+            </div>
+          )}
           <div className="flex min-h-(--ch-size-control) items-center">
             <Checkbox
               label={AUDIT_ROUTINE_LABEL}

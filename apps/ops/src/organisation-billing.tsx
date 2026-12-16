@@ -29,6 +29,8 @@ import {
   ORG_BILLING_NONE,
   ORG_BILLING_NOT_RECORDED,
   ORG_BILLING_PLAN_LABEL,
+  ORG_BILLING_NO_PERIOD,
+  ORG_BILLING_PERIOD_LABEL,
   ORG_BILLING_PRICE_LABEL,
   ORG_BILLING_QUANTITY_LABEL,
   ORG_BILLING_SETUP_LABEL,
@@ -465,6 +467,17 @@ function Details({ billing, basis }: { billing: Billing; basis: GstBasis | undef
         {
           term: ORG_BILLING_QUANTITY_LABEL,
           value: billing.quantity === null ? ORG_BILLING_NONE : billing.quantity,
+        },
+        {
+          term: ORG_BILLING_PERIOD_LABEL,
+          value:
+            billing.currentPeriodEnd === null ? (
+              ORG_BILLING_NO_PERIOD
+            ) : (
+              <time dateTime={billing.currentPeriodEnd}>
+                {formatDate(billing.currentPeriodEnd, billing.currentPeriodEnd)}
+              </time>
+            ),
         },
         { term: ORG_BILLING_PRICE_LABEL, value: priceText(billing, basis) },
         {

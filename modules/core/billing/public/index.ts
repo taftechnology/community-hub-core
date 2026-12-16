@@ -61,10 +61,12 @@ export {
   markSetupFeePaid,
   readAccount,
   readAccountPriceInfo,
+  readBillingSummaries,
   setAccountTaxRate,
   setMode,
   type AccountPriceInfo,
   type BillingAccount,
+  type BillingSummary,
   type LinkSubscriptionResult,
 } from "../infrastructure/accounts.js";
 
