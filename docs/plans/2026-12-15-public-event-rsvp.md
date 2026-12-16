@@ -331,4 +331,4 @@ The reviewer agent reviews each task on the diff only. The independent check ran
 
 ## Amendments
 
-None yet.
+**A1 (2026-12-16, orchestrator, under the chunk owner's standing permission): the activity contract keeps refusing guardian kinds.** The spec and Task 1 add `guardian_linked` and `guardian_unlinked` to the list in `packages/contracts/src/people.ts` so that it equals the storage list. Their absence is deliberate: an existing contract test refuses them, as a second barrier behind the route filter that keeps guardian lines off an adult's history. So the contract list gains only `event_rsvp`, the existing refusals stay, and the parity test asserts that the contract list equals the storage list minus exactly those two kinds. New pin 47: the contract refuses a guardian kind (`packages/contracts/src/people.test.ts`, T1); weakening: add `guardian_linked` to the contract list.
