@@ -86,6 +86,17 @@ export function createEventRsvpPeoplePort(deps: EventRsvpPeopleDeps): EventRsvpP
       return result;
     },
 
+    async isVisibleAdult(tx: AppTransaction, personId: string): Promise<boolean> {
+      if (typeof personId !== "string" || !UUID_RE.test(personId)) {
+        throw new PeopleError("invalid_input");
+      }
+      const visible = await visiblePersonIds(tx, [personId], {
+        childView: "presence",
+        lock: "share",
+      });
+      return visible.length === 1;
+    },
+
     async recordRsvpActivity(tx: AppTransaction, i: EventRsvpActivityInput): Promise<void> {
       // Ids only: the event title is joined when the line is read. A minor or a hidden contact
       // gets no line (the writer answers false), which is not an error for the RSVP.

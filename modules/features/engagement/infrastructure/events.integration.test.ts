@@ -3052,7 +3052,6 @@ describe("public RSVP: the open-event read, the public add, RSVP activity and ti
         rsvpLimit: over.rsvpLimit ?? RSVP_LIMIT,
         now: clock,
         people: fakePeople,
-        actorUserId: ACTOR_B,
         contact: async () => {
           contactCalls += 1;
           return personId === null

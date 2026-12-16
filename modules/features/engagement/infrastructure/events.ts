@@ -938,8 +938,6 @@ export interface AddPublicRsvpInput {
   readonly rsvpLimit: number;
   readonly now: Date;
   readonly people: EventRsvpPeoplePort;
-  /** The id the people port takes as the reading actor (the system actor on the public route). */
-  readonly actorUserId: string;
   readonly contact: (tx: AppTransaction) => Promise<PublicRsvpContact>;
   /** Test hook: runs between the duplicate check and the insert. */
   readonly afterDuplicateCheck?: (tx: AppTransaction) => Promise<void>;
@@ -962,9 +960,10 @@ export type AddPublicRsvpResult =
  *   event read without the lock can be stale (capacity lowered since) and is not checked here.
  * - Whatever the `contact` callback writes (a created contact, an enquiry) is not undone here on
  *   `repeat` or `none`: the caller rolls it back (a savepoint) or never writes before the result.
- * - The person the callback returns is checked here, through the people port (the check the staff
- *   add makes): an adult of this organisation and community, else `not_found` is thrown and
- *   nothing is written. A hidden contact and a minor are absent from the port's answer.
+ * - The person the callback returns is checked here, by id only through the people port (no
+ *   decryption, so a signed-out request can run it): a visible adult of this organisation and
+ *   community, else `not_found` is thrown and nothing is written. A hidden contact and a minor
+ *   are refused.
  */
 export async function addPublicRsvpIn(
   tx: AppTransaction,
@@ -989,14 +988,7 @@ export async function addPublicRsvpIn(
   }
   assertId(contact.personId);
   const personId = contact.personId.toLowerCase();
-  assertId(input.actorUserId);
-  const adults = await input.people.adultContacts(tx, {
-    personIds: [personId],
-    actorUserId: input.actorUserId,
-    withDetails: false,
-    lock: "share",
-  });
-  if (!adults.has(personId)) {
+  if (!(await input.people.isVisibleAdult(tx, personId))) {
     throw new EventsError("not_found");
   }
   if ((await findRsvpId(tx, scope, event.id, personId)) !== null) {

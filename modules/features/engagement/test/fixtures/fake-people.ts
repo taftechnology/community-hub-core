@@ -54,6 +54,10 @@ export function createFakePeoplePort(initial: readonly FakePersonEntry[] = []): 
       calls.length = 0;
       activity.length = 0;
     },
+    async isVisibleAdult(_tx: AppTransaction, personId: string) {
+      const entry = entries.get(personId.toLowerCase());
+      return entry !== undefined && (entry.kind ?? "adult") === "adult";
+    },
     async recordRsvpActivity(_tx: AppTransaction, input: EventRsvpActivityInput) {
       activity.push({ ...input });
     },

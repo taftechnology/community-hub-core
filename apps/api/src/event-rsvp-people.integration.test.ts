@@ -306,6 +306,74 @@ describe("createEventRsvpPeoplePort (integration)", () => {
     });
   });
 
+  it("isVisibleAdult is true for a visible adult only and makes no KMS call", async () => {
+    const actorUserId = newId();
+    const counting = countingKms(baseKms);
+    const port = createEventRsvpPeoplePort({ kms: counting.kms, keyArn: KEY_ARN });
+    const person = (givenName: string) => ({
+      now: NOW,
+      declaredAdult: true as const,
+      householdId: null,
+      dateOfBirth: null,
+      givenName,
+      familyName: "Example",
+      email: `${givenName.toLowerCase()}.example@example.test`,
+      phone: null,
+      actorUserId,
+    });
+
+    await withRequest({ requestId: REQUEST_ID }, async () => {
+      let adultId = "";
+      let minorId = "";
+      let hiddenId = "";
+      let siblingId = "";
+      let foreignId = "";
+      await withAppTransaction(app, scopeA1, async (tx) => {
+        const hh = await createHousehold(tx, baseKms, KEY_ARN, {
+          now: NOW,
+          label: "Example",
+          actorUserId,
+        });
+        adultId = (
+          await createPerson(tx, baseKms, KEY_ARN, {
+            ...person("Visible"),
+            householdId: hh.householdId,
+          })
+        ).personId;
+        minorId = (
+          await addMinor(tx, baseKms, KEY_ARN, {
+            now: NOW,
+            householdId: hh.householdId,
+            guardianId: adultId,
+            dateOfBirth: "2022-05-01",
+            givenName: "Ava",
+            familyName: "Testchild",
+            actorUserId,
+          })
+        ).personId;
+        hiddenId = (await createPerson(tx, baseKms, KEY_ARN, person("Hidden"))).personId;
+        await hidePerson(tx, { personId: hiddenId, actorUserId });
+      });
+      await withAppTransaction(app, scopeA2, async (tx) => {
+        siblingId = (await createPerson(tx, baseKms, KEY_ARN, person("Sibling"))).personId;
+      });
+      await withAppTransaction(app, scopeB1, async (tx) => {
+        foreignId = (await createPerson(tx, baseKms, KEY_ARN, person("Foreign"))).personId;
+      });
+
+      counting.reset();
+      await withAppTransaction(app, scopeA1, async (tx) => {
+        expect(await port.isVisibleAdult(tx, adultId)).toBe(true);
+        expect(await port.isVisibleAdult(tx, minorId)).toBe(false);
+        expect(await port.isVisibleAdult(tx, hiddenId)).toBe(false);
+        expect(await port.isVisibleAdult(tx, siblingId)).toBe(false);
+        expect(await port.isVisibleAdult(tx, foreignId)).toBe(false);
+        expect(await port.isVisibleAdult(tx, newId())).toBe(false);
+      });
+      expect(counting.decrypts()).toBe(0);
+    });
+  });
+
   it("pin 82: acquires FOR SHARE lock on adult rows when lock is share and leaves rows unlocked otherwise", async () => {
     const actorUserId = newId();
     const port = createEventRsvpPeoplePort({ kms: baseKms, keyArn: KEY_ARN });
