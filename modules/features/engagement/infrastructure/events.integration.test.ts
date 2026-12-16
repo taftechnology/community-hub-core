@@ -35,7 +35,10 @@ import { EventsError } from "../domain/events-error.js";
 import { createFakePeoplePort, type FakePeoplePort } from "../test/fixtures/fake-people.js";
 import { cleanScope, createScope, loadRuntime, roleUrl } from "../test/fixtures/real-scope.js";
 import {
+  addPublicRsvpIn,
   createEventsRepository,
+  readEventTitlesIn,
+  readOpenEventIn,
   type CreateEventInput,
   type EventDeleteHooks,
   type EventDetail,
@@ -1911,7 +1914,10 @@ describe("RSVPs: capacity, locking, duplicates, limit, contacts, report, and del
     expect(await rawRsvp(rB1.id)).toBeDefined();
 
     // Positive control deletes own RSVP
-    expect(await repo.deleteRsvp(a1, { eventId: ev1.id, rsvpId: r1.id })).toEqual({ deleted: 1 });
+    expect(await repo.deleteRsvp(a1, { eventId: ev1.id, rsvpId: r1.id })).toMatchObject({
+      deleted: 1,
+      source: "staff",
+    });
     expect(await rawRsvp(r1.id)).toBeUndefined();
   });
 
@@ -1962,6 +1968,7 @@ describe("RSVPs: capacity, locking, duplicates, limit, contacts, report, and del
         phone: null,
         status: "attending",
         appliedAt: TODAY,
+        source: "staff",
       },
     ]);
 
@@ -2961,5 +2968,444 @@ describe("readPublic: the engagement.events collection", () => {
       repo.readPublic({ orgId: a1.orgId, communityId: "x" }, { timeZone: SYDNEY }),
     ).rejects.toBeInstanceOf(EventsError);
     expect(await repo.readPublic(a1, { timeZone: SYDNEY })).toEqual([]);
+  });
+});
+
+describe("public RSVP: the open-event read, the public add, RSVP activity and titles", () => {
+  type PublicResult = Awaited<ReturnType<typeof addPublicRsvpIn>>;
+
+  function readOpen(
+    scope: Scope,
+    eventId: string,
+    over: { now?: Date; timeZone?: string; forUpdate?: boolean } = {},
+  ) {
+    return withAppTransaction(app, scope, (tx) =>
+      readOpenEventIn(tx, scope, {
+        eventId,
+        now: over.now ?? clock,
+        timeZone: over.timeZone ?? SYDNEY,
+        forUpdate: over.forUpdate ?? false,
+      }),
+    );
+  }
+
+  async function addPublic(
+    scope: Scope,
+    eventId: string,
+    status: RsvpStatus,
+    personId: string | null,
+    over: {
+      rsvpLimit?: number;
+      afterDuplicateCheck?: (tx: Parameters<typeof readOpenEventIn>[0]) => Promise<void>;
+    } = {},
+  ): Promise<{ result: PublicResult; contactCalls: number }> {
+    let contactCalls = 0;
+    const result = await withAppTransaction(app, scope, async (tx) => {
+      const event = await readOpenEventIn(tx, scope, {
+        eventId,
+        now: clock,
+        timeZone: SYDNEY,
+        forUpdate: true,
+      });
+      if (event === null) {
+        throw new Error("the test event is not open");
+      }
+      return addPublicRsvpIn(tx, scope, {
+        event,
+        status,
+        rsvpLimit: over.rsvpLimit ?? RSVP_LIMIT,
+        now: clock,
+        people: fakePeople,
+        contact: async () => {
+          contactCalls += 1;
+          return personId === null
+            ? ({ kind: "none" } as const)
+            : ({ kind: "person", personId } as const);
+        },
+        ...(over.afterDuplicateCheck === undefined
+          ? {}
+          : { afterDuplicateCheck: over.afterDuplicateCheck }),
+      });
+    });
+    return { result, contactCalls };
+  }
+
+  async function rsvpRows(eventId: string) {
+    return direct<
+      { person_id: string; status: string; source: string; added_by_user_id: string | null }[]
+    >`
+      select person_id, status, source, added_by_user_id
+      from app.event_rsvps
+      where event_id = ${eventId}::uuid
+      order by created_at, id
+    `;
+  }
+
+  it("pin 4: an event of another organisation is never found", async () => {
+    const eventB = await seedEvent(b1, { title: "Org B event" });
+    const eventA = await seedEvent(a1, { title: "Org A event" });
+
+    expect(await readOpen(a1, eventB)).toBeNull();
+    expect(await readOpen(a1, eventB, { forUpdate: true })).toBeNull();
+    expect(await readOpen(b1, eventB)).toMatchObject({ id: eventB, title: "Org B event" });
+    expect(await readOpen(b1, eventA)).toBeNull();
+    expect(await readOpen(a1, eventA)).toMatchObject({ id: eventA });
+  });
+
+  it("pin 5: an event of another community in the same organisation is never found", async () => {
+    const eventA2 = await seedEvent(a2, { title: "Second community event" });
+    const eventA1 = await seedEvent(a1, { title: "First community event" });
+
+    expect(await readOpen(a1, eventA2)).toBeNull();
+    expect(await readOpen(a1, eventA2, { forUpdate: true })).toBeNull();
+    expect(await readOpen(a2, eventA2)).toMatchObject({ id: eventA2 });
+    expect(await readOpen(a2, eventA1)).toBeNull();
+    expect(await readOpen(a1, eventA1)).toMatchObject({ id: eventA1 });
+  });
+
+  it("pin 6: an event is open only when published, live, not ended and requiring an RSVP", async () => {
+    // Open: published now, upcoming, requires an RSVP. The read also answers what the write needs.
+    const open = await seedEvent(a1, { title: "Open event", capacity: 7, startTime: "09:15" });
+    expect(await readOpen(a1, open)).toEqual({
+      id: open,
+      title: "Open event",
+      startDate: TOMORROW,
+      startTime: "09:15",
+      endDate: TOMORROW,
+      endTime: "14:30",
+      capacity: 7,
+    });
+    expect(await readOpen(a1, open, { forUpdate: true })).toMatchObject({ id: open });
+    expect(await readOpen(a1, newId())).toBeNull();
+
+    // require_rsvp off
+    const noRsvp = await seedEvent(a1, { requireRsvp: false });
+    expect(await readOpen(a1, noRsvp)).toBeNull();
+
+    // A draft is not open
+    const draft = await seedEvent(a1, { status: "draft" });
+    expect(await readOpen(a1, draft)).toBeNull();
+
+    // publish_at: reached at the instant, not before it
+    const atNow = await seedEvent(a1, { publishAt: clock });
+    const justBefore = await seedEvent(a1, { publishAt: ONE_MS_BEFORE });
+    const justAfter = await seedEvent(a1, { publishAt: ONE_MS_AFTER });
+    const later = await seedEvent(a1, { publishAt: LATER });
+    expect(await readOpen(a1, atNow)).not.toBeNull();
+    expect(await readOpen(a1, justBefore)).not.toBeNull();
+    expect(await readOpen(a1, justAfter)).toBeNull();
+    expect(await readOpen(a1, later)).toBeNull();
+
+    // Lifecycle: an event that has ended is not open, one that ends today is, in the zone asked
+    const ended = await seedEvent(a1, { startDate: shift(YESTERDAY, -1), endDate: YESTERDAY });
+    const endsToday = await seedEvent(a1, { startDate: YESTERDAY, endDate: TODAY });
+    expect(await readOpen(a1, ended)).toBeNull();
+    expect(await readOpen(a1, endsToday)).not.toBeNull();
+    // YESTERDAY in Sydney is still today in Los Angeles at this instant
+    expect(await readOpen(a1, ended, { timeZone: LOS_ANGELES })).not.toBeNull();
+  });
+
+  it("pin 10: capacity is checked first, before the contact callback and the duplicate", async () => {
+    const full = await seedEvent(a1, { capacity: 1 });
+    const holder = await seedPerson(a1);
+    const newcomer = await seedPerson(a1);
+    await seedRsvp(a1, { eventId: full, personId: holder, status: "attending" });
+
+    // A repeat on a full event is "full", not "repeat", and the callback never runs
+    const repeat = await addPublic(a1, full, "attending", holder);
+    expect(repeat).toEqual({ result: { kind: "full" }, contactCalls: 0 });
+    // A new person and a visitor with no contact get the same answer
+    expect(await addPublic(a1, full, "maybe", newcomer)).toEqual({
+      result: { kind: "full" },
+      contactCalls: 0,
+    });
+    expect(await addPublic(a1, full, "pending", null)).toEqual({
+      result: { kind: "full" },
+      contactCalls: 0,
+    });
+    expect(await rsvpRows(full)).toHaveLength(1);
+
+    // With room, the callback runs and a repeat is a repeat
+    const roomy = await seedEvent(a1, { capacity: 5 });
+    await seedRsvp(a1, { eventId: roomy, personId: holder, status: "attending" });
+    expect(await addPublic(a1, roomy, "attending", holder)).toEqual({
+      result: { kind: "repeat" },
+      contactCalls: 1,
+    });
+    expect(await addPublic(a1, roomy, "attending", null)).toEqual({
+      result: { kind: "none" },
+      contactCalls: 1,
+    });
+    const added = await addPublic(a1, roomy, "attending", newcomer);
+    expect(added.result).toMatchObject({ kind: "added", personId: newcomer });
+    expect(added.contactCalls).toBe(1);
+  });
+
+  it("pin 11: declined takes no seat", async () => {
+    const full = await seedEvent(a1, { capacity: 1 });
+    const holder = await seedPerson(a1);
+    const guest = await seedPerson(a1);
+    await seedRsvp(a1, { eventId: full, personId: holder, status: "attending" });
+
+    // Declined is accepted on a full event; attending is not
+    const declined = await addPublic(a1, full, "declined", guest);
+    expect(declined.result).toMatchObject({ kind: "added", personId: guest });
+    expect((await rsvpRows(full)).map((r) => r.status).sort()).toEqual(["attending", "declined"]);
+
+    // A declined RSVP already stored holds no seat for the next visitor
+    const oneSeat = await seedEvent(a1, { capacity: 1 });
+    const decliner = await seedPerson(a1);
+    await seedRsvp(a1, { eventId: oneSeat, personId: decliner, status: "declined" });
+    const taker = await seedPerson(a1);
+    const taken = await addPublic(a1, oneSeat, "attending", taker);
+    expect(taken.result).toMatchObject({ kind: "added", personId: taker });
+    // and now the seat is gone
+    const late = await seedPerson(a1);
+    expect((await addPublic(a1, oneSeat, "attending", late)).result).toEqual({ kind: "full" });
+  });
+
+  it("pin 12: the RSVP limit applies on the public path", async () => {
+    const ev = await seedEvent(a1, { capacity: null });
+    const p1 = await seedPerson(a1);
+    const p2 = await seedPerson(a1);
+    const p3 = await seedPerson(a1);
+
+    const first = await addPublic(a1, ev, "attending", p1, { rsvpLimit: 1 });
+    expect(first.result).toMatchObject({ kind: "added" });
+    // At the limit: full for a new person, a repeat, a visitor with no contact and a decline
+    for (const [status, person] of [
+      ["attending", p2],
+      ["attending", p1],
+      ["attending", null],
+      ["declined", p3],
+    ] as const) {
+      const again = await addPublic(a1, ev, status, person, { rsvpLimit: 1 });
+      expect(again).toEqual({ result: { kind: "full" }, contactCalls: 0 });
+    }
+    expect(await rsvpRows(ev)).toHaveLength(1);
+    // Without the injected limit the same event takes more
+    expect((await addPublic(a1, ev, "attending", p2)).result).toMatchObject({ kind: "added" });
+  });
+
+  it("pin 15: the staff add keeps its order, duplicate before capacity and the limit", async () => {
+    const full = await seedEvent(a1, { capacity: 1 });
+    const holder = await seedPerson(a1);
+    const other = await seedPerson(a1);
+    await seedRsvp(a1, { eventId: full, personId: holder, status: "attending" });
+
+    await expect(
+      repo.addRsvp(a1, { eventId: full, personId: holder, status: "attending" }, actorA),
+    ).rejects.toMatchObject({ code: "duplicate" });
+    await expect(
+      repo.addRsvp(a1, { eventId: full, personId: other, status: "attending" }, actorA),
+    ).rejects.toMatchObject({ code: "full" });
+
+    const limited = createEventsRepository({
+      sql: app,
+      people: fakePeople,
+      now: () => clock,
+      rsvpLimit: 1,
+    });
+    await expect(
+      limited.addRsvp(a1, { eventId: full, personId: holder, status: "declined" }, actorA),
+    ).rejects.toMatchObject({ code: "duplicate" });
+    await expect(
+      limited.addRsvp(a1, { eventId: full, personId: other, status: "declined" }, actorA),
+    ).rejects.toMatchObject({ code: "limit" });
+  });
+
+  it("pin 23: a public row has source public and no adding user, a staff row has both", async () => {
+    const ev = await seedEvent(a1, { capacity: null });
+    const publicPerson = await seedPerson(a1, { name: "Sentinel Alpha" });
+    const staffPerson = await seedPerson(a1, { name: "Sentinel Beta" });
+
+    const publicAdd = await addPublic(a1, ev, "maybe", publicPerson);
+    expect(publicAdd.result).toMatchObject({ kind: "added", personId: publicPerson });
+    await repo.addRsvp(a1, { eventId: ev, personId: staffPerson, status: "attending" }, actorA);
+
+    const rows = await rsvpRows(ev);
+    expect(rows.find((r) => r.person_id === publicPerson)).toMatchObject({
+      status: "maybe",
+      source: "public",
+      added_by_user_id: null,
+    });
+    expect(rows.find((r) => r.person_id === staffPerson)).toMatchObject({
+      status: "attending",
+      source: "staff",
+      added_by_user_id: ACTOR_A,
+    });
+
+    // The staff list carries the source
+    const listed = await repo.listRsvps(a1, {
+      eventId: ev,
+      timeZone: SYDNEY,
+      actorUserId: ACTOR_A,
+    });
+    const bySource = new Map(listed.rsvps.map((r) => [r.name, r.source]));
+    expect(bySource.get("Sentinel Alpha")).toBe("public");
+    expect(bySource.get("Sentinel Beta")).toBe("staff");
+  });
+
+  it("pin 36: a staff add writes the RSVP activity line, ids only", async () => {
+    const ev = await seedEvent(a1, { capacity: null });
+    const person = await seedPerson(a1);
+    fakePeople.clearCalls();
+
+    await repo.addRsvp(a1, { eventId: ev, personId: person, status: "attending" }, actorA);
+    expect(fakePeople.activity).toEqual([
+      {
+        personId: person,
+        eventId: ev,
+        action: "added",
+        source: "staff",
+        actorUserId: ACTOR_A,
+        now: clock,
+      },
+    ]);
+
+    // A refused add writes no line
+    fakePeople.clearCalls();
+    await expect(
+      repo.addRsvp(a1, { eventId: ev, personId: person, status: "attending" }, actorA),
+    ).rejects.toMatchObject({ code: "duplicate" });
+    expect(fakePeople.activity).toEqual([]);
+  });
+
+  it("pin 36: a staff delete writes the removed line and returns the person and source", async () => {
+    const ev = await seedEvent(a1, { capacity: null });
+    const staffPerson = await seedPerson(a1);
+    const publicPerson = await seedPerson(a1);
+    const staffRsvp = await repo.addRsvp(
+      a1,
+      { eventId: ev, personId: staffPerson, status: "attending" },
+      actorA,
+    );
+    await addPublic(a1, ev, "attending", publicPerson);
+    const publicRsvp = (
+      await direct<{ id: string }[]>`
+        select id from app.event_rsvps where person_id = ${publicPerson}::uuid
+      `
+    )[0]!;
+    fakePeople.clearCalls();
+
+    const removedStaff = await repo.deleteRsvp(a1, {
+      eventId: ev,
+      rsvpId: staffRsvp.id,
+      actorUserId: ACTOR_B,
+    });
+    expect(removedStaff).toEqual({ deleted: 1, personId: staffPerson, source: "staff" });
+    const removedPublic = await repo.deleteRsvp(a1, {
+      eventId: ev,
+      rsvpId: publicRsvp.id,
+      actorUserId: ACTOR_B,
+    });
+    expect(removedPublic).toEqual({ deleted: 1, personId: publicPerson, source: "public" });
+    expect(fakePeople.activity).toEqual([
+      {
+        personId: staffPerson,
+        eventId: ev,
+        action: "removed",
+        source: "staff",
+        actorUserId: ACTOR_B,
+        now: clock,
+      },
+      {
+        personId: publicPerson,
+        eventId: ev,
+        action: "removed",
+        source: "public",
+        actorUserId: ACTOR_B,
+        now: clock,
+      },
+    ]);
+
+    // A delete that finds nothing writes nothing
+    fakePeople.clearCalls();
+    await expect(
+      repo.deleteRsvp(a1, { eventId: ev, rsvpId: newId(), actorUserId: ACTOR_B }),
+    ).rejects.toMatchObject({ code: "not_found" });
+    expect(fakePeople.activity).toEqual([]);
+  });
+
+  it("pin 36: a public add writes the RSVP activity line with no actor, and a repeat writes none", async () => {
+    const ev = await seedEvent(a1, { capacity: null });
+    const person = await seedPerson(a1);
+    fakePeople.clearCalls();
+
+    const added = await addPublic(a1, ev, "attending", person);
+    expect(added.result.kind).toBe("added");
+    expect(fakePeople.activity).toEqual([
+      {
+        personId: person,
+        eventId: ev,
+        action: "added",
+        source: "public",
+        actorUserId: null,
+        now: clock,
+      },
+    ]);
+
+    fakePeople.clearCalls();
+    const repeat = await addPublic(a1, ev, "attending", person);
+    expect(repeat.result).toEqual({ kind: "repeat" });
+    expect(fakePeople.activity).toEqual([]);
+  });
+
+  it("pin 39: a conflicting insert after the duplicate check is a repeat, with no database text", async () => {
+    const ev = await seedEvent(a1, { capacity: null });
+    const person = await seedPerson(a1);
+
+    const raced = await addPublic(a1, ev, "attending", person, {
+      afterDuplicateCheck: async (tx) => {
+        // The conflicting row lands between the check and the insert, in the same transaction
+        await tx`
+          insert into app.event_rsvps (
+            org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at
+          ) values (
+            ${a1.orgId}::uuid, ${a1.communityId}::uuid, ${newId()}::uuid,
+            ${ev}::uuid, ${person}::uuid, 'maybe', ${ACTOR_A}::uuid, ${clock}
+          )
+        `;
+      },
+    });
+    expect(raced.result).toEqual({ kind: "repeat" });
+    const rows = await rsvpRows(ev);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ status: "maybe", source: "staff" });
+    expect(fakePeople.activity).toEqual([]);
+  });
+
+  it("the public add runs the hook only after the duplicate check, and a missing contact stores nothing", async () => {
+    const ev = await seedEvent(a1, { capacity: null });
+    let hookCalls = 0;
+    const none = await addPublic(a1, ev, "attending", null, {
+      afterDuplicateCheck: async () => {
+        hookCalls += 1;
+      },
+    });
+    expect(none.result).toEqual({ kind: "none" });
+    expect(hookCalls).toBe(0);
+    expect(await rsvpRows(ev)).toHaveLength(0);
+    expect(fakePeople.activity).toEqual([]);
+  });
+
+  it("readEventTitlesIn returns titles only for events in the scope", async () => {
+    const own = await seedEvent(a1, { title: "Own title" });
+    const ownSecond = await seedEvent(a1, { title: "Draft title", status: "draft" });
+    const otherCommunity = await seedEvent(a2, { title: "Other community title" });
+    const otherOrg = await seedEvent(b1, { title: "Other org title" });
+    const missing = newId();
+
+    const titles = await withAppTransaction(app, a1, (tx) =>
+      readEventTitlesIn(tx, a1, [own, ownSecond, otherCommunity, otherOrg, missing]),
+    );
+    expect([...titles.entries()].sort()).toEqual(
+      [
+        [own, "Own title"],
+        [ownSecond, "Draft title"],
+      ].sort(),
+    );
+    const none = await withAppTransaction(app, a1, (tx) => readEventTitlesIn(tx, a1, []));
+    expect(none.size).toBe(0);
   });
 });

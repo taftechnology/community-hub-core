@@ -1,6 +1,7 @@
 import type { AppTransaction } from "@community-hub/db";
 
 import type {
+  EventRsvpActivityInput,
   EventRsvpContact,
   EventRsvpPeopleInput,
   EventRsvpPeoplePort,
@@ -24,6 +25,8 @@ export interface FakePeopleCall {
 
 export interface FakePeoplePort extends EventRsvpPeoplePort {
   readonly calls: FakePeopleCall[];
+  /** Every `recordRsvpActivity` call, as the repository made it. */
+  readonly activity: EventRsvpActivityInput[];
   set(entry: FakePersonEntry): void;
   remove(id: string): void;
   clearCalls(): void;
@@ -36,9 +39,11 @@ export function createFakePeoplePort(initial: readonly FakePersonEntry[] = []): 
     entries.set(entry.id.toLowerCase(), entry);
   }
   const calls: FakePeopleCall[] = [];
+  const activity: EventRsvpActivityInput[] = [];
 
   return {
     calls,
+    activity,
     set(entry) {
       entries.set(entry.id.toLowerCase(), entry);
     },
@@ -47,6 +52,10 @@ export function createFakePeoplePort(initial: readonly FakePersonEntry[] = []): 
     },
     clearCalls() {
       calls.length = 0;
+      activity.length = 0;
+    },
+    async recordRsvpActivity(_tx: AppTransaction, input: EventRsvpActivityInput) {
+      activity.push({ ...input });
     },
     async adultContacts(_tx: AppTransaction, input: EventRsvpPeopleInput) {
       calls.push({
