@@ -41,7 +41,10 @@ const PNG = new Uint8Array([
   ...new Array(2048).fill(0),
 ]);
 
-const manager: FileActor = { userId: randomUUID(), permissions: ["bulletins.manage"] };
+const manager: FileActor = {
+  userId: randomUUID(),
+  permissions: ["bulletins.manage", "settings.manage"],
+};
 const nobody: FileActor = { userId: randomUUID(), permissions: ["people.read"] };
 
 type Platform = ReturnType<typeof createPlaintextPlatformSql>;
@@ -651,5 +654,111 @@ describe("logs", () => {
     for (const forbidden of ["uploads/", "files/", "p/", scope.orgId, scope.communityId, ".pdf"]) {
       expect(text, forbidden).not.toContain(forbidden);
     }
+  });
+});
+
+describe("community logo images", () => {
+  const imageBytes: Record<string, Uint8Array> = {
+    "image/png": new Uint8Array([
+      0x89,
+      0x50,
+      0x4e,
+      0x47,
+      0x0d,
+      0x0a,
+      0x1a,
+      0x0a,
+      ...new Array(64).fill(0),
+    ]),
+    "image/jpeg": new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(64).fill(0)]),
+    "image/webp": new Uint8Array([
+      0x52,
+      0x49,
+      0x46,
+      0x46,
+      0,
+      0,
+      0,
+      0,
+      0x57,
+      0x45,
+      0x42,
+      0x50,
+      ...new Array(64).fill(0),
+    ]),
+  };
+
+  async function uploadImage(contentType: string, bytes: Uint8Array): Promise<string> {
+    const created = await service.createUpload(scope, manager, {
+      purpose: "community_logo",
+      contentType,
+      size: bytes.length,
+    });
+    store.put(uploadKey(scope, created.uploadId), bytes);
+    return created.uploadId;
+  }
+
+  it.each([
+    ["image/png", ".png"],
+    ["image/jpeg", ".jpg"],
+    ["image/webp", ".webp"],
+  ])("accepts %s, publishes it under its own type and extension", async (type, extension) => {
+    const id = await uploadImage(type, imageBytes[type]!);
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "community_logo");
+    const key = await service.publishCopy(scope, id);
+    expect(key.endsWith(extension)).toBe(true);
+    expect(store.callsOf("putPublicCopy")[0]?.args).toMatchObject({ contentType: type });
+  });
+
+  it("refuses SVG, a PDF renamed as an image and a 3 MB image", async () => {
+    await expect(
+      service.createUpload(scope, manager, {
+        purpose: "community_logo",
+        contentType: "image/svg+xml",
+        size: 100,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    const renamed = await uploadImage("image/png", pdfBytes());
+    await expect(service.completeUpload(scope, manager, renamed)).rejects.toMatchObject({
+      reason: "wrong_type",
+    });
+    await expect(
+      service.createUpload(scope, manager, {
+        purpose: "community_logo",
+        contentType: "image/png",
+        size: 3 * 1024 * 1024,
+      }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
+  it("refuses a logo upload without settings.manage", async () => {
+    await expect(
+      service.createUpload(
+        scope,
+        { userId: randomUUID(), permissions: ["bulletins.manage"] },
+        {
+          purpose: "community_logo",
+          contentType: "image/png",
+          size: 100,
+        },
+      ),
+    ).rejects.toMatchObject({ code: "forbidden" });
+  });
+
+  it("serves a logo under a fixed name and its own type, and a PDF as before", async () => {
+    const id = await uploadImage("image/png", imageBytes["image/png"]!);
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "community_logo");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) =>
+        service.claimForAttach(tx, scope, id, "community_logo"),
+      ),
+    );
+    await service.openUrl(scope, id, "inline");
+    expect(store.callsOf("presignGet").at(-1)?.args).toMatchObject({
+      filename: "logo.png",
+      contentType: "image/png",
+    });
   });
 });

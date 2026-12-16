@@ -4,7 +4,14 @@ import type { Sql } from "postgres";
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
 import { FileRejected, FilesError, type FileRejectedReason } from "../domain/error.js";
-import { fileKey, isPublicKey, publicKey, uploadKey, type KeyScope } from "../domain/keys.js";
+import {
+  extensionFor,
+  fileKey,
+  isPublicKey,
+  publicKey,
+  uploadKey,
+  type KeyScope,
+} from "../domain/keys.js";
 import { purposeRule, type FilePurpose } from "../domain/purposes.js";
 import { SIGNATURE_WINDOW_BYTES, checkSignature } from "../domain/signature.js";
 import type {
@@ -23,7 +30,12 @@ const STALE_AFTER_MS = 24 * 60 * 60 * 1000;
 const INTENT_GRACE_MS = 15 * 60 * 1000;
 export const DOWNLOAD_FILENAME = "bulletin.pdf";
 export const PUBLIC_CACHE_CONTROL = "public, max-age=3600";
-const PDF = "application/pdf";
+
+/** The name a browser saves a file under: fixed, and never the uploader's. */
+function downloadName(contentType: string): string {
+  const extension = extensionFor(contentType);
+  return extension === null || extension === "pdf" ? DOWNLOAD_FILENAME : `logo.${extension}`;
+}
 
 export interface FileActor {
   readonly userId: string;
@@ -521,8 +533,8 @@ export function createFilesService(deps: FilesServiceDeps) {
     return store.presignGet({
       key: fileKey(scope, row.id),
       expiresSeconds: OPEN_EXPIRES_SECONDS,
-      filename: DOWNLOAD_FILENAME,
-      contentType: PDF,
+      filename: downloadName(row.content_type),
+      contentType: row.content_type,
       disposition,
     });
   }
@@ -545,7 +557,11 @@ export function createFilesService(deps: FilesServiceDeps) {
     if (attached.status === "missing") {
       throw new FilesError("not_ready");
     }
-    const key = publicKey(randomId());
+    const extension = extensionFor(row.content_type);
+    if (extension === null) {
+      throw new FilesError("invalid_input");
+    }
+    const key = publicKey(randomId(), extension);
     // Write ahead: record the key before the object exists, in its own committed transaction. If
     // the save then fails, or the process dies, a drain removes the copy once the grace passes.
     const intendedAt = now();
@@ -563,7 +579,7 @@ export function createFilesService(deps: FilesServiceDeps) {
       ifMatchEtag: attached.etag,
       fromKey: fileKey(scope, row.id),
       toKey: key,
-      contentType: PDF,
+      contentType: row.content_type,
       cacheControl: PUBLIC_CACHE_CONTROL,
     });
     log({ event: "files.public_copy.created", fileId: row.id, outcome: "ok" });
