@@ -159,6 +159,7 @@ export const formsListBody = z
     communitySlug,
     search: z.string().max(100).optional(),
     status: z.enum(FORM_STATUS_VALUES).optional(),
+    includeSystem: z.boolean().optional(),
   })
   .strict();
 export type FormsListBody = z.infer<typeof formsListBody>;
