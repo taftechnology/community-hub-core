@@ -682,6 +682,39 @@ describe("the hidden system form (public event RSVP)", () => {
     expect(copy.slug.startsWith("system-")).toBe(false);
   });
 
+  it("pin 27: the prefix is stripped repeatedly, and no suffixed candidate starts with system-", async () => {
+    const own = await makeScope(direct);
+    const make = async (title: string) =>
+      (
+        await forms().createForm(own, {
+          actorUserId: ACTOR,
+          title,
+          definition: sampleDefinition(),
+          settings: SETTINGS,
+        })
+      ).slug;
+    // Repeated prefix: every copy of it goes.
+    expect(await make("System system event RSVP")).toBe("event-rsvp");
+    // A title that is only the word keeps it once, then falls back, never system-2.
+    expect(await make("System")).toBe("system");
+    const slugs = [await make("System"), await make("SYSTEM!"), await make("System-")];
+    // Accented and full-width spellings.
+    slugs.push(await make("Syst\u00e9m"), await make("\uff33\uff59\uff53\uff54\uff45\uff4d"));
+    slugs.push(await make("\uff33\uff59\uff53\uff54\uff45\uff4d event"));
+    for (const slug of slugs) {
+      expect(slug.startsWith("system-")).toBe(false);
+    }
+    const all = ["system", ...slugs];
+    expect(new Set(all).size).toBe(all.length);
+    // Many clashes still end in a free slug.
+    for (let i = 0; i < 12; i += 1) {
+      const slug = await make("System");
+      expect(slug.startsWith("system-")).toBe(false);
+      expect(all).not.toContain(slug);
+      all.push(slug);
+    }
+  });
+
   it("pin 27: an exact slug that starts with system- is refused as invalid", async () => {
     const own = await makeScope(direct);
     const exact = createFormsRepository({

@@ -678,14 +678,18 @@ export function createFormsRepository(deps: {
     },
   ): Promise<string> {
     // The `system-` prefix belongs to the hidden system forms: a typed slug may not use it, and a
-    // slug made from a title drops it.
+    // slug made from a title never ends up with it, suffix included.
     if (input.exactSlug && input.slug.startsWith(SYSTEM_SLUG_PREFIX)) {
       throw new FormsError("invalid_input");
     }
     const base = input.exactSlug ? input.slug : withoutSystemPrefix(slugFromTitle(input.slug));
     const attempts = input.exactSlug ? 1 : SLUG_ATTEMPTS;
     for (let n = 1; n <= attempts; n += 1) {
-      const slug = slugCandidate(base, n);
+      let slug = slugCandidate(base, n);
+      if (!input.exactSlug && slug.startsWith(SYSTEM_SLUG_PREFIX)) {
+        // A base of just "system" gets "system-2" from the suffix: use a plain base for that try.
+        slug = slugCandidate("form", n);
+      }
       try {
         await tx.savepoint("form_slug", async (sp) => {
           await sp`

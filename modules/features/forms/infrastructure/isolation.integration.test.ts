@@ -285,8 +285,17 @@ describe("isolation across two organisations and two communities of one", () => 
       );
       expect(counted).toBe(m.count);
     }
-    // A mismatched pair (organisation of one, community of another) counts nothing.
+    // A mismatched pair (organisation of one, community of another) counts nothing, and a first
+    // use there finds no other scope's form: it fails or creates its own, never returns theirs.
     const mismatched = { orgId: o1c1.scope.orgId, communityId: o2c1.scope.communityId };
+    const known = new Set(made.map((m) => m.formId));
+    const outcome = await withAppTransaction(direct, mismatched, (tx) =>
+      ensureSystemFormIn(tx, mismatched, "event_rsvp", { now: NOW }).then(
+        (form) => form.formId,
+        () => "refused",
+      ),
+    ).catch(() => "refused");
+    expect(known.has(outcome)).toBe(false);
     expect(
       await withAppTransaction(direct, mismatched, (tx) =>
         countSystemSubmissionsIn(tx, mismatched, "event_rsvp", new Date(0)),
