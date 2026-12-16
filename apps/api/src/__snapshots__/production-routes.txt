@@ -149,6 +149,7 @@ GET /v1/public/giving/checkouts/{session_id} tenant exempt
 POST /v1/webhooks/giving/stripe tenant exempt
 GET /v1/public/forms/schema tenant exempt
 POST /v1/public/forms/submissions tenant exempt
+POST /v1/public/events/rsvps tenant exempt
 POST /v1/forms/list tenant read
 POST /v1/forms/get tenant read
 POST /v1/forms/create tenant write

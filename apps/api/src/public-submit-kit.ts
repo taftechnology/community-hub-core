@@ -3,6 +3,8 @@ import { createHmac } from "node:crypto";
 import type { EntitlementKey } from "@community-hub/contracts/entitlements";
 import { assertWritable, BillingReadOnly } from "@community-hub/billing";
 import { withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { readSnapshot } from "@community-hub/entitlements";
+import { evaluate } from "@community-hub/entitlements-eval";
 import { isAllowedOriginIn } from "@community-hub/forms";
 import { findCommunityOrganisationId, isCommunitySuspended } from "@community-hub/tenancy";
 
@@ -208,6 +210,40 @@ const realPorts: TargetPorts = {
   originAllowed: (tx, origin) => isAllowedOriginIn(tx, origin),
 };
 
+/**
+ * A second entitlement, asked from inside the target's own transaction (a route's `find`). It reads
+ * the same snapshot `checkEntitlement` read a moment earlier, which the entitlements reader keeps for
+ * a minute per community, so in practice it adds no statement; a cache miss reads inside a savepoint.
+ * A read that fails rolls the savepoint back (the transaction stays usable), is logged by class only,
+ * and answers false: the route's uniform not-found.
+ */
+export async function entitledIn(
+  tx: AppTransaction,
+  scope: PublicScope,
+  key: EntitlementKey,
+  now: Date,
+  guardLog?: EntitlementGuardDeps["guardLog"],
+): Promise<boolean> {
+  try {
+    return await tx.savepoint(async (inner) => {
+      const snapshot = await readSnapshot(inner as unknown as Parameters<typeof readSnapshot>[0], {
+        organisationId: scope.orgId,
+        communityId: scope.communityId,
+        now,
+      });
+      return evaluate(snapshot, key, now).ok;
+    });
+  } catch (error) {
+    guardLog?.("entitlement_guard_failed", {
+      errorClass:
+        typeof error === "object" && error !== null && "constructor" in error
+          ? error.constructor.name
+          : typeof error,
+    });
+    return false;
+  }
+}
+
 export type PublicTargetDeps = {
   readonly checkout: Checkout<unknown>;
   readonly now: () => Date;
@@ -221,8 +257,11 @@ export type PublicTargetInput<T> = {
   /** The request's `Origin`, or nothing when it had none (the app, a server). */
   readonly origin: string | undefined;
   readonly entitlement: EntitlementKey;
-  /** Finds the route's own target (a form, an event) inside the community's transaction. */
-  readonly find: (tx: AppTransaction) => Promise<T | null>;
+  /**
+   * Finds the route's own target (a form, an event) inside the community's transaction. It is given
+   * the scope the transaction runs under: the community's, or the nil scope for an unknown one.
+   */
+  readonly find: (tx: AppTransaction, scope: PublicScope) => Promise<T | null>;
 };
 
 export type PublicTarget<T> =
@@ -325,7 +364,7 @@ export async function resolvePublicTarget<T>(
       // only when it had one.
       const originAllowed = await ports.originAllowed(tx, input.origin ?? "");
       record("origin");
-      const target = await input.find(tx);
+      const target = await input.find(tx, scope);
       record("target");
       return { originAllowed, target };
     }),

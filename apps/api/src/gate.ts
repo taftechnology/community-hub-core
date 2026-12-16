@@ -22,11 +22,16 @@ export type GateRoute = {
   static?: true;
 };
 
-// The two public form routes. A browser on a parish website calls them across origins, so they are the
-// only paths whose preflight the gate answers with CORS headers.
+// The public form routes and the public event RSVP. A browser on a parish website calls them across
+// origins, so they are the only paths whose preflight the gate answers with CORS headers.
 export const PUBLIC_FORMS_SCHEMA = "/v1/public/forms/schema";
 export const PUBLIC_FORMS_SUBMIT = "/v1/public/forms/submissions";
-const PUBLIC_FORMS_PATHS: ReadonlySet<string> = new Set([PUBLIC_FORMS_SCHEMA, PUBLIC_FORMS_SUBMIT]);
+export const PUBLIC_EVENT_RSVP = "/v1/public/events/rsvps";
+const PUBLIC_SUBMIT_PATHS: ReadonlySet<string> = new Set([
+  PUBLIC_FORMS_SCHEMA,
+  PUBLIC_FORMS_SUBMIT,
+  PUBLIC_EVENT_RSVP,
+]);
 
 /** How long a browser may keep a preflight answer. */
 const PREFLIGHT_MAX_AGE_SECONDS = "600";
@@ -336,7 +341,7 @@ export function createGate(options: {
         status: 204,
       });
       response =
-        header === known.api && PUBLIC_FORMS_PATHS.has(pathname)
+        header === known.api && PUBLIC_SUBMIT_PATHS.has(pathname)
           ? publicFormsPreflight(request.headers.get("origin"))
           : new Response(null, { status: 204 });
     } else {

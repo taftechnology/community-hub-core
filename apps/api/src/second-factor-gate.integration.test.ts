@@ -203,6 +203,7 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /v1/public/giving/checkouts/{session_id}",
   "GET /v1/public/forms/schema",
   "POST /v1/public/forms/submissions",
+  "POST /v1/public/events/rsvps",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([

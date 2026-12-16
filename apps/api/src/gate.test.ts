@@ -10,6 +10,7 @@ import {
   type Surface,
   type BillingMarking,
   type RouteContext,
+  PUBLIC_EVENT_RSVP,
   PUBLIC_FORMS_SCHEMA,
   PUBLIC_FORMS_SUBMIT,
 } from "./gate.js";
@@ -807,6 +808,13 @@ describe("assertRoutes", () => {
           },
           {
             method: "POST",
+            pattern: PUBLIC_EVENT_RSVP,
+            surface: "tenant",
+            billing: "exempt",
+            handle,
+          },
+          {
+            method: "POST",
             pattern: "/v1/access/grants",
             surface: "tenant",
             billing: "write",
@@ -848,6 +856,41 @@ describe("assertRoutes", () => {
         expect(response.headers.get("access-control-max-age")).toBe("600");
         expect(response.headers.get("vary")).toBe("origin");
         expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+      }
+      expect(handle).not.toHaveBeenCalled();
+    });
+
+    it("pin 34: answers the public event RSVP path, and only that exact path, with the same CORS headers", async () => {
+      const { gate, handle } = formsGate();
+      const response = await preflight(
+        gate,
+        HOSTS.api,
+        PUBLIC_EVENT_RSVP,
+        "https://parish.example.org",
+      );
+      expect(response.status).toBe(204);
+      expect(await response.text()).toBe("");
+      expect(response.headers.get("access-control-allow-origin")).toBe(
+        "https://parish.example.org",
+      );
+      expect(response.headers.get("access-control-allow-methods")).toBe("GET, POST, OPTIONS");
+      expect(response.headers.get("access-control-allow-headers")).toBe("content-type");
+      expect(response.headers.get("access-control-max-age")).toBe("600");
+      expect(response.headers.get("vary")).toBe("origin");
+      expect(response.headers.get("access-control-allow-credentials")).toBeNull();
+      // Neighbours of the path, and the auth hostname, keep the bare 204.
+      const near: Array<[string, string]> = [
+        [HOSTS.api, "/v1/public/events/rsvps/"],
+        [HOSTS.api, "/v1/public/events"],
+        [HOSTS.api, "/v1/public/events/rsvp"],
+        [HOSTS.auth, PUBLIC_EVENT_RSVP],
+      ];
+      for (const [host, path] of near) {
+        const other = await preflight(gate, host, path, "https://parish.example.org");
+        expect(other.status, path).toBe(204);
+        expect([...other.headers.keys()].filter((key) => key.startsWith("access-control"))).toEqual(
+          [],
+        );
       }
       expect(handle).not.toHaveBeenCalled();
     });

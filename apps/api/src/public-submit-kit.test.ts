@@ -8,6 +8,7 @@ import {
   TARGET_STEPS,
   bare,
   checkConfig,
+  entitledIn,
   isJsonRequest,
   limiterHash,
   notFound,
@@ -364,5 +365,25 @@ describe("resolvePublicTarget", () => {
     const h = harness();
     h.deps.ports.assertWritable = () => Promise.reject(new TypeError("down"));
     await expect(resolvePublicTarget(h.deps, input(h.find))).rejects.toBeInstanceOf(TypeError);
+  });
+});
+
+describe("entitledIn", () => {
+  it("answers false and logs only the error class when the read fails inside the savepoint", async () => {
+    const logged: unknown[] = [];
+    const tx = {
+      savepoint: () => Promise.reject(new RangeError("permission denied for schema platform")),
+    };
+    const answer = await entitledIn(
+      tx as never,
+      { orgId: ORG, communityId: COMMUNITY },
+      "module.forms",
+      NOW,
+      (message, fields) => {
+        logged.push([message, fields]);
+      },
+    );
+    expect(answer).toBe(false);
+    expect(logged).toEqual([["entitlement_guard_failed", { errorClass: "RangeError" }]]);
   });
 });
