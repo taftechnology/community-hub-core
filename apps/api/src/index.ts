@@ -44,6 +44,7 @@ import { lifeEventRoutes, type LifeEventDeps } from "./life-event-routes.js";
 import { minorViewRoutes, type MinorViewDeps } from "./minor-view-routes.js";
 import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
+import { communityInfoRoutes, type CommunityInfoRouteDeps } from "./community-info-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
@@ -289,6 +290,7 @@ export type BoundServices = {
   engagement: EngagementDeps;
   files: FilesRouteDeps;
   bulletins: BulletinRouteDeps;
+  communityInfo: CommunityInfoRouteDeps;
   notices: NoticeRouteDeps;
   events: EventRouteDeps;
   giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
@@ -592,6 +594,13 @@ export function bindServices(
           };
         };
 
+  const communityInfoPorts: CommunityInfoRouteDeps["ports"] =
+    buildFilesService === undefined
+      ? undefined
+      : (sql) => ({
+          files: buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+        });
+
   let billingSecretInstance: BillingSecret | undefined;
   let billingPort: StripeBilling | undefined;
   const billingLog = (message: string, fields?: BillingLogFields) => {
@@ -809,6 +818,24 @@ export function bindServices(
         logger.info(`bulletins_${step}_failed`, { outcome: "failed", errorClass });
       },
       ports: bulletinPorts,
+    },
+    communityInfo: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      housekeepingLog: ({ step, errorClass }) => {
+        logger.info(`community_info_${step}_failed`, { outcome: "failed", errorClass });
+      },
+      ports: communityInfoPorts,
     },
     notices: {
       checkout: shared.checkout,
@@ -1227,6 +1254,7 @@ export function buildRoutes(
     ...engagementRoutes(bound.engagement),
     ...filesRoutes(bound.files),
     ...bulletinRoutes(bound.bulletins),
+    ...communityInfoRoutes(bound.communityInfo),
     ...noticeRoutes(bound.notices),
     ...eventRoutes(bound.events),
     ...givingCampaignRoutes(bound.giving),

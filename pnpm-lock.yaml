@@ -147,6 +147,9 @@ importers:
       '@community-hub/billing':
         specifier: workspace:*
         version: link:../../modules/core/billing
+      '@community-hub/community-info':
+        specifier: workspace:*
+        version: link:../../modules/features/community-info
       '@community-hub/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
