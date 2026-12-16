@@ -1087,6 +1087,8 @@ describe("the ops community routes (create, edit and the type list) against Post
     });
     expect(detail.status).toBe(200);
     expect(JSON.parse(detail.text)).toEqual({
+      // A new organisation takes its creation time from the column default.
+      createdAt: expect.stringMatching(/^\d{4}-\d{2}-\d{2}T/),
       id: body.organisationId,
       slug: made.slugs.org,
       name: "Org support",

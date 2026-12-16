@@ -249,6 +249,50 @@ export const DIRECTORY_INTRO_MESSAGE =
   "Every organisation and community in the Australian region. Names and slugs only: the ops console never shows people's details.";
 export const DIRECTORY_ACTIVE_LABEL = "Active";
 export const directoryListHeading = (count: number): string => `Organisations (${count})`;
+export const DIRECTORY_COLUMN_BILLING = "Billing";
+export const DIRECTORY_COLUMN_PLAN = "Plan";
+export const DIRECTORY_COLUMN_CREATED = "Created";
+export const DIRECTORY_BILLING_FILTER_LABEL = "Billing";
+export const DIRECTORY_BILLING_FILTER_ALL = "All billing states";
+export const DIRECTORY_BILLING_NOT_SET_UP = "Not set up";
+export const DIRECTORY_NOT_RECORDED = "Not recorded";
+// The words for each derived billing state, as the admin shows them.
+export const DIRECTORY_BILLING_LABELS: Record<string, string> = {
+  ok: "Active",
+  retrying: "Past due",
+  grace: "Grace period",
+  read_only: "Read-only",
+  invoiced: "Invoiced",
+  none: DIRECTORY_BILLING_NOT_SET_UP,
+};
+// The filter's options, in the order shown. "none" also covers an organisation with no account.
+export const DIRECTORY_BILLING_FILTER_STATES = [
+  "ok",
+  "retrying",
+  "grace",
+  "read_only",
+  "invoiced",
+  "none",
+] as const;
+export const directoryReadOnlyCount = (count: number): string => `${count} read-only`;
+export const directoryPlanText = (
+  planLookupKey: string | null,
+  quantity: number | null,
+): string => {
+  if (planLookupKey === null) {
+    return "None";
+  }
+  const key = planLookupKey.toLowerCase();
+  const name = key.includes("starter")
+    ? "Starter"
+    : key.includes("growth")
+      ? "Growth"
+      : planLookupKey;
+  if (quantity === null) {
+    return name;
+  }
+  return `${name}, ${quantity} ${quantity === 1 ? "community" : "communities"}`;
+};
 export const DIRECTORY_STAT_ORGANISATIONS_LABEL = "Organisations";
 export const DIRECTORY_STAT_COMMUNITIES_LABEL = "Communities";
 export const DIRECTORY_STAT_SUSPENDED_LABEL = "Suspended communities";
@@ -328,6 +372,7 @@ export const ORGANISATION_TERM_ID = "Organisation ID";
 export const ORGANISATION_TERM_SLUG = "Slug";
 export const ORGANISATION_TERM_KIND = "Kind";
 export const ORGANISATION_TERM_REGION = "Region";
+export const ORGANISATION_TERM_CREATED = "Created";
 export const ORGANISATION_COMMUNITIES_HEADING = "Communities";
 export const organisationCommunitiesHeading = (count: number): string => `Communities (${count})`;
 export const ORGANISATION_DETAILS_HEADING = "Details";

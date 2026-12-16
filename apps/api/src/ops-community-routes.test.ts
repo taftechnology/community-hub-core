@@ -877,6 +877,7 @@ describe("the read routes", () => {
       name: "Example Diocese",
       kind: "implicit",
       region: "au",
+      createdAt: new Date("2026-12-03T01:00:00.000Z"),
       communities: [
         {
           id: COMMUNITY,
@@ -905,6 +906,7 @@ describe("the read routes", () => {
     expect(answer.status).toBe(200);
     expect(answer.cacheControl).toBe("no-store");
     expect(JSON.parse(answer.text)).toEqual({
+      createdAt: "2026-12-03T01:00:00.000Z",
       id: ORG,
       slug: "example-diocese",
       name: "Example Diocese",
@@ -944,6 +946,7 @@ describe("the read routes", () => {
       name: null,
       kind: "implicit",
       region: "au",
+      createdAt: null,
       communities: [],
     });
     mCollection.mockResolvedValue(null);
@@ -959,6 +962,7 @@ describe("the read routes", () => {
       name: null,
       kind: "implicit",
       region: "au",
+      createdAt: null,
       communities: [],
     });
     mCollection.mockRejectedValue(new Error("db down at host.internal"));
@@ -1377,6 +1381,7 @@ describe("reconcile billing (spec 'Billing reconcile', setting 11)", () => {
       name: null,
       kind: "implicit",
       region: "au",
+      createdAt: null,
       communities: [],
     });
     mReconcile.mockResolvedValue("paused");
@@ -1408,6 +1413,7 @@ describe("reconcile billing (spec 'Billing reconcile', setting 11)", () => {
       name: null,
       kind: "implicit",
       region: "au",
+      createdAt: null,
       communities: [],
     });
     mEvent.mockRejectedValue(new Error("insert failed"));
@@ -1423,6 +1429,7 @@ describe("reconcile billing (spec 'Billing reconcile', setting 11)", () => {
       name: null,
       kind: "implicit",
       region: "au",
+      createdAt: null,
       communities: [],
     });
     mReconcile.mockResolvedValue("failed");

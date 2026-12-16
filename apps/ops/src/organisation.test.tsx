@@ -200,6 +200,21 @@ describe("Organisation screen", () => {
       expect(screen.getAllByText("diocese-one")).toHaveLength(2);
     });
 
+    it("shows when the organisation was created, or that it is not recorded", async () => {
+      const first = renderAt(
+        HASH,
+        stubDeps(routes(ok({ ...detail([mary, john]), createdAt: "2026-12-03T01:00:00.000Z" }))),
+      );
+      await screen.findByRole("heading", { level: 2, name: "Diocese One" });
+      expect(screen.getByText("Created")).not.toBeNull();
+      expect(screen.getByText(/3 Dec(ember)? 2026/)).not.toBeNull();
+      first.unmount();
+
+      renderAt(HASH, stubDeps(routes(ok({ ...detail([mary, john]), createdAt: null }))));
+      await screen.findByRole("heading", { level: 2, name: "Diocese One" });
+      expect(screen.getByText("Not recorded")).not.toBeNull();
+    });
+
     it("lays out the name row, Details and Communities as the canvas does", async () => {
       const writeText = vi.fn().mockResolvedValue(undefined);
       Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });

@@ -4,6 +4,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DIRECTORY_ACTIVE_LABEL,
+  DIRECTORY_BILLING_FILTER_LABEL,
+  DIRECTORY_COLUMN_BILLING,
+  DIRECTORY_COLUMN_CREATED,
+  DIRECTORY_COLUMN_PLAN,
+  DIRECTORY_NOT_RECORDED,
   DIRECTORY_COLUMN_COMMUNITIES,
   DIRECTORY_COLUMN_KIND,
   DIRECTORY_COLUMN_ORGANISATION,
@@ -593,4 +598,93 @@ describe("Directory screen", () => {
     expect(results.violations).toEqual([]);
     unmountFailed();
   }, 30_000);
+});
+
+describe("Directory screen, billing and created date", () => {
+  afterEach(() => {
+    history.replaceState(null, "", "#/");
+  });
+
+  const withBilling = {
+    ...sampleDirectory,
+    organisations: [
+      {
+        ...sampleDirectory.organisations[0]!,
+        createdAt: "2026-12-03T01:00:00.000Z",
+        billing: { state: "read_only", planLookupKey: "starter_monthly", quantity: 3 },
+      },
+      {
+        ...sampleDirectory.organisations[1]!,
+        createdAt: null,
+        billing: null,
+      },
+    ],
+  };
+
+  it("shows Billing, Plan and Created to an operator who may view billing, and the read-only count", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": adminMe,
+      "GET /v1/ops/directory": { status: 200, body: withBilling },
+    });
+    renderAt("#/", deps);
+    const table = await screen.findByRole("table");
+    for (const name of [
+      DIRECTORY_COLUMN_BILLING,
+      DIRECTORY_COLUMN_PLAN,
+      DIRECTORY_COLUMN_CREATED,
+    ]) {
+      expect(within(table).getByRole("columnheader", { name })).not.toBeNull();
+    }
+    expect(within(table).getAllByText("Read-only").length).toBeGreaterThan(0);
+    expect(within(table).getAllByText("Starter, 3 communities").length).toBeGreaterThan(0);
+    expect(within(table).getAllByText("Not set up").length).toBeGreaterThan(0);
+    // 3 December 2026, 12pm Sydney time.
+    expect(within(table).getAllByText(/3 Dec(ember)? 2026/).length).toBeGreaterThan(0);
+    expect(within(table).getAllByText(DIRECTORY_NOT_RECORDED).length).toBeGreaterThan(0);
+    // The "1 read-only" button sets the filter.
+    fireEvent.click(screen.getByRole("button", { name: "1 read-only" }));
+    const filter = screen.getByRole("combobox", { name: DIRECTORY_BILLING_FILTER_LABEL });
+    expect((filter as HTMLSelectElement).value).toBe("read_only");
+    expect(screen.queryByRole("link", { name: "org-beta" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Alpha Parish Group" })).not.toBeNull();
+  });
+
+  it("filters by billing state, and 'Not set up' also matches an organisation with no account", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": adminMe,
+      "GET /v1/ops/directory": { status: 200, body: withBilling },
+    });
+    renderAt("#/", deps);
+    await screen.findByRole("table");
+    fireEvent.change(screen.getByRole("combobox", { name: DIRECTORY_BILLING_FILTER_LABEL }), {
+      target: { value: "none" },
+    });
+    expect(screen.getByRole("link", { name: "org-beta" })).not.toBeNull();
+    expect(screen.queryByRole("link", { name: "Alpha Parish Group" })).toBeNull();
+    expect(deps.calls.filter((c) => c.path === "/v1/ops/directory")).toHaveLength(1);
+  });
+
+  it("shows only the Created column, with no billing column, filter or count, to an operator without billing view", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": { status: 200, body: { roles: ["platform_security"] } },
+      "GET /v1/ops/directory": {
+        status: 200,
+        body: {
+          ...withBilling,
+          organisations: withBilling.organisations.map((org) => ({ ...org, billing: undefined })),
+        },
+      },
+    });
+    renderAt("#/", deps);
+    const table = await screen.findByRole("table");
+    expect(
+      within(table).getByRole("columnheader", { name: DIRECTORY_COLUMN_CREATED }),
+    ).not.toBeNull();
+    expect(
+      within(table).queryByRole("columnheader", { name: DIRECTORY_COLUMN_BILLING }),
+    ).toBeNull();
+    expect(within(table).queryByRole("columnheader", { name: DIRECTORY_COLUMN_PLAN })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: DIRECTORY_BILLING_FILTER_LABEL })).toBeNull();
+    expect(screen.queryByRole("button", { name: /read-only/ })).toBeNull();
+  });
 });

@@ -14,11 +14,20 @@ import {
 
 import { useAuthState } from "./auth-state.js";
 import { kindLabel } from "./community-data.js";
+import { formatDate } from "./dates.js";
 import { useFocusHeading } from "./focus.js";
 import { usePageTitle } from "./page-title.js";
 import {
   DIRECTORY_ACTIVE_LABEL,
+  DIRECTORY_BILLING_FILTER_ALL,
+  DIRECTORY_BILLING_FILTER_LABEL,
+  DIRECTORY_BILLING_FILTER_STATES,
+  DIRECTORY_BILLING_LABELS,
+  DIRECTORY_BILLING_NOT_SET_UP,
+  DIRECTORY_COLUMN_BILLING,
   DIRECTORY_COLUMN_COMMUNITIES,
+  DIRECTORY_COLUMN_CREATED,
+  DIRECTORY_COLUMN_PLAN,
   DIRECTORY_COLUMN_KIND,
   DIRECTORY_COLUMN_ORGANISATION,
   DIRECTORY_COLUMN_REGION,
@@ -28,12 +37,15 @@ import {
   DIRECTORY_FORBIDDEN_MESSAGE,
   DIRECTORY_INTRO_MESSAGE,
   directoryListHeading,
+  directoryPlanText,
+  directoryReadOnlyCount,
   DIRECTORY_HEADING,
   DIRECTORY_LOAD_ERROR_MESSAGE,
   DIRECTORY_LOADING_MESSAGE,
   DIRECTORY_NEW_COMMUNITY_LABEL,
   DIRECTORY_NO_MATCH_MESSAGE,
   DIRECTORY_NO_NAME_MESSAGE,
+  DIRECTORY_NOT_RECORDED,
   DIRECTORY_SEARCH_LABEL,
   DIRECTORY_SEARCH_PLACEHOLDER,
   DIRECTORY_STAT_COMMUNITIES_LABEL,
@@ -61,12 +73,22 @@ export type DirectoryCommunity = {
   suspended: boolean;
 };
 
+export type DirectoryBilling = {
+  state: string;
+  planLookupKey: string | null;
+  quantity: number | null;
+};
+
 export type DirectoryOrganisation = {
   id: string;
   slug: string;
   name: string | null;
   kind: string;
   region: string;
+  // Null (or missing from an older answer) for an organisation with no recorded creation date.
+  createdAt?: string | null;
+  // Only in the answer for an operator who holds `ops.billing.view`. Null: no billing account.
+  billing?: DirectoryBilling | null;
   communities: DirectoryCommunity[];
 };
 
@@ -90,6 +112,20 @@ export function isDirectoryResponse(value: unknown): value is DirectoryData {
     if (org.name !== null && typeof org.name !== "string") return false;
     if (typeof org.kind !== "string") return false;
     if (typeof org.region !== "string") return false;
+    if (
+      org.createdAt !== undefined &&
+      org.createdAt !== null &&
+      typeof org.createdAt !== "string"
+    ) {
+      return false;
+    }
+    if (org.billing !== undefined && org.billing !== null) {
+      const billing = org.billing;
+      if (!isObject(billing)) return false;
+      if (typeof billing.state !== "string") return false;
+      if (billing.planLookupKey !== null && typeof billing.planLookupKey !== "string") return false;
+      if (billing.quantity !== null && typeof billing.quantity !== "number") return false;
+    }
     if (!Array.isArray(org.communities)) return false;
     for (const comm of org.communities) {
       if (!isObject(comm)) return false;
@@ -117,7 +153,7 @@ type DirectoryState =
 export function Directory({ sessionClient: propSessionClient }: DirectoryProps = {}) {
   const auth = useAuthState();
   const sessionClient = propSessionClient ?? auth.sessionClient;
-  const { ended, communityCaps } = auth;
+  const { ended, communityCaps, canViewBilling } = auth;
   const navigate = useNavigate();
   usePageTitle(DIRECTORY_HEADING);
   useFocusHeading();
@@ -126,6 +162,7 @@ export function Directory({ sessionClient: propSessionClient }: DirectoryProps =
   const [typeFilter, setTypeFilter] = useState("");
   const [suspendedOnly, setSuspendedOnly] = useState(false);
   const [search, setSearch] = useState("");
+  const [billingFilter, setBillingFilter] = useState("");
 
   const loadDirectory = useCallback(async () => {
     if (!sessionClient) {
@@ -190,6 +227,9 @@ export function Directory({ sessionClient: propSessionClient }: DirectoryProps =
           onSuspendedOnly={setSuspendedOnly}
           search={search}
           onSearch={setSearch}
+          showBilling={canViewBilling === true}
+          billingFilter={billingFilter}
+          onBillingFilter={setBillingFilter}
           canCreate={communityCaps?.create === true}
           onCreate={() => void navigate("/communities/new")}
         />
@@ -206,6 +246,11 @@ type LoadedProps = {
   onSuspendedOnly: (value: boolean) => void;
   search: string;
   onSearch: (value: string) => void;
+  // Whether the operator holds `ops.billing.view`: the Billing and Plan columns, the Billing filter
+  // and the read-only count are shown only then.
+  showBilling: boolean;
+  billingFilter: string;
+  onBillingFilter: (value: string) => void;
   canCreate: boolean;
   onCreate: () => void;
 };
@@ -218,6 +263,9 @@ function LoadedDirectory({
   onSuspendedOnly,
   search,
   onSearch,
+  showBilling,
+  billingFilter,
+  onBillingFilter,
   canCreate,
   onCreate,
 }: LoadedProps) {
@@ -233,6 +281,11 @@ function LoadedDirectory({
     }
   }
   const needle = search.trim().toLowerCase();
+  // An organisation with no billing account is "Not set up", the same as one with no subscription.
+  const billingStateOf = (org: DirectoryOrganisation): string => org.billing?.state ?? "none";
+  const readOnlyCount = showBilling
+    ? data.organisations.filter((org) => billingStateOf(org) === "read_only").length
+    : 0;
   const rows = data.organisations
     .filter(
       (org) =>
@@ -240,6 +293,7 @@ function LoadedDirectory({
         (org.name ?? "").toLowerCase().includes(needle) ||
         org.slug.toLowerCase().includes(needle),
     )
+    .filter((org) => !showBilling || billingFilter === "" || billingStateOf(org) === billingFilter)
     .map((org) => ({
       org,
       communities: org.communities.filter(
@@ -280,6 +334,17 @@ function LoadedDirectory({
       </div>
       {data.truncated && (
         <p className="text-sm text-muted-foreground">{DIRECTORY_TRUNCATED_MESSAGE}</p>
+      )}
+      {readOnlyCount > 0 && (
+        <p className="m-0 text-sm">
+          <button
+            type="button"
+            className="font-medium text-destructive underline"
+            onClick={() => onBillingFilter("read_only")}
+          >
+            {directoryReadOnlyCount(readOnlyCount)}
+          </button>
+        </p>
       )}
       {data.organisations.length === 0 ? (
         <div className="rounded-lg border border-border bg-card">
@@ -328,6 +393,22 @@ function LoadedDirectory({
                 ))}
               </Select>
             </div>
+            {showBilling && (
+              <div className="w-full sm:w-44">
+                <Select
+                  aria-label={DIRECTORY_BILLING_FILTER_LABEL}
+                  value={billingFilter}
+                  onChange={(e) => onBillingFilter(e.target.value)}
+                >
+                  <option value="">{DIRECTORY_BILLING_FILTER_ALL}</option>
+                  {DIRECTORY_BILLING_FILTER_STATES.map((state) => (
+                    <option key={state} value={state}>
+                      {DIRECTORY_BILLING_LABELS[state]}
+                    </option>
+                  ))}
+                </Select>
+              </div>
+            )}
             <div className="w-full sm:w-44">
               <Select
                 aria-label={DIRECTORY_STATUS_FILTER_LABEL}
@@ -366,6 +447,19 @@ function LoadedDirectory({
                     </th>
                     <th scope="col" className="px-4 py-2 font-semibold">
                       {DIRECTORY_COLUMN_STATUS}
+                    </th>
+                    {showBilling && (
+                      <>
+                        <th scope="col" className="px-4 py-2 font-semibold">
+                          {DIRECTORY_COLUMN_BILLING}
+                        </th>
+                        <th scope="col" className="px-4 py-2 font-semibold">
+                          {DIRECTORY_COLUMN_PLAN}
+                        </th>
+                      </>
+                    )}
+                    <th scope="col" className="px-4 py-2 font-semibold">
+                      {DIRECTORY_COLUMN_CREATED}
                     </th>
                   </tr>
                 </thead>
@@ -431,6 +525,35 @@ function LoadedDirectory({
                                   {DIRECTORY_ACTIVE_LABEL}
                                 </StatusBadge>
                               )}
+                            </td>
+                            {showBilling && (
+                              <>
+                                <td className="px-4 py-2 text-foreground">
+                                  <span className={hide}>
+                                    {org.billing === undefined || org.billing === null
+                                      ? DIRECTORY_BILLING_NOT_SET_UP
+                                      : (DIRECTORY_BILLING_LABELS[org.billing.state] ??
+                                        org.billing.state)}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-2 text-foreground">
+                                  <span className={hide}>
+                                    {org.billing === undefined || org.billing === null
+                                      ? ""
+                                      : directoryPlanText(
+                                          org.billing.planLookupKey,
+                                          org.billing.quantity,
+                                        )}
+                                  </span>
+                                </td>
+                              </>
+                            )}
+                            <td className="px-4 py-2 text-foreground">
+                              <span className={hide}>
+                                {org.createdAt === undefined || org.createdAt === null
+                                  ? DIRECTORY_NOT_RECORDED
+                                  : formatDate(org.createdAt, DIRECTORY_NOT_RECORDED)}
+                              </span>
                             </td>
                           </tr>
                         );

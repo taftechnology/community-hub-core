@@ -1,6 +1,6 @@
 import type { Sql } from "postgres";
 
-import type { BillingMode } from "../domain/state.js";
+import { deriveState, type BillingMode, type BillingState } from "../domain/state.js";
 
 export type LinkSubscriptionResult = "linked" | "duplicate" | "invoiced" | "missing";
 
@@ -90,6 +90,55 @@ export async function readAccount(
     return null;
   }
   return toBillingAccount(rows[0]);
+}
+
+// What the ops Directory shows for each organisation: the derived billing state, the plan and the
+// number of communities billed for. Read for many organisations in one query, by ID. An
+// organisation with no billing account is absent from the map.
+export interface BillingSummary {
+  readonly state: BillingState;
+  readonly planLookupKey: string | null;
+  readonly quantity: number | null;
+}
+
+export async function readBillingSummaries(
+  sql: Sql,
+  organisationIds: readonly string[],
+  now: Date,
+): Promise<Map<string, BillingSummary>> {
+  const summaries = new Map<string, BillingSummary>();
+  if (organisationIds.length === 0) {
+    return summaries;
+  }
+  const rows = await sql<BillingAccountRow[]>`
+    select
+      organisation_id,
+      mode,
+      stripe_customer_id,
+      stripe_subscription_id,
+      stripe_status,
+      plan_lookup_key,
+      quantity,
+      current_period_end,
+      trial_end,
+      trial_used_at,
+      unpaid_since,
+      grace_until,
+      tax_rate_id,
+      synced_at,
+      stripe_schedule_id
+    from platform.billing_accounts
+    where organisation_id = any(${organisationIds as string[]}::uuid[])
+  `;
+  for (const row of rows) {
+    const account = toBillingAccount(row);
+    summaries.set(account.organisationId, {
+      state: deriveState(account, now),
+      planLookupKey: account.planLookupKey,
+      quantity: account.quantity,
+    });
+  }
+  return summaries;
 }
 
 export async function findBySubscription(

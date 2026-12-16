@@ -13,6 +13,7 @@ import {
   linkSubscription,
   markSetupFeePaid,
   readAccount,
+  readBillingSummaries,
   setAccountTaxRate,
   setMode,
 } from "./accounts.js";
@@ -437,5 +438,52 @@ describe("accounts repository integration", () => {
     const byOrg = new Map(rows.map((r) => [r.organisation_id, r.setup_fee_paid_at]));
     expect(byOrg.get(orgA)).not.toBeNull();
     expect(byOrg.get(orgB)).toBeNull();
+  });
+  it("readBillingSummaries gives the derived state, plan and quantity of many organisations in one read", async () => {
+    const now = new Date("2026-12-10T00:00:00.000Z");
+    const paying = await createTestOrg(platformSql);
+    const readOnly = await createTestOrg(platformSql);
+    const grace = await createTestOrg(platformSql);
+    const invoiced = await createTestOrg(platformSql);
+    const noSubscription = await createTestOrg(platformSql);
+    const noAccount = await createTestOrg(platformSql);
+
+    for (const [orgId, status, graceUntil] of [
+      [paying, "active", null],
+      [readOnly, "canceled", null],
+      [grace, "unpaid", new Date("2026-12-20T00:00:00.000Z")],
+    ] as const) {
+      await setMode(platformSql, orgId, "self_serve");
+      await linkSubscription(platformSql, orgId, token("cus"), token("sub"), status);
+      await platformSql`
+        update platform.billing_accounts
+        set plan_lookup_key = 'starter_monthly', quantity = 3, grace_until = ${graceUntil}
+        where organisation_id = ${orgId}::uuid
+      `;
+    }
+    await setMode(platformSql, invoiced, "invoiced");
+    await setMode(platformSql, noSubscription, "self_serve");
+
+    const summaries = await readBillingSummaries(
+      platformSql,
+      [paying, readOnly, grace, invoiced, noSubscription, noAccount],
+      now,
+    );
+    expect(summaries.get(paying)).toEqual({
+      state: "ok",
+      planLookupKey: "starter_monthly",
+      quantity: 3,
+    });
+    expect(summaries.get(readOnly)?.state).toBe("read_only");
+    expect(summaries.get(grace)?.state).toBe("grace");
+    expect(summaries.get(invoiced)).toEqual({
+      state: "invoiced",
+      planLookupKey: null,
+      quantity: null,
+    });
+    expect(summaries.get(noSubscription)?.state).toBe("none");
+    // No account: absent, so the console says "Not set up".
+    expect(summaries.has(noAccount)).toBe(false);
+    expect(await readBillingSummaries(platformSql, [], now)).toEqual(new Map());
   });
 });

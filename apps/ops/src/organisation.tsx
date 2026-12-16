@@ -33,6 +33,7 @@ import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
 import { usePageTitle } from "./page-title.js";
 import {
+  DIRECTORY_NOT_RECORDED,
   ALREADY_SUSPENDED_MESSAGE,
   AUDIT_FAILED_NOTE,
   BAD_REQUEST_MESSAGE,
@@ -74,6 +75,7 @@ import {
   ORGANISATION_SAVE_LABEL,
   ORGANISATION_TERM_ID,
   ORGANISATION_TERM_KIND,
+  ORGANISATION_TERM_CREATED,
   ORGANISATION_TERM_REGION,
   ORGANISATION_TERM_SLUG,
   PACK_UNKNOWN_MESSAGE,
@@ -363,6 +365,13 @@ function Loaded({
               },
               { term: ORGANISATION_TERM_KIND, value: kindLabel(detail.kind) },
               { term: ORGANISATION_TERM_REGION, value: detail.region },
+              {
+                term: ORGANISATION_TERM_CREATED,
+                value:
+                  detail.createdAt === undefined || detail.createdAt === null
+                    ? DIRECTORY_NOT_RECORDED
+                    : formatDate(detail.createdAt, DIRECTORY_NOT_RECORDED),
+              },
             ]}
           />
         </Panel>

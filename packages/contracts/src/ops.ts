@@ -123,12 +123,34 @@ export const directoryCommunitySchema = z.strictObject({
   suspended: z.boolean(),
 });
 
+// The billing summary of one organisation, the derived billing state with the plan and the number
+// of communities it is billed for. Sent only to an operator who holds `ops.billing.view`.
+export const BILLING_STATE_KEYS = [
+  "invoiced",
+  "none",
+  "ok",
+  "retrying",
+  "grace",
+  "read_only",
+] as const;
+export const directoryBillingSchema = z.strictObject({
+  state: z.enum(BILLING_STATE_KEYS),
+  planLookupKey: z.string().nullable(),
+  quantity: z.number().int().nullable(),
+});
+export type DirectoryBilling = z.infer<typeof directoryBillingSchema>;
+
 export const directoryOrganisationSchema = z.strictObject({
   id: z.string(),
   slug: z.string(),
   name: z.string().nullable(),
   kind: z.string(),
   region: z.string(),
+  // An ISO 8601 time, or null for an organisation that existed before creation dates were kept.
+  createdAt: z.string().nullable(),
+  // Present only for an operator who holds `ops.billing.view`: absent for everyone else. Null when
+  // the organisation has no billing account.
+  billing: directoryBillingSchema.nullable().optional(),
   communities: z.array(directoryCommunitySchema),
 });
 
@@ -264,6 +286,8 @@ export const opsOrganisationDetailResponse = z.strictObject({
   name: z.string().nullable(),
   kind: z.string(),
   region: z.string(),
+  // An ISO 8601 time, or null for an organisation that existed before creation dates were kept.
+  createdAt: z.string().nullable(),
   communities: z.array(opsOrganisationDetailCommunitySchema),
   billingCollection: opsBillingCollectionSchema.nullable(),
 });
