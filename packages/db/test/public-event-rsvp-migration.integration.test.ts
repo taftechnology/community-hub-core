@@ -84,6 +84,7 @@ async function seedScope(sql: Sql, scope: Scope): Promise<void> {
   await sql`
     insert into platform.organisations (id, slug, region, kind)
     values (${scope.orgId}, ${`org-${scope.orgId}`}, 'au', 'implicit')
+    on conflict (id) do nothing
   `;
   await sql`
     insert into platform.communities (id, organisation_id, slug, region)
@@ -324,6 +325,33 @@ describe("public event RSVP migration 0047", () => {
     await insertForm(sql, scope, { slug: "staff-two" });
   });
 
+  // Pin 2 (the index half)
+  it("pin 2: the system_key unique index is per organisation and community", async () => {
+    const defs = await sql<{ indexdef: string }[]>`
+      select indexdef from pg_indexes
+      where schemaname = 'app' and indexname = 'forms_system_key_unique'
+    `;
+    expect(defs).toHaveLength(1);
+    expect(defs[0]?.indexdef).toContain("UNIQUE INDEX");
+    expect(defs[0]?.indexdef).toContain("(org_id, community_id, system_key)");
+
+    const sibling: Scope = { orgId: scope.orgId, communityId: newId() };
+    const otherOrg: Scope = { orgId: newId(), communityId: newId() };
+    await sql.unsafe("reset role");
+    await seedScope(sql, sibling);
+    await seedScope(sql, otherOrg);
+    const system = (slug: string) => ({
+      slug,
+      systemKey: "event_rsvp",
+      createdBy: null,
+      viaColumns: true as const,
+    });
+    await insertForm(sql, sibling, system("system-event-rsvp"));
+    await insertForm(sql, otherOrg, system("system-event-rsvp"));
+    const twice = await failureOf(() => insertForm(sql, sibling, system("system-event-rsvp-b")));
+    expect(twice.constraint_name).toBe("forms_system_key_unique");
+  });
+
   // Pin 2 (the guard half): a second database holds a form with the reserved slug.
   it("pin 2: 0047 refuses to apply while a form holds the slug system-event-rsvp", async () => {
     const guardDb = await freshDatabase(runtime.directUrl);
@@ -331,24 +359,51 @@ describe("public event RSVP migration 0047", () => {
     const guardFolder = journalFolder(46);
     try {
       await applyMigrations({ sql: guardSql, folder: guardFolder, table: "__drizzle_migrations" });
-      const guardScope: Scope = { orgId: newId(), communityId: newId() };
-      await seedScope(guardSql, guardScope);
-      await insertForm(guardSql, guardScope, { slug: SYSTEM_SLUG });
-
-      await guardSql.unsafe("reset role");
-      cpSync(DRIZZLE, guardFolder, { recursive: true });
-      let caught: unknown = null;
-      try {
-        await applyMigrations({
-          sql: guardSql,
-          folder: guardFolder,
-          table: "__drizzle_migrations",
-        });
-      } catch (error) {
-        caught = error;
+      // Two organisations with two communities each. The guard's loop has no ORDER BY, so the
+      // clash is placed in every community in turn: a guard that looks at one community only
+      // misses it in at least three of the four cases.
+      const orgOne = newId();
+      const orgTwo = newId();
+      const guardScopes: Scope[] = [
+        { orgId: orgOne, communityId: newId() },
+        { orgId: orgOne, communityId: newId() },
+        { orgId: orgTwo, communityId: newId() },
+        { orgId: orgTwo, communityId: newId() },
+      ];
+      for (const guardScope of guardScopes) {
+        await seedScope(guardSql, guardScope);
       }
-      expect(caught, "0047 was expected to refuse").not.toBeNull();
-      expect(findPostgresError(caught)?.message).toContain(SYSTEM_SLUG);
+      const removeClash = async (guardScope: Scope): Promise<void> => {
+        await guardSql.begin(async (tx) => {
+          await tx.unsafe("set role migrator");
+          await tx`select set_config('app.org_id', ${guardScope.orgId}, true)`;
+          await tx`select set_config('app.community_id', ${guardScope.communityId}, true)`;
+          await tx`delete from app.forms where slug = ${SYSTEM_SLUG}`;
+        });
+        await guardSql.unsafe("reset role");
+      };
+
+      cpSync(DRIZZLE, guardFolder, { recursive: true });
+      for (const [position, guardScope] of guardScopes.entries()) {
+        await insertForm(guardSql, guardScope, { slug: SYSTEM_SLUG });
+        await guardSql.unsafe("reset role");
+        let caught: unknown = null;
+        try {
+          await applyMigrations({
+            sql: guardSql,
+            folder: guardFolder,
+            table: "__drizzle_migrations",
+          });
+        } catch (error) {
+          caught = error;
+        }
+        expect(
+          caught,
+          `0047 was expected to refuse with the clash in community ${position}`,
+        ).not.toBeNull();
+        expect(findPostgresError(caught)?.message).toContain(SYSTEM_SLUG);
+        await removeClash(guardScope);
+      }
 
       // Nothing was half applied.
       const columns = await guardSql<{ n: string }[]>`
@@ -358,13 +413,6 @@ describe("public event RSVP migration 0047", () => {
       expect(columns).toEqual([{ n: "0" }]);
 
       // Positive control: with the clash removed, the same folder applies.
-      await guardSql.begin(async (tx) => {
-        await tx.unsafe("set role migrator");
-        await tx`select set_config('app.org_id', ${guardScope.orgId}, true)`;
-        await tx`select set_config('app.community_id', ${guardScope.communityId}, true)`;
-        await tx`delete from app.forms where slug = ${SYSTEM_SLUG}`;
-      });
-      await guardSql.unsafe("reset role");
       const report = await applyMigrations({
         sql: guardSql,
         folder: guardFolder,
