@@ -10,6 +10,7 @@ import {
   publicEventRsvpResponse,
   publicEventRsvpUnavailable,
 } from "@community-hub/contracts/events-public";
+import type { KmsPort } from "@community-hub/crypto";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -17,6 +18,7 @@ import {
   createPlaintextDirectSql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
+import { SEAL_LABELS } from "@community-hub/forms";
 import { RSVP_LIMIT } from "@community-hub/engagement";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import {
@@ -40,6 +42,7 @@ import {
   type EventsPublicHooks,
 } from "./events-public-routes.js";
 import { createFormSealer } from "./forms-sealer.js";
+import { KmsUnavailable } from "./kms/aws-kms-adapter.js";
 import { PUBLIC_EVENT_RSVP } from "./gate.js";
 import { startServer } from "./server.js";
 import {
@@ -105,13 +108,36 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
     offsetMs: 0,
     /** Set by a test that watches the order inside the write transaction. */
     onKeySession: undefined as (() => Promise<void>) | undefined,
+    /** The per-form cap the enquiry repository is built with (undefined: production). */
+    maxPerForm: undefined as number | undefined,
+    /** Key service calls made since the last reset, and the call number from which all fail. */
+    kmsCalls: 0,
+    kmsFailFrom: undefined as number | undefined,
+    /** Counts `contactIndexes` calls: the first step of any contact lookup. */
+    contactLookups: 0,
   };
+  const flakyKms: KmsPort = {
+    generateDataKey: (keyId, context) => {
+      tickKms();
+      return kms.generateDataKey(keyId, context);
+    },
+    decrypt: (keyId, blob, context) => {
+      tickKms();
+      return kms.decrypt(keyId, blob, context);
+    },
+  };
+  function tickKms(): void {
+    state.kmsCalls += 1;
+    if (state.kmsFailFrom !== undefined && state.kmsCalls >= state.kmsFailFrom) {
+      throw new KmsUnavailable();
+    }
+  }
   const logs: { message: string; fields: unknown }[] = [];
   const clock = () => new Date(CLOCK.getTime() + state.offsetMs);
   let counter = 0;
 
   const deps = (): EventsPublicDeps => {
-    const realSealer = createFormSealer({ kms: () => kms, keyArn: arn() });
+    const realSealer = createFormSealer({ kms: () => flakyKms, keyArn: arn() });
     return {
       checkout: async (role, run) => run((role === "platform" ? platform : app) as never),
       now: clock,
@@ -128,12 +154,18 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
         async openOrCreate(tx) {
           const session = await realSealer.openOrCreate(tx);
           await state.onKeySession?.();
-          return session;
+          return {
+            ...session,
+            contactIndexes: (input) => {
+              state.contactLookups += 1;
+              return session.contactIndexes(input);
+            },
+          };
         },
         openExisting: (tx) => realSealer.openExisting(tx),
       },
       people: createEventRsvpPeoplePort({ kms, keyArn: arn() }),
-      kms: () => kms,
+      kms: () => flakyKms,
       keyArn: arn(),
       get limits() {
         return state.limits;
@@ -155,6 +187,7 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
         submissions: createSubmissionsRepository({
           sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
           clock: { now: clock },
+          ...(state.maxPerForm === undefined ? {} : { maxPerForm: state.maxPerForm }),
         }),
       }),
     };
@@ -354,11 +387,13 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
       has_answers: boolean;
       has_child_answers: boolean;
       has_email_bidx: boolean;
+      has_phone_bidx: boolean;
       has_key: boolean;
     }>(
       `select s.id::text as id, s.is_minor, s.person_id::text as person_id,
               s.answers is not null as has_answers, s.child_answers is not null as has_child_answers,
               s.submitter_email_bidx is not null as has_email_bidx,
+              s.submitter_phone_bidx is not null as has_phone_bidx,
               exists (select 1 from app.form_submission_keys k where k.submission_id = s.id) as has_key
        from app.form_submissions s
        where s.org_id = $1::uuid and s.community_id = $2::uuid order by s.submitted_at, s.id`,
@@ -409,9 +444,32 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
     );
   }
 
+  /** The enquiry's sealed answers, opened with the community key. */
+  async function openAnswers(scope: Scope, submissionId: string): Promise<Record<string, unknown>> {
+    return inScope(scope, async (tx) => {
+      const stored = await tx<{ answers: Uint8Array }[]>`
+        select answers from app.form_submissions where id = ${submissionId}::uuid
+      `;
+      const session = await createFormSealer({ kms: () => kms, keyArn: arn() }).openOrCreate(tx);
+      const text = await session.open({
+        label: SEAL_LABELS.answers,
+        rowId: submissionId,
+        bytes: new Uint8Array(stored[0]?.answers ?? []),
+      });
+      return JSON.parse(text) as Record<string, unknown>;
+    });
+  }
+
   const personsOf = (scope: Scope) =>
-    rows<{ id: string; source: string; is_minor: boolean }>(
-      `select id::text as id, source, is_minor from app.persons
+    rows<{
+      id: string;
+      source: string;
+      is_minor: boolean;
+      has_email: boolean;
+      has_phone: boolean;
+    }>(
+      `select id::text as id, source, is_minor, email_bidx is not null as has_email,
+              phone_bidx is not null as has_phone from app.persons
        where org_id = $1::uuid and community_id = $2::uuid order by created_at, id`,
       [scope.orgId, scope.communityId],
     );
@@ -452,6 +510,10 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
     state.validate = undefined;
     state.offsetMs = 0;
     state.onKeySession = undefined;
+    state.maxPerForm = undefined;
+    state.kmsCalls = 0;
+    state.kmsFailFrom = undefined;
+    state.contactLookups = 0;
     logs.length = 0;
   };
 
@@ -1095,6 +1157,217 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
     const answer = await post(bodyFor({ scope: world.scope, event }));
     expect(answer.status).toBe(200);
     expect(await count("event_rsvps", world.scope)).toBe(1);
+  });
+
+  // ---- Review fixes (amendment A4) -------------------------------------------------------------
+
+  it("pin 57: an email the people rules refuse never links, even when the phone matches a contact", async () => {
+    reset();
+    const world = await newWorld("badmail");
+    const known = await addAdult(world.scope, { phone: "0491 570 141" });
+    const answer = await post(
+      bodyFor(world, { email: "o'brien@example.org", phone: "0491 570 141" }),
+    );
+    expect(answer.status).toBe(200);
+    expect(answer.text).toBe(JSON.stringify({ ok: true }));
+    await noLinkRow(world, 1);
+    expect((await personsOf(world.scope)).map((p) => p.id)).toEqual([known]);
+  });
+
+  it("pin 58: a key service failure at the first call is the fixed 503 for an adult and a child, and leaves nothing", async () => {
+    reset();
+    const world = await newWorld("kmsdown");
+    await addAdult(world.scope, { email: visitorEmail() });
+    const before = await snap(world.scope);
+    state.kmsFailFrom = 1;
+    const adult = await post(bodyFor(world));
+    const child = await post(bodyFor(world, { under_18: true }));
+    state.kmsFailFrom = undefined;
+    for (const answer of [adult, child]) {
+      expect(answer.status).toBe(503);
+      expect(answer.text).toBe(JSON.stringify({ error: "unavailable" }));
+    }
+    expect(await snap(world.scope)).toEqual(before);
+    expect(JSON.stringify(logs)).not.toContain("kms_failed");
+  });
+
+  it("pin 58: a key service failure at the second call (a new contact) is the same 503, and a known contact needs no second call", async () => {
+    reset();
+    const world = await newWorld("kmssecond");
+    const typed = visitorEmail();
+    await addAdult(world.scope, { email: typed });
+    const before = await snap(world.scope);
+    state.kmsFailFrom = 2;
+    state.kmsCalls = 0;
+    const fresh = await post(bodyFor(world));
+    // The count is per request: the second call of each request is the one that fails.
+    state.kmsCalls = 0;
+    const known = await post(bodyFor(world, { email: typed }));
+    state.kmsFailFrom = undefined;
+    expect(fresh.status).toBe(503);
+    expect(fresh.text).toBe(JSON.stringify({ error: "unavailable" }));
+    expect(known.status).toBe(200);
+    // Only the known contact's RSVP and enquiry were written; the new visitor left nothing.
+    const after = await snap(world.scope);
+    expect(after.persons).toBe(before.persons);
+    expect(after.rsvps).toBe(before.rsvps + 1);
+    expect(after.submissions).toBe(before.submissions + 1);
+    expect(JSON.stringify(logs)).not.toContain("kms_failed");
+  });
+
+  it("pin 59: the write holds the event row lock, and the last seat goes to one caller", async () => {
+    reset();
+    const world = await newWorld("lockheld");
+    let probe: string | undefined;
+    state.hooks = {
+      beforeSystemFormInsert: async () => {
+        probe = await direct
+          .begin(async (other) => {
+            await other.unsafe("select 1 from app.events where id = $1::uuid for update nowait", [
+              world.event,
+            ]);
+            return "free";
+          })
+          .catch((error: { code?: string }) => error.code ?? "other");
+      },
+    };
+    expect((await post(bodyFor(world))).status).toBe(200);
+    state.hooks = {};
+    expect(probe).toBe("55P03");
+    // Eight callers for two seats, on real connections.
+    const race = await newWorld("lastseat", { capacity: 2 });
+    const answers = await Promise.all(Array.from({ length: 8 }, () => post(bodyFor(race))));
+    expect(answers.map((a) => a.status).sort()).toEqual([200, 200, 409, 409, 409, 409, 409, 409]);
+    expect(await count("event_rsvps", race.scope)).toBe(2);
+  });
+
+  it("pin 60: the enquiry is exempt from the per-form cap", async () => {
+    reset();
+    const world = await newWorld("capexempt");
+    state.maxPerForm = 1;
+    const first = await post(bodyFor(world));
+    const second = await post(bodyFor(world));
+    const child = await post(bodyFor(world, { under_18: true }));
+    state.maxPerForm = undefined;
+    expect([first.status, second.status, child.status]).toEqual([200, 200, 200]);
+    expect(await count("form_submissions", world.scope)).toBe(3);
+  });
+
+  it("pin 61: the ceiling counts the last 24 hours, and no contact is looked up before it", async () => {
+    reset();
+    const world = await newWorld("window");
+    state.limits = { dailyCeiling: 2 };
+    expect((await post(bodyFor(world))).status).toBe(200);
+    expect((await post(bodyFor(world))).status).toBe(200);
+    state.contactLookups = 0;
+    for (const hours of [2, 12, 23]) {
+      state.offsetMs = hours * 3_600_000;
+      for (const over of [{}, { under_18: true }, { name: "Mononym" }]) {
+        expect((await post(bodyFor(world, over))).status, `${hours} hours`).toBe(503);
+      }
+    }
+    // Refused callers never reached the contact indexes, which any lookup starts with.
+    expect(state.contactLookups).toBe(0);
+    state.offsetMs = 25 * 3_600_000;
+    expect((await post(bodyFor(world))).status).toBe(200);
+  });
+
+  it("pin 62: the enquiry holds the chosen status and both indexes, and a created contact holds the phone", async () => {
+    reset();
+    const world = await newWorld("stored");
+    const typed = visitorEmail();
+    const answer = await post(
+      bodyFor(world, {
+        email: typed,
+        phone: "0491 570 151",
+        status: "maybe",
+        name: "Zelda Fitzgerald",
+      }),
+    );
+    expect(answer.status).toBe(200);
+    const [submission] = await submissionsOf(world.scope);
+    expect(submission).toMatchObject({ has_email_bidx: true, has_phone_bidx: true });
+    const opened = await openAnswers(world.scope, submission?.id ?? "");
+    expect(opened).toEqual({
+      [EVENT_RSVP_FIELD_KEYS.name]: "Zelda Fitzgerald",
+      [EVENT_RSVP_FIELD_KEYS.email]: typed,
+      [EVENT_RSVP_FIELD_KEYS.phone]: "0491 570 151",
+      [EVENT_RSVP_FIELD_KEYS.status]: "maybe",
+      [EVENT_RSVP_FIELD_KEYS.eventId]: world.event,
+      [EVENT_RSVP_FIELD_KEYS.eventTitle]: "Parish Picnic",
+      [EVENT_RSVP_FIELD_KEYS.eventDate]: "2026-12-20",
+    });
+    const persons = await personsOf(world.scope);
+    expect(persons).toHaveLength(1);
+    expect(persons[0]).toMatchObject({ has_email: true, has_phone: true });
+  });
+
+  it("pin 63: no typed value is logged on the full, ceiling, hidden-contact and unusable-name branches", async () => {
+    reset();
+    const typed = { ...SENTINEL_BODY() };
+    const full = await newWorld("sweepfull", { capacity: 1 });
+    expect((await post(bodyFor(full))).status).toBe(200);
+    expect((await post(bodyFor(full, typed))).status).toBe(409);
+    const ceiling = await newWorld("sweepceil");
+    state.limits = { dailyCeiling: 1 };
+    expect((await post(bodyFor(ceiling))).status).toBe(200);
+    expect((await post(bodyFor(ceiling, typed))).status).toBe(503);
+    state.limits = {};
+    const hidden = await newWorld("sweephidden");
+    await hide(hidden.scope, await addAdult(hidden.scope, { email: SENTINEL.email }));
+    expect((await post(bodyFor(hidden, typed))).status).toBe(200);
+    const odd = await newWorld("sweepodd");
+    const longName = `${SENTINEL.given.repeat(10)} ${SENTINEL.family}`;
+    expect((await post(bodyFor(odd, { ...typed, name: longName }))).status).toBe(200);
+    const text = JSON.stringify(logs);
+    for (const value of [
+      SENTINEL.given,
+      SENTINEL.family,
+      SENTINEL.email,
+      SENTINEL.phone,
+      SENTINEL.token,
+    ]) {
+      expect(text, value).not.toContain(value);
+    }
+  });
+
+  it("pin 64: a contact made and hidden between the lookup and the create gives an enquiry with no link", async () => {
+    reset();
+    const world = await newWorld("racedeleted");
+    // The community's keys exist, so a second connection can make a contact at once.
+    await addAdult(world.scope, { email: visitorEmail() });
+    const typed = visitorEmail();
+    state.hooks = {
+      beforeContactCreate: async () => {
+        const rival = await addAdult(world.scope, { email: typed });
+        await hide(world.scope, rival);
+      },
+    };
+    const answer = await post(bodyFor(world, { email: typed }));
+    state.hooks = {};
+    expect(answer.status).toBe(200);
+    expect(answer.text).toBe(JSON.stringify({ ok: true }));
+    expect(await rsvpRows(world.scope)).toEqual([]);
+    const [submission] = await submissionsOf(world.scope);
+    expect(submission?.person_id).toBeNull();
+    expect((await auditRows(world.scope)).map((a) => a.action)).toEqual([
+      "engagement.event.rsvp_unlinked",
+    ]);
+  });
+
+  it("pin 65: a name of blank-looking characters creates no contact", async () => {
+    reset();
+    const world = await newWorld("blanklook");
+    const blanks = ["\u3164", "\u2800", "\u034f", "\ufe0f", "\u{e0041}", "\u00ad", "\u180e"];
+    for (const blank of blanks) {
+      for (const name of [`${blank} ${blank}`, `Alpha ${blank}`, `${blank} Alpha`]) {
+        const answer = await post(bodyFor(world, { name }));
+        expect(answer.status, JSON.stringify(name)).toBe(200);
+      }
+    }
+    expect(await count("persons", world.scope)).toBe(0);
+    expect(await count("event_rsvps", world.scope)).toBe(0);
+    expect(await count("form_submissions", world.scope)).toBe(blanks.length * 3);
   });
 
   // ---- The sweep ------------------------------------------------------------------------------

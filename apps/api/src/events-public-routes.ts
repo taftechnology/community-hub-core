@@ -64,6 +64,7 @@ import {
   type PublicConfig,
   type TargetTracer,
 } from "./public-submit-kit.js";
+import { KmsUnavailable } from "./kms/aws-kms-adapter.js";
 import type { TurnstileVerifier } from "./turnstile.js";
 
 const RSVP_ADDED = "engagement.event.rsvp_added";
@@ -162,8 +163,12 @@ function invalidFieldsOf(error: FormsError): PublicRsvpFieldName[] {
   return PUBLIC_RSVP_FIELD_NAMES.filter((name) => named.has(name));
 }
 
-/** Controls, format characters (zero-width, bidi), separators and unpaired surrogates. */
-const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Z}]/gu;
+/**
+ * Controls, format characters (zero-width, bidi), separators, unpaired surrogates, the characters
+ * Unicode marks as ignorable when displayed (the Hangul filler, the grapheme joiner, variation
+ * selectors) and the Braille blank, which draws nothing.
+ */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Cn}\p{Z}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 
 /**
  * The forms rule for a typed full name (`splitFullName`), and in addition both parts must still
@@ -260,7 +265,9 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
     const hooks = deps.hooks;
     const rsvpLimit = deps.limits?.rsvpLimit ?? RSVP_LIMIT;
     const dailyCeiling = deps.limits?.dailyCeiling ?? PUBLIC_RSVP_DAILY_CEILING;
-    // The key session opens before the event lock, so no KMS call happens while it is held.
+    // The key session opens before the event lock, so the community key is opened with no lock held.
+    // A new contact still makes one more key service call under the lock (the person's own field
+    // keys are derived in `createPerson`); a known contact makes none.
     const session = await deps.sealer.openOrCreate(tx);
     const event = await readOpenEventIn(tx, scope, {
       eventId: body.event,
@@ -332,7 +339,9 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
           return;
         }
         const contact = async (txc: AppTransaction): Promise<PublicRsvpContact> => {
-          if (!directory) {
+          // An email the people rules refuse has no index, and `decide` would then treat the visitor
+          // as having typed none and link by phone alone. The email is required here, so it never links.
+          if (!directory || indexes.emailBidx === null) {
             return { kind: "none" };
           }
           const email = indexes.emailBidx === null ? null : (checked.mapped.email ?? null);
@@ -362,8 +371,12 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
             );
           } catch (error) {
             // A name the people rules refuse (too long, a control character) is a name with no
-            // usable parts: an enquiry without a contact, not an error.
-            if (error instanceof PeopleError && error.code === "invalid_name") {
+            // usable parts, and a contact made and hidden since the lookup cannot be linked: an
+            // enquiry without a contact, not an error.
+            if (
+              error instanceof PeopleError &&
+              (error.code === "invalid_name" || error.code === "duplicate_deleted")
+            ) {
               return { kind: "none" };
             }
             throw error;
@@ -538,7 +551,12 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
         if (error instanceof FormsError && error.code === "invalid_answers") {
           return done(jsonAnswer(400, { error: "invalid", fields: invalidFieldsOf(error) }, cors));
         }
-        if (error instanceof FormsError && error.code === "unavailable") {
+        // The key service failed (any call of the write): recognised by the adapter's class, not
+        // its message. A database error is not this, and stays a 500.
+        if (
+          (error instanceof FormsError && error.code === "unavailable") ||
+          error instanceof KmsUnavailable
+        ) {
           return done(jsonAnswer(503, { error: "unavailable" }, cors));
         }
         deps.log("engagement.rsvp.failed", { errorClass: errorClassOf(error) });
