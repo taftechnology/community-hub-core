@@ -425,7 +425,7 @@ function LoadedDirectory({
               {DIRECTORY_NO_MATCH_MESSAGE}
             </p>
           ) : (
-            <div className="overflow-x-auto">
+            <div className="relative overflow-x-auto" data-testid="directory-scroll">
               <table className="w-full text-left text-sm">
                 <caption className="sr-only">{DIRECTORY_TABLE_CAPTION}</caption>
                 <thead className="border-b border-border text-[13px] font-semibold text-muted-foreground">

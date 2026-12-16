@@ -621,6 +621,19 @@ describe("Directory screen, billing and created date", () => {
     ],
   };
 
+  it("keeps the table inside a positioned, horizontally scrolling container so a phone page never overflows", async () => {
+    const deps = stubDeps({
+      "GET /v1/ops/me": adminMe,
+      "GET /v1/ops/directory": { status: 200, body: withBilling },
+    });
+    renderAt("#/", deps);
+    const table = await screen.findByRole("table");
+    const scroller = table.parentElement!;
+    expect(scroller.className).toContain("overflow-x-auto");
+    // The hidden caption is absolutely positioned: without a positioned scroller it spills out of it.
+    expect(scroller.className).toMatch(/(^|\s)relative(\s|$)/);
+  });
+
   it("shows Billing, Plan and Created to an operator who may view billing, and the read-only count", async () => {
     const deps = stubDeps({
       "GET /v1/ops/me": adminMe,
