@@ -79,12 +79,13 @@ function failedFields(issues: readonly { readonly path: readonly PropertyKey[] }
 }
 
 export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
-  const targetDeps = {
+  /** One clock read per request: the whole target step, `find` included, judges one instant. */
+  const targetDepsAt = (at: Date) => ({
     checkout: deps.checkout,
-    now: deps.now,
+    now: () => at,
     ...(deps.guardLog === undefined ? {} : { guardLog: deps.guardLog }),
     ...(deps.tracer === undefined ? {} : { tracer: deps.tracer }),
-  };
+  });
 
   function finish(response: Response): Response {
     // The pattern, never the path or the body: no id, name, address or token reaches a log.
@@ -134,7 +135,8 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
       // 7: the target, with the same steps whatever is wrong. `module.forms` is checked inside the
       // target read, and the event is read even when it is missing, so a community without Forms
       // does the same work as an unknown event.
-      const target = await resolvePublicTarget<OpenEvent>(targetDeps, {
+      const at = deps.now();
+      const target = await resolvePublicTarget<OpenEvent>(targetDepsAt(at), {
         communityId: body.community,
         origin: originValue,
         entitlement: EVENTS_PUBLIC_ENTITLEMENT,
@@ -143,12 +145,12 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
             tx,
             scope,
             EVENTS_PUBLIC_FORMS_ENTITLEMENT,
-            deps.now(),
+            at,
             deps.guardLog,
           );
           const event = await readOpenEventIn(tx, scope, {
             eventId: body.event,
-            now: deps.now(),
+            now: at,
             timeZone: DEFAULT_TIME_ZONE,
             forUpdate: false,
           });

@@ -21,7 +21,11 @@ import { createFormsRateLimiter, createOriginsRepository } from "@community-hub/
 import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { eventsPublicRoutes, type EventsPublicDeps } from "./events-public-routes.js";
+import {
+  RSVP_RATE_RULE,
+  eventsPublicRoutes,
+  type EventsPublicDeps,
+} from "./events-public-routes.js";
 import { PUBLIC_EVENT_RSVP } from "./gate.js";
 import { TARGET_STEPS, limiterHash, unavailable } from "./public-submit-kit.js";
 import { startServer } from "./server.js";
@@ -99,9 +103,12 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     turnstileSecret: "synthetic-secret-value" as string | undefined,
     tracer: undefined as TracerRecord[] | undefined,
     turnstileCalls: 0,
+    clock: () => CLOCK,
+    limiterClock: () => CLOCK,
   };
   const logs: { message: string; fields: unknown }[] = [];
-  const now = () => CLOCK;
+  const now = () => state.clock();
+  const limiterNow = () => state.limiterClock();
 
   const deps = (): EventsPublicDeps => ({
     checkout: async (role, run) => run((role === "platform" ? platform : app) as never),
@@ -123,7 +130,7 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     ports: (sql) => ({
       limiter: createFormsRateLimiter({
         sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
-        now,
+        now: limiterNow,
       }),
     }),
     tracer: {
@@ -630,6 +637,84 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     // Another community of the same address has its own bucket.
     const other = await newWorld("limit2");
     expect((await post(bodyFor(other), { origin: ORIGIN })).status).toBe(503);
+  });
+
+  it("pin 52: the limit holds across letter cases of the community id, in one bucket", async () => {
+    const world = await newWorld("case");
+    const lower = world.scope.communityId.toLowerCase();
+    const upper = lower.toUpperCase();
+    const mixed = lower.replace(/[a-f]/g, (c, i: number) => (i % 2 === 0 ? c.toUpperCase() : c));
+    const notOpen = (community: string) => bodyFor(world, { community, event: newId() });
+    for (let n = 1; n <= 10; n += 1) {
+      const answer = await post(notOpen(n % 2 === 0 ? upper : lower), { origin: ORIGIN });
+      expect(answer.status, `request ${n}`).toBe(404);
+    }
+    expect((await post(notOpen(upper), { origin: ORIGIN })).status).toBe(429);
+    expect((await post(notOpen(mixed), { origin: ORIGIN })).status).toBe(429);
+    expect((await post(notOpen(lower), { origin: ORIGIN })).status).toBe(429);
+    expect(await rowCount("public_rate_limits", world.scope)).toBe(1);
+  });
+
+  it("pin 53: the target step judges one instant, so the entitlement cache cannot expire between the two module checks", async () => {
+    const world = await newWorld("clock");
+    let reads = 0;
+    // Every read of the clock is a minute later than the one before: a second read inside one
+    // request would find the entitlement cache stale, and the transaction cannot refill it.
+    state.clock = () => new Date(CLOCK.getTime() + 60_000 * reads++);
+    try {
+      const answer = await post(bodyFor(world), { origin: ORIGIN });
+      expect(answer.status).toBe(503);
+      expect(reads).toBeGreaterThan(0);
+      expect(logs.filter((l) => l.message === "entitlement_guard_failed")).toEqual([]);
+    } finally {
+      state.clock = () => CLOCK;
+    }
+  });
+
+  it("pin 55: the event rule uses the Sydney day, not the UTC day", async () => {
+    const world = await newWorld("zone");
+    // 14:00 UTC on 14 December is 01:00 on 15 December in Sydney: an event that ends on the 14th
+    // has ended there, though it has not in UTC.
+    const ends14 = await seedEvent(world.scope, { startDate: "2026-12-14", endDate: "2026-12-14" });
+    const at = new Date("2026-12-14T14:00:00Z");
+    state.clock = () => at;
+    try {
+      expect((await post(bodyFor(world, { event: ends14 }), { origin: ORIGIN })).status).toBe(404);
+    } finally {
+      state.clock = () => CLOCK;
+    }
+    expect((await post(bodyFor(world, { event: ends14 }), { origin: ORIGIN })).status).toBe(503);
+  });
+
+  it("pin 55: the limiter window is sixty seconds", async () => {
+    expect(RSVP_RATE_RULE).toEqual({ name: "engagement.rsvp", windowSeconds: 60, limit: 10 });
+    const world = await newWorld("window");
+    state.limiterClock = () => new Date(CLOCK.getTime() + 30_500);
+    try {
+      await post(bodyFor(world), { origin: ORIGIN });
+    } finally {
+      state.limiterClock = () => CLOCK;
+    }
+    const rows = await direct<{ window_start: Date }[]>`
+      select window_start from app.public_rate_limits
+      where org_id = ${world.scope.orgId}::uuid and community_id = ${world.scope.communityId}::uuid
+    `;
+    expect(rows.map((r) => new Date(r.window_start).toISOString())).toEqual([CLOCK.toISOString()]);
+  });
+
+  it("pin 55: the 429 is the same for a known and an unknown event, headers and body", async () => {
+    const known = await newWorld("r429a");
+    const unknown = await newWorld("r429b");
+    const eleventh = async (world: World, event: string) => {
+      for (let n = 1; n <= 10; n += 1) {
+        await post(bodyFor(world, { event }), { origin: ORIGIN });
+      }
+      return post(bodyFor(world, { event }), { origin: ORIGIN });
+    };
+    const a = await eleventh(known, known.event);
+    const b = await eleventh(unknown, newId());
+    expect(a.status).toBe(429);
+    expect(seen(a)).toEqual(seen(b));
   });
 
   it("answers an unknown community without counting anything", async () => {

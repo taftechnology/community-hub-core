@@ -159,7 +159,8 @@ export function publicCors(allowedOrigin: string | undefined): Record<string, st
  * logged, not stored and not returned.
  */
 export function limiterHash(key: Uint8Array, communityId: string, address: string): Uint8Array {
-  return createHmac("sha256", key).update(`${communityId}\0${address}`).digest();
+  // The id is hashed in lower case: a uuid is the same community in any letter case.
+  return createHmac("sha256", key).update(`${communityId.toLowerCase()}\0${address}`).digest();
 }
 
 // ---- Target resolution ----------------------------------------------------------------------
@@ -213,9 +214,10 @@ const realPorts: TargetPorts = {
 /**
  * A second entitlement, asked from inside the target's own transaction (a route's `find`). It reads
  * the same snapshot `checkEntitlement` read a moment earlier, which the entitlements reader keeps for
- * a minute per community, so in practice it adds no statement; a cache miss reads inside a savepoint.
- * A read that fails rolls the savepoint back (the transaction stays usable), is logged by class only,
- * and answers false: the route's uniform not-found.
+ * a minute per community, so in practice it adds no statement. The caller must pass the same `now`
+ * as the entitlement check before it, so the entry cannot expire between the two. Under the `app`
+ * role a cache miss always fails (it cannot read `platform`): the savepoint rolls back, the failure
+ * is logged by class only, and the answer is false, the route's uniform not-found.
  */
 export async function entitledIn(
   tx: AppTransaction,
