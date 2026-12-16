@@ -205,7 +205,11 @@ export interface RsvpListRow {
   readonly phone: string | null;
   readonly status: RsvpStatus;
   readonly appliedAt: string;
+  /** Who added the RSVP: a staff user, or the visitor on the public route. */
+  readonly source: RsvpSource;
 }
+
+export type RsvpSource = "staff" | "public";
 
 export interface RsvpStats {
   readonly total: number;
@@ -247,6 +251,19 @@ export interface AddRsvpInput {
 export interface RsvpWriteHooks {
   readonly onCommitting?: (tx: AppTransaction, record: RsvpListRow) => Promise<void>;
   readonly afterRead?: (tx: AppTransaction) => Promise<void>;
+}
+
+export interface DeleteRsvpInput {
+  readonly eventId: string;
+  readonly rsvpId: string;
+  /** The staff user who removes the RSVP, for the Activity Logs line. */
+  readonly actorUserId: string;
+}
+
+export interface DeletedRsvp {
+  readonly deleted: 1;
+  readonly personId: string;
+  readonly source: RsvpSource;
 }
 
 export interface RsvpDeleteHooks {
@@ -294,6 +311,7 @@ interface RsvpDbRow {
   id: string;
   person_id: string;
   status: RsvpStatus;
+  source: RsvpSource;
   created_at: Date;
 }
 
@@ -780,6 +798,7 @@ async function hydrateRsvps(
         phone: null,
         status: row.status,
         appliedAt,
+        source: row.source,
       };
     }
     return {
@@ -790,8 +809,271 @@ async function hydrateRsvps(
       phone: contact.phone,
       status: row.status,
       appliedAt,
+      source: row.source,
     };
   });
+}
+
+async function findRsvpId(
+  tx: AppTransaction,
+  scope: EventScope,
+  eventId: string,
+  personId: string,
+): Promise<string | null> {
+  const rows = await tx<{ id: string }[]>`
+    select id
+    from app.event_rsvps
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and event_id = ${eventId}::uuid
+      and person_id = ${personId}::uuid
+  `;
+  return rows[0]?.id ?? null;
+}
+
+interface NewRsvpRow {
+  readonly id: string;
+  readonly eventId: string;
+  readonly personId: string;
+  readonly status: RsvpStatus;
+  readonly source: RsvpSource;
+  /** Null exactly when `source` is "public" (the pair CHECK on the table). */
+  readonly addedByUserId: string | null;
+  readonly at: Date;
+}
+
+/** The unique key is the backstop against a duplicate: no returned id means the row exists. */
+async function insertRsvpRow(
+  tx: AppTransaction,
+  scope: EventScope,
+  row: NewRsvpRow,
+): Promise<string | null> {
+  const inserted = await tx<{ id: string }[]>`
+    insert into app.event_rsvps (
+      org_id, community_id, id, event_id, person_id, status, source, added_by_user_id, created_at
+    ) values (
+      ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${row.id}::uuid,
+      ${row.eventId}::uuid, ${row.personId}::uuid, ${row.status}, ${row.source},
+      ${row.addedByUserId}::uuid, ${row.at}
+    )
+    on conflict (org_id, event_id, person_id) do nothing
+    returning id
+  `;
+  return inserted[0]?.id ?? null;
+}
+
+/** An event that is open for a public RSVP, with what the write and the enquiry need. */
+export interface OpenEvent {
+  readonly id: string;
+  readonly title: string;
+  readonly startDate: string;
+  readonly startTime: string | null;
+  readonly endDate: string;
+  readonly endTime: string | null;
+  readonly capacity: number | null;
+}
+
+export interface ReadOpenEventInput {
+  readonly eventId: string;
+  readonly now: Date;
+  readonly timeZone: string;
+  /** True in the write transaction: it takes the event row lock. */
+  readonly forUpdate: boolean;
+}
+
+/**
+ * Reads one event by organisation, community and id, and returns it only when it is open for an
+ * RSVP: published, `publish_at` reached, with dates, not ended in `timeZone`, and `require_rsvp`
+ * on. Anything else answers null, so the caller gives one uniform answer.
+ */
+export async function readOpenEventIn(
+  tx: AppTransaction,
+  scope: EventScope,
+  input: ReadOpenEventInput,
+): Promise<OpenEvent | null> {
+  assertScope(scope);
+  assertId(input.eventId);
+  assertZone(input.timeZone);
+  const row = await selectEventById(tx, scope, input.eventId, input.forUpdate);
+  if (row === null || row.status !== "published") {
+    return null;
+  }
+  if (row.publish_at === null || row.publish_at.getTime() > input.now.getTime()) {
+    return null;
+  }
+  if (!row.require_rsvp) {
+    return null;
+  }
+  if (row.start_date === null || row.end_date === null) {
+    return null;
+  }
+  const status = eventStatus({ status: row.status, publishAt: row.publish_at }, input.now);
+  const lifecycle = eventLifecycle(
+    { startDate: row.start_date, endDate: row.end_date },
+    status,
+    todayInZone(input.now, input.timeZone),
+  );
+  if (lifecycle === null || lifecycle === "completed") {
+    return null;
+  }
+  return {
+    id: row.id,
+    title: row.title,
+    startDate: row.start_date,
+    startTime: row.start_time,
+    endDate: row.end_date,
+    endTime: row.end_time,
+    capacity: row.capacity,
+  };
+}
+
+/** The contact the public add should RSVP, decided by the caller inside the same transaction. */
+export type PublicRsvpContact =
+  { readonly kind: "person"; readonly personId: string } | { readonly kind: "none" };
+
+export interface AddPublicRsvpInput {
+  /** Read with `forUpdate: true` in this transaction, so the lock is held. */
+  readonly event: OpenEvent;
+  readonly status: RsvpStatus;
+  readonly rsvpLimit: number;
+  readonly now: Date;
+  readonly people: EventRsvpPeoplePort;
+  readonly contact: (tx: AppTransaction) => Promise<PublicRsvpContact>;
+  /** Test hook: runs between the duplicate check and the insert. */
+  readonly afterDuplicateCheck?: (tx: AppTransaction) => Promise<void>;
+}
+
+export type AddPublicRsvpResult =
+  | { readonly kind: "full" }
+  | { readonly kind: "none" }
+  | { readonly kind: "repeat" }
+  | { readonly kind: "added"; readonly rsvpId: string; readonly personId: string };
+
+/**
+ * Whether the event has room for one more RSVP of this status: under the RSVP limit and, for a
+ * status that takes a seat, under capacity. A declined status takes no seat. It reads the counts
+ * only, so every public caller (a child's enquiry and a visitor with no link included) can ask it
+ * before anything personal is looked at. Like `addPublicRsvpIn`, it needs `event` read with
+ * `forUpdate: true` in this transaction, or the counts can be stale.
+ */
+export async function publicRsvpHasRoomIn(
+  tx: AppTransaction,
+  scope: EventScope,
+  input: {
+    readonly event: OpenEvent;
+    readonly status: RsvpStatus;
+    readonly rsvpLimit: number;
+  },
+): Promise<boolean> {
+  assertScope(scope);
+  if (!inList(RSVP_STATUSES, input.status)) {
+    throw new EventsError("invalid_input");
+  }
+  const { event } = input;
+  const { stats, seatsTaken } = await readEventRsvpStats(tx, scope, event.id, event.capacity);
+  return !(
+    stats.total >= input.rsvpLimit || wouldExceedCapacity(event.capacity, seatsTaken, input.status)
+  );
+}
+
+/**
+ * The public add, in the public order: capacity and the RSVP limit, then the contact callback,
+ * then the duplicate check, then the insert (`source = 'public'`, no adding user). The staff add
+ * answers a duplicate before capacity; this one does not, so a full event answers every visitor
+ * the same. A declined status takes no seat. Only one writer holds the event lock at a time.
+ *
+ * The caller's duties:
+ * - `event` must come from `readOpenEventIn` with `forUpdate: true` in this same transaction. An
+ *   event read without the lock can be stale (capacity lowered since) and is not checked here.
+ * - Whatever the `contact` callback writes (a created contact, an enquiry) is not undone here on
+ *   `repeat` or `none`: the caller rolls it back (a savepoint) or never writes before the result.
+ * - The person the callback returns is checked here, by id only through the people port (no
+ *   decryption, so a signed-out request can run it): a visible adult of this organisation and
+ *   community, else `not_found` is thrown and nothing is written. A hidden contact and a minor
+ *   are refused.
+ */
+export async function addPublicRsvpIn(
+  tx: AppTransaction,
+  scope: EventScope,
+  input: AddPublicRsvpInput,
+): Promise<AddPublicRsvpResult> {
+  assertScope(scope);
+  if (!inList(RSVP_STATUSES, input.status)) {
+    throw new EventsError("invalid_input");
+  }
+  const { event } = input;
+  if (
+    !(await publicRsvpHasRoomIn(tx, scope, {
+      event,
+      status: input.status,
+      rsvpLimit: input.rsvpLimit,
+    }))
+  ) {
+    return { kind: "full" };
+  }
+  const contact = await input.contact(tx);
+  if (contact.kind === "none") {
+    return { kind: "none" };
+  }
+  assertId(contact.personId);
+  const personId = contact.personId.toLowerCase();
+  if (!(await input.people.isVisibleAdult(tx, personId))) {
+    throw new EventsError("not_found");
+  }
+  if ((await findRsvpId(tx, scope, event.id, personId)) !== null) {
+    return { kind: "repeat" };
+  }
+  await input.afterDuplicateCheck?.(tx);
+  const rsvpId = newId();
+  const insertedId = await insertRsvpRow(tx, scope, {
+    id: rsvpId,
+    eventId: event.id,
+    personId,
+    status: input.status,
+    source: "public",
+    addedByUserId: null,
+    at: input.now,
+  });
+  if (insertedId === null) {
+    return { kind: "repeat" };
+  }
+  await input.people.recordRsvpActivity(tx, {
+    personId,
+    eventId: event.id,
+    action: "added",
+    source: "public",
+    actorUserId: null,
+    now: input.now,
+  });
+  return { kind: "added", rsvpId: insertedId, personId };
+}
+
+/**
+ * Titles for the Activity Logs join, by organisation, community and id. An id outside the scope,
+ * or one that no longer exists, is absent from the map.
+ */
+export async function readEventTitlesIn(
+  tx: AppTransaction,
+  scope: EventScope,
+  eventIds: readonly string[],
+): Promise<Map<string, string>> {
+  assertScope(scope);
+  const titles = new Map<string, string>();
+  const ids = [...new Set(eventIds.filter(isUuid).map((id) => id.toLowerCase()))];
+  if (ids.length === 0) {
+    return titles;
+  }
+  const rows = await tx<{ id: string; title: string }[]>`
+    select id, title
+    from app.events
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and id = any(${ids}::uuid[])
+  `;
+  for (const row of rows) {
+    titles.set(row.id, row.title);
+  }
+  return titles;
 }
 
 export function createEventsRepository(deps: EventsRepositoryDeps) {
@@ -1286,7 +1568,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         if (f.search === undefined) {
           total = f.status === undefined ? stats.total : stats[f.status];
           const rows = await tx<RsvpDbRow[]>`
-            select id, person_id, status, created_at
+            select id, person_id, status, source, created_at
             from app.event_rsvps
             where org_id = ${scope.orgId}::uuid
               and community_id = ${scope.communityId}::uuid
@@ -1298,7 +1580,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           rsvps = await hydrateRsvps(tx, people, rows, f.actorUserId, f.timeZone);
         } else {
           const allRows = await tx<RsvpDbRow[]>`
-            select id, person_id, status, created_at
+            select id, person_id, status, source, created_at
             from app.event_rsvps
             where org_id = ${scope.orgId}::uuid
               and community_id = ${scope.communityId}::uuid
@@ -1343,7 +1625,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
           throw new EventsError("not_found");
         }
         const rows = await tx<RsvpDbRow[]>`
-          select id, person_id, status, created_at
+          select id, person_id, status, source, created_at
           from app.event_rsvps
           where org_id = ${scope.orgId}::uuid
             and community_id = ${scope.communityId}::uuid
@@ -1415,15 +1697,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
 
         // 3. A contact who already has an RSVP answers duplicate, even on a full event or at
         // the limit. The event lock keeps the answer true until commit.
-        const existing = await tx<{ id: string }[]>`
-          select id
-          from app.event_rsvps
-          where org_id = ${scope.orgId}::uuid
-            and community_id = ${scope.communityId}::uuid
-            and event_id = ${input.eventId}::uuid
-            and person_id = ${personId}::uuid
-        `;
-        if (existing[0] !== undefined) {
+        if ((await findRsvpId(tx, scope, input.eventId, personId)) !== null) {
           throw new EventsError("duplicate");
         }
 
@@ -1444,30 +1718,36 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         }
 
         // 6. Insert atomically; the unique index is the backstop against a duplicate.
-        const inserted = await tx<{ id: string }[]>`
-          insert into app.event_rsvps (
-            org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at
-          ) values (
-            ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${rsvpId}::uuid,
-            ${input.eventId}::uuid, ${personId}::uuid, ${input.status},
-            ${actor.actorUserId}::uuid, ${at}
-          )
-          on conflict (org_id, event_id, person_id) do nothing
-          returning id
-        `;
-        const row = inserted[0];
-        if (row === undefined) {
+        const insertedId = await insertRsvpRow(tx, scope, {
+          id: rsvpId,
+          eventId: input.eventId,
+          personId,
+          status: input.status,
+          source: "staff",
+          addedByUserId: actor.actorUserId,
+          at,
+        });
+        if (insertedId === null) {
           throw new EventsError("duplicate");
         }
+        await people.recordRsvpActivity(tx, {
+          personId,
+          eventId: input.eventId,
+          action: "added",
+          source: "staff",
+          actorUserId: actor.actorUserId,
+          now: at,
+        });
 
         const record: RsvpListRow = {
-          id: row.id,
+          id: insertedId,
           kind: "contact",
           name: contact.name,
           email: null,
           phone: null,
           status: input.status,
           appliedAt: dateInZone(at, timeZone),
+          source: "staff",
         };
         await hooks?.onCommitting?.(tx, record);
         return record;
@@ -1477,9 +1757,9 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
 
   function deleteRsvp(
     scope: EventScope,
-    input: { eventId: string; rsvpId: string },
+    input: DeleteRsvpInput,
     hooks?: RsvpDeleteHooks,
-  ): Promise<{ readonly deleted: 1 }> {
+  ): Promise<DeletedRsvp> {
     return run(
       "events.rsvps.delete",
       { eventId: input.eventId, rsvpId: input.rsvpId },
@@ -1488,21 +1768,31 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         assertScope(scope);
         assertId(input.eventId);
         assertId(input.rsvpId);
+        assertId(input.actorUserId);
+        const at = now();
         return withAppTransaction(sql, scope, async (tx) => {
-          const deleted = await tx<{ id: string }[]>`
+          const deleted = await tx<{ id: string; person_id: string; source: RsvpSource }[]>`
             delete from app.event_rsvps
             where org_id = ${scope.orgId}::uuid
               and community_id = ${scope.communityId}::uuid
               and event_id = ${input.eventId}::uuid
               and id = ${input.rsvpId}::uuid
-            returning id
+            returning id, person_id, source
           `;
           const removed = deleted[0];
           if (removed === undefined) {
             throw new EventsError("not_found");
           }
+          await people.recordRsvpActivity(tx, {
+            personId: removed.person_id,
+            eventId: input.eventId,
+            action: "removed",
+            source: removed.source,
+            actorUserId: input.actorUserId,
+            now: at,
+          });
           await hooks?.onCommitting?.(tx, removed.id);
-          return { deleted: 1 } as const;
+          return { deleted: 1, personId: removed.person_id, source: removed.source } as const;
         });
       },
     );

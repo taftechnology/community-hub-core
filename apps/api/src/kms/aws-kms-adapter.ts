@@ -44,6 +44,19 @@ function isOwnFailure(error: unknown): boolean {
   }
 }
 
+/**
+ * The adapter's own failure: the key service did not answer, answered an error, or answered
+ * something unusable. Callers recognise it by this class, never by its message. The message stays
+ * "kms_failed" and carries nothing of the cause.
+ */
+export class KmsUnavailable extends Error {
+  readonly code = "kms_failed";
+  constructor() {
+    super("kms_failed");
+    this.name = "KmsUnavailable";
+  }
+}
+
 type KmsSendResponse = {
   Plaintext?: Uint8Array;
   CiphertextBlob?: Uint8Array;
@@ -90,8 +103,7 @@ export function createAwsKmsPort(options: {
   }
 
   function failed(): Error {
-    const error = new Error("kms_failed");
-    return error;
+    return new KmsUnavailable();
   }
 
   function zero(value: Uint8Array | undefined): void {

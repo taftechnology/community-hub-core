@@ -76,7 +76,10 @@ import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
 import type { SecretReader } from "./checkout.js";
 import type { DeferredTracker } from "./deferred.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
+import { eventsPublicRoutes } from "./events-public-routes.js";
+import { PUBLIC_EVENT_RSVP } from "./gate.js";
 import { bindServices, type ServiceOverrides } from "./index.js";
+import { withRequest } from "@community-hub/kernel";
 
 const pem = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), "../certs/rds-ap-southeast-2-bundle.pem"),
@@ -262,5 +265,68 @@ describe("bindServices overrides", () => {
     const bound = bindServices(fullEnv(), pem, undefined, { readSecret });
     expect(spies.secretsClient).not.toHaveBeenCalled();
     expect(bound.billing.adminOrigin).toBe("https://admin.example.test");
+  });
+});
+
+describe("bindServices wires the RSVP route to the real verifier and the configured secrets", () => {
+  const rsvpBody = {
+    community: "11111111-1111-4111-8111-111111111111",
+    event: "22222222-2222-4222-8222-222222222222",
+    name: "Sentinel Alpha",
+    email: "sentinel.alpha@example.org",
+    status: "attending",
+    under_18: false,
+    turnstile_token: "synthetic-token",
+  };
+
+  async function send(env: ServiceEnv, verify: () => Promise<"passed" | "failed" | "unavailable">) {
+    const bound = bindServices(env, pem, undefined, { verifyTurnstile: verify });
+    const [route] = eventsPublicRoutes(bound.eventsPublic);
+    const request = new Request("https://api.test/v1/public/events/rsvps", {
+      method: "POST",
+      headers: {
+        "content-type": "application/json",
+        "x-community-hub-hostname": env.API_HOSTNAME,
+        "x-community-hub-client-ip": "203.0.113.77",
+      },
+      body: JSON.stringify(rsvpBody),
+    });
+    const handle = route?.handle;
+    if (handle === undefined) {
+      throw new Error("no route");
+    }
+    return withRequest({ requestId: "test-request" }, async () =>
+      handle(request, { billing: "exempt", pattern: PUBLIC_EVENT_RSVP }),
+    );
+  }
+
+  const configured = (): ServiceEnv => ({
+    ...baseEnv(),
+    TURNSTILE_SECRET: "synthetic-secret-value",
+    PUBLIC_RATE_LIMIT_KEY: new Uint8Array(32).fill(9),
+  });
+
+  function without(key: "TURNSTILE_SECRET" | "PUBLIC_RATE_LIMIT_KEY"): ServiceEnv {
+    const env = configured();
+    delete env[key];
+    return env;
+  }
+
+  it("pin 54: a refusing verifier gives 403 turnstile_failed, before any database step", async () => {
+    const verify = vi.fn(() => Promise.resolve("failed" as const));
+    const response = await send(configured(), verify);
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({ error: "turnstile_failed" });
+    expect(verify).toHaveBeenCalledTimes(1);
+  });
+
+  it("pin 54: unset secrets give 503 without calling the verifier", async () => {
+    const verify = vi.fn(() => Promise.resolve("passed" as const));
+    for (const env of [baseEnv(), without("TURNSTILE_SECRET"), without("PUBLIC_RATE_LIMIT_KEY")]) {
+      const response = await send(env, verify);
+      expect(response.status).toBe(503);
+      expect(await response.json()).toEqual({ error: "unavailable" });
+    }
+    expect(verify).not.toHaveBeenCalled();
   });
 });

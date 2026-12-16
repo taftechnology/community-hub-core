@@ -41,6 +41,11 @@ export interface InsertSubmissionInput {
   /** The mapped email and phone, for the two search indexes. Adults only; ignored for a child. */
   readonly email?: string | undefined;
   readonly phone?: string | undefined;
+  /**
+   * Skips the per-form cap. Only the system-form path passes it, and the insert refuses it for any
+   * other form. The community's daily ceiling bounds a system form instead.
+   */
+  readonly exemptFromCap?: boolean | undefined;
 }
 
 export interface InsertSubmissionResult {
@@ -156,14 +161,29 @@ export function createSubmissionsRepository(deps: {
       const token = requireUuid(input.token);
       const now = deps.clock.now();
 
-      const counted = await tx<{ n: string }[]>`
-        select count(*)::text as n from app.form_submissions
-        where org_id = current_setting('app.org_id')::uuid
-          and community_id = current_setting('app.community_id')::uuid
-          and form_id = ${formId}::uuid
-      `;
-      if (Number(counted[0]?.n ?? "0") >= maxPerForm) {
-        throw new FormsError("unavailable");
+      if (input.exemptFromCap === true) {
+        // Only a system form is exempt: the daily ceiling bounds it instead. Checked in SQL, so a
+        // caller cannot lift the cap of an ordinary form by passing the option.
+        const system = await tx<{ id: string }[]>`
+          select id::text as id from app.forms
+          where org_id = current_setting('app.org_id')::uuid
+            and community_id = current_setting('app.community_id')::uuid
+            and id = ${formId}::uuid
+            and system_key is not null
+        `;
+        if (system[0] === undefined) {
+          throw new FormsError("invalid_input");
+        }
+      } else {
+        const counted = await tx<{ n: string }[]>`
+          select count(*)::text as n from app.form_submissions
+          where org_id = current_setting('app.org_id')::uuid
+            and community_id = current_setting('app.community_id')::uuid
+            and form_id = ${formId}::uuid
+        `;
+        if (Number(counted[0]?.n ?? "0") >= maxPerForm) {
+          throw new FormsError("unavailable");
+        }
       }
 
       const id = newId();

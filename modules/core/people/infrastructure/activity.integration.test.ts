@@ -272,6 +272,102 @@ describe("recordPersonActivity", () => {
     });
   });
 
+  it("pin 37: event_rsvp keeps only eventId, action and source, and never a title; a minor gets no line", async () => {
+    const scope = await newScope();
+    await inScope(scope, async (tx) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: null,
+        actorUserId: null,
+      });
+      const adult = await adultIn(tx, household.householdId, null);
+      const child = await minorIn(tx, household.householdId, null);
+      const eventId = newId();
+      const base = { eventId, action: "added", source: "public" };
+
+      const written = await recordPersonActivity(tx, {
+        personId: adult,
+        kind: "event_rsvp",
+        actorUserId: null,
+        now: NOW,
+        detail: base as never,
+      });
+      expect(written).toBe(true);
+      const removed = await recordPersonActivity(tx, {
+        personId: adult,
+        kind: "event_rsvp",
+        actorUserId: null,
+        now: NOW,
+        detail: { eventId, action: "removed", source: "staff" },
+      });
+      expect(removed).toBe(true);
+      const stored = await rowsOf(tx, adult, "event_rsvp");
+      expect(stored.map((row) => row.detail)).toEqual([
+        { eventId, action: "added", source: "public" },
+        { eventId, action: "removed", source: "staff" },
+      ]);
+
+      const before = (await rowsOf(tx, adult)).length;
+      const refused: unknown[] = [
+        { ...base, title: "Christmas Mass" },
+        { ...base, eventTitle: "Christmas Mass" },
+        { eventId, action: "added" },
+        { eventId, source: "public" },
+        { action: "added", source: "public" },
+        { ...base, action: "toggled" },
+        { ...base, source: "web" },
+        { ...base, eventId: "not-a-uuid" },
+        { ...base, eventId: 42 },
+        null,
+        {},
+      ];
+      for (const detail of refused) {
+        const code = await refusal(() =>
+          recordPersonActivity(tx, {
+            personId: adult,
+            kind: "event_rsvp",
+            actorUserId: null,
+            now: NOW,
+            detail: detail as never,
+          }),
+        );
+        expect(code, JSON.stringify(detail)).toBe("invalid_input");
+      }
+      expect((await rowsOf(tx, adult)).length).toBe(before);
+
+      // A row that was stored with a title reads as having no detail.
+      await tx`
+        insert into app.person_activity (
+          id, org_id, community_id, person_id, actor_user_id, kind, occurred_at, detail
+        ) values (
+          ${newId()}::uuid,
+          current_setting('app.org_id')::uuid,
+          current_setting('app.community_id')::uuid,
+          ${adult}::uuid, null, 'event_rsvp', ${NOW},
+          ${JSON.stringify({ ...base, title: "Christmas Mass" })}::text::jsonb
+        )
+      `;
+      const listed = await listPersonActivity(tx, adult);
+      const details = (listed ?? [])
+        .filter((entry) => entry.kind === "event_rsvp")
+        .map((entry) => entry.detail);
+      expect(details).toHaveLength(3);
+      expect(details.filter((detail) => detail === null)).toHaveLength(1);
+      expect(JSON.stringify(details)).not.toContain("Christmas Mass");
+
+      // A minor gets no line.
+      const minorWritten = await recordPersonActivity(tx, {
+        personId: child,
+        kind: "event_rsvp",
+        actorUserId: null,
+        now: NOW,
+        detail: base as never,
+      });
+      expect(minorWritten).toBe(false);
+      expect(await rowsOf(tx, child, "event_rsvp")).toEqual([]);
+    });
+  });
+
   it("pin 7: no row of a new kind is written for a minor", async () => {
     const scope = await newScope();
     await inScope(scope, async (tx) => {

@@ -1066,6 +1066,95 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
     expect(eventsDeleteResponse.parse(json(okEv))).toEqual({ deleted: 1 });
   });
 
+  async function rsvpActivity(orgId: string, personId: string) {
+    const rows = await direct<{ actor_user_id: string | null; detail: unknown }[]>`
+      select actor_user_id::text as actor_user_id, detail
+      from app.person_activity
+      where org_id = ${orgId}::uuid and person_id = ${personId}::uuid and kind = 'event_rsvp'
+      order by occurred_at, id
+    `;
+    return rows.map((row) => ({
+      actorUserId: row.actor_user_id,
+      detail: typeof row.detail === "string" ? (JSON.parse(row.detail) as unknown) : row.detail,
+    }));
+  }
+
+  it("pin 36: a staff add and a staff delete each write one event_rsvp line with ids only, and a public RSVP delete writes source public", async () => {
+    const { a, manager, scopeA1, adultA2 } = world;
+    // Fresh contacts: other tests in this file already wrote lines for the shared ones.
+    const samA1 = await makeAdult(scopeA1, a.owner.userId, "Sentinel", "Alpha", null, null);
+    const alexA1 = await makeAdult(scopeA1, a.owner.userId, "Sentinel", "Beta", null, null);
+    const ev = await createEvent(manager.accessToken, a.slug);
+
+    const added = await addRsvpHttp(manager.accessToken, a.slug, ev.id, samA1);
+    expect(added.source).toBe("staff");
+    expect(await rsvpActivity(a.orgId, samA1)).toEqual([
+      {
+        actorUserId: manager.userId,
+        detail: { eventId: ev.id, action: "added", source: "staff" },
+      },
+    ]);
+
+    const removedAnswer = await post(
+      `${BASE}/rsvps/delete`,
+      { communitySlug: a.slug, eventId: ev.id, rsvpId: added.id },
+      manager.accessToken,
+    );
+    expect(removedAnswer.status).toBe(200);
+    expect(json(removedAnswer)).toEqual({ deleted: 1 });
+    expect(await rsvpActivity(a.orgId, samA1)).toEqual([
+      {
+        actorUserId: manager.userId,
+        detail: { eventId: ev.id, action: "added", source: "staff" },
+      },
+      {
+        actorUserId: manager.userId,
+        detail: { eventId: ev.id, action: "removed", source: "staff" },
+      },
+    ]);
+
+    // A public RSVP (planted: the public route is a later task) shows its source in the list and
+    // writes source public when staff delete it.
+    const publicId = newId();
+    await inScope(scopeA1, async (tx) => {
+      await tx`
+        insert into app.event_rsvps (org_id, community_id, id, event_id, person_id, status, source, added_by_user_id, created_at)
+        values (${scopeA1.orgId}::uuid, ${scopeA1.communityId}::uuid, ${publicId}::uuid, ${ev.id}::uuid, ${alexA1}::uuid, 'attending', 'public', null, ${CLOCK})
+      `;
+    });
+    const listed = await post(
+      `${BASE}/rsvps/list`,
+      { communitySlug: a.slug, timeZone: ZONE, eventId: ev.id },
+      manager.accessToken,
+    );
+    expect(listed.status).toBe(200);
+    const rows = (json(listed) as { rsvps: RsvpItem[] }).rsvps.map((row) => rsvpRow.parse(row));
+    expect(rows.find((row) => row.id === publicId)?.source).toBe("public");
+
+    const publicDelete = await post(
+      `${BASE}/rsvps/delete`,
+      { communitySlug: a.slug, eventId: ev.id, rsvpId: publicId },
+      manager.accessToken,
+    );
+    expect(publicDelete.status).toBe(200);
+    expect(json(publicDelete)).toEqual({ deleted: 1 });
+    expect(await rsvpActivity(a.orgId, alexA1)).toEqual([
+      {
+        actorUserId: manager.userId,
+        detail: { eventId: ev.id, action: "removed", source: "public" },
+      },
+    ]);
+
+    // A delete that finds no RSVP answers 404 and writes no line.
+    const missing = await post(
+      `${BASE}/rsvps/delete`,
+      { communitySlug: a.slug, eventId: ev.id, rsvpId: newId() },
+      manager.accessToken,
+    );
+    expect(missing.status).toBe(404);
+    expect(await rsvpActivity(a.orgId, adultA2)).toEqual([]);
+  });
+
   // ---- minors, sibling community contacts, seat counts, views ----------------------------------
 
   it("pin 98: rsvps/add with a minor personId answers 404 empty body identical to an unknown id and writes nothing", async () => {

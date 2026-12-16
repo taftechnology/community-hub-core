@@ -73,11 +73,103 @@ function namesOf(request: FormContactRequest): { given: string; family: string }
   return null;
 }
 
+export type ResolveContactDeps = Pick<FormContactDeps, "kms" | "keyArn" | "now" | "beforeCreate">;
+
+export type ResolveContactInput = {
+  /**
+   * The given and family names to create a contact with. Null when the typed name has no usable
+   * parts: the contact is then looked up and linked if one matches, and never created.
+   */
+  readonly names: { readonly given: string; readonly family: string } | null;
+  /** Already null when its index was absent or refused: a value without an index is dropped. */
+  readonly email: string | null;
+  readonly phone: string | null;
+  readonly address: string | null;
+  readonly emailBidx: Uint8Array | null;
+  readonly phoneBidx: Uint8Array | null;
+  /** Where a new contact came from: the public form, or an event RSVP. */
+  readonly source: "form" | "event_rsvp";
+  /** Handed to the `beforeCreate` test hook. */
+  readonly submissionId: string;
+};
+
+export type ResolvedContact =
+  { readonly kind: "person"; readonly personId: string } | { readonly kind: "none" };
+
 /**
- * Saves a contact for an adult's submission, after the answer, in its own transaction. It links
- * an existing visible adult and never changes it; a deleted contact, a minor, and any ambiguous
- * match are neither linked nor created. A new contact is made as the system, inside a savepoint,
- * because the loser of a unique-index race would otherwise abort the transaction.
+ * The contact decision, once, inside the caller's transaction. It links an existing visible adult
+ * and never changes it; a deleted contact, a minor, and any ambiguous match are neither linked nor
+ * created. A new contact is made as the system, inside a savepoint, because the loser of a
+ * unique-index race would otherwise abort the transaction. Without usable names it never creates.
+ * It does not link a submission: the caller does, when it keeps the submission.
+ */
+export async function resolveContactIn(
+  deps: ResolveContactDeps,
+  tx: AppTransaction,
+  input: ResolveContactInput,
+): Promise<ResolvedContact> {
+  if (input.email === null && input.phone === null) {
+    return { kind: "none" };
+  }
+  const emailGiven = input.emailBidx !== null;
+  const lookup = async (): Promise<Decision> => {
+    const byEmail =
+      input.emailBidx === null
+        ? null
+        : await findAdultByContact(tx, { emailBidx: input.emailBidx });
+    const byPhone =
+      input.phoneBidx === null
+        ? null
+        : await findAdultByContact(tx, { phoneBidx: input.phoneBidx });
+    return decide(emailGiven, byEmail, byPhone);
+  };
+  let decision = await lookup();
+  if (decision.kind === "create") {
+    if (input.names === null) {
+      return { kind: "none" };
+    }
+    const names = input.names;
+    await deps.beforeCreate?.(input.submissionId);
+    try {
+      const made = await tx.savepoint("form_contact", async (inner) =>
+        createPerson(inner as unknown as AppTransaction, deps.kms(), deps.keyArn, {
+          now: deps.now(),
+          declaredAdult: true,
+          householdId: null,
+          dateOfBirth: null,
+          givenName: names.given,
+          familyName: names.family,
+          email: input.email,
+          phone: input.phone,
+          address: input.address,
+          actorUserId: null,
+          source: input.source,
+        }),
+      );
+      decision = { kind: "link", personId: made.personId };
+    } catch (error) {
+      if (
+        !(error instanceof PeopleError) ||
+        (error.code !== "duplicate_email" && error.code !== "duplicate_phone")
+      ) {
+        throw error;
+      }
+      // The other submission won the race. Look once more and link its contact.
+      decision = await lookup();
+      if (decision.kind === "create") {
+        decision = { kind: "none" };
+      }
+    }
+  }
+  return decision.kind === "link"
+    ? { kind: "person", personId: decision.personId }
+    : { kind: "none" };
+}
+
+/**
+ * Saves a contact for an adult's submission, after the answer, in its own transaction (see
+ * `resolveContactIn` for the rules). A submission whose typed name does not split into two parts
+ * is dropped here before anything is looked up, as it always was.
  */
 export function createFormContactPort(deps: FormContactDeps): FormContactPort {
   return {
@@ -98,57 +190,21 @@ export function createFormContactPort(deps: FormContactDeps): FormContactPort {
       if (names === null || (email === null && phone === null)) {
         return;
       }
-      const emailGiven = request.emailBidx !== null;
       await deps.checkout("app", (sql) =>
         withRequest({ requestId: newId() }, () =>
           withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, async (tx) => {
-            const lookup = async (): Promise<Decision> => {
-              const byEmail =
-                request.emailBidx === null
-                  ? null
-                  : await findAdultByContact(tx, { emailBidx: request.emailBidx });
-              const byPhone =
-                request.phoneBidx === null
-                  ? null
-                  : await findAdultByContact(tx, { phoneBidx: request.phoneBidx });
-              return decide(emailGiven, byEmail, byPhone);
-            };
-            let decision = await lookup();
-            if (decision.kind === "create") {
-              await deps.beforeCreate?.(request.submissionId);
-              try {
-                const made = await tx.savepoint("form_contact", async (inner) =>
-                  createPerson(inner as unknown as AppTransaction, deps.kms(), deps.keyArn, {
-                    now: deps.now(),
-                    declaredAdult: true,
-                    householdId: null,
-                    dateOfBirth: null,
-                    givenName: names.given,
-                    familyName: names.family,
-                    email,
-                    phone,
-                    address: request.mapped.address ?? null,
-                    actorUserId: null,
-                    source: "form",
-                  }),
-                );
-                decision = { kind: "link", personId: made.personId };
-              } catch (error) {
-                if (
-                  !(error instanceof PeopleError) ||
-                  (error.code !== "duplicate_email" && error.code !== "duplicate_phone")
-                ) {
-                  throw error;
-                }
-                // The other submission won the race. Look once more and link its contact.
-                decision = await lookup();
-                if (decision.kind === "create") {
-                  decision = { kind: "none" };
-                }
-              }
-            }
-            if (decision.kind === "link") {
-              await linkContactIn(tx, request.submissionId, decision.personId);
+            const resolved = await resolveContactIn(deps, tx, {
+              names,
+              email,
+              phone,
+              address: request.mapped.address ?? null,
+              emailBidx: request.emailBidx,
+              phoneBidx: request.phoneBidx,
+              source: "form",
+              submissionId: request.submissionId,
+            });
+            if (resolved.kind === "person") {
+              await linkContactIn(tx, request.submissionId, resolved.personId);
             }
           }),
         ),

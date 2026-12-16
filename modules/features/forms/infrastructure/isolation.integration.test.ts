@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { applyProductMigrations } from "@community-hub/db";
+import { applyProductMigrations, withAppTransaction } from "@community-hub/db";
 
 import { FormsError } from "../domain/error.js";
 import {
@@ -20,7 +20,7 @@ import {
   type Scope,
 } from "../test/fixtures/support.js";
 import { createEnquiriesRepository } from "./enquiries.js";
-import { createFormsRepository } from "./forms.js";
+import { countSystemSubmissionsIn, createFormsRepository, ensureSystemFormIn } from "./forms.js";
 import { createOriginsRepository } from "./origins.js";
 import { createFormsRateLimiter, FORMS_LIMITS } from "./rate-limit.js";
 import { createRecipientsRepository } from "./recipients.js";
@@ -249,6 +249,64 @@ describe("isolation across two organisations and two communities of one", () => 
     expect(await origins().isAllowed(o1c1.scope, "https://only-one.example.org")).toBe(true);
     await origins().save(o1c1.scope, [SHARED_ORIGIN], NOW);
     expect(await origins().read(o1c2.scope)).toEqual([SHARED_ORIGIN]);
+  });
+
+  it("pin 41: system forms are isolated per organisation and community, on a connection that bypasses RLS", async () => {
+    const made: { s: Seeded; formId: string; versionId: string; count: number }[] = [];
+    let count = 0;
+    for (const s of all) {
+      count += 1;
+      const system = await withAppTransaction(app, s.scope, (tx) =>
+        ensureSystemFormIn(tx, s.scope, "event_rsvp", { now: NOW }),
+      );
+      for (let i = 0; i < count; i += 1) {
+        await submit(app, sealer, createSubmissionsRepository({ sql: app, clock }), s.scope, {
+          ...adultInput({ formId: system.formId, versionId: system.version.id }, randomUUID()),
+          exemptFromCap: true,
+        });
+      }
+      made.push({ s, formId: system.formId, versionId: system.version.id, count });
+    }
+    // Three scopes, one slug, three forms.
+    expect(new Set(made.map((m) => m.formId)).size).toBe(3);
+    const slugs = await direct<{ slug: string }[]>`
+      select slug from app.forms where id = any(${made.map((m) => m.formId)}::uuid[])
+    `;
+    expect(new Set(slugs.map((r) => r.slug))).toEqual(new Set(["system-event-rsvp"]));
+
+    // The RLS-bypassing connection: only the statement itself keeps each scope apart.
+    for (const m of made) {
+      const again = await withAppTransaction(direct, m.s.scope, (tx) =>
+        ensureSystemFormIn(tx, m.s.scope, "event_rsvp", { now: NOW }),
+      );
+      expect(again.formId).toBe(m.formId);
+      const counted = await withAppTransaction(direct, m.s.scope, (tx) =>
+        countSystemSubmissionsIn(tx, m.s.scope, "event_rsvp", new Date(0)),
+      );
+      expect(counted).toBe(m.count);
+    }
+    // A mismatched pair (organisation of one, community of another) counts nothing, and a first
+    // use there finds no other scope's form: it fails or creates its own, never returns theirs.
+    const mismatched = { orgId: o1c1.scope.orgId, communityId: o2c1.scope.communityId };
+    const known = new Set(made.map((m) => m.formId));
+    const outcome = await withAppTransaction(direct, mismatched, (tx) =>
+      ensureSystemFormIn(tx, mismatched, "event_rsvp", { now: NOW }).then(
+        (form) => form.formId,
+        () => "refused",
+      ),
+    ).catch(() => "refused");
+    expect(known.has(outcome)).toBe(false);
+    expect(
+      await withAppTransaction(direct, mismatched, (tx) =>
+        countSystemSubmissionsIn(tx, mismatched, "event_rsvp", new Date(0)),
+      ),
+    ).toBe(0);
+
+    // Through the app connection each scope lists only its own system form.
+    for (const m of made) {
+      const listed = await forms().listForms(m.s.scope, { includeSystem: true });
+      expect(listed.forms.map((f) => f.id).sort()).toEqual([m.s.formId, m.formId].sort());
+    }
   });
 
   it("the ready-made install in one scope creates nothing in another", async () => {

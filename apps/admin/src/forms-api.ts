@@ -183,11 +183,17 @@ async function call<T>(
   return { kind: "ok", data: parsed };
 }
 
-export const listForms = (communitySlug: string, filters: FormFilters, isCurrent: IsCurrent) =>
+export const listForms = (
+  communitySlug: string,
+  filters: FormFilters,
+  isCurrent: IsCurrent,
+  options: { readonly includeSystem?: boolean } = {},
+) =>
   call(
     "list",
     {
       communitySlug,
+      ...(options.includeSystem === true ? { includeSystem: true } : {}),
       ...(filters.search !== "" ? { search: filters.search.slice(0, FORM_SEARCH_MAX) } : {}),
       ...(filters.status !== "" ? { status: filters.status } : {}),
     },

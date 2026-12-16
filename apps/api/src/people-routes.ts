@@ -29,6 +29,7 @@ import {
   type PersonGroupsResponse,
 } from "@community-hub/contracts/groups";
 import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
+import { readEventTitlesIn } from "@community-hub/engagement";
 import { activeGroupsForPersons, listGroups, personIdsInGroup } from "@community-hub/groups";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
@@ -534,11 +535,31 @@ export function peopleRoutes(deps: PeopleDeps): GateRoute[] {
             : [];
           const groupNames = new Map(groups.map((group) => [group.id, group.name]));
 
+          // Event titles are joined live, in this community only, never stored in the detail.
+          const eventIds = shown.flatMap((row) =>
+            row.kind === "event_rsvp" && row.detail !== null && "eventId" in row.detail
+              ? [row.detail.eventId]
+              : [],
+          );
+          const eventTitles =
+            eventIds.length > 0
+              ? await readEventTitlesIn(tx, scope, eventIds)
+              : new Map<string, string>();
+
           const items: PersonActivityEntry[] = shown.map((row) => {
-            const detail =
-              row.detail !== null && "groupId" in row.detail
-                ? { ...row.detail, groupName: groupNames.get(row.detail.groupId) ?? null }
-                : row.detail;
+            let detail: PersonActivityEntry["detail"] = row.detail;
+            if (row.detail !== null && "groupId" in row.detail) {
+              detail = { ...row.detail, groupName: groupNames.get(row.detail.groupId) ?? null };
+            } else if (
+              row.kind === "event_rsvp" &&
+              row.detail !== null &&
+              "eventId" in row.detail
+            ) {
+              detail = {
+                ...row.detail,
+                eventTitle: eventTitles.get(row.detail.eventId) ?? "an event",
+              };
+            }
             return {
               id: row.id,
               kind: row.kind as PersonActivityEntry["kind"],

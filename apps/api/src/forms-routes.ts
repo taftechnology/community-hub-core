@@ -342,6 +342,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
       const result = await ports.forms.listForms(scope, {
         ...(body.search === undefined ? {} : { search: body.search }),
         ...(body.status === undefined ? {} : { status: body.status }),
+        ...(body.includeSystem === true ? { includeSystem: true } : {}),
       });
       const response: FormsListResponse = {
         forms: result.forms.map((row) => ({

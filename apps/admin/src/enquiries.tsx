@@ -245,7 +245,9 @@ export function EnquiriesPage() {
     }
     const isCurrent = guard("forms");
     void (async () => {
-      const outcome = await listForms(slug, { search: "", status: "" }, isCurrent);
+      const outcome = await listForms(slug, { search: "", status: "" }, isCurrent, {
+        includeSystem: true,
+      });
       if (outcome.kind === "ok") {
         setFormChoices(outcome.data.forms.map((form) => ({ id: form.id, title: form.title })));
       }

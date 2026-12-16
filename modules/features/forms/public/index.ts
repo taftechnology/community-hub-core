@@ -32,16 +32,23 @@ defineAuditPurpose("forms.child_view.field");
 export { FormsError, FORMS_ERROR_CODES, type FormsErrorCode } from "../domain/error.js";
 export type { FormScope } from "../infrastructure/scope.js";
 export {
+  countSystemSubmissionsIn,
   createFormsRepository,
+  ensureSystemFormIn,
   findActiveFormIn,
   remapKeys,
+  EVENT_RSVP_DEFINITION,
+  EVENT_RSVP_FIELD_KEYS,
+  EVENT_RSVP_SETTINGS,
   FORM_STATUSES,
+  SYSTEM_SLUG_PREFIX,
   type ActiveForm,
   type CreateFormInput,
   type FormDetail,
   type FormListResult,
   type FormListRow,
   type FormListStats,
+  type EnsureSystemFormOptions,
   type FormDeleteHooks,
   type FormInstallHooks,
   type FormsRepository,
@@ -50,6 +57,7 @@ export {
   type FormVersionRecord,
   type SaveDraftInput,
   type StatusAction,
+  type SystemFormKey,
   type VersionState,
 } from "../infrastructure/forms.js";
 export {

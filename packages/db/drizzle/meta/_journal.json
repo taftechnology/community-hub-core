@@ -337,6 +337,13 @@
       "when": 1797389705342,
       "tag": "0047_ops_data_gaps",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797417780914,
+      "tag": "0048_public_event_rsvp",
+      "breakpoints": true
     }
   ]
 }

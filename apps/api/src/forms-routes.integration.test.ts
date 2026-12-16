@@ -29,6 +29,7 @@ import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import {
   createFormsRepository,
   createOriginsRepository,
+  ensureSystemFormIn,
   createRecipientsRepository,
 } from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
@@ -982,6 +983,38 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
     const ready = list.forms.filter((row) => ["contact", "prayer-mass-request"].includes(row.slug));
     expect(ready.map((row) => row.status)).toEqual(["inactive", "inactive"]);
     expect(ready).toHaveLength(2);
+  });
+
+  it("pin 26: the list route leaves the system form out of rows and counts unless includeSystem is true", async () => {
+    const { b } = world;
+    const scope = b.scopes[0] as Scope;
+    const system = await inScope(scope, (tx) =>
+      ensureSystemFormIn(tx, scope, "event_rsvp", { now: CLOCK }),
+    );
+    await createForm(b.owner.accessToken, b.slug);
+    const list = async (extra: Record<string, unknown>) => {
+      const answer = await post(
+        `${BASE}/list`,
+        { communitySlug: b.slug, ...extra },
+        b.owner.accessToken,
+      );
+      expect(answer.status, answer.text).toBe(200);
+      return formsListResponse.parse(json(answer));
+    };
+    const plain = await list({});
+    expect(plain.forms.some((row) => row.id === system.formId)).toBe(false);
+    expect(plain.forms).toHaveLength(plain.stats.total);
+    const explicitOff = await list({ includeSystem: false });
+    expect(explicitOff.forms.some((row) => row.id === system.formId)).toBe(false);
+    expect(explicitOff.stats).toEqual(plain.stats);
+
+    const withSystem = await list({ includeSystem: true });
+    const row = withSystem.forms.find((r) => r.id === system.formId);
+    expect(row?.slug).toBe("system-event-rsvp");
+    expect(withSystem.forms).toHaveLength(withSystem.stats.total);
+    expect(withSystem.stats.total).toBe(plain.stats.total + 1);
+    expect(withSystem.stats.inactiveAndDraft).toBe(plain.stats.inactiveAndDraft + 1);
+    expect(withSystem.stats.active).toBe(plain.stats.active);
   });
 
   it("origins save keeps only exact https origins: an http address, a path or a wildcard is 400 and nothing changes", async () => {

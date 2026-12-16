@@ -25,6 +25,7 @@ export const PERSON_ACTIVITY_KINDS = [
   "life_event_added",
   "life_event_updated",
   "status_changed",
+  "event_rsvp",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -59,7 +60,8 @@ export type PersonActivityDetail =
   | { groupId: string; role: "leader" | "member" }
   | { householdId: string }
   | { lifeEventId: string }
-  | { status: "active" | "inactive" };
+  | { status: "active" | "inactive" }
+  | { eventId: string; action: "added" | "removed"; source: "staff" | "public" };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -127,6 +129,13 @@ function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDeta
       return onlyKeys(input, ["status"]) &&
         (input.status === "active" || input.status === "inactive")
         ? { status: input.status }
+        : "bad";
+    case "event_rsvp":
+      return onlyKeys(input, ["eventId", "action", "source"]) &&
+        isUuid(input.eventId) &&
+        (input.action === "added" || input.action === "removed") &&
+        (input.source === "staff" || input.source === "public")
+        ? { eventId: input.eventId, action: input.action, source: input.source }
         : "bad";
     default:
       return "bad";

@@ -99,6 +99,9 @@ export type RsvpStatus = (typeof RSVP_STATUSES)[number];
 export const RSVP_ROW_KINDS = ["contact", "removed"] as const;
 export type RsvpRowKind = (typeof RSVP_ROW_KINDS)[number];
 
+export const RSVP_SOURCES = ["staff", "public"] as const;
+export type RsvpSource = (typeof RSVP_SOURCES)[number];
+
 export const EVENT_CONFLICT_CODES = [
   "stale",
   "full",
@@ -528,6 +531,7 @@ export const rsvpRow = z
     phone: z.string().nullable(),
     status: z.enum(RSVP_STATUSES),
     appliedAt: isoDate,
+    source: z.enum(RSVP_SOURCES),
   })
   .strict()
   .superRefine((row, ctx) => {

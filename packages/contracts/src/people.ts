@@ -172,6 +172,7 @@ export const PERSON_ACTIVITY_KINDS = [
   "life_event_added",
   "life_event_updated",
   "status_changed",
+  "event_rsvp",
 ] as const;
 
 export type PersonActivityKind = (typeof PERSON_ACTIVITY_KINDS)[number];
@@ -185,6 +186,11 @@ const personActivityDetail = z
     householdId: uuid.optional(),
     lifeEventId: uuid.optional(),
     status: personStatus.optional(),
+    eventId: uuid.optional(),
+    action: z.enum(["added", "removed"]).optional(),
+    source: z.enum(["staff", "public"]).optional(),
+    // Response-only: joined live from the event, never stored in `detail`.
+    eventTitle: z.string().min(1).optional(),
   })
   .strict();
 

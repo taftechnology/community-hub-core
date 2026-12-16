@@ -157,6 +157,15 @@ describe("Forms list", () => {
   });
 
   describe("the list", () => {
+    it("pin 70c: the Forms list never asks for the system form, with or without a filter", async () => {
+      const { api } = await loaded(fourForms());
+      fireEvent.change(screen.getByLabelText("Status"), { target: { value: "active" } });
+      await waitFor(() => expect(api.count(LIST)).toBeGreaterThan(1));
+      for (const body of api.bodies(LIST)) {
+        expect(body).not.toHaveProperty("includeSystem");
+      }
+    });
+
     it("shows the cards over all forms, and a row with its status word, count and updated time", async () => {
       const rows = fourForms();
       const { api } = await loaded(rows);
