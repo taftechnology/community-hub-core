@@ -298,6 +298,7 @@ function EditForm(props: {
   const [busy, setBusy] = useState(false);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+  const noticeRef = useRef<HTMLDivElement>(null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -305,6 +306,14 @@ function EditForm(props: {
       mounted.current = false;
     };
   }, []);
+
+  // A save that did not go through puts its message in view beside the Save button, which on this
+  // long form is far below the fields.
+  useEffect(() => {
+    if (conflict || message !== null) {
+      noticeRef.current?.focus();
+    }
+  }, [conflict, message]);
 
   function set<K extends keyof Values>(key: K, value: string) {
     setValues((previous) => ({ ...previous, [key]: value }));
@@ -405,20 +414,6 @@ function EditForm(props: {
       }}
     >
       <p className="m-0 text-sm text-muted-foreground">{TEXT.officeHint}</p>
-      {conflict && (
-        <Alert live="assertive" variant="destructive">
-          <span>{TEXT.conflict}</span>{" "}
-          <Button type="button" onClick={onCancel}>
-            Reload
-          </Button>
-        </Alert>
-      )}
-      {message !== null && !conflict && (
-        <Alert live="assertive" variant="destructive">
-          {message}
-        </Alert>
-      )}
-
       <Field label="Site Title" {...err("siteTitle")}>
         <Input
           value={values.siteTitle}
@@ -525,7 +520,7 @@ function EditForm(props: {
           />
         </Field>
       </div>
-      <Field label="Website" help="Starts with https://" {...err("website")}>
+      <Field label="Website" help="Starts with http:// or https://" {...err("website")}>
         <Input
           type="url"
           value={values.website}
@@ -604,6 +599,22 @@ function EditForm(props: {
           <p role="alert" className="m-0 text-[13px] text-destructive">
             {errors.logo}
           </p>
+        )}
+      </div>
+
+      <div ref={noticeRef} tabIndex={-1} className="grid gap-2 outline-none empty:hidden">
+        {conflict && (
+          <Alert live="assertive" variant="destructive">
+            <span>{TEXT.conflict}</span>{" "}
+            <Button type="button" onClick={onCancel}>
+              Reload
+            </Button>
+          </Alert>
+        )}
+        {message !== null && !conflict && (
+          <Alert live="assertive" variant="destructive">
+            {message}
+          </Alert>
         )}
       </div>
 

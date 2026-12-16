@@ -109,13 +109,24 @@ describe("CommunityInfoPanel", () => {
     render(<CommunityInfoPanel />);
     fireEvent.click(await screen.findByRole("button", { name: "Edit details" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
-    expect(
-      await screen.findByText("Someone else changed these details. Reload to see their changes."),
-    ).toBeTruthy();
+    const notice = await screen.findByText(
+      "Someone else changed these details. Reload to see their changes.",
+    );
+    // The message sits beside the Save button and takes focus, so it is in view on a long form.
+    const saveRow = screen.getByRole("button", { name: "Save" }).parentElement;
+    expect(saveRow?.previousElementSibling?.contains(notice)).toBe(true);
+    expect(document.activeElement?.contains(notice)).toBe(true);
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     await waitFor(() => {
       expect(info.getCommunityInfo).toHaveBeenCalledTimes(2);
     });
+  });
+
+  it("tells the person the website may start with http:// or https://", async () => {
+    read(PROFILE);
+    render(<CommunityInfoPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit details" }));
+    expect(screen.getByText("Starts with http:// or https://")).toBeTruthy();
   });
 
   it("keeps the values after a failed save, and shows the saved view after a good one", async () => {
