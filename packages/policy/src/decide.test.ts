@@ -33,7 +33,7 @@ const GIVING = [
 const FORMS = ["forms.manage", "enquiries.view", "enquiries.export"] as const;
 
 describe("catalogue", () => {
-  it("lists the twenty-five permissions in order", () => {
+  it("lists the twenty-six permissions in order", () => {
     expect(catalogue()).toEqual([
       "access.users.view",
       "access.users.manage",
@@ -60,6 +60,7 @@ describe("catalogue", () => {
       "forms.manage",
       "enquiries.view",
       "enquiries.export",
+      "settings.manage",
     ]);
   });
 
@@ -215,6 +216,26 @@ describe("bundle", () => {
       for (const permission of GIVING) {
         expect(bundle(role) ?? [], `${role} ${permission}`).not.toContain(permission);
       }
+    }
+  });
+
+  // settings.manage (Community Info): the three admin roles hold it through the catalogue, and no
+  // other built-in role does, content_editor included.
+  it("grants settings.manage to org_owner, org_admin and community_admin only", () => {
+    for (const role of ["org_owner", "org_admin", "community_admin"]) {
+      expect(bundle(role) ?? [], role).toContain("settings.manage");
+    }
+    for (const role of [
+      "staff",
+      "member",
+      "finance",
+      "org_billing",
+      "org_auditor",
+      "safeguarding_officer",
+      "volunteer_coordinator",
+      "content_editor",
+    ]) {
+      expect(bundle(role) ?? [], role).not.toContain("settings.manage");
     }
   });
 

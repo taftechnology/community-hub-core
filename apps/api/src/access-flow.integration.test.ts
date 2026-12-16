@@ -358,6 +358,7 @@ describe("access flow", () => {
           "forms.manage": true,
           "enquiries.view": true,
           "enquiries.export": true,
+          "settings.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -408,6 +409,7 @@ describe("access flow", () => {
           "forms.manage": true,
           "enquiries.view": true,
           "enquiries.export": true,
+          "settings.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -461,6 +463,7 @@ describe("access flow", () => {
           "forms.manage": false,
           "enquiries.view": false,
           "enquiries.export": false,
+          "settings.manage": false,
         },
         entitlements: {
           "people.directory": true,

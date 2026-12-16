@@ -462,6 +462,7 @@ describe("access routes", () => {
       "forms.manage",
       "enquiries.view",
       "enquiries.export",
+      "settings.manage",
     ]);
     expect(body.grants).toEqual([
       {
@@ -1152,6 +1153,7 @@ describe("access routes", () => {
           "forms.manage": true,
           "enquiries.view": true,
           "enquiries.export": true,
+          "settings.manage": true,
         },
         entitlements: {
           "people.directory": true,
@@ -1371,6 +1373,7 @@ describe("access routes", () => {
         "forms.manage": false,
         "enquiries.view": false,
         "enquiries.export": false,
+        "settings.manage": false,
       });
       expect(data.entitlements).toEqual({
         "people.directory": true,
@@ -1482,6 +1485,7 @@ describe("access routes", () => {
         "forms.manage": false,
         "enquiries.view": false,
         "enquiries.export": false,
+        "settings.manage": false,
       });
 
       // only people.manage
@@ -1518,6 +1522,7 @@ describe("access routes", () => {
         "forms.manage": false,
         "enquiries.view": false,
         "enquiries.export": false,
+        "settings.manage": false,
       });
 
       // only people.restricted.read
@@ -1554,6 +1559,7 @@ describe("access routes", () => {
         "forms.manage": false,
         "enquiries.view": false,
         "enquiries.export": false,
+        "settings.manage": false,
       });
 
       // only service_times.manage
@@ -1590,6 +1596,7 @@ describe("access routes", () => {
         "forms.manage": false,
         "enquiries.view": false,
         "enquiries.export": false,
+        "settings.manage": false,
       });
 
       // only people.delete
@@ -1626,6 +1633,7 @@ describe("access routes", () => {
         "forms.manage": false,
         "enquiries.view": false,
         "enquiries.export": false,
+        "settings.manage": false,
       });
 
       // only groups.manage
@@ -1662,6 +1670,7 @@ describe("access routes", () => {
         "forms.manage": false,
         "enquiries.view": false,
         "enquiries.export": false,
+        "settings.manage": false,
       });
 
       // only groups.export
@@ -1698,6 +1707,7 @@ describe("access routes", () => {
         "forms.manage": false,
         "enquiries.view": false,
         "enquiries.export": false,
+        "settings.manage": false,
       });
 
       // only notices.manage (a content editor), then only notices.approve
@@ -1735,6 +1745,7 @@ describe("access routes", () => {
           "forms.manage": false,
           "enquiries.view": false,
           "enquiries.export": false,
+          "settings.manage": false,
         });
       }
 
@@ -1772,6 +1783,7 @@ describe("access routes", () => {
         "forms.manage": false,
         "enquiries.view": false,
         "enquiries.export": false,
+        "settings.manage": false,
       });
 
       // Entitlements toggles

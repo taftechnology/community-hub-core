@@ -153,7 +153,10 @@ describe("core.files schema", () => {
     try {
       await insert({});
       await expect(insert({ purpose: "profile_photo" })).rejects.toMatchObject({ code: "23514" });
-      await expect(insert({ content_type: "image/png" })).rejects.toMatchObject({ code: "23514" });
+      await expect(insert({ content_type: "image/gif" })).rejects.toMatchObject({ code: "23514" });
+      await insert({ purpose: "community_logo", content_type: "image/png" });
+      await insert({ purpose: "community_logo", content_type: "image/jpeg" });
+      await insert({ purpose: "community_logo", content_type: "image/webp" });
       await expect(insert({ size: 0 })).rejects.toMatchObject({ code: "23514" });
       await expect(insert({ size: 52428801 })).rejects.toMatchObject({ code: "23514" });
       await insert({ size: 52428800, status: "checked" });
