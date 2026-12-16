@@ -67,7 +67,7 @@ import type { InvitationMail } from "@community-hub/access";
 import type { BillingNoticeMail, StripeBilling } from "@community-hub/billing";
 import type { KmsPort } from "@community-hub/crypto";
 import type { ObjectStore, PublicFileCdn } from "@community-hub/files";
-import type { OtpMail, SecondFactorNotice } from "@community-hub/identity";
+import type { OperatorEnrolmentMail, OtpMail, SecondFactorNotice } from "@community-hub/identity";
 import type { PaymentProvider } from "@community-hub/payments";
 import type { ReceiptMail } from "@community-hub/giving";
 import type { SupportReceiptMail } from "@community-hub/support";
@@ -190,6 +190,7 @@ describe("bindServices overrides", () => {
     const overrides = {
       kms: sentinel("kms-override") as KmsPort,
       otpMail: sentinel("otp-override") as OtpMail,
+      operatorEnrolmentMail: sentinel("enrolment-link-override") as OperatorEnrolmentMail,
       secondFactorNotice: sentinel("notice-override") as SecondFactorNotice,
       invitationMail: sentinel("invitation-override") as InvitationMail,
       supportReceiptMail: sentinel("support-receipt-override") as SupportReceiptMail,
@@ -214,6 +215,7 @@ describe("bindServices overrides", () => {
     expect(bound.ops.kms).toBe(overrides.kms);
     expect(bound.auth.mail).toBe(overrides.otpMail);
     expect(bound.ops.mail).toBe(overrides.otpMail);
+    expect(bound.ops.enrolmentLinkMail).toBe(overrides.operatorEnrolmentMail);
     expect(bound.auth.notice).toBe(overrides.secondFactorNotice);
     expect(bound.access.notice).toBe(overrides.secondFactorNotice);
     expect(bound.invitations.mail).toBe(overrides.invitationMail);

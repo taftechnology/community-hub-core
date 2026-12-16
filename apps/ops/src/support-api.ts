@@ -16,6 +16,7 @@ import type { SessionResult } from "./session.js";
 // reference or text is ever put in a path or a query string.
 export const SUPPORT_PATHS = {
   list: "/v1/ops/support/requests/list",
+  counts: "/v1/ops/support/requests/counts",
   find: "/v1/ops/support/requests/find",
   options: "/v1/ops/support/requests/options",
   open: "/v1/ops/support/requests/open",

@@ -757,7 +757,7 @@ describe("engagement events and event_rsvps schema", () => {
       "source",
     ]);
 
-    // Columns added after 0039 are checked by the 0047 migration test, not against 0039's CREATE.
+    // Columns added after 0039 are checked by the 0048 migration test, not against 0039's CREATE.
     const addedLater: Record<string, string[]> = { event_rsvps: ["source"] };
     const sql = eventsMigrationSql();
     for (const [tableName, expected] of [

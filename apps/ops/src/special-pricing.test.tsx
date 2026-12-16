@@ -70,6 +70,7 @@ const base = {
   priceAmountMinor: 20_000,
   taxRateCurrent: true,
   setupFeePaidAt: null,
+  currentPeriodEnd: null,
   specialPricing: null,
   setupFeeOverride: { amountMinor: null, reason: null },
   priceMove: null,
@@ -124,6 +125,8 @@ function routes(me: StubRoutes[string], billing: object, extra: StubRoutes = {})
     "GET /v1/ops/me": me,
     "POST /v1/ops/organisations/get": { status: 200, body: orgDetail },
     "POST /v1/ops/community-types/list": { status: 200, body: [] },
+    // The Recent operator actions panel: nothing yet, so it shows its plain line and no alert.
+    "POST /v1/ops/audit/events": { status: 200, body: { events: [], nextCursor: null } },
     "POST /v1/ops/entitlements/organisations/get": {
       status: 200,
       body: {

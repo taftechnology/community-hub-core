@@ -123,12 +123,34 @@ export const directoryCommunitySchema = z.strictObject({
   suspended: z.boolean(),
 });
 
+// The billing summary of one organisation, the derived billing state with the plan and the number
+// of communities it is billed for. Sent only to an operator who holds `ops.billing.view`.
+export const BILLING_STATE_KEYS = [
+  "invoiced",
+  "none",
+  "ok",
+  "retrying",
+  "grace",
+  "read_only",
+] as const;
+export const directoryBillingSchema = z.strictObject({
+  state: z.enum(BILLING_STATE_KEYS),
+  planLookupKey: z.string().nullable(),
+  quantity: z.number().int().nullable(),
+});
+export type DirectoryBilling = z.infer<typeof directoryBillingSchema>;
+
 export const directoryOrganisationSchema = z.strictObject({
   id: z.string(),
   slug: z.string(),
   name: z.string().nullable(),
   kind: z.string(),
   region: z.string(),
+  // An ISO 8601 time, or null for an organisation that existed before creation dates were kept.
+  createdAt: z.string().nullable(),
+  // Present only for an operator who holds `ops.billing.view`: absent for everyone else. Null when
+  // the organisation has no billing account.
+  billing: directoryBillingSchema.nullable().optional(),
   communities: z.array(directoryCommunitySchema),
 });
 
@@ -264,6 +286,8 @@ export const opsOrganisationDetailResponse = z.strictObject({
   name: z.string().nullable(),
   kind: z.string(),
   region: z.string(),
+  // An ISO 8601 time, or null for an organisation that existed before creation dates were kept.
+  createdAt: z.string().nullable(),
   communities: z.array(opsOrganisationDetailCommunitySchema),
   billingCollection: opsBillingCollectionSchema.nullable(),
 });
@@ -380,7 +404,8 @@ const operatorRoleKeys = z
   .min(1)
   .refine((keys) => new Set(keys).size === keys.length, { message: "roleKeys must be unique" });
 
-export const opsOperatorsListBody = z.strictObject({});
+// Revoked operators are listed only when asked for.
+export const opsOperatorsListBody = z.strictObject({ includeRevoked: z.boolean().optional() });
 export const opsOperatorsOptionsBody = passkeyAuthenticateOptionsBody;
 
 export const opsOperatorFindBody = z.strictObject({
@@ -413,7 +438,29 @@ export const opsOperatorRecoverBody = z.strictObject({
 
 export type OpsOperatorRecoverBody = z.infer<typeof opsOperatorRecoverBody>;
 
-export const OPERATOR_ROLE_STATUSES = ["active", "pending", "window_closed"] as const;
+// The roles the operator should hold afterwards. May be empty so that identity can refuse it with
+// the word `empty` (use Revoke); each known, none twice.
+export const opsOperatorRolesBody = z.strictObject({
+  userId: uuid,
+  roleKeys: z
+    .array(operatorRoleKey)
+    .refine((keys) => new Set(keys).size === keys.length, { message: "roleKeys must be unique" }),
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+// Send a new enrolment link to a waiting operator. The answer carries no code and no address.
+export const opsOperatorEnrolmentLinkBody = z.strictObject({
+  userId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOperatorEnrolmentLinkBody = z.infer<typeof opsOperatorEnrolmentLinkBody>;
+
+export type OpsOperatorRolesBody = z.infer<typeof opsOperatorRolesBody>;
+
+export const OPERATOR_ROLE_STATUSES = ["active", "pending", "window_closed", "revoked"] as const;
 
 export const opsOperatorRosterRoleSchema = z.strictObject({
   roleKey: operatorRoleKey,
@@ -428,6 +475,8 @@ export const opsOperatorRosterRowSchema = z.strictObject({
   passkeyCount: z.number().int().nonnegative(),
   lastSignedInAt: z.string().nullable(),
   grantedAt: z.string(),
+  // Set only on a revoked operator: when their last roles were revoked.
+  revokedAt: z.string().nullable(),
   isYou: z.boolean(),
 });
 
@@ -462,6 +511,12 @@ export const OPERATOR_ERROR_WORDS = [
   "already_operator",
   "enrolment_open",
   "last_holder",
+  "forbidden_role",
+  "empty",
+  "unchanged",
+  "not_active",
+  "already_enrolled",
+  "email_failed",
 ] as const;
 
 export const opsOperatorErrorResponse = z.strictObject({ error: z.enum(OPERATOR_ERROR_WORDS) });
@@ -470,6 +525,14 @@ export const MAX_AUDIT_EVENTS_LIMIT = 100;
 
 export const opsAuditEventsBody = z.strictObject({
   subjectId: uuid.optional(),
+  // Only events that name this organisation as their target (the organisation page's "View all").
+  organisationId: uuid.optional(),
+  // Only this action. A known action only: an unknown one is refused. An action named here is
+  // returned even when it is a routine one and routine events are off.
+  action: z
+    .string()
+    .refine((value) => Object.hasOwn(OPERATOR_ACTION_LABELS, value), "unknown action")
+    .optional(),
   includeRoutine: z.boolean().optional(),
   cursor: z.string().min(1).max(200).optional(),
   limit: z.number().int().min(1).max(MAX_AUDIT_EVENTS_LIMIT).optional(),
@@ -515,6 +578,7 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   signed_out: "Signed out",
   second_factor_reset: "Second factor reset",
   setup_code_issue: "Set-up code issued",
+  enrolment_link_sent: "Enrolment link sent",
   community_create: "Community created",
   organisation_update: "Organisation updated",
   community_update: "Community updated",
@@ -739,6 +803,8 @@ export const opsBillingOrganisationGetResponse = z.strictObject({
   priceAmountMinor: z.number().int().nullable(),
   taxRateCurrent: z.boolean(),
   setupFeePaidAt: z.string().nullable(),
+  // When the current billing period ends, as last applied from Stripe; null when none is recorded.
+  currentPeriodEnd: z.string().nullable(),
 });
 
 export type OpsBillingOrganisationGetResponse = z.infer<typeof opsBillingOrganisationGetResponse>;

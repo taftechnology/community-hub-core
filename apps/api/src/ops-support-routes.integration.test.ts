@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
+  opsSupportCountsResponse,
   opsSupportAnswerResponse,
   opsSupportFindResponse,
   opsSupportListResponse,
@@ -58,6 +59,7 @@ const COMMUNITY_NAME = "Sentinel " + "Hall";
 const P = "/v1/ops/support/requests";
 const ALL_ROUTES = [
   `${P}/list`,
+  `${P}/counts`,
   `${P}/find`,
   `${P}/options`,
   `${P}/open`,
@@ -608,7 +610,7 @@ describe("the ops support request routes against Postgres", () => {
       expect(holders("ops.support.answer")).toEqual(["platform_admin", "platform_support"]);
     });
 
-    it("platform_security gets 403 on every one of the seven routes", async () => {
+    it("platform_security gets 403 on every one of the eight routes", async () => {
       for (const pattern of ALL_ROUTES) {
         const answer = await post(pattern, security, {});
         expect(answer.status, pattern).toBe(403);
@@ -756,6 +758,33 @@ describe("the ops support request routes against Postgres", () => {
       expect(
         opsSupportListResponse.parse(JSON.parse(answered.text)).requests.map((r) => r.id),
       ).not.toContain(created.id);
+    });
+
+    it("counts requests by status across organisations: every status present, zero included, and no row data", async () => {
+      const read = async () => {
+        const answer = await post(`${P}/counts`, support, {});
+        expect(answer.status).toBe(200);
+        expect(answer.cacheControl).toBe("private, no-store");
+        expect(Object.keys(JSON.parse(answer.text) as object)).toEqual(["counts"]);
+        const { counts } = opsSupportCountsResponse.parse(JSON.parse(answer.text));
+        expect(Object.keys(counts).sort()).toEqual(["answered", "closed", "open"]);
+        expect(answer.text).not.toContain(SUBJECT);
+        expect(answer.text).not.toContain(ORG_NAME);
+        return counts;
+      };
+      const before = await read();
+      const first = await newOrg("count-a");
+      const second = await newOrg("count-b");
+      const staff = await staffUser("count");
+      await seed(first, staff.userId);
+      await seed(first, staff.userId);
+      await seed(second, staff.userId);
+      const after = await read();
+      expect(after.open - before.open).toBe(3);
+      expect(after.answered).toBe(before.answered);
+      expect(after.closed).toBe(before.closed);
+      expect((await post(`${P}/counts`, admin, {})).status).toBe(200);
+      expect((await post(`${P}/counts`, support, { status: "open" })).status).toBe(400);
     });
 
     it("finds a reference held by two organisations in both, whatever the case and spacing", async () => {

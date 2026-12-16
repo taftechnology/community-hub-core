@@ -224,8 +224,8 @@ export function identityTables(identity: PgSchema) {
       occurredAt: tz("occurred_at").notNull(),
       targetUserId: uuid("target_user_id").references(() => users.id),
       ticketReference: text("ticket_reference"),
-      // Who did it from the operator console, on the granted, revoked and recovery_regrant rows
-      // written for the target. Null for the one-off, for clean-up rows and for older rows.
+      // Who did it from the operator console, on the granted, revoked, recovery_regrant and
+      // enrolment_link_sent rows written for the target. Null for the one-off, for clean-up rows and for older rows.
       actorUserId: uuid("actor_user_id").references(() => users.id),
       // IDs of platform rows, with no foreign key: identity must not reference platform.
       targetOrganisationId: uuid("target_organisation_id"),
@@ -236,7 +236,7 @@ export function identityTables(identity: PgSchema) {
     (t) => [
       check(
         "operator_events_action",
-        sql`${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_started', 'passkey_registered', 'activated', 'signed_in', 'sign_in_refused', 'signed_out', 'second_factor_reset', 'setup_code_issue', 'community_create', 'organisation_update', 'community_update', 'community_type_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started', 'admin_session_ended', 'special_price_set', 'special_price_cancel', 'special_price_end', 'setup_fee_override', 'price_move', 'price_move_cancel', 'price_move_run')`,
+        sql`${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_started', 'passkey_registered', 'activated', 'signed_in', 'sign_in_refused', 'signed_out', 'second_factor_reset', 'setup_code_issue', 'community_create', 'organisation_update', 'community_update', 'community_type_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started', 'admin_session_ended', 'special_price_set', 'special_price_cancel', 'special_price_end', 'setup_fee_override', 'price_move', 'price_move_cancel', 'price_move_run', 'enrolment_link_sent')`,
       ),
       check(
         "operator_events_role_key",
@@ -248,11 +248,11 @@ export function identityTables(identity: PgSchema) {
       ),
       check(
         "operator_events_ticket",
-        sql`((${t.ticketReference} is not null) = (${t.action} in ('second_factor_reset', 'setup_code_issue', 'community_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started', 'special_price_set', 'special_price_cancel', 'special_price_end', 'setup_fee_override', 'price_move', 'price_move_cancel', 'price_move_run') or (${t.action} in ('granted', 'revoked', 'recovery_regrant') and ${t.actorUserId} is not null))) and (${t.ticketReference} is null or ${t.ticketReference} ~ '^[A-Za-z0-9-]{3,32}$')`,
+        sql`((${t.ticketReference} is not null) = (${t.action} in ('second_factor_reset', 'setup_code_issue', 'community_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started', 'special_price_set', 'special_price_cancel', 'special_price_end', 'setup_fee_override', 'price_move', 'price_move_cancel', 'price_move_run', 'enrolment_link_sent') or (${t.action} in ('granted', 'revoked', 'recovery_regrant') and ${t.actorUserId} is not null))) and (${t.ticketReference} is null or ${t.ticketReference} ~ '^[A-Za-z0-9-]{3,32}$')`,
       ),
       check(
         "operator_events_actor",
-        sql`${t.actorUserId} is null or (${t.action} in ('granted', 'revoked', 'recovery_regrant') and ${t.actorUserId} <> ${t.userId})`,
+        sql`(${t.actorUserId} is null and ${t.action} <> 'enrolment_link_sent') or (${t.actorUserId} is not null and ${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_link_sent') and ${t.actorUserId} <> ${t.userId})`,
       ),
       // The platform actions name the organisation and community they act on, by ID only.
       // Both lists are extended when a later chunk adds an action.
@@ -274,6 +274,10 @@ export function identityTables(identity: PgSchema) {
         t.occurredAt.desc().nullsFirst(),
         t.id.desc().nullsFirst(),
       ),
+      // One organisation's recent operator actions (the organisation page and the audit filter).
+      index("operator_events_target_organisation_idx")
+        .on(t.targetOrganisationId, t.occurredAt.desc().nullsFirst(), t.id.desc().nullsFirst())
+        .where(sql`${t.targetOrganisationId} is not null`),
     ],
   );
 

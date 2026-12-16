@@ -1,4 +1,8 @@
-import type { BillingNotices, StripeBilling } from "@community-hub/billing";
+import {
+  readBillingSummaries,
+  type BillingNotices,
+  type StripeBilling,
+} from "@community-hub/billing";
 import {
   opsEnrolmentStartBody,
   opsEnrolmentVerifyBody,
@@ -34,6 +38,8 @@ import {
   sendSetupCodeNotice,
   startOperatorEnrolment,
   verifyOperatorEnrolment,
+  rejectingOperatorEnrolmentMail,
+  type OperatorEnrolmentMail,
   type OtpMail,
   type PasskeyRegistrationOptions,
   type SecondFactorNotice,
@@ -165,6 +171,8 @@ export type OpsDeps = {
   kms: KmsPort;
   keyArn: string;
   mail: OtpMail;
+  /** The operator enrolment link. Left out, no link can be sent. */
+  enrolmentLinkMail?: OperatorEnrolmentMail;
   now: () => Date;
   opsHostname: string;
   permissions?: ReadonlyMap<string, readonly string[]> | undefined;
@@ -611,7 +619,28 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
           return empty(403);
         }
         const directory = await deps.checkout("platform", (sql) => listDirectory(sql));
-        return jsonResponse(200, directory);
+        // The billing fields are built only for an operator who holds `ops.billing.view`. For every
+        // other role the key is not in the answer at all.
+        const mayViewBilling = session.roles.some((role) =>
+          permissions.get(role)?.includes("ops.billing.view"),
+        );
+        if (!mayViewBilling) {
+          return jsonResponse(200, directory);
+        }
+        const summaries = await deps.checkout("platform", (sql) =>
+          readBillingSummaries(
+            sql as unknown as Parameters<typeof readBillingSummaries>[0],
+            directory.organisations.map((organisation) => organisation.id),
+            deps.now(),
+          ),
+        );
+        return jsonResponse(200, {
+          ...directory,
+          organisations: directory.organisations.map((organisation) => ({
+            ...organisation,
+            billing: summaries.get(organisation.id) ?? null,
+          })),
+        });
       },
     },
     {
@@ -1023,6 +1052,9 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get opsHostname() {
           return deps.opsHostname;
+        },
+        get enrolmentLinkMail() {
+          return deps.enrolmentLinkMail ?? rejectingOperatorEnrolmentMail;
         },
         get log() {
           return deps.log;

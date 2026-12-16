@@ -16,6 +16,8 @@ export type DirectoryOrganisation = {
   name: string | null;
   kind: string;
   region: string;
+  // An ISO 8601 time, or null for an organisation that existed before creation dates were kept.
+  createdAt: string | null;
   communities: DirectoryCommunity[];
 };
 
@@ -32,9 +34,10 @@ export async function listDirectory(platform: Sql | TransactionSql): Promise<Dir
       name: string | null;
       kind: string;
       region: string;
+      created_at: Date | null;
     }[]
   >`
-    select id, slug, name, kind, region
+    select id, slug, name, kind, region, created_at
     from platform.organisations
     order by slug collate "C"
     limit 501
@@ -93,6 +96,7 @@ export async function listDirectory(platform: Sql | TransactionSql): Promise<Dir
     name: org.name,
     kind: org.kind,
     region: org.region,
+    createdAt: org.created_at === null ? null : org.created_at.toISOString(),
     communities: communitiesByOrg.get(org.id) ?? [],
   }));
 

@@ -279,6 +279,38 @@ describe("Enrol screen", () => {
     });
   });
 
+  it("fills the enrolment code from the link's fragment, then removes it from the address bar", async () => {
+    const deps = stubDeps(happyRoutes());
+    const code = "7Q4MZK2R9XTD7Q4MZK2R9XTD7Q4MZK2R";
+    renderAt(`#/enrol?code=${code}`, deps);
+
+    await screen.findByRole("heading", { level: 1, name: "Enrol" });
+    // Replaced, not pushed: the code is gone from the address and from the history entry.
+    await waitFor(() => expect(window.location.hash).toBe("#/enrol"));
+    expect(window.location.href).not.toContain(code);
+    expect(window.location.hash).not.toContain("code");
+
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: testEmail } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("heading", { level: 1, name: "Enter your codes" });
+    expect((screen.getByLabelText("Enrolment code") as HTMLInputElement).value).toBe(code);
+    // Nothing was sent to a server with the code before the person sent their own codes.
+    expect(deps.calls.some((c) => (c.rawBody ?? "").includes(code) || c.url.includes(code))).toBe(
+      false,
+    );
+  });
+
+  it("ignores a code in the link that is not a code, and still clears it", async () => {
+    const deps = stubDeps(happyRoutes());
+    renderAt("#/enrol?code=%3Cscript%3E", deps);
+    await screen.findByRole("heading", { level: 1, name: "Enrol" });
+    await waitFor(() => expect(window.location.hash).toBe("#/enrol"));
+    fireEvent.change(screen.getByLabelText("Email"), { target: { value: testEmail } });
+    fireEvent.click(screen.getByRole("button", { name: "Send code" }));
+    await screen.findByRole("heading", { level: 1, name: "Enter your codes" });
+    expect((screen.getByLabelText("Enrolment code") as HTMLInputElement).value).toBe("");
+  });
+
   it("branch: verify activated goes to sign-in with already-active message", async () => {
     const deps = stubDeps({
       "POST /v1/ops/enrolment/start": { status: 204 },

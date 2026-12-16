@@ -5,6 +5,8 @@ import {
   opsSupportAnswerBody,
   opsSupportAnswerResponse,
   opsSupportCloseBody,
+  opsSupportCountsBody,
+  opsSupportCountsResponse,
   opsSupportFindBody,
   opsSupportFindResponse,
   opsSupportListBody,
@@ -71,6 +73,27 @@ describe("ops support request bodies", () => {
     for (const extra of [{ communityId: COMMUNITY }, { userId: ORG }, { orgId: ORG }]) {
       expect(opsSupportListBody.safeParse(extra).success).toBe(false);
     }
+  });
+
+  it("counts: an empty strict body, and one whole number for each status", () => {
+    expect(opsSupportCountsBody.safeParse({}).success).toBe(true);
+    expect(opsSupportCountsBody.safeParse({ status: "open" }).success).toBe(false);
+    const counts = { open: 3, answered: 0, closed: 12 };
+    expect(opsSupportCountsResponse.safeParse({ counts }).success).toBe(true);
+    // Every status must be there, and nothing but the counts: no row data.
+    expect(opsSupportCountsResponse.safeParse({ counts: { open: 1, answered: 1 } }).success).toBe(
+      false,
+    );
+    expect(opsSupportCountsResponse.safeParse({ counts: { ...counts, extra: 1 } }).success).toBe(
+      false,
+    );
+    expect(opsSupportCountsResponse.safeParse({ counts: { ...counts, open: -1 } }).success).toBe(
+      false,
+    );
+    expect(opsSupportCountsResponse.safeParse({ counts: { ...counts, open: 1.5 } }).success).toBe(
+      false,
+    );
+    expect(opsSupportCountsResponse.safeParse({ counts, requests: [] }).success).toBe(false);
   });
 
   it("options: an empty strict body", () => {

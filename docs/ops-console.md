@@ -116,7 +116,18 @@ Merged specs: `docs/specs/2026-10-22-ops-operator-identity.md`, `docs/specs/2026
 
 **Data.** `identity.operator_events.actor_user_id` (migration `0032`), with the ticket and actor checks, and an index for the audit view's paging. No `app` reads.
 
-**Not built.** Two-person recovery (ADR 0015 still applies, review by 2027-04-30); removing one role while keeping others; exporting the audit view; action and date filters. The `ops-operator` one-off stays.
+**Built (A18, `ops-data-gaps`, [ADR 0037](adr/0037-operator-enrolment-links-and-role-changes.md)).** Spec `docs/specs/2026-12-15-ops-data-gaps.md`.
+
+- **Change roles.** An active operator's row opens a dialog with the three roles. Added roles work at once, removed roles are revoked at once, passkeys and the other grants stay, and the next request reads the new roles. Refused on yourself, with no role left, with no change, on a pending or window-closed operator, under D1 and under D5.
+- **Send a new enrolment link.** A pending or window-closed operator's row emails them a link to the enrol page with a new code in the URL fragment and a new 24-hour window. Passkey and ticket needed. The console never shows the code or the address.
+- **Revoked operators.** The list shows revoked operators on request, with the revoked date, and **Grant** again.
+- **Audit.** An **Action** filter, and an organisation filter chip from the organisation page's **Recent operator actions** panel.
+- **Directory and organisation.** Billing, Plan and Created columns and a Billing filter for `ops.billing.view` holders; Created on the organisation page and **Current period ends** in its Billing panel.
+- **Support.** Counts on the status tabs (`POST /v1/ops/support/requests/counts`) and an Activity list on a request.
+- **Routes added.** `POST /v1/ops/operators/roles`, `/v1/ops/operators/enrolment-link` and `/v1/ops/support/requests/counts`.
+- **Data.** Migration `0047_ops_data_gaps`: `platform.organisations.created_at` (null for existing rows), a partial index on `identity.operator_events` by target organisation, `enrolment_link_sent` in three checks, and `app.support_inbox_counts()`.
+
+**Not built.** Two-person recovery (ADR 0015 still applies, review by 2027-04-30); exporting the audit view; audit date filters. The `ops-operator` one-off stays.
 
 ---
 

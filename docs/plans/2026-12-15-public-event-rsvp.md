@@ -364,3 +364,5 @@ New pins:
 - 63: the sentinel sweep covers every branch, the full event and an unusable name included; weakening: log the name on each of those two.
 - 64: a contact created and hidden between the lookup and the create gives an enquiry with no link; weakening: let `duplicate_deleted` through.
 - 65: a name of blank-looking characters (the Hangul filler, the Braille blank, the grapheme joiner, variation selectors) creates no contact; weakening: the shorter character list.
+
+**A5 (2026-12-16, orchestrator, from the merge of origin/main): the migration is `0048`.** PR #141 took `0047` (`0047_ops_data_gaps`) first, so ours is regenerated as `0048_public_event_rsvp` (docs/work-split.md: delete, merge, generate again). Read `0047` as `0048` throughout this plan, and `0046` (the journal point the migration test stops at) as `0047`. Nothing else changes.

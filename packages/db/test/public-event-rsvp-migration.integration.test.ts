@@ -70,7 +70,7 @@ async function failureOf(work: () => Promise<unknown>): Promise<{
 
 // A copy of the drizzle folder with the journal cut at `upTo` (inclusive).
 function journalFolder(upTo: number): string {
-  const folder = mkdtempSync(path.join(tmpdir(), "hub-db-rsvp-0047-"));
+  const folder = mkdtempSync(path.join(tmpdir(), "hub-db-rsvp-0048-"));
   cpSync(DRIZZLE, folder, { recursive: true });
   const journalPath = path.join(folder, "meta/_journal.json");
   const journal = JSON.parse(readFileSync(journalPath, "utf8")) as Journal;
@@ -148,7 +148,7 @@ async function seedEvent(sql: Sql, scope: Scope): Promise<string> {
   return id;
 }
 
-describe("public event RSVP migration 0047", () => {
+describe("public event RSVP migration 0048", () => {
   let runtime: Runtime;
   let database: FreshDatabase;
   let sql: Sql;
@@ -166,8 +166,8 @@ describe("public event RSVP migration 0047", () => {
     database = await freshDatabase(runtime.directUrl);
     sql = createPlaintextDirectSql(database.url);
 
-    // Bring the database to 0046 and seed rows that 0047 must accept unchanged.
-    folder = journalFolder(46);
+    // Bring the database to 0047 and seed rows that 0048 must accept unchanged.
+    folder = journalFolder(47);
     await applyMigrations({ sql, folder, table: "__drizzle_migrations" });
     await seedScope(sql, scope);
     personId = await seedAdult(sql, scope);
@@ -180,7 +180,7 @@ describe("public event RSVP migration 0047", () => {
       `;
     });
 
-    // Apply 0047 from the working tree. The migrator sets its own role, so leave the app role.
+    // Apply 0048 from the working tree. The migrator sets its own role, so leave the app role.
     await sql.unsafe("reset role");
     cpSync(DRIZZLE, folder, { recursive: true });
     const report = await applyMigrations({ sql, folder, table: "__drizzle_migrations" });
@@ -193,9 +193,9 @@ describe("public event RSVP migration 0047", () => {
     if (database) await database.drop();
   }, 120_000);
 
-  it("applies 0047 on top of 0046 and keeps the rows that were already there", async () => {
+  it("applies 0048 on top of 0047 and keeps the rows that were already there", async () => {
     expect(applied).toHaveLength(1);
-    expect(applied[0]).toMatch(/^0047_/);
+    expect(applied[0]).toMatch(/^0048_/);
 
     const rsvps = await asApp(
       sql,
@@ -353,10 +353,10 @@ describe("public event RSVP migration 0047", () => {
   });
 
   // Pin 2 (the guard half): a second database holds a form with the reserved slug.
-  it("pin 2: 0047 refuses to apply while a form holds the slug system-event-rsvp", async () => {
+  it("pin 2: 0048 refuses to apply while a form holds the slug system-event-rsvp", async () => {
     const guardDb = await freshDatabase(runtime.directUrl);
     const guardSql = createPlaintextDirectSql(guardDb.url);
-    const guardFolder = journalFolder(46);
+    const guardFolder = journalFolder(47);
     try {
       await applyMigrations({ sql: guardSql, folder: guardFolder, table: "__drizzle_migrations" });
       // Two organisations with two communities each. The guard's loop has no ORDER BY, so the
@@ -399,7 +399,7 @@ describe("public event RSVP migration 0047", () => {
         }
         expect(
           caught,
-          `0047 was expected to refuse with the clash in community ${position}`,
+          `0048 was expected to refuse with the clash in community ${position}`,
         ).not.toBeNull();
         expect(findPostgresError(caught)?.message).toContain(SYSTEM_SLUG);
         await removeClash(guardScope);
@@ -419,7 +419,7 @@ describe("public event RSVP migration 0047", () => {
         table: "__drizzle_migrations",
       });
       expect(report.applied).toHaveLength(1);
-      expect(report.applied[0]).toMatch(/^0047_/);
+      expect(report.applied[0]).toMatch(/^0048_/);
     } finally {
       await guardSql.end({ timeout: 1 });
       rmSync(guardFolder, { recursive: true, force: true });

@@ -1032,7 +1032,7 @@ describe("the reads", () => {
       stripeStatus: "active",
       planLookupKey: "starter_monthly",
       quantity: 3,
-      currentPeriodEnd: null,
+      currentPeriodEnd: new Date("2027-01-15T03:00:00.000Z"),
       trialEnd: null,
       trialUsedAt: null,
       unpaidSince: null,
@@ -1058,6 +1058,7 @@ describe("the reads", () => {
     expect(answer.status).toBe(200);
     const parsed = JSON.parse(answer.text) as Record<string, unknown>;
     expect(Object.keys(parsed).sort()).toEqual([
+      "currentPeriodEnd",
       "listPriceMinor",
       "mode",
       "onCurrentPrice",
@@ -1084,6 +1085,7 @@ describe("the reads", () => {
       priceAmountMinor: 20000,
       taxRateCurrent: true,
       setupFeePaidAt: NOW.toISOString(),
+      currentPeriodEnd: "2027-01-15T03:00:00.000Z",
       specialPricing: null,
       priceMove: null,
       setupFeeOverride: { amountMinor: null, reason: null },

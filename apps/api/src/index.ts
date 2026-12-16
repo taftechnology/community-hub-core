@@ -14,8 +14,10 @@ import {
 } from "@community-hub/db";
 import {
   readUserEmails,
+  rejectingOperatorEnrolmentMail,
   rejectingOtpMail,
   rejectingSecondFactorNotice,
+  type OperatorEnrolmentMail,
   type OtpMail,
   type SecondFactorNotice,
 } from "@community-hub/identity";
@@ -123,6 +125,7 @@ import { createCheckout } from "./checkout.js";
 import { readServiceEnv, IMAGE_CERT_PATH, type ServiceEnv } from "./env.js";
 import { RoutesRejected, type GateRoute } from "./gate.js";
 import { createAwsKmsPort } from "./kms/aws-kms-adapter.js";
+import { createSesOperatorEnrolmentLink } from "./mail/ses-operator-enrolment-link.js";
 import { createSesOtpMail } from "./mail/ses-otp-mail.js";
 import { createSesSecondFactorNotice } from "./mail/ses-second-factor-notice.js";
 import { createSesInvitationMail } from "./mail/ses-invitation-mail.js";
@@ -254,6 +257,7 @@ export type BillingDeps = {
 export type ServiceOverrides = {
   readonly kms?: KmsPort;
   readonly otpMail?: OtpMail;
+  readonly operatorEnrolmentMail?: OperatorEnrolmentMail;
   readonly secondFactorNotice?: SecondFactorNotice;
   readonly invitationMail?: InvitationMail;
   readonly supportReceiptMail?: SupportReceiptMail;
@@ -380,6 +384,25 @@ export function bindServices(
           },
         })
       : rejectingOtpMail);
+
+  // The enrolment link is sent from this region, through the same lazily built client. Its origin is
+  // the configured ops hostname, never a request's Host.
+  const enrolmentLinkMail: OperatorEnrolmentMail =
+    overrides?.operatorEnrolmentMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesOperatorEnrolmentLink({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          opsOrigin: `https://${env.OPS_HOSTNAME}`,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : rejectingOperatorEnrolmentMail);
 
   const notice: SecondFactorNotice =
     overrides?.secondFactorNotice ??
@@ -1166,6 +1189,7 @@ export function bindServices(
       },
       keyArn: shared.keyArn,
       mail,
+      enrolmentLinkMail,
       now: shared.now,
       opsHostname: env.OPS_HOSTNAME,
       permissions: DEFAULT_OPS_PERMISSIONS,

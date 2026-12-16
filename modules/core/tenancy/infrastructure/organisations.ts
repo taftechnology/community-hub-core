@@ -19,6 +19,8 @@ export type OrganisationDetail = {
   name: string | null;
   kind: string;
   region: string;
+  // Null for an organisation that existed before creation dates were kept.
+  createdAt: Date | null;
   communities: OrganisationDetailCommunity[];
 };
 
@@ -37,6 +39,7 @@ export async function getOrganisation(
       name: string | null;
       kind: string;
       region: string;
+      created_at: Date | null;
       community_id: string | null;
       community_slug: string | null;
       community_name: string | null;
@@ -47,7 +50,7 @@ export async function getOrganisation(
       suspended_reason: string | null;
     }[]
   >`
-    select o.id, o.slug, o.name, o.kind, o.region,
+    select o.id, o.slug, o.name, o.kind, o.region, o.created_at,
            c.id as community_id, c.slug as community_slug, c.name as community_name,
            c.type_key, t.label as type_label, c.vertical_pack, c.suspended_at, c.suspended_reason
     from platform.organisations o
@@ -82,6 +85,7 @@ export async function getOrganisation(
     name: first.name,
     kind: first.kind,
     region: first.region,
+    createdAt: first.created_at,
     communities,
   };
 }

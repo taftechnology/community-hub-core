@@ -296,6 +296,7 @@ describe("ops response schemas", () => {
           kind: "charity",
           region: "ap-southeast-2",
           name: "Acme",
+          createdAt: "2026-12-03T01:00:00.000Z",
           communities: [
             {
               id: "comm-1",
@@ -322,6 +323,28 @@ describe("ops response schemas", () => {
     expect(opsDirectoryResponse.safeParse(valid).success).toBe(true);
     expect(directoryResponse.safeParse({ organisations: [], truncated: true }).success).toBe(true);
 
+    // The billing summary is optional (absent for a role without billing view), null for no account,
+    // and strict: an unknown key or an unknown state is refused.
+    const withBilling = (billing: unknown) => ({
+      ...valid,
+      organisations: [{ ...valid.organisations[0], billing }],
+    });
+    expect(
+      directoryResponse.safeParse(
+        withBilling({ state: "read_only", planLookupKey: "starter_monthly", quantity: 3 }),
+      ).success,
+    ).toBe(true);
+    expect(directoryResponse.safeParse(withBilling(null)).success).toBe(true);
+    expect(
+      directoryResponse.safeParse(
+        withBilling({ state: "read_only", planLookupKey: null, quantity: null, extra: 1 }),
+      ).success,
+    ).toBe(false);
+    expect(
+      directoryResponse.safeParse(
+        withBilling({ state: "weird", planLookupKey: null, quantity: null }),
+      ).success,
+    ).toBe(false);
     // Root extra key
     expect(directoryResponse.safeParse({ ...valid, extra: 1 }).success).toBe(false);
     // Missing truncated
@@ -815,6 +838,7 @@ describe("ops support set-up code schemas", () => {
         name: null,
         kind: "implicit",
         region: "au",
+        createdAt: null,
         communities: [
           {
             id: COMMUNITY,
@@ -1085,9 +1109,22 @@ describe("ops operator schemas", () => {
       passkeyCount: 0,
       lastSignedInAt: null,
       grantedAt: "2026-12-07T00:00:00.000Z",
+      revokedAt: null,
       isYou: false,
     };
     expect(opsOperatorsListResponse.safeParse({ operators: [row] }).success).toBe(true);
+    // A revoked operator: the Revoked status and the date.
+    expect(
+      opsOperatorsListResponse.safeParse({
+        operators: [
+          {
+            ...row,
+            roles: [{ roleKey: "platform_support", status: "revoked", enrolmentExpiresAt: null }],
+            revokedAt: "2026-12-08T00:00:00.000Z",
+          },
+        ],
+      }).success,
+    ).toBe(true);
     expect(opsOperatorsListResponse.safeParse({ operators: [{ ...row, extra: 1 }] }).success).toBe(
       false,
     );
@@ -1362,6 +1399,7 @@ describe("the plan price and GST contracts", () => {
       priceAmountMinor: 20000,
       taxRateCurrent: true,
       setupFeePaidAt: null,
+      currentPeriodEnd: null,
     };
     expect(opsBillingOrganisationGetResponse.safeParse(detail).success).toBe(true);
     expect(

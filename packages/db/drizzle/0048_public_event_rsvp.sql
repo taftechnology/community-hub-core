@@ -7,7 +7,7 @@ BEGIN
     PERFORM set_config('app.community_id', c.id::text, true);
 
     IF EXISTS (SELECT 1 FROM app.forms WHERE org_id = c.organisation_id AND community_id = c.id AND slug = 'system-event-rsvp') THEN
-      RAISE EXCEPTION 'migration 0047 refused: a form already holds the reserved slug system-event-rsvp; rename or delete it, then run the migration again';
+      RAISE EXCEPTION 'migration 0048 refused: a form already holds the reserved slug system-event-rsvp; rename or delete it, then run the migration again';
     END IF;
   END LOOP;
   PERFORM set_config('app.org_id', '', true);

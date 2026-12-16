@@ -58,6 +58,8 @@ describe("organisations", () => {
         name: "Detail Org",
         kind: "explicit",
         region: "au",
+        // A new organisation gets its creation time from the column default.
+        createdAt: expect.any(Date),
         communities: [
           {
             id: created.communityId,
