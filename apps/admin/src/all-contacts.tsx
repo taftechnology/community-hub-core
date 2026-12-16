@@ -753,6 +753,15 @@ function activityLabels(
             ? `Made leader of: ${groupName}`
             : `Made member of: ${groupName}`,
       };
+    case "event_rsvp": {
+      const eventTitle =
+        detail !== null && typeof detail.eventTitle === "string" && detail.eventTitle !== ""
+          ? detail.eventTitle
+          : "an event";
+      return detail?.action === "removed"
+        ? { type: "RSVP", action: "Removed", title: `RSVP removed: ${eventTitle}` }
+        : { type: "RSVP", action: "Added", title: `RSVP added: ${eventTitle}` };
+    }
     case "household_joined":
       return { type: "Family", action: "Added", title: "Added to a family" };
     case "household_left":

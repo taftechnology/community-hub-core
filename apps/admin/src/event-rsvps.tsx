@@ -293,7 +293,10 @@ export function RsvpReport({ communitySlug, event, onBack }: RsvpReportProps) {
       key: "status",
       header: "RSVP status",
       render: (row) => (
-        <StatusBadge tone={BADGES[row.status]}>{RSVP_STATUS_LABELS[row.status]}</StatusBadge>
+        <span className="inline-flex flex-wrap items-center gap-2">
+          <StatusBadge tone={BADGES[row.status]}>{RSVP_STATUS_LABELS[row.status]}</StatusBadge>
+          {row.source === "public" ? <StatusBadge tone="neutral">Website</StatusBadge> : null}
+        </span>
       ),
     },
     {

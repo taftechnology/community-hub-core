@@ -227,6 +227,33 @@ describe("Enquiries list", () => {
       });
     });
 
+    it("pin 70b: the form filter asks for the system form too, and nothing else does", async () => {
+      const api = installApi({
+        [LIST]: () => json(200, listBody([makeRow()])),
+        [SUMMARY]: () => json(200, summaryBody()),
+        [FORMS_LIST]: () =>
+          json(200, {
+            forms: [
+              {
+                id: "00000000-0000-4000-8000-0000000000fa",
+                slug: "system-event-rsvp",
+                title: "Event RSVP",
+                status: "active",
+                rowVersion: 1,
+                updatedAt: "2026-12-10T01:00:00.000Z",
+                submissionCount: 0,
+              },
+            ],
+            stats: { total: 1, active: 1, inactiveAndDraft: 0, totalSubmissions: 0 },
+          }),
+      });
+      renderEnquiries(accessFor({ view: true, manage: true }));
+      await screen.findAllByText("Contact Us");
+      const select = await screen.findByRole("combobox", { name: "Form" });
+      await within(select).findByRole("option", { name: "Event RSVP" });
+      expect(api.bodies(FORMS_LIST)).toEqual([{ communitySlug: SLUG, includeSystem: true }]);
+    });
+
     it("without forms.manage the forms list is never asked for, and the form choices are the forms seen", async () => {
       const api = installApi({
         [LIST]: () => json(200, listBody([makeRow({ formTitle: "Prayer Request" })])),
