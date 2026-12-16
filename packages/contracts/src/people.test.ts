@@ -1076,6 +1076,19 @@ describe("the activity contracts", () => {
     ).toBe(false);
   });
 
+  it("the response accepts an event_rsvp line with ids and the response-only title", () => {
+    for (const detail of [
+      { eventId: VALID_UUID, action: "added", source: "public" },
+      { eventId: VALID_UUID, action: "removed", source: "staff", eventTitle: "Christmas Mass" },
+    ]) {
+      expect(
+        personActivityResponse.safeParse({ items: [{ ...entry, kind: "event_rsvp", detail }] })
+          .success,
+        JSON.stringify(detail),
+      ).toBe(true);
+    }
+  });
+
   it("the response refuses a value, a family label, a guardian kind or an extra key", () => {
     for (const bad of [
       { ...entry, detail: { fields: ["phone"], value: "+61400555101" } },
@@ -1091,8 +1104,9 @@ describe("the activity contracts", () => {
         kind: "household_joined",
         detail: { householdId: VALID_UUID, householdLabel: "M" },
       },
-      { ...entry, kind: "guardian_linked", detail: null },
-      { ...entry, kind: "guardian_unlinked", detail: null },
+      { ...entry, kind: "event_rsvp", detail: { eventId: VALID_UUID, title: "Christmas Mass" } },
+      { ...entry, kind: "event_rsvp", detail: { eventId: VALID_UUID, action: "toggled" } },
+      { ...entry, kind: "event_rsvp", detail: { eventId: VALID_UUID, source: "web" } },
       { ...entry, actorKind: "user" },
       { ...entry, actorUserId: VALID_UUID },
       { ...entry, label: "Marchetti" },
