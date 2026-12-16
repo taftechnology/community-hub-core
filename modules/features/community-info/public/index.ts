@@ -4,3 +4,24 @@ defineAuditAction("community_info.profile.saved");
 defineAuditPurpose("community_info.profile.saved");
 defineAuditAction("community_info.permission.denied");
 defineAuditPurpose("community_info.permission.denied");
+
+export { DENOMINATIONS } from "../db/schema.js";
+export { CommunityInfoError } from "../domain/error.js";
+export {
+  LIMITS,
+  canonicalTimeZone,
+  isValidTimeZone,
+  validateProfile,
+  type Profile,
+  type ProfileInput,
+} from "../domain/profile.js";
+export {
+  getProfile,
+  readCommunityFacts,
+  saveProfile,
+  type CommunityFacts,
+  type ProfileRecord,
+  type ProfileScope,
+  type SaveProfileInput,
+  type SavedProfile,
+} from "../infrastructure/profile.js";
