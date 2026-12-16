@@ -114,7 +114,7 @@ export async function listOperators(
     return live;
   }
 
-  // A user with grants and no live one: the roles revoked most recently, and when.
+  // A user with grants and no live one: every role they had revoked (each once), and the latest time.
   const revoked = await sql<
     {
       user_id: string;
@@ -127,21 +127,20 @@ export async function listOperators(
     select
       g.user_id,
       g.role_key,
-      g.granted_at,
-      g.revoked_at,
+      min(g.granted_at) as granted_at,
+      max(g.revoked_at) as revoked_at,
       (
         select max(e.occurred_at) from identity.operator_events e
         where e.user_id = g.user_id and e.action = 'signed_in'
       ) as last_signed_in_at
     from identity.operator_grants g
-    where not exists (
+    where g.revoked_at is not null
+      and not exists (
         select 1 from identity.operator_grants l
         where l.user_id = g.user_id and l.revoked_at is null
       )
-      and g.revoked_at = (
-        select max(m.revoked_at) from identity.operator_grants m where m.user_id = g.user_id
-      )
-    order by g.revoked_at desc, g.user_id, g.role_key
+    group by g.user_id, g.role_key
+    order by max(g.revoked_at) desc, g.user_id, g.role_key
   `;
   const gone = new Map<string, OperatorRosterRow>();
   for (const row of revoked) {
@@ -168,6 +167,9 @@ export async function listOperators(
       existing.roles.push(role);
       if (row.granted_at < existing.grantedAt) {
         existing.grantedAt = row.granted_at;
+      }
+      if (existing.revokedAt === null || row.revoked_at > existing.revokedAt) {
+        existing.revokedAt = row.revoked_at;
       }
     }
   }

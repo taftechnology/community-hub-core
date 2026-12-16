@@ -408,6 +408,44 @@ describe("changeOperatorRolesAs and the revoked roster", () => {
       expect(withRevoked.filter((r) => r.revokedAt === null).length).toBe(without.length);
     });
 
+    it("lists every role of a revoked operator, revoked at different times, with revokedAt the latest and each role once", async () => {
+      const actor = await seedOperator("actor", ["platform_admin"]);
+      const gone = await seedOperator("gone", ["platform_support", "platform_admin"]);
+      const earlier = new Date(NOW.getTime() - 5 * HOUR);
+      const later = new Date(NOW.getTime() - 2 * HOUR);
+      await identity`
+        update identity.operator_grants set revoked_at = ${earlier}
+        where user_id = ${gone.userId} and role_key = 'platform_support'
+      `;
+      await identity`
+        update identity.operator_grants set revoked_at = ${later}
+        where user_id = ${gone.userId} and role_key = 'platform_admin'
+      `;
+      // The same role revoked twice over time is still listed once.
+      await identity`
+        insert into identity.operator_grants (
+          id, user_id, role_key, enrolment_code_hash, granted_at, enrolment_expires_at, activated_at, revoked_at
+        ) values (
+          ${newId()}, ${gone.userId}, 'platform_support', ${randomBytes(32)},
+          ${new Date(NOW.getTime() - 96 * HOUR)}, ${new Date(NOW.getTime() - 72 * HOUR)},
+          ${new Date(NOW.getTime() - 95 * HOUR)}, ${new Date(NOW.getTime() - 60 * HOUR)}
+        )
+      `;
+      const roster = await listOperators(identity, {
+        viewerUserId: actor.userId,
+        opsRpId: OPS_RP,
+        now: NOW,
+        includeRevoked: true,
+      });
+      const row = roster.find((r) => r.userId === gone.userId);
+      expect(row?.revokedAt?.getTime()).toBe(later.getTime());
+      expect(row?.roles.map((r) => r.roleKey).sort()).toEqual([
+        "platform_admin",
+        "platform_support",
+      ]);
+      expect(row?.roles.every((r) => r.status === "revoked")).toBe(true);
+    });
+
     it("never shows a user with a live grant as revoked, even with older revoked grants", async () => {
       const actor = await seedOperator("actor", ["platform_admin"]);
       const back = await seedOperator("back", ["platform_support"]);

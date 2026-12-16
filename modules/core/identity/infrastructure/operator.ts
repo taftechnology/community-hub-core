@@ -924,12 +924,13 @@ export async function changeOperatorRolesAs(
     desired.add(roleKey);
   }
   // A code nobody is shown: an added role is active from the start, so it never needs one, but the
-  // column is not null. Only its hash is kept, and the code itself is dropped here.
-  const unusableHash = await enrolmentCodeHash(
-    sql,
-    kms,
-    keyArn,
-    normaliseEnrolmentCode(newOperatorEnrolmentCode()) ?? "",
+  // column is not null. The hash is the HMAC of 32 random bytes that are never kept, so no code
+  // anyone can type matches it.
+  const { bidx: unusableKey } = await deriveIdentityEmailKeys(sql, kms, keyArn);
+  const unusableHash = await hmac(
+    unusableKey,
+    "identity.operator_enrolment_code",
+    crypto.getRandomValues(new Uint8Array(32)),
   );
 
   await sql.begin(async (tx) => {
