@@ -229,6 +229,9 @@ describe("Organisation screen", () => {
       const panel = within(heading.closest("section")!);
       expect(panel.getAllByRole("listitem")).toHaveLength(10);
       expect(panel.getAllByText("Community suspended")).toHaveLength(10);
+      // The operator, as the first 12 characters of the ID, and no raw action key.
+      expect(panel.getAllByText(MARY_ID.slice(0, 12))).toHaveLength(10);
+      expect(panel.queryByText("community_suspend")).toBeNull();
       expect(panel.getByRole("link", { name: "View all in Audit" }).getAttribute("href")).toBe(
         `#/audit?organisationId=${ORG_ID}`,
       );

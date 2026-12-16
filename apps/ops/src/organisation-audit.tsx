@@ -7,6 +7,7 @@ import {
 import { Alert, Button, Panel } from "@community-hub/ui";
 
 import { AUDIT_PATH } from "./api.js";
+import { GRANT_ACTIONS } from "./audit.js";
 import { useAuthState } from "./auth-state.js";
 import { formatDateTime } from "./dates.js";
 import {
@@ -17,6 +18,7 @@ import {
   ORGANISATION_AUDIT_VIEW_ALL_LABEL,
   TRY_AGAIN_BUTTON_LABEL,
 } from "./messages.js";
+import { shortId } from "./short-id.js";
 
 const ROWS = 10;
 
@@ -27,6 +29,11 @@ export type OrganisationAuditProps = {
   organisationId: string;
   endSession: () => void;
 };
+
+// Who did it: for a grant action the actor, for every other action the user the event belongs to.
+function operatorOf(event: OpsAuditEvent): string | null {
+  return GRANT_ACTIONS.has(event.action) ? event.actorUserId : event.userId;
+}
 
 // The newest operator actions on one organisation, for an operator who may view the audit. The
 // organisation is sent in the body only; "View all in Audit" opens the Audit page filtered to it.
@@ -91,6 +98,11 @@ export function OrganisationAudit({ organisationId, endSession }: OrganisationAu
                 {operatorActionLabel(event.action)}
               </span>
               <span className="flex flex-wrap items-baseline gap-x-3 text-muted-foreground">
+                {operatorOf(event) !== null && (
+                  <span className="whitespace-nowrap font-mono" title={operatorOf(event)!}>
+                    {shortId(operatorOf(event)!)}
+                  </span>
+                )}
                 {event.ticketReference !== null && (
                   <span className="whitespace-nowrap">{event.ticketReference}</span>
                 )}
