@@ -3166,6 +3166,45 @@ describe("public RSVP: the open-event read, the public add, RSVP activity and ti
     expect(await readOpen(a1, eventA1)).toMatchObject({ id: eventA1 });
   });
 
+  it("pin 66: the event read filters organisation and community in its own SQL, locking and plain, on a connection that bypasses RLS", async () => {
+    const own = await seedEvent(a1, { title: "Own event" });
+    const sibling = await seedEvent(a2, { title: "Sibling community event" });
+    const otherOrg = await seedEvent(b1, { title: "Other org event" });
+    // The organisation of one scope with the community of another: each predicate alone must refuse
+    const wrongOrg = { orgId: b1.orgId, communityId: a1.communityId };
+    const wrongCommunity = { orgId: a1.orgId, communityId: a2.communityId };
+    const unsafe = build(direct);
+
+    const readDirect = (scope: Scope, eventId: string, forUpdate: boolean) =>
+      withAppTransaction(direct, scope, (tx) =>
+        readOpenEventIn(tx, scope, { eventId, now: clock, timeZone: SYDNEY, forUpdate }),
+      );
+
+    for (const forUpdate of [true, false]) {
+      // positive control: the own event is found
+      expect(await readDirect(a1, own, forUpdate)).toMatchObject({ id: own });
+      // a live event of a sibling community, and one of another organisation
+      expect(await readDirect(a1, sibling, forUpdate)).toBeNull();
+      expect(await readDirect(a1, otherOrg, forUpdate)).toBeNull();
+      // the own event through a scope whose organisation, or whose community, is not its own
+      expect(await readDirect(wrongOrg, own, forUpdate)).toBeNull();
+      expect(await readDirect(wrongCommunity, own, forUpdate)).toBeNull();
+    }
+
+    // The plain branch through a public function: get
+    expect((await unsafe.get(a1, { id: own, timeZone: SYDNEY })).id).toBe(own);
+    for (const [scope, eventId] of [
+      [a1, sibling],
+      [a1, otherOrg],
+      [wrongOrg, own],
+      [wrongCommunity, own],
+    ] as const) {
+      await expect(unsafe.get(scope, { id: eventId, timeZone: SYDNEY })).rejects.toMatchObject({
+        code: "not_found",
+      });
+    }
+  });
+
   it("pin 6: an event is open only when published, live, not ended and requiring an RSVP", async () => {
     // Open: published now, upcoming, requires an RSVP. The read also answers what the write needs.
     const open = await seedEvent(a1, { title: "Open event", capacity: 7, startTime: "09:15" });

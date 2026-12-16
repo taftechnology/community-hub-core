@@ -366,3 +366,5 @@ New pins:
 - 65: a name of blank-looking characters (the Hangul filler, the Braille blank, the grapheme joiner, variation selectors) creates no contact; weakening: the shorter character list.
 
 **A5 (2026-12-16, orchestrator, from the merge of origin/main): the migration is `0048`.** PR #141 took `0047` (`0047_ops_data_gaps`) first, so ours is regenerated as `0048_public_event_rsvp` (docs/work-split.md: delete, merge, generate again). Read `0047` as `0048` throughout this plan, and `0046` (the journal point the migration test stops at) as `0047`. Nothing else changes.
+
+**A6 (2026-12-16, second review, note 1): the tenant filters on the event read are pinned.** Dropping the `org_id` or `community_id` predicate in `selectEventById` failed no test; only RLS stopped it. New pin 66 (`events.integration.test.ts`, T2): on a connection that bypasses RLS, the lock read and the plain read (through `get`) refuse a sibling-community event, another organisation's event, and the own event under a scope with a wrong organisation or a wrong community. Weakenings 66a to 66d: drop each predicate in each branch.
