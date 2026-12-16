@@ -330,6 +330,13 @@
       "when": 1797350929543,
       "tag": "0046_special_pricing",
       "breakpoints": true
+    },
+    {
+      "idx": 47,
+      "version": "7",
+      "when": 1797390795356,
+      "tag": "0047_public_event_rsvp",
+      "breakpoints": true
     }
   ]
 }

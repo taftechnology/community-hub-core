@@ -300,8 +300,10 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
         eventId: uuid("event_id").notNull(),
         personId: uuid("person_id").notNull(),
         status: text("status").notNull(),
-        addedByUserId: uuid("added_by_user_id").notNull(),
+        // Null for a public RSVP (source = 'public'); the pair check below keeps the two in step.
+        addedByUserId: uuid("added_by_user_id"),
         createdAt: timestamp("created_at", { withTimezone: true, mode: "date" }).notNull(),
+        source: text("source").notNull().default("staff"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -320,6 +322,11 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
         check(
           "event_rsvps_status",
           sql`${t.status} in ('attending', 'maybe', 'pending', 'declined')`,
+        ),
+        check("event_rsvps_source", sql`${t.source} in ('staff', 'public')`),
+        check(
+          "event_rsvps_source_actor",
+          sql`(${t.source} = 'staff') = (${t.addedByUserId} is not null)`,
         ),
         pgPolicy("community_isolation", {
           for: "all",

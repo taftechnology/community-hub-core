@@ -92,6 +92,7 @@ const EVENT_RSVP_CLASSES = {
   "event_rsvps.status": "internal",
   "event_rsvps.added_by_user_id": "internal",
   "event_rsvps.created_at": "internal",
+  "event_rsvps.source": "internal",
 };
 
 function engagementTestRefs(app: ReturnType<typeof pgSchema>) {
@@ -233,7 +234,7 @@ describe("engagement manifest", () => {
     const rsvpCols = Object.values(getTableColumns(tables.eventRsvps)).map(
       (column) => `event_rsvps.${column.name}`,
     );
-    expect(rsvpCols.length).toBe(8);
+    expect(rsvpCols.length).toBe(9);
     for (const column of rsvpCols) {
       expect(classes[column], column).toBe("internal");
     }

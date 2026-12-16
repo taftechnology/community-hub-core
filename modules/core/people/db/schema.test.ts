@@ -3,7 +3,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { blindIndexColumn, encryptedColumn, labelOf } from "@community-hub/db";
 import { getTableColumns } from "drizzle-orm";
-import { pgSchema } from "drizzle-orm/pg-core";
+import { PgDialect, getTableConfig, pgSchema } from "drizzle-orm/pg-core";
 import { describe, expect, it } from "vitest";
 
 import { peopleTables } from "./schema.js";
@@ -319,5 +319,32 @@ describe("people app tables", () => {
     expect(sql).toContain(
       'CONSTRAINT "person_activity_detail_object" CHECK ("app"."person_activity"."detail" is null or jsonb_typeof("app"."person_activity"."detail") = \'object\')',
     );
+  });
+  // Pin 3 (mirror half): the schema's CHECK is the source the next migration is generated from.
+  it("pin 3: the person_activity kind CHECK in the schema lists event_rsvp after the 0028 kinds", () => {
+    const tables = peopleTables(pgSchema("app"), { encryptedColumn, blindIndexColumn });
+    const check = getTableConfig(tables.personActivity).checks.find(
+      (c) => c.name === "person_activity_kind",
+    );
+    expect(check).toBeDefined();
+    const text = new PgDialect().sqlToQuery(check?.value as never).sql;
+    const kinds = [...text.matchAll(/'([^']+)'/g)].map((m) => m[1]);
+    expect(kinds).toEqual([
+      "created",
+      "tagged",
+      "untagged",
+      "guardian_linked",
+      "guardian_unlinked",
+      "updated",
+      "group_added",
+      "group_removed",
+      "group_role_changed",
+      "household_joined",
+      "household_left",
+      "life_event_added",
+      "life_event_updated",
+      "status_changed",
+      "event_rsvp",
+    ]);
   });
 });
