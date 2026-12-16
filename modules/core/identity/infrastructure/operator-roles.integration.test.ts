@@ -10,8 +10,10 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import { IdentityError } from "../domain/error.js";
 import type { PlatformRoleKey } from "../domain/platform-roles.js";
+import { deriveIdentityEmailKeys, emailBlindIndex } from "./email-lookup.js";
+import { hmac } from "./hmac.js";
 import { insertIdentityUser } from "./identity-user.js";
-import { changeOperatorRolesAs, grantOperatorAs } from "./operator.js";
+import { changeOperatorRolesAs, grantOperatorAs, verifyOperatorEnrolment } from "./operator.js";
 import { listOperators } from "./operator-read.js";
 
 const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
@@ -196,6 +198,45 @@ describe("changeOperatorRolesAs and the revoked roster", () => {
         },
       ]);
       expect(await passkeys(target.userId)).toBe(1);
+    });
+
+    it("a role added by Change roles can never be used to enrol: verify refuses any code, even one that matches its hash", async () => {
+      const actor = await seedOperator("actor", ["platform_admin"]);
+      const target = await seedOperator("target", ["platform_support"], { passkeys: 2 });
+      await change(actor, target, ["platform_support", "platform_admin"]);
+
+      // Make the best case for an attacker: the added grant's hash is the hash of a code they know,
+      // and a live email one-time code exists for the address.
+      const knownCode = "ABCDEFGHJKMNPQRSTVWXYZ2345";
+      const { bidx } = await deriveIdentityEmailKeys(identity, kms, KEY_ARN);
+      const codeHash = await hmac(
+        bidx,
+        "identity.operator_enrolment_code",
+        new TextEncoder().encode(knownCode),
+      );
+      await identity`
+        update identity.operator_grants set enrolment_code_hash = ${codeHash}
+        where user_id = ${target.userId} and role_key = 'platform_admin'
+      `;
+      const emailBidxValue = await emailBlindIndex(bidx, target.email);
+      const emailHash = await hmac(bidx, "identity.otp", new TextEncoder().encode("12345678"));
+      await identity`
+        insert into identity.otp_challenges (id, email_bidx, code_hash, attempts, expires_at, purpose)
+        values (${newId()}, ${emailBidxValue}, ${emailHash}, 0, ${new Date(NOW.getTime() + HOUR)}, 'operator_enrolment')
+      `;
+
+      const result = await verifyOperatorEnrolment(identity, kms, KEY_ARN, {
+        email: target.email,
+        emailCode: "12345678",
+        enrolmentCode: knownCode,
+        opsRpId: OPS_RP,
+        // Before the added grant's closed window ends, so only "already active" can refuse it.
+        now: new Date(NOW.getTime() - HOUR),
+      });
+      expect(result).toBeNull();
+      expect(
+        await identity`select id from identity.sessions where user_id = ${target.userId} and kind = 'enrolment'`,
+      ).toHaveLength(0);
     });
 
     it("removes only that role's grant: the other grant and the ops passkeys survive, with a revoked event", async () => {
