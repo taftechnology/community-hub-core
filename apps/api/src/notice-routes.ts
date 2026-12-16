@@ -39,6 +39,7 @@ import type { Checkout } from "./checkout.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
+import { storedZone, withZone } from "./community-zone.js";
 import { empty } from "./people-routes.js";
 import {
   auditDenied,
@@ -389,8 +390,9 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
         if (!decision.held) {
           return refusal(caller);
         }
+        const zone = await storedZone(sql, scope);
         return work({
-          body,
+          body: withZone(body, zone),
           userId,
           caller,
           scope,

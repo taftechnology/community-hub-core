@@ -762,6 +762,22 @@ describe("notice routes", () => {
       expect(notices.view).not.toHaveBeenCalled();
     });
 
+    it("reads and saves in the community's own time zone when it has saved one, not the browser's", async () => {
+      db.withAppTransaction.mockImplementation((_sql, _scope, callback) => {
+        const tx = vi.fn(async (strings: TemplateStringsArray) =>
+          strings.join("?").includes("community_profiles")
+            ? [{ site_title: "Synthetic", time_zone: "Australia/Perth" }]
+            : [],
+        );
+        return callback(tx as never);
+      });
+      expect((await call("get")).status).toBe(200);
+      expect(notices.get).toHaveBeenCalledWith(
+        { orgId: ORG, communityId: COMMUNITY },
+        { id: ID, timeZone: "Australia/Perth" },
+      );
+    });
+
     it("view goes through repository view, which adds one view", async () => {
       const response = await call("view");
       expect(response.status).toBe(200);
