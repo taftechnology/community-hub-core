@@ -352,3 +352,15 @@ New pins:
 - 53 (T5): one clock read per target step; weakening: read the clock again for the `module.forms` check.
 - 54 (T5): `index.ts` wires the real verifier and the configured secrets into the RSVP route; weakening: an always-passing verifier; separately, constant secrets.
 - 55 (T5): the event rule uses `Australia/Sydney`, the limiter window is 60 seconds, and the 429 has the same headers for a known and an unknown event; three weakenings: UTC, a 1 second window, CORS only when the event is open.
+
+**A4 (2026-12-16, orchestrator, from the Task 6 review): an unusable email never links by phone, a key service failure is a 503, and the unpinned guards of the write.** All in T6, in `events-public-routes.integration.test.ts`. Pin 56 (the key session opens before the event lock) was added by the implementer and stands.
+
+- 57: an email the people rules refuse (no email index) gives `none`, even when the phone matches a contact; weakening: drop the check.
+- 58: a key service failure at any call of the write gives the fixed 503 and leaves nothing; weakening: let the second failure through.
+- 59: the write holds the event row lock (a `for update nowait` probe from a hook gets `55P03`); weakening: `forUpdate: false`.
+- 60: the enquiry is exempt from the per-form cap; weakening: do not pass `exemptFromCap`.
+- 61: the ceiling counts 24 hours, and no person is looked up before it; weakenings: a 1 hour window; a lookup before the ceiling.
+- 62: the enquiry holds the chosen status and both contact indexes, and a created contact holds the phone; weakenings: a fixed status; no phone index; no phone on the contact.
+- 63: the sentinel sweep covers every branch, the full event and an unusable name included; weakening: log the name on each of those two.
+- 64: a contact created and hidden between the lookup and the create gives an enquiry with no link; weakening: let `duplicate_deleted` through.
+- 65: a name of blank-looking characters (the Hangul filler, the Braille blank, the grapheme joiner, variation selectors) creates no contact; weakening: the shorter character list.
