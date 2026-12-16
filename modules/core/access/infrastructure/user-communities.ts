@@ -7,17 +7,38 @@ export type UserCommunity = { id: string; slug: string; label: string };
 // transaction that the caller opened. This opens no transaction itself and takes the user id as an
 // argument: the one caller passes the id of the session, never one from the request.
 //
-// The label is the slug until the community has a name of its own. The list is sorted by label and
-// then by id, ignoring case, so it is the same for the same user every time.
+// The label is the community's Site Title when it has saved one, else the name Community Hub support
+// gave it, else the slug. The list is sorted by label and then by id, ignoring case, so it is the
+// same for the same user every time.
+/** The one rule for what a community is called in a list: Site Title, else ops name, else slug. */
+export function communityLabel(
+  siteTitle: string | null | undefined,
+  opsName: string | null | undefined,
+  slug: string,
+): string {
+  const title = siteTitle?.trim();
+  if (title !== undefined && title !== "") {
+    return title;
+  }
+  const name = opsName?.trim();
+  return name !== undefined && name !== "" ? name : slug;
+}
+
 export async function listUserCommunities(
   sql: TransactionSql,
   userId: string,
 ): Promise<UserCommunity[]> {
-  const rows = await sql<{ community_id: string; slug: string }[]>`
-    select community_id, slug from app.user_role_communities(${userId}::uuid)
+  const rows = await sql<
+    { community_id: string; slug: string; site_title: string | null; name: string | null }[]
+  >`
+    select community_id, slug, site_title, name from app.user_role_communities(${userId}::uuid)
   `;
   return rows
-    .map((row) => ({ id: row.community_id, slug: row.slug, label: row.slug }))
+    .map((row) => ({
+      id: row.community_id,
+      slug: row.slug,
+      label: communityLabel(row.site_title, row.name, row.slug),
+    }))
     .sort((a, b) => compareFolded(a.label, b.label) || compareFolded(a.id, b.id));
 }
 

@@ -89,7 +89,11 @@ export { holdsPermission } from "../infrastructure/holds-permission.js";
 export { listPermissionHolders } from "../infrastructure/permission-holders.js";
 export { listMembersHoldingPermission } from "../infrastructure/members-holding-permission.js";
 export { isCommunityAdmin } from "../infrastructure/community-admin.js";
-export { listUserCommunities, type UserCommunity } from "../infrastructure/user-communities.js";
+export {
+  communityLabel,
+  listUserCommunities,
+  type UserCommunity,
+} from "../infrastructure/user-communities.js";
 export {
   finishMinorView,
   prepareMinorView,
