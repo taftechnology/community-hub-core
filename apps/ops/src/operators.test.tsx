@@ -12,6 +12,7 @@ import {
   OPERATORS_ALREADY_ENROLLED_MESSAGE,
   OPERATORS_FILTER_LABEL,
   OPERATORS_LINK_DIALOG_CONFIRM_LABEL,
+  OPERATORS_FAILED_MESSAGE,
   OPERATORS_LINK_FAILED_MESSAGE,
   OPERATORS_LINK_SENT_MESSAGE,
   OPERATORS_LINK_SUBMIT_LABEL,
@@ -842,6 +843,13 @@ describe("Operators: revoked rows and Change roles", () => {
       "The email could not be sent. Any link that arrives will not work. Send again.",
     );
     expect(screen.queryByText(OPERATORS_LINK_SENT_MESSAGE)).toBeNull();
+  });
+
+  it("says the same thing when the link route fails with a 503, because an email may have gone out", async () => {
+    const deps = withActive({ [`POST ${LINK_PATH}`]: { status: 503 } });
+    await sendLink(deps);
+    await screen.findByText(OPERATORS_LINK_FAILED_MESSAGE);
+    expect(screen.queryByText(OPERATORS_FAILED_MESSAGE)).toBeNull();
   });
 
   it("maps already_enrolled and forbidden_role from the link route", async () => {

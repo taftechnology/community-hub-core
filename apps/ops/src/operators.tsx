@@ -514,8 +514,8 @@ export function Operators({ deps }: OperatorsProps) {
         return;
       }
       if (res.kind !== "response") {
-        // A lost response: the server may have applied it.
-        say(OPERATORS_LOST_MESSAGE, "error");
+        // A lost response: the server may have applied it. For a link, an email may have gone out.
+        say(kind === "link" ? OPERATORS_LINK_FAILED_MESSAGE : OPERATORS_LOST_MESSAGE, "error");
         return;
       }
 
@@ -571,8 +571,12 @@ export function Operators({ deps }: OperatorsProps) {
           say(OPERATORS_NOT_FOUND_MESSAGE, "error");
           return;
         case 502:
+          // The send failed, or finished and did not commit: an email may have gone out, and any
+          // link in it does not work.
           say(
-            word === "email_failed" ? OPERATORS_LINK_FAILED_MESSAGE : OPERATORS_FAILED_MESSAGE,
+            kind === "link" || word === "email_failed"
+              ? OPERATORS_LINK_FAILED_MESSAGE
+              : OPERATORS_FAILED_MESSAGE,
             "error",
           );
           return;
@@ -596,11 +600,19 @@ export function Operators({ deps }: OperatorsProps) {
           }
           return;
         default:
-          say(OPERATORS_FAILED_MESSAGE, "error");
+          // A 503 after the send succeeded but the commit failed: an email may have gone out.
+          say(kind === "link" ? OPERATORS_LINK_FAILED_MESSAGE : OPERATORS_FAILED_MESSAGE, "error");
       }
     } catch {
       setDialog(undefined);
-      say(sent ? OPERATORS_LOST_MESSAGE : GENERIC_ERROR_MESSAGE, "error");
+      say(
+        sent
+          ? kind === "link"
+            ? OPERATORS_LINK_FAILED_MESSAGE
+            : OPERATORS_LOST_MESSAGE
+          : GENERIC_ERROR_MESSAGE,
+        "error",
+      );
     } finally {
       // The address leaves the form after every outcome. The ticket stays until a success.
       if (kind === "grant") {
