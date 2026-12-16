@@ -332,3 +332,9 @@ The reviewer agent reviews each task on the diff only. The independent check ran
 ## Amendments
 
 **A1 (2026-12-16, orchestrator, under the chunk owner's standing permission): the activity contract keeps refusing guardian kinds.** The spec and Task 1 add `guardian_linked` and `guardian_unlinked` to the list in `packages/contracts/src/people.ts` so that it equals the storage list. Their absence is deliberate: an existing contract test refuses them, as a second barrier behind the route filter that keeps guardian lines off an adult's history. So the contract list gains only `event_rsvp`, the existing refusals stay, and the parity test asserts that the contract list equals the storage list minus exactly those two kinds. New pin 47: the contract refuses a guardian kind (`packages/contracts/src/people.test.ts`, T1); weakening: add `guardian_linked` to the contract list.
+
+**A2 (2026-12-16, orchestrator, from the Task 2 review): three more pins and a check on the contact.** `deleteRsvp` requires `actorUserId`. `addPublicRsvpIn` checks, through the same people port the staff add uses, that the person the callback returns is an adult of this organisation and community, and throws if not. It does not trust its caller. New pins, all in `events.integration.test.ts` (T2):
+
+- 48: `readOpenEventIn` with `forUpdate` locks the event row (a `for update nowait` probe on a second connection gets `55P03`); weakening: ignore `forUpdate`.
+- 49: `readEventTitlesIn` is scoped in its own SQL, tested on the connection that bypasses RLS; weakening: drop `org_id`; separately, `community_id`.
+- 50: a person of a sibling community or another organisation is refused by `addPublicRsvpIn`, and nothing is written; weakening: skip the check.
