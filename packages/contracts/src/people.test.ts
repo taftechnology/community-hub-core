@@ -1089,7 +1089,7 @@ describe("the activity contracts", () => {
     }
   });
 
-  it("the response refuses a value, a family label, a guardian kind or an extra key", () => {
+  it("pin 47: the response refuses a value, a family label, a guardian kind or an extra key", () => {
     for (const bad of [
       { ...entry, detail: { fields: ["phone"], value: "+61400555101" } },
       { ...entry, detail: { fields: ["notes"] } },
@@ -1104,6 +1104,8 @@ describe("the activity contracts", () => {
         kind: "household_joined",
         detail: { householdId: VALID_UUID, householdLabel: "M" },
       },
+      { ...entry, kind: "guardian_linked", detail: null },
+      { ...entry, kind: "guardian_unlinked", detail: null },
       { ...entry, kind: "event_rsvp", detail: { eventId: VALID_UUID, title: "Christmas Mass" } },
       { ...entry, kind: "event_rsvp", detail: { eventId: VALID_UUID, action: "toggled" } },
       { ...entry, kind: "event_rsvp", detail: { eventId: VALID_UUID, source: "web" } },

@@ -163,8 +163,6 @@ export const PERSON_ACTIVITY_KINDS = [
   "created",
   "tagged",
   "untagged",
-  "guardian_linked",
-  "guardian_unlinked",
   "updated",
   "group_added",
   "group_removed",
