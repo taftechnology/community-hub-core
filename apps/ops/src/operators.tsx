@@ -853,16 +853,18 @@ export function Operators({ deps }: OperatorsProps) {
       )}
       {roster !== undefined && (
         <Panel flush title={operatorsListHeading(shownRows.length)} level={2}>
-          <div className="w-full border-b border-border p-4 sm:w-64">
-            <Field label={OPERATORS_FILTER_LABEL}>
-              <Select value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
-                {FILTER_OPTIONS.map(([key, label]) => (
-                  <option key={key} value={key}>
-                    {label}
-                  </option>
-                ))}
-              </Select>
-            </Field>
+          <div className="border-b border-border p-4">
+            <div className="w-full sm:w-64">
+              <Field label={OPERATORS_FILTER_LABEL}>
+                <Select value={filter} onChange={(e) => setFilter(e.target.value as Filter)}>
+                  {FILTER_OPTIONS.map(([key, label]) => (
+                    <option key={key} value={key}>
+                      {label}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
           </div>
           {shownRows.length === 0 ? (
             <p className="m-0 p-4 text-sm text-muted-foreground">{OPERATORS_FILTER_NONE_MESSAGE}</p>
