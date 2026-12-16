@@ -1,7 +1,7 @@
 # Spec: Ops console data gaps (A18)
 
 Slug: ops-data-gaps
-Status: approved (2026-12-15, Abdus Salam)
+Status: approved (2026-12-15, Abdus Salam); amended 2026-12-15 after the PR reviews (link validity wording)
 Architecture refs: §11.4 (operators), §10.2 (billing), §14.5; ADR 0028 (operators in the ops console), ADR 0032 (support requests), ADR 0036 (special pricing); `docs/specs/2026-12-13-ops-console-restyle.md` (lines 33–43, the out-of-scope list this chunk builds); owner decisions 2026-12-15 (O1: an enrolment link is emailed; O2: an added role works at once)
 
 ## Problem
@@ -143,7 +143,7 @@ No event, entitlement key or website collection changes.
 ## Risks
 
 - **Billing data reaching `platform_security`.** The route builds the billing fields only after checking `ops.billing.view`; a must-fail test asserts no `billing` key for that role.
-- **An emailed link is weaker than a private hand-over.** Anyone who controls the operator's mailbox gets both the code and the email one-time code, and can register their own passkey. Accepted by the owner (O1, ADR 0037). Bounded: the link is sent only on an operator's request with a passkey and a ticket, only to the address on the operator's account, it lasts 24 hours, it works once, and the event is in the audit. The first grant still uses the private hand-over.
+- **An emailed link is weaker than a private hand-over.** Anyone who controls the operator's mailbox gets both the code and the email one-time code, and can register their own passkey. Accepted by the owner (O1, ADR 0037). Bounded: the link is sent only on an operator's request with a passkey and a ticket, only to the address on the operator's account, it stays valid until the operator finishes enrolling or 24 hours pass, and each use needs a new email one-time code, and the event is in the audit. The first grant still uses the private hand-over.
 - **The code in a URL.** It is only in the fragment, which browsers do not send; the enrol page reads it from the hash router's search params and clears it with the router's replace navigation. Tests assert the link has no `?` before the `#` and that the page clears the code.
 - **Change roles racing a revoke or recover.** It takes the roster lock and the per-user lock first, like grant and revoke.
 - **Removing one role must not remove the others.** The existing revoke path revokes every grant and deletes the ops passkeys. Change roles uses its own per-role revoke, and a test asserts the remaining role and the passkeys survive.

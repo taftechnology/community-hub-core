@@ -32,12 +32,13 @@ The ops console restyle listed "Send a new enrolment link" and "Change roles" as
 - **The mailbox becomes enough to enrol, for this action.** Whoever controls the operator's mailbox while a link is live gets both the code and the email one-time code, and can register their own passkey. This is the cost of O1. It is bounded:
   - only an operator with a passkey and a ticket can send a link;
   - it goes only to the address on the account;
-  - it lasts 24 hours and works once;
+  - it stays valid until the operator finishes enrolling or 24 hours pass, and each use needs a new email one-time code;
   - it is in the audit.
 
   An operator who enrols from a link they did not expect is visible in the operator list, and can be revoked.
 
 - **A second operator identity can gain roles without enrolment.** This is already accepted in ADR 0028 for grants. D1 still stops a `platform_admin` reaching `platform_security`.
+- **The send holds the roster lock for up to 5 seconds while SES answers,** so other operator changes wait behind a slow send. Accepted: sends are rare.
 - **A removed role applies on the next request,** because roles are read again on every request; no session keeps stale roles.
 - **Rollback.** Revert the pull request. The migration adds an action to three checks, an index, a nullable column and a function; old code never writes the new action, and role rows added by Change roles are ordinary active grants to old code.
 
