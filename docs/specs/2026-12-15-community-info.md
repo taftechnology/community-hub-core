@@ -73,7 +73,7 @@ Notices (list, get, save), events (list, get, save) and enquiry counts use the c
 
 ## Data
 
-Migration `0048_community_info`, expand only. The table is owned by a new module `modules/features/community-info` (an `app` table needs a feature module; `core/tenancy` owns only `platform`).
+Migration `0049_community_info`, expand only. The table is owned by a new module `modules/features/community-info` (an `app` table needs a feature module; `core/tenancy` owns only `platform`).
 
 `app.community_profiles`, one row per community:
 

@@ -3,23 +3,39 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { applyProductMigrations } from "@community-hub/db";
 
+import { validateDefinition, validateSettings } from "../domain/definition.js";
 import { FormsError } from "../domain/error.js";
 import { definition, field } from "../domain/fixtures.js";
 import {
   KEYS,
   SETTINGS,
+  adultInput,
+  childInput,
   connect,
+  createFakeSealer,
   makeScope,
   manualClock,
   publishedForm,
   sampleDefinition,
+  submit,
   type AppSql,
   type Direct,
   type Scope,
 } from "../test/fixtures/support.js";
-import { createFormsRepository, findActiveFormIn, remapKeys } from "./forms.js";
+import {
+  EVENT_RSVP_DEFINITION,
+  EVENT_RSVP_FIELD_KEYS,
+  EVENT_RSVP_SETTINGS,
+  countSystemSubmissionsIn,
+  createFormsRepository,
+  ensureSystemFormIn,
+  findActiveFormIn,
+  remapKeys,
+} from "./forms.js";
 import { createOriginsRepository } from "./origins.js";
-import { newId, withAppTransaction } from "@community-hub/db";
+import { createRecipientsRepository } from "./recipients.js";
+import { createSubmissionsRepository } from "./submissions.js";
+import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
 const NOW = new Date("2026-12-15T09:00:00Z");
 const ACTOR = randomUUID();
@@ -499,5 +515,415 @@ describe("forms repository hooks and the delete lock", () => {
     expect(committed).toBe(0);
     expect(await formRows(own, made.formId)).toBe(1);
     expect((await forms().getForm(own, made.formId)).submissionCount).toBe(1);
+  });
+});
+
+describe("the hidden system form (public event RSVP)", () => {
+  const SYSTEM_SLUG = "system-event-rsvp";
+  const sealer = createFakeSealer();
+
+  function ensure(
+    own: Scope,
+    hooks: { beforeInsert?: (tx: AppTransaction) => Promise<void> } = {},
+  ) {
+    return withAppTransaction(app, own, (tx) =>
+      ensureSystemFormIn(tx, own, "event_rsvp", { now: NOW, ...hooks }),
+    );
+  }
+
+  async function systemRows(own: Scope): Promise<{ forms: number; versions: number }> {
+    const f = await direct<{ n: string }[]>`
+      select count(*)::text as n from app.forms
+      where org_id = ${own.orgId}::uuid and community_id = ${own.communityId}::uuid
+        and system_key = 'event_rsvp'
+    `;
+    const v = await direct<{ n: string }[]>`
+      select count(*)::text as n from app.form_versions v
+      where v.org_id = ${own.orgId}::uuid and v.community_id = ${own.communityId}::uuid
+        and v.form_id in (
+          select id from app.forms
+          where org_id = ${own.orgId}::uuid and community_id = ${own.communityId}::uuid
+            and system_key = 'event_rsvp'
+        )
+    `;
+    return { forms: Number(f[0]?.n), versions: Number(v[0]?.n) };
+  }
+
+  async function addSubmission(
+    own: Scope,
+    form: { formId: string; versionId: string },
+    options: { child?: boolean; exempt?: boolean; at?: Date; maxPerForm?: number } = {},
+  ): Promise<void> {
+    const local = manualClock(options.at ?? NOW);
+    const subs = createSubmissionsRepository({
+      sql: app,
+      clock: local,
+      ...(options.maxPerForm === undefined ? {} : { maxPerForm: options.maxPerForm }),
+    });
+    const input =
+      options.child === true
+        ? childInput(form, randomUUID())
+        : adultInput(form, randomUUID(), options.exempt === true ? { exemptFromCap: true } : {});
+    await submit(app, sealer, subs, own, {
+      ...input,
+      ...(options.exempt === true ? { exemptFromCap: true } : {}),
+    });
+  }
+
+  it("creates the form on first use: inactive, no creator, one published version of the fixed definition", async () => {
+    const own = await makeScope(direct);
+    const made = await ensure(own);
+    expect(made.slug).toBe(SYSTEM_SLUG);
+    expect(made.title).toBe("Event RSVP");
+    expect(made.version.number).toBe(1);
+    expect(made.version.definition).toEqual(EVENT_RSVP_DEFINITION);
+    expect(made.version.settings).toEqual(EVENT_RSVP_SETTINGS);
+    const rows = await direct<
+      { status: string; created_by: string | null; system_key: string; row_version: number }[]
+    >`
+      select status, created_by::text as created_by, system_key, row_version from app.forms
+      where org_id = ${own.orgId}::uuid and id = ${made.formId}::uuid
+    `;
+    expect(rows[0]).toEqual({
+      status: "inactive",
+      created_by: null,
+      system_key: "event_rsvp",
+      row_version: 1,
+    });
+    const versions = await direct<{ state: string; published_at: string | null }[]>`
+      select state, published_at::text as published_at from app.form_versions
+      where org_id = ${own.orgId}::uuid and form_id = ${made.formId}::uuid
+    `;
+    expect(
+      versions.map((v) => `${v.state}:${new Date(v.published_at ?? "").toISOString()}`),
+    ).toEqual([`published:${NOW.toISOString()}`]);
+    // A second call, and a call inside the caller's own savepoint, find the same form.
+    const again = await withAppTransaction(app, own, (tx) =>
+      tx.savepoint("caller", () => ensureSystemFormIn(tx, own, "event_rsvp", { now: NOW })),
+    );
+    expect(again.formId).toBe(made.formId);
+    expect(await systemRows(own)).toEqual({ forms: 1, versions: 1 });
+  });
+
+  it("the fixed definition is valid, publishable, and uses distinct field keys", () => {
+    const checked = validateDefinition(EVENT_RSVP_DEFINITION, { forPublish: true });
+    expect(checked.fields).toHaveLength(7);
+    validateSettings(EVENT_RSVP_SETTINGS, checked);
+    const keys = Object.values(EVENT_RSVP_FIELD_KEYS);
+    expect(new Set(keys).size).toBe(keys.length);
+    expect(checked.fields.map((f) => f.key)).toEqual(keys);
+    const name = checked.fields.find((f) => f.key === EVENT_RSVP_FIELD_KEYS.name);
+    expect(name).toMatchObject({ type: "text", mapping: "full_name" });
+    const date = checked.fields.find((f) => f.key === EVENT_RSVP_FIELD_KEYS.eventDate);
+    expect(date).toMatchObject({ type: "date", dateKind: "other" });
+    expect(EVENT_RSVP_SETTINGS).toEqual({ saveContacts: false, confirmationFieldKey: null });
+  });
+
+  it("pin 28: when a rival creates the form first, the conflict path adds no second form or version and no error", async () => {
+    const own = await makeScope(direct);
+    let rivalId = "";
+    const made = await ensure(own, {
+      beforeInsert: async () => {
+        // The rival commits on its own connection before our insert runs.
+        rivalId = (await ensure(own)).formId;
+      },
+    });
+    expect(rivalId).not.toBe("");
+    expect(made.formId).toBe(rivalId);
+    expect(await systemRows(own)).toEqual({ forms: 1, versions: 1 });
+  });
+
+  it("two first uses at once end with one form and one version", async () => {
+    const own = await makeScope(direct);
+    const [one, two] = await Promise.all([ensure(own), ensure(own)]);
+    expect(one.formId).toBe(two.formId);
+    expect(await systemRows(own)).toEqual({ forms: 1, versions: 1 });
+  });
+
+  it("a forms_slug_unique violation is an error, never a wrong form", async () => {
+    const own = await makeScope(direct);
+    // Only a direct insert can put a staff form on the system slug: the staff paths refuse it.
+    await direct`
+      insert into app.forms (org_id, community_id, id, slug, title, status, created_by, created_at, updated_at, row_version)
+      values (${own.orgId}::uuid, ${own.communityId}::uuid, ${randomUUID()}::uuid, ${SYSTEM_SLUG},
+              'Squatter', 'draft', ${ACTOR}::uuid, ${NOW.toISOString()}::timestamptz, ${NOW.toISOString()}::timestamptz, 1)
+    `;
+    await expect(ensure(own)).rejects.toMatchObject({
+      code: "23505",
+      constraint_name: "forms_slug_unique",
+    });
+    expect(await systemRows(own)).toEqual({ forms: 0, versions: 0 });
+  });
+
+  it("pin 27: a staff form titled System event RSVP gets another slug, and the first RSVP still succeeds", async () => {
+    const own = await makeScope(direct);
+    const staff = await forms().createForm(own, {
+      actorUserId: ACTOR,
+      title: "System event RSVP",
+      definition: sampleDefinition(),
+      settings: SETTINGS,
+    });
+    expect(staff.slug.startsWith("system-")).toBe(false);
+    expect(staff.slug).toBe("event-rsvp");
+    const made = await ensure(own);
+    expect(made.slug).toBe(SYSTEM_SLUG);
+    // The other way round: the system form exists first.
+    const second = await makeScope(direct);
+    await ensure(second);
+    const later = await forms().createForm(second, {
+      actorUserId: ACTOR,
+      title: "System-Event RSVP",
+      definition: sampleDefinition(),
+      settings: SETTINGS,
+    });
+    expect(later.slug.startsWith("system-")).toBe(false);
+    // A copy of a form whose title starts that way gets a safe slug too.
+    const copy = await forms().duplicateForm(own, { formId: staff.id, actorUserId: ACTOR });
+    expect(copy.slug.startsWith("system-")).toBe(false);
+  });
+
+  it("pin 27: the prefix is stripped repeatedly, and no suffixed candidate starts with system-", async () => {
+    const own = await makeScope(direct);
+    const make = async (title: string) =>
+      (
+        await forms().createForm(own, {
+          actorUserId: ACTOR,
+          title,
+          definition: sampleDefinition(),
+          settings: SETTINGS,
+        })
+      ).slug;
+    // Repeated prefix: every copy of it goes.
+    expect(await make("System system event RSVP")).toBe("event-rsvp");
+    // A title that is only the word keeps it once, then falls back, never system-2.
+    expect(await make("System")).toBe("system");
+    const slugs = [await make("System"), await make("SYSTEM!"), await make("System-")];
+    // Accented and full-width spellings.
+    slugs.push(await make("Syst\u00e9m"), await make("\uff33\uff59\uff53\uff54\uff45\uff4d"));
+    slugs.push(await make("\uff33\uff59\uff53\uff54\uff45\uff4d event"));
+    for (const slug of slugs) {
+      expect(slug.startsWith("system-")).toBe(false);
+    }
+    const all = ["system", ...slugs];
+    expect(new Set(all).size).toBe(all.length);
+    // Many clashes still end in a free slug.
+    for (let i = 0; i < 12; i += 1) {
+      const slug = await make("System");
+      expect(slug.startsWith("system-")).toBe(false);
+      expect(all).not.toContain(slug);
+      all.push(slug);
+    }
+  });
+
+  it("pin 27: an exact slug that starts with system- is refused as invalid", async () => {
+    const own = await makeScope(direct);
+    const exact = createFormsRepository({
+      sql: app,
+      clock,
+      readyMade: (newKey) => [
+        {
+          slug: "system-contact",
+          title: "Typed system slug",
+          description: "x",
+          definition: {
+            fields: [{ key: newKey(), type: "text", label: "Anything", required: true }],
+            confirmationMessage: "Thanks",
+          },
+          settings: { saveContacts: false, confirmationFieldKey: null },
+        },
+      ],
+    });
+    await expectCode(exact.installReadyMade(own, { actorUserId: ACTOR }), "invalid_input");
+    expect((await forms().listForms(own)).forms).toHaveLength(0);
+    // Positive control: the same ready-made under a plain slug installs.
+    const plain = createFormsRepository({
+      sql: app,
+      clock,
+      readyMade: (newKey) => [
+        {
+          slug: "plain-contact",
+          title: "Plain slug",
+          description: "x",
+          definition: {
+            fields: [{ key: newKey(), type: "text", label: "Anything", required: true }],
+            confirmationMessage: "Thanks",
+          },
+          settings: { saveContacts: false, confirmationFieldKey: null },
+        },
+      ],
+    });
+    expect((await plain.installReadyMade(own, { actorUserId: ACTOR })).created).toEqual([
+      "plain-contact",
+    ]);
+  });
+
+  it("pin 24: the system form is never served publicly, even when its status is active", async () => {
+    const own = await makeScope(direct);
+    const made = await ensure(own);
+    await direct`
+      update app.forms set status = 'active'
+      where org_id = ${own.orgId}::uuid and id = ${made.formId}::uuid
+    `;
+    expect(
+      await withAppTransaction(app, own, (tx) => findActiveFormIn(tx, SYSTEM_SLUG)),
+    ).toBeNull();
+    // Positive control: an ordinary active form is served by its slug.
+    const staff = await publishedForm(forms(), own, "Served form", ACTOR);
+    const served = await withAppTransaction(app, own, (tx) => findActiveFormIn(tx, staff.slug));
+    expect(served?.formId).toBe(staff.formId);
+  });
+
+  it("pin 25: every staff function refuses a system form id as not_found and changes nothing", async () => {
+    const own = await makeScope(direct);
+    const made = await ensure(own);
+    const id = made.formId;
+    const before = await direct<{ status: string; row_version: number; title: string }[]>`
+      select status, row_version, title from app.forms
+      where org_id = ${own.orgId}::uuid and id = ${id}::uuid
+    `;
+    const calls: Record<string, () => Promise<unknown>> = {
+      getForm: () => forms().getForm(own, id),
+      saveDraft: () =>
+        forms().saveDraft(own, {
+          formId: id,
+          expectedRowVersion: 1,
+          title: "Hijacked",
+          definition: sampleDefinition(),
+          settings: SETTINGS,
+        }),
+      publish: () => forms().publish(own, { formId: id, expectedRowVersion: 1 }),
+      activate: () => forms().setStatus(own, { formId: id, action: "activate" }),
+      deactivate: () => forms().setStatus(own, { formId: id, action: "deactivate" }),
+      archive: () => forms().setStatus(own, { formId: id, action: "archive" }),
+      restore: () => forms().setStatus(own, { formId: id, action: "restore" }),
+      duplicateForm: () => forms().duplicateForm(own, { formId: id, actorUserId: ACTOR }),
+      deleteForm: () => forms().deleteForm(own, id),
+    };
+    for (const [name, call] of Object.entries(calls)) {
+      await expectCode(call(), "not_found");
+      expect(name).not.toBe("");
+    }
+    const after = await direct<{ status: string; row_version: number; title: string }[]>`
+      select status, row_version, title from app.forms
+      where org_id = ${own.orgId}::uuid and id = ${id}::uuid
+    `;
+    expect(after).toEqual(before);
+    expect(await systemRows(own)).toEqual({ forms: 1, versions: 1 });
+    const copies = await direct<{ n: string }[]>`
+      select count(*)::text as n from app.forms
+      where org_id = ${own.orgId}::uuid and community_id = ${own.communityId}::uuid
+    `;
+    expect(copies[0]?.n).toBe("1");
+    // The recipients save, which takes a form id too, refuses it as well.
+    await expectCode(
+      createRecipientsRepository({ sql: app }).save(own, id, [randomUUID()], NOW),
+      "not_found",
+    );
+    // Positive control: an ordinary form answers the same calls.
+    const staff = await publishedForm(forms(), own, "Ordinary", ACTOR);
+    expect((await forms().getForm(own, staff.formId)).id).toBe(staff.formId);
+  });
+
+  it("pin 26: the list, both status counts and the submission count leave the system form out unless asked", async () => {
+    const own = await makeScope(direct);
+    const system = await ensure(own);
+    const staff = await publishedForm(forms(), own, "Counted ordinary", ACTOR);
+    await addSubmission(own, staff);
+    await addSubmission(
+      own,
+      { formId: system.formId, versionId: system.version.id },
+      { exempt: true },
+    );
+    await addSubmission(
+      own,
+      { formId: system.formId, versionId: system.version.id },
+      { exempt: true },
+    );
+    await direct`
+      update app.forms set status = 'active'
+      where org_id = ${own.orgId}::uuid and id = ${system.formId}::uuid
+    `;
+
+    const plain = await forms().listForms(own);
+    expect(plain.forms.map((f) => f.id)).toEqual([staff.formId]);
+    expect(plain.stats).toEqual({ total: 1, active: 1, inactiveAndDraft: 0, totalSubmissions: 1 });
+    const searched = await forms().listForms(own, { search: "event rsvp" });
+    expect(searched.forms).toEqual([]);
+
+    const withSystem = await forms().listForms(own, { includeSystem: true });
+    expect(withSystem.forms.map((f) => f.id).sort()).toEqual([staff.formId, system.formId].sort());
+    expect(withSystem.forms.find((f) => f.id === system.formId)?.submissionCount).toBe(2);
+    expect(withSystem.stats).toEqual({
+      total: 2,
+      active: 2,
+      inactiveAndDraft: 0,
+      totalSubmissions: 3,
+    });
+  });
+
+  it("the form limit counts ordinary forms only", async () => {
+    const own = await makeScope(direct);
+    await ensure(own);
+    const small = createFormsRepository({ sql: app, clock, maxForms: 1 });
+    await small.createForm(own, {
+      actorUserId: ACTOR,
+      title: "Only one",
+      definition: sampleDefinition(),
+      settings: SETTINGS,
+    });
+    await expectCode(
+      small.createForm(own, {
+        actorUserId: ACTOR,
+        title: "Too many",
+        definition: sampleDefinition(),
+        settings: SETTINGS,
+      }),
+      "form_limit",
+    );
+  });
+
+  it("pin 29: system submissions are exempt from the per-form cap, an ordinary form is not, and the option is refused elsewhere", async () => {
+    const own = await makeScope(direct);
+    const system = await ensure(own);
+    const target = { formId: system.formId, versionId: system.version.id };
+    await addSubmission(own, target, { exempt: true, maxPerForm: 1 });
+    await addSubmission(own, target, { exempt: true, maxPerForm: 1 });
+    await addSubmission(own, target, { exempt: true, maxPerForm: 1, child: false });
+    expect(await countSystemSubmissionsIn2(own, new Date(0))).toBe(3);
+
+    const staff = await publishedForm(forms(), own, "Capped", ACTOR);
+    await addSubmission(own, staff, { maxPerForm: 1 });
+    await expect(addSubmission(own, staff, { maxPerForm: 1 })).rejects.toMatchObject({
+      code: "unavailable",
+    });
+    // The option cannot lift the cap of an ordinary form.
+    await expect(addSubmission(own, staff, { exempt: true, maxPerForm: 1 })).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+  });
+
+  async function countSystemSubmissionsIn2(own: Scope, since: Date): Promise<number> {
+    return withAppTransaction(app, own, (tx) =>
+      countSystemSubmissionsIn(tx, own, "event_rsvp", since),
+    );
+  }
+
+  it("counts the system form's submissions since an instant, children included, and no other form's", async () => {
+    const own = await makeScope(direct);
+    const system = await ensure(own);
+    const target = { formId: system.formId, versionId: system.version.id };
+    const staff = await publishedForm(forms(), own, "Not counted", ACTOR);
+    const at = (minutes: number) => new Date(NOW.getTime() + minutes * 60_000);
+    await addSubmission(own, target, { exempt: true, at: at(-30) });
+    await addSubmission(own, target, { exempt: true, at: at(-10) });
+    await addSubmission(own, target, { child: true, exempt: true, at: at(-5) });
+    await addSubmission(own, staff, { at: at(-5) });
+    expect(await countSystemSubmissionsIn2(own, at(-60))).toBe(3);
+    // The instant itself is inside the window.
+    expect(await countSystemSubmissionsIn2(own, at(-10))).toBe(2);
+    expect(await countSystemSubmissionsIn2(own, at(-9))).toBe(1);
+    expect(await countSystemSubmissionsIn2(own, at(0))).toBe(0);
+    const empty = await makeScope(direct);
+    expect(await countSystemSubmissionsIn2(empty, at(-60))).toBe(0);
   });
 });

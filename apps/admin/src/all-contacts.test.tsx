@@ -7539,6 +7539,43 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       ]);
     });
 
+    it("pin 70d: an RSVP line reads added or removed with the event title, as text", async () => {
+      const when = localIso(2026, 2, 3, 16, 45);
+      let n = 0;
+      const entry = (detail: Record<string, unknown> | null) => ({
+        id: `00000000-0000-4000-8000-0000000003${String(n++).padStart(2, "0")}`,
+        kind: "event_rsvp",
+        detail,
+        actorName: null,
+        actorKind: "system",
+        occurredAt: when,
+      });
+      await openContact({
+        activity: () =>
+          json(200, {
+            items: [
+              entry({ action: "added", eventTitle: "Parish Fete", source: "public" }),
+              entry({ action: "removed", eventTitle: "Parish Fete", source: "staff" }),
+              entry({ action: "added", eventTitle: "<b>Bold</b> Night" }),
+              entry({ action: "removed" }),
+              entry({ action: "added", eventTitle: "" }),
+              entry(null),
+            ],
+          }),
+      });
+      const feed = await screen.findByRole("region", { name: "Activity Logs" });
+      const rows = await within(feed).findAllByRole("listitem");
+      expect(rows.map((row) => row.querySelector("p")?.textContent)).toEqual([
+        "RSVP added: Parish Fete",
+        "RSVP removed: Parish Fete",
+        "RSVP added: <b>Bold</b> Night",
+        "RSVP removed: an event",
+        "RSVP added: an event",
+        "RSVP added: an event",
+      ]);
+      expect(feed.querySelector("b")).toBeNull();
+    });
+
     it("writes every title from the kind and its detail", async () => {
       const when = localIso(2026, 2, 3, 16, 45);
       let n = 0;

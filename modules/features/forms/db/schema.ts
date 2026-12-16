@@ -53,16 +53,26 @@ export function formsTables(app: PgSchema, refs: FormsSchemaRefs) {
         description: text("description"),
         status: text("status").notNull(),
         // The identity user id, kept as is. No foreign key, as bulletins.author_user_id.
-        createdBy: uuid("created_by").notNull(),
+        // Null only for the hidden system form (system_key is set); the pair check keeps them in step.
+        createdBy: uuid("created_by"),
         createdAt: tz("created_at").notNull(),
         updatedAt: tz("updated_at").notNull(),
         rowVersion: integer("row_version").notNull().default(1),
+        // Marks a system form the service creates itself. Null for every staff form.
+        systemKey: text("system_key"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
         // Lets a row in another table reference its form together with the community.
         unique("forms_org_community_id_unique").on(t.orgId, t.communityId, t.id),
         unique("forms_slug_unique").on(t.orgId, t.communityId, t.slug),
+        // A plain index: NULLs are distinct, so staff forms never clash on it.
+        uniqueIndex("forms_system_key_unique").on(t.orgId, t.communityId, t.systemKey),
+        check("forms_system_key", sql`${t.systemKey} in ('event_rsvp')`),
+        check(
+          "forms_system_key_creator",
+          sql`(${t.systemKey} is null) = (${t.createdBy} is not null)`,
+        ),
         check("forms_slug_shape", sql`${t.slug} ~ '^[a-z0-9]+(-[a-z0-9]+)*$'`),
         check("forms_slug_len", sql`char_length(${t.slug}) between 1 and 80`),
         check("forms_title_len", sql`char_length(${t.title}) between 1 and 120`),

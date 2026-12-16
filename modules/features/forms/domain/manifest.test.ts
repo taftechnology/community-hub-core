@@ -18,6 +18,7 @@ const CLASSES: Record<string, Record<string, string>> = {
     created_at: "internal",
     updated_at: "internal",
     row_version: "internal",
+    system_key: "internal",
   },
   form_versions: {
     org_id: "internal",

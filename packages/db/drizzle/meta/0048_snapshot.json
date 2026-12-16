@@ -1,5 +1,5 @@
 {
-  "id": "2eb17a2f-a39d-487f-abe2-22bc19af3fb4",
+  "id": "6a6a3dcf-a181-42f5-b0b7-a7bec412ab09",
   "prevId": "742ecba6-e162-4e10-bb56-2fac42620ce0",
   "version": "7",
   "dialect": "postgresql",
@@ -1102,247 +1102,6 @@
       },
       "isRLSEnabled": true
     },
-    "app.community_profiles": {
-      "name": "community_profiles",
-      "schema": "app",
-      "columns": {
-        "org_id": {
-          "name": "org_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "community_id": {
-          "name": "community_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "site_title": {
-          "name": "site_title",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "site_description": {
-          "name": "site_description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "denomination": {
-          "name": "denomination",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "mission_statement": {
-          "name": "mission_statement",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "description": {
-          "name": "description",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "physical_address": {
-          "name": "physical_address",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "mailing_address": {
-          "name": "mailing_address",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "phone": {
-          "name": "phone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "emergency_phone": {
-          "name": "emergency_phone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "fax": {
-          "name": "fax",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "general_email": {
-          "name": "general_email",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "website": {
-          "name": "website",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "time_zone": {
-          "name": "time_zone",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "logo_file_id": {
-          "name": "logo_file_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "logo_public_key": {
-          "name": "logo_public_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false
-        },
-        "version": {
-          "name": "version",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "default": 1
-        },
-        "updated_at": {
-          "name": "updated_at",
-          "type": "timestamp with time zone",
-          "primaryKey": false,
-          "notNull": true
-        },
-        "updated_by_user_id": {
-          "name": "updated_by_user_id",
-          "type": "uuid",
-          "primaryKey": false,
-          "notNull": true
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {
-        "community_profiles_logo_file_fk": {
-          "name": "community_profiles_logo_file_fk",
-          "tableFrom": "community_profiles",
-          "tableTo": "files",
-          "schemaTo": "app",
-          "columnsFrom": [
-            "org_id",
-            "community_id",
-            "logo_file_id"
-          ],
-          "columnsTo": [
-            "org_id",
-            "community_id",
-            "id"
-          ],
-          "onDelete": "restrict",
-          "onUpdate": "no action"
-        }
-      },
-      "compositePrimaryKeys": {
-        "community_profiles_org_id_community_id_pk": {
-          "name": "community_profiles_org_id_community_id_pk",
-          "columns": [
-            "org_id",
-            "community_id"
-          ]
-        }
-      },
-      "uniqueConstraints": {
-        "community_profiles_community_id_unique": {
-          "name": "community_profiles_community_id_unique",
-          "nullsNotDistinct": false,
-          "columns": [
-            "community_id"
-          ]
-        }
-      },
-      "policies": {
-        "community_isolation": {
-          "name": "community_isolation",
-          "as": "PERMISSIVE",
-          "for": "ALL",
-          "to": [
-            "public"
-          ],
-          "using": "\"app\".\"community_profiles\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"community_profiles\".\"community_id\" = current_setting('app.community_id')::uuid",
-          "withCheck": "\"app\".\"community_profiles\".\"org_id\" = current_setting('app.org_id')::uuid and \"app\".\"community_profiles\".\"community_id\" = current_setting('app.community_id')::uuid"
-        }
-      },
-      "checkConstraints": {
-        "community_profiles_site_title_len": {
-          "name": "community_profiles_site_title_len",
-          "value": "char_length(\"app\".\"community_profiles\".\"site_title\") between 1 and 120"
-        },
-        "community_profiles_site_description_len": {
-          "name": "community_profiles_site_description_len",
-          "value": "\"app\".\"community_profiles\".\"site_description\" is null or char_length(\"app\".\"community_profiles\".\"site_description\") <= 500"
-        },
-        "community_profiles_denomination": {
-          "name": "community_profiles_denomination",
-          "value": "\"app\".\"community_profiles\".\"denomination\" is null or \"app\".\"community_profiles\".\"denomination\" in ('Catholic', 'Protestant', 'Orthodox', 'Baptist', 'Methodist', 'Lutheran', 'Presbyterian', 'Episcopal', 'Other')"
-        },
-        "community_profiles_mission_statement_len": {
-          "name": "community_profiles_mission_statement_len",
-          "value": "\"app\".\"community_profiles\".\"mission_statement\" is null or char_length(\"app\".\"community_profiles\".\"mission_statement\") <= 1000"
-        },
-        "community_profiles_description_len": {
-          "name": "community_profiles_description_len",
-          "value": "\"app\".\"community_profiles\".\"description\" is null or char_length(\"app\".\"community_profiles\".\"description\") <= 5000"
-        },
-        "community_profiles_physical_address_len": {
-          "name": "community_profiles_physical_address_len",
-          "value": "\"app\".\"community_profiles\".\"physical_address\" is null or char_length(\"app\".\"community_profiles\".\"physical_address\") <= 300"
-        },
-        "community_profiles_mailing_address_len": {
-          "name": "community_profiles_mailing_address_len",
-          "value": "\"app\".\"community_profiles\".\"mailing_address\" is null or char_length(\"app\".\"community_profiles\".\"mailing_address\") <= 300"
-        },
-        "community_profiles_phone_shape": {
-          "name": "community_profiles_phone_shape",
-          "value": "\"app\".\"community_profiles\".\"phone\" is null or (char_length(\"app\".\"community_profiles\".\"phone\") <= 40 and \"app\".\"community_profiles\".\"phone\" ~ '^[0-9 +()-]*$')"
-        },
-        "community_profiles_emergency_phone_shape": {
-          "name": "community_profiles_emergency_phone_shape",
-          "value": "\"app\".\"community_profiles\".\"emergency_phone\" is null or (char_length(\"app\".\"community_profiles\".\"emergency_phone\") <= 40 and \"app\".\"community_profiles\".\"emergency_phone\" ~ '^[0-9 +()-]*$')"
-        },
-        "community_profiles_fax_shape": {
-          "name": "community_profiles_fax_shape",
-          "value": "\"app\".\"community_profiles\".\"fax\" is null or (char_length(\"app\".\"community_profiles\".\"fax\") <= 40 and \"app\".\"community_profiles\".\"fax\" ~ '^[0-9 +()-]*$')"
-        },
-        "community_profiles_general_email_shape": {
-          "name": "community_profiles_general_email_shape",
-          "value": "\"app\".\"community_profiles\".\"general_email\" is null or (char_length(\"app\".\"community_profiles\".\"general_email\") <= 254 and \"app\".\"community_profiles\".\"general_email\" ~ '^[^[:space:]@]+@[^[:space:]@]+\\.[^[:space:]@]+$')"
-        },
-        "community_profiles_website_shape": {
-          "name": "community_profiles_website_shape",
-          "value": "\"app\".\"community_profiles\".\"website\" is null or (char_length(\"app\".\"community_profiles\".\"website\") <= 300 and \"app\".\"community_profiles\".\"website\" ~ '^https?://[^[:space:]]+$')"
-        },
-        "community_profiles_time_zone_len": {
-          "name": "community_profiles_time_zone_len",
-          "value": "char_length(\"app\".\"community_profiles\".\"time_zone\") between 1 and 64"
-        },
-        "community_profiles_version": {
-          "name": "community_profiles_version",
-          "value": "\"app\".\"community_profiles\".\"version\" >= 1"
-        },
-        "community_profiles_logo_pair": {
-          "name": "community_profiles_logo_pair",
-          "value": "\"app\".\"community_profiles\".\"logo_public_key\" is null or \"app\".\"community_profiles\".\"logo_file_id\" is not null"
-        }
-      },
-      "isRLSEnabled": true
-    },
     "app.community_role_grants": {
       "name": "community_role_grants",
       "schema": "app",
@@ -1804,7 +1563,7 @@
       "checkConstraints": {
         "custom_role_permissions_permission": {
           "name": "custom_role_permissions_permission",
-          "value": "\"app\".\"custom_role_permissions\".\"permission\" in ('access.users.view', 'access.users.manage', 'access.roles.view', 'access.roles.manage', 'people.view', 'people.manage', 'people.restricted.read', 'entitlements.view', 'entitlements.manage', 'service_times.manage', 'people.delete', 'bulletins.manage', 'groups.manage', 'groups.export', 'notices.manage', 'notices.approve', 'events.manage', 'giving.view', 'giving.manage', 'giving.refund', 'giving.export', 'giving.settings', 'forms.manage', 'enquiries.view', 'enquiries.export', 'settings.manage')"
+          "value": "\"app\".\"custom_role_permissions\".\"permission\" in ('access.users.view', 'access.users.manage', 'access.roles.view', 'access.roles.manage', 'people.view', 'people.manage', 'people.restricted.read', 'entitlements.view', 'entitlements.manage', 'service_times.manage', 'people.delete', 'bulletins.manage', 'groups.manage', 'groups.export', 'notices.manage', 'notices.approve', 'events.manage', 'giving.view', 'giving.manage', 'giving.refund', 'giving.export', 'giving.settings', 'forms.manage', 'enquiries.view', 'enquiries.export')"
         }
       },
       "isRLSEnabled": true
@@ -2423,13 +2182,20 @@
           "name": "added_by_user_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'staff'"
         }
       },
       "indexes": {
@@ -2556,6 +2322,14 @@
         "event_rsvps_status": {
           "name": "event_rsvps_status",
           "value": "\"app\".\"event_rsvps\".\"status\" in ('attending', 'maybe', 'pending', 'declined')"
+        },
+        "event_rsvps_source": {
+          "name": "event_rsvps_source",
+          "value": "\"app\".\"event_rsvps\".\"source\" in ('staff', 'public')"
+        },
+        "event_rsvps_source_actor": {
+          "name": "event_rsvps_source_actor",
+          "value": "(\"app\".\"event_rsvps\".\"source\" = 'staff') = (\"app\".\"event_rsvps\".\"added_by_user_id\" is not null)"
         }
       },
       "isRLSEnabled": true
@@ -3121,11 +2895,11 @@
       "checkConstraints": {
         "files_purpose": {
           "name": "files_purpose",
-          "value": "\"app\".\"files\".\"purpose\" in ('bulletin_pdf', 'community_logo')"
+          "value": "\"app\".\"files\".\"purpose\" in ('bulletin_pdf')"
         },
         "files_content_type": {
           "name": "files_content_type",
-          "value": "\"app\".\"files\".\"content_type\" in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp')"
+          "value": "\"app\".\"files\".\"content_type\" in ('application/pdf')"
         },
         "files_size_bytes": {
           "name": "files_size_bytes",
@@ -3902,7 +3676,7 @@
           "name": "created_by",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "created_at": {
           "name": "created_at",
@@ -3922,9 +3696,43 @@
           "primaryKey": false,
           "notNull": true,
           "default": 1
+        },
+        "system_key": {
+          "name": "system_key",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
         }
       },
-      "indexes": {},
+      "indexes": {
+        "forms_system_key_unique": {
+          "name": "forms_system_key_unique",
+          "columns": [
+            {
+              "expression": "org_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "community_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "system_key",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {},
       "compositePrimaryKeys": {
         "forms_org_id_id_pk": {
@@ -3968,6 +3776,14 @@
         }
       },
       "checkConstraints": {
+        "forms_system_key": {
+          "name": "forms_system_key",
+          "value": "\"app\".\"forms\".\"system_key\" in ('event_rsvp')"
+        },
+        "forms_system_key_creator": {
+          "name": "forms_system_key_creator",
+          "value": "(\"app\".\"forms\".\"system_key\" is null) = (\"app\".\"forms\".\"created_by\" is not null)"
+        },
         "forms_slug_shape": {
           "name": "forms_slug_shape",
           "value": "\"app\".\"forms\".\"slug\" ~ '^[a-z0-9]+(-[a-z0-9]+)*$'"
@@ -8374,7 +8190,7 @@
       "checkConstraints": {
         "person_activity_kind": {
           "name": "person_activity_kind",
-          "value": "\"app\".\"person_activity\".\"kind\" in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked', 'updated', 'group_added', 'group_removed', 'group_role_changed', 'household_joined', 'household_left', 'life_event_added', 'life_event_updated', 'status_changed')"
+          "value": "\"app\".\"person_activity\".\"kind\" in ('created', 'tagged', 'untagged', 'guardian_linked', 'guardian_unlinked', 'updated', 'group_added', 'group_removed', 'group_role_changed', 'household_joined', 'household_left', 'life_event_added', 'life_event_updated', 'status_changed', 'event_rsvp')"
         },
         "person_activity_detail_object": {
           "name": "person_activity_detail_object",

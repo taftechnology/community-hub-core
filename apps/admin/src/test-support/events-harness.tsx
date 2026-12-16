@@ -301,6 +301,7 @@ export function makeRsvp(over: Partial<RsvpRow> = {}): RsvpRow {
     email: `contact${counter}@example.test`,
     phone: "0491 570 006",
     status: "attending",
+    source: "staff",
     appliedAt: "2026-03-01",
     ...over,
   };

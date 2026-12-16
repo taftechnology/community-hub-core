@@ -783,6 +783,41 @@ describe("RSVP report", () => {
       expect(screen.getAllByRole("button", { name: /^Actions for \S/ })).toHaveLength(3);
     });
 
+    it("pin 70a: a Website tag with real text shows on public rows only", async () => {
+      await loaded([
+        makeRsvp({ name: "Web Guest", source: "public" }),
+        makeRsvp({ name: "Staff Added", source: "staff" }),
+        makeRsvp({ name: "Second Web", source: "public", status: "declined" }),
+      ]);
+      expect(cell("Web Guest", "RSVP status")).toBe("AttendingWebsite");
+      expect(cell("Second Web", "RSVP status")).toBe("DeclinedWebsite");
+      expect(cell("Staff Added", "RSVP status")).toBe("Attending");
+      expect(within(rowOf("Web Guest")).getByText("Website")).toBeTruthy();
+      expect(screen.getAllByText("Website")).toHaveLength(2);
+    });
+
+    it("pin 70a: the tag is the neutral badge, beside the status and not instead of it", async () => {
+      await loaded([
+        makeRsvp({ name: "Web Guest", source: "public", status: "pending" }),
+        makeRsvp({ name: "Quiet Guest", status: "declined" }),
+      ]);
+      const tag = within(rowOf("Web Guest")).getByText("Website");
+      const neutral = within(rowOf("Quiet Guest")).getByText("Declined");
+      expect(tag.className).toBe(neutral.className);
+      expect(within(rowOf("Web Guest")).getByText("Pending").className).not.toBe(tag.className);
+    });
+
+    it("pin 142: axe finds nothing on the report with a public row, in both themes", async () => {
+      const { container } = await loaded([
+        makeRsvp({ name: "Web Guest", source: "public" }),
+        makeRsvp({ name: "Staff Added" }),
+      ]);
+      expect(screen.getByText("Website")).toBeTruthy();
+      expect((await axe.run(container)).violations).toEqual([]);
+      document.documentElement.dataset.theme = "dark";
+      expect((await axe.run(container)).violations).toEqual([]);
+    });
+
     it("pin 142: axe finds nothing on the delete dialog", async () => {
       await loaded();
       const dialog = await askDelete("Sam Example");

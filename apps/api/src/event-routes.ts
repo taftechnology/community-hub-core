@@ -657,7 +657,7 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
         const answer: RsvpsListResponse = {
           event: toDetail(result.event, organiser),
           stats: result.stats,
-          rsvps: result.rsvps,
+          rsvps: [...result.rsvps],
           page: result.page,
           pageSize: result.pageSize,
           total: result.total,
@@ -710,24 +710,32 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
             onCommitting: (tx, row) => audit(tx, RSVP_ADDED, [body.eventId, row.id], false),
           },
         );
-        const answer: RsvpRow = saved;
+        const answer: RsvpRow = { ...saved };
         return noStore(Response.json(answer));
       },
     );
 
   const rsvpsDelete = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventRsvpsDeleteBody, true, async ({ body, scope, ports, audit }) => {
-      const deleted = await ports.events.deleteRsvp(
-        scope,
-        { eventId: body.eventId, rsvpId: body.rsvpId },
-        {
-          onCommitting: (tx, deletedId) =>
-            audit(tx, RSVP_DELETED, [body.eventId, deletedId], false),
-        },
-      );
-      const answer: EventRsvpsDeleteResponse = deleted;
-      return noStore(Response.json(answer));
-    });
+    handle(
+      request,
+      context,
+      eventRsvpsDeleteBody,
+      true,
+      async ({ body, userId, scope, ports, audit }) => {
+        const deleted = await ports.events.deleteRsvp(
+          scope,
+          { eventId: body.eventId, rsvpId: body.rsvpId, actorUserId: userId },
+          {
+            onCommitting: (tx, deletedId) =>
+              audit(tx, RSVP_DELETED, [body.eventId, deletedId], false),
+          },
+        );
+        // The repository also returns the person and source it removed, for the Activity Logs line.
+        // The answer stays exactly `{ deleted: 1 }`.
+        const answer: EventRsvpsDeleteResponse = { deleted: deleted.deleted };
+        return noStore(Response.json(answer));
+      },
+    );
 
   return [
     { method: "POST", pattern: `${BASE}/list`, surface: "tenant", billing: "read", handle: list },

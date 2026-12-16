@@ -754,8 +754,11 @@ describe("engagement events and event_rsvps schema", () => {
       "status",
       "added_by_user_id",
       "created_at",
+      "source",
     ]);
 
+    // Columns added after 0039 are checked by the 0048 migration test, not against 0039's CREATE.
+    const addedLater: Record<string, string[]> = { event_rsvps: ["source"] };
     const sql = eventsMigrationSql();
     for (const [tableName, expected] of [
       ["events", eventColumns],
@@ -767,7 +770,9 @@ describe("engagement events and event_rsvps schema", () => {
         .map((line) => line.trim())
         .filter((line) => line.startsWith('"') && !line.startsWith("CONSTRAINT"))
         .map((line) => line.match(/^"([^"]+)"/)?.[1]);
-      expect(sqlColumns, tableName).toEqual(expected);
+      expect(sqlColumns, tableName).toEqual(
+        expected.filter((name) => !(addedLater[tableName] ?? []).includes(name)),
+      );
     }
   });
 

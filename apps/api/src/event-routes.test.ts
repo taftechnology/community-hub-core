@@ -244,6 +244,7 @@ function rsvpRecord(overrides: Record<string, unknown> = {}) {
     phone: CONTACT_PHONE,
     status: "attending" as const,
     appliedAt: "2026-12-12",
+    source: "staff" as const,
     ...overrides,
   };
 }
@@ -417,7 +418,8 @@ describe("event routes", () => {
     );
     events.deleteRsvp.mockImplementation(async (_s: unknown, _i: unknown, h?: Hooks) => {
       await h?.onCommitting?.(TX, RSVP_ID);
-      return { deleted: 1 as const };
+      // The repository returns the person and source too; the route must not pass them on.
+      return { deleted: 1 as const, personId: PERSON_ID, source: "staff" as const };
     });
   });
 
@@ -515,6 +517,18 @@ describe("event routes", () => {
     expect(events.listRsvpsForExport).toHaveBeenCalledTimes(1);
     expect(events.addRsvp).toHaveBeenCalledTimes(1);
     expect(events.deleteRsvp).toHaveBeenCalledTimes(1);
+  });
+
+  it("the delete route passes the caller as the actor and answers exactly { deleted: 1 }", async () => {
+    const response = await call("rsvps/delete");
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ deleted: 1 });
+    expect(events.deleteRsvp).toHaveBeenCalledTimes(1);
+    expect(vi.mocked(events.deleteRsvp).mock.calls[0]![1]).toEqual({
+      eventId: ID,
+      rsvpId: RSVP_ID,
+      actorUserId: USER,
+    });
   });
 
   it("pin 87: the four RSVP routes require the people.directory entitlement checked before permission", async () => {

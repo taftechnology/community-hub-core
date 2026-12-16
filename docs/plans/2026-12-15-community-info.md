@@ -6,15 +6,15 @@ Branch: feat/2026-12-15-community-info
 
 Sensitive: tenancy (a SECURITY DEFINER function that reads across organisations). Full form, second review required.
 
-Migration wave: expand only (`0048_community_info`).
+Migration wave: expand only (`0049_community_info`).
 
 Rollback: revert the pull request; no database change is needed. Old code selects only `community_id` and `slug` from the recreated function (`modules/core/access/infrastructure/user-communities.ts`), which stay first. The new table, policy, permission value and file purpose are ignored by old code. A published logo stays in the public bucket until removed by hand (it is public content).
 
 Every task: test first, the minimum code, `pnpm gate` at concurrency 2, one commit with only the task's files, `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`, a `Refs: docs/plans/2026-12-15-community-info.md task N` line. Reports go to `.superpowers/sdd/`, never `docs/plans/`.
 
-## Task 1: Migration 0048, schema and permission
+## Task 1: Migration 0049, schema and permission
 
-Files: `packages/db/drizzle/0048_community_info.sql` with snapshot and journal; `modules/features/community-info/` (new module: `db/schema.ts`, `module.manifest.ts` declaring `settings.manage` and the `community_info.saved` audit action through `defineAuditAction` in `public/index.ts`, as giving does); `packages/policy/src/decide.ts` (catalogue and `community_admin`); `packages/contracts/src/access.ts` (`CAPABILITIES_PERMISSIONS`); `modules/core/access/domain/role.ts`; `modules/core/access/db/schema.ts` (the `custom_role_permissions_permission` check); `apps/admin/src/role-labels.ts`; the pinned lists in `decide.test.ts`, `access.test.ts` and `schema.test.ts`; the definer function (dropped and recreated, `community_id` and `slug` first, then `site_title` and `name`); tests in `packages/db`.
+Files: `packages/db/drizzle/0049_community_info.sql` with snapshot and journal; `modules/features/community-info/` (new module: `db/schema.ts`, `module.manifest.ts` declaring `settings.manage` and the `community_info.saved` audit action through `defineAuditAction` in `public/index.ts`, as giving does); `packages/policy/src/decide.ts` (catalogue and `community_admin`); `packages/contracts/src/access.ts` (`CAPABILITIES_PERMISSIONS`); `modules/core/access/domain/role.ts`; `modules/core/access/db/schema.ts` (the `custom_role_permissions_permission` check); `apps/admin/src/role-labels.ts`; the pinned lists in `decide.test.ts`, `access.test.ts` and `schema.test.ts`; the definer function (dropped and recreated, `community_id` and `slug` first, then `site_title` and `name`); tests in `packages/db`.
 
 Tests:
 

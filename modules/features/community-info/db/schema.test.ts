@@ -10,7 +10,7 @@ import { communityInfoTables, DENOMINATIONS } from "./schema.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const DRIZZLE = path.resolve(HERE, "../../../../packages/db/drizzle");
-const MIGRATION = path.join(DRIZZLE, "0048_community_info.sql");
+const MIGRATION = path.join(DRIZZLE, "0049_community_info.sql");
 
 function tables() {
   const app = pgSchema("app");
@@ -58,7 +58,7 @@ describe("community info schema", () => {
   });
 });
 
-describe("community info migration 0048", () => {
+describe("community info migration 0049", () => {
   const sql = readFileSync(MIGRATION, "utf8");
 
   it("creates the table with ENABLE and FORCE ROW LEVEL SECURITY, the community policy and the definer read policy", () => {

@@ -341,8 +341,15 @@
     {
       "idx": 48,
       "version": "7",
-      "when": 1797403478667,
-      "tag": "0048_community_info",
+      "when": 1797417780914,
+      "tag": "0048_public_event_rsvp",
+      "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797443380422,
+      "tag": "0049_community_info",
       "breakpoints": true
     }
   ]

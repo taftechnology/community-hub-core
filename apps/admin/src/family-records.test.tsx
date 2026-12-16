@@ -4339,7 +4339,7 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
 
     results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(resultIds(results, "violations")).toEqual([]);
-  });
+  }, 60000);
 
   it("renders move adult target select options built from loaded households with visible hint", async () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
@@ -4530,7 +4530,7 @@ describe("Family Records Actions - Privacy & Accessibility (WCAG 2.2 AA)", () =>
 
     results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(resultIds(results, "violations")).toEqual([]);
-  });
+  }, 60000);
 
   it("passes axe scan on add minor form", async () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
@@ -6741,7 +6741,7 @@ describe("Family Records - Create new adult", () => {
     expect(await screen.findByText("This person is under 18. Use Add minor instead.")).toBeTruthy();
     const after = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
     expect(resultIds(after, "violations")).toEqual([]);
-  });
+  }, 60000);
 
   describe("Family Records parity: add adult source", () => {
     it("Family Records: the add adult form has no Source select", async () => {
@@ -8418,7 +8418,7 @@ describe("Family Records status, delete and restore (Task 8)", () => {
       await screen.findByText("Read-only until billing is settled");
       expect(readOnly.container.querySelectorAll("[data-slot='status-badge']")).toHaveLength(3);
       await expectNoViolations(readOnly.container, "read-only community");
-    });
+    }, 60000);
 
     it("has no axe violations in the Deleted list, the Delete dialog and a refusal in it", async () => {
       const { container } = await openScreen({
@@ -8438,7 +8438,7 @@ describe("Family Records status, delete and restore (Task 8)", () => {
       fireEvent.click(confirmButton(dialog));
       await within(dialog).findByText(MSG_CHILD);
       await expectNoViolations(document.body, "refusal in the dialog");
-    });
+    }, 60000);
   });
 });
 

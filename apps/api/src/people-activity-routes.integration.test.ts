@@ -659,6 +659,92 @@ describe("POST /v1/people/activity", () => {
     }
   });
 
+  it("pin 37: joins the event title live in this community only, and shows 'an event' for a deleted or foreign event", async () => {
+    const w = await world();
+    const person = await adult(w.scopeA, w.owner.userId, null, "Rosalind");
+
+    async function plantEvent(
+      scope: { orgId: string; communityId: string },
+      title: string,
+    ): Promise<string> {
+      const id = newId();
+      await inScope(scope, async (tx) => {
+        await tx`
+          insert into app.events (
+            org_id, community_id, id, title, description, categories, tags,
+            start_date, start_time, end_date, end_time, location_type,
+            address, city, state, postcode, require_rsvp, status, publish_at, views,
+            author_user_id, created_at, updated_at
+          ) values (
+            ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid, ${title}, 'Description',
+            array['Social']::text[], array[]::text[],
+            '2027-03-01'::date, '10:00'::time, '2027-03-01'::date, '12:00'::time, 'physical',
+            '12 Church St', 'Sydney', 'NSW', '2000', true, 'published', ${NOW}, 0,
+            ${w.owner.userId}::uuid, ${NOW}, ${NOW}
+          )
+        `;
+      });
+      return id;
+    }
+
+    const own = await plantEvent(w.scopeA, "Harvest Supper");
+    const other = await plantEvent(w.scopeA2, "Sibling Community Gala");
+    const foreign = await plantEvent(w.scopeB, "Other Organisation Picnic");
+    const gone = await plantEvent(w.scopeA, "Soon Deleted Fete");
+
+    await inScope(w.scopeA, async (tx) => {
+      let tick = 1;
+      for (const eventId of [own, other, foreign, gone]) {
+        await recordPersonActivity(tx, {
+          personId: person,
+          kind: "event_rsvp",
+          actorUserId: w.owner.userId,
+          now: new Date(NOW.getTime() + 1000 * tick++),
+          detail: { eventId, action: "added", source: "staff" },
+        });
+      }
+    });
+
+    const titleFor = (items: Entry[] | null, eventId: string): unknown =>
+      (items ?? []).find((item) => item.detail?.eventId === eventId)?.detail?.eventTitle;
+
+    const first = await feed(w, w.owner.accessToken, person);
+    expect(first.response.status).toBe(200);
+    expect(titleFor(first.items, own)).toBe("Harvest Supper");
+    expect(titleFor(first.items, gone)).toBe("Soon Deleted Fete");
+    // Another community's event and another organisation's event are never resolved.
+    expect(titleFor(first.items, other)).toBe("an event");
+    expect(titleFor(first.items, foreign)).toBe("an event");
+    expect(first.text).not.toContain("Sibling Community Gala");
+    expect(first.text).not.toContain("Other Organisation Picnic");
+
+    // Rename: the line shows the new title. Delete: it shows "an event".
+    await inScope(w.scopeA, async (tx) => {
+      await tx`update app.events set title = 'Harvest Supper Renamed' where id = ${own}::uuid`;
+      await tx`delete from app.events where id = ${gone}::uuid`;
+    });
+    const second = await feed(w, w.owner.accessToken, person);
+    expect(titleFor(second.items, own)).toBe("Harvest Supper Renamed");
+    expect(titleFor(second.items, gone)).toBe("an event");
+    expect(second.text).not.toContain("Soon Deleted Fete");
+
+    // Storage half: the title is never in the stored detail.
+    const stored = await inScope(
+      w.scopeA,
+      (tx) =>
+        tx<{ detail: unknown }[]>`
+        select detail from app.person_activity where person_id = ${person}::uuid and kind = 'event_rsvp'
+      `,
+    );
+    expect(stored).toHaveLength(4);
+    for (const row of stored) {
+      const detail = (typeof row.detail === "string" ? JSON.parse(row.detail) : row.detail) as {
+        [key: string]: unknown;
+      };
+      expect(Object.keys(detail).sort()).toEqual(["action", "eventId", "source"]);
+    }
+  });
+
   it("answers at most 100 entries, newest first", async () => {
     const w = await world();
     const person = await adult(w.scopeA, w.owner.userId);

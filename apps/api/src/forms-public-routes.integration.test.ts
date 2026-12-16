@@ -611,6 +611,26 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect(await rowsOf(w)).toEqual(limiterBefore);
   });
 
+  it("pin 52: the submit and the schema read limit across letter cases of the community id", async () => {
+    reset();
+    const w = await aWorld("casesubmit");
+    const upper = { community: w.scope.communityId.toUpperCase() };
+    for (let i = 0; i < 10; i += 1) {
+      const over = i % 2 === 0 ? upper : {};
+      expect((await h.post(h.body(w, over))).status, `submit ${i + 1}`).toBe(201);
+    }
+    expect((await h.post(h.body(w, upper))).status).toBe(429);
+    expect((await h.post(h.body(w))).status).toBe(429);
+    expect((await rowsOf(w)).limiter).toBe(1);
+    const r = await aWorld("caseread");
+    for (let i = 0; i < 60; i += 1) {
+      const id = i % 2 === 0 ? r.scope.communityId.toUpperCase() : r.scope.communityId;
+      expect((await h.get(id, r.slug)).status, `read ${i + 1}`).toBe(200);
+    }
+    expect((await h.get(r.scope.communityId.toUpperCase(), r.slug)).status).toBe(429);
+    expect((await h.get(r.scope.communityId, r.slug)).status).toBe(429);
+  });
+
   it("calls no contact indexes for a child and one call, with the typed phone, for an adult (pin 109)", async () => {
     reset();
     const w = await aWorld("noindex");

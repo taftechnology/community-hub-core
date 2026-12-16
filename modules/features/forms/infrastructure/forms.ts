@@ -7,7 +7,7 @@ import { validateDefinition, validateSettings } from "../domain/definition.js";
 import type { FormDefinition, FormField, FormSettings } from "../domain/field-types.js";
 import { DESCRIPTION_MAX, MAX_FORMS_PER_COMMUNITY, TITLE_MAX } from "../domain/limits.js";
 import type { FormClock } from "./ports.js";
-import { readyMadeForms } from "./ready-made.js";
+import { readyMadeForms, type ReadyMadeForm } from "./ready-made.js";
 import { requireScope, requireUuid, type FormScope } from "./scope.js";
 import { slugCandidate, slugFromTitle } from "./slug.js";
 import { recordFormUsage } from "./usage.js";
@@ -19,6 +19,18 @@ export type StatusAction = "activate" | "deactivate" | "archive" | "restore";
 
 const SLUG_ATTEMPTS = 25;
 const COPY_ATTEMPTS = 50;
+
+/** Slugs that start with this belong to the hidden system forms. */
+export const SYSTEM_SLUG_PREFIX = "system-";
+
+/** A slug made from a title never starts with the system prefix. */
+function withoutSystemPrefix(slug: string): string {
+  let out = slug;
+  while (out.startsWith(SYSTEM_SLUG_PREFIX)) {
+    out = out.slice(SYSTEM_SLUG_PREFIX.length);
+  }
+  return out === "" ? "form" : out;
+}
 
 export interface FormVersionRecord {
   readonly id: string;
@@ -249,9 +261,13 @@ export interface FormsRepository {
     formId: string,
     hooks?: FormDeleteHooks,
   ): Promise<{ submissionsDeleted: number; refused: boolean }>;
+  /**
+   * `includeSystem` adds the hidden system forms to the rows, the status counts and the submission
+   * count. Only the Enquiries filter passes it; the Forms builder never does.
+   */
   listForms(
     scope: FormScope,
-    query?: { search?: string; status?: FormStatus },
+    query?: { search?: string; status?: FormStatus; includeSystem?: boolean },
   ): Promise<FormListResult>;
   getForm(scope: FormScope, formId: string): Promise<FormDetail>;
   installReadyMade(
@@ -288,6 +304,7 @@ export async function findActiveFormIn(
       and f.community_id = current_setting('app.community_id')::uuid
       and f.slug = ${slug}
       and f.status = 'active'
+      and f.system_key is null
   `;
   const row = rows[0];
   if (row === undefined) {
@@ -307,11 +324,251 @@ export async function findActiveFormIn(
   };
 }
 
+export type SystemFormKey = "event_rsvp";
+
+/** The field keys of the Event RSVP system form. Fixed, so the RSVP route can build its answers. */
+export const EVENT_RSVP_FIELD_KEYS = {
+  name: "7a3f0c10-5e11-4a01-8b01-0000000e0001",
+  email: "7a3f0c10-5e11-4a01-8b01-0000000e0002",
+  phone: "7a3f0c10-5e11-4a01-8b01-0000000e0003",
+  status: "7a3f0c10-5e11-4a01-8b01-0000000e0004",
+  eventId: "7a3f0c10-5e11-4a01-8b01-0000000e0005",
+  eventTitle: "7a3f0c10-5e11-4a01-8b01-0000000e0006",
+  eventDate: "7a3f0c10-5e11-4a01-8b01-0000000e0007",
+} as const;
+
+/**
+ * The fixed definition of the Event RSVP system form. Every field is confidential, as the matching
+ * contact fields are. The name is a text field mapped to `full_name`, so a one-word name passes
+ * validation and reaches the contact decision. The under-18 answer is the request's own flag, as on
+ * every form, not a field.
+ */
+export const EVENT_RSVP_DEFINITION: FormDefinition = {
+  fields: [
+    {
+      key: EVENT_RSVP_FIELD_KEYS.name,
+      type: "text",
+      label: "Name",
+      required: true,
+      mapping: "full_name",
+      classification: "confidential",
+    },
+    {
+      key: EVENT_RSVP_FIELD_KEYS.email,
+      type: "email",
+      label: "Email",
+      required: true,
+      mapping: "email",
+      classification: "confidential",
+    },
+    {
+      key: EVENT_RSVP_FIELD_KEYS.phone,
+      type: "phone",
+      label: "Phone",
+      mapping: "phone",
+      classification: "confidential",
+    },
+    {
+      key: EVENT_RSVP_FIELD_KEYS.status,
+      type: "dropdown",
+      label: "RSVP status",
+      required: true,
+      classification: "confidential",
+      options: [
+        { value: "attending", label: "Attending" },
+        { value: "maybe", label: "Maybe" },
+        { value: "pending", label: "Pending" },
+        { value: "declined", label: "Declined" },
+      ],
+    },
+    {
+      key: EVENT_RSVP_FIELD_KEYS.eventId,
+      type: "text",
+      label: "Event id",
+      required: true,
+      classification: "confidential",
+    },
+    {
+      key: EVENT_RSVP_FIELD_KEYS.eventTitle,
+      type: "text",
+      label: "Event title",
+      required: true,
+      classification: "confidential",
+    },
+    {
+      key: EVENT_RSVP_FIELD_KEYS.eventDate,
+      type: "date",
+      label: "Event date",
+      required: true,
+      dateKind: "other",
+      classification: "confidential",
+    },
+  ],
+  confirmationMessage: "Thank you. We have received your RSVP.",
+};
+
+/** No confirmation, no contact saving: the RSVP route links the contact itself. */
+export const EVENT_RSVP_SETTINGS: FormSettings = {
+  saveContacts: false,
+  confirmationFieldKey: null,
+};
+
+const SYSTEM_FORMS: Readonly<
+  Record<
+    SystemFormKey,
+    {
+      slug: string;
+      title: string;
+      definition: FormDefinition;
+      settings: FormSettings;
+    }
+  >
+> = {
+  event_rsvp: {
+    slug: `${SYSTEM_SLUG_PREFIX}event-rsvp`,
+    title: "Event RSVP",
+    definition: EVENT_RSVP_DEFINITION,
+    settings: EVENT_RSVP_SETTINGS,
+  },
+};
+
+export interface EnsureSystemFormOptions {
+  /** The instant the form and its version are stamped with. */
+  readonly now: Date;
+  /** Runs before the insert attempt, in the caller's transaction. Tests use it to make a rival win. */
+  readonly beforeInsert?: (tx: AppTransaction) => Promise<void>;
+}
+
+/**
+ * The community's system form of this key and its published version, created on first use. Runs in
+ * the caller's transaction (which may already be inside a savepoint) and wraps its own writes in a
+ * savepoint. `org_id` and `community_id` are in every statement. Only the `system_key` unique index
+ * turns the insert into a no-op. The form is then read again by organisation, community and key.
+ *
+ * Two first uses at once can meet on the slug index before the key index (the loser waits for the
+ * winner, then gets `forms_slug_unique`). That one violation is answered by the re-read, which finds
+ * the winner by key. If no system form exists, the violation is a real one (a staff form holds the
+ * slug) and is thrown, as is every other error.
+ */
+export async function ensureSystemFormIn(
+  tx: AppTransaction,
+  scope: FormScope,
+  key: SystemFormKey,
+  options: EnsureSystemFormOptions,
+): Promise<ActiveForm> {
+  requireScope(scope);
+  const fixed = SYSTEM_FORMS[key];
+  // An ISO string with a cast, so the statement also runs on a connection that does not prepare.
+  const stamp = options.now.toISOString();
+  await options.beforeInsert?.(tx);
+  let raced: unknown = null;
+  try {
+    await tx.savepoint("ensure_system_form", async (sp) => {
+      const formId = newId();
+      const inserted = await sp<{ id: string }[]>`
+      insert into app.forms (
+        org_id, community_id, id, slug, title, description, status,
+        created_by, system_key, created_at, updated_at, row_version
+      ) values (
+        ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${formId}::uuid, ${fixed.slug},
+        ${fixed.title}, null, 'inactive', null, ${key}, ${stamp}::timestamptz, ${stamp}::timestamptz, 1
+      )
+      on conflict (org_id, community_id, system_key) do nothing
+      returning id::text as id
+    `;
+      if (inserted[0] === undefined) {
+        return;
+      }
+      await sp`
+      insert into app.form_versions (
+        org_id, community_id, id, form_id, number, state, definition, settings,
+        published_at, created_at
+      ) values (
+        ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${newId()}::uuid, ${inserted[0].id}::uuid,
+        1, 'published', ${JSON.stringify(fixed.definition)}::text::jsonb,
+        ${JSON.stringify(fixed.settings)}::text::jsonb, ${stamp}::timestamptz, ${stamp}::timestamptz
+      )
+    `;
+    });
+  } catch (error) {
+    if (!isUnique(error, "forms_slug_unique")) {
+      throw error;
+    }
+    raced = error;
+  }
+  const rows = await tx<
+    {
+      form_id: string;
+      slug: string;
+      title: string;
+      description: string | null;
+      version_id: string;
+      number: number;
+      definition: FormDefinition;
+      settings: FormSettings;
+    }[]
+  >`
+    select f.id::text as form_id, f.slug, f.title, f.description,
+           v.id::text as version_id, v.number, v.definition, v.settings
+    from app.forms f
+    join app.form_versions v
+      on v.org_id = f.org_id and v.community_id = f.community_id and v.form_id = f.id
+     and v.state = 'published'
+    where f.org_id = ${scope.orgId}::uuid
+      and f.community_id = ${scope.communityId}::uuid
+      and f.system_key = ${key}
+  `;
+  const row = rows[0];
+  if (row === undefined) {
+    throw raced ?? new FormsError("unavailable");
+  }
+  return {
+    formId: row.form_id,
+    slug: row.slug,
+    title: row.title,
+    description: row.description,
+    version: {
+      id: row.version_id,
+      number: row.number,
+      definition: row.definition,
+      settings: row.settings,
+    },
+  };
+}
+
+/**
+ * How many submissions the community's system form of this key has taken since `since`, whatever
+ * their status and whether or not they are a child's. By organisation, community and system form
+ * in the statement itself. The `forms_system_key_unique` index finds the form and
+ * `form_submissions_form_idx` (org, community, form, submitted_at) the rows, so no new index.
+ */
+export async function countSystemSubmissionsIn(
+  tx: AppTransaction,
+  scope: FormScope,
+  key: SystemFormKey,
+  since: Date,
+): Promise<number> {
+  requireScope(scope);
+  const rows = await tx<{ n: string }[]>`
+    select count(*)::text as n
+    from app.form_submissions s
+    join app.forms f
+      on f.org_id = s.org_id and f.community_id = s.community_id and f.id = s.form_id
+    where s.org_id = ${scope.orgId}::uuid
+      and s.community_id = ${scope.communityId}::uuid
+      and f.system_key = ${key}
+      and s.submitted_at >= ${since.toISOString()}::timestamptz
+  `;
+  return Number(rows[0]?.n ?? "0");
+}
+
 export function createFormsRepository(deps: {
   readonly sql: Sql;
   readonly clock: FormClock;
   readonly newId?: () => string;
   readonly maxForms?: number;
+  /** The ready-made forms to install; a test passes its own. */
+  readonly readyMade?: (newKey: () => string) => ReadyMadeForm[];
 }): FormsRepository {
   const sql = deps.sql;
   const makeId = deps.newId ?? newId;
@@ -324,6 +581,7 @@ export function createFormsRepository(deps: {
       where org_id = current_setting('app.org_id')::uuid
         and community_id = current_setting('app.community_id')::uuid
         and id = ${formId}::uuid
+        and system_key is null
     `;
     const form = forms[0];
     if (form === undefined) {
@@ -367,6 +625,7 @@ export function createFormsRepository(deps: {
       where org_id = current_setting('app.org_id')::uuid
         and community_id = current_setting('app.community_id')::uuid
         and id = ${formId}::uuid
+        and system_key is null
       for update
     `;
     const row = rows[0];
@@ -397,6 +656,7 @@ export function createFormsRepository(deps: {
       select count(*)::text as n from app.forms
       where org_id = current_setting('app.org_id')::uuid
         and community_id = current_setting('app.community_id')::uuid
+        and system_key is null
     `;
     if (Number(rows[0]?.n ?? "0") + adding > maxForms) {
       throw new FormsError("form_limit");
@@ -417,10 +677,19 @@ export function createFormsRepository(deps: {
       exactSlug: boolean;
     },
   ): Promise<string> {
-    const base = input.exactSlug ? input.slug : slugFromTitle(input.slug);
+    // The `system-` prefix belongs to the hidden system forms: a typed slug may not use it, and a
+    // slug made from a title never ends up with it, suffix included.
+    if (input.exactSlug && input.slug.startsWith(SYSTEM_SLUG_PREFIX)) {
+      throw new FormsError("invalid_input");
+    }
+    const base = input.exactSlug ? input.slug : withoutSystemPrefix(slugFromTitle(input.slug));
     const attempts = input.exactSlug ? 1 : SLUG_ATTEMPTS;
     for (let n = 1; n <= attempts; n += 1) {
-      const slug = slugCandidate(base, n);
+      let slug = slugCandidate(base, n);
+      if (!input.exactSlug && slug.startsWith(SYSTEM_SLUG_PREFIX)) {
+        // A base of just "system" gets "system-2" from the suffix: use a plain base for that try.
+        slug = slugCandidate("form", n);
+      }
       try {
         await tx.savepoint("form_slug", async (sp) => {
           await sp`
@@ -752,6 +1021,7 @@ export function createFormsRepository(deps: {
       requireScope(scope);
       const search = (query.search ?? "").trim().toLowerCase();
       const status = query.status;
+      const includeSystem = query.includeSystem === true;
       if (status !== undefined && !FORM_STATUSES.includes(status)) {
         throw new FormsError("invalid_input");
       }
@@ -765,6 +1035,7 @@ export function createFormsRepository(deps: {
           from app.forms f
           where f.org_id = current_setting('app.org_id')::uuid
             and f.community_id = current_setting('app.community_id')::uuid
+            ${includeSystem ? tx`` : tx`and f.system_key is null`}
             ${status === undefined ? tx`` : tx`and f.status = ${status}`}
             ${search === "" ? tx`` : tx`and position(${search} in lower(f.title)) > 0`}
           order by f.updated_at desc, f.id desc
@@ -773,12 +1044,22 @@ export function createFormsRepository(deps: {
           select status, count(*)::text as n from app.forms
           where org_id = current_setting('app.org_id')::uuid
             and community_id = current_setting('app.community_id')::uuid
+            ${includeSystem ? tx`` : tx`and system_key is null`}
           group by status
         `;
         const submissions = await tx<{ n: string }[]>`
-          select count(*)::text as n from app.form_submissions
-          where org_id = current_setting('app.org_id')::uuid
-            and community_id = current_setting('app.community_id')::uuid
+          select count(*)::text as n from app.form_submissions s
+          where s.org_id = current_setting('app.org_id')::uuid
+            and s.community_id = current_setting('app.community_id')::uuid
+            ${
+              includeSystem
+                ? tx``
+                : tx`and not exists (
+                    select 1 from app.forms f
+                    where f.org_id = s.org_id and f.community_id = s.community_id
+                      and f.id = s.form_id and f.system_key is not null
+                  )`
+            }
         `;
         const by = (s: FormStatus): number => Number(all.find((r) => r.status === s)?.n ?? "0");
         return {
@@ -814,7 +1095,7 @@ export function createFormsRepository(deps: {
       return withAppTransaction(sql, scope, async (tx) => {
         const created: string[] = [];
         const ids: string[] = [];
-        for (const item of readyMadeForms(makeId)) {
+        for (const item of (deps.readyMade ?? readyMadeForms)(makeId)) {
           const existing = await tx<{ id: string }[]>`
             select id::text as id from app.forms
             where org_id = current_setting('app.org_id')::uuid

@@ -39,6 +39,7 @@ export async function saveRecipientsIn(
     where org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
       and id = ${formId}::uuid
+      and system_key is null
   `;
   if (form[0] === undefined) {
     throw new FormsError("not_found");

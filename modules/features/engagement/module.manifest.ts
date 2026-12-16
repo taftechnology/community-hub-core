@@ -103,5 +103,6 @@ export default defineModule({
     "event_rsvps.status": "internal",
     "event_rsvps.added_by_user_id": "internal",
     "event_rsvps.created_at": "internal",
+    "event_rsvps.source": "internal",
   },
 });

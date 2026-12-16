@@ -75,6 +75,7 @@ import type { PublicConfig } from "./public-submit-kit.js";
 import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createFormSealer } from "./forms-sealer.js";
+import { eventsPublicRoutes, type EventsPublicDeps } from "./events-public-routes.js";
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
 import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
@@ -306,6 +307,7 @@ export type BoundServices = {
   /** What every public write route needs: the secrets, read once, and Cloudflare's check. */
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
   formsPublic: FormsPublicDeps;
+  eventsPublic: EventsPublicDeps;
   forms: FormsRouteDeps;
   enquiries: EnquiriesRouteDeps;
   enquiriesChildView: ChildViewRouteDeps;
@@ -960,6 +962,36 @@ export function bindServices(
       },
       sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
     },
+    eventsPublic: {
+      checkout: shared.checkout as EventsPublicDeps["checkout"],
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: { errorClass: string }) => {
+        logger.info(message, fields);
+      },
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+      sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      people: createEventRsvpPeoplePort({
+        get kms() {
+          return shared.kms;
+        },
+        keyArn: shared.keyArn,
+      }),
+      kms: () => shared.kms,
+      keyArn: shared.keyArn,
+      ports: (sql) => ({
+        limiter: createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+        submissions: createSubmissionsRepository({
+          sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
+          clock: { now: shared.now },
+        }),
+      }),
+    },
     formsPublic: {
       checkout: shared.checkout as FormsPublicDeps["checkout"],
       now: shared.now,
@@ -1263,6 +1295,7 @@ export function buildRoutes(
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
+    ...eventsPublicRoutes(bound.eventsPublic),
     ...formsRoutes(bound.forms),
     ...enquiriesRoutes(bound.enquiries),
     ...enquiriesChildViewRoutes(bound.enquiriesChildView),
