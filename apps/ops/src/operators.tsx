@@ -33,6 +33,15 @@ import { errorCode, looksLikeAddress, TICKET_PATTERN } from "./operator-form.js"
 import {
   GENERIC_ERROR_MESSAGE,
   OPERATORS_ACTION_CANCEL_LABEL,
+  OPERATORS_ALREADY_ENROLLED_MESSAGE,
+  OPERATORS_LINK_BUTTON_LABEL,
+  OPERATORS_LINK_DIALOG_CONFIRM_LABEL,
+  OPERATORS_LINK_DIALOG_DESCRIPTION,
+  OPERATORS_LINK_DIALOG_TITLE,
+  OPERATORS_LINK_FAILED_MESSAGE,
+  OPERATORS_LINK_HEADING,
+  OPERATORS_LINK_SENT_MESSAGE,
+  OPERATORS_LINK_SUBMIT_LABEL,
   OPERATORS_CHANGE_ROLES_BUTTON_LABEL,
   OPERATORS_CHANGE_ROLES_DIALOG_CONFIRM_LABEL,
   OPERATORS_CHANGE_ROLES_DIALOG_TITLE,
@@ -123,14 +132,14 @@ import { shortId } from "./short-id.js";
 
 type Row = OpsOperatorsListResponse["operators"][number];
 type RoleKey = (typeof OPERATOR_ROLE_KEYS)[number];
-type Kind = "grant" | "revoke" | "recover" | "roles";
+type Kind = "grant" | "revoke" | "recover" | "roles" | "link";
 type Filter = "all" | "active" | "pending" | "window_closed" | "revoked";
 
 type Notice = { id: number; text: string; tone: "success" | "error" };
 
 // `current` is the set the operator holds now, so "Change roles" can tell that nothing changed.
 type Action = {
-  kind: "revoke" | "recover" | "roles";
+  kind: "revoke" | "recover" | "roles" | "link";
   userId: string;
   roles: RoleKey[];
   current: RoleKey[];
@@ -474,7 +483,9 @@ export function Operators({ deps }: OperatorsProps) {
             ? OPERATOR_PATHS.revoke
             : kind === "roles"
               ? OPERATOR_PATHS.roles
-              : OPERATOR_PATHS.recover;
+              : kind === "link"
+                ? OPERATOR_PATHS.link
+                : OPERATOR_PATHS.recover;
       const body =
         kind === "grant"
           ? {
@@ -483,7 +494,7 @@ export function Operators({ deps }: OperatorsProps) {
               ticketReference: grantTicketReference,
               assertion: step.assertion,
             }
-          : kind === "revoke"
+          : kind === "revoke" || kind === "link"
             ? {
                 userId: target?.userId,
                 ticketReference: targetTicket,
@@ -528,11 +539,13 @@ export function Operators({ deps }: OperatorsProps) {
           return;
         }
         case 204:
-          if (kind === "revoke" || kind === "roles") {
+          if (kind === "revoke" || kind === "roles" || kind === "link") {
             say(
               kind === "revoke"
                 ? OPERATORS_REVOKE_DONE_MESSAGE
-                : OPERATORS_CHANGE_ROLES_DONE_MESSAGE,
+                : kind === "roles"
+                  ? OPERATORS_CHANGE_ROLES_DONE_MESSAGE
+                  : OPERATORS_LINK_SENT_MESSAGE,
               "success",
             );
             done(kind);
@@ -557,6 +570,12 @@ export function Operators({ deps }: OperatorsProps) {
         case 404:
           say(OPERATORS_NOT_FOUND_MESSAGE, "error");
           return;
+        case 502:
+          say(
+            word === "email_failed" ? OPERATORS_LINK_FAILED_MESSAGE : OPERATORS_FAILED_MESSAGE,
+            "error",
+          );
+          return;
         case 409:
           if (word === "already_operator") {
             say(OPERATORS_ALREADY_OPERATOR_MESSAGE, "error");
@@ -570,6 +589,8 @@ export function Operators({ deps }: OperatorsProps) {
             say(OPERATORS_CHANGE_ROLES_UNCHANGED_MESSAGE, "error");
           } else if (word === "not_active") {
             say(OPERATORS_NOT_ACTIVE_MESSAGE, "error");
+          } else if (word === "already_enrolled") {
+            say(OPERATORS_ALREADY_ENROLLED_MESSAGE, "error");
           } else {
             say(OPERATORS_FAILED_MESSAGE, "error");
           }
@@ -720,6 +741,20 @@ export function Operators({ deps }: OperatorsProps) {
             >
               {OPERATORS_REVOKE_BUTTON_LABEL}
             </Button>
+            {row.roles.some(
+              (role) => role.status === "pending" || role.status === "window_closed",
+            ) && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={pending}
+                aria-label={`${OPERATORS_LINK_BUTTON_LABEL} to operator ${shortId(row.userId)}`}
+                onClick={() => startAction("link", row)}
+              >
+                {OPERATORS_LINK_BUTTON_LABEL}
+              </Button>
+            )}
             {row.roles.every((role) => role.status === "active") && (
               <Button
                 type="button"
@@ -939,7 +974,9 @@ export function Operators({ deps }: OperatorsProps) {
                 ? OPERATORS_REVOKE_HEADING
                 : action.kind === "roles"
                   ? OPERATORS_CHANGE_ROLES_HEADING
-                  : OPERATORS_RECOVER_HEADING
+                  : action.kind === "link"
+                    ? OPERATORS_LINK_HEADING
+                    : OPERATORS_RECOVER_HEADING
             }
             onSubmit={submitAction}
             className="flex flex-col gap-3"
@@ -953,11 +990,13 @@ export function Operators({ deps }: OperatorsProps) {
                 ? OPERATORS_REVOKE_HEADING
                 : action.kind === "roles"
                   ? OPERATORS_CHANGE_ROLES_HEADING
-                  : OPERATORS_RECOVER_HEADING}
+                  : action.kind === "link"
+                    ? OPERATORS_LINK_HEADING
+                    : OPERATORS_RECOVER_HEADING}
               {": "}
               <span className="font-mono">{shortId(action.userId)}</span>
             </h2>
-            {action.kind !== "revoke" && (
+            {(action.kind === "recover" || action.kind === "roles") && (
               <fieldset className="m-0 flex flex-col gap-2 border-0 p-0">
                 <legend className="mb-1 p-0 text-sm font-medium text-foreground">
                   {OPERATORS_ROLES_LEGEND}
@@ -987,14 +1026,18 @@ export function Operators({ deps }: OperatorsProps) {
             <div className="flex flex-wrap gap-2">
               <Button
                 type="submit"
-                variant={action.kind === "roles" ? "default" : "destructive"}
+                variant={
+                  action.kind === "roles" || action.kind === "link" ? "default" : "destructive"
+                }
                 disabled={pending}
               >
                 {action.kind === "revoke"
                   ? OPERATORS_REVOKE_SUBMIT_LABEL
                   : action.kind === "roles"
                     ? OPERATORS_CHANGE_ROLES_SUBMIT_LABEL
-                    : OPERATORS_RECOVER_SUBMIT_LABEL}
+                    : action.kind === "link"
+                      ? OPERATORS_LINK_SUBMIT_LABEL
+                      : OPERATORS_RECOVER_SUBMIT_LABEL}
               </Button>
               <Button
                 type="button"
@@ -1023,16 +1066,20 @@ export function Operators({ deps }: OperatorsProps) {
               ? OPERATORS_RECOVER_DIALOG_TITLE
               : dialog === "roles"
                 ? OPERATORS_CHANGE_ROLES_DIALOG_TITLE
-                : OPERATORS_GRANT_DIALOG_TITLE
+                : dialog === "link"
+                  ? OPERATORS_LINK_DIALOG_TITLE
+                  : OPERATORS_GRANT_DIALOG_TITLE
         }
         description={
           dialog === "revoke"
             ? OPERATORS_REVOKE_DIALOG_DESCRIPTION
-            : dialog === "roles"
-              ? `This person will hold ${inWords(dialogRoles)}. A role they lose stops on their next request. Their sign-in, passkeys and other roles stay. You confirm with your own passkey next.`
-              : dialog === "recover"
-                ? `Every current role and ops passkey of this person is removed. They get ${inWords(dialogRoles)}, waiting for enrolment with a new code. You confirm with your own passkey next.`
-                : `This person gets ${inWords(dialogRoles)} access to operations. They enrol with a code you give them. You confirm with your own passkey next.`
+            : dialog === "link"
+              ? OPERATORS_LINK_DIALOG_DESCRIPTION
+              : dialog === "roles"
+                ? `This person will hold ${inWords(dialogRoles)}. A role they lose stops on their next request. Their sign-in, passkeys and other roles stay. You confirm with your own passkey next.`
+                : dialog === "recover"
+                  ? `Every current role and ops passkey of this person is removed. They get ${inWords(dialogRoles)}, waiting for enrolment with a new code. You confirm with your own passkey next.`
+                  : `This person gets ${inWords(dialogRoles)} access to operations. They enrol with a code you give them. You confirm with your own passkey next.`
         }
         confirmLabel={
           dialog === "revoke"
@@ -1041,10 +1088,12 @@ export function Operators({ deps }: OperatorsProps) {
               ? OPERATORS_RECOVER_DIALOG_CONFIRM_LABEL
               : dialog === "roles"
                 ? OPERATORS_CHANGE_ROLES_DIALOG_CONFIRM_LABEL
-                : OPERATORS_GRANT_DIALOG_CONFIRM_LABEL
+                : dialog === "link"
+                  ? OPERATORS_LINK_DIALOG_CONFIRM_LABEL
+                  : OPERATORS_GRANT_DIALOG_CONFIRM_LABEL
         }
         cancelLabel={OPERATORS_DIALOG_CANCEL_LABEL}
-        tone={dialog === "grant" || dialog === "roles" ? "default" : "danger"}
+        tone={dialog === "grant" || dialog === "roles" || dialog === "link" ? "default" : "danger"}
         pending={pending}
         onConfirm={() => dialog !== undefined && void perform(dialog)}
       />

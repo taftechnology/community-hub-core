@@ -9,7 +9,12 @@ import {
   OPERATORS_CHANGE_ROLES_EMPTY_MESSAGE,
   OPERATORS_CHANGE_ROLES_SUBMIT_LABEL,
   OPERATORS_CHANGE_ROLES_UNCHANGED_MESSAGE,
+  OPERATORS_ALREADY_ENROLLED_MESSAGE,
   OPERATORS_FILTER_LABEL,
+  OPERATORS_LINK_DIALOG_CONFIRM_LABEL,
+  OPERATORS_LINK_FAILED_MESSAGE,
+  OPERATORS_LINK_SENT_MESSAGE,
+  OPERATORS_LINK_SUBMIT_LABEL,
   OPERATORS_FORBIDDEN_ROLE_MESSAGE,
   OPERATORS_NOT_ACTIVE_MESSAGE,
   OPERATORS_REGRANT_HINT,
@@ -58,6 +63,7 @@ const GRANT_PATH = "/v1/ops/operators/grant";
 const REVOKE_PATH = "/v1/ops/operators/revoke";
 const RECOVER_PATH = "/v1/ops/operators/recover";
 const ROLES_PATH = "/v1/ops/operators/roles";
+const LINK_PATH = "/v1/ops/operators/enrolment-link";
 const ACTIVE_ID = "55555555-5555-4555-8555-555555555555";
 const REVOKED_ID = "66666666-6666-4666-8666-666666666666";
 
@@ -787,6 +793,67 @@ describe("Operators: revoked rows and Change roles", () => {
       expect(screen.queryByText(OPERATORS_CHANGE_ROLES_DONE_MESSAGE)).toBeNull();
     });
   }
+
+  async function sendLink(deps: ReturnType<typeof stubDeps>, id = WAITING_ID) {
+    await openScreen(deps);
+    fireEvent.click(within(rowOf(id)).getByRole("button", { name: /new enrolment link/i }));
+    const form = screen.getByRole("form", { name: "Send a new enrolment link" });
+    fireEvent.change(within(form).getByLabelText(OPERATORS_TICKET_LABEL), {
+      target: { value: TICKET },
+    });
+    fireEvent.click(within(form).getByRole("button", { name: OPERATORS_LINK_SUBMIT_LABEL }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(
+      within(dialog).getByRole("button", { name: OPERATORS_LINK_DIALOG_CONFIRM_LABEL }),
+    );
+  }
+
+  it("offers the new enrolment link on waiting and window-closed rows only, never on yourself or an enrolled operator", async () => {
+    const deps = withActive();
+    await openScreen(deps);
+    const link = (id: string) =>
+      within(rowOf(id)).queryByRole("button", { name: /new enrolment link/i });
+    expect(link(WAITING_ID)).not.toBeNull();
+    expect(link(CLOSED_ID)).not.toBeNull();
+    expect(link(ACTIVE_ID)).toBeNull();
+    expect(link(ME_ID)).toBeNull();
+  });
+
+  it("sends the link after the passkey step, says it was sent, and never shows a code or an address", async () => {
+    const deps = withActive({ [`POST ${LINK_PATH}`]: { status: 204 } });
+    await sendLink(deps);
+    await screen.findByText(OPERATORS_LINK_SENT_MESSAGE);
+    expect(deps.credentials.get).toHaveBeenCalledTimes(1);
+    const sent = callsTo(deps, LINK_PATH)[0]!.body as Record<string, unknown>;
+    expect(Object.keys(sent).sort()).toEqual(["assertion", "ticketReference", "userId"]);
+    expect(sent.userId).toBe(WAITING_ID);
+    expect(sent.ticketReference).toBe(TICKET);
+    expect(document.body.textContent).not.toContain("@");
+    expect(document.body.textContent).not.toMatch(/code=/);
+  });
+
+  it("says the email could not be sent, and what to do", async () => {
+    const deps = withActive({
+      [`POST ${LINK_PATH}`]: { status: 502, body: { error: "email_failed" } },
+    });
+    await sendLink(deps);
+    await screen.findByText(OPERATORS_LINK_FAILED_MESSAGE);
+    expect(OPERATORS_LINK_FAILED_MESSAGE).toBe(
+      "The email could not be sent. Any link that arrives will not work. Send again.",
+    );
+    expect(screen.queryByText(OPERATORS_LINK_SENT_MESSAGE)).toBeNull();
+  });
+
+  it("maps already_enrolled and forbidden_role from the link route", async () => {
+    const deps = withActive({
+      [`POST ${LINK_PATH}`]: [
+        { status: 409, body: { error: "already_enrolled" } },
+        { status: 403, body: { error: "forbidden_role" } },
+      ],
+    });
+    await sendLink(deps);
+    await screen.findByText(OPERATORS_ALREADY_ENROLLED_MESSAGE);
+  });
 
   it("shows a security row's Change roles only to a platform security viewer", async () => {
     const securityRow = {

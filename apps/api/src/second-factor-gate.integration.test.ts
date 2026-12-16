@@ -294,6 +294,7 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/operators/grant",
   "POST /v1/ops/operators/revoke",
   "POST /v1/ops/operators/roles",
+  "POST /v1/ops/operators/enrolment-link",
   "POST /v1/ops/operators/recover",
   "POST /v1/ops/operators/list",
   "POST /v1/ops/operators/find",

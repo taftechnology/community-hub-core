@@ -449,6 +449,15 @@ export const opsOperatorRolesBody = z.strictObject({
   assertion: passkeyAuthenticateVerifyBody,
 });
 
+// Send a new enrolment link to a waiting operator. The answer carries no code and no address.
+export const opsOperatorEnrolmentLinkBody = z.strictObject({
+  userId: uuid,
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOperatorEnrolmentLinkBody = z.infer<typeof opsOperatorEnrolmentLinkBody>;
+
 export type OpsOperatorRolesBody = z.infer<typeof opsOperatorRolesBody>;
 
 export const OPERATOR_ROLE_STATUSES = ["active", "pending", "window_closed", "revoked"] as const;
@@ -506,6 +515,8 @@ export const OPERATOR_ERROR_WORDS = [
   "empty",
   "unchanged",
   "not_active",
+  "already_enrolled",
+  "email_failed",
 ] as const;
 
 export const opsOperatorErrorResponse = z.strictObject({ error: z.enum(OPERATOR_ERROR_WORDS) });

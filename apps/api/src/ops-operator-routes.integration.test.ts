@@ -11,6 +11,7 @@ import {
   opsOperatorRecoverResponse,
   opsPasskeyAuthenticateOptionsResponse,
 } from "@community-hub/contracts/ops";
+import type { SendEmailCommand } from "@aws-sdk/client-sesv2";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import { applyProductMigrations, newId } from "@community-hub/db";
 import {
@@ -26,6 +27,7 @@ import { encodeCbor, type Cbor } from "../../../modules/core/identity/domain/cbo
 import { createSession } from "../../../modules/core/identity/infrastructure/session.js";
 import type { Role } from "./checkout.js";
 import type { GateRoute } from "./gate.js";
+import { createSesOperatorEnrolmentLink } from "./mail/ses-operator-enrolment-link.js";
 import { DEFAULT_OPS_PERMISSIONS, opsRoutes, type OpsDeps } from "./ops-routes.js";
 
 const KEY_ARN = [
@@ -48,7 +50,8 @@ const GRANT = "/v1/ops/operators/grant";
 const REVOKE = "/v1/ops/operators/revoke";
 const RECOVER = "/v1/ops/operators/recover";
 const ROLES = "/v1/ops/operators/roles";
-const WRITES = [GRANT, REVOKE, RECOVER, ROLES] as const;
+const LINK = "/v1/ops/operators/enrolment-link";
+const WRITES = [GRANT, REVOKE, RECOVER, ROLES, LINK] as const;
 const LIST = "/v1/ops/operators/list";
 const FIND = "/v1/ops/operators/find";
 const AUDIT = "/v1/ops/audit/events";
@@ -167,6 +170,23 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
   let routes: GateRoute[];
   let strictRoutes: GateRoute[];
   const mail = new MemoryOtpMail();
+  // The enrolment link goes through the real SES adapter, with a fake client that keeps the emails.
+  const sesCommands: SendEmailCommand[] = [];
+  let sesFails = false;
+  const enrolmentLinkMail = createSesOperatorEnrolmentLink({
+    client: () => ({
+      send: async (command: SendEmailCommand) => {
+        if (sesFails) {
+          throw new Error("ses down");
+        }
+        sesCommands.push(command);
+        return {};
+      },
+    }),
+    from: "no-reply@mail.example.test",
+    configurationSet: "community-hub-test",
+    opsOrigin: OPS_ORIGIN,
+  });
   // Every log line of the whole suite, and every secret-like value the suite put through a route.
   const everyLog: string[] = [];
   const everyCacheControl: (string | null)[] = [];
@@ -193,6 +213,7 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
       kms,
       keyArn: KEY_ARN,
       mail,
+      enrolmentLinkMail,
       now: () => baseNow,
       opsHostname: OPS_HOSTNAME,
       permissions,
@@ -215,7 +236,12 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
     set: GateRoute[],
     method: "GET" | "POST",
     pattern: string,
-    init: { token?: string | null; body?: unknown; origin?: string | null },
+    init: {
+      token?: string | null;
+      body?: unknown;
+      origin?: string | null;
+      headers?: Record<string, string>;
+    },
   ): Promise<Answer> {
     const route = routeFor(set, method, pattern);
     const headers = new Headers({
@@ -227,6 +253,9 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
     }
     if (init.token !== null && init.token !== undefined) {
       headers.set("cookie", `${COOKIE}=${init.token}`);
+    }
+    for (const [name, value] of Object.entries(init.headers ?? {})) {
+      headers.set(name, value);
     }
     const request = new Request(`http://127.0.0.1${pattern}`, {
       method,
@@ -875,6 +904,118 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
       const gone = await changeRoles(admin, newId(), ["platform_support"]);
       expect(gone.status).toBe(404);
       expect(gone.text).toBe("");
+    });
+  });
+
+  describe("enrolment link", () => {
+    async function codeHash(userId: string): Promise<string> {
+      const rows = await direct<{ hash: string }[]>`
+        select encode(enrolment_code_hash, 'hex') as hash from identity.operator_grants
+        where user_id = ${userId}::uuid and revoked_at is null order by role_key
+      `;
+      return rows.map((r) => r.hash).join(",");
+    }
+
+    function linkIn(command: SendEmailCommand): string {
+      return command.input.Content?.Simple?.Body?.Text?.Data?.match(/https:\/\/\S+/)?.[0] ?? "";
+    }
+
+    it("answers 204 with nothing in it, emails the operator's own address a link on the configured origin, and records the event", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const target = await seedOperator("target", ["platform_support"], { activated: false });
+      const before = await codeHash(target.userId);
+      sesCommands.length = 0;
+      const assertion = await freshAssertion(admin);
+      // A Host header that names another origin must not reach the link.
+      const answer = await send(routes, "POST", LINK, {
+        token: admin.token,
+        body: { userId: target.userId, ticketReference: ticket, assertion },
+        headers: { host: "evil.example.test", "x-forwarded-host": "evil.example.test" },
+      });
+      expect(answer.status).toBe(204);
+      expect(answer.text).toBe("");
+      expect(answer.cacheControl).toBe("no-store");
+      expect(sesCommands).toHaveLength(1);
+      const command = sesCommands[0]!;
+      expect(command.input.Destination?.ToAddresses).toEqual([await emailOf(target.userId)]);
+      const link = linkIn(command);
+      expect(link.startsWith(`${OPS_ORIGIN}/#/enrol?code=`)).toBe(true);
+      expect(link).not.toContain("evil");
+      expect(link.split("?")).toHaveLength(2);
+      const code = link.split("code=")[1]!;
+      secrets.push(code);
+      expect(answer.text).not.toContain(code);
+      expect(await codeHash(target.userId)).not.toBe(before);
+      expect(await events(target.userId)).toEqual([
+        { action: "enrolment_link_sent", actor_user_id: admin.userId, ticket_reference: ticket },
+      ]);
+      // The log lines hold neither the code nor the address.
+      for (const line of everyLog) {
+        expect(line).not.toContain(code);
+        expect(line).not.toContain(await emailOf(target.userId));
+      }
+    });
+
+    it("a wrong assertion answers fresh_required and sends nothing", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const target = await seedOperator("target", ["platform_support"], { activated: false });
+      const before = await codeHash(target.userId);
+      sesCommands.length = 0;
+      const answer = await post(LINK, admin.token, {
+        userId: target.userId,
+        ticketReference: ticket,
+        assertion: await wrongAssertion(admin),
+      });
+      expect(answer.status).toBe(403);
+      expect(JSON.parse(answer.text)).toEqual({ error: "fresh_required" });
+      expect(sesCommands).toEqual([]);
+      expect(await codeHash(target.userId)).toBe(before);
+      expect(await events(target.userId)).toEqual([]);
+    });
+
+    it("answers each refusal in its word and sends nothing", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const active = await seedOperator("active", ["platform_support"]);
+      const security = await seedOperator("security", ["platform_security"], { activated: false });
+      sesCommands.length = 0;
+      const send = async (userId: string) => {
+        const assertion = await freshAssertion(admin);
+        return post(LINK, admin.token, { userId, ticketReference: ticket, assertion });
+      };
+      const enrolled = await send(active.userId);
+      expect(enrolled.status).toBe(409);
+      expect(JSON.parse(enrolled.text)).toEqual({ error: "already_enrolled" });
+      const own = await send(admin.userId);
+      expect(own.status).toBe(403);
+      expect(JSON.parse(own.text)).toEqual({ error: "self" });
+      const d1 = await send(security.userId);
+      expect(d1.status).toBe(403);
+      expect(JSON.parse(d1.text)).toEqual({ error: "forbidden_role" });
+      const gone = await send(newId());
+      expect(gone.status).toBe(404);
+      expect(gone.text).toBe("");
+      expect(sesCommands).toEqual([]);
+    });
+
+    it("answers email_failed when the email cannot be sent, and keeps the old code with no event", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const target = await seedOperator("target", ["platform_support"], { activated: false });
+      const before = await codeHash(target.userId);
+      sesFails = true;
+      try {
+        const assertion = await freshAssertion(admin);
+        const answer = await post(LINK, admin.token, {
+          userId: target.userId,
+          ticketReference: ticket,
+          assertion,
+        });
+        expect(answer.status).toBe(502);
+        expect(JSON.parse(answer.text)).toEqual({ error: "email_failed" });
+      } finally {
+        sesFails = false;
+      }
+      expect(await codeHash(target.userId)).toBe(before);
+      expect(await events(target.userId)).toEqual([]);
     });
   });
 

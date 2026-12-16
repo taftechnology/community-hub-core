@@ -13,7 +13,8 @@ export type IdentityErrorCode =
   | "empty"
   | "unchanged"
   | "not_active"
-  | "forbidden_role";
+  | "forbidden_role"
+  | "already_enrolled";
 
 export class IdentityError extends Error {
   readonly code: IdentityErrorCode;

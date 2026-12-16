@@ -6,6 +6,7 @@ import { eightDigitsFrom } from "../domain/digits.js";
 import { normaliseEmail } from "../domain/email.js";
 import { newEnrolmentCode, normaliseEnrolmentCode } from "../domain/enrolment-code.js";
 import { IdentityError } from "../domain/error.js";
+import type { OperatorEnrolmentMail } from "../domain/operator-enrolment-mail.js";
 import type { OtpMail } from "../domain/otp-mail.js";
 import { isPlatformRoleKey, type PlatformRoleKey } from "../domain/platform-roles.js";
 import {
@@ -16,6 +17,7 @@ import {
 } from "./email-lookup.js";
 import { CODES_PER_HOUR, HOUR_MS, TEN_MINUTES_MS } from "./email-otp.js";
 import { hmac } from "./hmac.js";
+import { readUserEmails } from "./user-emails.js";
 import {
   beginPasskeyAuthentication,
   beginPasskeyRegistration,
@@ -54,6 +56,7 @@ export type OperatorAction =
   | "signed_out"
   | "second_factor_reset"
   | "setup_code_issue"
+  | "enrolment_link_sent"
   | PlatformOperatorAction;
 
 /**
@@ -1009,6 +1012,117 @@ export async function changeOperatorRolesAs(
         ticketReference: input.ticketReference,
         now: input.now,
       });
+    }
+  });
+}
+
+export type SendEnrolmentLinkAsInput = {
+  actorUserId: string;
+  targetUserId: string;
+  ticketReference: string;
+  now: Date;
+  requestId?: string | undefined;
+  /** How long the send may take before it is given up and everything is rolled back. */
+  sendTimeoutMs?: number | undefined;
+};
+
+const ENROLMENT_LINK_SEND_TIMEOUT_MS = 5000;
+
+/**
+ * Console "send a new enrolment link" (ADR 0037). Every pending grant row of the operator gets a new
+ * code and a new 24-hour window in one statement, and the operator is emailed, at the address their
+ * account holds, a link carrying the code. The send runs inside the transaction, under the roster and
+ * user locks: if it fails or takes too long the transaction rolls back, so the old code and window
+ * stand and no event is written. The code is never returned.
+ */
+export async function sendEnrolmentLinkAs(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  mail: OperatorEnrolmentMail,
+  rawInput: SendEnrolmentLinkAsInput,
+): Promise<void> {
+  assertConsoleInput(rawInput.actorUserId, rawInput.ticketReference);
+  if (!UUID_REGEX.test(rawInput.targetUserId)) {
+    throw new IdentityError("invalid_input");
+  }
+  const input = {
+    ...rawInput,
+    actorUserId: rawInput.actorUserId.toLowerCase(),
+    targetUserId: rawInput.targetUserId.toLowerCase(),
+  };
+  const normalisedCode = normaliseEnrolmentCode(newOperatorEnrolmentCode());
+  if (normalisedCode === null) {
+    throw new IdentityError("invalid_grant");
+  }
+  const codeHash = await enrolmentCodeHash(sql, kms, keyArn, normalisedCode);
+  const expiresAt = new Date(input.now.getTime() + ENROLMENT_WINDOW_MS);
+
+  await sql.begin(async (tx) => {
+    await lockOperatorRoster(tx);
+    const actorRoles = await readActiveRoles(tx, input.actorUserId);
+    assertCanManage(actorRoles);
+    if (input.targetUserId === input.actorUserId) {
+      throw new IdentityError("self");
+    }
+    await lockOperatorUser(tx, input.targetUserId);
+    const live = await readLiveGrants(tx, input.targetUserId, input.now);
+    if (live.length === 0) {
+      throw new IdentityError("not_operator");
+    }
+    if (
+      live.some((g) => g.roleKey === "platform_security") &&
+      !actorRoles.has("platform_security")
+    ) {
+      throw new IdentityError("forbidden_role");
+    }
+    if (live.every((g) => g.active)) {
+      throw new IdentityError("already_enrolled");
+    }
+
+    // One statement: every waiting grant row of this operator, open window or closed.
+    const renewed = await tx<{ id: string }[]>`
+      update identity.operator_grants
+      set enrolment_code_hash = ${codeHash}, enrolment_expires_at = ${expiresAt}
+      where user_id = ${input.targetUserId}
+        and revoked_at is null
+        and activated_at is null
+      returning id
+    `;
+    if (renewed.length === 0) {
+      throw new IdentityError("already_enrolled");
+    }
+    await appendOperatorEvent(tx, {
+      userId: input.targetUserId,
+      action: "enrolment_link_sent",
+      requestId: input.requestId,
+      actorUserId: input.actorUserId,
+      ticketReference: input.ticketReference,
+      now: input.now,
+    });
+
+    const addresses = await readUserEmails(tx as unknown as Sql, kms, keyArn, [input.targetUserId]);
+    const to = addresses.get(input.targetUserId);
+    if (to === undefined) {
+      throw new IdentityError("invalid_input");
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await Promise.race([
+        mail.send({ to, code: normalisedCode }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(
+            () => reject(new Error("timeout")),
+            input.sendTimeoutMs ?? ENROLMENT_LINK_SEND_TIMEOUT_MS,
+          );
+        }),
+      ]);
+    } catch {
+      // The send failed or timed out: nothing is kept. A timed-out send may still arrive, but its
+      // code was never stored.
+      throw new IdentityError("email_unavailable");
+    } finally {
+      clearTimeout(timer);
     }
   });
 }

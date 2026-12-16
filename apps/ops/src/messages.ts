@@ -176,6 +176,18 @@ export const OPERATORS_CHANGE_ROLES_DONE_MESSAGE =
 export const OPERATORS_CHANGE_ROLES_EMPTY_MESSAGE =
   "Choose at least one role. To remove every role, use Revoke.";
 export const OPERATORS_CHANGE_ROLES_UNCHANGED_MESSAGE = "Those are the roles this person has now.";
+export const OPERATORS_LINK_BUTTON_LABEL = "Send a new enrolment link";
+export const OPERATORS_LINK_HEADING = "Send a new enrolment link";
+export const OPERATORS_LINK_SUBMIT_LABEL = "Send link";
+export const OPERATORS_LINK_DIALOG_TITLE = "Send a new enrolment link?";
+export const OPERATORS_LINK_DIALOG_DESCRIPTION =
+  "A new link is emailed to the address this person signs in with. It works for 24 hours, and any earlier code stops working. You confirm with your own passkey next.";
+export const OPERATORS_LINK_DIALOG_CONFIRM_LABEL = "Send and check my passkey";
+export const OPERATORS_LINK_SENT_MESSAGE = "Enrolment link sent";
+export const OPERATORS_LINK_FAILED_MESSAGE =
+  "The email could not be sent. Any link that arrives will not work. Send again.";
+export const OPERATORS_ALREADY_ENROLLED_MESSAGE =
+  "This person has already enrolled. Use Change roles or Revoke instead.";
 export const OPERATORS_FORBIDDEN_ROLE_MESSAGE =
   "Platform security is added and removed, and its holders are changed, only by a platform security operator. Nothing was changed.";
 export const OPERATORS_NOT_ACTIVE_MESSAGE =

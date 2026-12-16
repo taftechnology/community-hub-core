@@ -160,10 +160,11 @@ describe("the ops directory read, billing fields by permission", () => {
       [paying, "paying"],
       [unset, "unset"],
     ] as const) {
+      // Sorts first: the directory returns the first 500 slugs, and other suites leave many organisations.
       orgIds.push(id);
       await platform`
         insert into platform.organisations (id, slug, region, kind)
-        values (${id}::uuid, ${`odb-${label}-${tag}`}, 'au', 'explicit')
+        values (${id}::uuid, ${`0-odb-${label}-${tag}`}, 'au', 'explicit')
       `;
     }
     await setMode(platform, paying, "self_serve");

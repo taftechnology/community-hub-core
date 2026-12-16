@@ -38,6 +38,8 @@ import {
   sendSetupCodeNotice,
   startOperatorEnrolment,
   verifyOperatorEnrolment,
+  rejectingOperatorEnrolmentMail,
+  type OperatorEnrolmentMail,
   type OtpMail,
   type PasskeyRegistrationOptions,
   type SecondFactorNotice,
@@ -169,6 +171,8 @@ export type OpsDeps = {
   kms: KmsPort;
   keyArn: string;
   mail: OtpMail;
+  /** The operator enrolment link. Left out, no link can be sent. */
+  enrolmentLinkMail?: OperatorEnrolmentMail;
   now: () => Date;
   opsHostname: string;
   permissions?: ReadonlyMap<string, readonly string[]> | undefined;
@@ -1048,6 +1052,9 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get opsHostname() {
           return deps.opsHostname;
+        },
+        get enrolmentLinkMail() {
+          return deps.enrolmentLinkMail ?? rejectingOperatorEnrolmentMail;
         },
         get log() {
           return deps.log;

@@ -1,5 +1,6 @@
 import {
   opsAuditEventsBody,
+  opsOperatorEnrolmentLinkBody,
   opsOperatorFindBody,
   opsOperatorGrantBody,
   opsOperatorRecoverBody,
@@ -22,6 +23,8 @@ import {
   listOperators,
   recoverOperatorAs,
   revokeOperatorAs,
+  sendEnrolmentLinkAs,
+  type OperatorEnrolmentMail,
   type startOperatorEnrolment,
 } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
@@ -48,6 +51,8 @@ export type OpsOperatorDeps = {
   keyArn: string;
   now: () => Date;
   opsHostname: string;
+  /** Sends the enrolment link; the link's origin is its own configuration, not the request's. */
+  enrolmentLinkMail: OperatorEnrolmentMail;
   log: (message: string) => void;
 };
 
@@ -95,6 +100,10 @@ function refusal(error: unknown): Response | null {
       return jsonResponse(409, { error: "unchanged" });
     case "not_active":
       return jsonResponse(409, { error: "not_active" });
+    case "already_enrolled":
+      return jsonResponse(409, { error: "already_enrolled" });
+    case "email_unavailable":
+      return jsonResponse(502, { error: "email_failed" });
     case "forbidden":
       return empty(403);
     case "not_operator":
@@ -283,6 +292,56 @@ export function opsOperatorRoutes(deps: OpsOperatorDeps, guard: OpsGuardDeps): G
             return refused;
           }
           deps.log(`ops_operator_roles_failed:${stage}`);
+          return empty(503);
+        }
+      },
+    },
+    {
+      method: "POST",
+      pattern: "/v1/ops/operators/enrolment-link",
+      surface: "ops",
+      billing: "exempt",
+      handle: async (request) => {
+        const operator = await requireOperator(guard, request, manageRule);
+        if (operator instanceof Response) {
+          return operator;
+        }
+        const body = await readJson(request, opsOperatorEnrolmentLinkBody);
+        if (body === undefined) {
+          return empty(400);
+        }
+        let stage = "passkey";
+        try {
+          const denied = await verifyAssertionAndRecheck(
+            guard,
+            operator,
+            body.assertion,
+            manageRule,
+            (next) => {
+              stage = next;
+            },
+          );
+          if (denied !== null) {
+            return denied;
+          }
+          stage = "send";
+          await deps.checkout("identity", (sql) =>
+            sendEnrolmentLinkAs(sql, deps.kms, deps.keyArn, deps.enrolmentLinkMail, {
+              actorUserId: operator.userId,
+              targetUserId: body.userId,
+              ticketReference: body.ticketReference,
+              now: deps.now(),
+              requestId: getRequestContext().requestId,
+            }),
+          );
+          // The link went to the operator's own address. Nothing here carries the code or the address.
+          return empty(204);
+        } catch (error) {
+          const refused = refusal(error);
+          if (refused !== null) {
+            return refused;
+          }
+          deps.log(`ops_operator_enrolment_link_failed:${stage}`);
           return empty(503);
         }
       },

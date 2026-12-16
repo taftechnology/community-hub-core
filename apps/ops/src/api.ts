@@ -88,6 +88,7 @@ export const OPERATOR_PATHS = {
   revoke: "/v1/ops/operators/revoke",
   recover: "/v1/ops/operators/recover",
   roles: "/v1/ops/operators/roles",
+  link: "/v1/ops/operators/enrolment-link",
 } as const;
 
 // The operator event record. A POST with filters in the body, never in the URL.
