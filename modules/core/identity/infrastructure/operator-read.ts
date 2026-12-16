@@ -15,7 +15,7 @@ const MAX_UUID = "ffffffff-ffff-ffff-ffff-ffffffffffff";
 const MICROS_UTC = `YYYY-MM-DD"T"HH24:MI:SS.US"Z"`;
 const TIMESTAMP_REGEX = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/;
 
-export type OperatorRoleStatus = "active" | "pending" | "window_closed";
+export type OperatorRoleStatus = "active" | "pending" | "window_closed" | "revoked";
 
 export type OperatorRosterRole = {
   roleKey: PlatformRoleKey;
@@ -31,6 +31,8 @@ export type OperatorRosterRow = {
   passkeyCount: number;
   lastSignedInAt: Date | null;
   grantedAt: Date;
+  /** Set only on a revoked operator (no live grant): when their last roles were revoked. */
+  revokedAt: Date | null;
   isYou: boolean;
 };
 
@@ -39,6 +41,8 @@ export type ListOperatorsInput = {
   /** The ops relying-party ID; only passkeys registered for it are counted. */
   opsRpId: string;
   now: Date;
+  /** Also list users whose every grant is revoked, after the live ones. */
+  includeRevoked?: boolean | undefined;
 };
 
 type RosterQueryRow = {
@@ -98,13 +102,76 @@ export async function listOperators(
         passkeyCount: row.passkey_count,
         lastSignedInAt: row.last_signed_in_at,
         grantedAt: row.granted_at,
+        revokedAt: null,
         isYou: row.user_id === input.viewerUserId,
       });
     } else {
       existing.roles.push(role);
     }
   }
-  return [...byUser.values()];
+  const live = [...byUser.values()];
+  if (input.includeRevoked !== true) {
+    return live;
+  }
+
+  // A user with grants and no live one: the roles revoked most recently, and when.
+  const revoked = await sql<
+    {
+      user_id: string;
+      role_key: string;
+      granted_at: Date;
+      revoked_at: Date;
+      last_signed_in_at: Date | null;
+    }[]
+  >`
+    select
+      g.user_id,
+      g.role_key,
+      g.granted_at,
+      g.revoked_at,
+      (
+        select max(e.occurred_at) from identity.operator_events e
+        where e.user_id = g.user_id and e.action = 'signed_in'
+      ) as last_signed_in_at
+    from identity.operator_grants g
+    where not exists (
+        select 1 from identity.operator_grants l
+        where l.user_id = g.user_id and l.revoked_at is null
+      )
+      and g.revoked_at = (
+        select max(m.revoked_at) from identity.operator_grants m where m.user_id = g.user_id
+      )
+    order by g.revoked_at desc, g.user_id, g.role_key
+  `;
+  const gone = new Map<string, OperatorRosterRow>();
+  for (const row of revoked) {
+    if (!isPlatformRoleKey(row.role_key)) {
+      continue;
+    }
+    const role: OperatorRosterRole = {
+      roleKey: row.role_key,
+      status: "revoked",
+      enrolmentExpiresAt: null,
+    };
+    const existing = gone.get(row.user_id);
+    if (existing === undefined) {
+      gone.set(row.user_id, {
+        userId: row.user_id,
+        roles: [role],
+        passkeyCount: 0,
+        lastSignedInAt: row.last_signed_in_at,
+        grantedAt: row.granted_at,
+        revokedAt: row.revoked_at,
+        isYou: row.user_id === input.viewerUserId,
+      });
+    } else {
+      existing.roles.push(role);
+      if (row.granted_at < existing.grantedAt) {
+        existing.grantedAt = row.granted_at;
+      }
+    }
+  }
+  return [...live, ...gone.values()];
 }
 
 /**

@@ -259,6 +259,7 @@ POST /v1/ops/support/requests/remove-text ops exempt
 POST /v1/ops/operators/options ops exempt
 POST /v1/ops/operators/grant ops exempt
 POST /v1/ops/operators/revoke ops exempt
+POST /v1/ops/operators/roles ops exempt
 POST /v1/ops/operators/recover ops exempt
 POST /v1/ops/operators/list ops exempt
 POST /v1/ops/operators/find ops exempt

@@ -203,6 +203,7 @@ describe("operator reads", () => {
         "isYou",
         "lastSignedInAt",
         "passkeyCount",
+        "revokedAt",
         "roles",
         "userId",
       ]);

@@ -158,6 +158,28 @@ export const OPERATORS_ROLE_NAMES: Readonly<Record<string, string>> = {
 export const OPERATORS_STATUS_ACTIVE = "Active";
 export const OPERATORS_STATUS_WAITING = "Waiting for enrolment";
 export const OPERATORS_STATUS_CLOSED = "Enrolment window closed";
+export const OPERATORS_STATUS_REVOKED = "Revoked";
+export const OPERATORS_FILTER_LABEL = "Show";
+export const OPERATORS_FILTER_ALL = "All operators";
+export const OPERATORS_FILTER_NONE_MESSAGE = "No operators match this filter.";
+export const OPERATORS_REVOKED_ON = "revoked ";
+export const OPERATORS_REGRANT_BUTTON_LABEL = "Grant";
+export const OPERATORS_REGRANT_HINT =
+  "The roles this person last held are ticked in Grant operator below. Type their email address and a ticket reference to grant access again.";
+export const OPERATORS_CHANGE_ROLES_BUTTON_LABEL = "Change roles";
+export const OPERATORS_CHANGE_ROLES_HEADING = "Change roles";
+export const OPERATORS_CHANGE_ROLES_SUBMIT_LABEL = "Change roles";
+export const OPERATORS_CHANGE_ROLES_DIALOG_TITLE = "Change this operator's roles?";
+export const OPERATORS_CHANGE_ROLES_DIALOG_CONFIRM_LABEL = "Change roles and check my passkey";
+export const OPERATORS_CHANGE_ROLES_DONE_MESSAGE =
+  "Done. The roles change on their next request. They stay signed in and keep their passkeys.";
+export const OPERATORS_CHANGE_ROLES_EMPTY_MESSAGE =
+  "Choose at least one role. To remove every role, use Revoke.";
+export const OPERATORS_CHANGE_ROLES_UNCHANGED_MESSAGE = "Those are the roles this person has now.";
+export const OPERATORS_FORBIDDEN_ROLE_MESSAGE =
+  "Platform security is added and removed, and its holders are changed, only by a platform security operator. Nothing was changed.";
+export const OPERATORS_NOT_ACTIVE_MESSAGE =
+  "This person has not finished enrolling. Their roles can be changed once they have.";
 export const operatorsListHeading = (count: number): string => `Operators (${count})`;
 export const OPERATORS_FIND_HEADING = "Find by email";
 export const OPERATORS_FIND_DESCRIPTION =

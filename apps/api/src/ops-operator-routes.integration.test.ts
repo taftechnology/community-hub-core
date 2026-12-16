@@ -47,7 +47,8 @@ const OPTIONS = "/v1/ops/operators/options";
 const GRANT = "/v1/ops/operators/grant";
 const REVOKE = "/v1/ops/operators/revoke";
 const RECOVER = "/v1/ops/operators/recover";
-const WRITES = [GRANT, REVOKE, RECOVER] as const;
+const ROLES = "/v1/ops/operators/roles";
+const WRITES = [GRANT, REVOKE, RECOVER, ROLES] as const;
 const LIST = "/v1/ops/operators/list";
 const FIND = "/v1/ops/operators/find";
 const AUDIT = "/v1/ops/audit/events";
@@ -339,6 +340,15 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
   async function revoke(operator: Operator, userId: string): Promise<Answer> {
     const assertion = await freshAssertion(operator);
     return post(REVOKE, operator.token, { userId, ticketReference: ticket, assertion });
+  }
+
+  async function changeRoles(
+    operator: Operator,
+    userId: string,
+    roleKeys: RoleKey[],
+  ): Promise<Answer> {
+    const assertion = await freshAssertion(operator);
+    return post(ROLES, operator.token, { userId, roleKeys, ticketReference: ticket, assertion });
   }
 
   async function recover(
@@ -773,6 +783,101 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
     });
   });
 
+  describe("change roles", () => {
+    it("answers 204, applies on the target's next request without ending their session, and records the actor and ticket", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const target = await seedOperator("target", ["platform_admin", "platform_support"]);
+      expect((await post(LIST, target.token, {})).status).toBe(200);
+
+      const answer = await changeRoles(admin, target.userId, ["platform_support"]);
+      expect(answer.status).toBe(204);
+      expect(answer.text).toBe("");
+      expect(answer.cacheControl).toBe("no-store");
+      // The session still stands; the removed role's permission is gone.
+      expect((await send(routes, "GET", "/v1/ops/me", { token: target.token })).status).toBe(200);
+      const refused = await post(LIST, target.token, {});
+      expect(refused.status).toBe(403);
+      expect(await liveRoles(target.userId)).toEqual([
+        { role: "platform_support", activated: true },
+      ]);
+      expect(await events(target.userId)).toEqual([
+        { action: "revoked", actor_user_id: admin.userId, ticket_reference: ticket },
+      ]);
+
+      const added = await changeRoles(admin, target.userId, ["platform_support", "platform_admin"]);
+      expect(added.status).toBe(204);
+      expect((await post(LIST, target.token, {})).status).toBe(200);
+    });
+
+    it("a wrong assertion answers fresh_required and changes nothing", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const target = await seedOperator("target", ["platform_support"]);
+      const answer = await post(ROLES, admin.token, {
+        userId: target.userId,
+        roleKeys: ["platform_support", "platform_admin"],
+        ticketReference: ticket,
+        assertion: await wrongAssertion(admin),
+      });
+      expect(answer.status).toBe(403);
+      expect(JSON.parse(answer.text)).toEqual({ error: "fresh_required" });
+      expect(await liveRoles(target.userId)).toEqual([
+        { role: "platform_support", activated: true },
+      ]);
+      expect(await events(target.userId)).toEqual([]);
+    });
+
+    it("refuses a bad ticket and an unknown or repeated role with an empty 400", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const target = await seedOperator("target", ["platform_support"]);
+      const assertion = await freshAssertion(admin);
+      for (const bad of [
+        { roleKeys: ["platform_admin"], ticketReference: "a b" },
+        { roleKeys: ["nonsense"], ticketReference: ticket },
+        { roleKeys: ["platform_admin", "platform_admin"], ticketReference: ticket },
+      ]) {
+        const answer = await post(ROLES, admin.token, { userId: target.userId, ...bad, assertion });
+        expect(answer.status).toBe(400);
+        expect(answer.text).toBe("");
+      }
+    });
+
+    it("refuses removing the last active platform_admin with last_holder", async () => {
+      const security = await seedOperator("security", ["platform_security"]);
+      const lastAdmin = await seedOperator("last-admin", ["platform_admin", "platform_support"]);
+      const last = await changeRoles(security, lastAdmin.userId, ["platform_support"]);
+      expect(last.status).toBe(409);
+      expect(JSON.parse(last.text)).toEqual({ error: "last_holder" });
+      expect(await liveRoles(lastAdmin.userId)).toEqual([
+        { role: "platform_admin", activated: true },
+        { role: "platform_support", activated: true },
+      ]);
+    });
+
+    it("answers each refusal in its word", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const target = await seedOperator("target", ["platform_support"]);
+      const pending = await seedOperator("pending", ["platform_support"], { activated: false });
+      const holder = await seedOperator("holder", ["platform_security"]);
+      const cases: [Operator, string, RoleKey[], number, string][] = [
+        [admin, admin.userId, ["platform_admin", "platform_support"], 403, "self"],
+        [admin, target.userId, [], 409, "empty"],
+        [admin, target.userId, ["platform_support"], 409, "unchanged"],
+        [admin, pending.userId, ["platform_admin"], 409, "not_active"],
+        [admin, target.userId, ["platform_support", "platform_security"], 403, "forbidden_role"],
+        [admin, holder.userId, ["platform_security", "platform_support"], 403, "forbidden_role"],
+        [admin, target.userId, ["platform_support"], 409, "unchanged"],
+      ];
+      for (const [actor, userId, roleKeys, status, word] of cases) {
+        const answer = await changeRoles(actor, userId, roleKeys);
+        expect(answer.status, word).toBe(status);
+        expect(opsOperatorErrorResponse.parse(JSON.parse(answer.text))).toEqual({ error: word });
+      }
+      const gone = await changeRoles(admin, newId(), ["platform_support"]);
+      expect(gone.status).toBe(404);
+      expect(gone.text).toBe("");
+    });
+  });
+
   describe("recover", () => {
     it("answers a new code without a user id and puts the roles back to waiting", async () => {
       const security = await seedOperator("security", ["platform_security"]);
@@ -877,8 +982,26 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
         new Date(baseNow.getTime() + 12 * 3_600_000).toISOString(),
       );
       expect(other?.passkeyCount).toBe(1);
+      expect(mine?.revokedAt).toBeNull();
       // A body with a stray key is refused by the contract.
       expect((await post(LIST, admin.token, { extra: 1 })).status).toBe(400);
+
+      // A revoked operator shows only when asked for, with the date and the Revoked status.
+      const gone = await seedOperator("gone", ["platform_support"]);
+      await direct`
+        update identity.operator_grants set revoked_at = ${new Date(baseNow.getTime() - 3_600_000)}
+        where user_id = ${gone.userId}::uuid
+      `;
+      const plain = opsOperatorsListResponse.parse(
+        JSON.parse((await post(LIST, admin.token, {})).text),
+      );
+      expect(plain.operators.some((row) => row.userId === gone.userId)).toBe(false);
+      const withRevoked = opsOperatorsListResponse.parse(
+        JSON.parse((await post(LIST, admin.token, { includeRevoked: true })).text),
+      );
+      const revoked = withRevoked.operators.find((row) => row.userId === gone.userId);
+      expect(revoked?.revokedAt).toBe(new Date(baseNow.getTime() - 3_600_000).toISOString());
+      expect(revoked?.roles.map((role) => role.status)).toEqual(["revoked"]);
     });
 
     it("find answers the ID of an operator, and the same empty 404 for an unknown address and a non-operator", async () => {

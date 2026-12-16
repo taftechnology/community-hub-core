@@ -9,7 +9,11 @@ export type IdentityErrorCode =
   | "not_operator"
   | "forbidden"
   | "last_holder"
-  | "enrolment_open";
+  | "enrolment_open"
+  | "empty"
+  | "unchanged"
+  | "not_active"
+  | "forbidden_role";
 
 export class IdentityError extends Error {
   readonly code: IdentityErrorCode;

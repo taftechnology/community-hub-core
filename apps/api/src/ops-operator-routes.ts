@@ -4,6 +4,7 @@ import {
   opsOperatorGrantBody,
   opsOperatorRecoverBody,
   opsOperatorRevokeBody,
+  opsOperatorRolesBody,
   opsOperatorsListBody,
   opsOperatorsOptionsBody,
   type OpsAuditEventsResponse,
@@ -12,6 +13,7 @@ import {
   type OpsOperatorRecoverResponse,
 } from "@community-hub/contracts/ops";
 import {
+  changeOperatorRolesAs,
   checkEmailFormat,
   grantOperatorAs,
   findOperatorByEmail,
@@ -85,6 +87,14 @@ function refusal(error: unknown): Response | null {
       return jsonResponse(409, { error: "enrolment_open" });
     case "last_holder":
       return jsonResponse(409, { error: "last_holder" });
+    case "forbidden_role":
+      return jsonResponse(403, { error: "forbidden_role" });
+    case "empty":
+      return jsonResponse(409, { error: "empty" });
+    case "unchanged":
+      return jsonResponse(409, { error: "unchanged" });
+    case "not_active":
+      return jsonResponse(409, { error: "not_active" });
     case "forbidden":
       return empty(403);
     case "not_operator":
@@ -229,6 +239,56 @@ export function opsOperatorRoutes(deps: OpsOperatorDeps, guard: OpsGuardDeps): G
     },
     {
       method: "POST",
+      pattern: "/v1/ops/operators/roles",
+      surface: "ops",
+      billing: "exempt",
+      handle: async (request) => {
+        const operator = await requireOperator(guard, request, manageRule);
+        if (operator instanceof Response) {
+          return operator;
+        }
+        const body = await readJson(request, opsOperatorRolesBody);
+        if (body === undefined) {
+          return empty(400);
+        }
+        let stage = "passkey";
+        try {
+          const denied = await verifyAssertionAndRecheck(
+            guard,
+            operator,
+            body.assertion,
+            manageRule,
+            (next) => {
+              stage = next;
+            },
+          );
+          if (denied !== null) {
+            return denied;
+          }
+          stage = "roles";
+          await deps.checkout("identity", (sql) =>
+            changeOperatorRolesAs(sql, deps.kms, deps.keyArn, {
+              actorUserId: operator.userId,
+              targetUserId: body.userId,
+              roleKeys: body.roleKeys,
+              ticketReference: body.ticketReference,
+              now: deps.now(),
+              requestId: getRequestContext().requestId,
+            }),
+          );
+          return empty(204);
+        } catch (error) {
+          const refused = refusal(error);
+          if (refused !== null) {
+            return refused;
+          }
+          deps.log(`ops_operator_roles_failed:${stage}`);
+          return empty(503);
+        }
+      },
+    },
+    {
+      method: "POST",
       pattern: "/v1/ops/operators/recover",
       surface: "ops",
       billing: "exempt",
@@ -292,7 +352,8 @@ export function opsOperatorRoutes(deps: OpsOperatorDeps, guard: OpsGuardDeps): G
         if (operator instanceof Response) {
           return operator;
         }
-        if ((await readJson(request, opsOperatorsListBody)) === undefined) {
+        const listBody = await readJson(request, opsOperatorsListBody);
+        if (listBody === undefined) {
           return empty(400);
         }
         try {
@@ -301,6 +362,7 @@ export function opsOperatorRoutes(deps: OpsOperatorDeps, guard: OpsGuardDeps): G
               viewerUserId: operator.userId,
               opsRpId: opsRpId(),
               now: deps.now(),
+              includeRevoked: listBody.includeRevoked === true,
             }),
           );
           const body: OpsOperatorsListResponse = {
@@ -314,6 +376,7 @@ export function opsOperatorRoutes(deps: OpsOperatorDeps, guard: OpsGuardDeps): G
               passkeyCount: row.passkeyCount,
               lastSignedInAt: row.lastSignedInAt?.toISOString() ?? null,
               grantedAt: row.grantedAt.toISOString(),
+              revokedAt: row.revokedAt?.toISOString() ?? null,
               isYou: row.isYou,
             })),
           };

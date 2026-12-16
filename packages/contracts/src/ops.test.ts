@@ -1109,9 +1109,22 @@ describe("ops operator schemas", () => {
       passkeyCount: 0,
       lastSignedInAt: null,
       grantedAt: "2026-12-07T00:00:00.000Z",
+      revokedAt: null,
       isYou: false,
     };
     expect(opsOperatorsListResponse.safeParse({ operators: [row] }).success).toBe(true);
+    // A revoked operator: the Revoked status and the date.
+    expect(
+      opsOperatorsListResponse.safeParse({
+        operators: [
+          {
+            ...row,
+            roles: [{ roleKey: "platform_support", status: "revoked", enrolmentExpiresAt: null }],
+            revokedAt: "2026-12-08T00:00:00.000Z",
+          },
+        ],
+      }).success,
+    ).toBe(true);
     expect(opsOperatorsListResponse.safeParse({ operators: [{ ...row, extra: 1 }] }).success).toBe(
       false,
     );

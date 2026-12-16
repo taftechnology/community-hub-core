@@ -882,6 +882,137 @@ export async function revokeOperatorAs(sql: Sql, rawInput: RevokeOperatorAsInput
   });
 }
 
+export type ChangeOperatorRolesAsInput = {
+  actorUserId: string;
+  targetUserId: string;
+  /** The roles the operator should hold afterwards. */
+  roleKeys: readonly string[];
+  ticketReference: string;
+  now: Date;
+  requestId?: string | undefined;
+};
+
+/**
+ * Console change of an enrolled operator's roles (ADR 0037). Roster lock, then the target's lock.
+ * An added role is an active grant row with no usable code; a removed role has its own grant revoked
+ * and nothing else: the operator's other grants, sessions and passkeys stay. Roles are read again on
+ * every request, so the change applies on their next one.
+ */
+export async function changeOperatorRolesAs(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  rawInput: ChangeOperatorRolesAsInput,
+): Promise<void> {
+  assertConsoleInput(rawInput.actorUserId, rawInput.ticketReference);
+  if (!UUID_REGEX.test(rawInput.targetUserId)) {
+    throw new IdentityError("invalid_input");
+  }
+  const input = {
+    ...rawInput,
+    actorUserId: rawInput.actorUserId.toLowerCase(),
+    targetUserId: rawInput.targetUserId.toLowerCase(),
+  };
+  const desired = new Set<PlatformRoleKey>();
+  for (const roleKey of input.roleKeys) {
+    if (!isPlatformRoleKey(roleKey) || desired.has(roleKey)) {
+      throw new IdentityError("invalid_input");
+    }
+    desired.add(roleKey);
+  }
+  // A code nobody is shown: an added role is active from the start, so it never needs one, but the
+  // column is not null. Only its hash is kept, and the code itself is dropped here.
+  const unusableHash = await enrolmentCodeHash(
+    sql,
+    kms,
+    keyArn,
+    normaliseEnrolmentCode(newOperatorEnrolmentCode()) ?? "",
+  );
+
+  await sql.begin(async (tx) => {
+    await lockOperatorRoster(tx);
+    const actorRoles = await readActiveRoles(tx, input.actorUserId);
+    assertCanManage(actorRoles);
+    if (input.targetUserId === input.actorUserId) {
+      throw new IdentityError("self");
+    }
+    await lockOperatorUser(tx, input.targetUserId);
+    const live = await readLiveGrants(tx, input.targetUserId, input.now);
+    if (live.length === 0) {
+      throw new IdentityError("not_operator");
+    }
+    if (live.some((g) => !g.active)) {
+      throw new IdentityError("not_active");
+    }
+    const current = new Set(live.map((g) => g.roleKey));
+    const involvesSecurity = current.has("platform_security") || desired.has("platform_security");
+    if (involvesSecurity && !actorRoles.has("platform_security")) {
+      throw new IdentityError("forbidden_role");
+    }
+    if (desired.size === 0) {
+      throw new IdentityError("empty");
+    }
+    const added = [...desired].filter((role) => !current.has(role));
+    const removed = [...current].filter((role) => !desired.has(role));
+    if (added.length === 0 && removed.length === 0) {
+      throw new IdentityError("unchanged");
+    }
+    for (const role of removed) {
+      if (!ROSTER_ROLES_D5.includes(role)) {
+        continue;
+      }
+      const [others] = await tx<{ count: string }[]>`
+        select count(*)::text as count
+        from identity.operator_grants
+        where role_key = ${role}
+          and revoked_at is null
+          and activated_at is not null
+          and user_id <> ${input.targetUserId}
+      `;
+      if (Number(others?.count ?? 0) === 0) {
+        throw new IdentityError("last_holder");
+      }
+    }
+
+    for (const role of removed) {
+      await tx`
+        update identity.operator_grants
+        set revoked_at = ${input.now}
+        where user_id = ${input.targetUserId}
+          and role_key = ${role}
+          and revoked_at is null
+      `;
+      await appendOperatorEvent(tx, {
+        userId: input.targetUserId,
+        action: "revoked",
+        roleKey: role,
+        requestId: input.requestId,
+        actorUserId: input.actorUserId,
+        ticketReference: input.ticketReference,
+        now: input.now,
+      });
+    }
+    for (const role of added) {
+      await tx`
+        insert into identity.operator_grants (
+          id, user_id, role_key, enrolment_code_hash, granted_at, enrolment_expires_at, activated_at
+        ) values (
+          ${newId()}, ${input.targetUserId}, ${role}, ${unusableHash}, ${input.now}, ${input.now}, ${input.now}
+        )
+      `;
+      await appendOperatorEvent(tx, {
+        userId: input.targetUserId,
+        action: "granted",
+        roleKey: role,
+        requestId: input.requestId,
+        actorUserId: input.actorUserId,
+        ticketReference: input.ticketReference,
+        now: input.now,
+      });
+    }
+  });
+}
+
 /** Console recover (ADR 0028, amending ADR 0015). Needs an active platform_security grant on the actor. */
 export async function recoverOperatorAs(
   sql: Sql,

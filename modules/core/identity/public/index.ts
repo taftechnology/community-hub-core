@@ -151,6 +151,7 @@ export { lastSignIns } from "../infrastructure/session-events.js";
 export {
   beginOperatorAuthentication,
   beginOperatorPasskeyRegistration,
+  changeOperatorRolesAs,
   endOperatorSession,
   finishOperatorAuthentication,
   finishOperatorPasskeyRegistration,
@@ -167,6 +168,7 @@ export {
   verifyOperatorEnrolment,
   type BeginOperatorAuthenticationInput,
   type BeginOperatorPasskeyRegistrationInput,
+  type ChangeOperatorRolesAsInput,
   type EndOperatorSessionInput,
   type FinishOperatorAuthenticationInput,
   type FinishOperatorPasskeyRegistrationInput,

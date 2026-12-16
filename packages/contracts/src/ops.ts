@@ -404,7 +404,8 @@ const operatorRoleKeys = z
   .min(1)
   .refine((keys) => new Set(keys).size === keys.length, { message: "roleKeys must be unique" });
 
-export const opsOperatorsListBody = z.strictObject({});
+// Revoked operators are listed only when asked for.
+export const opsOperatorsListBody = z.strictObject({ includeRevoked: z.boolean().optional() });
 export const opsOperatorsOptionsBody = passkeyAuthenticateOptionsBody;
 
 export const opsOperatorFindBody = z.strictObject({
@@ -437,7 +438,20 @@ export const opsOperatorRecoverBody = z.strictObject({
 
 export type OpsOperatorRecoverBody = z.infer<typeof opsOperatorRecoverBody>;
 
-export const OPERATOR_ROLE_STATUSES = ["active", "pending", "window_closed"] as const;
+// The roles the operator should hold afterwards. May be empty so that identity can refuse it with
+// the word `empty` (use Revoke); each known, none twice.
+export const opsOperatorRolesBody = z.strictObject({
+  userId: uuid,
+  roleKeys: z
+    .array(operatorRoleKey)
+    .refine((keys) => new Set(keys).size === keys.length, { message: "roleKeys must be unique" }),
+  ticketReference,
+  assertion: passkeyAuthenticateVerifyBody,
+});
+
+export type OpsOperatorRolesBody = z.infer<typeof opsOperatorRolesBody>;
+
+export const OPERATOR_ROLE_STATUSES = ["active", "pending", "window_closed", "revoked"] as const;
 
 export const opsOperatorRosterRoleSchema = z.strictObject({
   roleKey: operatorRoleKey,
@@ -452,6 +466,8 @@ export const opsOperatorRosterRowSchema = z.strictObject({
   passkeyCount: z.number().int().nonnegative(),
   lastSignedInAt: z.string().nullable(),
   grantedAt: z.string(),
+  // Set only on a revoked operator: when their last roles were revoked.
+  revokedAt: z.string().nullable(),
   isYou: z.boolean(),
 });
 
@@ -486,6 +502,10 @@ export const OPERATOR_ERROR_WORDS = [
   "already_operator",
   "enrolment_open",
   "last_holder",
+  "forbidden_role",
+  "empty",
+  "unchanged",
+  "not_active",
 ] as const;
 
 export const opsOperatorErrorResponse = z.strictObject({ error: z.enum(OPERATOR_ERROR_WORDS) });
