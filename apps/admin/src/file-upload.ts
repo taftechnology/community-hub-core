@@ -73,12 +73,16 @@ async function step<T>(
   return data === null ? { kind: "error" } : { kind: "ok", data };
 }
 
-export function requestUpload(communitySlug: string, file: File): Promise<StepOutcome<Presigned>> {
+export function requestUpload(
+  communitySlug: string,
+  file: File,
+  purpose: string = BULLETIN_PDF_PURPOSE,
+): Promise<StepOutcome<Presigned>> {
   return step(
     "/v1/files/uploads",
     {
       communitySlug,
-      purpose: BULLETIN_PDF_PURPOSE,
+      purpose,
       contentType: file.type,
       size: file.size,
     },

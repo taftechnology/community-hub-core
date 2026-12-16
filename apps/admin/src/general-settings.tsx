@@ -23,6 +23,7 @@ import {
   timestampDateText,
 } from "./billing-price-lines";
 import { useBillingStatus } from "./billing-status";
+import { CommunityInfoPanel } from "./community-info-panel";
 import { useCommunity } from "./community";
 import { planLabels } from "./labels";
 import { ScreenTitle } from "./screen-title";
@@ -357,6 +358,7 @@ export function GeneralSettingsPage() {
   return (
     <>
       <ScreenTitle>General Settings</ScreenTitle>
+      <CommunityInfoPanel />
       <Panel title="Billing" level={2}>
         {notice && (
           <Alert live="polite" variant="default">
