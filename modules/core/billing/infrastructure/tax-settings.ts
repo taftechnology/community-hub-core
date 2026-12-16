@@ -135,6 +135,7 @@ export async function applyCurrentTaxRate(
   await deps.stripe.updateDefaultTaxRate({
     subscriptionId: account.stripeSubscriptionId,
     taxRateId: settings.stripeTaxRateId,
+    scheduleId: account.stripeScheduleId,
     idempotencyKey: `taxmove:${account.stripeSubscriptionId}:${settings.id}`,
   });
 

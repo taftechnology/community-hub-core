@@ -167,6 +167,58 @@ describe("billing contracts", () => {
     });
   });
 
+  describe("statusResponse special pricing and price change", () => {
+    const full = {
+      state: "ok",
+      planKey: "growth",
+      quantity: 1,
+      current_period_end: null,
+      trial_end: null,
+      grace_until: null,
+      canView: true,
+      canManage: true,
+    };
+
+    it("accepts the two optional fields, and their absence", () => {
+      expect(statusResponse.safeParse(full).success).toBe(true);
+      expect(
+        statusResponse.safeParse({
+          ...full,
+          specialPricing: {
+            invoiceLabel: "Partner discount",
+            kind: "percent_off",
+            percentOff: 20,
+            amountMinor: null,
+            endsOn: null,
+          },
+          priceChange: { newPricePerCommunityMinor: 55000, startsOn: "2027-02-20" },
+        }).success,
+      ).toBe(true);
+    });
+
+    it("refuses anything beyond those fields, such as the reason or the operator", () => {
+      expect(
+        statusResponse.safeParse({
+          ...full,
+          specialPricing: {
+            invoiceLabel: "x",
+            kind: "percent_off",
+            percentOff: 20,
+            amountMinor: null,
+            endsOn: null,
+            reason: "partner",
+          },
+        }).success,
+      ).toBe(false);
+      expect(
+        statusResponse.safeParse({
+          ...full,
+          priceChange: { newPricePerCommunityMinor: 1, startsOn: "2027-02-20", createdBy: "x" },
+        }).success,
+      ).toBe(false);
+    });
+  });
+
   describe("plansBody", () => {
     it("accepts valid communitySlug", () => {
       const parsed = plansBody.safeParse({

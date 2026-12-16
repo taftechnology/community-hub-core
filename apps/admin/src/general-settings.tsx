@@ -16,6 +16,12 @@ import {
   type BillingUrlResponse,
   post,
 } from "./api";
+import {
+  plansPausedLine,
+  priceChangeLine,
+  specialPricingLine,
+  timestampDateText,
+} from "./billing-price-lines";
 import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { planLabels } from "./labels";
@@ -319,7 +325,7 @@ export function GeneralSettingsPage() {
           ? [
               {
                 term: "Current period end",
-                value: new Date(status.current_period_end).toLocaleDateString(),
+                value: timestampDateText(status.current_period_end),
               },
             ]
           : []),
@@ -327,7 +333,7 @@ export function GeneralSettingsPage() {
           ? [
               {
                 term: "Trial end",
-                value: new Date(status.trial_end).toLocaleDateString(),
+                value: timestampDateText(status.trial_end),
               },
             ]
           : []),
@@ -335,9 +341,15 @@ export function GeneralSettingsPage() {
           ? [
               {
                 term: "Grace until",
-                value: new Date(status.grace_until).toLocaleDateString(),
+                value: timestampDateText(status.grace_until),
               },
             ]
+          : []),
+        ...(status.specialPricing
+          ? [{ term: "Special pricing", value: specialPricingLine(status.specialPricing) }]
+          : []),
+        ...(status.priceChange
+          ? [{ term: "Price change", value: priceChangeLine(status.priceChange) }]
           : []),
       ]
     : [];
@@ -365,6 +377,8 @@ export function GeneralSettingsPage() {
         {status && (status.canView || status.canManage) && status.state !== "invoiced" && (
           <>
             {status.canView && <DescriptionList items={billingItems} />}
+
+            {status.canManage && status.priceChange && <p>{plansPausedLine(status.priceChange)}</p>}
 
             {status.canManage && (
               <div>

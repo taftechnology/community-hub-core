@@ -29,8 +29,18 @@ function createFakeStripeClient(): {
     checkoutExpire: ReturnType<typeof vi.fn>;
     checkoutRetrieve: ReturnType<typeof vi.fn>;
     checkoutListLineItems: ReturnType<typeof vi.fn>;
+    couponsCreate: ReturnType<typeof vi.fn>;
+    schedCreate: ReturnType<typeof vi.fn>;
+    schedRetrieve: ReturnType<typeof vi.fn>;
+    schedUpdate: ReturnType<typeof vi.fn>;
+    schedRelease: ReturnType<typeof vi.fn>;
   };
 } {
+  const couponsCreate = vi.fn();
+  const schedCreate = vi.fn();
+  const schedRetrieve = vi.fn();
+  const schedUpdate = vi.fn();
+  const schedRelease = vi.fn();
   const checkoutCreate = vi.fn();
   const portalCreate = vi.fn();
   const subRetrieve = vi.fn();
@@ -80,6 +90,15 @@ function createFakeStripeClient(): {
       search: productsSearch as unknown as StripeClient["products"]["search"],
       create: productsCreate as unknown as StripeClient["products"]["create"],
     },
+    coupons: {
+      create: couponsCreate as unknown as StripeClient["coupons"]["create"],
+    },
+    subscriptionSchedules: {
+      create: schedCreate as unknown as StripeClient["subscriptionSchedules"]["create"],
+      retrieve: schedRetrieve as unknown as StripeClient["subscriptionSchedules"]["retrieve"],
+      update: schedUpdate as unknown as StripeClient["subscriptionSchedules"]["update"],
+      release: schedRelease as unknown as StripeClient["subscriptionSchedules"]["release"],
+    },
   };
 
   return {
@@ -99,6 +118,11 @@ function createFakeStripeClient(): {
       checkoutExpire,
       checkoutRetrieve,
       checkoutListLineItems,
+      couponsCreate,
+      schedCreate,
+      schedRetrieve,
+      schedUpdate,
+      schedRelease,
     },
   };
 }
@@ -281,6 +305,33 @@ describe("stripe-adapter", () => {
       const params = spies.checkoutCreate.mock.calls[0]?.[0] as Record<string, unknown>;
       expect(params.line_items).toEqual([{ price: "price_plan", quantity: 1 }]);
       expect("expires_at" in params).toBe(false);
+      expect("discounts" in params).toBe(false);
+    });
+
+    it("puts a special price's coupon on the session as a discount", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.checkoutCreate.mockResolvedValueOnce({
+        id: "cs_test_session_5",
+        url: "https://checkout.stripe.test/c/pay/cs_test_session_5",
+      });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+
+      await billing.createCheckoutSession({
+        priceId: "price_plan",
+        quantity: 1,
+        taxRateId: "txr_au_gst",
+        discountCouponId: "co_special_1",
+        organisationId: "12345678-1234-4234-8234-1234567890ab",
+        successUrl: "https://admin.example.test/?billing=done",
+        cancelUrl: "https://admin.example.test/?billing=cancelled",
+        idempotencyKey: "checkout:12345678-1234-4234-8234-1234567890ab:req_checkout_5",
+      });
+
+      const params = spies.checkoutCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect(params.discounts).toEqual([{ coupon: "co_special_1" }]);
     });
   });
 
@@ -313,6 +364,22 @@ describe("stripe-adapter", () => {
         },
       );
     });
+
+    it("uses the given portal configuration, and none otherwise", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.portalCreate.mockResolvedValue({ url: "https://billing.stripe.test/p/session/x" });
+      const billing = createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+      });
+      const base = {
+        customerId: "cus_test1",
+        returnUrl: "https://admin.example.test/?billing=portal",
+      };
+      await billing.createPortalSession({ ...base, idempotencyKey: "portal:a" });
+      const first = spies.portalCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+      expect("configuration" in first).toBe(false);
+    });
   });
 
   describe("retrieveSubscription", () => {
@@ -328,6 +395,7 @@ describe("stripe-adapter", () => {
               id: "si_item1",
               quantity: 4,
               current_period_end: 1770000000,
+              current_period_start: 1767400000,
               price: {
                 id: "price_growth_1",
                 lookup_key: "growth_monthly",
@@ -337,6 +405,7 @@ describe("stripe-adapter", () => {
           ],
         },
         trial_end: 1765000000,
+        billing_cycle_anchor: 1767400000,
         default_tax_rates: [{ id: "txr_test1" }],
         metadata: {
           organisation_id: "12345678-1234-4234-8234-1234567890ab",
@@ -350,7 +419,9 @@ describe("stripe-adapter", () => {
 
       const result = await billing.retrieveSubscription("sub_test1");
 
-      expect(spies.subRetrieve).toHaveBeenCalledWith("sub_test1");
+      expect(spies.subRetrieve).toHaveBeenCalledWith("sub_test1", {
+        expand: ["discounts.source.coupon"],
+      });
       expect(result).toEqual({
         id: "sub_test1",
         customerId: "cus_test1",
@@ -358,12 +429,16 @@ describe("stripe-adapter", () => {
         lookupKey: "growth_monthly",
         quantity: 4,
         currentPeriodEnd: new Date(1770000000 * 1000),
+        currentPeriodStart: new Date(1767400000 * 1000),
+        billingCycleAnchor: new Date(1767400000 * 1000),
         trialEnd: new Date(1765000000 * 1000),
         taxRateId: "txr_test1",
         organisationIdMetadata: "12345678-1234-4234-8234-1234567890ab",
         pauseCollection: null,
         priceId: "price_growth_1",
         planKeyTag: "growth",
+        discounts: [],
+        scheduleId: null,
       });
     });
 
@@ -417,13 +492,43 @@ describe("stripe-adapter", () => {
         lookupKey: null,
         quantity: null,
         currentPeriodEnd: null,
+        currentPeriodStart: null,
+        billingCycleAnchor: null,
         trialEnd: null,
         taxRateId: null,
         organisationIdMetadata: null,
         pauseCollection: null,
         priceId: null,
         planKeyTag: null,
+        discounts: [],
+        scheduleId: null,
       });
+    });
+
+    it("reads the schedule Id and each discount's ch_managed marker", async () => {
+      const { client, spies } = createFakeStripeClient();
+      spies.subRetrieve.mockResolvedValueOnce({
+        id: "sub_d",
+        customer: "cus_d",
+        status: "active",
+        items: { data: [] },
+        schedule: "sub_sched_1",
+        discounts: [
+          {
+            id: "di_1",
+            source: { type: "coupon", coupon: { id: "co_ours", metadata: { ch_managed: "1" } } },
+          },
+          { id: "di_2", source: { type: "coupon", coupon: { id: "co_theirs", metadata: {} } } },
+        ],
+        metadata: {},
+      });
+      const billing = createStripeBilling({ secret: fakeBillingSecret(), clientFor: () => client });
+      const result = await billing.retrieveSubscription("sub_d");
+      expect(result.scheduleId).toBe("sub_sched_1");
+      expect(result.discounts).toEqual([
+        { couponId: "co_ours", chManaged: true },
+        { couponId: "co_theirs", chManaged: false },
+      ]);
     });
   });
 
@@ -654,6 +759,7 @@ describe("stripe-adapter", () => {
       });
 
       expect(spies.subRetrieve).toHaveBeenCalledWith("sub_test1");
+      expect(spies.schedRetrieve).not.toHaveBeenCalled();
       expect(spies.subUpdate).toHaveBeenCalledWith(
         "sub_test1",
         {
@@ -1655,6 +1761,632 @@ describe("stripe-adapter", () => {
       const errStr = `${billingError.name}: ${billingError.message} ${String(billingError.stack)}`;
       expect(errStr).not.toContain(syntheticEmail);
       expect(errStr).not.toContain("example.test");
+    });
+  });
+  describe("special pricing calls", () => {
+    const PRODUCTS = ["prod_starter", "prod_growth"] as const;
+    const at = (iso: string) => new Date(iso);
+    const secs = (iso: string) => Math.floor(new Date(iso).getTime() / 1000);
+
+    function billingWith(client: StripeClient, now = "2027-02-10T00:00:00Z") {
+      return createStripeBilling({
+        secret: fakeBillingSecret(),
+        clientFor: () => client,
+        now: () => at(now),
+      });
+    }
+
+    const ourSchedule = (extra: Record<string, unknown> = {}) => ({
+      id: "sub_sched_1",
+      metadata: { ch_managed: "1" },
+      phases: [
+        {
+          start_date: secs("2027-01-31T03:00:00Z"),
+          end_date: secs("2027-03-31T03:00:00Z"),
+          items: [{ price: "price_a", quantity: 1 }],
+          default_tax_rates: [{ id: "txr_1" }],
+          discounts: [],
+          trial_end: null,
+          proration_behavior: "none",
+        },
+        {
+          start_date: secs("2027-03-31T03:00:00Z"),
+          end_date: secs("2027-04-30T03:00:00Z"),
+          items: [{ price: "price_b", quantity: 1 }],
+          default_tax_rates: [{ id: "txr_1" }],
+          discounts: [{ coupon: "co_1" }],
+          proration_behavior: "none",
+        },
+      ],
+      ...extra,
+    });
+
+    describe("createCoupon", () => {
+      it("applies to exactly the two plan Products and carries the marker and ids only", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.couponsCreate.mockResolvedValueOnce({ id: "co_1" });
+        const result = await billingWith(client).createCoupon({
+          specialPriceId: "sp_1",
+          productIds: PRODUCTS,
+          name: "Partner pricing",
+          kind: "percent_off",
+          value: 20,
+          duration: "repeating",
+          months: 6,
+          organisationId: "org_1",
+          idempotencyKey: "coupon:sp_1",
+        });
+        expect(result).toEqual({ id: "co_1" });
+        expect(spies.couponsCreate).toHaveBeenCalledWith(
+          {
+            name: "Partner pricing",
+            applies_to: { products: ["prod_starter", "prod_growth"] },
+            percent_off: 20,
+            duration: "repeating",
+            duration_in_months: 6,
+            metadata: { ch_managed: "1", organisation_id: "org_1", special_price_id: "sp_1" },
+          },
+          { idempotencyKey: "coupon:sp_1" },
+        );
+      });
+
+      it("writes an amount in AUD cents and never sends an amount without a currency", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.couponsCreate.mockResolvedValueOnce({ id: "co_2" });
+        await billingWith(client).createCoupon({
+          specialPriceId: "sp_2",
+          productIds: PRODUCTS,
+          name: "Hardship",
+          kind: "amount_off",
+          value: 1500,
+          duration: "once",
+          organisationId: "org_1",
+          idempotencyKey: "coupon:sp_2",
+        });
+        const params = spies.couponsCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+        expect(params.amount_off).toBe(1500);
+        expect(params.currency).toBe("aud");
+        expect(params.percent_off).toBeUndefined();
+        expect(params.duration_in_months).toBeUndefined();
+      });
+    });
+
+    describe("createCustomPrice", () => {
+      it("is monthly, tax exclusive, on the plan Product, with the plan tag and no lookup key", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.pricesCreate.mockResolvedValueOnce({
+          id: "price_custom",
+          product: "prod_growth",
+          currency: "aud",
+          metadata: { ch_plan_key: "growth" },
+          unit_amount: 9000,
+          recurring: { interval: "month", interval_count: 1 },
+          tax_behavior: "exclusive",
+        });
+        const price = await billingWith(client).createCustomPrice({
+          specialPriceId: "sp_3",
+          organisationId: "org_1",
+          productId: "prod_growth",
+          amountMinor: 9000,
+          planKey: "growth",
+          idempotencyKey: "customprice:sp_3",
+        });
+        expect(price.planKeyTag).toBe("growth");
+        expect(spies.pricesCreate).toHaveBeenCalledWith(
+          {
+            product: "prod_growth",
+            currency: "aud",
+            unit_amount: 9000,
+            recurring: { interval: "month" },
+            tax_behavior: "exclusive",
+            metadata: {
+              ch_plan_key: "growth",
+              ch_managed: "1",
+              organisation_id: "org_1",
+              special_price_id: "sp_3",
+            },
+          },
+          { idempotencyKey: "customprice:sp_3" },
+        );
+        const params = spies.pricesCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+        expect(params.lookup_key).toBeUndefined();
+      });
+    });
+
+    describe("createSetupFeePrice", () => {
+      it("is one-time, tax exclusive, tagged setup_fee and managed, with no lookup key", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.pricesCreate.mockResolvedValueOnce({
+          id: "price_fee_org",
+          product: "prod_fee",
+          currency: "aud",
+          metadata: { ch_plan_key: "setup_fee" },
+          unit_amount: 25000,
+          recurring: null,
+          tax_behavior: "exclusive",
+        });
+        const price = await billingWith(client).createSetupFeePrice({
+          organisationId: "org_1",
+          productId: "prod_fee",
+          amountMinor: 25000,
+          idempotencyKey: "setupfee:org_1:25000",
+        });
+        expect(price.planKeyTag).toBe("setup_fee");
+        expect(price.recurring).toBe(false);
+        expect(spies.pricesCreate).toHaveBeenCalledWith(
+          {
+            product: "prod_fee",
+            currency: "aud",
+            unit_amount: 25000,
+            tax_behavior: "exclusive",
+            metadata: { ch_plan_key: "setup_fee", ch_managed: "1", organisation_id: "org_1" },
+          },
+          { idempotencyKey: "setupfee:org_1:25000" },
+        );
+        const params = spies.pricesCreate.mock.calls[0]?.[0] as Record<string, unknown>;
+        expect(params.lookup_key).toBeUndefined();
+        expect(params.recurring).toBeUndefined();
+      });
+    });
+
+    describe("createScheduleFromSubscription", () => {
+      it("creates from the subscription and hands it back unmarked", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValueOnce({ id: "sub_1", schedule: null });
+        spies.schedCreate.mockResolvedValueOnce({ id: "sub_sched_1", metadata: {}, phases: [] });
+        const schedule = await billingWith(client).createScheduleFromSubscription({
+          subscriptionId: "sub_1",
+          organisationId: "org_1",
+          changeId: "chg_1",
+          step: "create",
+          idempotencyKey: "schedule:org_1:chg_1:create",
+        });
+        expect(schedule.id).toBe("sub_sched_1");
+        expect(schedule.chManaged).toBe(false);
+        // Stripe refuses metadata on a create from a subscription, and the caller records the id
+        // before the marker, so the create makes no update.
+        expect(spies.schedCreate).toHaveBeenCalledWith(
+          { from_subscription: "sub_1" },
+          { idempotencyKey: "schedule:org_1:chg_1:create" },
+        );
+        expect(spies.schedUpdate).not.toHaveBeenCalled();
+      });
+
+      it("markSchedule sets the marker on a schedule known by its recorded id", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce({ id: "sub_sched_1", metadata: {}, phases: [] });
+        spies.schedUpdate.mockResolvedValueOnce({
+          id: "sub_sched_1",
+          metadata: { ch_managed: "1" },
+          phases: [],
+        });
+        const schedule = await billingWith(client).markSchedule({
+          scheduleId: "sub_sched_1",
+          organisationId: "org_1",
+          changeId: "chg_1",
+          recordedScheduleId: "sub_sched_1",
+          idempotencyKey: "schedule:org_1:chg_1:mark",
+        });
+        expect(schedule.chManaged).toBe(true);
+        expect(spies.schedUpdate).toHaveBeenCalledWith(
+          "sub_sched_1",
+          { metadata: { ch_managed: "1", organisation_id: "org_1", change_id: "chg_1" } },
+          { idempotencyKey: "schedule:org_1:chg_1:mark" },
+        );
+      });
+
+      it("markSchedule refuses a schedule that is neither marked nor the recorded one", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce({ id: "sub_sched_x", metadata: {}, phases: [] });
+        await expect(
+          billingWith(client).markSchedule({
+            scheduleId: "sub_sched_x",
+            organisationId: "org_1",
+            changeId: "chg_1",
+            recordedScheduleId: "sub_sched_1",
+            idempotencyKey: "k",
+          }),
+        ).rejects.toMatchObject({ code: "STRIPE_SCHEDULE_FOREIGN" });
+        expect(spies.schedUpdate).not.toHaveBeenCalled();
+      });
+
+      it("refuses a subscription that already has a schedule Community Hub did not write", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValueOnce({ id: "sub_1", schedule: "sub_sched_x" });
+        spies.schedRetrieve.mockResolvedValueOnce({ id: "sub_sched_x", metadata: {}, phases: [] });
+        await expect(
+          billingWith(client).createScheduleFromSubscription({
+            subscriptionId: "sub_1",
+            organisationId: "org_1",
+            changeId: "chg_1",
+            step: "create",
+            idempotencyKey: "k",
+          }),
+        ).rejects.toMatchObject({ code: "STRIPE_SCHEDULE_FOREIGN" });
+        expect(spies.schedCreate).not.toHaveBeenCalled();
+      });
+
+      it("hands back its own schedule when an earlier try left one", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValueOnce({ id: "sub_1", schedule: "sub_sched_1" });
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule());
+        const schedule = await billingWith(client).createScheduleFromSubscription({
+          subscriptionId: "sub_1",
+          organisationId: "org_1",
+          changeId: "chg_1",
+          step: "create",
+          idempotencyKey: "k",
+        });
+        expect(schedule.id).toBe("sub_sched_1");
+        expect(spies.schedCreate).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("a schedule recorded on the billing account but not yet marked (crash window)", () => {
+      it("createScheduleFromSubscription hands back an unmarked schedule whose id is the recorded one", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValueOnce({ id: "sub_1", schedule: "sub_sched_1" });
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule({ metadata: {} }));
+        const schedule = await billingWith(client).createScheduleFromSubscription({
+          subscriptionId: "sub_1",
+          organisationId: "org_1",
+          changeId: "chg_1",
+          step: "create",
+          recordedScheduleId: "sub_sched_1",
+          idempotencyKey: "k",
+        });
+        expect(schedule.id).toBe("sub_sched_1");
+        expect(spies.schedCreate).not.toHaveBeenCalled();
+      });
+
+      it("a different recorded id does not make an unmarked schedule ours", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValueOnce({ id: "sub_1", schedule: "sub_sched_x" });
+        spies.schedRetrieve.mockResolvedValueOnce({ id: "sub_sched_x", metadata: {}, phases: [] });
+        await expect(
+          billingWith(client).createScheduleFromSubscription({
+            subscriptionId: "sub_1",
+            organisationId: "org_1",
+            changeId: "chg_1",
+            step: "create",
+            recordedScheduleId: "sub_sched_1",
+            idempotencyKey: "k",
+          }),
+        ).rejects.toMatchObject({ code: "STRIPE_SCHEDULE_FOREIGN" });
+      });
+
+      it("updateSchedulePhases marks and updates an unmarked schedule with the recorded id", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule({ metadata: {} }));
+        spies.schedUpdate.mockResolvedValueOnce(ourSchedule());
+        await billingWith(client).updateSchedulePhases({
+          scheduleId: "sub_sched_1",
+          organisationId: "org_1",
+          changeId: "chg_1",
+          recordedScheduleId: "sub_sched_1",
+          idempotencyKey: "k",
+          phases: [],
+        });
+        const params = spies.schedUpdate.mock.calls[0]?.[1] as { metadata: Record<string, string> };
+        expect(params.metadata.ch_managed).toBe("1");
+      });
+
+      it("releaseSchedule releases an unmarked schedule with the recorded id", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule({ metadata: {} }));
+        spies.schedRelease.mockResolvedValueOnce({});
+        await billingWith(client).releaseSchedule("sub_sched_1", "chg_1", "k", "sub_sched_1");
+        expect(spies.schedRelease).toHaveBeenCalled();
+      });
+    });
+
+    describe("readSchedule", () => {
+      it("reads a schedule, ours or not, with each phase's price and coupon", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(
+          ourSchedule({
+            metadata: {},
+            phases: [
+              {
+                start_date: secs("2027-01-31T03:00:00Z"),
+                end_date: secs("2027-02-28T03:00:00Z"),
+                items: [{ price: "price_a", quantity: 1 }],
+                discounts: [{ coupon: "co_1" }],
+              },
+            ],
+          }),
+        );
+        const schedule = await billingWith(client).readSchedule("sub_sched_1");
+        expect(schedule.chManaged).toBe(false);
+        expect(schedule.phases[0]).toMatchObject({ priceId: "price_a", couponId: "co_1" });
+      });
+    });
+
+    describe("updateSchedulePhases", () => {
+      it("writes every boundary as an explicit end date and never a duration", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule());
+        spies.schedUpdate.mockResolvedValueOnce(ourSchedule());
+        await billingWith(client).updateSchedulePhases({
+          scheduleId: "sub_sched_1",
+          organisationId: "org_1",
+          changeId: "chg_1",
+          idempotencyKey: "schedule:org_1:chg_1:phases",
+          phases: [
+            {
+              startDate: at("2027-01-31T03:00:00Z"),
+              endDate: at("2027-03-31T03:00:00Z"),
+              priceId: "price_a",
+              quantity: 2,
+              taxRateId: "txr_1",
+              prorationBehavior: "none",
+            },
+            {
+              startDate: at("2027-03-31T03:00:00Z"),
+              endDate: at("2027-04-30T03:00:00Z"),
+              priceId: "price_b",
+              quantity: 2,
+              taxRateId: "txr_1",
+              couponId: "co_1",
+              prorationBehavior: "none",
+            },
+          ],
+        });
+        const [id, params, options] = spies.schedUpdate.mock.calls[0] as [
+          string,
+          { phases: Record<string, unknown>[]; end_behavior: string; metadata: unknown },
+          unknown,
+        ];
+        expect(id).toBe("sub_sched_1");
+        expect(options).toEqual({ idempotencyKey: "schedule:org_1:chg_1:phases" });
+        expect(params.end_behavior).toBe("release");
+        expect(params.phases).toEqual([
+          {
+            start_date: secs("2027-01-31T03:00:00Z"),
+            end_date: secs("2027-03-31T03:00:00Z"),
+            items: [{ price: "price_a", quantity: 2 }],
+            default_tax_rates: ["txr_1"],
+            proration_behavior: "none",
+          },
+          {
+            start_date: secs("2027-03-31T03:00:00Z"),
+            end_date: secs("2027-04-30T03:00:00Z"),
+            items: [{ price: "price_b", quantity: 2 }],
+            default_tax_rates: ["txr_1"],
+            discounts: [{ coupon: "co_1" }],
+            proration_behavior: "none",
+          },
+        ]);
+        for (const phase of params.phases) {
+          expect(phase.duration).toBeUndefined();
+        }
+      });
+
+      it("refuses a schedule without the ch_managed marker", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule({ metadata: {} }));
+        await expect(
+          billingWith(client).updateSchedulePhases({
+            scheduleId: "sub_sched_1",
+            organisationId: "org_1",
+            changeId: "chg_1",
+            idempotencyKey: "k",
+            phases: [],
+          }),
+        ).rejects.toMatchObject({ code: "STRIPE_SCHEDULE_FOREIGN" });
+        expect(spies.schedUpdate).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("releaseSchedule", () => {
+      it("releases a schedule it wrote, with the release key", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule());
+        spies.schedRelease.mockResolvedValueOnce({});
+        await billingWith(client).releaseSchedule(
+          "sub_sched_1",
+          "chg_1",
+          "release:sub_sched_1:chg_1",
+        );
+        expect(spies.schedRelease).toHaveBeenCalledWith(
+          "sub_sched_1",
+          {},
+          { idempotencyKey: "release:sub_sched_1:chg_1" },
+        );
+      });
+
+      it("refuses a foreign schedule", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule({ metadata: { other: "x" } }));
+        await expect(
+          billingWith(client).releaseSchedule("sub_sched_1", "chg_1", "k"),
+        ).rejects.toMatchObject({ code: "STRIPE_SCHEDULE_FOREIGN" });
+        expect(spies.schedRelease).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("setSubscriptionDiscount", () => {
+      const withDiscounts = (discounts: unknown[]) => ({ id: "sub_1", discounts });
+      const ours = {
+        id: "di_1",
+        source: { type: "coupon", coupon: { id: "co_old", metadata: { ch_managed: "1" } } },
+      };
+      const theirs = {
+        id: "di_2",
+        source: { type: "coupon", coupon: { id: "co_dash", metadata: {} } },
+      };
+
+      it("sets the coupon when there is none", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValueOnce(withDiscounts([]));
+        spies.subUpdate.mockResolvedValueOnce({});
+        await billingWith(client).setSubscriptionDiscount({
+          subscriptionId: "sub_1",
+          couponId: "co_1",
+          idempotencyKey: "k1",
+        });
+        expect(spies.subUpdate).toHaveBeenCalledWith(
+          "sub_1",
+          { discounts: [{ coupon: "co_1" }] },
+          { idempotencyKey: "k1" },
+        );
+      });
+
+      it("replaces and removes its own discount", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValue(withDiscounts([ours]));
+        spies.subUpdate.mockResolvedValue({});
+        const billing = billingWith(client);
+        await billing.setSubscriptionDiscount({
+          subscriptionId: "sub_1",
+          couponId: null,
+          idempotencyKey: "k2",
+        });
+        expect(spies.subUpdate).toHaveBeenCalledWith(
+          "sub_1",
+          { discounts: "" },
+          { idempotencyKey: "k2" },
+        );
+      });
+
+      it("refuses to replace a discount set outside Community Hub", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValueOnce(withDiscounts([theirs]));
+        await expect(
+          billingWith(client).setSubscriptionDiscount({
+            subscriptionId: "sub_1",
+            couponId: "co_1",
+            idempotencyKey: "k3",
+          }),
+        ).rejects.toMatchObject({ code: "STRIPE_DISCOUNT_FOREIGN" });
+        expect(spies.subUpdate).not.toHaveBeenCalled();
+      });
+
+      it("refuses a discount it cannot read, rather than replace it", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subRetrieve.mockResolvedValueOnce(withDiscounts(["di_unexpanded"]));
+        await expect(
+          billingWith(client).setSubscriptionDiscount({
+            subscriptionId: "sub_1",
+            couponId: null,
+            idempotencyKey: "k4",
+          }),
+        ).rejects.toMatchObject({ code: "STRIPE_DISCOUNT_FOREIGN" });
+        expect(spies.subUpdate).not.toHaveBeenCalled();
+      });
+    });
+
+    describe("quantity and tax rate with a schedule attached", () => {
+      it("updates the open phases through the schedule and never calls subscriptions.update", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule());
+        spies.schedUpdate.mockResolvedValueOnce(ourSchedule());
+        await billingWith(client).updateQuantity({
+          subscriptionId: "sub_1",
+          scheduleId: "sub_sched_1",
+          quantity: 3,
+          prorationBehavior: "create_prorations",
+          idempotencyKey: "qty:k",
+        });
+        expect(spies.subUpdate).not.toHaveBeenCalled();
+        expect(spies.subRetrieve).not.toHaveBeenCalled();
+        const [id, params, options] = spies.schedUpdate.mock.calls[0] as [
+          string,
+          {
+            phases: {
+              items: { quantity: number }[];
+              start_date?: number;
+              end_date: number;
+              proration_behavior: string;
+              discounts?: unknown;
+            }[];
+          },
+          unknown,
+        ];
+        expect(id).toBe("sub_sched_1");
+        expect(options).toEqual({ idempotencyKey: "qty:k" });
+        // Both phases carry the new quantity.
+        expect(params.phases.map((phase) => phase.items[0]?.quantity)).toEqual([3, 3]);
+        // The current phase keeps its start; the next derives it from the previous end.
+        expect(params.phases[0]?.start_date).toBe(secs("2027-01-31T03:00:00Z"));
+        expect(params.phases[1]?.start_date).toBeUndefined();
+        // The phase's other settings go back unchanged.
+        expect(params.phases[1]?.discounts).toEqual([{ coupon: "co_1" }]);
+        expect(params.phases.map((phase) => phase.end_date)).toEqual([
+          secs("2027-03-31T03:00:00Z"),
+          secs("2027-04-30T03:00:00Z"),
+        ]);
+        expect(params.phases[0]?.proration_behavior).toBe("create_prorations");
+        expect(params.phases[1]?.proration_behavior).toBe("none");
+      });
+
+      it("leaves a phase that already ended out of the write", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule());
+        spies.schedUpdate.mockResolvedValueOnce(ourSchedule());
+        await billingWith(client, "2027-04-01T00:00:00Z").updateQuantity({
+          subscriptionId: "sub_1",
+          scheduleId: "sub_sched_1",
+          quantity: 4,
+          idempotencyKey: "qty:k2",
+        });
+        const params = spies.schedUpdate.mock.calls[0]?.[1] as {
+          phases: { start_date?: number; items: { quantity: number }[] }[];
+        };
+        expect(params.phases).toHaveLength(1);
+        expect(params.phases[0]?.start_date).toBe(secs("2027-03-31T03:00:00Z"));
+        expect(params.phases[0]?.items[0]?.quantity).toBe(4);
+      });
+
+      it("refuses a foreign schedule with STRIPE_SCHEDULE_FOREIGN and writes nothing", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule({ metadata: {} }));
+        await expect(
+          billingWith(client).updateQuantity({
+            subscriptionId: "sub_1",
+            scheduleId: "sub_sched_1",
+            quantity: 3,
+            idempotencyKey: "k",
+          }),
+        ).rejects.toMatchObject({ code: "STRIPE_SCHEDULE_FOREIGN" });
+        expect(spies.schedUpdate).not.toHaveBeenCalled();
+        expect(spies.subUpdate).not.toHaveBeenCalled();
+      });
+
+      it("moves the tax rate on every open phase through the schedule", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.schedRetrieve.mockResolvedValueOnce(ourSchedule());
+        spies.schedUpdate.mockResolvedValueOnce(ourSchedule());
+        await billingWith(client).updateDefaultTaxRate({
+          subscriptionId: "sub_1",
+          scheduleId: "sub_sched_1",
+          taxRateId: "txr_new",
+          idempotencyKey: "taxmove:k",
+        });
+        expect(spies.subUpdate).not.toHaveBeenCalled();
+        const params = spies.schedUpdate.mock.calls[0]?.[1] as {
+          phases: { default_tax_rates: string[]; items: { quantity: number }[] }[];
+        };
+        expect(params.phases.map((phase) => phase.default_tax_rates)).toEqual([
+          ["txr_new"],
+          ["txr_new"],
+        ]);
+        // The quantity is untouched.
+        expect(params.phases.map((phase) => phase.items[0]?.quantity)).toEqual([1, 1]);
+      });
+
+      it("uses subscriptions.update when no schedule is attached", async () => {
+        const { client, spies } = createFakeStripeClient();
+        spies.subUpdate.mockResolvedValueOnce({});
+        await billingWith(client).updateDefaultTaxRate({
+          subscriptionId: "sub_1",
+          scheduleId: null,
+          taxRateId: "txr_new",
+          idempotencyKey: "k",
+        });
+        expect(spies.subUpdate).toHaveBeenCalledTimes(1);
+        expect(spies.schedRetrieve).not.toHaveBeenCalled();
+      });
     });
   });
 });

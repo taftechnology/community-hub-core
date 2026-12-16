@@ -36,6 +36,7 @@ import type { OpsDeps } from "./deps.js";
 import { useFocusHeading } from "./focus.js";
 import { usePageTitle } from "./page-title.js";
 import { GstSettings } from "./gst-settings.js";
+import { PriceMoveRuns } from "./price-move-runs.js";
 import {
   AMOUNT_HINT,
   AMOUNT_INVALID_MESSAGE,
@@ -537,6 +538,8 @@ export function PlansAndPrices({ deps }: PlansAndPricesProps) {
       )}
 
       <GstSettings deps={deps} say={say} endSession={endSession} onBasis={setBasis} />
+
+      <PriceMoveRuns deps={deps} say={say} endSession={endSession} basis={basis} />
 
       {dialog?.kind === "tag" && (
         <BillingDialog

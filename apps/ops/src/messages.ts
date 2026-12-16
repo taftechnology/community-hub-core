@@ -696,6 +696,38 @@ export const BILLING_ERROR_MESSAGES: Record<string, string> = {
   plan_set_by_billing: "Stripe billing sets this organisation's plan. Change it there.",
   incomplete:
     "The change was made, but a community's record of it did not save. Run the same change again to finish.",
+  invoiced: "This client is invoiced, so this is not done in Community Hub.",
+  invalid: "Check the values. One of them is not allowed.",
+  open_change:
+    "This client already has a special price or a price move open. Finish or cancel it first.",
+  no_plan: "This client has no plan yet.",
+  no_plan_price: "Community Hub has no recorded price for this plan. Run Sync first.",
+  no_plan_product: "Stripe has no product for this plan.",
+  no_subscription: "This client has no live Stripe subscription.",
+  not_open: "There is nothing open to cancel or end.",
+  not_active: "This special price is not active, so it cannot be ended.",
+  already_started: "The new price has already begun, so it cannot be cancelled here.",
+  fee_paid: "The setup fee is already paid.",
+  has_subscription: "This client already has a subscription, so the setup fee cannot be changed.",
+  already_current: "This client is already on the current price.",
+  run_not_found: "That run was not found.",
+  not_run_operator:
+    "Only the operator now driving this run can continue it. Use Resume run with your passkey to take it over.",
+  nothing_to_move: "No client is out of date on this plan, or each already has a move.",
+  no_billing_contact:
+    "This client has no billing contact to email, so the notice was not sent. Add one, then try again.",
+  mail_unavailable:
+    "The notice email could not be sent just now. Nothing was changed in Stripe. Try again in a few minutes.",
+  notice_in_progress:
+    "The notice for this move is being sent right now. Wait ten minutes, then try again to cancel it.",
+  mail_claimed:
+    "A notice for this client may already be on its way. Wait ten minutes, then try again.",
+  stripe_unavailable:
+    "Stripe did not accept the change. The client has been emailed, so try again to finish it.",
+  stripe_schedule_foreign:
+    "Stripe holds a schedule for this client that Community Hub did not make, so it was not touched.",
+  stripe_discount_foreign:
+    "Stripe holds a discount on this client that Community Hub did not make, so it was not touched.",
 };
 
 // Support requests (spec 2026-12-12-ops-support-requests, "Ops console: Support inbox" and
@@ -924,3 +956,251 @@ export const ADMIN_SESSION_ENDED_MESSAGE = "The admin session ended.";
 export const ADMIN_SESSION_GONE_MESSAGE = "That admin session had already ended.";
 export const ADMIN_SESSION_END_INCOMPLETE_MESSAGE =
   "The admin session ended, but its record could not be completed. Tell the project owner.";
+
+// Special pricing, setup fee override and price moves (spec 2026-12-15-ops-special-pricing)
+
+export const SPECIAL_HEADING_NONE = "None";
+export const SPECIAL_LABEL = "Special pricing";
+export const SPECIAL_SETUP_FEE_LABEL = "Setup fee";
+export const SPECIAL_PRICE_MOVE_LABEL = "Price move";
+export const SPECIAL_SET_LABEL = "Set special pricing";
+export const SPECIAL_CANCEL_LABEL = "Cancel special pricing";
+export const SPECIAL_END_LABEL = "End special pricing";
+export const SETUP_FEE_OVERRIDE_LABEL = "Change setup fee";
+export const MOVE_START_LABEL = "Move to current price";
+export const MOVE_CANCEL_LABEL = "Cancel price move";
+export const SPECIAL_CLIENT_NOT_EMAILED = "Client not emailed";
+export const SPECIAL_ON_CURRENT_PRICE = "On the current price";
+
+export const SPECIAL_KIND_LABEL = "Kind of special price";
+export const SPECIAL_KIND_OPTIONS: Record<string, string> = {
+  percent_off: "A percentage off",
+  amount_off: "An amount off each community",
+  custom_price: "A custom price for each community",
+};
+export const SPECIAL_PERCENT_LABEL = "Percent off";
+export const SPECIAL_PERCENT_HINT = "A whole number from 1 to 100.";
+export const SPECIAL_AMOUNT_OFF_LABEL = "Amount off each community each month, in AUD";
+export const SPECIAL_CUSTOM_LABEL = "Custom price for each community each month, in AUD";
+export const SPECIAL_AMOUNT_HINT = "Dollars and cents, for example 150.00. Do not include GST.";
+export const SPECIAL_DURATION_LABEL = "How long";
+export const SPECIAL_DURATION_OPTIONS: Record<string, string> = {
+  once: "The first invoice only",
+  months: "A number of months",
+  forever: "With no end date",
+};
+export const SPECIAL_MONTHS_LABEL = "Number of months";
+export const SPECIAL_MONTHS_HINT = "A whole number from 2 to 36.";
+export const SPECIAL_STARTS_LABEL = "Starts";
+export const SPECIAL_STARTS_OPTIONS: Record<string, string> = {
+  next_invoice: "From the next invoice",
+  on_date: "On a date",
+};
+export const SPECIAL_DATE_LABEL = "Start date";
+export const SPECIAL_DATE_HINT = "From tomorrow to one year ahead, in Sydney.";
+export const SPECIAL_REASON_LABEL = "Reason";
+export const SPECIAL_REASON_OPTIONS: Record<string, string> = {
+  partner: "Partner",
+  hardship: "Hardship",
+  promotion: "Promotion",
+  migration: "Migration",
+  other: "Other",
+};
+export const SPECIAL_LABEL_LABEL = "Name on the client's invoice";
+export const SPECIAL_LABEL_HINT = "Letters, numbers and spaces only, up to 40 characters.";
+
+export const SPECIAL_PERCENT_INVALID = "Enter a whole number of percent from 1 to 100.";
+export const SPECIAL_AMOUNT_INVALID =
+  "Enter an amount in dollars and cents, more than zero and less than the current list price.";
+export const SPECIAL_MONTHS_INVALID = "Enter a whole number of months from 2 to 36.";
+export const SPECIAL_FULL_TOO_LONG =
+  "A full discount (100 percent off) can last at most 12 months. Choose a shorter time or a smaller percentage.";
+export const SPECIAL_DATE_INVALID =
+  "Enter a start date from tomorrow to one year ahead, in Sydney time.";
+export const SPECIAL_LABEL_INVALID =
+  "Use letters, numbers and spaces only, from 1 to 40 characters, for the invoice name.";
+
+export const SPECIAL_DIALOG_TITLE = "Set special pricing";
+export const SPECIAL_DIALOG_DESCRIPTION =
+  "A special price changes what this client pays each month. A time-limited price is emailed to the client first and is not set if that email cannot be sent. You confirm with your own passkey after you review it.";
+export const SPECIAL_REVIEW_TITLE = "Check this special price";
+export const SPECIAL_DONE_MESSAGE = "Done. The special price is set.";
+export const SPECIAL_DONE_NOT_EMAILED_MESSAGE =
+  "Done. The special price is set, but the client was not emailed because there is no billing contact.";
+export function specialReviewLines(parts: {
+  what: string;
+  words: string | undefined;
+  how: string;
+  when: string;
+  label: string;
+  emailed: boolean;
+}): { headline: string; words?: string; detail: string[] } {
+  return {
+    headline: `${parts.what} ${parts.how}, ${parts.when}.`,
+    ...(parts.words === undefined ? {} : { words: `In words: ${parts.words}.` }),
+    detail: [
+      `It is printed on the invoice as: ${parts.label}.`,
+      parts.emailed
+        ? "The client is emailed before this is set."
+        : "This price has no end date, so the client is emailed if a billing contact exists.",
+    ],
+  };
+}
+
+export const CANCEL_SPECIAL_DIALOG_TITLE = "Cancel this special price?";
+export const CANCEL_SPECIAL_DIALOG_DESCRIPTION =
+  "Use this before the special price starts. Nothing the client has paid changes. You confirm with your own passkey next.";
+export const CANCEL_SPECIAL_DONE_MESSAGE = "Done. The special price is cancelled.";
+export const END_SPECIAL_DIALOG_TITLE = "End this special price?";
+export const END_SPECIAL_DIALOG_DESCRIPTION =
+  "The client is emailed, then the price returns to the list price at the next billing date at least 30 days from now. You confirm with your own passkey next.";
+export function endSpecialDoneMessage(date: string): string {
+  return `Done. The special price ends on ${date}.`;
+}
+
+export const SETUP_FEE_DIALOG_TITLE = "Change the setup fee";
+export const SETUP_FEE_DIALOG_DESCRIPTION =
+  "Use this before the client has paid the setup fee or has a subscription. You confirm with your own passkey after you review it.";
+export const SETUP_FEE_MODE_LABEL = "What to do";
+export const SETUP_FEE_MODE_OPTIONS: Record<string, string> = {
+  waive: "Waive the setup fee",
+  reduce: "Reduce the setup fee",
+  clear: "Go back to the list setup fee",
+};
+export const SETUP_FEE_AMOUNT_LABEL = "Reduced setup fee, in AUD";
+export const SETUP_FEE_AMOUNT_INVALID =
+  "Enter an amount in dollars and cents, more than zero and less than the list setup fee.";
+export const SETUP_FEE_REASON_INVALID = "Choose a reason.";
+export const SETUP_FEE_REVIEW_TITLE = "Check the setup fee";
+export const SETUP_FEE_DONE_MESSAGE = "Done. The setup fee is changed.";
+export function setupFeeReviewText(mode: string, cents: number | undefined, words?: string) {
+  if (mode === "waive") {
+    return {
+      headline: "The setup fee is waived. The client pays nothing for it.",
+      words: undefined,
+    };
+  }
+  if (mode === "clear") {
+    return { headline: "The setup fee goes back to the list price.", words: undefined };
+  }
+  return {
+    headline: `The setup fee is reduced to AUD ${((cents ?? 0) / 100).toFixed(2)} once.`,
+    words: words === undefined ? undefined : `In words: ${words}.`,
+  };
+}
+export function setupFeeOverrideText(cents: number, reason: string | null): string {
+  const why = reason === null ? "" : ` (${SPECIAL_REASON_OPTIONS[reason] ?? reason})`;
+  return cents === 0 ? `Waived${why}` : `Reduced to AUD ${(cents / 100).toFixed(2)} once${why}`;
+}
+
+export const MOVE_DIALOG_TITLE = "Move this client to the current price?";
+export function moveDialogDescription(from: string, to: string): string {
+  return `The client is emailed now. Their price changes from ${from} to ${to} on the first billing date at least 30 days from today. You confirm with your own passkey after you review it.`;
+}
+export const MOVE_REVIEW_TITLE = "Check the move";
+export function moveReviewSentence(from: string, to: string): string {
+  return `The monthly price for each community moves from ${from} to ${to}.`;
+}
+export const MOVE_DONE_MESSAGE = "Done. The client is emailed and the new price is scheduled.";
+export function moveDoneWithDate(date: string): string {
+  return `Done. The client is emailed and the new price starts on ${date}.`;
+}
+export const CANCEL_MOVE_DIALOG_TITLE = "Cancel this price move?";
+export const CANCEL_MOVE_DIALOG_DESCRIPTION =
+  "The client keeps their current price and is emailed that the change is cancelled. You confirm with your own passkey next.";
+export const CANCEL_MOVE_DONE_MESSAGE = "Done. The price move is cancelled.";
+export const CANCEL_MOVE_DONE_NO_EMAIL_MESSAGE =
+  "Done. The price move is cancelled. The client was not emailed about the cancellation.";
+
+export const MOVE_STATE_WORDS: Record<string, string> = {
+  queued: "Waiting its turn in a run",
+  noticing: "The notice is being sent",
+  noticed: "Emailed. Waiting to be scheduled in Stripe",
+  scheduled: "Scheduled",
+  applied: "Applied",
+  cancelled: "Cancelled",
+  failed: "Stopped",
+};
+export const SPECIAL_STATE_WORDS: Record<string, string> = {
+  waiting: "Waiting for the client's subscription",
+  scheduled: "Scheduled",
+  active: "Active",
+  ending: "Ending",
+  ended: "Ended",
+  cancelled: "Cancelled",
+  failed: "Stopped",
+};
+
+// Plans and prices: moving a whole plan
+export const RUNS_HEADING = "Move clients to the current price";
+export const RUNS_INTRO =
+  "Clients on an older price are emailed, then moved to the current price at their first billing date at least 30 days later. Special pricing, invoiced and clients with another open change are left alone.";
+export const RUNS_PLAN_LABEL = "Plan";
+export const RUNS_PREVIEW_LABEL = "Preview";
+export const RUNS_START_LABEL = "Start run";
+export const RUNS_START_DIALOG_TITLE = "Start this run?";
+export function runsStartDialogDescription(count: number, plan: string, to: string): string {
+  return `${count} ${count === 1 ? "client" : "clients"} on ${plan} will be emailed and moved to ${to}. The clients are fixed now. You confirm with your own passkey after you review it.`;
+}
+export const RUNS_REVIEW_TITLE = "Check the run";
+export function runsReviewSentence(count: number, plan: string, to: string): string {
+  return `${count} ${count === 1 ? "client" : "clients"} on ${plan} move to ${to}.`;
+}
+export function runsPreviewText(count: number, plan: string, to: string): string {
+  return `${count} ${count === 1 ? "client" : "clients"} on ${plan} will move to ${to}.`;
+}
+export const RUNS_PREVIEW_SKIPPED_HEADING = "Left alone:";
+const RUNS_SKIPPED_WORDS: Record<string, { one: string; many: string }> = {
+  specialPricing: { one: "has special pricing", many: "have special pricing" },
+  invoiced: { one: "is invoiced", many: "are invoiced" },
+  openChange: { one: "has another open change", many: "have another open change" },
+  noSubscription: { one: "has no live subscription", many: "have no live subscription" },
+  alreadyCurrent: {
+    one: "is already on the current price",
+    many: "are already on the current price",
+  },
+  priceUnknown: {
+    one: "is on a price Community Hub has not recorded",
+    many: "are on a price Community Hub has not recorded",
+  },
+};
+// "1 has another open change", "3 have another open change": the verb follows the count.
+export function runsSkippedText(key: string, count: number): string {
+  const words = RUNS_SKIPPED_WORDS[key];
+  return `${count} ${words === undefined ? key : count === 1 ? words.one : words.many}`;
+}
+export const RUNS_NOTHING_TO_MOVE = "No client on this plan is out of date.";
+export const RUNS_STARTED_MESSAGE = "The run started. Keep this page open while it works.";
+export const RUNS_DONE_MESSAGE = "The run is finished.";
+export const RUNS_STOPPED_MESSAGE =
+  "The run stopped. Choose Continue run to carry on, or Resume run if someone else started it.";
+export const RUNS_LIST_HEADING = "Runs";
+export const RUNS_LIST_EMPTY = "No run has been started.";
+export const RUNS_LOAD_ERROR = "Could not load the runs.";
+export const RUNS_CONTINUE_LABEL = "Continue run";
+export const RUNS_RESUME_LABEL = "Resume run";
+export const RUNS_CANCEL_LABEL = "Cancel run";
+export const RUNS_RESUME_DIALOG_TITLE = "Resume this run?";
+export const RUNS_RESUME_DIALOG_DESCRIPTION =
+  "You take the run over with your own ticket and carry on from where it stopped. A notice already sent is not sent again. You confirm with your own passkey next.";
+export const RUNS_CANCEL_DIALOG_TITLE = "Cancel this run?";
+export const RUNS_CANCEL_DIALOG_DESCRIPTION =
+  "Clients not yet emailed are cancelled with no email. Clients already emailed are cancelled one by one and told. You confirm with your own passkey next.";
+export const RUNS_CANCELLED_MESSAGE = "Done. The run is cancelled.";
+export const RUNS_CANCEL_MORE_MESSAGE =
+  "Part of the run is cancelled. Cancel the run again to carry on.";
+export function runProgressText(handled: number, total: number): string {
+  return `${handled} of ${total} handled`;
+}
+export function runCountsText(p: {
+  moved: number;
+  skipped: number;
+  failed: number;
+  cancelled: number;
+  remaining: number;
+}): string {
+  return `${p.moved} moved, ${p.skipped} left alone, ${p.failed} stopped, ${p.cancelled} cancelled, ${p.remaining} waiting`;
+}
+export function runSummaryTitle(plan: string, to: string | null, date: string): string {
+  return `${plan}${to === null ? "" : ` to ${to}`}, started ${date}`;
+}

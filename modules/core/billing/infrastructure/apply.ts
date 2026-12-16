@@ -2,10 +2,11 @@ import { assignPlan, currentPlan } from "@community-hub/entitlements";
 import { listCommunityIds } from "@community-hub/tenancy";
 import type { Sql, TransactionSql } from "postgres";
 
-import type { StripeBilling } from "../domain/port.js";
+import type { StripeBilling, StripeSubscription } from "../domain/port.js";
 import { transition } from "../domain/transition.js";
 import { readAccount } from "./accounts.js";
 import { currentSettings } from "./settings.js";
+import { readOpenSpecialPrice } from "./special-pricing.js";
 
 export interface ApplySubscriptionHooks {
   afterLock?: () => Promise<void>;
@@ -20,6 +21,7 @@ type LockedAccountRow = {
   unpaid_since: Date | null;
   grace_until: Date | null;
   trial_used_at: Date | null;
+  stripe_schedule_id: string | null;
 };
 
 type ResolvedPlan = { key: string; stripeLookupKey: string | null };
@@ -54,6 +56,71 @@ async function resolvePlan(
   return null;
 }
 
+// Moves a special price and a price move along from what the subscription shows now, and clears a
+// schedule id Stripe has released (the schedule ended, or was removed in the Dashboard). Called with
+// the billing account row locked, from the subscription Stripe just returned.
+export async function advanceChanges(
+  tx: TransactionSql,
+  organisationId: string,
+  recordedScheduleId: string | null,
+  sub: StripeSubscription,
+  now: Date,
+): Promise<void> {
+  const trialing =
+    sub.status === "trialing" || (sub.trialEnd !== null && sub.trialEnd.getTime() > now.getTime());
+
+  const special = await readOpenSpecialPrice(tx, organisationId);
+  if (special !== null && special.state !== "waiting") {
+    const inEffect =
+      special.kind === "custom_price"
+        ? special.stripePriceId !== null && sub.priceId === special.stripePriceId
+        : special.stripeCouponId !== null &&
+          (sub.discounts ?? []).some((d) => d.couponId === special.stripeCouponId);
+    // The states follow the special price's own window, recorded from the schedule phase or coupon
+    // period written to Stripe, and what Stripe reports of the subscription. A `once` coupon is gone
+    // from the subscription after its invoice, so its absence alone says nothing about the start.
+    const startedByClock = special.startsAt !== null && now.getTime() >= special.startsAt.getTime();
+    const endedByClock = special.endsAt !== null && now.getTime() >= special.endsAt.getTime();
+    let state: string = special.state;
+    if (
+      state === "scheduled" &&
+      startedByClock &&
+      !trialing &&
+      (special.kind !== "custom_price" || inEffect || endedByClock)
+    ) {
+      state = "active";
+      await tx`
+        update platform.special_prices set state = 'active'
+        where id = ${special.id}::uuid and state = 'scheduled'
+      `;
+    }
+    // Over once its last period is past and Stripe no longer applies it. One with no end ends when
+    // Stripe stops applying it (removed in the Dashboard, or an early end took effect).
+    const over = special.endsAt === null ? !inEffect : endedByClock && !inEffect;
+    if ((state === "active" || state === "ending") && over) {
+      await tx`
+        update platform.special_prices set state = 'ended'
+        where id = ${special.id}::uuid and state in ('active', 'ending')
+      `;
+    }
+  }
+
+  if (sub.priceId !== null) {
+    await tx`
+      update platform.price_moves set state = 'applied'
+      where organisation_id = ${organisationId}::uuid
+        and state = 'scheduled' and to_stripe_price_id = ${sub.priceId}
+    `;
+  }
+
+  if (recordedScheduleId !== null && (sub.scheduleId ?? null) === null) {
+    await tx`
+      update platform.billing_accounts set stripe_schedule_id = null
+      where organisation_id = ${organisationId}::uuid and stripe_schedule_id = ${recordedScheduleId}
+    `;
+  }
+}
+
 export async function applySubscription(
   sql: Sql,
   port: Pick<StripeBilling, "retrieveSubscription">,
@@ -74,7 +141,8 @@ export async function applySubscription(
         stripe_status,
         unpaid_since,
         grace_until,
-        trial_used_at
+        trial_used_at,
+        stripe_schedule_id
       from platform.billing_accounts
       where stripe_subscription_id = ${subscriptionId}
       for update
@@ -129,6 +197,8 @@ export async function applySubscription(
       where organisation_id = ${account.organisation_id}::uuid
     `;
 
+    await advanceChanges(tx, account.organisation_id, account.stripe_schedule_id, sub, now);
+
     return {
       outcome: "committed" as const,
       organisationId: account.organisation_id,
@@ -174,6 +244,7 @@ export async function syncQuantity(
   await port.updateQuantity({
     subscriptionId: account.stripeSubscriptionId,
     quantity: communityIds.length,
+    scheduleId: account.stripeScheduleId,
     prorationBehavior: "create_prorations",
     idempotencyKey,
   });

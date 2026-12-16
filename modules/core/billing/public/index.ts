@@ -24,6 +24,17 @@ export {
   type CheckoutSessionResult,
   type CheckoutSessionState,
   type CreateCheckoutSessionInput,
+  type CreateCouponInput,
+  type CreateCustomPriceInput,
+  type CreateSetupFeePriceInput,
+  type CreateScheduleInput,
+  type SchedulePhase,
+  type SetSubscriptionDiscountInput,
+  type StripeCoupon,
+  type StripeSchedule,
+  type SubscriptionDiscount,
+  type MarkScheduleInput,
+  type UpdateSchedulePhasesInput,
   type CreatePlatformPriceInput,
   type CreatePlatformProductInput,
   type CreatePortalSessionInput,
@@ -152,3 +163,134 @@ export {
   type TagResult,
   type TagStatus,
 } from "../infrastructure/price-operations.js";
+
+export {
+  BillingNoticeError,
+  BillingNoticeMailUnavailable,
+  rejectingBillingNoticeMail,
+  type BillingContacts,
+  type BillingNoticeErrorCode,
+  type BillingNoticeMail,
+  type PriceMoveCancelledNotice,
+  type PriceMoveNotice,
+  type SpecialPricingEndingNotice,
+  type SpecialPricingSetNotice,
+} from "../domain/notice-mail.js";
+
+export {
+  createBillingNotices,
+  type BillingNotices,
+  type NoticeLogFields,
+  type NoticeResult,
+} from "../infrastructure/notices.js";
+
+export {
+  billingDateAfterPeriods,
+  firstBillingDateAfter,
+  startMeetsNotice,
+  FULL_DISCOUNT_MAX_MONTHS,
+  INVOICE_LABEL_PATTERN,
+  MONTHS_MAX,
+  MONTHS_MIN,
+  NOTICE_DAYS,
+  openChange,
+  OPEN_MOVE_STATES,
+  OPEN_SPECIAL_PRICE_STATES,
+  SPECIAL_PRICE_DURATIONS,
+  SPECIAL_PRICE_KINDS,
+  SPECIAL_PRICE_REASONS,
+  SPECIAL_PRICE_STARTS,
+  START_DATE_MAX_DAYS_AHEAD,
+  sydneyDate,
+  validateSpecialPrice,
+  type PriceMoveState,
+  type SpecialPriceDuration,
+  type SpecialPriceKind,
+  type SpecialPriceReason,
+  type SpecialPriceRefusal,
+  type SpecialPriceStart,
+  type SpecialPriceState,
+} from "../domain/special-pricing.js";
+
+export {
+  movePhases,
+  specialPhases,
+  specialWindow,
+  sydneyStartOfDay,
+  type PhaseContext,
+  type SpecialWindow,
+} from "../domain/schedule-phases.js";
+
+export {
+  cancelSpecialPrice,
+  endSpecialPrice,
+  ensureStripeObjects,
+  lockAccount,
+  openChangeOf,
+  overrideSetupFee,
+  readOpenSpecialPrice,
+  readSetupFeeOverride,
+  readSpecialPrice,
+  readSpecialPriceById,
+  setSpecialPrice,
+  specialMonthlyTotal,
+  writeSpecialPrice,
+  type SetSpecialPriceInput,
+  type SetupFeeOverrideInput,
+  type SpecialPriceRecord,
+  type SpecialPricingDeps,
+  type SpecialPricingError,
+  type SpecialPricingResult,
+} from "../infrastructure/special-pricing.js";
+
+export {
+  readOpenPriceMove,
+  readPriceMove,
+  type PriceMoveRecord,
+} from "../infrastructure/price-move-records.js";
+
+export {
+  cancelPriceMove,
+  cancelPriceMoveRun,
+  continuePriceMoveRun,
+  listPriceMoveRuns,
+  previewPriceMoves,
+  readPriceMoveRun,
+  resumePriceMoveRun,
+  startPriceMove,
+  startPriceMoveRun,
+  RUN_BATCH_SIZE,
+  SEND_CLAIM_STALE_MS,
+  type PriceMoveCounts,
+  type PriceMoveDeps,
+  type PriceMoveError,
+  type PriceMoveResult,
+  type PriceMoveRunProgress,
+  type PriceMoveRunRecord,
+} from "../infrastructure/price-moves.js";
+
+export {
+  checkSubscription,
+  communityCount,
+  createAndRecordSchedule,
+  currentPhaseStart,
+  hasLiveSubscription,
+  isPlanKey,
+  loadBillingContext,
+  phaseContext,
+  planName,
+  stripeFailureOf,
+  transact,
+  type BillingContext,
+  type PlanKey,
+  type StripeFailureCode,
+  type SubscriptionCheck,
+} from "../infrastructure/schedule-support.js";
+
+export {
+  attachWaitingSpecialPrice,
+  checkoutSetupFeePrice,
+  checkoutSpecialPricing,
+  type AttachResult,
+  type CheckoutSpecialPricing,
+} from "../infrastructure/special-pricing-checkout.js";

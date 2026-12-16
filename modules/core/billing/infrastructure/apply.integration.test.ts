@@ -744,9 +744,18 @@ describe("apply subscription integration", () => {
     expect(updatedInput).toEqual({
       subscriptionId: subId,
       quantity: 3,
+      scheduleId: null,
       prorationBehavior: "create_prorations",
       idempotencyKey,
     });
+
+    // With a schedule recorded, the port is told to write through it.
+    await platformSql`
+      update platform.billing_accounts set stripe_schedule_id = 'sub_sched_test'
+      where organisation_id = ${orgId}::uuid
+    `;
+    await syncQuantity(platformSql, port, orgId, idempotencyKey);
+    expect(updatedInput).toMatchObject({ quantity: 3, scheduleId: "sub_sched_test" });
 
     // Rejects if org has no linked subscription with exact BILLING_NOT_LINKED message and no UUID
     const orgUnlinked = await createTestOrg(platformSql);

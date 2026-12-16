@@ -14,11 +14,15 @@ import {
   OPS_PRICE_HISTORY_LIMIT,
   OPS_PRICE_KEYS,
   type OpsBillingErrorCode,
-  type OpsBillingOrganisationGetResponse,
   type OpsBillingPricesListResponse,
   type OpsPlanPrice,
   type OpsPlanPriceHistoryEntry,
 } from "@community-hub/contracts/ops";
+import {
+  type OpsBillingOrganisationDetailResponse,
+  type OpsPriceMoveView,
+  type OpsSpecialPriceView,
+} from "@community-hub/contracts/ops-billing";
 import {
   applyCurrentTaxRate,
   BillingUnavailable,
@@ -28,12 +32,17 @@ import {
   createPrice,
   currentSettings,
   deriveState,
+  latestPlanPrice,
   markSetupFeePaid,
   planPriceByStripeId,
   planPriceHistory,
   previewSync,
   readAccount,
   readAccountPriceInfo,
+  readPriceMove,
+  readSetupFeeOverride,
+  readSpecialPrice,
+  specialMonthlyTotal,
   recordSync,
   subscriptionsOnOlderPrice,
   subscriptionsWithUnknownPrice,
@@ -542,7 +551,64 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
                 info.stripePriceId === null
                   ? null
                   : await planPriceByStripeId(sql, info.stripePriceId);
-              const answer: OpsBillingOrganisationGetResponse = {
+              const special = await readSpecialPrice(sql, body.organisationId);
+              const move = await readPriceMove(sql, body.organisationId);
+              const override = await readSetupFeeOverride(sql, body.organisationId);
+              const listPrice =
+                planKey === "starter" || planKey === "growth"
+                  ? await latestPlanPrice(sql, planKey)
+                  : null;
+              const setupFeePrice = await latestPlanPrice(sql, "setup_fee");
+              const quantity = account.quantity ?? 1;
+              // What the client pays each month excluding GST: with the special price, and without it.
+              const baseMinor = recorded?.amountMinor ?? listPrice?.amountMinor ?? null;
+              const specialView: OpsSpecialPriceView | null =
+                special === null
+                  ? null
+                  : {
+                      id: special.id,
+                      kind: special.kind,
+                      percentOff: special.percentOff,
+                      amountMinor: special.amountMinor,
+                      planKey: special.planKey,
+                      duration: special.duration,
+                      durationMonths: special.durationMonths,
+                      starts: special.starts,
+                      startsOn: special.startsOn,
+                      reason: special.reason,
+                      invoiceLabel: special.invoiceLabel,
+                      state: special.state,
+                      failureCode: special.failureCode,
+                      endsOn: special.endsOn,
+                      setNoticeSentAt: special.setNoticeSentAt?.toISOString() ?? null,
+                      setNoticeRecipients: special.setNoticeRecipients,
+                      endNoticeSentAt: special.endNoticeSentAt?.toISOString() ?? null,
+                      endNoticeRecipients: special.endNoticeRecipients,
+                      createdAt: special.createdAt.toISOString(),
+                      monthlyTotalMinor:
+                        baseMinor === null
+                          ? null
+                          : specialMonthlyTotal(special, baseMinor, quantity),
+                      listMonthlyTotalMinor: baseMinor === null ? null : baseMinor * quantity,
+                    };
+              const moveView: OpsPriceMoveView | null =
+                move === null
+                  ? null
+                  : {
+                      id: move.id,
+                      runId: move.runId,
+                      planKey: move.planKey,
+                      fromAmountMinor: move.fromAmountMinor,
+                      toAmountMinor: move.toAmountMinor,
+                      quantity: move.quantity,
+                      state: move.state,
+                      failureCode: move.failureCode,
+                      noticeSentAt: move.noticeSentAt?.toISOString() ?? null,
+                      noticeRecipients: move.noticeRecipients,
+                      startsOn: move.startsOn,
+                      createdAt: move.createdAt.toISOString(),
+                    };
+              const answer: OpsBillingOrganisationDetailResponse = {
                 organisationId: body.organisationId,
                 state: deriveState(account, deps.now()),
                 mode: account.mode,
@@ -555,6 +621,15 @@ export function opsBillingRoutes(deps: OpsBillingDeps, guard: OpsGuardDeps): Gat
                   account.taxRateId === settings.stripeTaxRateId,
                 setupFeePaidAt:
                   info.setupFeePaidAt === null ? null : info.setupFeePaidAt.toISOString(),
+                specialPricing: specialView,
+                setupFeeOverride: override,
+                priceMove: moveView,
+                listPriceMinor: listPrice?.amountMinor ?? null,
+                onCurrentPrice:
+                  info.stripePriceId === null ||
+                  listPrice === null ||
+                  info.stripePriceId === listPrice.stripePriceId,
+                setupFeePriceMinor: setupFeePrice?.amountMinor ?? null,
               };
               return answer;
             });

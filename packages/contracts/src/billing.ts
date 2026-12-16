@@ -80,6 +80,26 @@ export const bannerStatusResponse = z
   })
   .strict();
 
+// Special pricing as the client sees it. `endsOn` is a Sydney calendar date, or null for one with no
+// end ("ongoing"). Nothing here names the operator, the reason or the ticket.
+export const statusSpecialPricing = z
+  .object({
+    invoiceLabel: z.string(),
+    kind: z.enum(["percent_off", "amount_off", "custom_price"]),
+    percentOff: z.number().int().nullable(),
+    amountMinor: z.number().int().nullable(),
+    endsOn: z.string().nullable(),
+  })
+  .strict();
+
+// A scheduled price change: the new monthly price per community, excluding GST, from `startsOn`.
+export const statusPriceChange = z
+  .object({
+    newPricePerCommunityMinor: z.number().int(),
+    startsOn: z.string(),
+  })
+  .strict();
+
 export const fullStatusResponse = z
   .object({
     state: billingStateSchema,
@@ -90,6 +110,8 @@ export const fullStatusResponse = z
     grace_until: z.string().nullable(),
     canView: z.boolean(),
     canManage: z.boolean(),
+    specialPricing: statusSpecialPricing.optional(),
+    priceChange: statusPriceChange.optional(),
   })
   .strict();
 

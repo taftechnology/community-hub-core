@@ -4,6 +4,8 @@ import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
 import {
   BillingUnavailable,
   checkoutDecision,
+  checkoutSetupFeePrice,
+  checkoutSpecialPricing,
   claimCheckoutSlot,
   classifyStripeError,
   clearCheckoutSlot,
@@ -12,6 +14,8 @@ import {
   isPendingClaim,
   readAccount,
   readHeldSession,
+  readOpenSpecialPrice,
+  readPriceMove,
   releasePendingClaim,
   restoreCheckoutSlot,
   setupFeePaid,
@@ -57,6 +61,8 @@ export type BillingRoutesDeps = {
   readonly now: () => Date;
   readonly apiHostname: string;
   readonly adminOrigin?: string | undefined;
+  // The Billing portal configuration without plan switching, for an organisation whose subscription
+  // has a Community Hub schedule. Without it such a portal session is refused.
   readonly port: StripeBilling;
   readonly log: BillingRouteLog;
   readonly guardLog: (message: string, fields: BillingLogFields) => void;
@@ -256,21 +262,30 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       }
 
       // The setup fee is charged once. A fee Price that is not tagged `setup_fee` would be charged
-      // but never recorded as paid, so it stops the sign-up here.
+      // but never recorded as paid, so it stops the sign-up here. An operator's override replaces
+      // the list fee while the fee is unpaid: a waiver adds no fee line, a reduction uses a Price
+      // for this organisation (tagged `setup_fee`, so the fee is still recorded as paid).
       let feePriceId: string | undefined;
       const feePaid = await deps.checkout("platform", (sql) =>
         setupFeePaid(asSql(sql), scope.orgId),
       );
       if (!feePaid) {
-        const feePrice = await deps.port.findPriceByLookupKey(SETUP_FEE_KEY);
-        // The fee is charged once. A recurring Price under its key would bill it every month.
-        if (feePrice === null || feePrice.planKeyTag !== SETUP_FEE_KEY || feePrice.recurring) {
-          deps.log("billing", {
-            errorCode: "BILLING_UNKNOWN_PRICE",
-          });
-          return finish(request, empty(503));
+        const override = await deps.checkout("platform", (sql) =>
+          checkoutSetupFeePrice({ sql: asSql(sql), stripe: deps.port }, scope.orgId),
+        );
+        if (override.kind === "priced") {
+          feePriceId = override.priceId;
+        } else if (override.kind === "list") {
+          const feePrice = await deps.port.findPriceByLookupKey(SETUP_FEE_KEY);
+          // The fee is charged once. A recurring Price under its key would bill it every month.
+          if (feePrice === null || feePrice.planKeyTag !== SETUP_FEE_KEY || feePrice.recurring) {
+            deps.log("billing", {
+              errorCode: "BILLING_UNKNOWN_PRICE",
+            });
+            return finish(request, empty(503));
+          }
+          feePriceId = feePrice.id;
         }
-        feePriceId = feePrice.id;
       }
 
       const communityIds = await deps.checkout("platform", (sql) =>
@@ -279,6 +294,14 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       const quantity = communityIds.length;
 
       const trialDays = trialDaysFor(planInfo, account, settings);
+
+      // A waiting special price for this plan: its coupon (never during a trial, S5) or custom Price.
+      const special = await deps.checkout("platform", (sql) =>
+        checkoutSpecialPricing(
+          { sql: asSql(sql), stripe: deps.port },
+          { organisationId: scope.orgId, planKey: body.planKey, trialing: trialDays !== undefined },
+        ),
+      );
 
       if (deps.adminOrigin === undefined) {
         return finish(request, empty(503));
@@ -290,7 +313,10 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       // Everything Stripe is sent, built before the claim so nothing can throw between the claim
       // and the create.
       const baseInput = {
-        priceId: price.id,
+        priceId: special.recurringPriceId ?? price.id,
+        ...(special.discountCouponId !== undefined
+          ? { discountCouponId: special.discountCouponId }
+          : {}),
         quantity,
         taxRateId: settings.stripeTaxRateId,
         ...(feePriceId !== undefined
@@ -501,6 +527,8 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       const requestId = getRequestContext().requestId;
       const idempotencyKey = `portal:${scope.orgId}:${requestId}`;
 
+      // Stripe's portal offers no plan switch for a subscription that has a schedule attached, so a
+      // scheduled organisation opens the portal as any other does.
       const session = await deps.port.createPortalSession({
         customerId: account.stripeCustomerId,
         returnUrl: `${adminBase}/?billing=portal`,
@@ -597,6 +625,13 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
       planKey = current?.key ?? null;
     }
 
+    // What the client is told about special pricing and a scheduled price change. Only holders of
+    // `billing.view` reach here, and nothing in it names the operator, the reason or the ticket.
+    const special = await deps.checkout("platform", (sql) =>
+      readOpenSpecialPrice(asSql(sql), scope.orgId),
+    );
+    const move = await deps.checkout("platform", (sql) => readPriceMove(asSql(sql), scope.orgId));
+
     return finish(
       request,
       Response.json({
@@ -610,6 +645,25 @@ export function billingRoutes(deps: BillingRoutesDeps): GateRoute[] {
         grace_until: account?.graceUntil ? account.graceUntil.toISOString() : null,
         canView: auth.canView,
         canManage: auth.canManage,
+        ...(special !== null && special.state !== "waiting"
+          ? {
+              specialPricing: {
+                invoiceLabel: special.invoiceLabel,
+                kind: special.kind,
+                percentOff: special.percentOff,
+                amountMinor: special.amountMinor,
+                endsOn: special.endsOn,
+              },
+            }
+          : {}),
+        ...(move !== null && move.state === "scheduled" && move.startsOn !== null
+          ? {
+              priceChange: {
+                newPricePerCommunityMinor: move.toAmountMinor,
+                startsOn: move.startsOn,
+              },
+            }
+          : {}),
       }),
     );
   }

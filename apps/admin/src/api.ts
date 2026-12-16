@@ -45,6 +45,24 @@ export type BillingStatus = {
   grace_until: string | null;
   canView: boolean;
   canManage: boolean;
+  // Special pricing and a scheduled price change, for holders of billing.view. Absent when none.
+  specialPricing?: BillingSpecialPricing;
+  priceChange?: BillingPriceChange;
+};
+
+export type BillingSpecialPricing = {
+  invoiceLabel: string;
+  kind: "percent_off" | "amount_off" | "custom_price";
+  percentOff: number | null;
+  amountMinor: number | null;
+  // A Sydney calendar date, or null when there is no end.
+  endsOn: string | null;
+};
+
+export type BillingPriceChange = {
+  newPricePerCommunityMinor: number;
+  // A Sydney calendar date.
+  startsOn: string;
 };
 
 export type BillingPlan = {

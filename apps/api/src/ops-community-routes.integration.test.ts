@@ -1496,7 +1496,11 @@ describe("the ops community routes (create, edit and the type list) against Post
       const made = await liveBilling("pause");
 
       const before = await detailOf(made.organisationId);
-      expect(before.billingCollection).toEqual({ expected: "active", actual: "active" });
+      expect(before.billingCollection).toEqual({
+        expected: "active",
+        actual: "active",
+        scheduleDrift: "none",
+      });
       expect(before.communities[0]).toMatchObject({ suspendedAt: null, suspendedReason: null });
 
       const suspended = await suspend(admin, made.communityId, { reason: "abuse" });
@@ -1513,7 +1517,11 @@ describe("the ops community routes (create, edit and the type list) against Post
       expect(stripeState.calls[0]?.key).toBe(`pause:${made.organisationId}:${events[0]?.id}`);
 
       const during = await detailOf(made.organisationId);
-      expect(during.billingCollection).toEqual({ expected: "paused", actual: "paused" });
+      expect(during.billingCollection).toEqual({
+        expected: "paused",
+        actual: "paused",
+        scheduleDrift: "none",
+      });
       expect(during.communities[0]).toMatchObject({
         suspendedAt: baseNow.toISOString(),
         suspendedReason: "abuse",
@@ -1532,6 +1540,7 @@ describe("the ops community routes (create, edit and the type list) against Post
       expect((await detailOf(made.organisationId)).billingCollection).toEqual({
         expected: "active",
         actual: "active",
+        scheduleDrift: "none",
       });
     });
 
@@ -1548,6 +1557,7 @@ describe("the ops community routes (create, edit and the type list) against Post
       expect((await detailOf(made.organisationId)).billingCollection).toEqual({
         expected: "paused",
         actual: "active",
+        scheduleDrift: "none",
       });
 
       // Stripe cannot be read: the page still loads and says it does not know.
@@ -1583,6 +1593,7 @@ describe("the ops community routes (create, edit and the type list) against Post
       expect((await detailOf(made.organisationId)).billingCollection).toEqual({
         expected: "paused",
         actual: "paused",
+        scheduleDrift: "none",
       });
 
       const reconcileEvents = (await operatorEvents("billing_reconcile", admin.userId)).filter(
@@ -1652,6 +1663,7 @@ describe("the ops community routes (create, edit and the type list) against Post
       expect((await detailOf(made.organisationId)).billingCollection).toEqual({
         expected: "active",
         actual: "active",
+        scheduleDrift: "none",
       });
     });
 

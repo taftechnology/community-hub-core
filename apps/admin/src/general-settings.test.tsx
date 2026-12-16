@@ -220,12 +220,8 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
       expect(screen.getByText("Active")).toBeTruthy();
       expect(screen.getByText("Starter")).toBeTruthy();
       expect(screen.getByText("4")).toBeTruthy();
-      expect(
-        screen.getByText(new Date("2026-12-31T00:00:00.000Z").toLocaleDateString()),
-      ).toBeTruthy();
-      expect(
-        screen.getByText(new Date("2026-10-25T00:00:00.000Z").toLocaleDateString()),
-      ).toBeTruthy();
+      expect(screen.getByText("31 December 2026")).toBeTruthy();
+      expect(screen.getByText("25 October 2026")).toBeTruthy();
 
       // View-only caller does NOT see manage actions
       expect(screen.queryByRole("button", { name: "Manage billing" })).toBeNull();
@@ -248,9 +244,7 @@ describe("GeneralSettingsPage - Settings -> General Settings -> Billing", () => 
       await communitiesLoaded();
 
       expect(screen.getByText("Read-only")).toBeTruthy();
-      expect(
-        screen.getByText(new Date("2026-11-05T00:00:00.000Z").toLocaleDateString()),
-      ).toBeTruthy();
+      expect(screen.getByText("5 November 2026")).toBeTruthy();
     });
 
     it("renders billing description list row labels in order", async () => {
