@@ -1386,6 +1386,7 @@ describe("the plan price and GST contracts", () => {
       priceAmountMinor: 20000,
       taxRateCurrent: true,
       setupFeePaidAt: null,
+      currentPeriodEnd: null,
     };
     expect(opsBillingOrganisationGetResponse.safeParse(detail).success).toBe(true);
     expect(

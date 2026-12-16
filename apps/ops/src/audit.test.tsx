@@ -3,7 +3,9 @@ import axe from "axe-core";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
+  AUDIT_ACTION_FILTER_LABEL,
   AUDIT_APPLY_LABEL,
+  AUDIT_ORGANISATION_CHIP_REMOVE_LABEL,
   AUDIT_EMPTY_MESSAGE,
   AUDIT_FILTER_ID_INVALID_MESSAGE,
   AUDIT_FILTER_ID_LABEL,
@@ -101,7 +103,7 @@ function callsTo(deps: ReturnType<typeof stubDeps>) {
 }
 
 function rowOf(text: string): HTMLElement {
-  return screen.getByText(text).closest("[role=row]") as HTMLElement;
+  return within(screen.getByRole("table")).getByText(text).closest("[role=row]") as HTMLElement;
 }
 
 describe("Audit page", () => {
@@ -189,7 +191,7 @@ describe("Audit page", () => {
     await screen.findByText("future_thing_v2");
     expect(callsTo(deps)[1]!.body).toEqual({ cursor: "cursor-1" });
     // The first page stays, and with no cursor left there is no more button.
-    expect(screen.getByText("Operator access revoked")).not.toBeNull();
+    expect(within(screen.getByRole("table")).getByText("Operator access revoked")).not.toBeNull();
     expect(screen.queryByRole("button", { name: AUDIT_LOAD_MORE_LABEL })).toBeNull();
   });
 
@@ -358,5 +360,42 @@ describe("Audit page dates", () => {
     const when = timePart.closest("time")!;
     expect(when.textContent).toBe("14 Dec 2026, 1:30:07 am");
     expect(when.closest("[title]")!.getAttribute("title")).toBe("2026-12-13T14:30:07.000Z (UTC)");
+  });
+  it("filters by action: the Action select sends the action in the body and nothing in the URL", async () => {
+    const deps = stubDeps(routesFor({ [`POST ${AUDIT_PATH}`]: page([consoleRevoke]) }));
+    await openAudit(deps);
+    await screen.findByRole("table");
+    fireEvent.change(screen.getByRole("combobox", { name: AUDIT_ACTION_FILTER_LABEL }), {
+      target: { value: "signed_in" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: AUDIT_APPLY_LABEL }));
+    await waitFor(() => expect(callsTo(deps)).toHaveLength(2));
+    expect(callsTo(deps)[1]!.body).toEqual({ action: "signed_in" });
+    expect(callsTo(deps)[1]!.url).toBe(AUDIT_PATH);
+  });
+
+  it("arrives filtered to one organisation, shows a removable chip, and keeps the id out of the request path", async () => {
+    const ORG = "66666666-6666-4666-8666-666666666666";
+    const deps = stubDeps(routesFor({ [`POST ${AUDIT_PATH}`]: page([consoleRevoke]) }));
+    const view = renderAt(`#/audit?organisationId=${ORG}`, deps);
+    await screen.findByRole("heading", { level: 1, name: AUDIT_HEADING });
+    await screen.findByRole("table");
+    expect(callsTo(deps)[0]!.body).toEqual({ organisationId: ORG });
+    expect(callsTo(deps)[0]!.url).toBe(AUDIT_PATH);
+    expect(screen.getByText(ORG.slice(0, 8), { exact: false })).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: AUDIT_ORGANISATION_CHIP_REMOVE_LABEL }));
+    await waitFor(() => expect(callsTo(deps)).toHaveLength(2));
+    expect(callsTo(deps)[1]!.body).toEqual({});
+    expect(screen.queryByRole("button", { name: AUDIT_ORGANISATION_CHIP_REMOVE_LABEL })).toBeNull();
+    view.unmount();
+  });
+
+  it("ignores an organisation in the URL that is not an id", async () => {
+    const deps = stubDeps(routesFor({ [`POST ${AUDIT_PATH}`]: page([consoleRevoke]) }));
+    renderAt("#/audit?organisationId=not-an-id", deps);
+    await screen.findByRole("table");
+    expect(callsTo(deps)[0]!.body).toEqual({});
+    expect(screen.queryByRole("button", { name: AUDIT_ORGANISATION_CHIP_REMOVE_LABEL })).toBeNull();
   });
 });

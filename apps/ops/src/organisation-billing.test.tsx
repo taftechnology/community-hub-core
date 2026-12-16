@@ -59,6 +59,7 @@ const billing = {
   priceAmountMinor: 20_000,
   taxRateCurrent: false,
   setupFeePaidAt: null,
+  currentPeriodEnd: "2027-01-15T03:00:00.000Z",
   specialPricing: null,
   setupFeeOverride: { amountMinor: null, reason: null },
   priceMove: null,
@@ -78,6 +79,8 @@ function routes(
     "GET /v1/ops/me": me,
     "POST /v1/ops/organisations/get": { status: 200, body: orgDetail },
     "POST /v1/ops/community-types/list": { status: 200, body: [] },
+    // The Recent operator actions panel: nothing yet, so it shows its plain line and no alert.
+    "POST /v1/ops/audit/events": { status: 200, body: { events: [], nextCursor: null } },
     // The Modules panel: an organisation with nothing to allocate, so it shows plain lines and no alert.
     "POST /v1/ops/entitlements/organisations/get": {
       status: 200,
@@ -187,6 +190,22 @@ describe("Organisation billing panel: reading", () => {
     );
     await openPage(deps);
     expect(within(await panel()).getByText(ORG_BILLING_NOT_RECORDED)).not.toBeNull();
+  });
+
+  it("shows when the current period ends, or that there is none", async () => {
+    const deps = stubDeps(routes(adminMe, { status: 200, body: billing }));
+    await openPage(deps);
+    const found = within(await panel());
+    expect(found.getByText("Current period ends")).not.toBeNull();
+    expect(found.getByText("15 Jan 2027")).not.toBeNull();
+  });
+
+  it("says 'No current period' when none is recorded", async () => {
+    const deps = stubDeps(
+      routes(adminMe, { status: 200, body: { ...billing, currentPeriodEnd: null } }),
+    );
+    await openPage(deps);
+    expect(within(await panel()).getByText("No current period")).not.toBeNull();
   });
 
   it("shows the current GST settings, a paid setup fee and no Price for an invoiced client", async () => {

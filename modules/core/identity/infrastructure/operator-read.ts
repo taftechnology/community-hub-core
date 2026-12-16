@@ -145,6 +145,10 @@ export type OperatorEventRow = {
 
 export type ListOperatorEventsInput = {
   subjectId?: string | undefined;
+  /** Only events whose target organisation is this one. */
+  organisationId?: string | undefined;
+  /** Only this action. An explicit action is returned even when it is routine. */
+  action?: string | undefined;
   includeRoutine: boolean;
   cursor?: string | undefined;
   limit: number;
@@ -260,6 +264,9 @@ export async function listOperatorEvents(
   if (input.subjectId !== undefined && !UUID_REGEX.test(input.subjectId)) {
     throw new IdentityError("invalid_input");
   }
+  if (input.organisationId !== undefined && !UUID_REGEX.test(input.organisationId)) {
+    throw new IdentityError("invalid_input");
+  }
   const after = input.cursor === undefined ? null : decodeCursor(input.cursor);
   const limit = Math.min(Math.max(Math.trunc(input.limit), 1), MAX_EVENT_LIMIT);
   const windowStart = new Date(input.now.getTime() - FIRST_PAGE_DAYS * DAY_MS);
@@ -269,9 +276,16 @@ export async function listOperatorEvents(
     subject === undefined
       ? sql``
       : sql`and (e.user_id = ${subject}::uuid or e.actor_user_id = ${subject}::uuid or e.target_user_id = ${subject}::uuid)`;
-  const routineClause = input.includeRoutine
-    ? sql``
-    : sql`and e.action not in ('signed_in', 'signed_out')`;
+  const organisationClause =
+    input.organisationId === undefined
+      ? sql``
+      : sql`and e.target_organisation_id = ${input.organisationId}::uuid`;
+  const actionClause = input.action === undefined ? sql`` : sql`and e.action = ${input.action}`;
+  // Naming an action overrides the routine exclusion: asking for sign-ins returns them.
+  const routineClause =
+    input.includeRoutine || input.action !== undefined
+      ? sql``
+      : sql`and e.action not in ('signed_in', 'signed_out')`;
   const cursorClause =
     after === null
       ? sql`and e.occurred_at > ${windowStart.toISOString()}::timestamptz`
@@ -286,6 +300,8 @@ export async function listOperatorEvents(
     from identity.operator_events e
     where true
       ${subjectClause}
+      ${organisationClause}
+      ${actionClause}
       ${routineClause}
       ${cursorClause}
     order by e.occurred_at desc, e.id desc
@@ -309,6 +325,8 @@ export async function listOperatorEvents(
       select e.id from identity.operator_events e
       where (e.occurred_at, e.id) < (${lastPosition.t}::timestamptz, ${lastPosition.i}::uuid)
         ${subjectClause}
+        ${organisationClause}
+        ${actionClause}
         ${routineClause}
       limit 1
     `;

@@ -118,6 +118,7 @@ import {
   unsuspendDialogDescription,
 } from "./messages.js";
 import { errorProp, NoticeAlert, useNotice } from "./notice.js";
+import { OrganisationAudit } from "./organisation-audit.js";
 import { OrganisationBilling } from "./organisation-billing.js";
 import { OrganisationModules } from "./organisation-modules.js";
 import { errorCode, TICKET_PATTERN } from "./operator-form.js";
@@ -349,7 +350,7 @@ function Loaded({
   const activeCount = detail.communities.filter((c) => c.suspendedAt === null).length;
   const everyCommunitySuspended =
     detail.communities.length > 0 && detail.communities.every((c) => c.suspendedAt !== null);
-  const { canOpenAdmin } = useAuthState();
+  const { canOpenAdmin, operatorCaps } = useAuthState();
 
   const hasBilling = detail.billingCollection !== null || showBilling;
   return (
@@ -412,6 +413,10 @@ function Loaded({
           detail={detail}
           shared={shared}
         />
+      )}
+
+      {operatorCaps?.audit === true && (
+        <OrganisationAudit organisationId={detail.id} endSession={shared.endSession} />
       )}
 
       {canOpenAdmin && (

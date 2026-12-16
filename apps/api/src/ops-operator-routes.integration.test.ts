@@ -974,6 +974,43 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
       expect(second.events[0]?.id).not.toBe(first.events[0]?.id);
     });
 
+    it("audit events filter by organisation and by action", async () => {
+      const admin = await seedOperator("admin", ["platform_admin"]);
+      const orgId = newId();
+      const otherOrgId = newId();
+      for (const [org, offset] of [
+        [orgId, 3000],
+        [otherOrgId, 2000],
+        [orgId, 1000],
+      ] as const) {
+        await direct`
+          insert into identity.operator_events (id, user_id, action, target_organisation_id, occurred_at)
+          values (${newId()}, ${admin.userId}, 'organisation_update', ${org}, ${new Date(baseNow.getTime() - offset)})
+        `;
+      }
+      await direct`
+        insert into identity.operator_events (id, user_id, action, occurred_at)
+        values (${newId()}, ${admin.userId}, 'signed_in', ${new Date(baseNow.getTime() - 500)})
+      `;
+
+      const forOrg = opsAuditEventsResponse.parse(
+        JSON.parse((await post(AUDIT, admin.token, { organisationId: orgId })).text),
+      );
+      expect(forOrg.events).toHaveLength(2);
+      expect(forOrg.events.every((e) => e.targetOrganisationId === orgId)).toBe(true);
+      expect(forOrg.events[0]!.occurredAt > forOrg.events[1]!.occurredAt).toBe(true);
+
+      // Naming sign-ins returns them even though routine events are off.
+      const signIns = opsAuditEventsResponse.parse(
+        JSON.parse((await post(AUDIT, admin.token, { action: "signed_in" })).text),
+      );
+      expect(signIns.events.map((e) => e.action)).toEqual(["signed_in"]);
+
+      // The same permission as the unfiltered read: a request with no session is refused.
+      const refused = await post(AUDIT, "not-a-session", { organisationId: orgId });
+      expect(refused.status).toBe(401);
+    });
+
     it("audit events refuses limit 500 and a bad cursor with an empty 400", async () => {
       const admin = await seedOperator("admin", ["platform_admin"]);
       for (const body of [
@@ -988,6 +1025,8 @@ describe("the ops operator write routes (options, grant, revoke, recover) agains
           ).toString("base64url"),
         },
         { subjectId: "x" },
+        { organisationId: "x" },
+        { action: "not_a_real_action" },
       ]) {
         const answer = await post(AUDIT, admin.token, body);
         expect(answer.status).toBe(400);

@@ -494,6 +494,14 @@ export const MAX_AUDIT_EVENTS_LIMIT = 100;
 
 export const opsAuditEventsBody = z.strictObject({
   subjectId: uuid.optional(),
+  // Only events that name this organisation as their target (the organisation page's "View all").
+  organisationId: uuid.optional(),
+  // Only this action. A known action only: an unknown one is refused. An action named here is
+  // returned even when it is a routine one and routine events are off.
+  action: z
+    .string()
+    .refine((value) => Object.hasOwn(OPERATOR_ACTION_LABELS, value), "unknown action")
+    .optional(),
   includeRoutine: z.boolean().optional(),
   cursor: z.string().min(1).max(200).optional(),
   limit: z.number().int().min(1).max(MAX_AUDIT_EVENTS_LIMIT).optional(),
@@ -764,6 +772,8 @@ export const opsBillingOrganisationGetResponse = z.strictObject({
   priceAmountMinor: z.number().int().nullable(),
   taxRateCurrent: z.boolean(),
   setupFeePaidAt: z.string().nullable(),
+  // When the current billing period ends, as last applied from Stripe; null when none is recorded.
+  currentPeriodEnd: z.string().nullable(),
 });
 
 export type OpsBillingOrganisationGetResponse = z.infer<typeof opsBillingOrganisationGetResponse>;

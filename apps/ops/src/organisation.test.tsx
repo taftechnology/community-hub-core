@@ -132,6 +132,8 @@ function routes(
     "GET /v1/ops/me": me,
     [`POST ${GET}`]: org,
     "POST /v1/ops/community-types/list": { status: 200, body: types },
+    // The Recent operator actions panel: nothing yet, so it shows its plain line and no alert.
+    "POST /v1/ops/audit/events": { status: 200, body: { events: [], nextCursor: null } },
     [`POST ${LIFECYCLE_OPTIONS}`]: { status: 200, body: options },
     // The billing panel (ops-plan-prices): an organisation with no billing record, so it shows a
     // plain line and no alert.
@@ -198,6 +200,67 @@ describe("Organisation screen", () => {
       expect(screen.getByText(KIND_SEVERAL_LABEL)).not.toBeNull();
       // The slug is in the name row and in Details.
       expect(screen.getAllByText("diocese-one")).toHaveLength(2);
+    });
+
+    it("shows the ten newest operator actions with a link to the filtered Audit, and an empty line", async () => {
+      const events = Array.from({ length: 10 }, (_, i) => ({
+        id: `e${i}`,
+        userId: MARY_ID,
+        actorUserId: null,
+        targetUserId: null,
+        targetOrganisationId: ORG_ID,
+        targetCommunityId: null,
+        action: "community_suspend",
+        roleKey: null,
+        ticketReference: `SUP-${1000 + i}`,
+        requestId: null,
+        occurredAt: "2026-12-05T01:00:00.000Z",
+      }));
+      const deps = stubDeps(
+        routes(ok(detail([mary, john])), adminMe, {
+          "POST /v1/ops/audit/events": ok({ events, nextCursor: "next" }),
+        }),
+      );
+      await openPage(deps);
+      const heading = await screen.findByRole("heading", {
+        level: 2,
+        name: "Recent operator actions",
+      });
+      const panel = within(heading.closest("section")!);
+      expect(panel.getAllByRole("listitem")).toHaveLength(10);
+      expect(panel.getAllByText("Community suspended")).toHaveLength(10);
+      expect(panel.getByRole("link", { name: "View all in Audit" }).getAttribute("href")).toBe(
+        `#/audit?organisationId=${ORG_ID}`,
+      );
+      expect(callsTo(deps, "/v1/ops/audit/events")[0]!.body).toEqual({
+        organisationId: ORG_ID,
+        limit: 10,
+      });
+    });
+
+    it("says there are no operator actions yet, and offers Retry when they cannot be read", async () => {
+      const first = await openPage(stubDeps(routes(ok(detail([mary, john])))));
+      expect(
+        await screen.findByText("No operator actions on this organisation yet."),
+      ).not.toBeNull();
+      first.unmount();
+
+      const deps = stubDeps(
+        routes(ok(detail([mary, john])), adminMe, {
+          "POST /v1/ops/audit/events": [{ status: 500 }, ok({ events: [], nextCursor: null })],
+        }),
+      );
+      await openPage(deps);
+      const heading = await screen.findByRole("heading", {
+        level: 2,
+        name: "Recent operator actions",
+      });
+      const panel = within(heading.closest("section")!);
+      await panel.findByRole("alert");
+      fireEvent.click(panel.getByRole("button", { name: "Try again" }));
+      expect(
+        await panel.findByText("No operator actions on this organisation yet."),
+      ).not.toBeNull();
     });
 
     it("shows when the organisation was created, or that it is not recorded", async () => {

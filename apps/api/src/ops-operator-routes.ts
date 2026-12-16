@@ -375,6 +375,8 @@ export function opsOperatorRoutes(deps: OpsOperatorDeps, guard: OpsGuardDeps): G
           const page = await deps.checkout("identity", (sql) =>
             listOperatorEvents(sql, {
               subjectId: body.subjectId,
+              organisationId: body.organisationId,
+              action: body.action,
               includeRoutine: body.includeRoutine ?? false,
               cursor: body.cursor,
               limit: body.limit ?? DEFAULT_AUDIT_LIMIT,

@@ -362,6 +362,75 @@ describe("operator reads", () => {
       expect(loud.items).toHaveLength(3);
     });
 
+    it("filters by target organisation, newest first, with a cursor, and by action (sign-ins even with routine off)", async () => {
+      const u = await seedUser("orgfilter");
+      const orgA = newId();
+      const orgB = newId();
+      const at = (minutes: number) => new Date(NOW.getTime() - minutes * 60 * 1000);
+      const ids: string[] = [];
+      for (const [org, minutes] of [
+        [orgA, 50],
+        [orgB, 40],
+        [orgA, 30],
+        [orgA, 20],
+      ] as const) {
+        ids.push(
+          await identity.begin((tx) =>
+            appendOperatorEvent(tx, {
+              userId: u.userId,
+              action: "organisation_update",
+              targetOrganisationId: org,
+              now: at(minutes),
+            }),
+          ),
+        );
+      }
+      await addEvent({ userId: u.userId, action: "signed_in", at: at(10) });
+      await addEvent({ userId: u.userId, action: "sign_in_refused", at: at(5) });
+
+      const first = await listOperatorEvents(identity, {
+        organisationId: orgA,
+        includeRoutine: false,
+        limit: 2,
+        now: NOW,
+      });
+      expect(first.items.map((e) => e.id)).toEqual([ids[3], ids[2]]);
+      expect(first.nextCursor).not.toBeNull();
+      const second = await listOperatorEvents(identity, {
+        organisationId: orgA,
+        includeRoutine: false,
+        limit: 2,
+        cursor: first.nextCursor!,
+        now: NOW,
+      });
+      expect(second.items.map((e) => e.id)).toEqual([ids[0]]);
+      expect(second.nextCursor).toBeNull();
+      // A different organisation sees only its own.
+      const other = await listOperatorEvents(identity, {
+        organisationId: orgB,
+        includeRoutine: false,
+        limit: 10,
+        now: NOW,
+      });
+      expect(other.items.map((e) => e.id)).toEqual([ids[1]]);
+
+      const signIns = await listOperatorEvents(identity, {
+        action: "signed_in",
+        includeRoutine: false,
+        limit: 10,
+        now: NOW,
+      });
+      expect(signIns.items.map((e) => e.action)).toEqual(["signed_in"]);
+      const none = await listOperatorEvents(identity, {
+        organisationId: orgA,
+        action: "signed_in",
+        includeRoutine: false,
+        limit: 10,
+        now: NOW,
+      });
+      expect(none.items).toEqual([]);
+    });
+
     it("clamps a limit above 100 to 100", async () => {
       const u = await seedUser("clamp");
       for (let i = 0; i < 105; i++) {
