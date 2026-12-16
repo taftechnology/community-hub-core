@@ -515,6 +515,7 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   signed_out: "Signed out",
   second_factor_reset: "Second factor reset",
   setup_code_issue: "Set-up code issued",
+  enrolment_link_sent: "Enrolment link sent",
   community_create: "Community created",
   organisation_update: "Organisation updated",
   community_update: "Community updated",
