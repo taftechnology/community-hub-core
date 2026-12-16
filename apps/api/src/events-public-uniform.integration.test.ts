@@ -8,7 +8,7 @@ import {
   EVENT_FULL_MESSAGE,
   publicEventRsvpInvalid,
   publicEventRsvpRateLimited,
-  publicEventRsvpUnavailable,
+  publicEventRsvpResponse,
 } from "@community-hub/contracts/events-public";
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import {
@@ -17,7 +17,12 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
-import { createFormsRateLimiter, createOriginsRepository } from "@community-hub/forms";
+import { createLocalKmsPort } from "@community-hub/crypto/testing";
+import {
+  createFormsRateLimiter,
+  createOriginsRepository,
+  createSubmissionsRepository,
+} from "@community-hub/forms";
 import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -26,12 +31,15 @@ import {
   eventsPublicRoutes,
   type EventsPublicDeps,
 } from "./events-public-routes.js";
+import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
+import { createFormSealer } from "./forms-sealer.js";
 import { PUBLIC_EVENT_RSVP } from "./gate.js";
 import { TARGET_STEPS, limiterHash, unavailable } from "./public-submit-kit.js";
 import { startServer } from "./server.js";
 import {
   API_HOSTNAME,
   CLOCK,
+  arn,
   IP_SENTINEL,
   ORIGIN,
   OTHER_ORIGIN,
@@ -56,6 +64,7 @@ const roleUrl = (role: "app" | "platform") =>
 
 /** The limiter key the tests configure: built at run time, never a literal secret. */
 const LIMITER_KEY = new Uint8Array(32).fill(9);
+const kms = createLocalKmsPort();
 
 type Answer = { status: number; text: string; headers: Headers };
 
@@ -127,10 +136,18 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
       state.turnstileCalls += 1;
       return Promise.resolve(state.turnstile);
     },
+    sealer: createFormSealer({ kms: () => kms, keyArn: arn() }),
+    people: createEventRsvpPeoplePort({ kms, keyArn: arn() }),
+    kms: () => kms,
+    keyArn: arn(),
     ports: (sql) => ({
       limiter: createFormsRateLimiter({
         sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
         now: limiterNow,
+      }),
+      submissions: createSubmissionsRepository({
+        sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
+        clock: { now },
       }),
     }),
     tracer: {
@@ -245,6 +262,7 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
       entitlements: [
         ...(engagement ? [{ key: "module.engagement", limit: null }] : []),
         ...(forms ? [{ key: "module.forms", limit: null }] : []),
+        { key: "people.directory", limit: null },
       ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now: CLOCK });
@@ -255,6 +273,7 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     const scope = await newCommunity(orgId, label, origins, [
       ...(engagement ? ["module.engagement"] : []),
       ...(forms ? ["module.forms"] : []),
+      "people.directory",
     ]);
     return { scope, event: await seedEvent(scope) };
   }
@@ -398,20 +417,19 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     }
   });
 
-  it("writes nothing for any cause, and a good event is reached only by the stub", async () => {
+  it("writes nothing for any cause, and a good event is reached only by the write", async () => {
     const before = await writes(good.scope);
     for (const cause of causes) {
       await send(cause)();
     }
     expect(await writes(good.scope)).toEqual(before);
     // The positive control: an open event of a community with both modules passes every check, so
-    // the stub answers, and its answer is not a 404.
-    const reached = await post(bodyFor(good), { origin: ORIGIN });
-    expect(reached.status).toBe(503);
-    expect(publicEventRsvpUnavailable.parse(JSON.parse(reached.text))).toEqual({
-      error: "unavailable",
-    });
-    expect(await writes(good.scope)).toEqual(before);
+    // the write runs, and its answer is the one constant 200.
+    const fresh = await newWorld("fresh");
+    const reached = await post(bodyFor(fresh), { origin: ORIGIN });
+    expect(reached.status).toBe(200);
+    expect(publicEventRsvpResponse.parse(JSON.parse(reached.text))).toEqual({ ok: true });
+    expect((await writes(fresh.scope)).rsvps).toBe(1);
   });
 
   it("pin 5: an event of another community, or of another organisation, is a 404 with its own community as the control", async () => {
@@ -430,9 +448,9 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     // The same two events, each asked for in its own community, pass every check.
     expect(
       (await post(bodyFor({ scope: second, event: siblingEvent }), { origin: ORIGIN })).status,
-    ).toBe(503);
-    expect((await post(bodyFor(foreign), { origin: ORIGIN })).status).toBe(503);
-    expect((await post(bodyFor(mine), { origin: ORIGIN })).status).toBe(503);
+    ).toBe(200);
+    expect((await post(bodyFor(foreign), { origin: ORIGIN })).status).toBe(200);
+    expect((await post(bodyFor(mine), { origin: ORIGIN })).status).toBe(200);
   });
 
   it("pin 6: only a published event whose time has come, that has not ended and wants RSVPs, is open", async () => {
@@ -451,11 +469,11 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     expect(await tryEvent(await seedEvent(scope, { requireRsvp: false }))).toBe(404);
     // Open, at each boundary: published at this very instant, and ending on today's date in the
     // community's time zone (13:00 on 14 December in Sydney).
-    expect(await tryEvent(await seedEvent(scope, { publishAt: CLOCK }))).toBe(503);
+    expect(await tryEvent(await seedEvent(scope, { publishAt: CLOCK }))).toBe(200);
     expect(
       await tryEvent(await seedEvent(scope, { startDate: "2026-12-14", endDate: "2026-12-14" })),
-    ).toBe(503);
-    expect(await tryEvent(world.event)).toBe(503);
+    ).toBe(200);
+    expect(await tryEvent(world.event)).toBe(200);
   });
 
   it("runs the same ordered steps with the same statement counts for every cause, and for a good target", async () => {
@@ -474,22 +492,21 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     for (const { name, records } of outcomes) {
       expect(records, name).toEqual(reference);
     }
-    // A request that finds its event runs the very same steps (the stub's 503 follows).
+    // A request that finds its event runs the very same steps (the write follows).
     const found = await trace(() => post(bodyFor(good), { origin: ORIGIN }));
-    expect(found.answer.status).toBe(503);
+    expect(found.answer.status).toBe(200);
     expect(found.records).toEqual(reference);
   });
 
-  it("answers the stub and the missing-secret 503 with the very same bytes", async () => {
+  it("answers a request whose checks all passed with the constant 200, and a missing secret with the 503", async () => {
     const reached = await post(bodyFor(good), { origin: ORIGIN });
-    const expected = await unavailable().text();
-    expect(reached.status).toBe(503);
-    expect(reached.text).toBe(expected);
+    expect(reached.status).toBe(200);
+    expect(reached.text).toBe(JSON.stringify({ ok: true }));
     state.limiterKey = undefined;
     try {
       const missing = await post(bodyFor(good));
       expect(missing.status).toBe(503);
-      expect(missing.text).toBe(expected);
+      expect(missing.text).toBe(await unavailable().text());
     } finally {
       state.limiterKey = LIMITER_KEY;
     }
@@ -636,7 +653,7 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     expect((await post(bodyFor(world), { origin: ORIGIN })).status).toBe(429);
     // Another community of the same address has its own bucket.
     const other = await newWorld("limit2");
-    expect((await post(bodyFor(other), { origin: ORIGIN })).status).toBe(503);
+    expect((await post(bodyFor(other), { origin: ORIGIN })).status).toBe(200);
   });
 
   it("pin 52: the limit holds across letter cases of the community id, in one bucket", async () => {
@@ -663,7 +680,7 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     state.clock = () => new Date(CLOCK.getTime() + 60_000 * reads++);
     try {
       const answer = await post(bodyFor(world), { origin: ORIGIN });
-      expect(answer.status).toBe(503);
+      expect(answer.status).toBe(200);
       expect(reads).toBeGreaterThan(0);
       expect(logs.filter((l) => l.message === "entitlement_guard_failed")).toEqual([]);
     } finally {
@@ -683,7 +700,7 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     } finally {
       state.clock = () => CLOCK;
     }
-    expect((await post(bodyFor(world, { event: ends14 }), { origin: ORIGIN })).status).toBe(503);
+    expect((await post(bodyFor(world, { event: ends14 }), { origin: ORIGIN })).status).toBe(200);
   });
 
   it("pin 55: the limiter window is sixty seconds", async () => {
@@ -732,7 +749,7 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
   it("pin 45: the stored key is the keyed hash of the community and address, never the address or an unkeyed hash", async () => {
     const world = await newWorld("keyhash");
     const answer = await post(bodyFor(world), { origin: ORIGIN });
-    expect(answer.status).toBe(503);
+    expect(answer.status).toBe(200);
     const rows = await direct<{ key_hash: Buffer }[]>`
       select key_hash from app.public_rate_limits
       where org_id = ${world.scope.orgId}::uuid and community_id = ${world.scope.communityId}::uuid
@@ -760,7 +777,7 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     const unknownEvent = await post(bodyFor(withForms, { event: newId() }), { origin: ORIGIN });
     expect(refused.status).toBe(404);
     expect(seen(refused)).toEqual(seen(unknownEvent));
-    expect((await post(bodyFor(withForms), { origin: ORIGIN })).status).toBe(503);
+    expect((await post(bodyFor(withForms), { origin: ORIGIN })).status).toBe(200);
   });
 
   it("pin 43: a community with module.forms but without module.engagement gets the uniform 404", async () => {
@@ -786,7 +803,7 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     expect(b.status).toBe(404);
     expect(seen(a)).toEqual(seen(b));
     const control = await newWorld("only-ok");
-    expect((await post(bodyFor(control), { origin: ORIGIN })).status).toBe(503);
+    expect((await post(bodyFor(control), { origin: ORIGIN })).status).toBe(200);
   });
 
   it("pin 33: an Origin outside the community's website addresses is a 404, with the allowed one as the control", async () => {
@@ -801,10 +818,10 @@ describe("public event RSVP: checks before any write", { timeout: 120_000 }, () 
     expect(await writes(world.scope)).toEqual(before);
     // The control: the listed address passes, and its answer carries the CORS headers.
     const allowed = await post(bodyFor(world), { origin: ORIGIN });
-    expect(allowed.status).toBe(503);
+    expect(allowed.status).toBe(200);
     expect(allowed.headers.get("access-control-allow-origin")).toBe(ORIGIN);
     // No Origin at all (a server, an app) is not refused by the origin step.
-    expect((await post(bodyFor(world))).status).toBe(503);
+    expect((await post(bodyFor(world))).status).toBe(200);
   });
 
   // ---- Logs ----------------------------------------------------------------------------------

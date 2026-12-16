@@ -950,6 +950,33 @@ export type AddPublicRsvpResult =
   | { readonly kind: "added"; readonly rsvpId: string; readonly personId: string };
 
 /**
+ * Whether the event has room for one more RSVP of this status: under the RSVP limit and, for a
+ * status that takes a seat, under capacity. A declined status takes no seat. It reads the counts
+ * only, so every public caller (a child's enquiry and a visitor with no link included) can ask it
+ * before anything personal is looked at. Like `addPublicRsvpIn`, it needs `event` read with
+ * `forUpdate: true` in this transaction, or the counts can be stale.
+ */
+export async function publicRsvpHasRoomIn(
+  tx: AppTransaction,
+  scope: EventScope,
+  input: {
+    readonly event: OpenEvent;
+    readonly status: RsvpStatus;
+    readonly rsvpLimit: number;
+  },
+): Promise<boolean> {
+  assertScope(scope);
+  if (!inList(RSVP_STATUSES, input.status)) {
+    throw new EventsError("invalid_input");
+  }
+  const { event } = input;
+  const { stats, seatsTaken } = await readEventRsvpStats(tx, scope, event.id, event.capacity);
+  return !(
+    stats.total >= input.rsvpLimit || wouldExceedCapacity(event.capacity, seatsTaken, input.status)
+  );
+}
+
+/**
  * The public add, in the public order: capacity and the RSVP limit, then the contact callback,
  * then the duplicate check, then the insert (`source = 'public'`, no adding user). The staff add
  * answers a duplicate before capacity; this one does not, so a full event answers every visitor
@@ -975,10 +1002,12 @@ export async function addPublicRsvpIn(
     throw new EventsError("invalid_input");
   }
   const { event } = input;
-  const { stats, seatsTaken } = await readEventRsvpStats(tx, scope, event.id, event.capacity);
   if (
-    stats.total >= input.rsvpLimit ||
-    wouldExceedCapacity(event.capacity, seatsTaken, input.status)
+    !(await publicRsvpHasRoomIn(tx, scope, {
+      event,
+      status: input.status,
+      rsvpLimit: input.rsvpLimit,
+    }))
   ) {
     return { kind: "full" };
   }

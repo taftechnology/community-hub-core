@@ -36,6 +36,8 @@ defineAuditAction("engagement.event.deleted");
 defineAuditPurpose("engagement.event.deleted");
 defineAuditAction("engagement.event.rsvp_added");
 defineAuditPurpose("engagement.event.rsvp_added");
+defineAuditAction("engagement.event.rsvp_unlinked");
+defineAuditPurpose("engagement.event.rsvp_unlinked");
 defineAuditAction("engagement.event.rsvp_deleted");
 defineAuditPurpose("engagement.event.rsvp_deleted");
 defineAuditAction("engagement.event.rsvps_listed");
@@ -231,6 +233,7 @@ export {
   EVENT_LIFECYCLE_CASE_SQL,
   EVENT_STATUS_CASE_SQL,
   addPublicRsvpIn,
+  publicRsvpHasRoomIn,
   createEventsRepository,
   readEventTitlesIn,
   readOpenEventIn,

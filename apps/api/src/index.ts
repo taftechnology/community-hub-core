@@ -922,10 +922,23 @@ export function bindServices(
       },
       config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
       verifyTurnstile,
+      sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      people: createEventRsvpPeoplePort({
+        get kms() {
+          return shared.kms;
+        },
+        keyArn: shared.keyArn,
+      }),
+      kms: () => shared.kms,
+      keyArn: shared.keyArn,
       ports: (sql) => ({
         limiter: createFormsRateLimiter({
           sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
           now: shared.now,
+        }),
+        submissions: createSubmissionsRepository({
+          sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
+          clock: { now: shared.now },
         }),
       }),
     },
