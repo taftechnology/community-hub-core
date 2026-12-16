@@ -338,3 +338,17 @@ The reviewer agent reviews each task on the diff only. The independent check ran
 - 48: `readOpenEventIn` with `forUpdate` locks the event row (a `for update nowait` probe on a second connection gets `55P03`); weakening: ignore `forUpdate`.
 - 49: `readEventTitlesIn` is scoped in its own SQL, tested on the connection that bypasses RLS; weakening: drop `org_id`; separately, `community_id`.
 - 50: a person of a sibling community or another organisation is refused by `addPublicRsvpIn`, and nothing is written; weakening: skip the check.
+
+**A3 (2026-12-16, orchestrator, from the Task 5 review and the Task 6 brief): the limiter key, one clock per request, the wiring, and the contact hidden mid-request.**
+
+- The limiter hash lower-cases the community id inside `limiterHash` in the shared kit. Hashing it as typed let a caller pass the limit by changing letter case. The merged forms public routes share the helper, so this fixes them too; their answers do not change.
+- The target step reads the clock once per request, so the entitlement cache cannot expire between the two module checks.
+- On a repeat, the rollback covers the system form as well as the submission. Room is checked for every caller, children's RSVPs included, through an exported `publicRsvpHasRoomIn`. The contact callback answers `none` when the linked person is no longer a visible adult under the share lock.
+
+New pins:
+
+- 51 (T6): a contact hidden before the share lock gives an enquiry with no link, and not a 500; weakening: skip the visible-adult check in the callback.
+- 52 (T5): the limit holds across letter cases of the community id, on the RSVP route and the forms submit route; weakening: hash the id as typed.
+- 53 (T5): one clock read per target step; weakening: read the clock again for the `module.forms` check.
+- 54 (T5): `index.ts` wires the real verifier and the configured secrets into the RSVP route; weakening: an always-passing verifier; separately, constant secrets.
+- 55 (T5): the event rule uses `Australia/Sydney`, the limiter window is 60 seconds, and the 429 has the same headers for a known and an unknown event; three weakenings: UTC, a 1 second window, CORS only when the event is open.
