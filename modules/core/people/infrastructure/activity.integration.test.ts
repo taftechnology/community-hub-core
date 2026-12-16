@@ -297,7 +297,8 @@ describe("recordPersonActivity", () => {
         personId: adult,
         kind: "event_rsvp",
         actorUserId: null,
-        now: NOW,
+        // Later than the first line, so the order read back is real and not a tie broken by a random id.
+        now: new Date(NOW.getTime() + 1000),
         detail: { eventId, action: "removed", source: "staff" },
       });
       expect(removed).toBe(true);
