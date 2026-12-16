@@ -257,7 +257,7 @@ export interface DeleteRsvpInput {
   readonly eventId: string;
   readonly rsvpId: string;
   /** The staff user who removes the RSVP, for the Activity Logs line. */
-  readonly actorUserId?: string;
+  readonly actorUserId: string;
 }
 
 export interface DeletedRsvp {
@@ -938,6 +938,8 @@ export interface AddPublicRsvpInput {
   readonly rsvpLimit: number;
   readonly now: Date;
   readonly people: EventRsvpPeoplePort;
+  /** The id the people port takes as the reading actor (the system actor on the public route). */
+  readonly actorUserId: string;
   readonly contact: (tx: AppTransaction) => Promise<PublicRsvpContact>;
   /** Test hook: runs between the duplicate check and the insert. */
   readonly afterDuplicateCheck?: (tx: AppTransaction) => Promise<void>;
@@ -954,6 +956,15 @@ export type AddPublicRsvpResult =
  * then the duplicate check, then the insert (`source = 'public'`, no adding user). The staff add
  * answers a duplicate before capacity; this one does not, so a full event answers every visitor
  * the same. A declined status takes no seat. Only one writer holds the event lock at a time.
+ *
+ * The caller's duties:
+ * - `event` must come from `readOpenEventIn` with `forUpdate: true` in this same transaction. An
+ *   event read without the lock can be stale (capacity lowered since) and is not checked here.
+ * - Whatever the `contact` callback writes (a created contact, an enquiry) is not undone here on
+ *   `repeat` or `none`: the caller rolls it back (a savepoint) or never writes before the result.
+ * - The person the callback returns is checked here, through the people port (the check the staff
+ *   add makes): an adult of this organisation and community, else `not_found` is thrown and
+ *   nothing is written. A hidden contact and a minor are absent from the port's answer.
  */
 export async function addPublicRsvpIn(
   tx: AppTransaction,
@@ -978,6 +989,16 @@ export async function addPublicRsvpIn(
   }
   assertId(contact.personId);
   const personId = contact.personId.toLowerCase();
+  assertId(input.actorUserId);
+  const adults = await input.people.adultContacts(tx, {
+    personIds: [personId],
+    actorUserId: input.actorUserId,
+    withDetails: false,
+    lock: "share",
+  });
+  if (!adults.has(personId)) {
+    throw new EventsError("not_found");
+  }
   if ((await findRsvpId(tx, scope, event.id, personId)) !== null) {
     return { kind: "repeat" };
   }
@@ -1726,9 +1747,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
         assertScope(scope);
         assertId(input.eventId);
         assertId(input.rsvpId);
-        if (input.actorUserId !== undefined) {
-          assertId(input.actorUserId);
-        }
+        assertId(input.actorUserId);
         const at = now();
         return withAppTransaction(sql, scope, async (tx) => {
           const deleted = await tx<{ id: string; person_id: string; source: RsvpSource }[]>`
@@ -1748,7 +1767,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
             eventId: input.eventId,
             action: "removed",
             source: removed.source,
-            actorUserId: input.actorUserId ?? null,
+            actorUserId: input.actorUserId,
             now: at,
           });
           await hooks?.onCommitting?.(tx, removed.id);

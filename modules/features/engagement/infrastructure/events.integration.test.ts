@@ -789,7 +789,11 @@ describe("isolation and mismatched scope", () => {
       .addRsvp(ownScope, { eventId: copyOwn.id, personId: personOwn2, status: "pending" }, actorA)
       .catch((e) => e);
     expect(extraRsvp).toMatchObject({ code: "not_open" });
-    await repo.deleteRsvp(ownScope, { eventId: ownEvent.id, rsvpId: ownRsvp.id });
+    await repo.deleteRsvp(ownScope, {
+      eventId: ownEvent.id,
+      rsvpId: ownRsvp.id,
+      actorUserId: ACTOR_A,
+    });
     await repo.delete(ownScope, { id: copyOwn.id });
 
     // Cross-scope attempts from ownScope targeting foreignScope's rows
@@ -840,10 +844,18 @@ describe("isolation and mismatched scope", () => {
       ),
     ).rejects.toMatchObject({ code: "not_found" });
     await expect(
-      repo.deleteRsvp(ownScope, { eventId: foreignEvent.id, rsvpId: foreignRsvp.id }),
+      repo.deleteRsvp(ownScope, {
+        eventId: foreignEvent.id,
+        rsvpId: foreignRsvp.id,
+        actorUserId: ACTOR_A,
+      }),
     ).rejects.toMatchObject({ code: "not_found" });
     await expect(
-      repo.deleteRsvp(ownScope, { eventId: ownEvent.id, rsvpId: foreignRsvp.id }),
+      repo.deleteRsvp(ownScope, {
+        eventId: ownEvent.id,
+        rsvpId: foreignRsvp.id,
+        actorUserId: ACTOR_A,
+      }),
     ).rejects.toMatchObject({ code: "not_found" });
 
     // List and export never include foreign rows
@@ -889,7 +901,12 @@ describe("isolation and mismatched scope", () => {
       ).rsvps.map((r) => r.id),
     ).toEqual([rsvpOwn]);
 
-    const mismatches: { scope: Scope; eventId: string; rsvpId: string; version: Date }[] = [
+    const mismatches: {
+      scope: Scope;
+      eventId: string;
+      rsvpId: string;
+      version: Date;
+    }[] = [
       {
         scope: { orgId: a1.orgId, communityId: b1.communityId },
         eventId: otherOrg,
@@ -944,7 +961,9 @@ describe("isolation and mismatched scope", () => {
       await expect(
         unsafe.addRsvp(scope, { eventId, personId: pA1, status: "attending" }, actorA),
       ).rejects.toMatchObject({ code: "not_found" });
-      await expect(unsafe.deleteRsvp(scope, { eventId, rsvpId })).rejects.toMatchObject({
+      await expect(
+        unsafe.deleteRsvp(scope, { eventId, rsvpId, actorUserId: ACTOR_A }),
+      ).rejects.toMatchObject({
         code: "not_found",
       });
     }
@@ -1626,7 +1645,7 @@ describe("RSVPs: capacity, locking, duplicates, limit, contacts, report, and del
     expect(declined.status).toBe("declined");
 
     // Deleting a seat-taking RSVP frees a seat
-    await repo.deleteRsvp(a1, { eventId: capped.id, rsvpId: r1.id });
+    await repo.deleteRsvp(a1, { eventId: capped.id, rsvpId: r1.id, actorUserId: ACTOR_A });
     const added = await repo.addRsvp(
       a1,
       { eventId: capped.id, personId: p4, status: "attending" },
@@ -1792,7 +1811,7 @@ describe("RSVPs: capacity, locking, duplicates, limit, contacts, report, and del
 
     const page = await repo.listRsvps(a1, { eventId: ev, timeZone: SYDNEY, actorUserId: ACTOR_A });
     const victimId = page.rsvps[0]!.id;
-    await repo.deleteRsvp(a1, { eventId: ev, rsvpId: victimId });
+    await repo.deleteRsvp(a1, { eventId: ev, rsvpId: victimId, actorUserId: ACTOR_A });
 
     const added = await repo.addRsvp(
       a1,
@@ -1886,36 +1905,45 @@ describe("RSVPs: capacity, locking, duplicates, limit, contacts, report, and del
     );
 
     // Wrong event in the same community
-    await expect(repo.deleteRsvp(a1, { eventId: ev1.id, rsvpId: r2.id })).rejects.toMatchObject({
+    await expect(
+      repo.deleteRsvp(a1, { eventId: ev1.id, rsvpId: r2.id, actorUserId: ACTOR_A }),
+    ).rejects.toMatchObject({
       code: "not_found",
     });
     expect(await rawRsvp(r2.id)).toBeDefined();
 
     // Other community and other org
-    await expect(repo.deleteRsvp(a1, { eventId: evA2.id, rsvpId: rA2.id })).rejects.toMatchObject({
+    await expect(
+      repo.deleteRsvp(a1, { eventId: evA2.id, rsvpId: rA2.id, actorUserId: ACTOR_A }),
+    ).rejects.toMatchObject({
       code: "not_found",
     });
-    await expect(repo.deleteRsvp(a1, { eventId: evB1.id, rsvpId: rB1.id })).rejects.toMatchObject({
+    await expect(
+      repo.deleteRsvp(a1, { eventId: evB1.id, rsvpId: rB1.id, actorUserId: ACTOR_A }),
+    ).rejects.toMatchObject({
       code: "not_found",
     });
 
     // Mismatched pair on RLS-bypassing connection
     const unsafe = build(direct);
-    await expect(unsafe.deleteRsvp(a1, { eventId: evA2.id, rsvpId: rA2.id })).rejects.toMatchObject(
-      { code: "not_found" },
-    );
+    await expect(
+      unsafe.deleteRsvp(a1, { eventId: evA2.id, rsvpId: rA2.id, actorUserId: ACTOR_A }),
+    ).rejects.toMatchObject({ code: "not_found" });
     await expect(
       unsafe.deleteRsvp(
         { orgId: a1.orgId, communityId: b1.communityId },
-        { eventId: evB1.id, rsvpId: rB1.id },
+        { eventId: evB1.id, rsvpId: rB1.id, actorUserId: ACTOR_A },
       ),
     ).rejects.toMatchObject({ code: "not_found" });
     expect(await rawRsvp(rA2.id)).toBeDefined();
     expect(await rawRsvp(rB1.id)).toBeDefined();
 
     // Positive control deletes own RSVP
-    expect(await repo.deleteRsvp(a1, { eventId: ev1.id, rsvpId: r1.id })).toMatchObject({
+    expect(
+      await repo.deleteRsvp(a1, { eventId: ev1.id, rsvpId: r1.id, actorUserId: ACTOR_A }),
+    ).toEqual({
       deleted: 1,
+      personId: p1,
       source: "staff",
     });
     expect(await rawRsvp(r1.id)).toBeUndefined();
@@ -2279,7 +2307,11 @@ describe("hooks, usage, audit names, logs, and time", () => {
       repo.addRsvp(a1, { eventId: pub, personId: p1, status: "attending" }, actorA, noopRsvpHook),
     );
     await inRequest(() =>
-      repo.deleteRsvp(a1, { eventId: pub, rsvpId: rsvp.id }, noopRsvpDeleteHook),
+      repo.deleteRsvp(
+        a1,
+        { eventId: pub, rsvpId: rsvp.id, actorUserId: ACTOR_A },
+        noopRsvpDeleteHook,
+      ),
     );
     await inRequest(() => repo.delete(a1, { id: copy.id }, noopEventDeleteHook));
 
@@ -2338,7 +2370,11 @@ describe("hooks, usage, audit names, logs, and time", () => {
       actorA,
     );
     await expect(
-      repo.deleteRsvp(a1, { eventId: ev.id, rsvpId: rsvp.id }, failingRsvpDeleteHook()),
+      repo.deleteRsvp(
+        a1,
+        { eventId: ev.id, rsvpId: rsvp.id, actorUserId: ACTOR_A },
+        failingRsvpDeleteHook(),
+      ),
     ).rejects.toThrow("audit down");
     expect(await rawRsvp(rsvp.id)).toBeDefined();
 
@@ -2404,7 +2440,7 @@ describe("hooks, usage, audit names, logs, and time", () => {
       timeZone: SYDNEY,
       actorUserId: ACTOR_A,
     });
-    await repo.deleteRsvp(a1, { eventId: current.id, rsvpId: rsvp.id });
+    await repo.deleteRsvp(a1, { eventId: current.id, rsvpId: rsvp.id, actorUserId: ACTOR_A });
     await repo.unpublish(a1, {
       id: current.id,
       expectedUpdatedAt: current.updatedAt,
@@ -3016,6 +3052,7 @@ describe("public RSVP: the open-event read, the public add, RSVP activity and ti
         rsvpLimit: over.rsvpLimit ?? RSVP_LIMIT,
         now: clock,
         people: fakePeople,
+        actorUserId: ACTOR_B,
         contact: async () => {
           contactCalls += 1;
           return personId === null
@@ -3040,6 +3077,73 @@ describe("public RSVP: the open-event read, the public add, RSVP activity and ti
       order by created_at, id
     `;
   }
+
+  it("pin 48: readOpenEventIn with forUpdate holds the event row lock", async () => {
+    const ev = await seedEvent(a1, {});
+    const probeOutcome = async (forUpdate: boolean): Promise<string> =>
+      withAppTransaction(app, a1, async (tx) => {
+        await readOpenEventIn(tx, a1, {
+          eventId: ev,
+          now: clock,
+          timeZone: SYDNEY,
+          forUpdate,
+        });
+        try {
+          await probe.begin(async (t) => {
+            await t`select id from app.events where id = ${ev}::uuid for update nowait`;
+          });
+          return "locked-by-nobody";
+        } catch (error) {
+          return (error as { code?: string }).code ?? "unknown";
+        }
+      });
+
+    expect(await probeOutcome(true)).toBe("55P03");
+    // Without the flag the row is not locked
+    expect(await probeOutcome(false)).toBe("locked-by-nobody");
+  });
+
+  it("pin 49: readEventTitlesIn is scoped in its own SQL, on a connection that bypasses RLS", async () => {
+    const own = await seedEvent(a1, { title: "Own title" });
+    const otherCommunity = await seedEvent(a2, { title: "Other community title" });
+    const otherOrg = await seedEvent(b1, { title: "Other org title" });
+    const ids = [own, otherCommunity, otherOrg];
+
+    const titles = await withAppTransaction(direct, a1, (tx) => readEventTitlesIn(tx, a1, ids));
+    expect([...titles.entries()]).toEqual([[own, "Own title"]]);
+    // A mismatched pair: the organisation of one scope with the community of another
+    const mismatched = { orgId: a1.orgId, communityId: b1.communityId };
+    const none = await withAppTransaction(direct, mismatched, (tx) =>
+      readEventTitlesIn(tx, mismatched, ids),
+    );
+    expect(none.size).toBe(0);
+    // The sibling community sees only its own title
+    const second = await withAppTransaction(direct, a2, (tx) => readEventTitlesIn(tx, a2, ids));
+    expect([...second.entries()]).toEqual([[otherCommunity, "Other community title"]]);
+  });
+
+  it("pin 50: addPublicRsvpIn refuses a person of a sibling community or another organisation", async () => {
+    const ev = await seedEvent(a1, { capacity: null });
+    const sibling = await seedPerson(a2, { kind: "foreign" });
+    const foreign = await seedPerson(b1, { kind: "foreign" });
+    const minor = await seedPerson(a1, { kind: "minor" });
+    const hidden = await seedPerson(a1, { kind: "hidden" });
+    const adult = await seedPerson(a1);
+
+    for (const person of [sibling, foreign, minor, hidden]) {
+      await expect(addPublic(a1, ev, "attending", person)).rejects.toMatchObject({
+        code: "not_found",
+      });
+    }
+    expect(await rsvpRows(ev)).toHaveLength(0);
+    expect(fakePeople.activity).toEqual([]);
+    // The check runs on the person the callback returned, after capacity: a full event is still full
+    const full = await seedEvent(a1, { capacity: 1 });
+    await seedRsvp(a1, { eventId: full, personId: adult, status: "attending" });
+    expect((await addPublic(a1, full, "attending", sibling)).result).toEqual({ kind: "full" });
+    // positive control
+    expect((await addPublic(a1, ev, "attending", adult)).result).toMatchObject({ kind: "added" });
+  });
 
   it("pin 4: an event of another organisation is never found", async () => {
     const eventB = await seedEvent(b1, { title: "Org B event" });
