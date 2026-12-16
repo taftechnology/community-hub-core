@@ -70,6 +70,7 @@ import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes } from "./giving-donation-routes.js";
 import { givingSettingsRoutes } from "./giving-settings-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
+import { communityInfoRoutes } from "./community-info-routes.js";
 import { filesRoutes } from "./files-routes.js";
 import { enquiriesRoutes } from "./enquiries-routes.js";
 import { createFormSealer } from "./forms-sealer.js";
@@ -122,6 +123,8 @@ const NOTICE_EDITED_TITLE = "Edited by the guard test";
 const EVENT_ZONE = "Australia/Sydney";
 const EVENT_EDITED_TITLE = "Edited event by the guard test";
 
+// The community info save route builds the files service after the guard, which is unset here.
+const COMMUNITY_INFO_WRITE_ROUTE_KEYS = ["POST /v1/community-info/save"];
 const FILES_ROUTE_KEYS = ["POST /v1/files/uploads", "POST /v1/files/uploads/complete"];
 // The bulletin write routes also call S3 after the guard, so they are exercised up to the guard.
 const BULLETIN_WRITE_ROUTE_KEYS = [
@@ -2808,6 +2811,20 @@ describe("billing guard against a real database", () => {
           throw new Error("no S3 in this test");
         },
       }),
+      ...communityInfoRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        publicBaseUrl: "https://files.example.test",
+        log: () => undefined,
+        guardLog: () => undefined,
+        housekeepingLog: () => undefined,
+        ports: () => {
+          throw new Error("no S3 in this test");
+        },
+      }),
       // The notice routes never reach S3, so every one is exercised in full.
       ...noticeRoutes({
         checkout,
@@ -2989,6 +3006,7 @@ describe("billing guard against a real database", () => {
         .map((r) => `${r.method} ${r.pattern}`)
         .filter((key) => !FILES_ROUTE_KEYS.includes(key))
         .filter((key) => !BULLETIN_WRITE_ROUTE_KEYS.includes(key))
+        .filter((key) => !COMMUNITY_INFO_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !GIVING_PROVIDER_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !GIVING_DONATION_WRITE_ROUTE_KEYS.includes(key)),
     );
@@ -3116,6 +3134,34 @@ describe("billing guard against a real database", () => {
       expect(response.status, path).toBe(402);
       expect(await response.text(), path).toBe("");
     }
+  }, 30_000);
+
+  it("refuses the community info save route with 402 and an empty body in the read_only state, before the files service", async () => {
+    const setup = await createFreshSetup("read_only");
+    const response = await post(
+      "/v1/community-info/save",
+      {
+        communitySlug: setup.slug,
+        version: null,
+        siteTitle: "Guard parish",
+        siteDescription: null,
+        denomination: null,
+        missionStatement: null,
+        description: null,
+        physicalAddress: null,
+        mailingAddress: null,
+        phone: null,
+        emergencyPhone: null,
+        fax: null,
+        generalEmail: null,
+        website: null,
+        timeZone: "Australia/Sydney",
+        logoFileId: null,
+      },
+      setup.token,
+    );
+    expect(response.status).toBe(402);
+    expect(await response.text()).toBe("");
   }, 30_000);
 
   it("refuses the four bulletin write routes with 402 and an empty body in the read_only state, before any S3 call", async () => {

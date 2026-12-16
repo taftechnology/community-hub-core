@@ -71,12 +71,18 @@ async function failureOf(work: () => Promise<unknown>): Promise<{
 // A copy of the drizzle folder with the journal cut at `upTo` (inclusive).
 function journalFolder(upTo: number): string {
   const folder = mkdtempSync(path.join(tmpdir(), "hub-db-rsvp-0048-"));
+  copyUpTo(folder, upTo);
+  return folder;
+}
+
+// Copies the working tree's migrations into `folder` and cuts the journal at `upTo`, so a later
+// migration (0049 and on) is not applied by a test about 0048.
+function copyUpTo(folder: string, upTo: number): void {
   cpSync(DRIZZLE, folder, { recursive: true });
   const journalPath = path.join(folder, "meta/_journal.json");
   const journal = JSON.parse(readFileSync(journalPath, "utf8")) as Journal;
   journal.entries = journal.entries.filter((entry) => entry.idx <= upTo);
   writeFileSync(journalPath, JSON.stringify(journal, null, 2));
-  return folder;
 }
 
 async function seedScope(sql: Sql, scope: Scope): Promise<void> {
@@ -182,7 +188,7 @@ describe("public event RSVP migration 0048", () => {
 
     // Apply 0048 from the working tree. The migrator sets its own role, so leave the app role.
     await sql.unsafe("reset role");
-    cpSync(DRIZZLE, folder, { recursive: true });
+    copyUpTo(folder, 48);
     const report = await applyMigrations({ sql, folder, table: "__drizzle_migrations" });
     applied = report.applied;
   }, 180_000);
@@ -383,7 +389,7 @@ describe("public event RSVP migration 0048", () => {
         await guardSql.unsafe("reset role");
       };
 
-      cpSync(DRIZZLE, guardFolder, { recursive: true });
+      copyUpTo(guardFolder, 48);
       for (const [position, guardScope] of guardScopes.entries()) {
         await insertForm(guardSql, guardScope, { slug: SYSTEM_SLUG });
         await guardSql.unsafe("reset role");
