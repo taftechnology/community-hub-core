@@ -15,13 +15,13 @@ Sensitive: yes (donation totals; children's form submissions). Full spec and ful
 
 - **Q1. Stat figures.** Active events counts only events that are upcoming or on now, with the caption "N start this month". Donations are compared with the same point last week. Laravel's own calculations, which it never showed, are not copied: they count past events when none is upcoming, and compare a part week with a whole one.
 - **Q2. Reading donations.** The Dashboard may add up `payments` directly, joined to `donations` to leave out deleted gifts, limited to this week and last week and using the existing `payments_list_idx`. The sentence in architecture §12.2.1 that says dashboards never scan `donations` is amended in this PR. Rollups are built when volume needs them.
-- **Time zone.** "This week" and "this month" use Australia/Sydney until A10 stores a community time zone.
+- **Time zone.** "This week", "this month", "upcoming" and "live" use the community's saved time zone (A10, merged during this chunk). A community that has not saved one uses Australia/Sydney.
 
 **Decided by Adnan (chunk owner), 2026-12-17:**
 
 - **Q3.** There is no single dashboard route. Each module has its own small read and keeps its own permission check, so one failure cannot blank the page.
 - **Q4.** A card opens its record through router navigation state, so no new page addresses are added.
-- **Q5.** Every date rule on the Dashboard uses Australia/Sydney, including "upcoming" and "live". The Events and Notice Board lists use the viewer's own time zone, so for someone outside Sydney's zone the two can differ for a few hours around midnight. A10 removes the difference.
+- **Q5.** Every date rule on the Dashboard uses the community's saved time zone, or Australia/Sydney when none is saved, including "upcoming" and "live". The Donations page still filters by Australia/Sydney, so for a community saved in another zone its week can differ from the card's by a few hours; that is listed as a follow-up.
 - **Q6.** A child's row in New Enquiries shows only the words "Child's submission" and when it arrived. It shows no form title, reference or answer. This is the stricter reading of ADR 0035 point 4 and matches the approved Forms spec.
 
 ## Problem
@@ -61,7 +61,7 @@ Out:
 **Active events**
 
 - Counts events that are published, whose publish time has been reached, and whose end date is today or later. "On now" goes by date, not time of day.
-- Caption: "N start this month", counting only events already in that total whose start date falls in the current month. It can never be larger than the total.
+- Caption: "N start this month" ("1 starts this month" for one), counting only events already in that total whose start date falls in the current month. It can never be larger than the total.
 
 **Donations this week**
 

@@ -228,4 +228,14 @@ Files: `docs/roadmap.md`, `docs/work-split.md`, `architecture.md`, `AGENTS.md` (
 - A mixed event with no address shows "Online".
 - The second review and the task reviews apply every weakening in the table for themselves, rather than trusting the implementer's report.
 
+## Amendment A1 (2026-12-17): the community's time zone
+
+Main gained A10 Community Info while this chunk was open, and with it a per-community saved time zone. After Task 7 the branch merges `origin/main` (a merge commit), then one commit, `feat(admin): dashboard dates follow the community's time zone`, makes events and notices `recent(scope, timeZone)` and giving `week(scope, now, timeZone)` take the zone as a required argument. The routes pass the community's saved zone, or Australia/Sydney (Giving's zone for the week) when none is saved. An unknown zone name is refused. Contracts and the Donations page do not change.
+
+| #   | Setting                                      | Test                                                                                                                                  | Change that must break it                   |
+| --- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------- |
+| 33  | Recent events use the community's zone       | Perth community vs one with no saved zone: an event over in Sydney is still on in Perth, and the month turns by the community's clock | Pass Sydney; pass the zone unguarded        |
+| 34  | Recent notices use the community's zone      | A notice that has begun in Sydney but not yet in Perth is live only where no zone is saved                                            | Pass Sydney; pass the zone unguarded        |
+| 35  | The donations week uses the community's zone | A gift between Monday 00:00 Sydney and Monday 00:00 Perth is this week only where no zone is saved                                    | Pass Giving's zone; pass the zone unguarded |
+
 Models: Haiku implements, Opus reviews each task, Sonnet runs the independent checks and the second review.
