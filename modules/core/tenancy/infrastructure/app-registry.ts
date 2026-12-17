@@ -424,6 +424,16 @@ export async function setListing(
     ) {
       return { ok: false, error: "community_not_eligible" };
     }
+    // A stale save answers version_conflict before any go-live refusal, so the operator reloads
+    // instead of fixing a field of a listing that has already changed.
+    const current = await tx<{ version: number }[]>`
+      select version from platform.app_listings
+      where app_id = ${input.appId}::uuid and community_id = ${input.communityId}::uuid
+    `;
+    const existing = current[0];
+    if (existing !== undefined && existing.version !== input.version) {
+      return { ok: false, error: "version_conflict" };
+    }
     if (input.status === "live") {
       const refusal = goLiveRefusal({
         entitled: input.entitled,

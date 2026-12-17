@@ -366,6 +366,29 @@ describe("listings", () => {
     });
   });
 
+  it("a stale version of a listing going live is version_conflict, not a go-live refusal", async () => {
+    await rolledBack(async (tx, prefix) => {
+      const appId = await newApp(tx, prefix);
+      const communityId = await community(tx, prefix);
+      const saved = await setListing(tx, listing({ appId, communityId, status: "hidden" }));
+      expect(saved).toMatchObject({ ok: true, version: 1 });
+      await setListing(tx, listing({ appId, communityId, status: "hidden", version: 1 }));
+      expect(
+        await setListing(
+          tx,
+          listing({
+            appId,
+            communityId,
+            status: "live",
+            version: 1,
+            suburb: null,
+            entitled: false,
+          }),
+        ),
+      ).toEqual({ ok: false, error: "version_conflict" });
+    });
+  });
+
   it("draft and hidden listings need no entitlement, location or running community", async () => {
     await rolledBack(async (tx, prefix) => {
       const appId = await newApp(tx, prefix);
