@@ -57,6 +57,7 @@ export const SUPPORT_API_PATHS: ReadonlySet<string> = new Set([
   "/v1/engagement/notices/pin",
   "/v1/engagement/notices/unpin",
   "/v1/engagement/events/list",
+  "/v1/engagement/events/recent",
   "/v1/engagement/events/get",
   "/v1/engagement/events/view",
   "/v1/engagement/events/create",

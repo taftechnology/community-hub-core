@@ -53,6 +53,7 @@ export const SUPPORT_SESSION_ROUTES: ReadonlySet<string> = Object.freeze(
     "POST /v1/engagement/notices/unpin",
     // Events. Not the export, and none of the RSVP routes.
     "POST /v1/engagement/events/list",
+    "POST /v1/engagement/events/recent",
     "POST /v1/engagement/events/get",
     "POST /v1/engagement/events/view",
     "POST /v1/engagement/events/create",

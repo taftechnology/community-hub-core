@@ -8,6 +8,7 @@ import {
   eventDetail,
   eventsDeleteResponse,
   eventsListResponse,
+  eventsRecentResponse,
   eventRsvpsDeleteResponse,
   rsvpRow,
   rsvpsListResponse,
@@ -1855,5 +1856,85 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
     ]) {
       expect(dump).not.toContain(secret);
     }
+  });
+
+  // ---- the Dashboard read ----------------------------------------------------------------------
+
+  it("dash pin 3: recent events needs events.manage: a person holding every other engagement permission is refused with a denial row", async () => {
+    const { a, manager } = world;
+    const others = await holder(a, "ev_recent_others", [
+      "service_times.manage",
+      "bulletins.manage",
+      "notices.manage",
+      "notices.approve",
+    ]);
+    await createEvent(manager.accessToken, a.slug);
+    const denialsBefore = (await auditRows(a.orgId)).filter(
+      (r) => r.action === "engagement.permission.denied" && r.actor_id === others.userId,
+    ).length;
+
+    const denied = await post(`${BASE}/recent`, { communitySlug: a.slug }, others.accessToken);
+    expect(denied.status).toBe(403);
+    expect(denied.text).toBe("");
+    const denialsAfter = (await auditRows(a.orgId)).filter(
+      (r) => r.action === "engagement.permission.denied" && r.actor_id === others.userId,
+    ).length;
+    expect(denialsAfter).toBe(denialsBefore + 1);
+
+    const ok = await post(`${BASE}/recent`, { communitySlug: a.slug }, manager.accessToken);
+    expect(ok.status, ok.text).toBe(200);
+    const parsed = eventsRecentResponse.parse(json(ok));
+    expect(parsed.activeCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("dash pin 4: recent events needs the entitlement first: an unentitled, unpermitted person is refused as unentitled with no denial row", async () => {
+    const { n } = world;
+    const unpermitted = await holder(n, "ev_recent_n", ["people.view"]);
+    const auditBefore = (await auditRows(n.orgId)).length;
+
+    const res = await post(`${BASE}/recent`, { communitySlug: n.slug }, unpermitted.accessToken);
+    expect(res.status).toBe(403);
+    expect(res.text).toBe("");
+    expect((await auditRows(n.orgId)).slice(auditBefore)).toEqual([]);
+  });
+
+  it("dash pin 21: recent organiser reads the adult name for an adult link and Unknown for a minor link", async () => {
+    const e = await newOrg("recentorg", {
+      entitlements: ["module.engagement", "people.directory"],
+      stripeStatus: "active",
+      communities: 1,
+    });
+    const scope = e.scopes[0] as Scope;
+    const adultWriter = await holder(e, "ev_recent_adult", ["events.manage"]);
+    const minorWriter = await holder(e, "ev_recent_minor", ["events.manage"]);
+    const adultPerson = await makeAdult(
+      scope,
+      e.owner.userId,
+      ADULT_GIVEN,
+      ADULT_FAMILY,
+      null,
+      null,
+    );
+    const minorPerson = await makeMinor(scope, e.owner.userId);
+    for (const [user, person] of [
+      [adultWriter, adultPerson],
+      [minorWriter, minorPerson],
+    ] as const) {
+      await direct`
+        insert into app.user_links (id, org_id, community_id, user_id, person_id)
+        values (${newId()}::uuid, ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${user.userId}::uuid, ${person}::uuid)
+      `;
+    }
+    const adultEvent = await createEvent(adultWriter.accessToken, e.slug);
+    const minorEvent = await createEvent(minorWriter.accessToken, e.slug);
+
+    const read = await post(`${BASE}/recent`, { communitySlug: e.slug }, e.owner.accessToken);
+    expect(read.status, read.text).toBe(200);
+    const parsed = eventsRecentResponse.parse(json(read));
+    expect(parsed.events.find((r) => r.id === adultEvent.id)?.organiser).toBe(
+      `${ADULT_GIVEN} ${ADULT_FAMILY}`,
+    );
+    expect(parsed.events.find((r) => r.id === minorEvent.id)?.organiser).toBe("Unknown");
+    expect(read.text).not.toContain(MINOR_FAMILY);
   });
 });

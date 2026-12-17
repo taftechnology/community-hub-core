@@ -250,6 +250,8 @@ export {
   type EventList,
   type EventListQuery,
   type EventListRow,
+  type EventRecentList,
+  type EventRecentRow,
   type EventScope,
   type EventStats,
   type EventWriteHooks,

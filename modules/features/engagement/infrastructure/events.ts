@@ -49,6 +49,7 @@ import type { EventRsvpPeoplePort } from "./event-rsvp-people.js";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PAGE_MAX = 100_000;
 const CATEGORIES_LIST_MAX = 200;
+const EVENT_RECENT_LIMIT = 3;
 const DEFAULT_TIME_ZONE = "Australia/Sydney";
 
 /**
@@ -158,6 +159,26 @@ export interface EventList {
   readonly total: number;
   readonly stats: EventStats;
   readonly categories: string[];
+}
+
+/** One row of the Dashboard's recent events. The route turns `authorUserId` into an organiser name. */
+export interface EventRecentRow {
+  readonly id: string;
+  readonly title: string;
+  readonly lifecycle: EventLifecycle | null;
+  readonly startDate: string | null;
+  readonly startTime: string | null;
+  readonly locationType: EventLocationType;
+  readonly address: string | null;
+  readonly city: string | null;
+  readonly capacity: number | null;
+  readonly authorUserId: string;
+}
+
+export interface EventRecentList {
+  readonly activeCount: number;
+  readonly startingThisMonth: number;
+  readonly events: EventRecentRow[];
 }
 
 export interface EventFilters {
@@ -305,6 +326,19 @@ interface EventDbRow {
   author_user_id: string;
   created_at: Date;
   updated_at: Date;
+}
+
+interface EventRecentDbRow {
+  id: string;
+  title: string;
+  start_date: string | null;
+  start_time: string | null;
+  end_date: string | null;
+  location_type: EventLocationType;
+  address: string | null;
+  city: string | null;
+  capacity: number | null;
+  author_user_id: string;
 }
 
 interface RsvpDbRow {
@@ -526,6 +560,37 @@ function toDetail(row: EventDbRow, at: Date, today: string, counts: RsvpCounts):
     authorUserId: row.author_user_id,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+  };
+}
+
+/** The first day of this month and of the next, from a Sydney date string. */
+function monthBounds(today: string): { start: string; next: string } {
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextMonth = month === 12 ? 1 : month + 1;
+  return {
+    start: `${today.slice(0, 7)}-01`,
+    next: `${nextYear}-${String(nextMonth).padStart(2, "0")}-01`,
+  };
+}
+
+function toRecentRow(row: EventRecentDbRow, today: string): EventRecentRow {
+  return {
+    id: row.id,
+    title: row.title,
+    lifecycle: eventLifecycle(
+      { startDate: row.start_date, endDate: row.end_date },
+      "published",
+      today,
+    ),
+    startDate: row.start_date,
+    startTime: row.start_time,
+    locationType: row.location_type,
+    address: row.address,
+    city: row.city,
+    capacity: row.capacity,
+    authorUserId: row.author_user_id,
   };
 }
 
@@ -1193,6 +1258,65 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
     });
   }
 
+  /**
+   * The Dashboard's read. The active set is published events that end today or later, in Sydney.
+   * The count and the rows come from one transaction. The past fallback is used only when the
+   * active set is empty.
+   */
+  function recent(scope: EventScope): Promise<EventRecentList> {
+    return run("events.recent", {}, "read", async () => {
+      assertScope(scope);
+      const at = now();
+      const today = todayInZone(at, DEFAULT_TIME_ZONE);
+      const month = monthBounds(today);
+      return withAppTransaction(sql, scope, async (tx) => {
+        const counted = await tx<{ active: number; starting: number }[]>`
+          select
+            count(*)::int as active,
+            (count(*) filter (where e.start_date >= ${month.start}::date and e.start_date < ${month.next}::date))::int as starting
+          from app.events e cross join (select ${at}::timestamptz as now, ${today}::date as today) t
+          where e.org_id = ${scope.orgId}::uuid
+            and e.community_id = ${scope.communityId}::uuid
+            and ${tx.unsafe(EVENT_STATUS_CASE_SQL)} = 'published'
+            and e.end_date >= t.today
+        `;
+        const activeCount = counted[0]?.active ?? 0;
+        const startingThisMonth = counted[0]?.starting ?? 0;
+        const rows =
+          activeCount > 0
+            ? await tx<EventRecentDbRow[]>`
+                select e.id, e.title, e.start_date::text as start_date,
+                       to_char(e.start_time, 'HH24:MI') as start_time, e.end_date::text as end_date,
+                       e.location_type, e.address, e.city, e.capacity, e.author_user_id
+                from app.events e cross join (select ${at}::timestamptz as now, ${today}::date as today) t
+                where e.org_id = ${scope.orgId}::uuid
+                  and e.community_id = ${scope.communityId}::uuid
+                  and ${tx.unsafe(EVENT_STATUS_CASE_SQL)} = 'published'
+                  and e.end_date >= t.today
+                order by e.start_date asc, e.start_time asc nulls last, e.created_at asc, e.id asc
+                limit ${EVENT_RECENT_LIMIT}
+              `
+            : await tx<EventRecentDbRow[]>`
+                select e.id, e.title, e.start_date::text as start_date,
+                       to_char(e.start_time, 'HH24:MI') as start_time, e.end_date::text as end_date,
+                       e.location_type, e.address, e.city, e.capacity, e.author_user_id
+                from app.events e cross join (select ${at}::timestamptz as now, ${today}::date as today) t
+                where e.org_id = ${scope.orgId}::uuid
+                  and e.community_id = ${scope.communityId}::uuid
+                  and ${tx.unsafe(EVENT_STATUS_CASE_SQL)} = 'published'
+                  and e.end_date < t.today
+                order by e.start_date desc, e.start_time desc nulls first, e.created_at desc, e.id desc
+                limit ${EVENT_RECENT_LIMIT}
+              `;
+        return {
+          activeCount,
+          startingThisMonth,
+          events: rows.map((row) => toRecentRow(row, today)),
+        };
+      });
+    });
+  }
+
   function listForExport(scope: EventScope, query: EventFilters): Promise<EventCsvRow[]> {
     return run("events.export", {}, "read", async () => {
       assertScope(scope);
@@ -1838,6 +1962,7 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
 
   return {
     list,
+    recent,
     listForExport,
     get,
     view,

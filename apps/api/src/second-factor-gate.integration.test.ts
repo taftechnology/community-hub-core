@@ -964,6 +964,7 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/engagement/events/list",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, timeZone: "Australia/Sydney" } },
   ],
+  ["POST /v1/engagement/events/recent", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/engagement/events/get",
     {

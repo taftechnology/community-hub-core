@@ -116,6 +116,7 @@ const CREATE = {
 const ONE = { communitySlug: SLUG, timeZone: ZONE, id: ID };
 const BODIES: Record<string, unknown> = {
   list: { communitySlug: SLUG, timeZone: ZONE },
+  recent: { communitySlug: SLUG },
   get: ONE,
   view: ONE,
   export: { communitySlug: SLUG, timeZone: ZONE },
@@ -130,7 +131,7 @@ const BODIES: Record<string, unknown> = {
   "rsvps/delete": { communitySlug: SLUG, eventId: ID, rsvpId: RSVP_ID },
 };
 const NAMES = Object.keys(BODIES);
-const READS = ["list", "get", "view", "export", "rsvps/list", "rsvps/export"];
+const READS = ["list", "recent", "get", "view", "export", "rsvps/list", "rsvps/export"];
 const WRITES = [
   "create",
   "update",
@@ -264,6 +265,7 @@ function rsvpCsvRow(overrides: Record<string, unknown> = {}) {
 describe("event routes", () => {
   const events = {
     list: vi.fn(),
+    recent: vi.fn(),
     listForExport: vi.fn(),
     get: vi.fn(),
     view: vi.fn(),
@@ -382,6 +384,7 @@ describe("event routes", () => {
       categories: ["Community"],
     });
     events.listForExport.mockResolvedValue([eventCsvRow()]);
+    events.recent.mockResolvedValue({ activeCount: 0, startingThisMonth: 0, events: [] });
     events.get.mockResolvedValue(record());
     events.view.mockResolvedValue(record({ views: 2 }));
     events.create.mockImplementation(async (_s: unknown, _i: unknown, _a: unknown, h?: Hooks) =>
@@ -423,7 +426,7 @@ describe("event routes", () => {
     });
   });
 
-  it("registers the thirteen routes as tenant POSTs with read/write billing marks and no IDs in paths", () => {
+  it("registers the fourteen routes as tenant POSTs with read/write billing marks and no IDs in paths", () => {
     const routes = eventRoutes(makeDeps());
     expect(routes.map((r) => `${r.method} ${r.pattern}`).sort()).toEqual(
       NAMES.map((n) => `POST ${BASE}/${n}`).sort(),
@@ -685,6 +688,7 @@ describe("event routes", () => {
 
     const methodMap: Record<string, ReturnType<typeof vi.fn>> = {
       list: events.list,
+      recent: events.recent,
       get: events.get,
       view: events.view,
       export: events.listForExport,

@@ -752,6 +752,7 @@ describe("the routes an admin session may call", () => {
       "/v1/engagement/notices/pin": { timeZone: ZONE, id: newId() },
       "/v1/engagement/notices/unpin": { timeZone: ZONE, id: newId() },
       "/v1/engagement/events/list": { timeZone: ZONE },
+      "/v1/engagement/events/recent": {},
       "/v1/engagement/events/get": { timeZone: ZONE, id: newId() },
       "/v1/engagement/events/view": { timeZone: ZONE, id: newId() },
       "/v1/engagement/events/create": { timeZone: ZONE, title: "T", action: "draft" },
