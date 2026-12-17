@@ -76,6 +76,7 @@ INSERT INTO "platform"."mobile_apps" ("id", "key", "aliases", "name", "mode", "r
 --> statement-breakpoint
 -- The public directory reads the site title, description and logo key of communities that have a live listing, across organisations, from a route that has no tenant in scope.
 -- Like app.user_role_communities (migrations 0030 and 0049) it runs with the table owner's rights, raises when a tenant scope is set or the argument is null or too long, and returns only these four columns.
+-- It answers only for a community the directory would list: a live listing on an app of the community's region and type, and the community not suspended. These are the same rules as listLiveListings; the entitlement check stays in the app layer.
 CREATE FUNCTION app.app_directory_profiles(community_ids uuid[])
 RETURNS TABLE(community_id uuid, site_title text, site_description text, logo_public_key text)
 LANGUAGE plpgsql
@@ -104,8 +105,13 @@ BEGIN
     AND EXISTS (
       SELECT 1
       FROM platform.app_listings l
+      JOIN platform.mobile_apps a ON a.id = l.app_id
+      JOIN platform.communities c ON c.id = l.community_id
       WHERE l.community_id = p.community_id
         AND l.status = 'live'
+        AND c.suspended_at IS NULL
+        AND c.region = a.region
+        AND c.type_key = ANY (a.community_types)
     );
 END;
 $$;

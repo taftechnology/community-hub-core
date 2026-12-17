@@ -426,6 +426,20 @@ describe("app registry migration 0050", () => {
       );
     });
 
+    it("returns no row for a suspended community, even with a live listing", async () => {
+      const scope = await liveCommunity("Suspended Parish");
+      await sql`update platform.communities set suspended_at = now(), suspended_reason = 'other' where id = ${scope.communityId}`;
+      expect(await call([scope.communityId])).toEqual([]);
+    });
+
+    it("returns no row when the community's type is not one the app lists", async () => {
+      const scope = await liveCommunity("Other Type Parish");
+      await sql`insert into platform.community_types (key, label, default_vertical_pack, created_at)
+                values ('ar-other-type', 'Other type', 'faith-church', now()) on conflict do nothing`;
+      await sql`update platform.communities set type_key = 'ar-other-type' where id = ${scope.communityId}`;
+      expect(await call([scope.communityId])).toEqual([]);
+    });
+
     it("is a definer function owned by migrator with a pinned search_path", async () => {
       const [def] = await sql<{ prosecdef: boolean; owner: string; config: string[] }[]>`
         select p.prosecdef, pg_get_userbyid(p.proowner) as owner, p.proconfig as config
