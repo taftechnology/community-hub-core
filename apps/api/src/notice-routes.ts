@@ -363,6 +363,8 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       sql: NoticeSql;
       ports: NoticePorts;
       canApprove: boolean;
+      /** The community's saved time zone, or null before its first save. */
+      zone: string | null;
       audit: (
         tx: AppTransaction,
         action: string,
@@ -399,6 +401,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
           sql,
           ports: build(sql),
           canApprove: decision.canApprove,
+          zone,
           audit: (tx, action, targetIds, usage) =>
             record(tx, caller, context.pattern, scope.communityId, action, targetIds, usage),
         });
@@ -428,7 +431,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       noticesListBody,
       "either",
       false,
-      async ({ body, userId, scope, sql, ports }) => {
+      async ({ body, userId, scope, sql, ports, zone }) => {
         const result = await ports.notices.list(scope, {
           ...filtersOf(body),
           ...(body.page === undefined ? {} : { page: body.page }),
@@ -448,6 +451,7 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
           page: result.page,
           pageSize: result.pageSize,
           total: result.total,
+          timeZone: zone,
           stats: result.stats,
         };
         return Response.json(answer);

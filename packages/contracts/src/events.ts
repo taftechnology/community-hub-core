@@ -506,6 +506,8 @@ export const eventsListResponse = z
     page: z.number().int().min(1),
     pageSize: z.number().int().min(1),
     total: z.number().int().min(0),
+    /** The community's saved time zone, which dates and times are read in; null when none is saved. */
+    timeZone: z.string().nullable(),
     stats: z
       .object({
         total: z.number().int().min(0),

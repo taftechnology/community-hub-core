@@ -467,7 +467,7 @@ export function EnquiriesPage() {
   return (
     <div className="flex flex-col gap-4">
       <ScreenTitle>{TEXT.title}</ScreenTitle>
-      <ZoneNote communitySlug={communitySlug} />
+      <ZoneNote zone={data?.timeZone ?? null} />
 
       <div role="status" aria-live="polite" className="text-sm font-medium text-primary-ink">
         {message}

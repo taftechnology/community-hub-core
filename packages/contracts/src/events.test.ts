@@ -689,6 +689,7 @@ describe("event responses", () => {
       page: 1,
       pageSize: 25,
       total: 1,
+      timeZone: "Australia/Perth",
       stats: { total: 1, upcoming: 1, draft: 0, completed: 0 },
       categories: ["Community"],
     };

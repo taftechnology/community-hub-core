@@ -11,7 +11,10 @@ import type { Failure, IsCurrent, Outcome } from "./events-api";
 export type { Failure, IsCurrent, Outcome };
 
 export type EnquiryRow = EnquiriesListResponse["rows"][number];
-export type EnquiriesList = EnquiriesListResponse;
+/** The list as the screen reads it: an answer without a time zone is read as none saved. */
+export type EnquiriesList = Omit<EnquiriesListResponse, "timeZone"> & {
+  readonly timeZone?: string | null;
+};
 export type EnquiriesSummary = EnquiriesSummaryResponse;
 export type EnquiryDetail = EnquiriesGetResponse;
 export type EnquiryViewItem = EnquiryViewItemJson;
@@ -83,7 +86,8 @@ function isList(value: unknown): value is EnquiriesList {
     Array.isArray(value.rows) &&
     value.rows.every(isRow) &&
     isCount(value.total) &&
-    isNullableString(value.nextCursor)
+    isNullableString(value.nextCursor) &&
+    (value.timeZone === undefined || isNullableString(value.timeZone))
   );
 }
 

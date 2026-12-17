@@ -759,7 +759,7 @@ export function EventsPage() {
   return (
     <div className="flex flex-col gap-4">
       <ScreenTitle ref={titleRef}>{TEXT.title}</ScreenTitle>
-      <ZoneNote communitySlug={slug} />
+      <ZoneNote zone={data?.timeZone ?? null} />
 
       <div className="flex flex-wrap gap-2">
         {noEvents ? null : (

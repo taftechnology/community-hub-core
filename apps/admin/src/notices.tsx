@@ -749,7 +749,7 @@ export function NoticesPage() {
     <div className="flex flex-col gap-4">
       <ScreenTitle ref={titleRef}>{TEXT.title}</ScreenTitle>
       <p className="m-0 text-sm text-muted-foreground">{TEXT.subtitle}</p>
-      <ZoneNote communitySlug={communitySlug} />
+      <ZoneNote zone={data?.timeZone ?? null} />
 
       <div className="flex flex-wrap gap-2">
         {canManage && !pristineEmpty ? (

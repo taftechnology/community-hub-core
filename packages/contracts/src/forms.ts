@@ -368,6 +368,8 @@ export const enquiriesListResponse = z
     ),
     total: z.number().int().min(0),
     nextCursor: z.string().nullable(),
+    /** The community's saved time zone, which counts and dates are read in; null when none is saved. */
+    timeZone: z.string().nullable(),
   })
   .strict();
 export type EnquiriesListResponse = z.infer<typeof enquiriesListResponse>;

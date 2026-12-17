@@ -248,6 +248,8 @@ export interface EventsList {
   readonly page: number;
   readonly pageSize: number;
   readonly total: number;
+  /** The community's saved time zone; null or absent when none is saved. */
+  readonly timeZone?: string | null;
   readonly stats: EventStats;
   readonly categories: readonly string[];
 }
@@ -417,6 +419,9 @@ function isList(value: unknown): value is EventsList {
     typeof value.page === "number" &&
     typeof value.pageSize === "number" &&
     typeof value.total === "number" &&
+    (value.timeZone === undefined ||
+      value.timeZone === null ||
+      typeof value.timeZone === "string") &&
     isStats(value.stats) &&
     isStrings(value.categories)
   );

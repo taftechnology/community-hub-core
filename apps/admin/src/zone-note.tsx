@@ -1,37 +1,13 @@
-import { useEffect, useState } from "react";
-
-import { getCommunityInfo } from "./community-info-api";
-import { usePeopleAccess } from "./people-access";
-
 function browserZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
 
 /**
- * "Times in <zone>", shown on the Notice Board, Events and Enquiries screens when the community has
- * saved a time zone that differs from this browser's. It reads Community Info, which needs
- * settings.manage, so a person without it, or without a saved zone, sees nothing at all.
+ * "Times in <zone>", shown on the Notice Board, Events and Enquiries screens for every member of
+ * staff using them, when the community has saved a time zone that differs from this browser's.
+ * The zone comes from the screen's own list answer, so it needs no permission of its own.
  */
-export function ZoneNote({ communitySlug }: { communitySlug: string }) {
-  const { access } = usePeopleAccess();
-  const allowed = access.permissions["settings.manage"] === true;
-  const [zone, setZone] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!allowed) {
-      return undefined;
-    }
-    let current = true;
-    void getCommunityInfo(communitySlug).then((outcome) => {
-      if (current && outcome.kind === "ok" && outcome.data.profile !== null) {
-        setZone(outcome.data.profile.timeZone);
-      }
-    });
-    return () => {
-      current = false;
-    };
-  }, [allowed, communitySlug]);
-
+export function ZoneNote({ zone }: { zone: string | null }) {
   if (zone === null || zone === browserZone()) {
     return null;
   }

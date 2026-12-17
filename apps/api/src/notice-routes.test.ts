@@ -778,6 +778,28 @@ describe("notice routes", () => {
       );
     });
 
+    it("returns the zone it used in the list, or null when none is saved", async () => {
+      expect(
+        (
+          (await (await call("list", { communitySlug: SLUG, timeZone: ZONE })).json()) as {
+            timeZone: unknown;
+          }
+        ).timeZone,
+      ).toBeNull();
+      db.withAppTransaction.mockImplementation((_sql, _scope, callback) => {
+        const tx = vi.fn(async (strings: TemplateStringsArray) =>
+          strings.join("?").includes("community_profiles")
+            ? [{ site_title: "Synthetic", time_zone: "Australia/Perth" }]
+            : [],
+        );
+        return callback(tx as never);
+      });
+      const body = (await (await call("list", { communitySlug: SLUG, timeZone: ZONE })).json()) as {
+        timeZone: unknown;
+      };
+      expect(body.timeZone).toBe("Australia/Perth");
+    });
+
     it("view goes through repository view, which adds one view", async () => {
       const response = await call("view");
       expect(response.status).toBe(200);
