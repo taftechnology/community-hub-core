@@ -359,35 +359,35 @@ The steps are in [`docs/runbooks/ops-admin-sessions.md`](runbooks/ops-admin-sess
 
 ### 8. Mobile app listings
 
-**What operators can do (target).** Create and edit App Registry rows; attach community listings to an app; enforce entitlement prerequisites (`mobile.listing`, `mobile.whitelabel`).
+**Status.** Shipped as A10b (spec `docs/specs/2026-12-16-app-registry.md`, [ADR 0038](adr/0038-app-registry.md)).
 
-**What it replaces.** Manual platform-table writes.
+**What operators can do.** Create and edit App Registry rows (name, other names, bundle IDs, push app ID, community types, vertical, oldest supported version; the key and the mode cannot change); search for an eligible community and add it to an app as a draft; set a listing draft, live or hidden, featured, ordered, with a suburb, state, postcode, optional street address, coordinates and verified. Going live is refused in words when the community's plan lacks `mobile.listing`, when it is suspended, or when the suburb, state or coordinates are missing. A support operator reads everything and changes nothing.
 
-**Data.** App Registry tables ([`architecture.md`](../architecture.md) §13): app rows and listings on `platform`.
+**What it replaces.** Staff screens in the Website Control Panel, where every row was public.
 
-**Routes (Proposed).**
+**Data.** `platform.mobile_apps` and `platform.app_listings` ([`architecture.md`](../architecture.md) §13). Coordinates are stored to two decimal places, about a kilometre.
 
-- `GET /v1/ops/apps`
-- `POST /v1/ops/apps`
-- `PUT /v1/ops/apps/{appId}`
-- `PUT /v1/ops/apps/{appId}/listings/{communityId}`
+**Routes.** All `POST`, ids in the body, on the ops hostname.
 
-**Permissions (Proposed).**
+- `/v1/ops/apps/list`, `/v1/ops/apps/get`, `/v1/ops/apps/listings/list`, `/v1/ops/apps/listings/eligible` (view)
+- `/v1/ops/apps/create`, `/v1/ops/apps/update`, `/v1/ops/apps/listings/set` (manage)
 
-| Key               | **Proposed** role holders            |
+Errors: `community_not_eligible`, `entitlement_missing`, `community_suspended`, `location_required`, `unknown_community_type`, `alias_taken` (with the field), `version_conflict`.
+
+**Permissions.**
+
+| Key               | Role holders                         |
 | ----------------- | ------------------------------------ |
 | `ops.apps.view`   | `platform_admin`, `platform_support` |
 | `ops.apps.manage` | `platform_admin`                     |
 
-**Audit.** Every app or listing change.
+**Audit.** Each write records an operator event before it changes anything: `app_create`, `app_update` and `app_listing_set`. The event holds IDs and a ticket reference only (`target_app_id`, and the community for a listing), never a name, alias, suburb or coordinate. Every write needs a ticket reference. None needs a fresh passkey: this is directory metadata.
 
-**Sensitive?** No — directory metadata.
+**Sensitive?** No. Directory metadata with no personal data.
 
-**Depends on.** App Registry schema from Mobile App phase; entitlements keys on `main`.
+**Depends on.** Entitlement `mobile.listing`; Community Info (A10a) for the Site Title, description and logo.
 
-**Decided.** Operators create app rows and listings in the ops console; entitlement is necessary but **nothing appears in an app until an operator lists the community** ([`architecture.md`](../architecture.md) §13).
-
-**Open for the spec.** Store listing metadata fields; validation when entitlement missing; whitelabel versus directory apps.
+**Decided.** Operators create app rows and listings in the ops console; entitlement is necessary but **nothing appears in an app until an operator lists the community** ([`architecture.md`](../architecture.md) §13). White-label (`single`) apps are deferred until store accounts are decided.
 
 ---
 

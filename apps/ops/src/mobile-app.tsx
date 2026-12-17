@@ -194,7 +194,7 @@ export function MobileApp() {
           {appState.status === "missing" ? APP_NOT_FOUND_MESSAGE : APP_LOAD_ERROR_MESSAGE}
         </Alert>
         <p className="m-0 text-sm">
-          <Link to="/apps" className="underline-offset-4 hover:underline">
+          <Link to="/apps" className="underline underline-offset-4">
             {APP_BACK_LABEL}
           </Link>
         </p>
@@ -266,7 +266,7 @@ export function MobileApp() {
   return (
     <div className="flex flex-col gap-4">
       <p className="m-0 text-sm">
-        <Link to="/apps" className="underline-offset-4 hover:underline">
+        <Link to="/apps" className="underline underline-offset-4">
           {APP_BACK_LABEL}
         </Link>
       </p>
@@ -475,6 +475,11 @@ function ListingForm({
   const navigate = useNavigate();
   const { notice, say, noticeId, noticeRef } = useNotice();
   const l = editing.listing;
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  // The form opens below the table: move to it.
+  useEffect(() => {
+    headingRef.current?.focus();
+  }, []);
 
   const [status, setStatus] = useState<AppListingStatus>(l?.status ?? "draft");
   const [featured, setFeatured] = useState(l?.featured ?? false);
@@ -585,7 +590,11 @@ function ListingForm({
   };
 
   return (
-    <Panel title={`${LISTING_FORM_HEADING}: ${editing.communityName}`}>
+    <Panel
+      title={`${LISTING_FORM_HEADING}: ${editing.communityName}`}
+      headingRef={headingRef}
+      headingTabIndex={-1}
+    >
       <form noValidate onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3">
         <NoticeAlert notice={notice} noticeId={noticeId} noticeRef={noticeRef} />
         <dl className="m-0 grid grid-cols-[auto_1fr] gap-x-4 text-sm">

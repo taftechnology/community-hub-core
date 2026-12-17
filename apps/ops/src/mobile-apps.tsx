@@ -154,7 +154,7 @@ export function NewApp() {
   return (
     <div className="flex max-w-2xl flex-col gap-4">
       <p className="m-0 text-sm">
-        <Link to="/apps" className="underline-offset-4 hover:underline">
+        <Link to="/apps" className="underline underline-offset-4">
           {APP_BACK_LABEL}
         </Link>
       </p>
