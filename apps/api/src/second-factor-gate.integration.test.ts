@@ -811,6 +811,10 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
   ],
   ["POST /v1/engagement/bulletins/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
+    "POST /v1/engagement/bulletins/recent",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
+  [
     "POST /v1/engagement/bulletins/get",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
@@ -855,6 +859,7 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/engagement/bulletins/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, ids: [ZERO_UUID] } },
   ],
+  ["POST /v1/engagement/notices/recent", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/engagement/notices/list",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, timeZone: "Australia/Sydney" } },

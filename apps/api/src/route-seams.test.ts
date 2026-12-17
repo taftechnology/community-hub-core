@@ -66,10 +66,11 @@ describe("notice routes in the production table", () => {
       r.pattern.startsWith("/v1/engagement/notices/"),
     );
 
-  it("pin 71: the twelve notice routes are POST tenant routes, four reads and eight writes, as listed", () => {
+  it("pin 71: the thirteen notice routes are POST tenant routes, five reads and eight writes, as listed", () => {
     expect(noticeRoutes().map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`)).toEqual(
       [
         "POST /v1/engagement/notices/list tenant read",
+        "POST /v1/engagement/notices/recent tenant read",
         "POST /v1/engagement/notices/get tenant read",
         "POST /v1/engagement/notices/view tenant read",
         "POST /v1/engagement/notices/export tenant read",
@@ -87,7 +88,7 @@ describe("notice routes in the production table", () => {
 
   it("pin 72: no notice path carries an id, a name or a path parameter", () => {
     const routes = noticeRoutes();
-    expect(routes).toHaveLength(12);
+    expect(routes).toHaveLength(13);
     for (const route of routes) {
       expect(route.method, route.pattern).toBe("POST");
       expect(route.pattern, route.pattern).toMatch(/^\/v1\/engagement\/notices\/[a-z]+$/);

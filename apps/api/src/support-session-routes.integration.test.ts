@@ -700,6 +700,8 @@ describe("the routes an admin session may call", () => {
       },
       "/v1/files/uploads/complete": { uploadId: newId() },
       "/v1/engagement/bulletins/list": {},
+      "/v1/engagement/bulletins/recent": {},
+      "/v1/engagement/notices/recent": {},
       "/v1/engagement/bulletins/get": { id: newId() },
       "/v1/engagement/bulletins/view": { id: newId() },
       "/v1/engagement/bulletins/open": { id: newId() },

@@ -85,6 +85,7 @@ const SAVE = {
 };
 const BODIES: Record<string, unknown> = {
   list: { communitySlug: SLUG },
+  recent: { communitySlug: SLUG },
   get: { communitySlug: SLUG, id: ID },
   view: { communitySlug: SLUG, id: ID },
   open: { communitySlug: SLUG, id: ID },
@@ -157,6 +158,7 @@ async function listJson(response: Response): Promise<ListJson> {
 
 describe("bulletin routes", () => {
   const bulletins = {
+    recent: vi.fn(),
     list: vi.fn(),
     get: vi.fn(),
     view: vi.fn(),
@@ -244,6 +246,7 @@ describe("bulletin routes", () => {
     db.withAppTransaction.mockImplementation((_sql, _scope, callback) =>
       callback(Object.assign(async () => [] as unknown[], {}) as never),
     );
+    bulletins.recent.mockResolvedValue([]);
     bulletins.list.mockResolvedValue({
       bulletins: [record()],
       stats: { total: 1, published: 0, draft: 1, views: 1, downloads: 2 },
@@ -280,7 +283,7 @@ describe("bulletin routes", () => {
     });
   });
 
-  it("registers the nine routes, reads and writes marked as such, with no ID or slug in a path", () => {
+  it("registers the ten routes, reads and writes marked as such, with no ID or slug in a path", () => {
     const routes = bulletinRoutes(makeDeps());
     expect(routes.map((r) => `${r.method} ${r.pattern}`).sort()).toEqual(
       NAMES.map((n) => `POST ${BASE}/${n}`).sort(),
@@ -386,6 +389,96 @@ describe("bulletin routes", () => {
       expect(bulletins.setStatus).not.toHaveBeenCalled();
       expect(bulletins.duplicate).not.toHaveBeenCalled();
       expect(bulletins.deleteMany).not.toHaveBeenCalled();
+    });
+  });
+
+  describe("recent", () => {
+    const recentRow = {
+      id: ID,
+      title: SECRET_TITLE,
+      publishDate: "2026-12-06",
+      views: 3,
+      authorUserId: USER,
+    };
+
+    it("dash pin 8: recent bulletins needs bulletins.manage: a holder of notices.manage only is refused with a denial row", async () => {
+      access.holdsPermission.mockImplementation(
+        async (_tx: unknown, _user: string, permission: string) => permission === "notices.manage",
+      );
+      bulletins.recent.mockResolvedValue([recentRow]);
+      const response = await call("recent");
+      expect(response.status).toBe(403);
+      expect(await response.text()).toBe("");
+      expect(access.holdsPermission).toHaveBeenCalledWith(
+        expect.anything(),
+        USER,
+        "bulletins.manage",
+      );
+      expect(db.appendAuditEvent).toHaveBeenCalledWith(
+        expect.anything(),
+        expect.objectContaining({
+          action: "engagement.permission.denied",
+          purpose: "engagement.permission.denied",
+          actorId: USER,
+        }),
+      );
+      expect(bulletins.recent).not.toHaveBeenCalled();
+
+      access.holdsPermission.mockResolvedValue(true);
+      expect((await call("recent")).status).toBe(200);
+    });
+
+    it("dash pin 10: the recent read runs no housekeeping: drain, sweep and promote are never called", async () => {
+      bulletins.recent.mockResolvedValue([recentRow]);
+      const response = await call("recent");
+      expect(response.status).toBe(200);
+      expect(files.drainRemovals).not.toHaveBeenCalled();
+      expect(files.sweepStale).not.toHaveBeenCalled();
+      expect(bulletins.promoteDue).not.toHaveBeenCalled();
+      expect(housekeepingLog).not.toHaveBeenCalled();
+      expect(bulletins.recent).toHaveBeenCalledWith({ orgId: ORG, communityId: COMMUNITY });
+    });
+
+    it("returns the four dashboard fields with the author's name, and no body or author ID", async () => {
+      people.readLinkedContacts.mockResolvedValue(
+        new Map([["person-1", { minor: false, given: "Ada", family: "Testwoman", phone: null }]]),
+      );
+      db.withAppTransaction.mockImplementation((_sql, _scope, callback) => {
+        const tx = vi.fn(async () => [{ user_id: USER, person_id: "person-1" }]);
+        return callback(tx as never);
+      });
+      bulletins.recent.mockResolvedValue([recentRow]);
+      const response = await call("recent");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        bulletins: [
+          {
+            id: ID,
+            title: SECRET_TITLE,
+            publishDate: "2026-12-06",
+            views: 3,
+            author: "Ada Testwoman",
+          },
+        ],
+      });
+    });
+
+    it("shows Unknown for an unresolved author and for a minor", async () => {
+      bulletins.recent.mockResolvedValue([recentRow]);
+      db.withAppTransaction.mockImplementation((_sql, _scope, callback) => {
+        const tx = vi.fn(async () => [{ user_id: USER, person_id: "person-1" }]);
+        return callback(tx as never);
+      });
+      people.readLinkedContacts.mockResolvedValue(new Map([["person-1", { minor: true }]]));
+      const minor = (await (await call("recent")).json()) as {
+        bulletins: { author: string }[];
+      };
+      expect(minor.bulletins[0]?.author).toBe("Unknown");
+      people.readLinkedContacts.mockResolvedValue(new Map());
+      const none = (await (await call("recent")).json()) as {
+        bulletins: { author: string }[];
+      };
+      expect(none.bulletins[0]?.author).toBe("Unknown");
     });
   });
 

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   noticeDetail,
+  noticeRecentRow,
   noticeRow,
   noticesApproveBody,
   noticesCollectionItem,
@@ -14,6 +15,8 @@ import {
   noticesListBody,
   noticesListResponse,
   noticesPinBody,
+  noticesRecentBody,
+  noticesRecentResponse,
   noticesRejectBody,
   noticesUnpinBody,
   noticesUpdateBody,
@@ -351,5 +354,48 @@ describe("notice responses", () => {
     expect(noticesDeleteResponse.safeParse({ deleted: 100 }).success).toBe(true);
     expect(noticesDeleteResponse.safeParse({ deleted: 101 }).success).toBe(false);
     expect(noticesDeleteResponse.safeParse({ deleted: 1, extra: 1 }).success).toBe(false);
+  });
+});
+
+describe("dashboard recent notices contracts", () => {
+  const recentRow = {
+    id: ID,
+    title: "Parish picnic",
+    excerpt: "Bring a plate.",
+    createdAt: "2026-12-06T01:00:00.000Z",
+  };
+
+  it("the recent body is the community slug only, strict", () => {
+    expect(noticesRecentBody.safeParse({ communitySlug: "parish-au" }).success).toBe(true);
+    expect(noticesRecentBody.safeParse({}).success).toBe(false);
+    for (const field of ["timeZone", "orgId", "communityId", "extra"]) {
+      expect(
+        noticesRecentBody.safeParse({ communitySlug: "parish-au", [field]: "x" }).success,
+        field,
+      ).toBe(false);
+    }
+  });
+
+  it("a recent row has exactly the dashboard fields and refuses the body, the status and the pin", () => {
+    expect(noticeRecentRow.safeParse(recentRow).success).toBe(true);
+    for (const field of ["html", "bodyHtml", "status", "pinned", "authorUserId", "category"]) {
+      expect(noticeRecentRow.safeParse({ ...recentRow, [field]: "x" }).success, field).toBe(false);
+    }
+    expect(noticeRecentRow.safeParse({ ...recentRow, excerpt: "x".repeat(164) }).success).toBe(
+      false,
+    );
+  });
+
+  it("the recent response is strict and holds at most three notices", () => {
+    expect(noticesRecentResponse.safeParse({ notices: [recentRow] }).success).toBe(true);
+    expect(
+      noticesRecentResponse.safeParse({ notices: [recentRow, recentRow, recentRow] }).success,
+    ).toBe(true);
+    expect(
+      noticesRecentResponse.safeParse({
+        notices: [recentRow, recentRow, recentRow, recentRow],
+      }).success,
+    ).toBe(false);
+    expect(noticesRecentResponse.safeParse({ notices: [], extra: 1 }).success).toBe(false);
   });
 });

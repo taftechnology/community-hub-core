@@ -31,6 +31,7 @@ export const SUPPORT_SESSION_ROUTES: ReadonlySet<string> = Object.freeze(
     "POST /v1/files/uploads",
     "POST /v1/files/uploads/complete",
     "POST /v1/engagement/bulletins/list",
+    "POST /v1/engagement/bulletins/recent",
     "POST /v1/engagement/bulletins/get",
     "POST /v1/engagement/bulletins/view",
     "POST /v1/engagement/bulletins/open",
@@ -41,6 +42,7 @@ export const SUPPORT_SESSION_ROUTES: ReadonlySet<string> = Object.freeze(
     "POST /v1/engagement/bulletins/delete",
     // Notice Board. Not the export.
     "POST /v1/engagement/notices/list",
+    "POST /v1/engagement/notices/recent",
     "POST /v1/engagement/notices/get",
     "POST /v1/engagement/notices/view",
     "POST /v1/engagement/notices/create",

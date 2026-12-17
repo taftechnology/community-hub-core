@@ -136,6 +136,27 @@ export const bulletinsListResponse = z
   .strict();
 export type BulletinsListResponse = z.infer<typeof bulletinsListResponse>;
 
+/** The Dashboard's read: the community only. */
+export const bulletinsRecentBody = z.object({ communitySlug: slug }).strict();
+export type BulletinsRecentBody = z.infer<typeof bulletinsRecentBody>;
+
+export const bulletinRecentRow = z
+  .object({
+    id: uuid,
+    title: z.string(),
+    publishDate: isoDate,
+    views: z.number().int().min(0),
+    /** The name the Users & Roles list shows, or "Unknown". Filled in by the route. */
+    author: z.string(),
+  })
+  .strict();
+export type BulletinRecentRow = z.infer<typeof bulletinRecentRow>;
+
+export const bulletinsRecentResponse = z
+  .object({ bulletins: z.array(bulletinRecentRow).max(4) })
+  .strict();
+export type BulletinsRecentResponse = z.infer<typeof bulletinsRecentResponse>;
+
 export const bulletinDetail = bulletinRow
   .extend({
     html: z.string().nullable(),

@@ -51,9 +51,13 @@ beforeAll(async () => {
   }
 });
 
-function build(filesImpl: FilesService): BulletinsRepository {
+/** The repository on the app connection, or on the RLS-bypassing one for the mixed-pair pins. */
+function build(
+  filesImpl: FilesService,
+  conn: typeof app | typeof direct = app,
+): BulletinsRepository {
   return createBulletinsRepository({
-    sql: app,
+    sql: conn,
     files: filesImpl,
     publicBaseUrl: BASE_URL,
     now: () => clock,
@@ -753,5 +757,123 @@ describe("tenant isolation", () => {
     expect(await repo.deleteMany(scope, [theirs.id])).toBe(0);
     const still = await repo.get(other, theirs.id);
     expect(still).toMatchObject({ status: "published", views: 0, downloads: 0 });
+  });
+});
+
+describe("dashboard: recent bulletins read", () => {
+  let alien: Scope;
+
+  beforeEach(async () => {
+    alien = await createScope(platform);
+  });
+
+  afterEach(async () => {
+    await cleanScope(direct, alien);
+  });
+
+  async function publishedText(where: Scope, title: string): Promise<string> {
+    const saved = await repo.save(where, {
+      title,
+      kind: "text",
+      html: "<p>Published text.</p>",
+      status: "publish",
+      publishAt: null,
+      publishDate: null,
+      timeZone: ZONE,
+      actorUserId: AUTHOR,
+    });
+    return saved.id;
+  }
+
+  /** A published row written on the RLS-bypassing connection under any organisation and community. */
+  async function plantDirect(orgId: string, communityId: string, title: string): Promise<string> {
+    const id = newId();
+    await direct`
+      insert into app.bulletins (
+        org_id, community_id, id, title, kind, body_html, status, publish_date, views, downloads,
+        author_user_id, created_at, updated_at
+      ) values (
+        ${orgId}::uuid, ${communityId}::uuid, ${id}::uuid, ${title}, 'text', '<p>Planted.</p>',
+        'published', '2026-06-10'::date, 0, 0, ${AUTHOR}::uuid, ${clock}, ${clock}
+      )
+    `;
+    return id;
+  }
+
+  function ids(rows: { id: string }[]): string[] {
+    return rows.map((r) => r.id);
+  }
+
+  it("dash pin 7: recent bulletins stay in their organisation and community, even on a connection bypassing RLS", async () => {
+    // Four pairs: own (org, community), the same organisation's other community, another
+    // organisation's community, and the two mixed pairs planted on the direct connection.
+    const own = await publishedText(scope, "Own");
+    const sameOrgOtherCommunity = await publishedText(other, "Other community");
+    const otherOrg = await publishedText(alien, "Other organisation");
+    const mixedA = await plantDirect(scope.orgId, alien.communityId, "Mixed one");
+    const mixedB = await plantDirect(alien.orgId, scope.communityId, "Mixed two");
+
+    // Positive control: each scope reaches its own rows on either connection.
+    for (const sql of [app, direct]) {
+      expect(ids(await build(files, sql).recent(scope))).toEqual([own]);
+      expect(ids(await build(files, sql).recent(other))).toEqual([sameOrgOtherCommunity]);
+      expect(ids(await build(files, sql).recent(alien))).toEqual([otherOrg]);
+    }
+    const bypassing = build(files, direct);
+    const mixedScopeA = { orgId: scope.orgId, communityId: alien.communityId };
+    const mixedScopeB = { orgId: alien.orgId, communityId: scope.communityId };
+    expect(ids(await bypassing.recent(mixedScopeA))).toEqual([mixedA]);
+    expect(ids(await bypassing.recent(mixedScopeB))).toEqual([mixedB]);
+  });
+
+  it("dash pin 9: only stored published bulletins show, so a scheduled one whose time has come and a draft are left out", async () => {
+    const published = await publishedText(scope, "Published");
+    const due = await repo.save(scope, {
+      title: "Due",
+      kind: "text",
+      html: "<p>Due.</p>",
+      status: "publish",
+      publishAt: new Date(T0.getTime() + HOUR),
+      publishDate: "2026-06-10",
+      timeZone: ZONE,
+      actorUserId: AUTHOR,
+    });
+    expect(due.status).toBe("scheduled");
+    await repo.save(scope, {
+      title: "Draft",
+      kind: "text",
+      html: "<p>Draft.</p>",
+      status: "draft",
+      publishAt: null,
+      publishDate: null,
+      timeZone: ZONE,
+      actorUserId: AUTHOR,
+    });
+    clock = new Date(T0.getTime() + 2 * HOUR);
+
+    expect(ids(await repo.recent(scope))).toEqual([published]);
+    // The Dashboard read publishes nothing: the due row is still scheduled afterwards.
+    const stored = await direct<{ status: string }[]>`
+      select status from app.bulletins where id = ${due.id}::uuid
+    `;
+    expect(stored[0]?.status).toBe("scheduled");
+  });
+
+  it("lists the four newest published bulletins, newest created first, and an empty list when there are none", async () => {
+    expect(await repo.recent(scope)).toEqual([]);
+    const made: string[] = [];
+    for (const title of ["One", "Two", "Three", "Four", "Five"]) {
+      clock = new Date(clock.getTime() + 1000);
+      made.push(await publishedText(scope, title));
+    }
+    const rows = await repo.recent(scope);
+    expect(rows.map((r) => r.title)).toEqual(["Five", "Four", "Three", "Two"]);
+    expect(rows[0]).toEqual({
+      id: made[4],
+      title: "Five",
+      publishDate: "2026-06-10",
+      views: 0,
+      authorUserId: AUTHOR,
+    });
   });
 });

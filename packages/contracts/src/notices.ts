@@ -274,6 +274,27 @@ export const noticesListResponse = z
   .strict();
 export type NoticesListResponse = z.infer<typeof noticesListResponse>;
 
+/** The Dashboard's read: the community only. */
+export const noticesRecentBody = z.object({ communitySlug: slug }).strict();
+export type NoticesRecentBody = z.infer<typeof noticesRecentBody>;
+
+export const noticeRecentRow = z
+  .object({
+    id: uuid,
+    title: z.string(),
+    /** Plain text, never markup. */
+    excerpt: z.string().max(NOTICE_EXCERPT_MAX),
+    /** The instant, for "3 hours ago". */
+    createdAt: z.string(),
+  })
+  .strict();
+export type NoticeRecentRow = z.infer<typeof noticeRecentRow>;
+
+export const noticesRecentResponse = z
+  .object({ notices: z.array(noticeRecentRow).max(3) })
+  .strict();
+export type NoticesRecentResponse = z.infer<typeof noticesRecentResponse>;
+
 export const noticesDeleteResponse = z
   .object({ deleted: z.number().int().min(0).max(NOTICE_BULK_DELETE_MAX) })
   .strict();
