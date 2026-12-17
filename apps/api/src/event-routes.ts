@@ -10,6 +10,7 @@ import {
   eventsExportBody,
   eventsGetBody,
   eventsListBody,
+  eventsRecentBody,
   eventsUnpublishBody,
   eventsUpdateBody,
   eventsViewBody,
@@ -19,6 +20,7 @@ import {
   type EventsCreateBody,
   type EventsDeleteResponse,
   type EventsListResponse,
+  type EventsRecentResponse,
   type RsvpRow,
   type RsvpsListResponse,
 } from "@community-hub/contracts/events";
@@ -32,6 +34,7 @@ import {
   type EventDetail,
   type EventFilters,
   type EventListRow,
+  type EventRecentRow,
   type EventsRepository,
 } from "@community-hub/engagement";
 import { readSession } from "@community-hub/identity";
@@ -84,6 +87,7 @@ export type EventPorts = {
   events: Pick<
     EventsRepository,
     | "list"
+    | "recent"
     | "listForExport"
     | "get"
     | "view"
@@ -162,6 +166,24 @@ function toRow(record: EventListRow | EventDetail, organiser: string): EventRow 
     organiser,
     createdAt: record.createdAt.toISOString(),
     updatedAt: record.updatedAt.toISOString(),
+  };
+}
+
+function toRecentRow(
+  record: EventRecentRow,
+  organiser: string,
+): EventsRecentResponse["events"][number] {
+  return {
+    id: record.id,
+    title: record.title,
+    lifecycle: record.lifecycle,
+    startDate: record.startDate,
+    startTime: record.startTime,
+    locationType: record.locationType,
+    address: record.address,
+    city: record.city,
+    capacity: record.capacity,
+    organiser,
   };
 }
 
@@ -497,6 +519,33 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       },
     );
 
+  const recentEvents = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(
+      request,
+      context,
+      eventsRecentBody,
+      false,
+      async ({ userId, scope, sql, ports, zone }) => {
+        const result = await ports.events.recent(scope, zone ?? "Australia/Sydney");
+        const names = await withAppTransaction(sql, scope, (tx) =>
+          authorNames(
+            tx,
+            deps,
+            userId,
+            result.events.map((row) => row.authorUserId),
+          ),
+        );
+        const answer: EventsRecentResponse = {
+          activeCount: result.activeCount,
+          startingThisMonth: result.startingThisMonth,
+          events: result.events.map((row) =>
+            toRecentRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
+          ),
+        };
+        return Response.json(answer);
+      },
+    );
+
   const getOne = (request: Request, context: RouteContext): Promise<Response> =>
     handle(request, context, eventsGetBody, false, async ({ body, userId, scope, sql, ports }) => {
       const found = await ports.events.get(scope, { id: body.id, timeZone: body.timeZone });
@@ -749,6 +798,13 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
 
   return [
     { method: "POST", pattern: `${BASE}/list`, surface: "tenant", billing: "read", handle: list },
+    {
+      method: "POST",
+      pattern: `${BASE}/recent`,
+      surface: "tenant",
+      billing: "read",
+      handle: recentEvents,
+    },
     { method: "POST", pattern: `${BASE}/get`, surface: "tenant", billing: "read", handle: getOne },
     // `view` is marked read, as Notices and Bulletins mark theirs: it changes only the staff-only
     // counter and no event content, so it still answers, and counts, in a read-only or suspended

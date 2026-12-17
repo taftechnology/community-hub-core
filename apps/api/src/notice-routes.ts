@@ -6,6 +6,7 @@ import {
   noticesDuplicateBody,
   noticesExportBody,
   noticesGetBody,
+  noticesRecentBody,
   noticesListBody,
   noticesPinBody,
   noticesRejectBody,
@@ -17,6 +18,7 @@ import {
   type NoticesCreateBody,
   type NoticesDeleteResponse,
   type NoticesListResponse,
+  type NoticesRecentResponse,
 } from "@community-hub/contracts/notices";
 import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 import {
@@ -79,6 +81,7 @@ export type NoticePorts = {
   notices: Pick<
     NoticesRepository,
     | "list"
+    | "recent"
     | "listForExport"
     | "get"
     | "view"
@@ -458,6 +461,24 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
       },
     );
 
+  /**
+   * The Dashboard's read: the three newest live notices, with their excerpts and no body. Either
+   * notice permission, as the list takes. It writes nothing.
+   */
+  const recentNotices = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, noticesRecentBody, "either", false, async ({ scope, ports, zone }) => {
+      const rows = await ports.notices.recent(scope, zone ?? "Australia/Sydney");
+      const answer: NoticesRecentResponse = {
+        notices: rows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          excerpt: row.excerpt,
+          createdAt: row.createdAt.toISOString(),
+        })),
+      };
+      return Response.json(answer);
+    });
+
   const getOne = (request: Request, context: RouteContext): Promise<Response> =>
     handle(
       request,
@@ -681,6 +702,13 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
 
   return [
     { method: "POST", pattern: `${BASE}/list`, surface: "tenant", billing: "read", handle: list },
+    {
+      method: "POST",
+      pattern: `${BASE}/recent`,
+      surface: "tenant",
+      billing: "read",
+      handle: recentNotices,
+    },
     { method: "POST", pattern: `${BASE}/get`, surface: "tenant", billing: "read", handle: getOne },
     // `view` is marked read, as Bulletins marks its own: it changes only the staff-only counter
     // and no notice content, so it still answers, and counts, in a read-only or suspended

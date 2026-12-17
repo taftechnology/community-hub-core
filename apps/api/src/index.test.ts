@@ -930,7 +930,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(280);
+    expect(routes).toHaveLength(284);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -994,16 +994,19 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/households/emergency-contacts/read", "read"],
         ["POST /v1/engagement/service-times/get", "read"],
         ["POST /v1/engagement/bulletins/list", "read"],
+        ["POST /v1/engagement/bulletins/recent", "read"],
         ["POST /v1/engagement/bulletins/get", "read"],
         ["POST /v1/engagement/bulletins/view", "read"],
         ["POST /v1/engagement/bulletins/open", "read"],
         ["POST /v1/engagement/bulletins/download", "read"],
         ["POST /v1/community-info/get", "read"],
         ["POST /v1/engagement/notices/list", "read"],
+        ["POST /v1/engagement/notices/recent", "read"],
         ["POST /v1/engagement/notices/get", "read"],
         ["POST /v1/engagement/notices/view", "read"],
         ["POST /v1/engagement/notices/export", "read"],
         ["POST /v1/engagement/events/list", "read"],
+        ["POST /v1/engagement/events/recent", "read"],
         ["POST /v1/engagement/events/get", "read"],
         ["POST /v1/engagement/events/view", "read"],
         ["POST /v1/engagement/events/export", "read"],
@@ -1083,6 +1086,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/giving/donations/export", "read"],
         ["POST /v1/giving/recurring/cancel", "write"],
         ["POST /v1/giving/finance/get", "read"],
+        ["POST /v1/giving/finance/week", "read"],
         ["POST /v1/giving/settings/get", "read"],
         ["POST /v1/giving/settings/save", "write"],
         ["POST /v1/giving/settings/onboarding-link", "write"],

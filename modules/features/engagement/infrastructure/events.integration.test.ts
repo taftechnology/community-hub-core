@@ -3551,3 +3551,306 @@ describe("public RSVP: the open-event read, the public add, RSVP activity and ti
     expect(none.size).toBe(0);
   });
 });
+
+describe("dashboard: recent events read", () => {
+  async function plantDirect(
+    orgId: string,
+    communityId: string,
+    title: string,
+    dates: { startDate: string; endDate: string } = { startDate: TOMORROW, endDate: TOMORROW },
+  ): Promise<string> {
+    const id = newId();
+    await direct`
+      insert into app.events (
+        org_id, community_id, id, title, description, categories, tags,
+        start_date, start_time, end_date, end_time, location_type,
+        address, city, state, postcode, status, publish_at, views,
+        author_user_id, created_at, updated_at
+      ) values (
+        ${orgId}::uuid, ${communityId}::uuid, ${id}::uuid, ${title}, 'Planted event.',
+        array['Community']::text[], array[]::text[],
+        ${dates.startDate}::date, '10:00'::time, ${dates.endDate}::date, '12:00'::time,
+        'physical', '10 Main Rd', 'Sydney', 'NSW', '2000',
+        'published', ${EARLIER}, 0, ${ACTOR_A}::uuid, ${clock}, ${clock}
+      )
+    `;
+    return id;
+  }
+
+  const PAST = { startDate: shift(TODAY, -3), endDate: YESTERDAY };
+
+  function ids(rows: { id: string }[]): string[] {
+    return rows.map((r) => r.id);
+  }
+
+  it("dash pin 1: recent events stay in their organisation, even on a connection bypassing RLS", async () => {
+    const own = await seedEvent(a1, { title: "Own", startDate: TOMORROW, endDate: TOMORROW });
+    await seedEvent(a2, { title: "Other community", startDate: TOMORROW, endDate: TOMORROW });
+    await seedEvent(b1, { title: "Other organisation", startDate: TOMORROW, endDate: TOMORROW });
+    const wrongOrgRightCommunity = await plantDirect(
+      b1.orgId,
+      a1.communityId,
+      "Wrong organisation",
+    );
+
+    for (const sql of [app, direct]) {
+      // Positive control: the same call reaches its own row on either connection.
+      const own1 = await build(sql).recent(a1, SYDNEY);
+      expect(own1.activeCount).toBe(1);
+      expect(ids(own1.events)).toEqual([own]);
+    }
+    const bypassing = build(direct);
+    const mixed = await bypassing.recent({ orgId: b1.orgId, communityId: a1.communityId }, SYDNEY);
+    expect(mixed.activeCount).toBe(1);
+    expect(ids(mixed.events)).toEqual([wrongOrgRightCommunity]);
+  });
+
+  it("dash pin 2: recent events stay in their community, even on a connection bypassing RLS", async () => {
+    const own = await seedEvent(a1, { title: "Own", startDate: TOMORROW, endDate: TOMORROW });
+    const sameOrgOtherCommunity = await seedEvent(a2, {
+      title: "Other community",
+      startDate: TOMORROW,
+      endDate: TOMORROW,
+    });
+    await seedEvent(b1, { title: "Other organisation", startDate: TOMORROW, endDate: TOMORROW });
+    const rightOrgOtherCommunity = await plantDirect(a1.orgId, b1.communityId, "Wrong community");
+
+    const ownRead = await build(app).recent(a1, SYDNEY);
+    expect(ids(ownRead.events)).toEqual([own]);
+    expect(ids((await build(app).recent(a2, SYDNEY)).events)).toEqual([sameOrgOtherCommunity]);
+    const bypassing = build(direct);
+    const mixed = await bypassing.recent({ orgId: a1.orgId, communityId: b1.communityId }, SYDNEY);
+    expect(mixed.activeCount).toBe(1);
+    expect(ids(mixed.events)).toEqual([rightOrgOtherCommunity]);
+  });
+
+  it("dash pin 5: only published, due events count: drafts and scheduled rows are left out", async () => {
+    const live = await seedEvent(a1, { title: "Live", startDate: TOMORROW, endDate: TOMORROW });
+    await seedEvent(a1, {
+      title: "Draft",
+      status: "draft",
+      startDate: TOMORROW,
+      endDate: TOMORROW,
+    });
+    await seedEvent(a1, {
+      title: "Scheduled",
+      publishAt: LATER,
+      startDate: TOMORROW,
+      endDate: TOMORROW,
+    });
+
+    const read = await repo.recent(a1, SYDNEY);
+    expect(read.activeCount).toBe(1);
+    expect(ids(read.events)).toEqual([live]);
+  });
+
+  it("dash pin 6: the count, the month and the day are Sydney's: 00:30 on 1 January counts 31 December as ended", async () => {
+    // 2026-12-31T13:30Z is 00:30 on 1 January 2027 in Sydney.
+    clock = new Date("2026-12-31T13:30:00.000Z");
+    await seedEvent(a1, {
+      title: "Ended 31 December",
+      startDate: "2026-12-30",
+      endDate: "2026-12-31",
+    });
+    const startsSecond = await seedEvent(a1, {
+      title: "Starts 2 January",
+      startDate: "2027-01-02",
+      endDate: "2027-01-02",
+    });
+
+    const read = await repo.recent(a1, SYDNEY);
+    expect(read.activeCount).toBe(1);
+    expect(read.startingThisMonth).toBe(1);
+    expect(ids(read.events)).toEqual([startsSecond]);
+  });
+
+  it("an event ending today is active; one that started last month and ends tomorrow is active but not starting this month; one that ended earlier this month is neither", async () => {
+    const startedLastMonth = await seedEvent(a1, {
+      title: "Started last month",
+      startDate: shift(TODAY, -40),
+      endDate: TOMORROW,
+    });
+    const endsToday = await seedEvent(a1, {
+      title: "Ends today",
+      startDate: YESTERDAY,
+      endDate: TODAY,
+    });
+    await seedEvent(a1, {
+      title: "Ended earlier this month",
+      startDate: shift(TODAY, -9),
+      endDate: shift(TODAY, -8),
+    });
+
+    const read = await repo.recent(a1, SYDNEY);
+    expect(read.activeCount).toBe(2);
+    expect(read.startingThisMonth).toBe(1);
+    expect(read.startingThisMonth).toBeLessThanOrEqual(read.activeCount);
+    expect(ids(read.events)).toEqual([startedLastMonth, endsToday]);
+    expect(read.events[1]?.lifecycle).toBe("ongoing");
+    expect(read.events[0]?.authorUserId).toBe(ACTOR_A);
+  });
+
+  it("a null start time sorts after timed events on the same day", async () => {
+    const untimed = await seedEvent(a1, {
+      title: "Untimed",
+      startDate: TOMORROW,
+      endDate: TOMORROW,
+      startTime: null,
+    });
+    const timed = await seedEvent(a1, {
+      title: "Timed",
+      startDate: TOMORROW,
+      endDate: TOMORROW,
+      startTime: "09:00",
+    });
+
+    expect(ids((await repo.recent(a1, SYDNEY)).events)).toEqual([timed, untimed]);
+  });
+
+  it("a full tie falls back to id", async () => {
+    const first = newId();
+    const second = newId();
+    const [low, high] = [first, second].sort() as [string, string];
+    await seedEvent(a1, { id: high, title: "Higher id", startDate: TOMORROW, endDate: TOMORROW });
+    await seedEvent(a1, { id: low, title: "Lower id", startDate: TOMORROW, endDate: TOMORROW });
+
+    expect(ids((await repo.recent(a1, SYDNEY)).events)).toEqual([low, high]);
+  });
+
+  it("the past fallback is used only when the active set is empty: the three latest published past events, newest first", async () => {
+    const oldest = await seedEvent(a1, {
+      title: "Oldest",
+      startDate: shift(TODAY, -12),
+      endDate: shift(TODAY, -11),
+    });
+    const older = await seedEvent(a1, {
+      title: "Older",
+      startDate: shift(TODAY, -10),
+      endDate: shift(TODAY, -9),
+    });
+    const middle = await seedEvent(a1, {
+      title: "Middle",
+      startDate: shift(TODAY, -5),
+      endDate: shift(TODAY, -4),
+    });
+    const latest = await seedEvent(a1, {
+      title: "Latest",
+      startDate: shift(TODAY, -2),
+      endDate: YESTERDAY,
+    });
+    await seedEvent(a1, {
+      title: "Draft past",
+      status: "draft",
+      startDate: shift(TODAY, -1),
+      endDate: YESTERDAY,
+    });
+
+    const read = await repo.recent(a1, SYDNEY);
+    expect(read.activeCount).toBe(0);
+    expect(read.startingThisMonth).toBe(0);
+    expect(ids(read.events)).toEqual([latest, middle, older]);
+    expect(ids(read.events)).not.toContain(oldest);
+
+    await seedEvent(a1, { title: "Now", startDate: TODAY, endDate: TODAY });
+    const withActive = await repo.recent(a1, SYDNEY);
+    expect(withActive.activeCount).toBe(1);
+    expect(withActive.events.every((e) => e.lifecycle !== "completed")).toBe(true);
+  });
+
+  it("dash pin 1 (past): the past fallback stays in its organisation, even on a connection bypassing RLS", async () => {
+    const own = await seedEvent(a1, { title: "Own past", ...PAST });
+    await seedEvent(a2, { title: "Other community past", ...PAST });
+    await seedEvent(b1, { title: "Other organisation past", ...PAST });
+    const wrongOrgRightCommunity = await plantDirect(
+      b1.orgId,
+      a1.communityId,
+      "Wrong organisation past",
+      PAST,
+    );
+
+    for (const sql of [app, direct]) {
+      // Positive control: the same call reaches its own row on either connection.
+      const read = await build(sql).recent(a1, SYDNEY);
+      expect(read.activeCount).toBe(0);
+      expect(ids(read.events)).toEqual([own]);
+    }
+    const mixed = await build(direct).recent(
+      { orgId: b1.orgId, communityId: a1.communityId },
+      SYDNEY,
+    );
+    expect(mixed.activeCount).toBe(0);
+    expect(ids(mixed.events)).toEqual([wrongOrgRightCommunity]);
+  });
+
+  it("dash pin 2 (past): the past fallback stays in its community, even on a connection bypassing RLS", async () => {
+    const own = await seedEvent(a1, { title: "Own past", ...PAST });
+    const sameOrgOtherCommunity = await seedEvent(a2, { title: "Other community past", ...PAST });
+    await seedEvent(b1, { title: "Other organisation past", ...PAST });
+    const rightOrgOtherCommunity = await plantDirect(
+      a1.orgId,
+      b1.communityId,
+      "Wrong community past",
+      PAST,
+    );
+
+    expect(ids((await build(app).recent(a1, SYDNEY)).events)).toEqual([own]);
+    expect(ids((await build(app).recent(a2, SYDNEY)).events)).toEqual([sameOrgOtherCommunity]);
+    const mixed = await build(direct).recent(
+      { orgId: a1.orgId, communityId: b1.communityId },
+      SYDNEY,
+    );
+    expect(mixed.activeCount).toBe(0);
+    expect(ids(mixed.events)).toEqual([rightOrgOtherCommunity]);
+  });
+
+  it("dash pin 5 (past): a past scheduled event and a past draft are left out of the fallback", async () => {
+    const valid = await seedEvent(a1, { title: "Valid past", ...PAST });
+    await seedEvent(a1, { title: "Past scheduled", publishAt: LATER, ...PAST });
+    await seedEvent(a1, { title: "Past draft", status: "draft", ...PAST });
+
+    const read = await repo.recent(a1, SYDNEY);
+    expect(read.activeCount).toBe(0);
+    expect(ids(read.events)).toEqual([valid]);
+  });
+
+  it("in the past fallback an untimed event comes before a timed one on the same day", async () => {
+    const day = { startDate: shift(TODAY, -2), endDate: YESTERDAY };
+    const timed = await seedEvent(a1, { title: "Timed past", ...day, startTime: "09:00" });
+    const untimed = await seedEvent(a1, { title: "Untimed past", ...day, startTime: null });
+
+    const read = await repo.recent(a1, SYDNEY);
+    expect(read.activeCount).toBe(0);
+    expect(ids(read.events)).toEqual([untimed, timed]);
+  });
+
+  it("no events at all gives 0, 0 and an empty list", async () => {
+    expect(await repo.recent(a1, SYDNEY)).toEqual({
+      activeCount: 0,
+      startingThisMonth: 0,
+      events: [],
+    });
+  });
+
+  it("dash pin 39: recent events refuse an unknown zone", async () => {
+    await expect(repo.recent(a1, "Not/AZone")).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
+  it("dash pin 40: an event starting on the first of next month does not start this month", async () => {
+    // The clock is T0, 11 June 2026 in Sydney: 30 June starts this month and 1 July does not.
+    const lastDay = await seedEvent(a1, {
+      title: "Starts 30 June",
+      startDate: "2026-06-30",
+      endDate: "2026-06-30",
+    });
+    const firstOfNext = await seedEvent(a1, {
+      title: "Starts 1 July",
+      startDate: "2026-07-01",
+      endDate: "2026-07-01",
+    });
+
+    const read = await repo.recent(a1, SYDNEY);
+    expect(read.activeCount).toBe(2);
+    expect(read.startingThisMonth).toBe(1);
+    expect(ids(read.events)).toEqual([lastDay, firstOfNext]);
+  });
+});

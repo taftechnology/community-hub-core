@@ -49,6 +49,9 @@ const PAGE_MAX = 100_000;
  */
 const DEFAULT_PUBLIC_TIME_ZONE = "Australia/Sydney";
 
+/** How many notices the Dashboard's recent read returns. */
+const NOTICE_RECENT_LIMIT = 3;
+
 /**
  * The derived status as SQL, the same six rules in the same order as `noticeStatus`. It reads the
  * notices table as `n` and today's date as `t.today`:
@@ -144,6 +147,15 @@ export interface NoticeList {
   readonly stats: NoticeStats;
 }
 
+/** One row of the Dashboard's recent notices. The excerpt is made from the body; the body stays here. */
+export interface NoticeRecentRow {
+  readonly id: string;
+  readonly title: string;
+  /** Plain text of at most 163 characters. Never markup. */
+  readonly excerpt: string;
+  readonly createdAt: Date;
+}
+
 export interface NoticeFilters {
   /** The viewer's zone: it decides what "today" is. */
   readonly timeZone: string;
@@ -223,6 +235,13 @@ interface DbRow {
   created_at: Date;
   views: number;
   updated_at: Date;
+}
+
+interface RecentDbRow {
+  id: string;
+  title: string;
+  body_html: string;
+  created_at: Date;
 }
 
 const COLUMN_NAMES = [
@@ -525,6 +544,38 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
       });
       throw error;
     }
+  }
+
+  /**
+   * The Dashboard's read: the three newest notices that are live today in the community's zone, by
+   * creation. A pinned notice gets no priority here. Reads only; it writes nothing.
+   */
+  function recent(scope: NoticeScope, timeZone: string): Promise<NoticeRecentRow[]> {
+    return run("notices.recent", undefined, "read", async () => {
+      assertScope(scope);
+      assertZone(timeZone);
+      const today = todayInZone(now(), timeZone);
+      const rows = await withAppTransaction(
+        sql,
+        scope,
+        (tx) =>
+          tx<RecentDbRow[]>`
+            select n.id, n.title, n.body_html, n.created_at
+            from app.notices n cross join (select ${today}::date as today) t
+            where n.org_id = ${scope.orgId}::uuid
+              and n.community_id = ${scope.communityId}::uuid
+              and ${tx.unsafe(NOTICE_STATUS_CASE_SQL)} = 'live'
+            order by n.created_at desc, n.id desc
+            limit ${NOTICE_RECENT_LIMIT}
+          `,
+      );
+      return rows.map((row) => ({
+        id: row.id,
+        title: row.title,
+        excerpt: noticeExcerpt(row.body_html),
+        createdAt: row.created_at,
+      }));
+    });
   }
 
   function list(scope: NoticeScope, query: NoticeListQuery): Promise<NoticeList> {
@@ -1121,6 +1172,7 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
   }
 
   return {
+    recent,
     list,
     listForExport,
     get,

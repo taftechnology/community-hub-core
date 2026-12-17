@@ -93,6 +93,7 @@ POST /v1/engagement/service-times/save tenant write
 POST /v1/files/uploads tenant write
 POST /v1/files/uploads/complete tenant write
 POST /v1/engagement/bulletins/list tenant read
+POST /v1/engagement/bulletins/recent tenant read
 POST /v1/engagement/bulletins/get tenant read
 POST /v1/engagement/bulletins/view tenant read
 POST /v1/engagement/bulletins/open tenant read
@@ -104,6 +105,7 @@ POST /v1/engagement/bulletins/delete tenant write
 POST /v1/community-info/get tenant read
 POST /v1/community-info/save tenant write
 POST /v1/engagement/notices/list tenant read
+POST /v1/engagement/notices/recent tenant read
 POST /v1/engagement/notices/get tenant read
 POST /v1/engagement/notices/view tenant read
 POST /v1/engagement/notices/export tenant read
@@ -116,6 +118,7 @@ POST /v1/engagement/notices/reject tenant write
 POST /v1/engagement/notices/pin tenant write
 POST /v1/engagement/notices/unpin tenant write
 POST /v1/engagement/events/list tenant read
+POST /v1/engagement/events/recent tenant read
 POST /v1/engagement/events/get tenant read
 POST /v1/engagement/events/view tenant read
 POST /v1/engagement/events/export tenant read
@@ -141,6 +144,7 @@ POST /v1/giving/donations/delete tenant write
 POST /v1/giving/donations/export tenant read
 POST /v1/giving/recurring/cancel tenant write
 POST /v1/giving/finance/get tenant read
+POST /v1/giving/finance/week tenant read
 POST /v1/giving/settings/get tenant read
 POST /v1/giving/settings/save tenant write
 POST /v1/giving/settings/onboarding-link tenant write

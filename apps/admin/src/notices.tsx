@@ -56,6 +56,7 @@ import {
   unpinNotice,
   viewNotice,
 } from "./notices-api";
+import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 import { ZoneNote } from "./zone-note";
@@ -139,7 +140,7 @@ function plural(count: number): string {
 }
 
 export function NoticesPage() {
-  const { access } = usePeopleAccess();
+  const { access, loaded: accessLoaded } = usePeopleAccess();
   const { slug, version } = useCommunity();
   const entitled = access.entitlements["module.engagement"];
   const canManage = access.permissions["notices.manage"] === true;
@@ -341,6 +342,24 @@ export function NoticesPage() {
     setQueryState({ ...query, ...patch, key: communityKey });
   }
 
+  // A request from the Dashboard (navigation state) opens a notice, or starts a new one, once the
+  // community and its permissions are in and after the resets above. Opening needs either
+  // permission; starting a new notice needs notices.manage.
+  useOpenRequest({
+    ready: slug !== "" && accessLoaded !== false,
+    communityKey: slug === "" ? "" : communityKey,
+    act: (request: OpenRequest) => {
+      if (!canUse || (request.kind === "create" && !canManage)) {
+        return;
+      }
+      if (request.kind === "open") {
+        void openView(request.id);
+        return;
+      }
+      setMode({ kind: "form", editingId: null });
+    },
+  });
+
   if (!permitted) {
     return (
       <div className="flex flex-col gap-4">
@@ -490,11 +509,11 @@ export function NoticesPage() {
     reload();
   }
 
-  async function openView(row: NoticeRow) {
+  async function openView(id: string) {
     const isCurrent = guard("view");
     setProblem(null);
     setMessage(null);
-    const outcome = await viewNotice(communitySlug, row.id, isCurrent);
+    const outcome = await viewNotice(slug, id, isCurrent);
     if (outcome.kind === "stale") {
       return;
     }
@@ -612,7 +631,7 @@ export function NoticesPage() {
   }
 
   function menuFor(row: NoticeRow): DropdownMenuEntry[] {
-    const entries: DropdownMenuEntry[] = [{ label: "View", onSelect: () => void openView(row) }];
+    const entries: DropdownMenuEntry[] = [{ label: "View", onSelect: () => void openView(row.id) }];
     if (canManage) {
       entries.push(
         { label: "Edit", onSelect: () => setMode({ kind: "form", editingId: row.id }) },

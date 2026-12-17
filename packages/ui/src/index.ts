@@ -64,7 +64,7 @@ export {
 } from "./table.js";
 export { Tabs, type TabsProps } from "./tabs.js";
 export { Textarea, type TextareaProps } from "./textarea.js";
-export { TONE_KEYS, TONE_NAMES, type ToneKey } from "./tone.js";
+export { TONE_CLASSES, TONE_KEYS, TONE_NAMES, type ToneKey } from "./tone.js";
 export {
   THEME_STORAGE_KEY,
   applyTheme,

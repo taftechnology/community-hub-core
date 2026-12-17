@@ -102,6 +102,7 @@ const CREATE = {
 const ONE = { communitySlug: SLUG, timeZone: ZONE, id: ID };
 const BODIES: Record<string, unknown> = {
   list: { communitySlug: SLUG, timeZone: ZONE },
+  recent: { communitySlug: SLUG },
   get: ONE,
   view: ONE,
   export: { communitySlug: SLUG, timeZone: ZONE },
@@ -195,6 +196,7 @@ type ListJson = { notices: RowJson[]; stats: { total: number }; page: number; pa
 
 describe("notice routes", () => {
   const notices = {
+    recent: vi.fn(),
     list: vi.fn(),
     listForExport: vi.fn(),
     get: vi.fn(),
@@ -304,6 +306,7 @@ describe("notice routes", () => {
     db.withAppTransaction.mockImplementation((_sql, _scope, callback) =>
       callback(Object.assign(async () => [] as unknown[], {}) as never),
     );
+    notices.recent.mockResolvedValue([]);
     notices.list.mockResolvedValue({
       notices: [record()],
       page: 1,
@@ -347,7 +350,7 @@ describe("notice routes", () => {
     );
   });
 
-  it("registers the twelve routes, reads and writes marked as such, with no ID or slug in a path", () => {
+  it("registers the thirteen routes, reads and writes marked as such, with no ID or slug in a path", () => {
     const routes = noticeRoutes(makeDeps());
     expect(routes.map((r) => `${r.method} ${r.pattern}`).sort()).toEqual(
       NAMES.map((n) => `POST ${BASE}/${n}`).sort(),
@@ -661,6 +664,59 @@ describe("notice routes", () => {
     expect((await call("list", { communitySlug: SLUG, timeZone: ZONE, page: 1 })).status).toBe(200);
     expect((await call("reject")).status).toBe(200);
     expect((await call("delete")).status).toBe(200);
+  });
+
+  describe("recent", () => {
+    const recentRow = {
+      id: ID,
+      title: "Parish picnic",
+      excerpt: "Bring a plate.",
+      createdAt: new Date("2026-12-06T01:00:00.000Z"),
+    };
+
+    it("dash pin 12: recent notices accepts either permission and nothing else: manage only, approve only, and bulletins.manage with events.manage are judged", async () => {
+      notices.recent.mockResolvedValue([recentRow]);
+      // A holder of notices.manage only, and of notices.approve only, is answered.
+      grant(MANAGE);
+      expect((await call("recent")).status, "manage only").toBe(200);
+      grant(APPROVE);
+      expect((await call("recent")).status, "approve only").toBe(200);
+      grant(MANAGE, APPROVE);
+      expect((await call("recent")).status, "both").toBe(200);
+
+      // A holder of bulletins.manage and events.manage only is refused, with a denial row.
+      grant("bulletins.manage", "events.manage");
+      vi.mocked(db.appendAuditEvent).mockClear();
+      const denied = await call("recent");
+      expect(denied.status, "bulletins and events").toBe(403);
+      expect(await denied.text()).toBe("");
+      expect(auditActions()).toEqual(["engagement.permission.denied"]);
+
+      grant();
+      expect((await call("recent")).status, "neither").toBe(403);
+    });
+
+    it("returns the four dashboard fields and no status, pin or author ID", async () => {
+      grant(MANAGE);
+      notices.recent.mockResolvedValue([recentRow]);
+      const response = await call("recent");
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({
+        notices: [
+          {
+            id: ID,
+            title: "Parish picnic",
+            excerpt: "Bring a plate.",
+            createdAt: "2026-12-06T01:00:00.000Z",
+          },
+        ],
+      });
+      // No zone is saved in this test, so the route passes Sydney.
+      expect(notices.recent).toHaveBeenCalledWith(
+        { orgId: ORG, communityId: COMMUNITY },
+        "Australia/Sydney",
+      );
+    });
   });
 
   describe("list", () => {

@@ -26,6 +26,8 @@ import {
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const PURPOSE = "bulletin_pdf";
 export const BULK_DELETE_MAX = 100;
+/** How many bulletins the Dashboard's recent read returns. */
+const BULLETIN_RECENT_LIMIT = 4;
 
 /**
  * Runs inside the same transaction as the change, after the rows are written. If it throws, the
@@ -99,6 +101,15 @@ export interface BulletinList {
   readonly pendingRemovals: number;
 }
 
+/** One row of the Dashboard's recent bulletins. The route turns `authorUserId` into a name. */
+export interface BulletinRecentRow {
+  readonly id: string;
+  readonly title: string;
+  readonly publishDate: string;
+  readonly views: number;
+  readonly authorUserId: string;
+}
+
 export interface SaveBulletinInput {
   /** Omit to create. */
   readonly id?: string;
@@ -111,6 +122,14 @@ export interface SaveBulletinInput {
   readonly publishDate: string | null;
   readonly timeZone: string;
   readonly actorUserId: string;
+}
+
+interface RecentDbRow {
+  id: string;
+  title: string;
+  publish_date: string;
+  views: number;
+  author_user_id: string;
 }
 
 interface DbRow {
@@ -594,6 +613,36 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     return deleted;
   }
 
+  /**
+   * The Dashboard's read: the four newest bulletins stored as published, by creation. It publishes
+   * and removes nothing, so a scheduled bulletin shows only once the Bulletins screen or the public
+   * read has promoted it.
+   */
+  async function recent(scope: BulletinScope): Promise<BulletinRecentRow[]> {
+    assertScope(scope);
+    const rows = await withAppTransaction(
+      sql,
+      scope,
+      (tx) =>
+        tx<RecentDbRow[]>`
+        select id, title, publish_date::text as publish_date, views, author_user_id
+        from app.bulletins
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and status = 'published'
+        order by created_at desc, id desc
+        limit ${BULLETIN_RECENT_LIMIT}
+      `,
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      publishDate: row.publish_date,
+      views: row.views,
+      authorUserId: row.author_user_id,
+    }));
+  }
+
   async function list(scope: BulletinScope): Promise<BulletinList> {
     assertScope(scope);
     return withAppTransaction(sql, scope, async (tx) => {
@@ -806,6 +855,7 @@ export function createBulletinsRepository(deps: BulletinsRepositoryDeps) {
     setStatus,
     duplicate,
     deleteMany,
+    recent,
     list,
     get,
     view,

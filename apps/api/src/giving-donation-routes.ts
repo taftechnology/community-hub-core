@@ -6,23 +6,27 @@ import {
   givingDonationsRefundBody,
   givingDonationsResendBody,
   givingFinanceBody,
+  givingFinanceWeekBody,
   givingRecurringCancelBody,
   type GivingDonationDetail,
   type GivingDonationRow,
   type GivingDonationsExportBody,
   type GivingDonationsListResponse,
   type GivingFinanceResponse,
+  type GivingFinanceWeekResponse,
 } from "@community-hub/contracts/giving";
 import { withAppTransaction } from "@community-hub/db";
-import type {
-  DonationDetail,
-  DonationFilters,
-  DonationRow,
-  DonationsRepository,
-  FinanceRead,
-  FinanceRepository,
+import {
+  GIVING_TIME_ZONE,
+  type DonationDetail,
+  type DonationFilters,
+  type DonationRow,
+  type DonationsRepository,
+  type FinanceRead,
+  type FinanceRepository,
 } from "@community-hub/giving";
 
+import { storedZone } from "./community-zone.js";
 import type { GateRoute } from "./gate.js";
 import { givingKit, type GivingRouteDeps } from "./giving-route-kit.js";
 
@@ -51,7 +55,7 @@ export type GivingDonationPorts = {
     | "exportCsv"
     | "resendReceipt"
   >;
-  finance: Pick<FinanceRepository, "read">;
+  finance: Pick<FinanceRepository, "read" | "week">;
 };
 
 export type GivingDonationRouteDeps = GivingRouteDeps<GivingDonationPorts>;
@@ -295,6 +299,19 @@ export function givingDonationRoutes(deps: GivingDonationRouteDeps): GateRoute[]
       Response.json(toFinance(await ports.finance.read(scope))),
     );
 
+  const financeWeek: GateRoute["handle"] = (request, context) =>
+    handle(request, context, givingFinanceWeekBody, VIEW, async ({ scope, sql, ports }) => {
+      // The community's own zone, or the Giving zone until it saves one.
+      const zone = await storedZone(sql, scope);
+      const totals = await ports.finance.week(scope, deps.now(), zone ?? GIVING_TIME_ZONE);
+      // Exactly the two totals, so nothing else from the read can reach the answer.
+      const answer: GivingFinanceWeekResponse = {
+        thisWeekCents: totals.thisWeekCents,
+        lastWeekCents: totals.lastWeekCents,
+      };
+      return Response.json(answer);
+    });
+
   return [
     {
       method: "POST",
@@ -351,6 +368,13 @@ export function givingDonationRoutes(deps: GivingDonationRouteDeps): GateRoute[]
       surface: "tenant",
       billing: "read",
       handle: finance,
+    },
+    {
+      method: "POST",
+      pattern: "/v1/giving/finance/week",
+      surface: "tenant",
+      billing: "read",
+      handle: financeWeek,
     },
   ];
 }

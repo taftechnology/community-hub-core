@@ -6,9 +6,11 @@ import {
   bulletinsGetBody,
   bulletinsListBody,
   bulletinsOpenBody,
+  bulletinsRecentBody,
   bulletinsSaveBody,
   bulletinsSetStatusBody,
   bulletinsViewBody,
+  type BulletinsRecentResponse,
   type BulletinDetail,
   type BulletinRow,
   type BulletinsDeleteResponse,
@@ -64,6 +66,7 @@ export type BulletinPorts = {
   bulletins: Pick<
     BulletinsRepository,
     | "list"
+    | "recent"
     | "get"
     | "view"
     | "open"
@@ -397,6 +400,33 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
       return Response.json(body);
     });
 
+  /**
+   * The Dashboard's read. It runs no housekeeping: a read that publishes or removes anything would
+   * change what the Bulletins screen shows on its next load.
+   */
+  const recent = (request: Request, context: RouteContext): Promise<Response> =>
+    handle(request, context, bulletinsRecentBody, async ({ userId, scope, sql, ports }) => {
+      const rows = await ports.bulletins.recent(scope);
+      const names = await withAppTransaction(sql, scope, (tx) =>
+        authorNames(
+          tx,
+          deps,
+          userId,
+          rows.map((row) => row.authorUserId),
+        ),
+      );
+      const body: BulletinsRecentResponse = {
+        bulletins: rows.map((row) => ({
+          id: row.id,
+          title: row.title,
+          publishDate: row.publishDate,
+          views: row.views,
+          author: names.get(row.authorUserId) ?? UNKNOWN_AUTHOR,
+        })),
+      };
+      return Response.json(body);
+    });
+
   const getOne = (request: Request, context: RouteContext): Promise<Response> =>
     handle(request, context, bulletinsGetBody, async ({ body, userId, scope, sql, ports }) => {
       const found = await ports.bulletins.get(scope, body.id);
@@ -506,6 +536,13 @@ export function bulletinRoutes(deps: BulletinRouteDeps): GateRoute[] {
 
   return [
     { method: "POST", pattern: `${BASE}/list`, surface: "tenant", billing: "read", handle: list },
+    {
+      method: "POST",
+      pattern: `${BASE}/recent`,
+      surface: "tenant",
+      billing: "read",
+      handle: recent,
+    },
     { method: "POST", pattern: `${BASE}/get`, surface: "tenant", billing: "read", handle: getOne },
     {
       method: "POST",

@@ -1,4 +1,4 @@
-import { Button, Logo, Skeleton } from "@community-hub/ui";
+import { Logo, Skeleton } from "@community-hub/ui";
 import { type ReactNode, useEffect, useState, useSyncExternalStore } from "react";
 import { createBrowserRouter, Navigate, RouterProvider } from "react-router";
 
@@ -6,17 +6,16 @@ import { AcceptInvitation } from "./accept-invitation";
 import { BulletinsPage } from "./bulletins";
 import { BillingStatusProvider } from "./billing-status";
 import { CommunityProvider } from "./community";
+import { DashboardPage } from "./dashboard";
 import { readAccessToken } from "./directory";
 import { EnquiriesPage } from "./enquiries";
 import { EventsPage } from "./events";
 import { FormsScreen } from "./forms-screen";
 import { getInviteToken } from "./invite-token";
-import { labels } from "./labels";
 import { HelpSupportPage } from "./help-support";
 import { PeopleAccessProvider, usePeopleAccess } from "./people-access";
 import { ProfileSettingsPage } from "./profile-settings";
 import { type ShellPath, SHELL_PATHS } from "./routes";
-import { ScreenTitle } from "./screen-title";
 import { SecurityPage } from "./security";
 import { ShellLayout } from "./shell-layout";
 import { AllContactsPage } from "./all-contacts";
@@ -35,26 +34,6 @@ import { ModuleTogglesPage } from "./module-toggles";
 import { NoticesPage } from "./notices";
 import { ServiceTimesPage } from "./service-times";
 import { UsersRolesPage } from "./users-roles";
-
-function DashboardPage() {
-  const dashboard = labels[0];
-  if (dashboard === undefined) {
-    throw new Error("missing dashboard label");
-  }
-  return (
-    <>
-      <ScreenTitle>{dashboard}</ScreenTitle>
-      <Button
-        type="button"
-        onClick={() => {
-          window.location.reload();
-        }}
-      >
-        Refresh
-      </Button>
-    </>
-  );
-}
 
 function IndexPage() {
   // Decided once, when the screen mounts: the token is cleared after the final answer, and the

@@ -164,3 +164,15 @@ describe("the support actor", () => {
     }
   });
 });
+
+describe("the support-session route list", () => {
+  it("dash pin 38: the admin-session lists hold the three dashboard reads and nothing for enquiries or giving", () => {
+    for (const kind of ["events", "bulletins", "notices"]) {
+      expect(SUPPORT_SESSION_ROUTES.has(`POST /v1/engagement/${kind}/recent`), kind).toBe(true);
+    }
+    const forbidden = [...SUPPORT_SESSION_ROUTES].filter(
+      (route) => route.includes("/v1/enquiries/") || route.includes("/v1/giving/finance"),
+    );
+    expect(forbidden).toEqual([]);
+  });
+});

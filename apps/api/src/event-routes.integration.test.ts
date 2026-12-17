@@ -8,6 +8,7 @@ import {
   eventDetail,
   eventsDeleteResponse,
   eventsListResponse,
+  eventsRecentResponse,
   eventRsvpsDeleteResponse,
   rsvpRow,
   rsvpsListResponse,
@@ -1854,6 +1855,159 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
       SAM_PHONE.replaceAll(" ", ""),
     ]) {
       expect(dump).not.toContain(secret);
+    }
+  });
+
+  // ---- the Dashboard read ----------------------------------------------------------------------
+
+  it("dash pin 3: recent events needs events.manage: a person holding every other engagement permission is refused with a denial row", async () => {
+    const { a, manager } = world;
+    const others = await holder(a, "ev_recent_others", [
+      "service_times.manage",
+      "bulletins.manage",
+      "notices.manage",
+      "notices.approve",
+    ]);
+    const denialsBefore = (await auditRows(a.orgId)).filter(
+      (r) => r.action === "engagement.permission.denied" && r.actor_id === others.userId,
+    ).length;
+
+    const denied = await post(`${BASE}/recent`, { communitySlug: a.slug }, others.accessToken);
+    expect(denied.status).toBe(403);
+    expect(denied.text).toBe("");
+    const denialsAfter = (await auditRows(a.orgId)).filter(
+      (r) => r.action === "engagement.permission.denied" && r.actor_id === others.userId,
+    ).length;
+    expect(denialsAfter).toBe(denialsBefore + 1);
+
+    await createEvent(manager.accessToken, a.slug);
+    const ok = await post(`${BASE}/recent`, { communitySlug: a.slug }, manager.accessToken);
+    expect(ok.status, ok.text).toBe(200);
+    const parsed = eventsRecentResponse.parse(json(ok));
+    expect(parsed.activeCount).toBeGreaterThanOrEqual(1);
+  });
+
+  it("dash pin 4: recent events needs the entitlement first: an unentitled, unpermitted person is refused as unentitled with no denial row", async () => {
+    const { n } = world;
+    const unpermitted = await holder(n, "ev_recent_n", ["people.view"]);
+    const auditBefore = (await auditRows(n.orgId)).length;
+
+    const res = await post(`${BASE}/recent`, { communitySlug: n.slug }, unpermitted.accessToken);
+    expect(res.status).toBe(403);
+    expect(res.text).toBe("");
+    expect((await auditRows(n.orgId)).slice(auditBefore)).toEqual([]);
+  });
+
+  it("dash pin 21: recent organiser reads the adult name for an adult link and Unknown for a minor link", async () => {
+    const e = await newOrg("recentorg", {
+      entitlements: ["module.engagement", "people.directory"],
+      stripeStatus: "active",
+      communities: 1,
+    });
+    const scope = e.scopes[0] as Scope;
+    const adultWriter = await holder(e, "ev_recent_adult", ["events.manage"]);
+    const minorWriter = await holder(e, "ev_recent_minor", ["events.manage"]);
+    const adultPerson = await makeAdult(
+      scope,
+      e.owner.userId,
+      ADULT_GIVEN,
+      ADULT_FAMILY,
+      null,
+      null,
+    );
+    const minorPerson = await makeMinor(scope, e.owner.userId);
+    for (const [user, person] of [
+      [adultWriter, adultPerson],
+      [minorWriter, minorPerson],
+    ] as const) {
+      await direct`
+        insert into app.user_links (id, org_id, community_id, user_id, person_id)
+        values (${newId()}::uuid, ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${user.userId}::uuid, ${person}::uuid)
+      `;
+    }
+    const adultEvent = await createEvent(adultWriter.accessToken, e.slug);
+    const minorEvent = await createEvent(minorWriter.accessToken, e.slug);
+
+    const read = await post(`${BASE}/recent`, { communitySlug: e.slug }, e.owner.accessToken);
+    expect(read.status, read.text).toBe(200);
+    const parsed = eventsRecentResponse.parse(json(read));
+    expect(parsed.events.find((r) => r.id === adultEvent.id)?.organiser).toBe(
+      `${ADULT_GIVEN} ${ADULT_FAMILY}`,
+    );
+    expect(parsed.events.find((r) => r.id === minorEvent.id)?.organiser).toBe("Unknown");
+    expect(read.text).not.toContain(MINOR_FAMILY);
+  });
+
+  it("dash pin 33: recent events reads the community's own zone: an event over in Sydney is still on in Perth, and the month turns by the community's clock", async () => {
+    // 14:00 UTC on 12 December 2026 is 13 December in Sydney and 12 December in Perth. 14:00 UTC on
+    // 31 December is 1 January in Sydney and 31 December in Perth.
+    const z = await newOrg("zoneperth", {
+      entitlements: ["module.engagement", "people.directory"],
+      stripeStatus: "active",
+      communities: 2,
+    });
+    const perth = z.scopes[0] as Scope;
+    await direct`
+      insert into app.community_profiles
+        (org_id, community_id, site_title, time_zone, version, updated_at, updated_by_user_id)
+      values
+        (${perth.orgId}::uuid, ${perth.communityId}::uuid, 'Synthetic Perth', 'Australia/Perth', 1, ${CLOCK}, ${z.owner.userId}::uuid)
+    `;
+    const over = {
+      startDate: "2026-12-12",
+      endDate: "2026-12-12",
+      startTime: "08:00",
+      endTime: "09:00",
+    };
+    const newYear = {
+      startDate: "2027-01-01",
+      endDate: "2027-01-01",
+      startTime: "08:00",
+      endTime: "09:00",
+    };
+    const perthOver = await createEvent(z.owner.accessToken, z.slug, over);
+    const perthNewYear = await createEvent(z.owner.accessToken, z.slug, newYear);
+    await createEvent(z.owner.accessToken, z.slug2, over);
+    const noneNewYear = await createEvent(z.owner.accessToken, z.slug2, newYear);
+    // The owner signs in again at each instant read: a session from CLOCK would have expired.
+    const ownerEmail = `evt-owner-zoneperth-${z.tag}@example.test`;
+    // One sign-in per instant: a second one at the same time would reuse its one-time code.
+    const tokenAt = new Map<number, string>();
+    const read = async (at: Date, slug: string) => {
+      fixedClock = at;
+      let accessToken = tokenAt.get(at.getTime());
+      if (accessToken === undefined) {
+        accessToken = (await signInWithTotpInProcess(identity, kms, KEY_ARN, ownerEmail, at))
+          .accessToken;
+        tokenAt.set(at.getTime(), accessToken);
+      }
+      const answer = await post(`${BASE}/recent`, { communitySlug: slug }, accessToken);
+      expect(answer.status, answer.text).toBe(200);
+      return eventsRecentResponse.parse(json(answer));
+    };
+
+    try {
+      const noon = new Date("2026-12-12T14:00:00Z");
+      const perthNow = await read(noon, z.slug);
+      expect(perthNow.activeCount).toBe(2);
+      expect(perthNow.startingThisMonth).toBe(1);
+      expect(perthNow.events.map((r) => r.id)).toEqual([perthOver.id, perthNewYear.id]);
+      const noneNow = await read(noon, z.slug2);
+      expect(noneNow.activeCount).toBe(1);
+      expect(noneNow.startingThisMonth).toBe(0);
+      expect(noneNow.events.map((r) => r.id)).toEqual([noneNewYear.id]);
+
+      // The month boundary: Sydney has turned to January, Perth is still in December.
+      const newYearEve = new Date("2026-12-31T14:00:00Z");
+      const perthEnd = await read(newYearEve, z.slug);
+      expect(perthEnd.activeCount).toBe(1);
+      expect(perthEnd.startingThisMonth).toBe(0);
+      expect(perthEnd.events.map((r) => r.id)).toEqual([perthNewYear.id]);
+      const noneEnd = await read(newYearEve, z.slug2);
+      expect(noneEnd.startingThisMonth).toBe(1);
+      expect(noneEnd.events.map((r) => r.id)).toEqual([noneNewYear.id]);
+    } finally {
+      fixedClock = undefined;
     }
   });
 });

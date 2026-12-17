@@ -9,6 +9,7 @@ import {
   givingDonationsListResponse,
   givingDonationsRefundResponse,
   givingFinanceResponse,
+  givingFinanceWeekResponse,
 } from "@community-hub/contracts/giving";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import {
@@ -38,15 +39,22 @@ import {
   type ReceiptMail,
 } from "@community-hub/giving";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import {
+  claimSupportHandoff,
+  findOrCreateUserByEmail,
+  startSupportSession,
+} from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
 import { givingJarProvider } from "@community-hub/payments";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { createSession } from "../../../modules/core/identity/infrastructure/session.js";
 import type { Role } from "./checkout.js";
 import { readServiceEnv, type ServiceEnv } from "./env.js";
 import { givingDonationRoutes, type GivingDonationPorts } from "./giving-donation-routes.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { startServer } from "./server.js";
+import { SUPPORT_SESSION_ROUTES } from "./support-actor.js";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
 
 const KEY_ARN = [
@@ -154,6 +162,8 @@ function json<T>(answer: Answer): T {
 }
 
 const CLOCK = new Date("2026-12-14T02:00:00Z");
+const HOUR = 3_600_000;
+const WEEK_ROUTE = "/v1/giving/finance/week";
 
 // Synthetic sentinels, split so no scanner matches them.
 const DONOR_NAME = "Sentinel " + "Donorname";
@@ -381,6 +391,9 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
       });
     }
     for (const uid of userIds) {
+      await direct`delete from identity.support_handoffs where session_id in (select id from identity.sessions where user_id = ${uid}::uuid)`;
+      await direct`delete from identity.operator_events where user_id = ${uid}::uuid`;
+      await direct`delete from identity.operator_grants where user_id = ${uid}::uuid`;
       await identity`delete from identity.backup_codes where user_id = ${uid}::uuid`;
       await identity`delete from identity.totp_credentials where user_id = ${uid}::uuid`;
       await identity`delete from identity.sessions where user_id = ${uid}::uuid`;
@@ -776,6 +789,127 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
       expect(answer.status, route).toBe(403);
     }
     expect(await auditRows(n.orgId)).toEqual([]);
+  });
+
+  // ---- the Dashboard's week totals -----------------------------------------------------------
+
+  /** A support token for one community, made as support-session-routes.integration.test.ts makes one. */
+  async function supportToken(org: Org): Promise<string> {
+    const { userId } = await findOrCreateUserByEmail(identity, kms, KEY_ARN, {
+      email: `op-${newId().slice(-8)}@ops.example.test`,
+    });
+    userIds.push(userId);
+    await direct`
+      insert into identity.operator_grants (
+        id, user_id, role_key, enrolment_code_hash, granted_at,
+        enrolment_expires_at, activated_at, revoked_at
+      ) values (
+        ${newId()}, ${userId}, 'platform_support', ${Buffer.from(newId())},
+        ${new Date(CLOCK.getTime() - 2 * HOUR).toISOString()}::timestamptz,
+        ${new Date(CLOCK.getTime() - HOUR).toISOString()}::timestamptz,
+        ${new Date(CLOCK.getTime() - HOUR).toISOString()}::timestamptz, ${null}
+      )
+    `;
+    await createSession(identity, kms, KEY_ARN, {
+      userId,
+      now: CLOCK,
+      kind: "operator",
+      absoluteExpiresAt: new Date(CLOCK.getTime() + 8 * HOUR),
+    });
+    const fam = await direct<{ refresh_family: string }[]>`
+      select refresh_family::text as refresh_family from identity.sessions
+      where user_id = ${userId}::uuid and kind = 'operator' order by id desc limit 1
+    `;
+    const started = await startSupportSession(identity, kms, KEY_ARN, {
+      operatorFamily: fam[0]!.refresh_family,
+      operatorUserId: userId,
+      orgId: org.orgId,
+      communityId: org.scope.communityId,
+      now: CLOCK,
+    });
+    const claimed = await claimSupportHandoff(identity, kms, KEY_ARN, {
+      code: started.handoffCode,
+      now: CLOCK,
+    });
+    if (claimed === null) {
+      throw new Error("claim failed");
+    }
+    return claimed.accessToken;
+  }
+
+  it("dash pin 15: the week route needs giving.view: a holder of the other giving permissions is refused, with a denial row", async () => {
+    const a = await newOrg("week-view", { entitled: true });
+    const others = await holder(a, "gvd_week_others", [
+      "people.view",
+      "giving.manage",
+      "giving.refund",
+      "giving.export",
+      "giving.settings",
+    ]);
+    const refused = await post(WEEK_ROUTE, { communitySlug: a.slug }, others.accessToken);
+    expect(refused.status, refused.text).toBe(403);
+    expect(refused.text).toBe("");
+    const denials = (await auditRows(a.orgId)).filter(
+      (r) => r.action === "giving.permission.denied",
+    );
+    expect(denials).toHaveLength(1);
+    const viewer = await holder(a, "gvd_week_viewer", ["people.view", "giving.view"]);
+    expect((await post(WEEK_ROUTE, { communitySlug: a.slug }, viewer.accessToken)).status).toBe(
+      200,
+    );
+  });
+
+  it("dash pin 16: a support token is refused on the week route with 401, and no admin-session list names the route", async () => {
+    const a = await newOrg("week-support", { entitled: true });
+    const answer = await post(WEEK_ROUTE, { communitySlug: a.slug }, await supportToken(a));
+    expect(answer.status, answer.text).toBe(401);
+    expect(SUPPORT_SESSION_ROUTES.has(`POST ${WEEK_ROUTE}`)).toBe(false);
+  });
+
+  it("dash pin 17: the week answer holds two whole totals and no donor, gift or campaign", async () => {
+    const a = await newOrg("week-answer", { entitled: true });
+    await gift(a, { amount: 5000, name: DONOR_NAME, email: DONOR_EMAIL });
+    const answer = await post(WEEK_ROUTE, { communitySlug: a.slug }, a.owner.accessToken);
+    expect(answer.status, answer.text).toBe(200);
+    expect(Object.keys(json<Record<string, unknown>>(answer)).sort()).toEqual([
+      "lastWeekCents",
+      "thisWeekCents",
+    ]);
+    expect(givingFinanceWeekResponse.parse(json(answer))).toEqual({
+      thisWeekCents: 5000,
+      lastWeekCents: 0,
+    });
+    expect(answer.text).not.toContain(DONOR_NAME);
+    expect(answer.text).not.toContain(DONOR_EMAIL);
+    expect(answer.text).not.toContain(a.campaignId);
+  });
+
+  it("dash pin 35: the week route uses the community's own zone: a gift between Monday 00:00 Sydney and Monday 00:00 Perth is this week only where no zone is saved", async () => {
+    // now is Monday 14 December 2026, 02:00 UTC. Monday 00:00 is 13 December 13:00 UTC in Sydney and
+    // 13 December 16:00 UTC in Perth, so a gift at 14:30 UTC on 13 December is this week in Sydney only.
+    const perth = await newOrg("week-perth", { entitled: true });
+    const none = await newOrg("week-none", { entitled: true });
+    await direct`
+      insert into app.community_profiles
+        (org_id, community_id, site_title, time_zone, version, updated_at, updated_by_user_id)
+      values
+        (${perth.orgId}::uuid, ${perth.scope.communityId}::uuid, 'Synthetic Perth', 'Australia/Perth', 1, ${CLOCK}, ${perth.owner.userId}::uuid)
+    `;
+    for (const org of [perth, none]) {
+      const made = await gift(org, { amount: 700 });
+      await direct`
+        update app.payments set created_at = ${"2026-12-13T14:30:00Z"}::timestamptz
+        where org_id = ${org.orgId}::uuid and id = ${made.paymentId}::uuid
+      `;
+    }
+    const read = async (org: Org) => {
+      const answer = await post(WEEK_ROUTE, { communitySlug: org.slug }, org.owner.accessToken);
+      expect(answer.status, answer.text).toBe(200);
+      return givingFinanceWeekResponse.parse(json(answer));
+    };
+
+    expect(await read(perth)).toEqual({ thisWeekCents: 0, lastWeekCents: 0 });
+    expect(await read(none)).toEqual({ thisWeekCents: 700, lastWeekCents: 0 });
   });
 
   // ---- list and view ---------------------------------------------------------------------------

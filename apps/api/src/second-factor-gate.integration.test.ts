@@ -784,6 +784,7 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     { hostname: API_HOSTNAME, body: { communitySlug: slug, recurringId: ZERO_UUID } },
   ],
   ["POST /v1/giving/finance/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/giving/finance/week", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/giving/settings/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/giving/settings/save",
@@ -821,6 +822,10 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     { hostname: API_HOSTNAME, body: { communitySlug: slug, html: "<p>9am</p>", version: 0 } },
   ],
   ["POST /v1/engagement/bulletins/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/engagement/bulletins/recent",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug } },
+  ],
   [
     "POST /v1/engagement/bulletins/get",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
@@ -891,6 +896,7 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/engagement/bulletins/delete",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, ids: [ZERO_UUID] } },
   ],
+  ["POST /v1/engagement/notices/recent", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/engagement/notices/list",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, timeZone: "Australia/Sydney" } },
@@ -1000,6 +1006,7 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/engagement/events/list",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, timeZone: "Australia/Sydney" } },
   ],
+  ["POST /v1/engagement/events/recent", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/engagement/events/get",
     {

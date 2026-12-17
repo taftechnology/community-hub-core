@@ -19,6 +19,7 @@ import {
   installCommunitiesList,
 } from "./test-support/communities-list";
 import { TestShell } from "./test-support/test-shell";
+import { beginSupportSession } from "./support-session";
 
 // CI runners are about ten times slower than a laptop: wait longer for a screen to load.
 configure({ asyncUtilTimeout: 10_000 });
@@ -7802,5 +7803,263 @@ describe("Contact Details parity: gender, address, groups and activity (Task 10)
       await screen.findByText("No activity yet");
       expect(await axeViolations(container)).toEqual([]);
     });
+  });
+});
+
+describe("Opening from navigation state (All Contacts)", () => {
+  const OTHER = "test-other";
+  const ID = "00000000-0000-4000-8000-0000000000c1";
+
+  type Caps = {
+    directory?: boolean;
+    view?: boolean;
+    manage?: boolean;
+    suspended?: boolean;
+    support?: boolean;
+  };
+  type Billing = "ok" | "read_only" | "none" | "unavailable" | "loading";
+  type Call = { path: string; body: Record<string, unknown> };
+
+  function jsonBody(status: number, value: unknown): Response {
+    return new Response(JSON.stringify(value), {
+      status,
+      headers: { "content-type": "application/json" },
+    });
+  }
+
+  function capabilitiesBody(caps: Caps): unknown {
+    return {
+      permissions: {
+        "people.view": caps.view ?? true,
+        "people.manage": caps.manage ?? true,
+        "people.restricted.read": false,
+      },
+      entitlements: {
+        "people.directory": caps.directory ?? true,
+        "people.households": true,
+      },
+      roles: { communityAdmin: false },
+      suspended: caps.suspended === true,
+      ...(caps.support === true ? { supportSession: { communityName: "Test Parish" } } : {}),
+    };
+  }
+
+  // The answer's permissions are read from `caps` on every call, so a test can change them and
+  // reload the access by choosing the community in view again. A "loading" billing answer waits
+  // for `answerBilling`; every later billing call is answered at once.
+  function mockContacts(options: { caps?: Caps; billing?: Billing; read?: () => Response } = {}) {
+    const caps: Caps = { ...options.caps };
+    const calls: Call[] = [];
+    let billingCalls = 0;
+    let answerBilling: (response: Response) => void = () => {};
+    const held = new Promise<Response>((resolve) => {
+      answerBilling = resolve;
+    });
+    const billingAnswer = (billing: Billing): Response => {
+      if (billing === "unavailable") {
+        return new Response(null, { status: 500 });
+      }
+      return jsonBody(200, {
+        state: billing === "loading" ? "ok" : billing,
+        trial_end: null,
+        grace_until: null,
+        canView: true,
+        canManage: true,
+      });
+    };
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (info, init) => {
+      const path = String(info).replace(/^https?:\/\/[^/]+/, "");
+      const body = init?.body ? (JSON.parse(String(init.body)) as Record<string, unknown>) : {};
+      calls.push({ path, body });
+      if (path === "/v1/access/capabilities") {
+        return jsonBody(200, capabilitiesBody(caps));
+      }
+      if (path === "/v1/billing/status") {
+        billingCalls += 1;
+        const billing = options.billing ?? "ok";
+        if (billing === "loading" && billingCalls === 1) {
+          return held;
+        }
+        return billingAnswer(billing);
+      }
+      if (path === "/v1/people/list") {
+        return jsonBody(200, { items: [], nextCursor: null });
+      }
+      if (path === "/v1/people/read") {
+        return options.read ? options.read() : jsonBody(404, {});
+      }
+      return new Response(null, { status: 404 });
+    });
+    installCommunitiesList([SLUG, OTHER]);
+    return {
+      calls,
+      caps,
+      answerBilling: (state: Billing) => answerBilling(billingAnswer(state)),
+    };
+  }
+
+  function callsTo(calls: Call[], path: string): Call[] {
+    return calls.filter((call) => call.path === path);
+  }
+
+  async function renderWithState(state: unknown, path: string = "/contacts") {
+    sessionStorage.setItem("community-hub.access-token", TOKEN);
+    await router.navigate(path, { state });
+    const view = render(<TestShell />);
+    await communitiesLoaded();
+    return view;
+  }
+
+  async function settle() {
+    await act(async () => {});
+    await act(async () => {});
+  }
+
+  it("a create request opens the Add Contact form once, then clears the state with a replace", async () => {
+    const { calls } = mockContacts();
+    await renderWithState({ create: true });
+    expect(await screen.findByRole("heading", { name: "Add Contact" })).toBeTruthy();
+    await settle();
+    expect(router.state.location.state).toBeNull();
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(router.state.location.pathname).toBe("/contacts");
+    expect(callsTo(calls, "/v1/people/read")).toHaveLength(0);
+  });
+
+  it("billing still loading gives no form and keeps the state until billing answers active", async () => {
+    const { answerBilling } = mockContacts({ billing: "loading" });
+    await renderWithState({ create: true });
+    await settle();
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+    expect(router.state.location.state).toEqual({ create: true });
+    answerBilling("ok");
+    expect(await screen.findByRole("heading", { name: "Add Contact" })).toBeTruthy();
+    await settle();
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("dash pin 25: read-only billing gives no form and clears the state", async () => {
+    mockContacts({ billing: "read_only" });
+    await renderWithState({ create: true });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+    expect(await screen.findByText(/Read-only until billing is settled/i)).toBeTruthy();
+  });
+
+  it("billing status none gives no form and clears the state", async () => {
+    mockContacts({ billing: "none" });
+    await renderWithState({ create: true });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+  });
+
+  it("a suspended community gives no form and clears the state", async () => {
+    mockContacts({ caps: { suspended: true } });
+    await renderWithState({ create: true });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+  });
+
+  it("billing unavailable opens the form, as the Add contact button does with billing unavailable", async () => {
+    mockContacts({ billing: "unavailable" });
+    await renderWithState({});
+    expect(await screen.findByRole("button", { name: "Add contact" })).toBeTruthy();
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+    cleanup();
+    vi.restoreAllMocks();
+    mockContacts({ billing: "unavailable" });
+    await renderWithState({ create: true });
+    expect(await screen.findByRole("heading", { name: "Add Contact" })).toBeTruthy();
+    await settle();
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("an open request is ignored and cleared: no panel and no person read", async () => {
+    const { calls } = mockContacts();
+    await renderWithState({ open: ID });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(callsTo(calls, "/v1/people/read")).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+    expect(screen.queryByText("Given name:")).toBeNull();
+  });
+
+  it("the ?person= link keeps its own read once, and the state is cleared with the address kept", async () => {
+    const { calls } = mockContacts({ read: () => jsonBody(404, {}) });
+    await renderWithState({ create: true }, `/contacts?person=${ID}`);
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    expect(router.state.location.search).toBe(`?person=${ID}`);
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(await screen.findByText("Contact not found")).toBeTruthy();
+    await settle();
+    expect(callsTo(calls, "/v1/people/read")).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+  });
+
+  it("a community switched before billing answers gives no form and clears the state", async () => {
+    mockContacts({ billing: "loading" });
+    await renderWithState({ create: true });
+    chooseCommunity(OTHER);
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  // The shell does not mount this screen in an admin session: /contacts is not one of the screens
+  // the session lists, so the closed-session page stands in its place. No Add contact button, no
+  // form and no list request are made from it.
+  it("an admin session on /contacts shows the closed-session page, with no form and no list request", async () => {
+    beginSupportSession(TOKEN, { slug: SLUG, name: "Test Parish" });
+    const { calls } = mockContacts({ caps: { support: true } });
+    await renderWithState({ create: true }, "/contacts");
+    expect(await screen.findByText("Not available in a support session")).toBeTruthy();
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Add contact" })).toBeNull();
+    expect(callsTo(calls, "/v1/people/list")).toHaveLength(0);
+  });
+
+  // The permission is checked when the request is acted on. Taking it away and giving it back
+  // reloads the access for the same community; a request acted on without the permission must not
+  // open the form once it arrives.
+  it("dash pin 24: a person without people.directory gets no form, even when the permission comes later", async () => {
+    const { caps, calls } = mockContacts({ caps: { directory: false } });
+    await renderWithState({ create: true });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    caps.directory = true;
+    chooseCommunity(SLUG);
+    await waitFor(() => expect(callsTo(calls, "/v1/access/capabilities")).toHaveLength(2));
+    await settle();
+    expect(screen.queryByText("Not allowed")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+  });
+
+  it("dash pin 24: a person without people.view gets no form, even when the permission comes later", async () => {
+    const { caps, calls } = mockContacts({ caps: { view: false } });
+    await renderWithState({ create: true });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    caps.view = true;
+    chooseCommunity(SLUG);
+    await waitFor(() => expect(callsTo(calls, "/v1/access/capabilities")).toHaveLength(2));
+    await settle();
+    expect(screen.queryByText("Not allowed")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
+  });
+
+  it("dash pin 24: a person without people.manage gets no form, even when the permission comes later", async () => {
+    const { caps, calls } = mockContacts({ caps: { manage: false } });
+    await renderWithState({ create: true });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    caps.manage = true;
+    chooseCommunity(SLUG);
+    await waitFor(() => expect(callsTo(calls, "/v1/access/capabilities")).toHaveLength(2));
+    await settle();
+    expect(screen.queryByRole("heading", { name: "Add Contact" })).toBeNull();
   });
 });

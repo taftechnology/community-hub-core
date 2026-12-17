@@ -1,14 +1,17 @@
 import { cleanup, render, type RenderResult } from "@testing-library/react";
+import { type ReactNode, StrictMode } from "react";
 import { createMemoryRouter, RouterProvider } from "react-router";
 import { vi } from "vitest";
 
 import { BillingStatusContext } from "../billing-status";
-import { CommunityProvider } from "../community";
+import { CommunityProvider, useCommunity } from "../community";
 import { PeopleAccessContext, type PeopleAccess } from "../people-access";
 import { BulletinsPage } from "../bulletins";
 import { installCommunitiesList } from "./communities-list";
+import { ChooseCommunityControls } from "./test-shell";
 
 export const SLUG = "parish-test";
+export const OTHER_SLUG = "parish-other";
 
 export const manageAccess: PeopleAccess = {
   permissions: {
@@ -128,42 +131,76 @@ export const DELETE = "/v1/engagement/bulletins/delete";
 export const FILES_UPLOADS = "/v1/files/uploads";
 export const FILES_COMPLETE = "/v1/files/uploads/complete";
 
-export function renderBulletins(access: PeopleAccess = manageAccess): RenderResult & {
+// The real shell shows the "loading your communities" screen until a community is ready and only
+// then mounts the screen, so a mount effect never runs before the community is known.
+function MountWhenCommunityReady({ children }: { children: ReactNode }) {
+  const { status, slug } = useCommunity();
+  return status === "ready" && slug !== "" ? children : null;
+}
+
+export function renderBulletins(
+  access: PeopleAccess = manageAccess,
+  options: { strict?: boolean; initialState?: unknown; loaded?: boolean } = {},
+): RenderResult & {
   router: ReturnType<typeof createMemoryRouter>;
+  setLoaded: (loaded: boolean) => void;
 } {
   sessionStorage.setItem("community-hub.access-token", "test-token");
   sessionStorage.setItem("community-hub.community", SLUG);
   const router = createMemoryRouter(
     [
-      { path: "/engagement/bulletins", element: <BulletinsPage /> },
+      {
+        path: "/engagement/bulletins",
+        element:
+          options.strict === true ? (
+            <MountWhenCommunityReady>
+              <BulletinsPage />
+            </MountWhenCommunityReady>
+          ) : (
+            <BulletinsPage />
+          ),
+      },
       { path: "*", element: <div>Elsewhere</div> },
     ],
-    { initialEntries: ["/engagement/bulletins"] },
+    {
+      initialEntries: [{ pathname: "/engagement/bulletins", state: options.initialState ?? null }],
+    },
   );
-  installCommunitiesList([SLUG]);
-  const rendered = render(
-    <PeopleAccessContext.Provider value={{ access }}>
-      <CommunityProvider>
-        <BillingStatusContext.Provider
-          value={{
-            status: {
-              state: "ok",
-              trial_end: null,
-              grace_until: null,
-              canView: true,
-              canManage: true,
-            },
-            readiness: "ready",
-            refresh: vi.fn(),
-            returnMessage: null,
-          }}
-        >
-          <RouterProvider router={router} />
-        </BillingStatusContext.Provider>
-      </CommunityProvider>
-    </PeopleAccessContext.Provider>,
-  );
-  return { ...rendered, router };
+  installCommunitiesList([SLUG, OTHER_SLUG]);
+  const page = (loaded: boolean) => {
+    const tree = (
+      <PeopleAccessContext.Provider value={{ access, loaded }}>
+        <CommunityProvider>
+          <BillingStatusContext.Provider
+            value={{
+              status: {
+                state: "ok",
+                trial_end: null,
+                grace_until: null,
+                canView: true,
+                canManage: true,
+              },
+              readiness: "ready",
+              refresh: vi.fn(),
+              returnMessage: null,
+            }}
+          >
+            <ChooseCommunityControls />
+            <RouterProvider router={router} />
+          </BillingStatusContext.Provider>
+        </CommunityProvider>
+      </PeopleAccessContext.Provider>
+    );
+    return options.strict === true ? <StrictMode>{tree}</StrictMode> : tree;
+  };
+  const rendered = render(page(options.loaded ?? true));
+  return {
+    ...rendered,
+    router,
+    setLoaded: (loaded: boolean) => {
+      rendered.rerender(page(loaded));
+    },
+  };
 }
 
 export { cleanup };

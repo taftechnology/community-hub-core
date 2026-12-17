@@ -40,8 +40,11 @@ import {
   eventsErrorBody,
   eventsExportBody,
   eventsGetBody,
+  eventRecentRow,
   eventsListBody,
   eventsListResponse,
+  eventsRecentBody,
+  eventsRecentResponse,
   eventsUnpublishBody,
   eventsUpdateBody,
   eventsViewBody,
@@ -750,5 +753,66 @@ describe("event responses", () => {
     };
     expect(rsvpsListResponse.safeParse(report).success).toBe(true);
     expect(rsvpsListResponse.safeParse({ ...report, extra: 1 }).success).toBe(false);
+  });
+});
+
+describe("dashboard recent events contracts", () => {
+  const recentRow = {
+    id: ID,
+    title: "Parish Picnic",
+    lifecycle: "upcoming" as const,
+    startDate: "2026-12-20",
+    startTime: "11:30",
+    locationType: "physical" as const,
+    address: "12 Church St",
+    city: "Sydney",
+    capacity: 120,
+    organiser: "Ada Testwoman",
+  };
+  const recentResponse = { activeCount: 2, startingThisMonth: 1, events: [recentRow] };
+
+  it("the recent body is the community slug only, strict", () => {
+    expect(eventsRecentBody.safeParse({ communitySlug: SLUG }).success).toBe(true);
+    expect(eventsRecentBody.safeParse({}).success).toBe(false);
+    for (const field of ["timeZone", "orgId", "communityId", "extra"]) {
+      expect(
+        eventsRecentBody.safeParse({ communitySlug: SLUG, [field]: ZONE }).success,
+        field,
+      ).toBe(false);
+    }
+  });
+
+  it("a recent row has exactly the dashboard fields and refuses description, links, RSVP counts and status", () => {
+    expect(eventRecentRow.safeParse(recentRow).success).toBe(true);
+    expect(eventRecentRow.safeParse({ ...recentRow, lifecycle: null }).success).toBe(true);
+    expect(eventRecentRow.safeParse({ ...recentRow, capacity: null }).success).toBe(true);
+    for (const field of [
+      "description",
+      "meetingLink",
+      "seatsTaken",
+      "rsvpTotal",
+      "status",
+      "authorUserId",
+      "videoUrl",
+    ]) {
+      expect(eventRecentRow.safeParse({ ...recentRow, [field]: "x" }).success, field).toBe(false);
+    }
+  });
+
+  it("the recent response is strict, holds at most three events and never counts more starting than active", () => {
+    expect(eventsRecentResponse.safeParse(recentResponse).success).toBe(true);
+    expect(eventsRecentResponse.safeParse({ ...recentResponse, extra: 1 }).success).toBe(false);
+    expect(
+      eventsRecentResponse.safeParse({
+        ...recentResponse,
+        events: [recentRow, recentRow, recentRow, recentRow],
+      }).success,
+    ).toBe(false);
+    expect(
+      eventsRecentResponse.safeParse({ activeCount: 0, startingThisMonth: 0, events: [] }).success,
+    ).toBe(true);
+    expect(
+      eventsRecentResponse.safeParse({ activeCount: 1, startingThisMonth: 2, events: [] }).success,
+    ).toBe(false);
   });
 });

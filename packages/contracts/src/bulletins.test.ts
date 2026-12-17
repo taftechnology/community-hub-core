@@ -1,9 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  bulletinRecentRow,
   bulletinsCollectionItem,
   bulletinsDeleteBody,
   bulletinsListResponse,
+  bulletinsRecentBody,
+  bulletinsRecentResponse,
   bulletinsSaveBody,
   bulletinsSetStatusBody,
 } from "./bulletins.js";
@@ -103,5 +106,51 @@ describe("bulletins contracts", () => {
         pendingRemovals: 0,
       }).success,
     ).toBe(true);
+  });
+});
+
+describe("dashboard recent bulletins contracts", () => {
+  const recentRow = {
+    id: ID,
+    title: "Weekly bulletin",
+    publishDate: "2026-12-06",
+    views: 3,
+    author: "Ada Testwoman",
+  };
+
+  it("the recent body is the community slug only, strict", () => {
+    expect(bulletinsRecentBody.safeParse({ communitySlug: "parish-au" }).success).toBe(true);
+    expect(bulletinsRecentBody.safeParse({}).success).toBe(false);
+    for (const field of ["timeZone", "orgId", "communityId", "extra"]) {
+      expect(
+        bulletinsRecentBody.safeParse({ communitySlug: "parish-au", [field]: "x" }).success,
+        field,
+      ).toBe(false);
+    }
+  });
+
+  it("a recent row has exactly the dashboard fields and refuses the body, the author ID and the status", () => {
+    expect(bulletinRecentRow.safeParse(recentRow).success).toBe(true);
+    for (const field of ["html", "bodyHtml", "authorUserId", "status", "publishAt", "downloads"]) {
+      expect(bulletinRecentRow.safeParse({ ...recentRow, [field]: "x" }).success, field).toBe(
+        false,
+      );
+    }
+  });
+
+  it("the recent response is strict and holds at most four bulletins", () => {
+    expect(bulletinsRecentResponse.safeParse({ bulletins: [recentRow] }).success).toBe(true);
+    expect(bulletinsRecentResponse.safeParse({ bulletins: [] }).success).toBe(true);
+    expect(
+      bulletinsRecentResponse.safeParse({
+        bulletins: [recentRow, recentRow, recentRow, recentRow],
+      }).success,
+    ).toBe(true);
+    expect(
+      bulletinsRecentResponse.safeParse({
+        bulletins: [recentRow, recentRow, recentRow, recentRow, recentRow],
+      }).success,
+    ).toBe(false);
+    expect(bulletinsRecentResponse.safeParse({ bulletins: [], extra: 1 }).success).toBe(false);
   });
 });

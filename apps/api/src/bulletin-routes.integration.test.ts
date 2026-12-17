@@ -6,6 +6,7 @@ import { bootstrapOwner } from "@community-hub/access";
 import {
   bulletinDetail,
   bulletinsListResponse,
+  bulletinsRecentResponse,
   bulletinsUrlResponse,
 } from "@community-hub/contracts/bulletins";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
@@ -20,6 +21,7 @@ import { createBulletinsRepository } from "@community-hub/engagement";
 import { createFilesService, type FileActor } from "@community-hub/files";
 import { FakeObjectStore, FakePublicFileCdn } from "@community-hub/files/test-support";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { createHousehold, createPerson } from "@community-hub/people";
 import { signInWithTotpInProcess } from "./test-support/second-factor.js";
 import { withRequest } from "@community-hub/kernel";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -699,6 +701,85 @@ describe("bulletin routes integration tests (real DB, in-memory file store)", ()
       expect(JSON.stringify(housekeepingFailures)).not.toContain(SYNTHETIC_TITLE);
     } finally {
       store.failOn.delete("deletePublic");
+    }
+  });
+
+  it("dash pin 10: the recent read promotes nothing: a due scheduled bulletin stays scheduled afterwards", async () => {
+    const dueId = newId();
+    await directSql`
+      insert into app.bulletins (
+        org_id, community_id, id, title, kind, body_html, status, publish_date, publish_at,
+        views, downloads, author_user_id, created_at, updated_at
+      ) values (
+        ${orgA}::uuid, ${communityA}::uuid, ${dueId}::uuid, 'Due scheduled', 'text', '<p>Due.</p>',
+        'scheduled', '2026-11-01'::date, '2026-11-01T11:00:00.000Z'::timestamptz,
+        0, 0, ${userA}::uuid, ${sessionNow}, ${sessionNow}
+      )
+    `;
+
+    const response = await post(`${BASE}/recent`, { communitySlug: slugA }, tokenA);
+    expect(response.status).toBe(200);
+    const recent = bulletinsRecentResponse.parse(await response.json());
+    expect(recent.bulletins.map((b) => b.id)).not.toContain(dueId);
+
+    const stored = await directSql<
+      { status: string; published_at: Date | null; public_object_key: string | null }[]
+    >`
+      select status, published_at, public_object_key from app.bulletins where id = ${dueId}::uuid
+    `;
+    expect(stored).toEqual([{ status: "scheduled", published_at: null, public_object_key: null }]);
+  });
+
+  it("dash pin 21: the recent author follows the list's name rule: a user linked to a minor shows Unknown, and the minor's name is never sent", async () => {
+    const scope = { orgId: orgA, communityId: communityA };
+    const minorName = "Testchild Minor";
+    const personId = await withRequest({ requestId: newId() }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        const household = await createHousehold(tx, kms, KEY_ARN, {
+          now: sessionNow,
+          label: "Synthetic Household",
+          actorUserId: userA,
+        });
+        return (
+          await createPerson(tx, kms, KEY_ARN, {
+            now: sessionNow,
+            declaredAdult: false,
+            householdId: household.householdId,
+            dateOfBirth: "2022-05-01",
+            givenName: "Testchild",
+            familyName: "Minor",
+            email: null,
+            phone: null,
+            actorUserId: userA,
+          })
+        ).personId;
+      }),
+    );
+    // The bulletin is saved before the link exists, so set-up does not depend on the link.
+    const saved = bulletinDetail.parse(
+      await (
+        await post(
+          `${BASE}/save`,
+          textBody(slugA, { title: "Minor's author", status: "publish" }),
+          tokenA,
+        )
+      ).json(),
+    );
+    const linkId = newId();
+    await directSql`
+      insert into app.user_links (id, org_id, community_id, user_id, person_id)
+      values (${linkId}::uuid, ${orgA}::uuid, ${communityA}::uuid, ${userA}::uuid, ${personId}::uuid)
+    `;
+    try {
+      const response = await post(`${BASE}/recent`, { communitySlug: slugA }, tokenA);
+      expect(response.status).toBe(200);
+      const raw = await response.text();
+      expect(raw).not.toContain(minorName);
+      const recent = bulletinsRecentResponse.parse(JSON.parse(raw));
+      expect(recent.bulletins.find((b) => b.id === saved.id)?.author).toBe("Unknown");
+    } finally {
+      await post(`${BASE}/delete`, { communitySlug: slugA, ids: [saved.id] }, tokenA);
+      await directSql`delete from app.user_links where id = ${linkId}::uuid`;
     }
   });
 });

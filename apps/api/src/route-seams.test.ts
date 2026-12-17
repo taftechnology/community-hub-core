@@ -66,10 +66,11 @@ describe("notice routes in the production table", () => {
       r.pattern.startsWith("/v1/engagement/notices/"),
     );
 
-  it("pin 71: the twelve notice routes are POST tenant routes, four reads and eight writes, as listed", () => {
+  it("pin 71: the thirteen notice routes are POST tenant routes, five reads and eight writes, as listed", () => {
     expect(noticeRoutes().map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`)).toEqual(
       [
         "POST /v1/engagement/notices/list tenant read",
+        "POST /v1/engagement/notices/recent tenant read",
         "POST /v1/engagement/notices/get tenant read",
         "POST /v1/engagement/notices/view tenant read",
         "POST /v1/engagement/notices/export tenant read",
@@ -87,7 +88,7 @@ describe("notice routes in the production table", () => {
 
   it("pin 72: no notice path carries an id, a name or a path parameter", () => {
     const routes = noticeRoutes();
-    expect(routes).toHaveLength(12);
+    expect(routes).toHaveLength(13);
     for (const route of routes) {
       expect(route.method, route.pattern).toBe("POST");
       expect(route.pattern, route.pattern).toMatch(/^\/v1\/engagement\/notices\/[a-z]+$/);
@@ -102,10 +103,11 @@ describe("event routes in the production table", () => {
       r.pattern.startsWith("/v1/engagement/events/"),
     );
 
-  it("pin 106: the thirteen event routes are POST tenant routes, six reads and seven writes, with no id or path parameter", () => {
+  it("pin 106: the fourteen event routes are POST tenant routes, seven reads and seven writes, with no id or path parameter", () => {
     const routes = eventRoutes();
     expect(routes.map((r) => `${r.method} ${r.pattern} ${r.surface} ${r.billing}`)).toEqual([
       "POST /v1/engagement/events/list tenant read",
+      "POST /v1/engagement/events/recent tenant read",
       "POST /v1/engagement/events/get tenant read",
       "POST /v1/engagement/events/view tenant read",
       "POST /v1/engagement/events/export tenant read",
@@ -119,7 +121,7 @@ describe("event routes in the production table", () => {
       "POST /v1/engagement/events/rsvps/add tenant write",
       "POST /v1/engagement/events/rsvps/delete tenant write",
     ]);
-    expect(routes).toHaveLength(13);
+    expect(routes).toHaveLength(14);
     for (const route of routes) {
       expect(route.method, route.pattern).toBe("POST");
       expect(route.pattern, route.pattern).toMatch(

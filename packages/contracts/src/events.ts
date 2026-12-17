@@ -521,6 +521,37 @@ export const eventsListResponse = z
   .strict();
 export type EventsListResponse = z.infer<typeof eventsListResponse>;
 
+/** The Dashboard's read: the community only. Its time zone is Australia/Sydney, set by the server. */
+export const eventsRecentBody = z.object({ communitySlug: slug }).strict();
+export type EventsRecentBody = z.infer<typeof eventsRecentBody>;
+
+export const eventRecentRow = z
+  .object({
+    id: uuid,
+    title: z.string(),
+    lifecycle: z.enum(EVENT_LIFECYCLES).nullable(),
+    startDate: isoDate.nullable(),
+    startTime: isoTime.nullable(),
+    locationType: z.enum(EVENT_LOCATION_TYPES),
+    address: z.string().nullable(),
+    city: z.string().nullable(),
+    capacity: z.number().int().min(1).max(EVENT_CAPACITY_MAX).nullable(),
+    /** The name the Users & Roles list shows, or "Unknown". Filled in by the route. */
+    organiser: z.string(),
+  })
+  .strict();
+export type EventRecentRow = z.infer<typeof eventRecentRow>;
+
+export const eventsRecentResponse = z
+  .object({
+    activeCount: z.number().int().min(0),
+    startingThisMonth: z.number().int().min(0),
+    events: z.array(eventRecentRow).max(3),
+  })
+  .strict()
+  .refine((r) => r.startingThisMonth <= r.activeCount, { path: ["startingThisMonth"] });
+export type EventsRecentResponse = z.infer<typeof eventsRecentResponse>;
+
 export const eventsDeleteResponse = z.object({ deleted: z.literal(1) }).strict();
 export type EventsDeleteResponse = z.infer<typeof eventsDeleteResponse>;
 

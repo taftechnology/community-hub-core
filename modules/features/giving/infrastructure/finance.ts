@@ -16,6 +16,19 @@ export const TOP_DONORS_MAX = 10;
 const CAMPAIGNS_MAX = 20;
 const RECENT_RECEIPTS_MAX = 25;
 
+/** A time zone name the runtime knows, checked before the database is asked to read it. */
+function isZoneName(timeZone: unknown): timeZone is string {
+  if (typeof timeZone !== "string") {
+    return false;
+  }
+  try {
+    Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions();
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export interface FinanceDeps {
   readonly sql: Sql;
   readonly sealer: DonorSealer;
@@ -59,6 +72,12 @@ export interface FinanceRead {
   };
 }
 
+/** This week's and last week's net gifts, in cents. Nothing else: no donor, gift or campaign. */
+export interface FinanceWeek {
+  readonly thisWeekCents: number;
+  readonly lastWeekCents: number;
+}
+
 /**
  * The Finance figures, computed from the ledger on read. A gift counts when its payment is paid
  * and the donation is not deleted, net of refunds. "Top donors" groups by the email's blind index
@@ -67,6 +86,47 @@ export interface FinanceRead {
  */
 export function createFinanceRepository(deps: FinanceDeps) {
   return {
+    /**
+     * The Dashboard's two week totals, from one statement that reads at most two weeks of
+     * payments. A gift belongs to the week of its payment's created_at, net of refunds, as the
+     * Donations list dates it. This week runs from Monday 00:00 in the given zone to now. Last week
+     * runs from the Monday before to the same clock time one week earlier, computed on that zone's
+     * local time so a daylight-saving change does not move it by an hour.
+     */
+    async week(scope: LedgerScope, now: Date, timeZone: string): Promise<FinanceWeek> {
+      if (!UUID_RE.test(scope.orgId) || !UUID_RE.test(scope.communityId) || !isZoneName(timeZone)) {
+        throw new GivingError("invalid_input");
+      }
+      return withAppTransaction(deps.sql, scope, async (tx) => {
+        const rows = await tx<{ this_week: string; last_week: string }[]>`
+          with b as (
+            select
+              date_trunc('week', now_at at time zone zone) at time zone zone as this_start,
+              (date_trunc('week', now_at at time zone zone) - interval '7 days') at time zone zone as last_start,
+              ((now_at at time zone zone) - interval '7 days') at time zone zone as last_end,
+              now_at
+            from (select ${now.toISOString()}::timestamptz as now_at, ${timeZone}::text as zone) n
+          )
+          select
+            coalesce(sum(p.amount_cents - p.refunded_cents)
+              filter (where p.created_at >= b.this_start and p.created_at < b.now_at), 0)::text as this_week,
+            coalesce(sum(p.amount_cents - p.refunded_cents)
+              filter (where p.created_at >= b.last_start and p.created_at < b.last_end), 0)::text as last_week
+          from b
+          cross join app.donations d
+          join app.payments p
+            on p.org_id = d.org_id and p.community_id = d.community_id and p.id = d.payment_id
+          where d.org_id = ${scope.orgId}::uuid and d.community_id = ${scope.communityId}::uuid
+            and d.deleted_at is null and p.status = 'paid'
+            and p.created_at >= b.last_start and p.created_at < b.now_at
+        `;
+        return {
+          thisWeekCents: Number(rows[0]?.this_week ?? "0"),
+          lastWeekCents: Number(rows[0]?.last_week ?? "0"),
+        };
+      });
+    },
+
     async read(scope: LedgerScope): Promise<FinanceRead> {
       if (!UUID_RE.test(scope.orgId) || !UUID_RE.test(scope.communityId)) {
         throw new GivingError("invalid_input");
