@@ -514,7 +514,7 @@ describe("Shell and ShellLayout", () => {
     expect(resultIds(darkResults, "violations")).toEqual([]);
   });
 
-  it("reloads the document on Refresh click and does not call fetch", async () => {
+  it("Refresh on the Dashboard does not reload the document and asks for nothing", async () => {
     const reload = vi.fn();
     sessionStorage.setItem("community-hub.access-token", SHELL_TOKEN);
     const fetchSpy = vi
@@ -546,8 +546,13 @@ describe("Shell and ShellLayout", () => {
     expect(screen.getByRole("button", { name: "Refresh" })).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
 
+    // Refresh asks for the visible cards again. This person sees none, so nothing is asked, and the
+    // document is not reloaded: the page keeps its state.
     expect(fetchSpy).not.toHaveBeenCalled();
-    expect(reload).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
+    expect(
+      screen.getByText("Welcome back. Here's what's happening at Community Hub."),
+    ).toBeTruthy();
   });
 
   it("flags a control with no accessible name", async () => {
