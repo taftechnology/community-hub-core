@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { router } from "./shell";
@@ -17,6 +18,9 @@ const CAPS = "/v1/access/capabilities";
 const BILLING = "/v1/billing/status";
 const EVENTS = "/v1/engagement/events/recent";
 const FINANCE = "/v1/giving/finance/week";
+const BULLETINS = "/v1/engagement/bulletins/recent";
+const NOTICES = "/v1/engagement/notices/recent";
+const ENQUIRIES = "/v1/enquiries/recent";
 const SUPPORT_TOKEN = "synthetic-support-access";
 const SUPPORT_NAME = "St Brigid's";
 
@@ -121,6 +125,15 @@ function serve(options: {
     if (path === FINANCE) {
       return weekAnswer(150_000, 100_000);
     }
+    if (path === BULLETINS) {
+      return Response.json({ bulletins: [] });
+    }
+    if (path === NOTICES) {
+      return Response.json({ notices: [] });
+    }
+    if (path === ENQUIRIES) {
+      return Response.json({ rows: [] });
+    }
     return new Response("{}", { status: 404 });
   });
   installCommunitiesList(COMMUNITIES);
@@ -132,13 +145,98 @@ function pathCalls(path: string, slug?: string): Call[] {
   );
 }
 
-async function openDashboard(): Promise<void> {
-  render(<TestShell />);
+async function openDashboard(): Promise<HTMLElement> {
+  const { container } = render(<TestShell />);
   await communitiesLoaded();
+  return container;
 }
 
 const FULL = { perms: EVERYTHING_PERMS, ents: EVERYTHING_ENTS };
 const EVENTS_ONLY = { perms: ["events.manage"], ents: ["module.engagement"] };
+const ENQUIRIES_ONLY = { perms: ["enquiries.view"], ents: ["module.forms"] };
+// The "now" the panel tests use: a fixed instant, never the real clock.
+const NOW = "2026-12-17T03:00:00.000Z";
+const EVENT_ID = "00000000-0000-4000-8000-0000000000e1";
+const BULLETIN_ID = "00000000-0000-4000-8000-0000000000b1";
+const NOTICE_ID = "00000000-0000-4000-8000-0000000000a1";
+const ENQUIRY_ID = "00000000-0000-4000-8000-0000000000c1";
+const CHILD_ID = "00000000-0000-4000-8000-0000000000c2";
+
+// Synthetic rows, shaped as the four recent routes answer them.
+function eventRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: EVENT_ID,
+    title: "Synthetic Fete",
+    lifecycle: "upcoming",
+    startDate: "2026-12-20",
+    startTime: "10:00",
+    locationType: "physical",
+    address: "1 Test Street",
+    city: "Testville",
+    capacity: 40,
+    organiser: "Synthetic Organiser",
+    ...overrides,
+  };
+}
+
+function bulletinRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: BULLETIN_ID,
+    title: "Synthetic Bulletin",
+    publishDate: "2026-12-05",
+    views: 1,
+    author: "Synthetic Author",
+    ...overrides,
+  };
+}
+
+function noticeRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: NOTICE_ID,
+    title: "Synthetic Notice",
+    excerpt: "Synthetic excerpt text",
+    createdAt: "2026-12-17T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+function enquiryRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: ENQUIRY_ID,
+    reference: "SYN-0001",
+    formTitle: "Synthetic Form",
+    submittedAt: "2026-12-17T02:30:00.000Z",
+    isMinor: false,
+    preview: [{ label: "Topic", text: "Synthetic question" }],
+    ...overrides,
+  };
+}
+
+function childRow(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  return {
+    id: CHILD_ID,
+    reference: "SYN-0002",
+    formTitle: "Synthetic Children Form",
+    submittedAt: "2026-12-17T02:55:00.000Z",
+    isMinor: true,
+    preview: [],
+    ...overrides,
+  };
+}
+
+function eventsPanel(events: unknown[]): Response {
+  return Response.json({ activeCount: events.length, startingThisMonth: 0, events });
+}
+
+// The panel with this heading, found by its heading: the section that holds it.
+async function panel(title: string): Promise<HTMLElement> {
+  const heading = await screen.findByRole("heading", { level: 2, name: title });
+  const section = heading.closest("section");
+  if (section === null) {
+    throw new Error(`no section holds ${title}`);
+  }
+  return section;
+}
 
 beforeEach(async () => {
   sessionStorage.clear();
@@ -639,5 +737,556 @@ describe("Quick Actions", () => {
     expect(screen.getByRole("link", { name: "Update Mass Times" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "View all enquiries" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Add contact" })).toBeNull();
+  });
+});
+
+describe("Recent panels", () => {
+  beforeEach(() => {
+    // Only the clock is faked, so the relative times read from a fixed instant.
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(NOW));
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // Pins 26e to 26h: a panel is hidden without its permission or entitlement, and then no request
+  // is made for it. The other card or panel is the ready mark, so the count is final when checked.
+  it("dash pin 26e: no Recent Events panel and no events request without events.manage", async () => {
+    serve({
+      grants: { parish: { perms: ["giving.view"], ents: ["module.engagement", "module.giving"] } },
+    });
+    await openDashboard();
+    await vi.waitFor(() => expect(pathCalls(FINANCE)).toHaveLength(1));
+
+    expect(pathCalls(EVENTS)).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Recent Events" })).toBeNull();
+  });
+
+  it("dash pin 26f: no Recent Bulletins panel and no bulletins request without bulletins.manage", async () => {
+    serve({
+      grants: {
+        parish: { perms: ["events.manage", "notices.manage"], ents: ["module.engagement"] },
+      },
+    });
+    await openDashboard();
+    await vi.waitFor(() => expect(pathCalls(EVENTS)).toHaveLength(1));
+
+    expect(pathCalls(BULLETINS)).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Recent Bulletins" })).toBeNull();
+  });
+
+  it("dash pin 26g: no Recent Notices panel and no notices request without notices.manage or notices.approve", async () => {
+    serve({
+      grants: {
+        parish: { perms: ["events.manage", "bulletins.manage"], ents: ["module.engagement"] },
+      },
+    });
+    await openDashboard();
+    await vi.waitFor(() => expect(pathCalls(EVENTS)).toHaveLength(1));
+
+    expect(pathCalls(NOTICES)).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Recent Notices" })).toBeNull();
+  });
+
+  it("dash pin 26h: no New Enquiries panel and no enquiries request without enquiries.view", async () => {
+    serve({
+      grants: {
+        parish: { perms: ["events.manage"], ents: ["module.engagement", "module.forms"] },
+      },
+    });
+    await openDashboard();
+    await vi.waitFor(() => expect(pathCalls(EVENTS)).toHaveLength(1));
+
+    expect(pathCalls(ENQUIRIES)).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "New Enquiries" })).toBeNull();
+  });
+
+  it("a person with notices.approve alone sees Recent Notices", async () => {
+    serve({
+      grants: { parish: { perms: ["notices.approve"], ents: ["module.engagement"] } },
+      handlers: [
+        (c) => (c.path === NOTICES ? Response.json({ notices: [noticeRow()] }) : undefined),
+      ],
+    });
+    await openDashboard();
+
+    const section = await panel("Recent Notices");
+    expect(await within(section).findByText("Synthetic Notice")).toBeTruthy();
+    expect(pathCalls(NOTICES, "parish")).toHaveLength(1);
+  });
+
+  // Pin 28, for the bulletins panel: a late answer for the old community, after the new one's, is
+  // dropped and does not replace what is shown.
+  it("dash pin 28: a late bulletins answer for the old community, after the new one, is dropped", async () => {
+    const oldAnswer = deferred<Response>();
+    const bulletins = { perms: ["bulletins.manage"], ents: ["module.engagement"] };
+    serve({
+      grants: { parish: bulletins, other: bulletins },
+      handlers: [
+        (c) => {
+          if (c.path !== BULLETINS) return undefined;
+          if (c.body.communitySlug === "parish") return oldAnswer.promise;
+          return Response.json({ bulletins: [bulletinRow({ title: "Other Bulletin" })] });
+        },
+      ],
+    });
+    await openDashboard();
+    await screen.findByRole("heading", { name: "Recent Bulletins" });
+    chooseCommunity("other");
+
+    const section = await panel("Recent Bulletins");
+    expect(await within(section).findByText("Other Bulletin")).toBeTruthy();
+    oldAnswer.resolve(Response.json({ bulletins: [bulletinRow({ title: "Old Bulletin" })] }));
+    await new Promise((done) => setTimeout(done, 0));
+
+    expect(within(section).getByText("Other Bulletin")).toBeTruthy();
+    expect(within(section).queryByText("Old Bulletin")).toBeNull();
+  });
+
+  // Pin 29, the enquiries half: the panel is not shown in an admin session, though every permission
+  // and entitlement is in the answer. The page check matters because the admin's send refuses the
+  // call before fetch, which would show "Could not load" in the panel.
+  it("dash pin 29c: an admin session never shows the New Enquiries panel, though the answer grants it", async () => {
+    beginSupportSession(SUPPORT_TOKEN, { slug: "parish", name: SUPPORT_NAME });
+    serve({ grants: { parish: FULL }, session: true });
+    await openDashboard();
+    // The bulletins panel answers with its empty sentence: by then the page has settled.
+    expect(await screen.findByText("No bulletins published yet")).toBeTruthy();
+
+    expect(screen.queryByRole("heading", { name: "New Enquiries" })).toBeNull();
+    expect(screen.queryByText("Could not load")).toBeNull();
+    expect(pathCalls(ENQUIRIES)).toHaveLength(0);
+  });
+
+  // Pin 31: a child's row holds the words and the time, and nothing else from the response.
+  it("dash pin 31: a child's row shows the words and the time only", async () => {
+    const sentinels = [
+      "SENTINEL-FORM-TITLE",
+      "SENTINEL-REFERENCE",
+      "SENTINEL-PREVIEW-LABEL",
+      "SENTINEL-PREVIEW-TEXT",
+    ];
+    serve({
+      grants: { parish: ENQUIRIES_ONLY },
+      handlers: [
+        (c) =>
+          c.path === ENQUIRIES
+            ? Response.json({
+                rows: [
+                  childRow({
+                    formTitle: "SENTINEL-FORM-TITLE",
+                    reference: "SENTINEL-REFERENCE",
+                    preview: [{ label: "SENTINEL-PREVIEW-LABEL", text: "SENTINEL-PREVIEW-TEXT" }],
+                  }),
+                ],
+              })
+            : undefined,
+      ],
+    });
+    const container = await openDashboard();
+
+    const section = await panel("New Enquiries");
+    const row = await within(section).findByRole("link", { name: /Child's submission/ });
+    expect(row.textContent).toContain("Child's submission");
+    expect(row.textContent).toContain("5 minutes ago");
+    for (const sentinel of sentinels) {
+      expect(container.innerHTML).not.toContain(sentinel);
+    }
+  });
+
+  // Pin 32: opening a row leaves exactly { open: id } in the navigation state, and no personal data
+  // in the address, the page title, the console or the state. Every state the router passes through
+  // is recorded, so a state the target clears is still seen.
+  it("dash pin 32: opening each kind of row sends only { open: id } and no personal data", async () => {
+    const SENTINEL = "SENTINEL-PERSONAL-TEXT";
+    const states: unknown[] = [];
+    const unsubscribe = router.subscribe((state) => {
+      states.push(state.location.state);
+    });
+    const consoleArgs: unknown[] = [];
+    for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+      vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+        consoleArgs.push(args);
+      });
+    }
+    serve({
+      grants: { parish: FULL },
+      handlers: [
+        (c) =>
+          c.path === EVENTS ? eventsPanel([eventRow({ title: `${SENTINEL} event` })]) : undefined,
+        (c) =>
+          c.path === BULLETINS
+            ? Response.json({ bulletins: [bulletinRow({ title: `${SENTINEL} bulletin` })] })
+            : undefined,
+        (c) =>
+          c.path === NOTICES
+            ? Response.json({ notices: [noticeRow({ title: `${SENTINEL} notice` })] })
+            : undefined,
+        (c) =>
+          c.path === ENQUIRIES
+            ? Response.json({
+                rows: [enquiryRow({ formTitle: `${SENTINEL} form` }), childRow()],
+              })
+            : undefined,
+      ],
+    });
+    await openDashboard();
+    try {
+      const kinds = [
+        { name: new RegExp(`${SENTINEL} event`), id: EVENT_ID, path: "/engagement/events" },
+        {
+          name: new RegExp(`${SENTINEL} bulletin`),
+          id: BULLETIN_ID,
+          path: "/engagement/bulletins",
+        },
+        { name: new RegExp(`${SENTINEL} notice`), id: NOTICE_ID, path: "/engagement/notices" },
+        { name: new RegExp(`${SENTINEL} form`), id: ENQUIRY_ID, path: "/enquiries" },
+        { name: /Child's submission/, id: CHILD_ID, path: "/enquiries" },
+      ];
+      for (const kind of kinds) {
+        await router.navigate("/");
+        states.length = 0;
+        fireEvent.click(await screen.findByRole("link", { name: kind.name }));
+        await vi.waitFor(() => expect(router.state.location.pathname).toBe(kind.path));
+
+        const sent = states.filter((state) => state !== null);
+        expect(sent.length).toBeGreaterThan(0);
+        for (const state of sent) {
+          expect(state).toEqual({ open: kind.id });
+        }
+        expect(JSON.stringify(states)).not.toContain(SENTINEL);
+        expect(window.location.href).not.toContain(SENTINEL);
+        expect(window.location.href).not.toContain(kind.id);
+        expect(document.title).not.toContain(SENTINEL);
+      }
+      expect(JSON.stringify(consoleArgs)).not.toContain(SENTINEL);
+    } finally {
+      unsubscribe();
+    }
+  });
+
+  describe("Recent Events", () => {
+    it("shows each event's date, title, lifecycle, time, place, capacity and organiser", async () => {
+      serve({
+        grants: { parish: EVENTS_ONLY },
+        handlers: [(c) => (c.path === EVENTS ? eventsPanel([eventRow()]) : undefined)],
+      });
+      await openDashboard();
+
+      const section = await panel("Recent Events");
+      const link = await within(section).findByRole("link", { name: /Synthetic Fete/ });
+      expect(link.getAttribute("href")).toBe("/engagement/events");
+      for (const text of [
+        "20 Dec 2026",
+        "Upcoming",
+        "10:00 am",
+        "1 Test Street",
+        "40 seats",
+        "Synthetic Organiser",
+      ]) {
+        expect(link.textContent).toContain(text);
+      }
+      expect(within(section).getByRole("link", { name: "View all events" })).toBeTruthy();
+    });
+
+    it.each([
+      ["upcoming", "Upcoming"],
+      ["ongoing", "On now"],
+      ["completed", "Completed"],
+    ])("a %s event reads %s", async (lifecycle, label) => {
+      serve({
+        grants: { parish: EVENTS_ONLY },
+        handlers: [(c) => (c.path === EVENTS ? eventsPanel([eventRow({ lifecycle })]) : undefined)],
+      });
+      await openDashboard();
+
+      const section = await panel("Recent Events");
+      const link = await within(section).findByRole("link", { name: /Synthetic Fete/ });
+      expect(within(link).getByText(label)).toBeTruthy();
+    });
+
+    it.each([
+      ["physical", null, "To be confirmed"],
+      ["online", null, "Online"],
+      ["hybrid", null, "Online"],
+      ["physical", "1 Test Street", "1 Test Street"],
+      ["hybrid", "2 Test Street", "2 Test Street"],
+    ])("a %s event with address %s shows %s as its place", async (locationType, address, place) => {
+      serve({
+        grants: { parish: EVENTS_ONLY },
+        handlers: [
+          (c) =>
+            c.path === EVENTS
+              ? eventsPanel([eventRow({ locationType, address, city: null })])
+              : undefined,
+        ],
+      });
+      await openDashboard();
+
+      const section = await panel("Recent Events");
+      const link = await within(section).findByRole("link", { name: /Synthetic Fete/ });
+      expect(link.textContent).toContain(place);
+    });
+
+    it.each([
+      [1, "1 seat"],
+      [40, "40 seats"],
+    ])("a capacity of %i reads %s", async (capacity, words) => {
+      serve({
+        grants: { parish: EVENTS_ONLY },
+        handlers: [(c) => (c.path === EVENTS ? eventsPanel([eventRow({ capacity })]) : undefined)],
+      });
+      await openDashboard();
+
+      const section = await panel("Recent Events");
+      const link = await within(section).findByRole("link", { name: /Synthetic Fete/ });
+      expect(link.textContent).toContain(words);
+    });
+
+    it("leaves the capacity out when there is none", async () => {
+      serve({
+        grants: { parish: EVENTS_ONLY },
+        handlers: [
+          (c) => (c.path === EVENTS ? eventsPanel([eventRow({ capacity: null })]) : undefined),
+        ],
+      });
+      await openDashboard();
+
+      const section = await panel("Recent Events");
+      const link = await within(section).findByRole("link", { name: /Synthetic Fete/ });
+      expect(link.textContent).not.toMatch(/seat/);
+    });
+
+    it("says there are no upcoming events when the list is empty", async () => {
+      serve({
+        grants: { parish: EVENTS_ONLY },
+        handlers: [(c) => (c.path === EVENTS ? eventsPanel([]) : undefined)],
+      });
+      await openDashboard();
+
+      const section = await panel("Recent Events");
+      expect(await within(section).findByText("No upcoming events")).toBeTruthy();
+    });
+
+    it("one failed events read shows Could not load in the card and the panel, and one Try again asks once", async () => {
+      let failing = true;
+      serve({
+        grants: { parish: FULL },
+        handlers: [
+          (c) => {
+            if (c.path !== EVENTS) return undefined;
+            return failing ? new Response("{}", { status: 500 }) : eventsPanel([eventRow()]);
+          },
+        ],
+      });
+      await openDashboard();
+      const section = await panel("Recent Events");
+      expect(await within(section).findByText("Could not load")).toBeTruthy();
+      const card = screen.getByRole("group", { name: "Active events" });
+      expect(within(card).getByText("Could not load")).toBeTruthy();
+
+      failing = false;
+      const eventsBefore = pathCalls(EVENTS).length;
+      const bulletinsBefore = pathCalls(BULLETINS).length;
+      fireEvent.click(within(section).getByRole("button", { name: "Try again" }));
+
+      expect(await within(section).findByRole("link", { name: /Synthetic Fete/ })).toBeTruthy();
+      expect(pathCalls(EVENTS)).toHaveLength(eventsBefore + 1);
+      expect(pathCalls(BULLETINS)).toHaveLength(bulletinsBefore);
+    });
+  });
+
+  describe("New Enquiries", () => {
+    it("shows an adult's form title, time and the first two answers, and opens the enquiries screen", async () => {
+      serve({
+        grants: { parish: ENQUIRIES_ONLY },
+        handlers: [
+          (c) =>
+            c.path === ENQUIRIES
+              ? Response.json({
+                  rows: [
+                    enquiryRow({
+                      preview: [
+                        { label: "Topic", text: "Synthetic question" },
+                        { label: "Day", text: "Sunday" },
+                      ],
+                    }),
+                  ],
+                })
+              : undefined,
+        ],
+      });
+      await openDashboard();
+
+      const section = await panel("New Enquiries");
+      const link = await within(section).findByRole("link", { name: /Synthetic Form/ });
+      expect(link.getAttribute("href")).toBe("/enquiries");
+      expect(link.textContent).toContain("30 minutes ago");
+      expect(link.textContent).toContain("Topic: Synthetic question");
+      expect(link.textContent).toContain("Day: Sunday");
+      expect(within(section).getByRole("link", { name: "View all new enquiries" })).toBeTruthy();
+    });
+
+    it("says there are no new enquiries when the list is empty", async () => {
+      serve({ grants: { parish: ENQUIRIES_ONLY } });
+      await openDashboard();
+
+      const section = await panel("New Enquiries");
+      expect(await within(section).findByText("No new enquiries")).toBeTruthy();
+    });
+  });
+
+  describe("Recent Bulletins", () => {
+    it("shows the title, author, publish date and views, and opens the bulletins screen", async () => {
+      serve({
+        grants: { parish: { perms: ["bulletins.manage"], ents: ["module.engagement"] } },
+        handlers: [
+          (c) =>
+            c.path === BULLETINS
+              ? Response.json({ bulletins: [bulletinRow({ views: 2 })] })
+              : undefined,
+        ],
+      });
+      await openDashboard();
+
+      const section = await panel("Recent Bulletins");
+      const link = await within(section).findByRole("link", { name: /Synthetic Bulletin/ });
+      expect(link.getAttribute("href")).toBe("/engagement/bulletins");
+      expect(link.textContent).toContain("Synthetic Author");
+      expect(link.textContent).toContain("5 Dec 2026");
+      expect(link.textContent).toContain("2 views");
+      expect(within(section).getByRole("link", { name: "View all bulletins" })).toBeTruthy();
+    });
+
+    it.each([
+      [0, null],
+      [1, "1 view"],
+      [2, "2 views"],
+    ])("%i views reads %s", async (views, words) => {
+      serve({
+        grants: { parish: { perms: ["bulletins.manage"], ents: ["module.engagement"] } },
+        handlers: [
+          (c) =>
+            c.path === BULLETINS
+              ? Response.json({ bulletins: [bulletinRow({ views })] })
+              : undefined,
+        ],
+      });
+      await openDashboard();
+
+      const section = await panel("Recent Bulletins");
+      const link = await within(section).findByRole("link", { name: /Synthetic Bulletin/ });
+      if (words === null) {
+        expect(link.textContent).not.toMatch(/view/);
+      } else {
+        expect(link.textContent).toContain(words);
+      }
+    });
+
+    it("says no bulletins are published when the list is empty", async () => {
+      serve({ grants: { parish: { perms: ["bulletins.manage"], ents: ["module.engagement"] } } });
+      await openDashboard();
+
+      const section = await panel("Recent Bulletins");
+      expect(await within(section).findByText("No bulletins published yet")).toBeTruthy();
+    });
+  });
+
+  describe("Recent Notices", () => {
+    it("shows the title, the age and the excerpt, and opens the notices screen", async () => {
+      serve({
+        grants: { parish: { perms: ["notices.manage"], ents: ["module.engagement"] } },
+        handlers: [
+          (c) =>
+            c.path === NOTICES
+              ? Response.json({
+                  notices: [noticeRow({ createdAt: "2026-12-17T00:00:00.000Z" })],
+                })
+              : undefined,
+        ],
+      });
+      await openDashboard();
+
+      const section = await panel("Recent Notices");
+      const link = await within(section).findByRole("link", { name: /Synthetic Notice/ });
+      expect(link.getAttribute("href")).toBe("/engagement/notices");
+      expect(link.textContent).toContain("3 hours ago");
+      expect(link.textContent).toContain("Synthetic excerpt text");
+      expect(within(section).getByRole("link", { name: "View all notices" })).toBeTruthy();
+    });
+
+    it("says there are no live notices when the list is empty", async () => {
+      serve({ grants: { parish: { perms: ["notices.manage"], ents: ["module.engagement"] } } });
+      await openDashboard();
+
+      const section = await panel("Recent Notices");
+      expect(await within(section).findByText("No live notices")).toBeTruthy();
+    });
+  });
+
+  it("one failing panel leaves the others working", async () => {
+    serve({
+      grants: { parish: FULL },
+      handlers: [
+        (c) => (c.path === BULLETINS ? new Response("{}", { status: 500 }) : undefined),
+        (c) => (c.path === EVENTS ? eventsPanel([eventRow()]) : undefined),
+        (c) => (c.path === NOTICES ? Response.json({ notices: [noticeRow()] }) : undefined),
+      ],
+    });
+    await openDashboard();
+
+    const bulletins = await panel("Recent Bulletins");
+    expect(await within(bulletins).findByText("Could not load")).toBeTruthy();
+    expect(
+      await within(await panel("Recent Events")).findByRole("link", { name: /Synthetic Fete/ }),
+    ).toBeTruthy();
+    expect(
+      await within(await panel("Recent Notices")).findByRole("link", { name: /Synthetic Notice/ }),
+    ).toBeTruthy();
+  });
+
+  it("axe finds nothing on the full page with every panel filled", async () => {
+    serve({
+      grants: { parish: FULL },
+      handlers: [
+        (c) => (c.path === EVENTS ? eventsPanel([eventRow()]) : undefined),
+        (c) => (c.path === BULLETINS ? Response.json({ bulletins: [bulletinRow()] }) : undefined),
+        (c) => (c.path === NOTICES ? Response.json({ notices: [noticeRow()] }) : undefined),
+        (c) =>
+          c.path === ENQUIRIES ? Response.json({ rows: [enquiryRow(), childRow()] }) : undefined,
+      ],
+    });
+    const container = await openDashboard();
+    await screen.findByRole("link", { name: /Synthetic Fete/ });
+    await screen.findByRole("link", { name: /Child's submission/ });
+
+    const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations).toEqual([]);
+  });
+
+  it("axe finds nothing on the empty page", async () => {
+    serve({ grants: { parish: {} } });
+    const container = await openDashboard();
+    expect(await screen.findByText(NOTHING)).toBeTruthy();
+
+    const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations).toEqual([]);
+  });
+
+  it("axe finds nothing on the error state", async () => {
+    serve({
+      grants: { parish: FULL },
+      handlers: [
+        (c) => (c.path === EVENTS ? new Response("{}", { status: 500 }) : undefined),
+        (c) => (c.path === BULLETINS ? new Response("{}", { status: 500 }) : undefined),
+      ],
+    });
+    const container = await openDashboard();
+    await within(await panel("Recent Events")).findByText("Could not load");
+
+    const results = await axe.run(container, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations).toEqual([]);
   });
 });

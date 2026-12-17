@@ -4,8 +4,22 @@ import { Link } from "react-router";
 
 import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
-import { fetchEventsRecent, fetchWeekTotals, formatDollars, weekComparison } from "./dashboard-api";
+import {
+  fetchBulletinsRecent,
+  fetchEnquiriesRecent,
+  fetchEventsRecent,
+  fetchNoticesRecent,
+  fetchWeekTotals,
+  formatDollars,
+  weekComparison,
+} from "./dashboard-api";
 import { quickActions, type QuickAction } from "./dashboard-actions";
+import {
+  NewEnquiriesPanel,
+  RecentBulletinsPanel,
+  RecentEventsPanel,
+  RecentNoticesPanel,
+} from "./dashboard-panels";
 import type { IsCurrent, Outcome } from "./events-api";
 import { labels } from "./labels";
 import { usePeopleAccess } from "./people-access";
@@ -224,9 +238,29 @@ export function DashboardPage(): ReactNode {
     !inSupportSession &&
     access.entitlements["module.giving"] === true &&
     access.permissions["giving.view"] === true;
+  const enquiriesWanted =
+    ready &&
+    !inSupportSession &&
+    access.entitlements["module.forms"] === true &&
+    access.permissions["enquiries.view"] === true;
+  const bulletinsWanted =
+    ready &&
+    access.entitlements["module.engagement"] &&
+    access.permissions["bulletins.manage"] === true;
+  const noticesWanted =
+    ready &&
+    access.entitlements["module.engagement"] &&
+    (access.permissions["notices.manage"] === true ||
+      access.permissions["notices.approve"] === true);
 
+  // Recent Events and Active events are one read, so one request and one Try again serve both.
   const events = useRoute(slug, version, eventsWanted, refreshes, fetchEventsRecent);
   const week = useRoute(slug, version, donationsWanted, refreshes, fetchWeekTotals);
+  const enquiries = useRoute(slug, version, enquiriesWanted, refreshes, fetchEnquiriesRecent);
+  const bulletins = useRoute(slug, version, bulletinsWanted, refreshes, fetchBulletinsRecent);
+  const notices = useRoute(slug, version, noticesWanted, refreshes, fetchNoticesRecent);
+  // Read once per render: the panels show relative times from this instant.
+  const now = new Date();
 
   const actions = ready
     ? quickActions(
@@ -235,7 +269,8 @@ export function DashboardPage(): ReactNode {
         inSupportSession,
       )
     : [];
-  const hasCard = eventsWanted || donationsWanted;
+  const hasPanel = eventsWanted || enquiriesWanted || bulletinsWanted || noticesWanted;
+  const hasCard = eventsWanted || donationsWanted || hasPanel;
 
   return (
     <>
@@ -264,6 +299,20 @@ export function DashboardPage(): ReactNode {
         </div>
       ) : null}
       {actions.length > 0 ? <QuickActionsList actions={actions} /> : null}
+      {hasPanel ? (
+        <div className="grid gap-4 xl:grid-cols-2">
+          {eventsWanted ? <RecentEventsPanel answer={events.outcome} retry={events.retry} /> : null}
+          {enquiriesWanted ? (
+            <NewEnquiriesPanel answer={enquiries.outcome} retry={enquiries.retry} now={now} />
+          ) : null}
+          {bulletinsWanted ? (
+            <RecentBulletinsPanel answer={bulletins.outcome} retry={bulletins.retry} />
+          ) : null}
+          {noticesWanted ? (
+            <RecentNoticesPanel answer={notices.outcome} retry={notices.retry} now={now} />
+          ) : null}
+        </div>
+      ) : null}
       {ready && !hasCard && actions.length === 0 ? <p>{NOTHING_TO_SHOW}</p> : null}
     </>
   );

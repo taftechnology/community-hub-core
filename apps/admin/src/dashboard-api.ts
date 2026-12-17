@@ -1,8 +1,20 @@
+import {
+  bulletinsRecentResponse,
+  type BulletinsRecentResponse,
+} from "@community-hub/contracts/bulletins";
 import { eventsRecentResponse, type EventsRecentResponse } from "@community-hub/contracts/events";
 import {
   givingFinanceWeekResponse,
   type GivingFinanceWeekResponse,
 } from "@community-hub/contracts/giving";
+import {
+  enquiriesRecentResponse,
+  type EnquiriesRecentResponse,
+} from "@community-hub/contracts/forms";
+import {
+  noticesRecentResponse,
+  type NoticesRecentResponse,
+} from "@community-hub/contracts/notices";
 
 import { post } from "./api";
 import type { IsCurrent, Outcome } from "./events-api";
@@ -59,6 +71,27 @@ export function fetchWeekTotals(
   isCurrent: IsCurrent,
 ): Promise<Outcome<GivingFinanceWeekResponse>> {
   return read("/v1/giving/finance/week", communitySlug, givingFinanceWeekResponse, isCurrent);
+}
+
+export function fetchBulletinsRecent(
+  communitySlug: string,
+  isCurrent: IsCurrent,
+): Promise<Outcome<BulletinsRecentResponse>> {
+  return read("/v1/engagement/bulletins/recent", communitySlug, bulletinsRecentResponse, isCurrent);
+}
+
+export function fetchNoticesRecent(
+  communitySlug: string,
+  isCurrent: IsCurrent,
+): Promise<Outcome<NoticesRecentResponse>> {
+  return read("/v1/engagement/notices/recent", communitySlug, noticesRecentResponse, isCurrent);
+}
+
+export function fetchEnquiriesRecent(
+  communitySlug: string,
+  isCurrent: IsCurrent,
+): Promise<Outcome<EnquiriesRecentResponse>> {
+  return read("/v1/enquiries/recent", communitySlug, enquiriesRecentResponse, isCurrent);
 }
 
 const DOLLARS = new Intl.NumberFormat("en-AU", {
