@@ -1868,7 +1868,6 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
       "notices.manage",
       "notices.approve",
     ]);
-    await createEvent(manager.accessToken, a.slug);
     const denialsBefore = (await auditRows(a.orgId)).filter(
       (r) => r.action === "engagement.permission.denied" && r.actor_id === others.userId,
     ).length;
@@ -1881,6 +1880,7 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
     ).length;
     expect(denialsAfter).toBe(denialsBefore + 1);
 
+    await createEvent(manager.accessToken, a.slug);
     const ok = await post(`${BASE}/recent`, { communitySlug: a.slug }, manager.accessToken);
     expect(ok.status, ok.text).toBe(200);
     const parsed = eventsRecentResponse.parse(json(ok));
