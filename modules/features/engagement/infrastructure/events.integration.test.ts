@@ -3830,4 +3830,27 @@ describe("dashboard: recent events read", () => {
       events: [],
     });
   });
+
+  it("dash pin 39: recent events refuse an unknown zone", async () => {
+    await expect(repo.recent(a1, "Not/AZone")).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
+  it("dash pin 40: an event starting on the first of next month does not start this month", async () => {
+    // The clock is T0, 11 June 2026 in Sydney: 30 June starts this month and 1 July does not.
+    const lastDay = await seedEvent(a1, {
+      title: "Starts 30 June",
+      startDate: "2026-06-30",
+      endDate: "2026-06-30",
+    });
+    const firstOfNext = await seedEvent(a1, {
+      title: "Starts 1 July",
+      startDate: "2026-07-01",
+      endDate: "2026-07-01",
+    });
+
+    const read = await repo.recent(a1, SYDNEY);
+    expect(read.activeCount).toBe(2);
+    expect(read.startingThisMonth).toBe(1);
+    expect(ids(read.events)).toEqual([lastDay, firstOfNext]);
+  });
 });

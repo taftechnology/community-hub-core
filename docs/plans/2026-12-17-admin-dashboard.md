@@ -245,3 +245,14 @@ Main gained A10 Community Info while this chunk was open, and with it a per-comm
 | 35  | The donations week uses the community's zone | A gift between Monday 00:00 Sydney and Monday 00:00 Perth is this week only where no zone is saved                                    | Pass Giving's zone; pass the zone unguarded |
 
 Models: Haiku implements, Opus reviews each task, Sonnet runs the independent checks and the second review.
+
+## Second review (2026-12-17)
+
+| Pin | Setting                                                                                    | Test                                                      | Change that must break it                                                                          |
+| --- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| 37  | Each Quick Action needs its own permission, and each key of Add contact is needed          | `dashboard-actions.test.ts`                               | Swap the events and notices keys; check `bulletins.manage` for service times; drop `people.manage` |
+| 38  | The admin-session lists hold the three dashboard reads and nothing for enquiries or giving | `support-session.test.tsx`, `support-actor.test.ts`       | Add giving week to the admin list; add enquiries recent to the API list                            |
+| 39  | Recent events and notices refuse an unknown zone                                           | events and notices integration tests                      | Delete the zone check in either repository                                                         |
+| 40  | An event starting on the first of next month does not start this month                     | events integration test, on the 11 June 2026 Sydney clock | Use `<=` for the month's end                                                                       |
+
+Finding 6 stays as the Spec clarifications above already decide: a mixed event with no address shows "Online".

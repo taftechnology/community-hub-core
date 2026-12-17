@@ -2096,4 +2096,8 @@ describe("dashboard: recent notices read", () => {
       createdAt: new Date("2026-06-09T00:00:00.000Z"),
     });
   });
+
+  it("dash pin 39: recent notices refuse an unknown zone", async () => {
+    await expect(repo.recent(a1, "Not/AZone")).rejects.toMatchObject({ code: "invalid_input" });
+  });
 });

@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { SupportBanner } from "./support-banner";
 import { router, Shell } from "./shell";
-import { beginSupportSession, SUPPORT_MESSAGES } from "./support-session";
+import { beginSupportSession, SUPPORT_API_PATHS, SUPPORT_MESSAGES } from "./support-session";
 import { communitiesLoaded, installCommunitiesList } from "./test-support/communities-list";
 
 const TOKEN = "synthetic-support-access";
@@ -304,5 +304,17 @@ describe("the support banner", () => {
     render(<SupportBanner />);
     expect(screen.getByText(BANNER)).toBeTruthy();
     expect(screen.getByRole("button", { name: "End session" })).toBeTruthy();
+  });
+});
+
+describe("the admin-session call list", () => {
+  it("dash pin 38: the admin-session lists hold the three dashboard reads and nothing for enquiries or giving", () => {
+    for (const kind of ["events", "bulletins", "notices"]) {
+      expect(SUPPORT_API_PATHS.has(`/v1/engagement/${kind}/recent`), kind).toBe(true);
+    }
+    const forbidden = [...SUPPORT_API_PATHS].filter(
+      (path) => path.includes("/v1/enquiries/") || path.includes("/v1/giving/finance"),
+    );
+    expect(forbidden).toEqual([]);
   });
 });

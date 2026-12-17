@@ -229,8 +229,8 @@ function eventsPanel(events: unknown[]): Response {
 }
 
 // The panel with this heading, found by its heading: the section that holds it.
-async function panel(title: string): Promise<HTMLElement> {
-  const heading = await screen.findByRole("heading", { level: 2, name: title });
+async function panel(title: string, wait?: { timeout: number }): Promise<HTMLElement> {
+  const heading = await screen.findByRole("heading", { level: 2, name: title }, wait);
   const section = heading.closest("section");
   if (section === null) {
     throw new Error(`no section holds ${title}`);
@@ -975,21 +975,41 @@ describe("Recent panels", () => {
     });
     await openDashboard();
     try {
+      // Each panel answers after the page has rendered. Under a loaded suite that can pass the
+      // default one second, so every row is awaited inside its own panel with a longer wait.
+      const settled = { timeout: 5000 };
       const kinds = [
-        { name: new RegExp(`${SENTINEL} event`), id: EVENT_ID, path: "/engagement/events" },
         {
+          panel: "Recent Events",
+          name: new RegExp(`${SENTINEL} event`),
+          id: EVENT_ID,
+          path: "/engagement/events",
+        },
+        {
+          panel: "Recent Bulletins",
           name: new RegExp(`${SENTINEL} bulletin`),
           id: BULLETIN_ID,
           path: "/engagement/bulletins",
         },
-        { name: new RegExp(`${SENTINEL} notice`), id: NOTICE_ID, path: "/engagement/notices" },
-        { name: new RegExp(`${SENTINEL} form`), id: ENQUIRY_ID, path: "/enquiries" },
-        { name: /Child's submission/, id: CHILD_ID, path: "/enquiries" },
+        {
+          panel: "Recent Notices",
+          name: new RegExp(`${SENTINEL} notice`),
+          id: NOTICE_ID,
+          path: "/engagement/notices",
+        },
+        {
+          panel: "New Enquiries",
+          name: new RegExp(`${SENTINEL} form`),
+          id: ENQUIRY_ID,
+          path: "/enquiries",
+        },
+        { panel: "New Enquiries", name: /Child's submission/, id: CHILD_ID, path: "/enquiries" },
       ];
       for (const kind of kinds) {
         await router.navigate("/");
         states.length = 0;
-        fireEvent.click(await screen.findByRole("link", { name: kind.name }));
+        const section = await panel(kind.panel, settled);
+        fireEvent.click(await within(section).findByRole("link", { name: kind.name }, settled));
         await vi.waitFor(() => expect(router.state.location.pathname).toBe(kind.path));
 
         const sent = states.filter((state) => state !== null);
@@ -1006,7 +1026,7 @@ describe("Recent panels", () => {
     } finally {
       unsubscribe();
     }
-  });
+  }, 30000);
 
   describe("Recent Events", () => {
     it("shows each event's date, title, lifecycle, time, place, capacity and organiser", async () => {

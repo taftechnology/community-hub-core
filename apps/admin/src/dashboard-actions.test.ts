@@ -31,6 +31,37 @@ function labelsOf(access: PeopleAccess, billing: QuickActionBilling, session = f
   return quickActions(access, billing, session).map((action) => action.label);
 }
 
+type GrantKey = keyof PeopleAccess["permissions"] | keyof PeopleAccess["entitlements"];
+
+// The keys each Quick Action needs of its own. The four engagement actions also need
+// module.engagement, which they share, so the cases below keep it granted.
+const QUICK_ACTIONS: readonly { label: string; own: readonly GrantKey[] }[] = [
+  { label: "View all enquiries", own: ["module.forms", "enquiries.view"] },
+  { label: "Create event", own: ["events.manage"] },
+  { label: "Post notice", own: ["notices.manage"] },
+  { label: "Add bulletin", own: ["bulletins.manage"] },
+  { label: "Add contact", own: ["people.directory", "people.view", "people.manage"] },
+  { label: "Update Mass Times", own: ["service_times.manage"] },
+];
+
+function setGrant(access: PeopleAccess, key: GrantKey, value: boolean): void {
+  const bag: Record<string, boolean | undefined> =
+    key in access.permissions ? access.permissions : access.entitlements;
+  bag[key] = value;
+}
+
+function grantOnly(keys: readonly GrantKey[]): PeopleAccess {
+  const access: PeopleAccess = {
+    ...defaultAccess,
+    permissions: { ...defaultAccess.permissions },
+    entitlements: { ...defaultAccess.entitlements },
+  };
+  for (const key of keys) {
+    setGrant(access, key, true);
+  }
+  return access;
+}
+
 describe("quickActions", () => {
   it("returns the six actions in canvas order when everything is granted", () => {
     expect(labelsOf(everything(), READY)).toEqual([
@@ -74,5 +105,27 @@ describe("quickActions", () => {
     const labels = labelsOf(everything(), { readiness: "unavailable", state: undefined });
     expect(labels).toContain("Create event");
     expect(labels).toContain("Add contact");
+  });
+
+  it("dash pin 37: each Quick Action needs its own permission", () => {
+    const allLabels = QUICK_ACTIONS.map((action) => action.label);
+    for (const action of QUICK_ACTIONS) {
+      // Everything granted except one of this action's keys: that action alone goes. Each key
+      // is dropped in turn, so Add contact is checked against each of its three keys.
+      for (const key of action.own) {
+        const access = everything();
+        setGrant(access, key, false);
+        expect({ without: key, labels: labelsOf(access, READY) }).toEqual({
+          without: key,
+          labels: allLabels.filter((label) => label !== action.label),
+        });
+      }
+      // Only this action's keys and the engagement module: only this action shows.
+      const alone = grantOnly([...action.own, "module.engagement"]);
+      expect({ only: action.label, labels: labelsOf(alone, READY) }).toEqual({
+        only: action.label,
+        labels: [action.label],
+      });
+    }
   });
 });
