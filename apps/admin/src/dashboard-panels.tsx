@@ -216,8 +216,8 @@ function enquiryRow(row: EnquiryRow, now: Date): ReactNode {
         <span className={MUTED}>{when}</span>
         {row.isMinor
           ? null
-          : row.preview.slice(0, 2).map((answer) => (
-              <span key={answer.label} className={MUTED}>
+          : row.preview.slice(0, 2).map((answer, position) => (
+              <span key={position} className={MUTED}>
                 {answer.label}: {answer.text}
               </span>
             ))}

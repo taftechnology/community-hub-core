@@ -803,6 +803,47 @@ describe("Recent panels", () => {
     expect(screen.queryByRole("heading", { name: "New Enquiries" })).toBeNull();
   });
 
+  // Pins 26i to 26k: the permission is held, but the community does not have the module. The
+  // giving card's request is the ready mark.
+  it("dash pin 26i: no New Enquiries panel and no enquiries request without module.forms", async () => {
+    serve({
+      grants: {
+        parish: { perms: ["enquiries.view", "giving.view"], ents: ["module.giving"] },
+      },
+    });
+    await openDashboard();
+    await vi.waitFor(() => expect(pathCalls(FINANCE)).toHaveLength(1));
+
+    expect(pathCalls(ENQUIRIES)).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "New Enquiries" })).toBeNull();
+  });
+
+  it("dash pin 26j: no Recent Bulletins panel and no bulletins request without module.engagement", async () => {
+    serve({
+      grants: {
+        parish: { perms: ["bulletins.manage", "giving.view"], ents: ["module.giving"] },
+      },
+    });
+    await openDashboard();
+    await vi.waitFor(() => expect(pathCalls(FINANCE)).toHaveLength(1));
+
+    expect(pathCalls(BULLETINS)).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Recent Bulletins" })).toBeNull();
+  });
+
+  it("dash pin 26k: no Recent Notices panel and no notices request without module.engagement", async () => {
+    serve({
+      grants: {
+        parish: { perms: ["notices.manage", "giving.view"], ents: ["module.giving"] },
+      },
+    });
+    await openDashboard();
+    await vi.waitFor(() => expect(pathCalls(FINANCE)).toHaveLength(1));
+
+    expect(pathCalls(NOTICES)).toHaveLength(0);
+    expect(screen.queryByRole("heading", { name: "Recent Notices" })).toBeNull();
+  });
+
   it("a person with notices.approve alone sees Recent Notices", async () => {
     serve({
       grants: { parish: { perms: ["notices.approve"], ents: ["module.engagement"] } },
@@ -1127,6 +1168,41 @@ describe("Recent panels", () => {
       expect(link.textContent).toContain("Topic: Synthetic question");
       expect(link.textContent).toContain("Day: Sunday");
       expect(within(section).getByRole("link", { name: "View all new enquiries" })).toBeTruthy();
+    });
+
+    it("dash pin 31b: two answers with the same label both show, and no console method receives the label", async () => {
+      const SENTINEL = "SENTINEL-SAME-LABEL";
+      const consoleArgs: unknown[] = [];
+      for (const method of ["log", "info", "warn", "error", "debug"] as const) {
+        vi.spyOn(console, method).mockImplementation((...args: unknown[]) => {
+          consoleArgs.push(args);
+        });
+      }
+      serve({
+        grants: { parish: ENQUIRIES_ONLY },
+        handlers: [
+          (c) =>
+            c.path === ENQUIRIES
+              ? Response.json({
+                  rows: [
+                    enquiryRow({
+                      preview: [
+                        { label: SENTINEL, text: "First answer" },
+                        { label: SENTINEL, text: "Second answer" },
+                      ],
+                    }),
+                  ],
+                })
+              : undefined,
+        ],
+      });
+      await openDashboard();
+
+      const section = await panel("New Enquiries");
+      const link = await within(section).findByRole("link", { name: /Synthetic Form/ });
+      expect(link.textContent).toContain("First answer");
+      expect(link.textContent).toContain("Second answer");
+      expect(JSON.stringify(consoleArgs)).not.toContain(SENTINEL);
     });
 
     it("says there are no new enquiries when the list is empty", async () => {
