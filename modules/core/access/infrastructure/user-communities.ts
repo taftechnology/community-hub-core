@@ -2,15 +2,7 @@ import type { TransactionSql } from "postgres";
 
 export type UserCommunity = { id: string; slug: string; label: string };
 
-// The communities a user holds a role in, for the memberships route (ADR 0026). `app.user_role_communities`
-// is a definer function that refuses to run inside a tenant scope, so `sql` is an unscoped `app`
-// transaction that the caller opened. This opens no transaction itself and takes the user id as an
-// argument: the one caller passes the id of the session, never one from the request.
-//
-// The label is the community's Site Title when it has saved one, else the name Community Hub support
-// gave it, else the slug. The list is sorted by label and then by id, ignoring case, so it is the
-// same for the same user every time.
-/** The one rule for what a community is called in a list: Site Title, else ops name, else slug. */
+// What a community is called in a list: Site Title, else ops name, else slug.
 export function communityLabel(
   siteTitle: string | null | undefined,
   opsName: string | null | undefined,
@@ -24,6 +16,14 @@ export function communityLabel(
   return name !== undefined && name !== "" ? name : slug;
 }
 
+// The communities a user holds a role in, for the memberships route (ADR 0026). `app.user_role_communities`
+// is a definer function that refuses to run inside a tenant scope, so `sql` is an unscoped `app`
+// transaction that the caller opened. This opens no transaction itself and takes the user id as an
+// argument: the one caller passes the id of the session, never one from the request.
+//
+// The label is the community's Site Title when it has saved one, else the name Community Hub support
+// gave it, else the slug. The list is sorted by label and then by id, ignoring case, so it is the
+// same for the same user every time.
 export async function listUserCommunities(
   sql: TransactionSql,
   userId: string,

@@ -73,6 +73,8 @@ Notices (list, get, save), events (list, get, save) and enquiry counts use the c
 
 ## Data
 
+Amended 2026-12-16: the action names follow the three-segment rule.
+
 Migration `0049_community_info`, expand only. The table is owned by a new module `modules/features/community-info` (an `app` table needs a feature module; `core/tenancy` owns only `platform`).
 
 `app.community_profiles`, one row per community:
@@ -102,7 +104,7 @@ Migration `0049_community_info`, expand only. The table is owned by a new module
 - RLS, `FORCE ROW LEVEL SECURITY`, the standard `org_id` policy, and `community_profiles_definer_read` (`FOR SELECT TO migrator USING (true)`), as migration 0030 does for the definer function's other tables (ADR 0026 point 3).
 - The permission list: `settings.manage` is added to the `custom_role_permissions_permission` check, as migration 0045 did for `forms.manage`.
 - The `communities/list` definer function is dropped and recreated (its `RETURNS TABLE` changes). It keeps `community_id` and `slug` first and adds `site_title` and `name`. It returns no other profile column. Its privileges are restored exactly as migration 0030 set them: owner `migrator`, `REVOKE ALL … FROM PUBLIC`, `GRANT EXECUTE … TO app`.
-- The audit action `community_info.saved` (IDs and the version only).
+- The audit action `community_info.profile.saved` (IDs and the version only), and `community_info.permission.denied` when a caller without `settings.manage` is refused.
 
 ## Rules touched
 
