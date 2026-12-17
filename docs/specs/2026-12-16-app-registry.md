@@ -115,5 +115,5 @@ The registry lives in the Website Control Panel (`app/Http/Controllers/Api/V1/Co
 
 - No new AWS resource, vendor or cost.
 - ADR 0038: the App Registry decisions (no server-side `near`, suburb precision, `verified` per listing, entitlement at read time, the definer read and the third unscoped caller, white-label deferred). `architecture.md` §13.1–13.3, ADR 0026 (a one-line amendment for the third caller) and `docs/ops-console.md` §8 updated in the same pull request.
-- **Project owner decision needed:** widening ADR 0026 point 6 to a third unscoped caller (the directory).
+- **Project owner decision (2026-12-16, Abdus Salam):** ADR 0026 point 6 is widened to a third unscoped caller, the directory (ADR 0038).
 - Staging verification: the next lane A milestone proof.
