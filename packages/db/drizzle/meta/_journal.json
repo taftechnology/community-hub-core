@@ -351,6 +351,13 @@
       "when": 1797474906325,
       "tag": "0049_community_info",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797489416937,
+      "tag": "0050_app_registry",
+      "breakpoints": true
     }
   ]
 }

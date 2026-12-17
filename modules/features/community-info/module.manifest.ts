@@ -11,9 +11,9 @@ export default defineModule({
   dataClasses: {
     "community_profiles.org_id": "internal",
     "community_profiles.community_id": "internal",
-    // Internal until A10c or lane C publishes a field; they reclassify what they serve.
-    "community_profiles.site_title": "internal",
-    "community_profiles.site_description": "internal",
+    // The site title, site description and logo key are public: the App Registry's public directory serves them (A10b). The rest stay internal until a later chunk publishes a field.
+    "community_profiles.site_title": "public",
+    "community_profiles.site_description": "public",
     "community_profiles.denomination": "internal",
     "community_profiles.mission_statement": "internal",
     "community_profiles.description": "internal",
@@ -26,7 +26,7 @@ export default defineModule({
     "community_profiles.website": "internal",
     "community_profiles.time_zone": "internal",
     "community_profiles.logo_file_id": "internal",
-    "community_profiles.logo_public_key": "internal",
+    "community_profiles.logo_public_key": "public",
     "community_profiles.version": "internal",
     "community_profiles.updated_at": "internal",
     "community_profiles.updated_by_user_id": "internal",

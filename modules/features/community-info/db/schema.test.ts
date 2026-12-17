@@ -29,13 +29,20 @@ describe("community info schema", () => {
     expect(columns).toContain("community_id");
   });
 
-  it("classifies exactly the columns the schema declares, all internal", () => {
+  // The App Registry's public directory serves these three (spec 2026-12-16-app-registry).
+  const PUBLIC_COLUMNS = [
+    "community_profiles.site_title",
+    "community_profiles.site_description",
+    "community_profiles.logo_public_key",
+  ];
+
+  it("classifies exactly the columns the schema declares, three public and the rest internal", () => {
     const declared = Object.values(getTableColumns(tables().communityProfiles)).map(
       (c) => `community_profiles.${c.name}`,
     );
     expect(Object.keys(communityInfoModule.dataClasses ?? {}).sort()).toEqual(declared.sort());
     for (const [column, cls] of Object.entries(communityInfoModule.dataClasses ?? {})) {
-      expect(cls, column).toBe("internal");
+      expect(cls, column).toBe(PUBLIC_COLUMNS.includes(column) ? "public" : "internal");
     }
   });
 

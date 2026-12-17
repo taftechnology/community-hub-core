@@ -4261,6 +4261,7 @@ describe("recordPlatformOperatorEvent", () => {
     community: boolean;
     ticket: boolean;
     key?: boolean;
+    app?: boolean;
   }[] = [
     { action: "community_create", org: true, community: true, ticket: true },
     { action: "organisation_update", org: true, community: false, ticket: false },
@@ -4315,17 +4316,22 @@ describe("recordPlatformOperatorEvent", () => {
       key: true,
     },
     { action: "entitlements_allocate_all", org: true, community: false, ticket: true },
+    { action: "app_create", org: false, community: false, ticket: true, app: true },
+    { action: "app_update", org: false, community: false, ticket: true, app: true },
+    { action: "app_listing_set", org: false, community: true, ticket: true, app: true },
   ];
 
   it.each(cases)("writes $action with its targets and nothing else", async (c) => {
     const orgId = newId();
     const communityId = newId();
+    const appId = newId();
     const requestId = newId();
     const eventId = await recordPlatformOperatorEvent(identitySql, {
       operatorUserId,
       action: c.action as never,
       ...(c.org ? { targetOrganisationId: orgId } : {}),
       ...(c.community ? { targetCommunityId: communityId } : {}),
+      ...(c.app ? { targetAppId: appId } : {}),
       ...(c.ticket ? { ticketReference: "OPS-1234" } : {}),
       ...("key" in c ? { subjectKey: "module.giving" } : {}),
       requestId,
@@ -4345,6 +4351,7 @@ describe("recordPlatformOperatorEvent", () => {
       ticket_reference: c.ticket ? "OPS-1234" : null,
       target_organisation_id: c.org ? orgId : null,
       target_community_id: c.community ? communityId : null,
+      target_app_id: c.app ? appId : null,
       actor_user_id: null,
       subject_key: "key" in c ? "module.giving" : null,
     });
@@ -4393,6 +4400,17 @@ describe("recordPlatformOperatorEvent", () => {
       // type create carries no target
       { action: "community_type_create", targetOrganisationId: newId() },
       { action: "community_type_create", targetCommunityId: newId() },
+      // an app action needs its app, and no other action takes one
+      { action: "app_create", ticketReference: "OPS-1234" },
+      { action: "app_listing_set", targetAppId: newId(), ticketReference: "OPS-1234" },
+      { action: "app_update", targetAppId: newId() },
+      { action: "app_update", targetAppId: "not-a-uuid", ticketReference: "OPS-1234" },
+      {
+        action: "community_update",
+        targetOrganisationId: newId(),
+        targetCommunityId: newId(),
+        targetAppId: newId(),
+      },
       // ticket required
       {
         action: "community_suspend",
@@ -4566,6 +4584,7 @@ describe("recordPlatformOperatorEvent", () => {
       "request_id",
       "role_key",
       "subject_key",
+      "target_app_id",
       "target_community_id",
       "target_organisation_id",
       "target_user_id",

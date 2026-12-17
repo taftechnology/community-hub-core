@@ -616,6 +616,9 @@ export const OPERATOR_ACTION_LABELS: Readonly<Record<string, string>> = {
   entitlements_allocation_add: "Module allocated to a community",
   entitlements_allocation_remove: "Module removed from a community",
   entitlements_allocate_all: "Every module allocated to every community",
+  app_create: "Mobile app created",
+  app_update: "Mobile app changed",
+  app_listing_set: "Mobile app listing changed",
 };
 
 export function operatorActionLabel(action: string): string {
