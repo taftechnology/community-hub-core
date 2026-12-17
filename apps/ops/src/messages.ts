@@ -1302,3 +1302,123 @@ export function runCountsText(p: {
 export function runSummaryTitle(plan: string, to: string | null, date: string): string {
   return `${plan}${to === null ? "" : ` to ${to}`}, started ${date}`;
 }
+
+// Mobile apps (App Registry, spec 2026-12-16-app-registry)
+export const APPS_NAV_LABEL = "Mobile apps";
+export const APPS_HEADING = "Mobile apps";
+export const APPS_INTRO_MESSAGE =
+  "Each app lists the communities its members can find. Only communities the app has listed and set live show in it.";
+export const APPS_LOAD_ERROR_MESSAGE = "Could not load the apps.";
+export const NO_APPS_MESSAGE = "No apps yet";
+export const APPS_TABLE_CAPTION = "Mobile apps";
+export const APPS_COLUMN_NAME = "App";
+export const APPS_COLUMN_KEY = "Key";
+export const APPS_COLUMN_MODE = "Mode";
+export const APPS_COLUMN_TYPES = "Community types";
+export const APPS_COLUMN_LIVE = "Live listings";
+export const APPS_NEW_LABEL = "New app";
+export const APP_MODE_DIRECTORY = "Directory";
+export const APP_NEW_HEADING = "New app";
+export const APP_NEW_DESCRIPTION = "Platform admin only. The key cannot be changed later.";
+export const APP_SETTINGS_HEADING = "App settings";
+export const APP_SETTINGS_READ_ONLY_DESCRIPTION =
+  "You can read these. Platform admin can change them.";
+export const APP_KEY_LABEL = "Key";
+export const APP_KEY_HINT = "3 to 40 lower-case letters, digits or dashes. Set once.";
+export const APP_KEY_INVALID_MESSAGE = "Use 3 to 40 lower-case letters, digits or dashes.";
+export const APP_NAME_LABEL = "Name";
+export const APP_NAME_INVALID_MESSAGE = "Enter a name of 1 to 60 characters.";
+export const APP_MODE_LABEL = "Mode";
+export const APP_REGION_LABEL = "Region";
+export const APP_REGION_VALUE = "Australia";
+export const APP_ALIASES_LABEL = "Other names";
+export const APP_ALIASES_HINT = "Older keys the installed app still sends. Separate with commas.";
+export const APP_ALIASES_INVALID_MESSAGE =
+  "Each other name is 3 to 40 lower-case letters, digits or dashes.";
+export const APP_TYPES_LEGEND = "Community types this app lists";
+export const APP_TYPES_INVALID_MESSAGE = "Choose at least one community type.";
+export const APP_VERTICAL_LABEL = "Vertical";
+export const APP_VERTICAL_INVALID_MESSAGE = "Use lower-case letters, digits or dashes.";
+export const APP_IOS_LABEL = "iOS bundle ID";
+export const APP_ANDROID_LABEL = "Android package name";
+export const APP_BUNDLE_INVALID_MESSAGE = "Use a dotted name such as org.example.app.";
+export const APP_PUSH_LABEL = "Push app ID";
+export const APP_PUSH_HINT = "Leave empty if the app has none yet.";
+export const APP_MIN_VERSION_LABEL = "Oldest supported version";
+export const APP_MIN_VERSION_HINT = "Like 1.0.0";
+export const APP_MIN_VERSION_INVALID_MESSAGE = "Use three numbers with dots, such as 1.0.0.";
+export const APP_SAVE_LABEL = "Save settings";
+export const APP_CREATE_LABEL = "Create app";
+export const APP_SAVED_MESSAGE = "Saved.";
+export const APP_CREATED_MESSAGE = "The app is created.";
+export const APP_LOAD_ERROR_MESSAGE = "Could not load this app.";
+export const APP_NOT_FOUND_MESSAGE = "This app does not exist.";
+export const APP_BACK_LABEL = "All mobile apps";
+export const APP_KEY_TAKEN_MESSAGE = "Another app already uses this key or name.";
+export const APP_ALIAS_TAKEN_MESSAGE = "Another app already uses one of these names.";
+export const APP_TYPE_UNKNOWN_MESSAGE = "One of those community types does not exist.";
+export const APP_VERSION_CONFLICT_MESSAGE =
+  "Someone else saved this first. Load the page again and try again.";
+
+export const LISTINGS_HEADING = "Listings";
+export const LISTINGS_TABLE_CAPTION = "Listings";
+export const LISTINGS_LOAD_ERROR_MESSAGE = "Could not load the listings.";
+export const NO_LISTINGS_MESSAGE = "No communities are listed on this app yet.";
+export const LISTINGS_FILTER_LABEL = "Show";
+export const LISTINGS_FILTER_ALL = "All listings";
+export const LISTINGS_COLUMN_COMMUNITY = "Community";
+export const LISTINGS_COLUMN_TYPE = "Type";
+export const LISTINGS_COLUMN_STATUS = "Status";
+export const LISTINGS_COLUMN_PLACE = "Place";
+export const LISTINGS_COLUMN_FLAGS = "Flags";
+export const LISTINGS_COLUMN_ACTION = "Action";
+export const LISTING_EDIT_LABEL = "Edit";
+export const LISTING_STATUS_LABELS: Record<string, string> = {
+  draft: "Draft",
+  live: "Live",
+  hidden: "Hidden",
+};
+export const LISTING_FEATURED_FLAG = "Featured";
+export const LISTING_VERIFIED_FLAG = "Verified";
+export const LISTING_ADD_HEADING = "Add a community";
+export const LISTING_ADD_DESCRIPTION =
+  "Only communities of a type this app lists, in its region, are offered.";
+export const LISTING_SEARCH_LABEL = "Find a community";
+export const LISTING_SEARCH_HINT = "Type part of its name or address slug.";
+export const LISTING_SEARCH_LABEL_BUTTON = "Search";
+export const LISTING_SEARCH_NONE_MESSAGE = "No eligible community matches.";
+export const LISTING_SEARCH_ERROR_MESSAGE = "Could not search the communities.";
+export const LISTING_CHOOSE_LABEL = "Choose";
+export const LISTING_FORM_HEADING = "Listing";
+export const LISTING_FORM_COMMUNITY_LABEL = "Community";
+export const LISTING_STATUS_LABEL = "Status";
+export const LISTING_FEATURED_LABEL = "Show first in the app";
+export const LISTING_VERIFIED_LABEL = "Verified by Community Hub";
+export const LISTING_SORT_LABEL = "Sort order";
+export const LISTING_SORT_HINT = "Lower numbers come first.";
+export const LISTING_SORT_INVALID_MESSAGE = "Use a whole number from 0 to 9999.";
+export const LISTING_SUBURB_LABEL = "Suburb";
+export const LISTING_STATE_LABEL = "State or territory";
+export const LISTING_STATE_NONE = "Choose a state";
+export const LISTING_POSTCODE_LABEL = "Postcode";
+export const LISTING_POSTCODE_INVALID_MESSAGE = "Use four digits.";
+export const LISTING_STREET_LABEL = "Street address";
+export const LISTING_STREET_HINT = "Only if the parish asks for it to show in the app";
+export const LISTING_LATITUDE_LABEL = "Latitude";
+export const LISTING_LONGITUDE_LABEL = "Longitude";
+export const LISTING_COORDINATE_HINT = "Saved to two decimal places, about a kilometre.";
+export const LISTING_COORDINATE_INVALID_MESSAGE = "Enter a number, or leave both empty.";
+export const LISTING_COORDINATE_PAIR_MESSAGE = "Enter both latitude and longitude, or neither.";
+export const LISTING_SAVE_LABEL = "Save listing";
+export const LISTING_CANCEL_LABEL = "Cancel";
+export const LISTING_SAVED_MESSAGE = "The listing is saved.";
+export const LISTING_ENTITLEMENT_MESSAGE =
+  "This community's plan does not include a mobile app listing.";
+export const LISTING_SUSPENDED_MESSAGE =
+  "This community is suspended. Unsuspend it before the app can list it.";
+export const LISTING_LOCATION_MESSAGE =
+  "Add a suburb, a state and the map position before the listing goes live.";
+export const LISTING_NOT_ELIGIBLE_MESSAGE =
+  "This community is not of a type, or in a region, this app lists.";
+export const LISTING_CONFLICT_MESSAGE =
+  "Someone else saved this listing first. Load the page again and try again.";
