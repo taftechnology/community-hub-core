@@ -1,4 +1,5 @@
 import type { AppTransaction } from "@community-hub/db";
+import type { TransactionSql } from "postgres";
 
 import { CommunityInfoError } from "../domain/error.js";
 import type { Profile } from "../domain/profile.js";
@@ -206,4 +207,41 @@ export async function readCommunityFacts(
   return row === undefined
     ? { siteTitle: null, timeZone: null }
     : { siteTitle: row.site_title, timeZone: row.time_zone };
+}
+
+export interface DirectoryProfile {
+  readonly communityId: string;
+  readonly siteTitle: string;
+  readonly siteDescription: string | null;
+  readonly logoPublicKey: string | null;
+}
+
+/**
+ * The title, description and published-logo key of communities with a live App Registry listing,
+ * read through the definer function `app.app_directory_profiles` (migration 0050), which returns
+ * only those three values and only for live-listed communities. The caller opens `tx` unscoped
+ * (`withUnscopedAppTransaction`); the function refuses to run inside a tenant scope.
+ */
+export async function readDirectoryProfiles(
+  tx: TransactionSql,
+  communityIds: readonly string[],
+): Promise<DirectoryProfile[]> {
+  if (communityIds.length === 0) {
+    return [];
+  }
+  const rows = await tx<
+    {
+      community_id: string;
+      site_title: string;
+      site_description: string | null;
+      logo_public_key: string | null;
+    }[]
+  >`select community_id, site_title, site_description, logo_public_key
+    from app.app_directory_profiles(${[...communityIds]}::uuid[])`;
+  return rows.map((row) => ({
+    communityId: row.community_id,
+    siteTitle: row.site_title,
+    siteDescription: row.site_description,
+    logoPublicKey: row.logo_public_key,
+  }));
 }

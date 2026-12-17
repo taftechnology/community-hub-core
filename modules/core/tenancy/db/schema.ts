@@ -3,6 +3,9 @@ import {
   boolean,
   check,
   index,
+  integer,
+  jsonb,
+  numeric,
   text,
   timestamp,
   unique,
@@ -161,6 +164,125 @@ export function platformTables(platform: PgSchema) {
     ],
   );
 
+  // The App Registry (architecture §13, spec 2026-12-16-app-registry): one row per store app. No
+  // personal data and no org_id. `mode` is fixed to 'directory' and `region` to 'au' by checks until
+  // white-label apps and other regions are decided. Arrays cannot carry a foreign key, so the save
+  // path checks every community type against platform.community_types and every alias against the
+  // other apps' keys and aliases.
+  const mobileApps = platform.table(
+    "mobile_apps",
+    {
+      id: uuid("id").primaryKey(),
+      key: text("key").notNull(),
+      aliases: text("aliases")
+        .array()
+        .notNull()
+        .default(sql`'{}'::text[]`),
+      name: text("name").notNull(),
+      mode: text("mode").notNull().default("directory"),
+      region: text("region").notNull().default("au"),
+      communityTypes: text("community_types").array().notNull(),
+      vertical: text("vertical").notNull(),
+      bundleIds: jsonb("bundle_ids")
+        .notNull()
+        .default(sql`'{}'::jsonb`),
+      pushAppId: text("push_app_id"),
+      minSupportedVersion: text("min_supported_version").notNull(),
+      version: integer("version").notNull().default(1),
+      createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+      updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+    },
+    (t) => [
+      unique("mobile_apps_key_unique").on(t.key),
+      check("mobile_apps_key", sql`${t.key} ~ '^[a-z0-9-]{3,40}$'`),
+      check(
+        "mobile_apps_aliases",
+        sql`cardinality(${t.aliases}) <= 10 and array_to_string(${t.aliases}, ',') ~ '^([a-z0-9-]{3,40}(,[a-z0-9-]{3,40})*)?$'`,
+      ),
+      check("mobile_apps_name_len", sql`char_length(${t.name}) between 1 and 60`),
+      check("mobile_apps_mode", sql`${t.mode} = 'directory'`),
+      check("mobile_apps_region", sql`${t.region} = 'au'`),
+      check(
+        "mobile_apps_community_types",
+        sql`cardinality(${t.communityTypes}) between 1 and 10 and array_to_string(${t.communityTypes}, ',') ~ '^[a-z][a-z0-9-]{1,31}(,[a-z][a-z0-9-]{1,31})*$'`,
+      ),
+      check("mobile_apps_vertical", sql`${t.vertical} ~ '^[a-z][a-z0-9-]{1,31}$'`),
+      check("mobile_apps_bundle_ids", sql`jsonb_typeof(${t.bundleIds}) = 'object'`),
+      check(
+        "mobile_apps_push_app_id_len",
+        sql`${t.pushAppId} is null or char_length(${t.pushAppId}) between 1 and 64`,
+      ),
+      check(
+        "mobile_apps_min_supported_version",
+        sql`${t.minSupportedVersion} ~ '^[0-9]{1,4}[.][0-9]{1,4}[.][0-9]{1,4}$'`,
+      ),
+      check("mobile_apps_version", sql`${t.version} >= 1`),
+    ],
+  );
+
+  // One row per community listed on an app. Nothing appears in an app until a row is `live`.
+  // updated_by_operator_id has no foreign key because platform must not reference identity. The
+  // coordinates are stored to two decimal places (about 1 km) by the column type.
+  const appListings = platform.table(
+    "app_listings",
+    {
+      id: uuid("id").primaryKey(),
+      appId: uuid("app_id")
+        .notNull()
+        .references(() => mobileApps.id),
+      communityId: uuid("community_id")
+        .notNull()
+        .references(() => communities.id),
+      status: text("status").notNull().default("draft"),
+      featured: boolean("featured").notNull().default(false),
+      sortOrder: integer("sort_order").notNull().default(0),
+      suburb: text("suburb"),
+      state: text("state"),
+      postcode: text("postcode"),
+      streetAddress: text("street_address"),
+      latitude: numeric("latitude", { precision: 5, scale: 2 }),
+      longitude: numeric("longitude", { precision: 5, scale: 2 }),
+      verified: boolean("verified").notNull().default(false),
+      version: integer("version").notNull().default(1),
+      createdAt: timestamp("created_at", { withTimezone: true }).notNull(),
+      updatedAt: timestamp("updated_at", { withTimezone: true }).notNull(),
+      updatedByOperatorId: uuid("updated_by_operator_id"),
+    },
+    (t) => [
+      unique("app_listings_app_community_unique").on(t.appId, t.communityId),
+      index("app_listings_community_id_idx").on(t.communityId),
+      index("app_listings_app_status_idx").on(t.appId, t.status),
+      check("app_listings_status", sql`${t.status} in ('draft', 'live', 'hidden')`),
+      check("app_listings_sort_order", sql`${t.sortOrder} between 0 and 9999`),
+      check(
+        "app_listings_suburb_len",
+        sql`${t.suburb} is null or char_length(${t.suburb}) between 1 and 80`,
+      ),
+      check(
+        "app_listings_state",
+        sql`${t.state} is null or ${t.state} in ('ACT', 'NSW', 'NT', 'QLD', 'SA', 'TAS', 'VIC', 'WA')`,
+      ),
+      check("app_listings_postcode", sql`${t.postcode} is null or ${t.postcode} ~ '^[0-9]{4}$'`),
+      check(
+        "app_listings_street_address_len",
+        sql`${t.streetAddress} is null or char_length(${t.streetAddress}) between 1 and 200`,
+      ),
+      check(
+        "app_listings_latitude",
+        sql`${t.latitude} is null or ${t.latitude} between -90 and 90`,
+      ),
+      check(
+        "app_listings_longitude",
+        sql`${t.longitude} is null or ${t.longitude} between -180 and 180`,
+      ),
+      check(
+        "app_listings_live_location",
+        sql`${t.status} <> 'live' or (${t.suburb} is not null and ${t.state} is not null and ${t.latitude} is not null and ${t.longitude} is not null)`,
+      ),
+      check("app_listings_version", sql`${t.version} >= 1`),
+    ],
+  );
+
   return {
     organisations,
     communities,
@@ -168,5 +290,7 @@ export function platformTables(platform: PgSchema) {
     communitySuspensionEvents,
     givingAccounts,
     givingReceiptDefault,
+    mobileApps,
+    appListings,
   };
 }

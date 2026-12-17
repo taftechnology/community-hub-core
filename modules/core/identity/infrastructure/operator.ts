@@ -100,9 +100,12 @@ export type PlatformOperatorAction =
   | "setup_fee_override"
   | "price_move"
   | "price_move_cancel"
-  | "price_move_run";
+  | "price_move_run"
+  | "app_create"
+  | "app_update"
+  | "app_listing_set";
 
-// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041, 0043 and 0046).
+// These lists mirror the operator_events_target_organisation, operator_events_target_community and operator_events_ticket checks (migrations 0031, 0034, 0038, 0041, 0043, 0046 and 0050).
 const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
   "organisation_update",
@@ -141,6 +144,9 @@ const PLATFORM_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "price_move",
   "price_move_cancel",
   "price_move_run",
+  "app_create",
+  "app_update",
+  "app_listing_set",
 ]);
 const ORGANISATION_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -187,6 +193,13 @@ const COMMUNITY_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAc
   "entitlements_allocation_remove",
   "admin_session_started",
   "admin_session_ended",
+  "app_listing_set",
+]);
+// The actions that name an app (the operator_events_target_app check, migration 0050).
+const APP_TARGET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
+  "app_create",
+  "app_update",
+  "app_listing_set",
 ]);
 const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAction>([
   "community_create",
@@ -222,6 +235,9 @@ const PLATFORM_TICKET_ACTIONS: ReadonlySet<string> = new Set<PlatformOperatorAct
   "price_move",
   "price_move_cancel",
   "price_move_run",
+  "app_create",
+  "app_update",
+  "app_listing_set",
 ]);
 const TICKET_REGEX = /^[A-Za-z0-9-]{3,32}$/;
 // The actions that name one plan, add-on or entitlement key in subject_key (the operator_events_subject_key check).
@@ -270,6 +286,7 @@ export async function appendOperatorEvent(
     ticketReference?: string | null | undefined;
     targetOrganisationId?: string | null | undefined;
     targetCommunityId?: string | null | undefined;
+    targetAppId?: string | null | undefined;
     subjectKey?: string | null | undefined;
     now: Date;
   },
@@ -285,15 +302,16 @@ export async function appendOperatorEvent(
   const ticketReference = input.ticketReference ?? null;
   const targetOrganisationId = input.targetOrganisationId ?? null;
   const targetCommunityId = input.targetCommunityId ?? null;
+  const targetAppId = input.targetAppId ?? null;
   const subjectKey = input.subjectKey ?? null;
 
   await tx`
     insert into identity.operator_events (
       id, user_id, actor_user_id, action, role_key, request_id, target_user_id, ticket_reference,
-      target_organisation_id, target_community_id, subject_key, occurred_at
+      target_organisation_id, target_community_id, target_app_id, subject_key, occurred_at
     ) values (
       ${eventId}, ${input.userId}, ${actorUserId}, ${input.action}, ${roleKey}, ${requestId}, ${targetUserId}, ${ticketReference},
-      ${targetOrganisationId}, ${targetCommunityId}, ${subjectKey}, ${input.now}
+      ${targetOrganisationId}, ${targetCommunityId}, ${targetAppId}, ${subjectKey}, ${input.now}
     )
   `;
   return eventId;
@@ -304,6 +322,8 @@ export type RecordPlatformOperatorEventInput = {
   action: PlatformOperatorAction;
   targetOrganisationId?: string | undefined;
   targetCommunityId?: string | undefined;
+  /** The app an App Registry action acts on (app_create, app_update, app_listing_set). */
+  targetAppId?: string | undefined;
   ticketReference?: string | undefined;
   /** One plan, add-on or entitlement key, on the entitlements_* actions that name one. Never a list. */
   subjectKey?: string | undefined;
@@ -326,9 +346,11 @@ export async function recordPlatformOperatorEvent(
   }
   const wantsOrganisation = ORGANISATION_TARGET_ACTIONS.has(action);
   const wantsCommunity = COMMUNITY_TARGET_ACTIONS.has(action);
+  const wantsApp = APP_TARGET_ACTIONS.has(action);
   const wantsTicket = PLATFORM_TICKET_ACTIONS.has(action);
   const targetOrganisationId = input.targetOrganisationId ?? null;
   const targetCommunityId = input.targetCommunityId ?? null;
+  const targetAppId = input.targetAppId ?? null;
   const ticketReference = input.ticketReference ?? null;
   const subjectKey = input.subjectKey ?? null;
 
@@ -338,9 +360,11 @@ export async function recordPlatformOperatorEvent(
     (subjectKey !== null && (subjectKey.length > 64 || !SUBJECT_KEY_REGEX.test(subjectKey))) ||
     (targetOrganisationId !== null) !== wantsOrganisation ||
     (targetCommunityId !== null) !== wantsCommunity ||
+    (targetAppId !== null) !== wantsApp ||
     (ticketReference !== null) !== wantsTicket ||
     (targetOrganisationId !== null && !UUID_REGEX.test(targetOrganisationId)) ||
     (targetCommunityId !== null && !UUID_REGEX.test(targetCommunityId)) ||
+    (targetAppId !== null && !UUID_REGEX.test(targetAppId)) ||
     (ticketReference !== null && !TICKET_REGEX.test(ticketReference))
   ) {
     throw new IdentityError("invalid_input");
@@ -352,6 +376,7 @@ export async function recordPlatformOperatorEvent(
       action: input.action,
       targetOrganisationId,
       targetCommunityId,
+      targetAppId,
       ticketReference,
       subjectKey,
       requestId: input.requestId,

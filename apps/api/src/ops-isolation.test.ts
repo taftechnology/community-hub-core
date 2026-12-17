@@ -234,7 +234,7 @@ function productionSource(names: readonly string[]): { rel: string; text: string
 const SEARCHED = [UNSCOPED_HELPER, RECORD_FUNCTION, MEMBERSHIPS_READER, MEMBERSHIPS_FUNCTION];
 
 describe("the unscoped app transaction and the record function (pin 40)", () => {
-  it("pin 40: only the support reset and memberships routes' handlers use withUnscopedAppTransaction, and only the support reset uses record_support_factor_reset", () => {
+  it("pin 40: only the support reset, the memberships route, the support metadata reads and the App Registry directory use withUnscopedAppTransaction, and only the support reset uses record_support_factor_reset", () => {
     const files = productionSource(SEARCHED);
     // The scan did read the files that name them.
     expect(files.map((file) => file.rel)).toContain("apps/api/src/ops-routes.ts");
@@ -247,16 +247,20 @@ describe("the unscoped app transaction and the record function (pin 40)", () => 
     );
     const record = files.flatMap(({ rel, text }) => recordFunctionUses(rel, text, RECORD_FUNCTION));
 
-    // The helper is named in three files. Two name it by its import and its one call, inside a
+    // The helper is named in four files. Two name it by its import and its one call, inside a
     // route. The ops support routes file names it by its import, its type and its one call, which
-    // is the file's `unscoped` helper (the inbox, find and locate metadata reads, ADR 0032).
+    // is the file's `unscoped` helper (the inbox, find and locate metadata reads, ADR 0032). The
+    // directory reader names it by its import, its type and its one call, which reads the title,
+    // description and logo key of live-listed communities through a definer function (ADR 0038).
     expect([...new Set(helper.map((use) => use.file))].sort()).toEqual([
       "apps/api/src/access-routes.ts",
+      "apps/api/src/app-directory.ts",
       "apps/api/src/ops-routes.ts",
       "apps/api/src/ops-support-routes.ts",
     ]);
     expect([...helperCalls].sort((a, b) => a.file.localeCompare(b.file))).toEqual([
       { file: "apps/api/src/access-routes.ts", route: MEMBERSHIPS_PATTERN },
+      { file: "apps/api/src/app-directory.ts", route: undefined },
       { file: "apps/api/src/ops-routes.ts", route: SUPPORT_RESET_PATTERN },
       { file: "apps/api/src/ops-support-routes.ts", route: undefined },
     ]);

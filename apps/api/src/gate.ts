@@ -20,7 +20,21 @@ export type GateRoute = {
   largeBody?:
     "webhooks" | "content" | "bulletin" | "support" | "notice" | "event" | "giving" | "forms";
   static?: true;
+  // Served on the API hostname only: the gate refuses it on the auth, webhooks and ops hostnames.
+  // Only the App Registry's three public directory reads carry it (`assertRoutes`).
+  apiOnly?: true;
 };
+
+// The App Registry's public directory (spec 2026-12-16-app-registry). Fixed GET paths with no
+// community in them; the legacy one is the path the installed Parish Hub app already calls.
+export const APP_DIRECTORY_INFO = "/v1/apps/info";
+export const APP_DIRECTORY_COMMUNITIES = "/v1/apps/communities";
+export const APP_DIRECTORY_LEGACY = "/api/v1/communities";
+const APP_DIRECTORY_PATHS: ReadonlySet<string> = new Set([
+  APP_DIRECTORY_INFO,
+  APP_DIRECTORY_COMMUNITIES,
+  APP_DIRECTORY_LEGACY,
+]);
 
 // The public form routes and the public event RSVP. A browser on a parish website calls them across
 // origins, so they are the only paths whose preflight the gate answers with CORS headers.
@@ -84,7 +98,8 @@ export type GateLogFields = {
     | "missing_hostname_header"
     | "unknown_hostname"
     | "ops_route_on_other_hostname"
-    | "other_route_on_ops_hostname";
+    | "other_route_on_ops_hostname"
+    | "api_only_route_on_other_hostname";
   hostname?: string;
   errorClass?: string;
   errorCode?: string;
@@ -164,6 +179,19 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
     if (
       route.pattern.includes("{") &&
       !(route.method === "GET" && route.pattern === PUBLIC_CHECKOUT_READ)
+    ) {
+      throw new RoutesRejected();
+    }
+    if (
+      route.apiOnly !== undefined &&
+      !(
+        route.apiOnly === true &&
+        route.method === "GET" &&
+        route.surface === "tenant" &&
+        route.billing === "exempt" &&
+        route.largeBody === undefined &&
+        APP_DIRECTORY_PATHS.has(route.pattern)
+      )
     ) {
       throw new RoutesRejected();
     }
@@ -308,6 +336,9 @@ export function createGate(options: {
       reason = "unknown_hostname";
     } else if (matched?.surface === "ops" && header !== known.ops) {
       reason = "ops_route_on_other_hostname";
+      hostname = header;
+    } else if (matched?.apiOnly === true && header !== known.api) {
+      reason = "api_only_route_on_other_hostname";
       hostname = header;
     } else if (header === known.ops && matched?.surface === "tenant") {
       reason = "other_route_on_ops_hostname";

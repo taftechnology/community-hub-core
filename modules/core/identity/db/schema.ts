@@ -230,13 +230,14 @@ export function identityTables(identity: PgSchema) {
       // IDs of platform rows, with no foreign key: identity must not reference platform.
       targetOrganisationId: uuid("target_organisation_id"),
       targetCommunityId: uuid("target_community_id"),
+      targetAppId: uuid("target_app_id"),
       // One plan, add-on or entitlement key on the entitlements_* actions (classification: internal). Never personal data.
       subjectKey: text("subject_key"),
     },
     (t) => [
       check(
         "operator_events_action",
-        sql`${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_started', 'passkey_registered', 'activated', 'signed_in', 'sign_in_refused', 'signed_out', 'second_factor_reset', 'setup_code_issue', 'community_create', 'organisation_update', 'community_update', 'community_type_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started', 'admin_session_ended', 'special_price_set', 'special_price_cancel', 'special_price_end', 'setup_fee_override', 'price_move', 'price_move_cancel', 'price_move_run', 'enrolment_link_sent')`,
+        sql`${t.action} in ('granted', 'revoked', 'recovery_regrant', 'enrolment_started', 'passkey_registered', 'activated', 'signed_in', 'sign_in_refused', 'signed_out', 'second_factor_reset', 'setup_code_issue', 'community_create', 'organisation_update', 'community_update', 'community_type_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started', 'admin_session_ended', 'special_price_set', 'special_price_cancel', 'special_price_end', 'setup_fee_override', 'price_move', 'price_move_cancel', 'price_move_run', 'enrolment_link_sent', 'app_create', 'app_update', 'app_listing_set')`,
       ),
       check(
         "operator_events_role_key",
@@ -248,7 +249,7 @@ export function identityTables(identity: PgSchema) {
       ),
       check(
         "operator_events_ticket",
-        sql`((${t.ticketReference} is not null) = (${t.action} in ('second_factor_reset', 'setup_code_issue', 'community_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started', 'special_price_set', 'special_price_cancel', 'special_price_end', 'setup_fee_override', 'price_move', 'price_move_cancel', 'price_move_run', 'enrolment_link_sent') or (${t.action} in ('granted', 'revoked', 'recovery_regrant') and ${t.actorUserId} is not null))) and (${t.ticketReference} is null or ${t.ticketReference} ~ '^[A-Za-z0-9-]{3,32}$')`,
+        sql`((${t.ticketReference} is not null) = (${t.action} in ('second_factor_reset', 'setup_code_issue', 'community_create', 'community_suspend', 'community_unsuspend', 'billing_reconcile', 'price_tag', 'price_create', 'price_change', 'price_sync', 'tax_settings_change', 'tax_rate_apply', 'setup_fee_mark_paid', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_receipt_default_update', 'giving_stripe_emails_off', 'entitlements_plan_set', 'entitlements_add_on_add', 'entitlements_add_on_remove', 'entitlements_exception_grant', 'entitlements_exception_revoke', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'entitlements_allocate_all', 'admin_session_started', 'special_price_set', 'special_price_cancel', 'special_price_end', 'setup_fee_override', 'price_move', 'price_move_cancel', 'price_move_run', 'enrolment_link_sent', 'app_create', 'app_update', 'app_listing_set') or (${t.action} in ('granted', 'revoked', 'recovery_regrant') and ${t.actorUserId} is not null))) and (${t.ticketReference} is null or ${t.ticketReference} ~ '^[A-Za-z0-9-]{3,32}$')`,
       ),
       check(
         "operator_events_actor",
@@ -262,7 +263,12 @@ export function identityTables(identity: PgSchema) {
       ),
       check(
         "operator_events_target_community",
-        sql`(${t.targetCommunityId} is not null) = (${t.action} in ('community_create', 'community_update', 'community_suspend', 'community_unsuspend', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_stripe_emails_off', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'admin_session_started', 'admin_session_ended'))`,
+        sql`(${t.targetCommunityId} is not null) = (${t.action} in ('community_create', 'community_update', 'community_suspend', 'community_unsuspend', 'support_request_open', 'support_request_answer', 'support_request_close', 'support_text_remove', 'giving_stripe_emails_off', 'entitlements_allocation_add', 'entitlements_allocation_remove', 'admin_session_started', 'admin_session_ended', 'app_listing_set'))`,
+      ),
+      // The App Registry actions name the app they act on, by ID only. No foreign key: identity must not reference platform.
+      check(
+        "operator_events_target_app",
+        sql`(${t.targetAppId} is not null) = (${t.action} in ('app_create', 'app_update', 'app_listing_set'))`,
       ),
       // subject_key holds one plan, add-on or entitlement key, only on the actions that name one. On admin_session_ended it holds the reason the session ended.
       check(

@@ -28,6 +28,8 @@ export const communityTypes = platformRows.communityTypes;
 export const communitySuspensionEvents = platformRows.communitySuspensionEvents;
 export const givingAccounts = platformRows.givingAccounts;
 export const givingReceiptDefault = platformRows.givingReceiptDefault;
+export const mobileApps = platformRows.mobileApps;
+export const appListings = platformRows.appListings;
 
 rememberPlatformTables({
   organisationId: organisations.id,

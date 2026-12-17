@@ -370,6 +370,7 @@ describe("operator events for platform actions in the database", () => {
     targets: {
       organisation?: string | null;
       community?: string | null;
+      app?: string | null;
       ticket?: string | null;
       subjectKey?: string | null;
     },
@@ -377,13 +378,56 @@ describe("operator events for platform actions in the database", () => {
     await identity`
       insert into identity.operator_events (
         id, user_id, action, role_key, request_id, occurred_at, target_user_id, ticket_reference,
-        target_organisation_id, target_community_id, subject_key
+        target_organisation_id, target_community_id, target_app_id, subject_key
       ) values (
         ${newId()}, ${newId()}, ${action}, null, null, now(), null, ${targets.ticket ?? null},
-        ${targets.organisation ?? null}, ${targets.community ?? null}, ${targets.subjectKey ?? null}
+        ${targets.organisation ?? null}, ${targets.community ?? null}, ${targets.app ?? null},
+        ${targets.subjectKey ?? null}
       )
     `;
   }
+
+  // The App Registry actions (migration 0050): action -> needs the community target. Each names an
+  // app and a ticket, and none names an organisation.
+  for (const [action, needsCommunity] of [
+    ["app_create", false],
+    ["app_update", false],
+    ["app_listing_set", true],
+  ] as const) {
+    it(`${action} is written only with an app, a ticket${needsCommunity ? " and a community" : ""}`, async () => {
+      const good = {
+        app: newId(),
+        community: needsCommunity ? newId() : null,
+        ticket: "INC-1234",
+      };
+      await insert(action, good);
+      await expect(insert(action, { ...good, app: null })).rejects.toMatchObject({
+        code: "23514",
+        constraint_name: "operator_events_target_app",
+      });
+      await expect(insert(action, { ...good, ticket: null })).rejects.toMatchObject({
+        code: "23514",
+        constraint_name: "operator_events_ticket",
+      });
+      await expect(insert(action, { ...good, organisation: newId() })).rejects.toMatchObject({
+        code: "23514",
+        constraint_name: "operator_events_target_organisation",
+      });
+      await expect(
+        insert(action, { ...good, community: needsCommunity ? null : newId() }),
+      ).rejects.toMatchObject({
+        code: "23514",
+        constraint_name: "operator_events_target_community",
+      });
+    });
+  }
+
+  it("refuses an app target on an action that names none", async () => {
+    await expect(insert("signed_in", { app: newId() })).rejects.toMatchObject({
+      code: "23514",
+      constraint_name: "operator_events_target_app",
+    });
+  });
 
   for (const [action, [needsOrganisation, needsCommunity, needsTicket]] of Object.entries(
     PLATFORM_ACTIONS,
@@ -494,7 +538,7 @@ describe("operator events for platform actions in the database", () => {
     await insert("signed_in", {});
   });
 
-  it("has no foreign key on the two new columns", async () => {
+  it("has no foreign key on the new target columns", async () => {
     const rows = await direct<{ conname: string }[]>`
       select conname from pg_constraint
       where conrelid = 'identity.operator_events'::regclass and contype = 'f'

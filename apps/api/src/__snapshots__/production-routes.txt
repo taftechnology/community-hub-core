@@ -152,6 +152,9 @@ POST /v1/webhooks/giving/stripe tenant exempt
 GET /v1/public/forms/schema tenant exempt
 POST /v1/public/forms/submissions tenant exempt
 POST /v1/public/events/rsvps tenant exempt
+GET /v1/apps/info tenant exempt
+GET /v1/apps/communities tenant exempt
+GET /api/v1/communities tenant exempt
 POST /v1/forms/list tenant read
 POST /v1/forms/get tenant read
 POST /v1/forms/create tenant write
@@ -209,6 +212,13 @@ POST /v1/ops/organisations/billing/reconcile ops exempt
 POST /v1/ops/organisations/update ops exempt
 POST /v1/ops/communities/update ops exempt
 POST /v1/ops/community-types/create ops exempt
+POST /v1/ops/apps/list ops exempt
+POST /v1/ops/apps/get ops exempt
+POST /v1/ops/apps/create ops exempt
+POST /v1/ops/apps/update ops exempt
+POST /v1/ops/apps/listings/list ops exempt
+POST /v1/ops/apps/listings/eligible ops exempt
+POST /v1/ops/apps/listings/set ops exempt
 POST /v1/ops/billing/options ops exempt
 POST /v1/ops/billing/prices/list ops exempt
 POST /v1/ops/billing/prices/tag ops exempt

@@ -204,6 +204,10 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /v1/public/forms/schema",
   "POST /v1/public/forms/submissions",
   "POST /v1/public/events/rsvps",
+  // The App Registry's public directory: no sign-in, no personal data (spec 2026-12-16-app-registry).
+  "GET /v1/apps/info",
+  "GET /v1/apps/communities",
+  "GET /api/v1/communities",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([
@@ -261,6 +265,13 @@ const OPS_ROUTES = new Set<string>([
   "POST /v1/ops/communities/unsuspend",
   "POST /v1/ops/organisations/billing/reconcile",
   "POST /v1/ops/community-types/create",
+  "POST /v1/ops/apps/list",
+  "POST /v1/ops/apps/get",
+  "POST /v1/ops/apps/create",
+  "POST /v1/ops/apps/update",
+  "POST /v1/ops/apps/listings/list",
+  "POST /v1/ops/apps/listings/eligible",
+  "POST /v1/ops/apps/listings/set",
   "POST /v1/ops/billing/options",
   "POST /v1/ops/billing/prices/list",
   "POST /v1/ops/billing/prices/tag",

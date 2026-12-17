@@ -76,6 +76,8 @@ import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { eventsPublicRoutes, type EventsPublicDeps } from "./events-public-routes.js";
+import { createDirectoryReader } from "./app-directory.js";
+import { appDirectoryRoutes, type AppDirectoryRouteDeps } from "./app-directory-routes.js";
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
 import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
@@ -307,6 +309,7 @@ export type BoundServices = {
   /** What every public write route needs: the secrets, read once, and Cloudflare's check. */
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
   formsPublic: FormsPublicDeps;
+  appDirectory: AppDirectoryRouteDeps;
   eventsPublic: EventsPublicDeps;
   forms: FormsRouteDeps;
   enquiries: EnquiriesRouteDeps;
@@ -992,6 +995,16 @@ export function bindServices(
         }),
       }),
     },
+    appDirectory: {
+      reader: createDirectoryReader({
+        checkout: shared.checkout,
+        now: shared.now,
+        publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
+      }),
+      log: (message: string, fields: { errorClass: string }) => {
+        logger.info(message, fields);
+      },
+    },
     formsPublic: {
       checkout: shared.checkout as FormsPublicDeps["checkout"],
       now: shared.now,
@@ -1296,6 +1309,7 @@ export function buildRoutes(
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
     ...eventsPublicRoutes(bound.eventsPublic),
+    ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),
     ...enquiriesRoutes(bound.enquiries),
     ...enquiriesChildViewRoutes(bound.enquiriesChildView),
