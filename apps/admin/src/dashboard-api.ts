@@ -68,9 +68,13 @@ const DOLLARS = new Intl.NumberFormat("en-AU", {
   maximumFractionDigits: 0,
 });
 
-/** Cents shown to the nearest dollar: 123456 reads "$1,235", -10000 reads "-$100". */
+/**
+ * Cents shown to the nearest dollar: 123456 reads "$1,235", -10000 reads "-$100". Math.round can
+ * give negative zero (-40 cents), which would read "-$0"; that is shown as "$0".
+ */
 export function formatDollars(cents: number): string {
-  return DOLLARS.format(Math.round(cents / 100));
+  const dollars = Math.round(cents / 100);
+  return DOLLARS.format(dollars === 0 ? 0 : dollars);
 }
 
 /**

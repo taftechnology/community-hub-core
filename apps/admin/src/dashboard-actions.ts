@@ -1,4 +1,5 @@
 import { terminology } from "@community-hub/faith-church";
+import type { ToneKey } from "@community-hub/ui";
 import {
   Bell,
   Calendar,
@@ -26,19 +27,8 @@ export interface QuickAction {
   // The navigation state that asks the screen for a new record, or null for a plain link.
   readonly state: { readonly create: true } | null;
   readonly icon: LucideIcon;
-  readonly tone: keyof typeof QUICK_ACTION_TONE_CLASSES;
+  readonly tone: ToneKey;
 }
-
-// The icon tiles' colours: the same tone tokens as TONE_CLASSES in packages/ui, which that package
-// does not export. Written out in full so the styles are generated.
-export const QUICK_ACTION_TONE_CLASSES = {
-  blue: "bg-tone-blue-tint text-tone-blue-ink border-tone-blue-ink",
-  green: "bg-tone-green-tint text-tone-green-ink border-tone-green-ink",
-  orange: "bg-tone-orange-tint text-tone-orange-ink border-tone-orange-ink",
-  violet: "bg-tone-violet-tint text-tone-violet-ink border-tone-violet-ink",
-  teal: "bg-tone-teal-tint text-tone-teal-ink border-tone-teal-ink",
-  amber: "bg-tone-amber-tint text-tone-amber-ink border-tone-amber-ink",
-} as const;
 
 /**
  * The Dashboard's Quick Actions, in canvas order, for what the person may do here. The four create

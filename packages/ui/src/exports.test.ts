@@ -87,6 +87,7 @@ it("exports the group and contact components", async () => {
   expect(typeof ui.ColourField).toBe("function");
   expect(typeof ui.ActivityFeed).toBe("function");
   expect(Array.isArray(ui.TONE_KEYS)).toBe(true);
+  expect(Object.keys(ui.TONE_CLASSES)).toEqual(ui.TONE_KEYS);
 });
 
 it("exports the event form and report components", async () => {

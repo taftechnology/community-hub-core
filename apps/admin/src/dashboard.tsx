@@ -1,11 +1,11 @@
-import { Button, Skeleton, StatCard } from "@community-hub/ui";
+import { Button, Skeleton, StatCard, TONE_CLASSES } from "@community-hub/ui";
 import { type ReactNode, useEffect, useId, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { fetchEventsRecent, fetchWeekTotals, formatDollars, weekComparison } from "./dashboard-api";
-import { QUICK_ACTION_TONE_CLASSES, quickActions, type QuickAction } from "./dashboard-actions";
+import { quickActions, type QuickAction } from "./dashboard-actions";
 import type { IsCurrent, Outcome } from "./events-api";
 import { labels } from "./labels";
 import { usePeopleAccess } from "./people-access";
@@ -104,6 +104,11 @@ function StatSlot({
   );
 }
 
+// "1 starts this month", and "N start this month" for every other number, zero included.
+function startsThisMonth(count: number): string {
+  return `${count} ${count === 1 ? "starts" : "start"} this month`;
+}
+
 function ActiveEventsCard({
   outcome,
   retry,
@@ -122,7 +127,7 @@ function ActiveEventsCard({
     <StatSlot
       label={label}
       value={outcome.data.activeCount}
-      hint={`${outcome.data.startingThisMonth} start this month`}
+      hint={startsThisMonth(outcome.data.startingThisMonth)}
       loading={false}
     />
   );
@@ -172,7 +177,7 @@ function QuickActionsList({ actions }: { actions: readonly QuickAction[] }) {
             >
               <span
                 aria-hidden="true"
-                className={`inline-flex size-10 shrink-0 items-center justify-center rounded-md border ${QUICK_ACTION_TONE_CLASSES[action.tone]}`}
+                className={`inline-flex size-10 shrink-0 items-center justify-center rounded-md border ${TONE_CLASSES[action.tone]}`}
               >
                 <Icon aria-hidden="true" className="size-5" />
               </span>

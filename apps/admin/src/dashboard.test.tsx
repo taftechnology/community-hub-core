@@ -230,6 +230,21 @@ describe("Stat cards", () => {
     expect(within(card).getByText("3 start this month")).toBeTruthy();
   });
 
+  it.each([
+    [0, "0 start this month"],
+    [1, "1 starts this month"],
+    [2, "2 start this month"],
+  ])("the month caption for %i starting this month reads %s", async (starting, caption) => {
+    serve({
+      grants: { parish: EVENTS_ONLY },
+      handlers: [(c) => (c.path === EVENTS ? eventsAnswer(5, starting) : undefined)],
+    });
+    await openDashboard();
+
+    const card = await screen.findByRole("group", { name: "Active events" });
+    expect(within(card).getByText(caption)).toBeTruthy();
+  });
+
   // Pins 26a to 26d: a card is hidden without its permission or its entitlement, and then no request
   // is made for it. The other card is the ready mark: once its request is made, the hidden card's
   // request count is final, so a weakened check shows as a call and not as a set-up failure.
@@ -291,6 +306,16 @@ describe("Stat cards", () => {
       await openDashboard();
       return screen.findByRole("group", { name: "Donations this week" });
     }
+
+    it.each([
+      [-40, "$0"],
+      [40, "$0"],
+      [0, "$0"],
+    ])("a week of %i cents reads %s, never negative zero", async (cents, text) => {
+      const card = await donations(cents, 0);
+      expect(within(card).getByText(text)).toBeTruthy();
+      expect(card.textContent).not.toMatch(/-\$/);
+    });
 
     it("shows the week in whole dollars, in Australian dollars", async () => {
       const card = await donations(123_456, 0);
@@ -522,11 +547,15 @@ describe("Quick Actions", () => {
       handlers: [(c) => (c.path === BILLING ? billing("none") : undefined)],
     });
     await openDashboard();
-    await screen.findByRole("group", { name: "Active events" });
+    // Wait for the notice billing shows once it has answered: "Update Mass Times" is also there
+    // while billing is still loading, so it cannot be the mark.
+    expect(await screen.findByText("Choose a plan to start using Community Hub")).toBeTruthy();
 
-    expect(await screen.findByRole("link", { name: "Update Mass Times" })).toBeTruthy();
     expect(screen.queryByRole("link", { name: "Create event" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Post notice" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add bulletin" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Add contact" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Update Mass Times" })).toBeTruthy();
   });
 
   it("dash pin 30c: the create actions are hidden when billing is read_only", async () => {
@@ -535,17 +564,25 @@ describe("Quick Actions", () => {
       handlers: [(c) => (c.path === BILLING ? billing("read_only") : undefined)],
     });
     await openDashboard();
-    await screen.findByRole("group", { name: "Active events" });
+    // The notice for a subscription that has ended shows once billing has answered (see 30b).
+    expect(await screen.findByText("Subscription ended")).toBeTruthy();
 
-    expect(await screen.findByRole("link", { name: "Update Mass Times" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Create event" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Post notice" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Add bulletin" })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Add contact" })).toBeNull();
+    expect(screen.getByRole("link", { name: "Update Mass Times" })).toBeTruthy();
   });
 
   it("dash pin 30d: the create actions are hidden while the community is suspended", async () => {
-    serve({ grants: { parish: { ...FULL, suspended: true } } });
+    // Billing is answered "retrying", which hides nothing here, and its notice is the mark that the
+    // answer has settled: while billing is loading the create actions would be hidden for that reason.
+    serve({
+      grants: { parish: { ...FULL, suspended: true } },
+      handlers: [(c) => (c.path === BILLING ? billing("retrying") : undefined)],
+    });
     await openDashboard();
-    await screen.findByRole("group", { name: "Active events" });
+    expect(await screen.findByText("Payment failed, update your card")).toBeTruthy();
 
     expect(screen.queryByRole("link", { name: "Create event" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Post notice" })).toBeNull();
