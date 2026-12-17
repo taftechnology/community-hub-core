@@ -80,6 +80,12 @@ describe("permissionDescription", () => {
     expect(permissionDescription("enquiries.export")).toBe("Download enquiries as a file");
   });
 
+  it("describes the settings.manage permission in the role editor's words", () => {
+    expect(permissionDescription("settings.manage")).toBe(
+      "View and edit the community information",
+    );
+  });
+
   it("keeps the restricted-details description and has none for a permission that needs none", () => {
     expect(permissionDescription("people.restricted.read")).toBe("Restricted details of adults");
     expect(permissionDescription("bulletins.manage")).toBeUndefined();

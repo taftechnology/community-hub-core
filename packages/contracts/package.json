@@ -79,6 +79,10 @@
       "types": "./dist/forms.d.ts",
       "import": "./dist/forms.js"
     },
+    "./community-info": {
+      "types": "./dist/community-info.d.ts",
+      "import": "./dist/community-info.js"
+    },
     "./support": {
       "types": "./dist/support.d.ts",
       "import": "./dist/support.js"

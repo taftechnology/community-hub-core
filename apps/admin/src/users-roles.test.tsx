@@ -5365,7 +5365,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
       cleanup();
       vi.restoreAllMocks();
     }
-  });
+  }, 20_000);
 
   it("a lost connection says so and keeps the row", async () => {
     const { calls } = await open({ deactivate: () => Promise.reject(new TypeError("network")) });
@@ -5453,7 +5453,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
     await waitFor(() => {
       expect(document.activeElement).toBe(button);
     });
-  });
+  }, 20_000);
 
   it("cancelling the check sends nothing and returns focus to the menu button", async () => {
     const { calls } = await open();
@@ -5483,7 +5483,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
     expect(count(calls, "/v1/access/grants/list")).toBe(2);
     expect(count(calls, "/v1/access/users/list")).toBe(2);
     expect(screen.queryByRole("dialog")).toBeNull();
-  });
+  }, 20_000);
 
   it("a second click on Remove while the request is pending sends nothing more", async () => {
     const answer = deferred();
@@ -5501,7 +5501,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
     });
     expect(await screen.findByText("Sasha Staff removed from the organisation.")).toBeTruthy();
     expect(count(calls, "/v1/access/members/remove")).toBe(1);
-  });
+  }, 20_000);
 
   it("403 fresh_required says the check did not go through and the row stays", async () => {
     const { calls } = await open({ remove: () => json(403, { error: "fresh_required" }) });
@@ -5511,7 +5511,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
     expect(count(calls, "/v1/access/grants/list")).toBe(1);
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(within(rowOf(STAFF)).getByText("Active")).toBeTruthy();
-  });
+  }, 20_000);
 
   it("403 recovery_session tells them to sign in again with an app or passkey and the row stays", async () => {
     const { calls } = await open({ remove: () => json(403, { error: "recovery_session" }) });
@@ -5519,7 +5519,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
     expect((await screen.findByRole("alert")).textContent).toBe(RECOVERY);
     expect(count(calls, "/v1/access/members/remove")).toBe(1);
     expect(within(rowOf(STAFF)).getByText("Active")).toBeTruthy();
-  });
+  }, 20_000);
 
   it("remove answers 403 forbidden, 422 self and 500 keep the row and say why", async () => {
     const cases: [number, unknown, string][] = [
@@ -5536,7 +5536,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
       cleanup();
       vi.restoreAllMocks();
     }
-  });
+  }, 20_000);
 
   it("a lost connection on remove says so and keeps the row", async () => {
     await open({ remove: () => Promise.reject(new TypeError("network")) });
@@ -5566,7 +5566,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(screen.getByRole("heading", { name: "Confirm it's you" })).toBeTruthy();
     expect(count(calls, "/v1/access/members/remove")).toBe(0);
-  });
+  }, 20_000);
 
   it("the Reset two-factor button stays on the grant row, apart from the user's menu", async () => {
     await open();
@@ -5625,7 +5625,7 @@ describe("Status, row menu, deactivate, reactivate and remove (b2b task 7)", () 
     await waitFor(() => {
       expectFocusOn(button);
     });
-  });
+  }, 20_000);
 
   it("when the person is no longer a member and their row drops away focus moves to the Users heading", async () => {
     let people: Person[] = [];

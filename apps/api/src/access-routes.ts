@@ -20,6 +20,7 @@ import {
   AccessError,
   authoriseMemberRemoval,
   authoriseSecondFactorReset,
+  communityLabel,
   createCustomRole,
   deleteCustomRole,
   grantRole,
@@ -45,6 +46,7 @@ import {
   withUnscopedAppTransaction,
   type AppTransaction,
 } from "@community-hub/db";
+import { readCommunityFacts } from "@community-hub/community-info";
 import { bundle, catalogue, decide } from "@community-hub/policy";
 import {
   findCommunityBySlug,
@@ -1126,8 +1128,30 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
               communityId: actor.communityId,
             }),
           );
+          const title =
+            own === null
+              ? null
+              : await deps.checkout("app", (sql) =>
+                  withAppTransaction(
+                    sql,
+                    { orgId: actor.orgId, communityId: actor.communityId },
+                    (tx) =>
+                      readCommunityFacts(tx, {
+                        orgId: actor.orgId,
+                        communityId: actor.communityId,
+                      }),
+                  ),
+                );
           const communities =
-            own === null ? [] : [{ id: own.id, slug: own.slug, label: own.name ?? own.slug }];
+            own === null
+              ? []
+              : [
+                  {
+                    id: own.id,
+                    slug: own.slug,
+                    label: communityLabel(title?.siteTitle, own.name, own.slug),
+                  },
+                ];
           return noStore(Response.json({ communities }, { status: 200 }));
         }
         const communities = await deps.checkout("app", (sql) =>

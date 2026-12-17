@@ -368,6 +368,37 @@ describe("POST /v1/access/communities/list integration", () => {
     });
   });
 
+  it("labels a community by its Site Title, else its ops name, else its slug, and sorts by that label", async () => {
+    await platform`update platform.communities set name = 'Should Not Show' where id = ${commA1}::uuid`;
+    await platform`update platform.communities set name = 'Bravo Name' where id = ${commB1}::uuid`;
+    await withRequest({ requestId: newId() }, () =>
+      withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+        await tx`
+          insert into app.community_profiles (org_id, community_id, site_title, time_zone, version, updated_at, updated_by_user_id)
+          values (${orgA}::uuid, ${commA1}::uuid, 'Alpha Title', 'Australia/Sydney', 1, now(), ${userU.userId}::uuid)
+        `;
+      }),
+    );
+    try {
+      const v = await post(API_HOSTNAME, ROUTE, {}, userV.bearer);
+      expect(v.status).toBe(200);
+      expect(await v.json()).toEqual({
+        communities: [
+          { id: commB2, slug: slugB2, label: slugB2 },
+          { id: commA1, slug: slugA1, label: "Alpha Title" },
+          { id: commB1, slug: slugB1, label: "Bravo Name" },
+        ],
+      });
+    } finally {
+      await platform`update platform.communities set name = null where id in (${commA1}::uuid, ${commB1}::uuid)`;
+      await withRequest({ requestId: newId() }, () =>
+        withAppTransaction(app, { orgId: orgA, communityId: commA1 }, async (tx) => {
+          await tx`delete from app.community_profiles where community_id = ${commA1}::uuid`;
+        }),
+      );
+    }
+  });
+
   it("W, who has only a user link and no role, gets an empty list", async () => {
     const response = await post(API_HOSTNAME, ROUTE, {}, userW.bearer);
     expect(response.status).toBe(200);

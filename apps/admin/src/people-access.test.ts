@@ -226,3 +226,16 @@ describe("people-access forms keys", () => {
     expect(parsed.entitlements["module.forms"]).toBe(false);
   });
 });
+
+describe("people-access settings.manage", () => {
+  it("is false by default and true only when the answer says true", () => {
+    expect(defaultAccess.permissions["settings.manage"]).toBe(false);
+    expect(
+      parseAccess({ permissions: { "settings.manage": true } }).permissions["settings.manage"],
+    ).toBe(true);
+    expect(
+      parseAccess({ permissions: { "settings.manage": "true" } }).permissions["settings.manage"],
+    ).toBe(false);
+    expect(parseAccess({ permissions: {} }).permissions["settings.manage"]).toBe(false);
+  });
+});

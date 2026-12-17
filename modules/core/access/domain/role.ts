@@ -49,6 +49,7 @@ export const CATALOGUE_PERMISSIONS = [
   "forms.manage",
   "enquiries.view",
   "enquiries.export",
+  "settings.manage",
 ] as const;
 
 const KEY = /^[a-z][a-z0-9_]{1,31}$/;

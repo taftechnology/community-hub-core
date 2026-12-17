@@ -344,6 +344,13 @@
       "when": 1797417780914,
       "tag": "0048_public_event_rsvp",
       "breakpoints": true
+    },
+    {
+      "idx": 49,
+      "version": "7",
+      "when": 1797474906325,
+      "tag": "0049_community_info",
+      "breakpoints": true
     }
   ]
 }

@@ -39,6 +39,7 @@ import { downloadCsv, formatInstant } from "./events-api";
 import { listForms } from "./forms-api";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
+import { ZoneNote } from "./zone-note";
 
 // Enquiries: the inbox. The search text, the form, the date range and the page live in state and
 // nowhere else: nothing the person types, and no enquiry id, is ever written to the address, the
@@ -466,6 +467,7 @@ export function EnquiriesPage() {
   return (
     <div className="flex flex-col gap-4">
       <ScreenTitle>{TEXT.title}</ScreenTitle>
+      <ZoneNote zone={data?.timeZone ?? null} />
 
       <div role="status" aria-live="polite" className="text-sm font-medium text-primary-ink">
         {message}

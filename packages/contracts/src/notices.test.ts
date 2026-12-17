@@ -344,6 +344,7 @@ describe("notice responses", () => {
       page: 1,
       pageSize: 25,
       total: 1,
+      timeZone: null,
       stats: { total: 1, active: 1, pending: 0, pinned: 0 },
     };
     expect(noticesListResponse.safeParse(list).success).toBe(true);

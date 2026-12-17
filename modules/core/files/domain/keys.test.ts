@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { describe, expect, it } from "vitest";
 
-import { fileKey, isPublicKey, publicKey, uploadKey } from "./keys.js";
+import { extensionFor, fileKey, isPublicKey, publicKey, uploadKey } from "./keys.js";
 
 const scope = { orgId: randomUUID(), communityId: randomUUID() };
 
@@ -22,6 +22,22 @@ describe("key builders", () => {
     }
     expect(() => uploadKey({ ...scope, orgId: "../x" }, randomUUID())).toThrow();
     expect(() => fileKey({ ...scope, communityId: "" }, randomUUID())).toThrow();
+  });
+
+  it("builds a public key with an extension for each image type, and refuses another", () => {
+    const id = randomUUID();
+    expect(publicKey(id, "png")).toBe(`p/${id}.png`);
+    expect(publicKey(id, "jpg")).toBe(`p/${id}.jpg`);
+    expect(publicKey(id, "webp")).toBe(`p/${id}.webp`);
+    for (const ext of ["png", "jpg", "webp"] as const) {
+      expect(isPublicKey(publicKey(id, ext))).toBe(true);
+    }
+    expect(() => publicKey(id, "svg" as never)).toThrow();
+    expect(isPublicKey(`p/${id}.svg`)).toBe(false);
+    expect(isPublicKey(`p/${id}.png.exe`)).toBe(false);
+    expect(extensionFor("image/jpeg")).toBe("jpg");
+    expect(extensionFor("image/svg+xml")).toBeNull();
+    expect(extensionFor("constructor")).toBeNull();
   });
 
   it("recognises only well-formed public keys", () => {

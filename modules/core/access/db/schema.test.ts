@@ -214,7 +214,7 @@ describe("access grant tables", () => {
     );
     expect(match).not.toBeNull();
     const permissionsInCheck = [...(match?.[1] ?? "").matchAll(/'([^']+)'/g)].map((m) => m[1]);
-    expect(permissionsInCheck).toHaveLength(25);
+    expect(permissionsInCheck).toHaveLength(26);
     expect(permissionsInCheck).toContain("service_times.manage");
     expect(permissionsInCheck).toContain("people.delete");
     expect(permissionsInCheck).toContain("bulletins.manage");
@@ -228,6 +228,7 @@ describe("access grant tables", () => {
     expect(permissionsInCheck).toContain("forms.manage");
     expect(permissionsInCheck).toContain("enquiries.view");
     expect(permissionsInCheck).toContain("enquiries.export");
+    expect(permissionsInCheck).toContain("settings.manage");
     // The same sequence as the policy catalogue, not only the same set.
     expect(permissionsInCheck).toEqual([...catalogue()]);
     expect(new Set(permissionsInCheck)).toEqual(new Set(catalogue()));

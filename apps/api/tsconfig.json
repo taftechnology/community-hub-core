@@ -25,6 +25,7 @@
     { "path": "../../modules/core/files" },
     { "path": "../../modules/features/giving" },
     { "path": "../../modules/features/forms" },
+    { "path": "../../modules/features/community-info" },
     { "path": "../../packages/payments" }
   ]
 }
