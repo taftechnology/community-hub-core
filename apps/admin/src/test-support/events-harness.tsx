@@ -234,8 +234,11 @@ function MountWhenCommunityReady({ children }: { children: ReactNode }) {
 
 export function renderEvents(
   access: PeopleAccess = manager,
-  options: { strict?: boolean } = {},
-): RenderResult & { router: ReturnType<typeof createMemoryRouter> } {
+  options: { strict?: boolean; initialState?: unknown; loaded?: boolean } = {},
+): RenderResult & {
+  router: ReturnType<typeof createMemoryRouter>;
+  setLoaded: (loaded: boolean) => void;
+} {
   sessionStorage.setItem("community-hub.access-token", "test-token");
   sessionStorage.setItem("community-hub.community", SLUG);
   const router = createMemoryRouter(
@@ -253,34 +256,45 @@ export function renderEvents(
       },
       { path: "*", element: <div>Elsewhere</div> },
     ],
-    { initialEntries: ["/engagement/events"] },
+    {
+      initialEntries: [{ pathname: "/engagement/events", state: options.initialState ?? null }],
+    },
   );
   installCommunitiesList([SLUG, OTHER_SLUG]);
-  const tree = (
-    <PeopleAccessContext.Provider value={{ access }}>
-      <CommunityProvider>
-        <BillingStatusContext.Provider
-          value={{
-            status: {
-              state: "ok",
-              trial_end: null,
-              grace_until: null,
-              canView: true,
-              canManage: true,
-            },
-            readiness: "ready",
-            refresh: vi.fn(),
-            returnMessage: null,
-          }}
-        >
-          <ChooseCommunityControls />
-          <RouterProvider router={router} />
-        </BillingStatusContext.Provider>
-      </CommunityProvider>
-    </PeopleAccessContext.Provider>
-  );
-  const rendered = render(options.strict === true ? <StrictMode>{tree}</StrictMode> : tree);
-  return { ...rendered, router };
+  const page = (loaded: boolean) => {
+    const tree = (
+      <PeopleAccessContext.Provider value={{ access, loaded }}>
+        <CommunityProvider>
+          <BillingStatusContext.Provider
+            value={{
+              status: {
+                state: "ok",
+                trial_end: null,
+                grace_until: null,
+                canView: true,
+                canManage: true,
+              },
+              readiness: "ready",
+              refresh: vi.fn(),
+              returnMessage: null,
+            }}
+          >
+            <ChooseCommunityControls />
+            <RouterProvider router={router} />
+          </BillingStatusContext.Provider>
+        </CommunityProvider>
+      </PeopleAccessContext.Provider>
+    );
+    return options.strict === true ? <StrictMode>{tree}</StrictMode> : tree;
+  };
+  const rendered = render(page(options.loaded ?? true));
+  return {
+    ...rendered,
+    router,
+    setLoaded: (loaded: boolean) => {
+      rendered.rerender(page(loaded));
+    },
+  };
 }
 
 export { cleanup };

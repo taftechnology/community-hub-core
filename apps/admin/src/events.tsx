@@ -47,6 +47,7 @@ import {
   unpublishEvent,
   viewEvent,
 } from "./events-api";
+import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 
@@ -147,7 +148,7 @@ function plural(count: number): string {
 }
 
 export function EventsPage() {
-  const { access } = usePeopleAccess();
+  const { access, loaded: accessLoaded } = usePeopleAccess();
   const { slug, version } = useCommunity();
   const entitled = access.entitlements["module.engagement"];
   const permitted = access.permissions["events.manage"] === true;
@@ -362,6 +363,23 @@ export function EventsPage() {
     reload();
   }
 
+  // A request from the Dashboard (navigation state) opens an event or starts a new one, once the
+  // community and its permissions are in and after the resets above.
+  useOpenRequest({
+    ready: slug !== "" && accessLoaded !== false,
+    communityKey: slug === "" ? "" : communityKey,
+    act: (request: OpenRequest) => {
+      if (!canUse) {
+        return;
+      }
+      if (request.kind === "open") {
+        void openView(request.id);
+        return;
+      }
+      create();
+    },
+  });
+
   if (!permitted) {
     return (
       <div className="flex flex-col gap-4">
@@ -480,11 +498,11 @@ export function EventsPage() {
     reload();
   }
 
-  async function openView(row: EventRow) {
+  async function openView(id: string) {
     const isCurrent = guard("view");
     setProblem(null);
     setMessage(null);
-    const outcome = await viewEvent(communitySlug, row.id, isCurrent);
+    const outcome = await viewEvent(slug, id, isCurrent);
     if (outcome.kind === "stale") {
       return;
     }
@@ -621,7 +639,7 @@ export function EventsPage() {
 
   function menuFor(row: EventRow): DropdownMenuEntry[] {
     const entries: DropdownMenuEntry[] = [
-      { label: "View", onSelect: () => void openView(row) },
+      { label: "View", onSelect: () => void openView(row.id) },
       {
         label: "Edit",
         onSelect: () => {
@@ -661,7 +679,7 @@ export function EventsPage() {
           <button
             type="button"
             className="cursor-pointer border-0 bg-transparent p-0 text-left font-semibold text-primary-ink underline-offset-4 outline-hidden hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-ring touch:min-h-(--ch-size-touch)"
-            onClick={() => void openView(row)}
+            onClick={() => void openView(row.id)}
           >
             {row.title}
           </button>

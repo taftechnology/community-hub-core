@@ -1240,3 +1240,141 @@ describe("Events list", () => {
     });
   });
 });
+
+describe("Opening from navigation state", () => {
+  it("opens the event named in the state through view once, then clears the state with a replace", async () => {
+    const rows = threeRows();
+    const api = installApi({
+      [LIST]: () => json(200, listBody(rows)),
+      [VIEW]: () => json(200, detailOf({ ...rows[0]!, views: 42 })),
+    });
+    const { router } = renderEvents(manager, { initialState: { open: rows[0]!.id } });
+    expect(await screen.findByRole("heading", { name: "Parish Fete" })).toBeTruthy();
+    await settle();
+    expect(api.count(VIEW)).toBe(1);
+    expect(api.count(GET)).toBe(0);
+    expect(api.bodies(VIEW)[0]).toEqual({
+      communitySlug: SLUG,
+      timeZone: browserZone(),
+      id: rows[0]!.id,
+    });
+    expect(router.state.location.state).toBeNull();
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(router.state.location.pathname).toBe("/engagement/events");
+    expect(router.state.location.search).toBe("");
+    expect(router.state.location.hash).toBe("");
+  });
+
+  it("starts a new event once from the state and clears it", async () => {
+    const rows = threeRows();
+    const api = installApi({ [LIST]: () => json(200, listBody(rows)) });
+    const { router } = renderEvents(manager, { initialState: { create: true } });
+    expect(await screen.findByLabelText("Event title")).toBeTruthy();
+    await settle();
+    expect(api.count(VIEW)).toBe(0);
+    expect(router.state.location.state).toBeNull();
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("a record that has gone shows the screen's message and the list", async () => {
+    const rows = threeRows();
+    installApi({ [LIST]: () => json(200, listBody(rows)), [VIEW]: () => json(404) });
+    const { router } = renderEvents(manager, { initialState: { open: rows[0]!.id } });
+    expect((await screen.findByRole("alert")).textContent).toContain(
+      "This event no longer exists.",
+    );
+    expect(screen.getByRole("button", { name: "Parish Fete" })).toBeTruthy();
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("in StrictMode sends exactly one view request for an open", async () => {
+    const rows = threeRows();
+    const api = installApi({
+      [LIST]: () => json(200, listBody(rows)),
+      [VIEW]: () => json(200, detailOf(rows[0]!)),
+    });
+    renderEvents(manager, { strict: true, initialState: { open: rows[0]!.id } });
+    expect(await screen.findByRole("heading", { name: "Parish Fete" })).toBeTruthy();
+    await settle();
+    expect(api.count(VIEW)).toBe(1);
+  });
+
+  it("waits for the permissions to load before it opens anything", async () => {
+    const rows = threeRows();
+    const api = installApi({
+      [LIST]: () => json(200, listBody(rows)),
+      [VIEW]: () => json(200, detailOf(rows[0]!)),
+    });
+    const { router, setLoaded } = renderEvents(manager, {
+      initialState: { open: rows[0]!.id },
+      loaded: false,
+    });
+    await screen.findByRole("button", { name: "Parish Fete" });
+    await settle();
+    expect(api.count(VIEW)).toBe(0);
+    expect(router.state.location.state).toEqual({ open: rows[0]!.id });
+    setLoaded(true);
+    expect(await screen.findByRole("heading", { name: "Parish Fete" })).toBeTruthy();
+    await settle();
+    expect(api.count(VIEW)).toBe(1);
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("a community switched before the permissions load gives no request and clears the state", async () => {
+    const rows = threeRows();
+    const api = installApi({
+      [LIST]: () => json(200, listBody(rows)),
+      [VIEW]: () => json(200, detailOf(rows[0]!)),
+    });
+    const { router, setLoaded } = renderEvents(manager, {
+      initialState: { open: rows[0]!.id },
+      loaded: false,
+    });
+    await screen.findByRole("button", { name: "Parish Fete" });
+    chooseCommunity(OTHER_SLUG);
+    await settle();
+    setLoaded(true);
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.count(VIEW)).toBe(0);
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("a person without events.manage makes no view request and the state is cleared", async () => {
+    const rows = threeRows();
+    const api = installApi({ [VIEW]: () => json(200, detailOf(rows[0]!)) });
+    const { router } = renderEvents(noAccess, { initialState: { open: rows[0]!.id } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.count(VIEW)).toBe(0);
+    expect(api.count(LIST)).toBe(0);
+    expect(screen.getByText("You do not have access to this page.")).toBeTruthy();
+  });
+
+  it("a person without events.manage gets no form from a create request", async () => {
+    const api = installApi({});
+    const { router } = renderEvents(noAccess, { initialState: { create: true } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    expect(api.calls).toEqual([]);
+    expect(screen.queryByLabelText("Event title")).toBeNull();
+  });
+
+  it("an unentitled community makes no view request and the state is cleared", async () => {
+    const rows = threeRows();
+    const api = installApi({ [VIEW]: () => json(200, detailOf(rows[0]!)) });
+    const { router } = renderEvents(unentitledManager, { initialState: { open: rows[0]!.id } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.count(VIEW)).toBe(0);
+    expect(screen.getByText(/Events is not included in your plan/)).toBeTruthy();
+  });
+
+  it("dash pin 24: a person without events.manage makes no view request", async () => {
+    const rows = threeRows();
+    const api = installApi({ [VIEW]: () => json(200, detailOf(rows[0]!)) });
+    const { router } = renderEvents(noAccess, { initialState: { open: rows[0]!.id } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.count(VIEW)).toBe(0);
+  });
+});

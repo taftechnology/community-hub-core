@@ -7,7 +7,7 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { bulletinsCsv } from "./bulletins-csv";
-import { communitiesLoaded } from "./test-support/communities-list";
+import { chooseCommunity, communitiesLoaded } from "./test-support/communities-list";
 import {
   cleanup,
   DELETE,
@@ -22,6 +22,7 @@ import {
   makeRow,
   manageAccess,
   OPEN,
+  OTHER_SLUG,
   renderBulletins,
   SET_STATUS,
   SLUG,
@@ -56,6 +57,157 @@ async function loaded(rows = threeRows()) {
   await screen.findByText(rows[0]!.title);
   return { api, ...view, rows };
 }
+
+describe("Opening from navigation state", () => {
+  async function settle(): Promise<void> {
+    await act(async () => {});
+    await act(async () => {});
+  }
+
+  const noManage = {
+    ...manageAccess,
+    permissions: { ...manageAccess.permissions, "bulletins.manage": false },
+  };
+  const unentitled = {
+    ...manageAccess,
+    entitlements: { ...manageAccess.entitlements, "module.engagement": false },
+  };
+
+  it("opens the bulletin named in the state through view once, then clears the state with a replace", async () => {
+    const rows = threeRows();
+    const api = installApi({
+      [LIST]: () => json(200, listBody(rows)),
+      [VIEW]: () => json(200, detailOf(rows[0]!)),
+    });
+    const { router } = renderBulletins(manageAccess, { initialState: { open: rows[0]!.id } });
+    expect(await screen.findByRole("heading", { name: "Easter Bulletin" })).toBeTruthy();
+    await settle();
+    expect(api.calls.filter((c) => c.path === VIEW).length).toBe(1);
+    expect(api.calls.find((c) => c.path === VIEW)!.body).toEqual({
+      communitySlug: SLUG,
+      id: rows[0]!.id,
+    });
+    expect(router.state.location.state).toBeNull();
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(router.state.location.pathname).toBe("/engagement/bulletins");
+    expect(router.state.location.search).toBe("");
+    expect(router.state.location.hash).toBe("");
+  });
+
+  it("starts a new bulletin once from the state and keeps the form", async () => {
+    const rows = threeRows();
+    const api = installApi({ [LIST]: () => json(200, listBody(rows)) });
+    const { router } = renderBulletins(manageAccess, { initialState: { create: true } });
+    expect(await screen.findByRole("heading", { name: "New bulletin" })).toBeTruthy();
+    await settle();
+    expect(screen.getByRole("heading", { name: "New bulletin" })).toBeTruthy();
+    expect(api.calls.filter((c) => c.path === VIEW).length).toBe(0);
+    expect(router.state.location.state).toBeNull();
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("a bulletin that has gone shows the screen's message and the list", async () => {
+    const rows = threeRows();
+    installApi({ [LIST]: () => json(200, listBody(rows)), [VIEW]: () => json(404) });
+    const { router } = renderBulletins(manageAccess, { initialState: { open: rows[0]!.id } });
+    expect(await screen.findByText("The bulletin could not be opened. Try again.")).toBeTruthy();
+    expect(screen.getByText("Easter Bulletin")).toBeTruthy();
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("in StrictMode sends exactly one view request for an open", async () => {
+    const rows = threeRows();
+    const api = installApi({
+      [LIST]: () => json(200, listBody(rows)),
+      [VIEW]: () => json(200, detailOf(rows[0]!)),
+    });
+    renderBulletins(manageAccess, { strict: true, initialState: { open: rows[0]!.id } });
+    expect(await screen.findByRole("heading", { name: "Easter Bulletin" })).toBeTruthy();
+    await settle();
+    expect(api.calls.filter((c) => c.path === VIEW).length).toBe(1);
+  });
+
+  it("in StrictMode the create form is still showing afterwards", async () => {
+    const rows = threeRows();
+    const api = installApi({ [LIST]: () => json(200, listBody(rows)) });
+    renderBulletins(manageAccess, { strict: true, initialState: { create: true } });
+    expect(await screen.findByRole("heading", { name: "New bulletin" })).toBeTruthy();
+    await settle();
+    await settle();
+    expect(screen.getByRole("heading", { name: "New bulletin" })).toBeTruthy();
+    expect(api.calls.filter((c) => c.path === VIEW).length).toBe(0);
+  });
+
+  it("waits for the permissions to load before it opens anything", async () => {
+    const rows = threeRows();
+    const api = installApi({
+      [LIST]: () => json(200, listBody(rows)),
+      [VIEW]: () => json(200, detailOf(rows[0]!)),
+    });
+    const { router, setLoaded } = renderBulletins(manageAccess, {
+      initialState: { open: rows[0]!.id },
+      loaded: false,
+    });
+    await screen.findByText("Easter Bulletin");
+    await settle();
+    expect(api.calls.filter((c) => c.path === VIEW).length).toBe(0);
+    expect(router.state.location.state).toEqual({ open: rows[0]!.id });
+    setLoaded(true);
+    expect(await screen.findByRole("heading", { name: "Easter Bulletin" })).toBeTruthy();
+    await settle();
+    expect(api.calls.filter((c) => c.path === VIEW).length).toBe(1);
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("a community switched before the permissions load gives no request and clears the state", async () => {
+    const rows = threeRows();
+    const api = installApi({
+      [LIST]: () => json(200, listBody(rows)),
+      [VIEW]: () => json(200, detailOf(rows[0]!)),
+    });
+    const { router, setLoaded } = renderBulletins(manageAccess, {
+      initialState: { open: rows[0]!.id },
+      loaded: false,
+    });
+    await screen.findByText("Easter Bulletin");
+    chooseCommunity(OTHER_SLUG);
+    await settle();
+    setLoaded(true);
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.calls.filter((c) => c.path === VIEW).length).toBe(0);
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("a person without bulletins.manage makes no view request and the state is cleared", async () => {
+    const rows = threeRows();
+    const api = installApi({ [VIEW]: () => json(200, detailOf(rows[0]!)) });
+    const { router } = renderBulletins(noManage, { initialState: { open: rows[0]!.id } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.calls.filter((c) => c.path === VIEW).length).toBe(0);
+    expect(screen.getByText("You do not have access to this page.")).toBeTruthy();
+  });
+
+  it("an unentitled community makes no view request and the state is cleared", async () => {
+    const rows = threeRows();
+    const api = installApi({ [VIEW]: () => json(200, detailOf(rows[0]!)) });
+    const { router } = renderBulletins(unentitled, { initialState: { open: rows[0]!.id } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.calls.filter((c) => c.path === VIEW).length).toBe(0);
+    expect(screen.getByText(/Bulletins are not included in your plan/)).toBeTruthy();
+  });
+
+  it("dash pin 24: a person without bulletins.manage makes no view request", async () => {
+    const rows = threeRows();
+    const api = installApi({ [VIEW]: () => json(200, detailOf(rows[0]!)) });
+    const { router } = renderBulletins(noManage, { initialState: { open: rows[0]!.id } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.calls.filter((c) => c.path === VIEW).length).toBe(0);
+  });
+});
 
 describe("Bulletins list", () => {
   beforeEach(() => {

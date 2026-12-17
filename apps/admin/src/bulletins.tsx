@@ -29,6 +29,7 @@ import {
 } from "./bulletins-api";
 import { bulletinsCsv, STATUS_LABELS } from "./bulletins-csv";
 import { useCommunity } from "./community";
+import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 
@@ -80,10 +81,11 @@ function downloadCsv(text: string): void {
 }
 
 export function BulletinsPage() {
-  const { access } = usePeopleAccess();
+  const { access, loaded: accessLoaded } = usePeopleAccess();
   const { slug, version } = useCommunity();
   const entitled = access.entitlements["module.engagement"];
   const permitted = access.permissions["bulletins.manage"];
+  const communityKey = slug === "" ? "" : `${slug}|${String(version)}`;
 
   const generation = useRef(0);
   const [mode, setMode] = useState<Mode>({ kind: "list" });
@@ -117,12 +119,36 @@ export function BulletinsPage() {
     setSelected(new Set());
   }, [slug]);
 
+  // The list mode is set when the community, its version or its access changes, and not on every
+  // run: React runs a mount effect twice in StrictMode, and that would undo a create just started.
+  const resetKey = useRef<string | null>(null);
   useEffect(() => {
-    setMode({ kind: "list" });
+    const key = [slug, String(version), String(entitled), String(permitted)].join("|");
+    if (resetKey.current !== key) {
+      resetKey.current = key;
+      setMode({ kind: "list" });
+    }
     if (entitled && permitted) {
       void reload();
     }
-  }, [entitled, permitted, reload, version]);
+  }, [entitled, permitted, reload, slug, version]);
+
+  // A request from the Dashboard (navigation state) opens a bulletin, or starts a new one, once the
+  // community and its permissions are in and after the reset above.
+  useOpenRequest({
+    ready: slug !== "" && accessLoaded !== false,
+    communityKey,
+    act: (request: OpenRequest) => {
+      if (!entitled || !permitted || slug === "") {
+        return;
+      }
+      if (request.kind === "open") {
+        void openView(request.id);
+        return;
+      }
+      setMode({ kind: "form", editingId: null });
+    },
+  });
 
   if (!permitted) {
     return (
@@ -196,9 +222,9 @@ export function BulletinsPage() {
     await reload();
   }
 
-  async function openView(row: BulletinRow) {
+  async function openView(id: string) {
     setProblem(null);
-    const outcome = await viewBulletin(communitySlug, row.id);
+    const outcome = await viewBulletin(slug, id);
     if (outcome.kind !== "ok") {
       setProblem("The bulletin could not be opened. Try again.");
       return;
@@ -484,7 +510,7 @@ export function BulletinsPage() {
                         size="sm"
                         variant="outline"
                         aria-label={`View ${row.title}`}
-                        onClick={() => void openView(row)}
+                        onClick={() => void openView(row.id)}
                       >
                         View
                       </Button>
