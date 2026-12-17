@@ -142,6 +142,7 @@ POST /v1/giving/donations/delete tenant write
 POST /v1/giving/donations/export tenant read
 POST /v1/giving/recurring/cancel tenant write
 POST /v1/giving/finance/get tenant read
+POST /v1/giving/finance/week tenant read
 POST /v1/giving/settings/get tenant read
 POST /v1/giving/settings/save tenant write
 POST /v1/giving/settings/onboarding-link tenant write

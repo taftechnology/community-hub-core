@@ -773,6 +773,7 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     { hostname: API_HOSTNAME, body: { communitySlug: slug, recurringId: ZERO_UUID } },
   ],
   ["POST /v1/giving/finance/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  ["POST /v1/giving/finance/week", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   ["POST /v1/giving/settings/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/giving/settings/save",

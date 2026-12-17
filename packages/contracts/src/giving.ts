@@ -606,3 +606,14 @@ export const givingFinanceResponse = z
   })
   .strict();
 export type GivingFinanceResponse = z.infer<typeof givingFinanceResponse>;
+
+/** The Dashboard's week totals. Two whole cents figures and nothing else: no donor, gift or campaign. */
+export const givingFinanceWeekBody = z.object({ communitySlug: slug }).strict();
+
+export const givingFinanceWeekResponse = z
+  .object({
+    thisWeekCents: z.number().int(),
+    lastWeekCents: z.number().int(),
+  })
+  .strict();
+export type GivingFinanceWeekResponse = z.infer<typeof givingFinanceWeekResponse>;

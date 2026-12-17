@@ -11,6 +11,8 @@ import {
   givingCampaignsGetBody,
   givingCampaignsListBody,
   givingCampaignsUpdateBody,
+  givingFinanceWeekBody,
+  givingFinanceWeekResponse,
   givingSettingsResponse,
   givingSettingsSaveBody,
 } from "./giving.js";
@@ -238,5 +240,30 @@ describe("giving public checkout contracts", () => {
     expect(givingCheckoutSessionId.safeParse("cs_test_abc123").success).toBe(true);
     expect(givingCheckoutSessionId.safeParse("bad id").success).toBe(false);
     expect(givingCheckoutReadQuery.safeParse({ community: good.community }).success).toBe(true);
+  });
+});
+
+describe("giving dashboard week totals contract", () => {
+  it("takes the community slug only", () => {
+    expect(givingFinanceWeekBody.safeParse({ communitySlug: "st-marys" }).success).toBe(true);
+    expect(givingFinanceWeekBody.safeParse({}).success).toBe(false);
+    expect(
+      givingFinanceWeekBody.safeParse({ communitySlug: "st-marys", timeZone: "Australia/Sydney" })
+        .success,
+    ).toBe(false);
+  });
+
+  it("dash pin 17: the week answer is strict, with exactly two whole cents totals and nothing else", () => {
+    const answer = { thisWeekCents: 12345, lastWeekCents: 0 };
+    expect(givingFinanceWeekResponse.safeParse(answer).success).toBe(true);
+    expect(givingFinanceWeekResponse.safeParse({ ...answer, donor: "x" }).success).toBe(false);
+    expect(givingFinanceWeekResponse.safeParse({ ...answer, lastWeekCents: 1.5 }).success).toBe(
+      false,
+    );
+    expect(givingFinanceWeekResponse.safeParse({ thisWeekCents: 1 }).success).toBe(false);
+    expect(Object.keys(givingFinanceWeekResponse.shape).sort()).toEqual([
+      "lastWeekCents",
+      "thisWeekCents",
+    ]);
   });
 });

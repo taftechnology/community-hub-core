@@ -6,12 +6,14 @@ import {
   givingDonationsRefundBody,
   givingDonationsResendBody,
   givingFinanceBody,
+  givingFinanceWeekBody,
   givingRecurringCancelBody,
   type GivingDonationDetail,
   type GivingDonationRow,
   type GivingDonationsExportBody,
   type GivingDonationsListResponse,
   type GivingFinanceResponse,
+  type GivingFinanceWeekResponse,
 } from "@community-hub/contracts/giving";
 import { withAppTransaction } from "@community-hub/db";
 import type {
@@ -51,7 +53,7 @@ export type GivingDonationPorts = {
     | "exportCsv"
     | "resendReceipt"
   >;
-  finance: Pick<FinanceRepository, "read">;
+  finance: Pick<FinanceRepository, "read" | "week">;
 };
 
 export type GivingDonationRouteDeps = GivingRouteDeps<GivingDonationPorts>;
@@ -295,6 +297,17 @@ export function givingDonationRoutes(deps: GivingDonationRouteDeps): GateRoute[]
       Response.json(toFinance(await ports.finance.read(scope))),
     );
 
+  const financeWeek: GateRoute["handle"] = (request, context) =>
+    handle(request, context, givingFinanceWeekBody, VIEW, async ({ scope, ports }) => {
+      const totals = await ports.finance.week(scope, deps.now());
+      // Exactly the two totals, so nothing else from the read can reach the answer.
+      const answer: GivingFinanceWeekResponse = {
+        thisWeekCents: totals.thisWeekCents,
+        lastWeekCents: totals.lastWeekCents,
+      };
+      return Response.json(answer);
+    });
+
   return [
     {
       method: "POST",
@@ -351,6 +364,13 @@ export function givingDonationRoutes(deps: GivingDonationRouteDeps): GateRoute[]
       surface: "tenant",
       billing: "read",
       handle: finance,
+    },
+    {
+      method: "POST",
+      pattern: "/v1/giving/finance/week",
+      surface: "tenant",
+      billing: "read",
+      handle: financeWeek,
     },
   ];
 }
