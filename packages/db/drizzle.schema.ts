@@ -14,6 +14,7 @@ import { engagementTables } from "../../modules/features/engagement/db/schema.js
 import { formsTables } from "../../modules/features/forms/db/schema.js";
 import { givingTables } from "../../modules/features/giving/db/schema.js";
 import { groupsTables } from "../../modules/features/groups/db/schema.js";
+import { mobileHomeTables } from "../../modules/features/mobile-home/db/schema.js";
 import { supportTables } from "../../modules/features/support/db/schema.js";
 import { blindIndexColumn, encryptedColumn } from "./src/columns.js";
 import { app as appNamespace, identity, platform } from "./src/namespaces.js";
@@ -155,3 +156,8 @@ export const publicRateLimits = formsRows.publicRateLimits;
 const communityInfoRows = communityInfoTables(appNamespace, { files });
 
 export const communityProfiles = communityInfoRows.communityProfiles;
+
+const mobileHomeRows = mobileHomeTables(appNamespace, { files });
+
+export const mobileHome = mobileHomeRows.mobileHome;
+export const mobileHomePosts = mobileHomeRows.mobileHomePosts;

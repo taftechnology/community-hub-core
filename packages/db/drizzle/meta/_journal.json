@@ -358,6 +358,13 @@
       "when": 1797489416937,
       "tag": "0050_app_registry",
       "breakpoints": true
+    },
+    {
+      "idx": 51,
+      "version": "7",
+      "when": 1797550246836,
+      "tag": "0051_mobile_home",
+      "breakpoints": true
     }
   ]
 }

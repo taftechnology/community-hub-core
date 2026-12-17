@@ -20,6 +20,15 @@ describe("purposes", () => {
     expect(isPurpose("community_logo")).toBe(true);
   });
 
+  it("pins the mobile home picture rule: the logo's three image types, 2 MB, settings.manage", () => {
+    expect(PURPOSES.mobile_home_picture).toEqual({
+      contentTypes: ["image/png", "image/jpeg", "image/webp"],
+      maxBytes: 2_097_152,
+      permission: "settings.manage",
+    });
+    expect(isPurpose("mobile_home_picture")).toBe(true);
+  });
+
   it("refuses an unknown purpose, including inherited names", () => {
     for (const bad of ["avatar", "", "constructor", "__proto__", "toString"]) {
       expect(isPurpose(bad), bad).toBe(false);

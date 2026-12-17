@@ -15,6 +15,11 @@ export const PURPOSES = {
     maxBytes: 2_097_152,
     permission: "settings.manage",
   },
+  mobile_home_picture: {
+    contentTypes: ["image/png", "image/jpeg", "image/webp"],
+    maxBytes: 2_097_152,
+    permission: "settings.manage",
+  },
 } as const satisfies Record<string, PurposeRule>;
 
 export type FilePurpose = keyof typeof PURPOSES;

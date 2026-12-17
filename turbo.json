@@ -74,6 +74,9 @@
     "@community-hub/community-info#test": {
       "dependsOn": ["^build", "@community-hub/forms#test"]
     },
+    "@community-hub/mobile-home#test": {
+      "dependsOn": ["^build", "@community-hub/community-info#test"]
+    },
     "build": {
       "dependsOn": ["^build"],
       "outputs": ["dist/**"]
