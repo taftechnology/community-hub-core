@@ -97,10 +97,15 @@ describe("community info migration 0049", () => {
     expect(next).toBe(`${old}, 'settings.manage'`);
   });
 
-  it("makes the logo file foreign key NOT VALID and restrict, as the forms person key is", () => {
+  it("makes the logo file foreign key validated and restrict", () => {
     expect(sql).toMatch(
-      /"community_profiles_logo_file_fk" FOREIGN KEY \("org_id","community_id","logo_file_id"\) REFERENCES "app"\."files"\("org_id","community_id","id"\) ON DELETE restrict ON UPDATE no action NOT VALID;/,
+      /"community_profiles_logo_file_fk" FOREIGN KEY \("org_id","community_id","logo_file_id"\) REFERENCES "app"\."files"\("org_id","community_id","id"\) ON DELETE restrict ON UPDATE no action;/,
     );
+  });
+
+  it("pairs each file purpose with its content types and keeps the function owned by migrator", () => {
+    expect(sql).toContain('"files_purpose_content_type"');
+    expect(sql).toContain("ALTER FUNCTION app.user_role_communities(uuid) OWNER TO migrator;");
   });
 
   it("widens the files purpose and content type checks", () => {

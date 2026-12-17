@@ -44,6 +44,10 @@ export function filesTables(app: PgSchema) {
           "files_content_type",
           sql`${t.contentType} in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp')`,
         ),
+        check(
+          "files_purpose_content_type",
+          sql`(${t.purpose} = 'bulletin_pdf' and ${t.contentType} = 'application/pdf') or (${t.purpose} = 'community_logo' and ${t.contentType} in ('image/png', 'image/jpeg', 'image/webp'))`,
+        ),
         check("files_size_bytes", sql`${t.sizeBytes} between 1 and 52428800`),
         check("files_status", sql`${t.status} in ('pending', 'checked', 'ready', 'discarded')`),
         pgPolicy("community_isolation", {

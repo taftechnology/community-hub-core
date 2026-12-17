@@ -1,5 +1,5 @@
 {
-  "id": "73397ac6-b138-44e0-afad-1df447a9e129",
+  "id": "3b86e2ae-38d1-47f0-bb95-21a1aacec04b",
   "prevId": "6a6a3dcf-a181-42f5-b0b7-a7bec412ab09",
   "version": "7",
   "dialect": "postgresql",
@@ -3141,6 +3141,10 @@
         "files_content_type": {
           "name": "files_content_type",
           "value": "\"app\".\"files\".\"content_type\" in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp')"
+        },
+        "files_purpose_content_type": {
+          "name": "files_purpose_content_type",
+          "value": "(\"app\".\"files\".\"purpose\" = 'bulletin_pdf' and \"app\".\"files\".\"content_type\" = 'application/pdf') or (\"app\".\"files\".\"purpose\" = 'community_logo' and \"app\".\"files\".\"content_type\" in ('image/png', 'image/jpeg', 'image/webp'))"
         },
         "files_size_bytes": {
           "name": "files_size_bytes",

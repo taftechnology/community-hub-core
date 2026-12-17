@@ -42,10 +42,14 @@ ALTER TABLE "app"."community_profiles" ENABLE ROW LEVEL SECURITY;--> statement-b
 ALTER TABLE "app"."custom_role_permissions" DROP CONSTRAINT "custom_role_permissions_permission";--> statement-breakpoint
 ALTER TABLE "app"."files" DROP CONSTRAINT "files_purpose";--> statement-breakpoint
 ALTER TABLE "app"."files" DROP CONSTRAINT "files_content_type";--> statement-breakpoint
-ALTER TABLE "app"."community_profiles" ADD CONSTRAINT "community_profiles_logo_file_fk" FOREIGN KEY ("org_id","community_id","logo_file_id") REFERENCES "app"."files"("org_id","community_id","id") ON DELETE restrict ON UPDATE no action NOT VALID;--> statement-breakpoint
+-- Validating the key reads app.files, whose policy casts the tenant settings to uuid. The new table is empty, so a nil scope for this one statement lets the check run.
+SELECT set_config('app.org_id', '00000000-0000-0000-0000-000000000000', true), set_config('app.community_id', '00000000-0000-0000-0000-000000000000', true);--> statement-breakpoint
+ALTER TABLE "app"."community_profiles" ADD CONSTRAINT "community_profiles_logo_file_fk" FOREIGN KEY ("org_id","community_id","logo_file_id") REFERENCES "app"."files"("org_id","community_id","id") ON DELETE restrict ON UPDATE no action;--> statement-breakpoint
+SELECT set_config('app.org_id', '', true), set_config('app.community_id', '', true);--> statement-breakpoint
 ALTER TABLE "app"."custom_role_permissions" ADD CONSTRAINT "custom_role_permissions_permission" CHECK ("app"."custom_role_permissions"."permission" in ('access.users.view', 'access.users.manage', 'access.roles.view', 'access.roles.manage', 'people.view', 'people.manage', 'people.restricted.read', 'entitlements.view', 'entitlements.manage', 'service_times.manage', 'people.delete', 'bulletins.manage', 'groups.manage', 'groups.export', 'notices.manage', 'notices.approve', 'events.manage', 'giving.view', 'giving.manage', 'giving.refund', 'giving.export', 'giving.settings', 'forms.manage', 'enquiries.view', 'enquiries.export', 'settings.manage'));--> statement-breakpoint
 ALTER TABLE "app"."files" ADD CONSTRAINT "files_purpose" CHECK ("app"."files"."purpose" in ('bulletin_pdf', 'community_logo'));--> statement-breakpoint
 ALTER TABLE "app"."files" ADD CONSTRAINT "files_content_type" CHECK ("app"."files"."content_type" in ('application/pdf', 'image/png', 'image/jpeg', 'image/webp'));--> statement-breakpoint
+ALTER TABLE "app"."files" ADD CONSTRAINT "files_purpose_content_type" CHECK (("app"."files"."purpose" = 'bulletin_pdf' and "app"."files"."content_type" = 'application/pdf') or ("app"."files"."purpose" = 'community_logo' and "app"."files"."content_type" in ('image/png', 'image/jpeg', 'image/webp')));--> statement-breakpoint
 CREATE POLICY "community_isolation" ON "app"."community_profiles" AS PERMISSIVE FOR ALL TO public USING ("app"."community_profiles"."org_id" = current_setting('app.org_id')::uuid and "app"."community_profiles"."community_id" = current_setting('app.community_id')::uuid) WITH CHECK ("app"."community_profiles"."org_id" = current_setting('app.org_id')::uuid and "app"."community_profiles"."community_id" = current_setting('app.community_id')::uuid);
 --> statement-breakpoint
 ALTER TABLE "app"."community_profiles" FORCE ROW LEVEL SECURITY;--> statement-breakpoint
@@ -98,6 +102,8 @@ BEGIN
    AND p.org_id = g.org_id;
 END;
 $$;
+--> statement-breakpoint
+ALTER FUNCTION app.user_role_communities(uuid) OWNER TO migrator;
 --> statement-breakpoint
 REVOKE ALL ON FUNCTION app.user_role_communities(uuid) FROM PUBLIC;
 --> statement-breakpoint

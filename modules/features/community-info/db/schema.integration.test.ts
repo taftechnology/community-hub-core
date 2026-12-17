@@ -247,6 +247,41 @@ describe("custom role permission check", () => {
   });
 });
 
+describe("files purpose and content type pairing", () => {
+  async function insertFile(scope: Scope, purpose: string, contentType: string): Promise<void> {
+    await withAppTransaction(direct, scope, async (tx) => {
+      await tx`
+        insert into app.files
+          (org_id, community_id, id, purpose, content_type, size_bytes, status, etag, object_key,
+           created_by, created_at, updated_at)
+        values
+          (${scope.orgId}, ${scope.communityId}, ${newId()}, ${purpose}, ${contentType}, 10,
+           'pending', null, ${`k/${tail()}`}, ${newId()}, now(), now())
+      `;
+    });
+  }
+
+  it("accepts a bulletin PDF and a logo image", async () => {
+    const scope = await makeScope();
+    await insertFile(scope, "bulletin_pdf", "application/pdf");
+    await insertFile(scope, "community_logo", "image/png");
+    await insertFile(scope, "community_logo", "image/jpeg");
+    await insertFile(scope, "community_logo", "image/webp");
+  });
+
+  it("refuses a bulletin_pdf with an image type and a community_logo with a PDF", async () => {
+    const scope = await makeScope();
+    await expect(insertFile(scope, "bulletin_pdf", "image/png")).rejects.toMatchObject({
+      code: "23514",
+      constraint_name: "files_purpose_content_type",
+    });
+    await expect(insertFile(scope, "community_logo", "application/pdf")).rejects.toMatchObject({
+      code: "23514",
+      constraint_name: "files_purpose_content_type",
+    });
+  });
+});
+
 describe("app.user_role_communities", () => {
   it("returns a set site title, the ops name and the slug, and nothing else", async () => {
     const scope = await makeScope({ name: "Ops Name" });
