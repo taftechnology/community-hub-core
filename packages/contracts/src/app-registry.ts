@@ -260,3 +260,10 @@ export const opsAppErrorResponse = z.strictObject({
   // On alias_taken: which field holds the name that is already used.
   field: z.enum(["key", "aliases"]).optional(),
 });
+
+/** What a create or a save answers: the row's id and its new version. */
+export const opsAppSavedResponse = z.strictObject({
+  id: uuid,
+  version: z.number().int().min(1),
+});
+export type OpsAppSavedResponse = z.infer<typeof opsAppSavedResponse>;

@@ -60,6 +60,7 @@ import { opsSpecialPricingRoutes } from "./ops-special-pricing-routes.js";
 import { opsAdminSessionRoutes } from "./ops-admin-session-routes.js";
 import { opsEntitlementRoutes } from "./ops-entitlement-routes.js";
 import { opsGivingRoutes } from "./ops-giving-routes.js";
+import { opsAppRoutes } from "./ops-app-routes.js";
 import { opsCommunityRoutes } from "./ops-community-routes.js";
 import { opsOperatorRoutes } from "./ops-operator-routes.js";
 import { opsSupportRoutes } from "./ops-support-routes.js";
@@ -111,6 +112,8 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
       "ops.communities.edit",
       "ops.community_types.manage",
       "ops.communities.lifecycle",
+      "ops.apps.view",
+      "ops.apps.manage",
       "ops.operators.view",
       "ops.operators.manage",
       "ops.audit.view",
@@ -131,6 +134,7 @@ export const DEFAULT_OPS_PERMISSIONS: ReadonlyMap<string, readonly string[]> = n
     [
       "ops.directory.view",
       "ops.communities.view",
+      "ops.apps.view",
       "ops.audit.view",
       "ops.billing.view",
       "ops.support.view",
@@ -886,6 +890,20 @@ export function opsRoutes(deps: OpsDeps): GateRoute[] {
         },
         get keyArn() {
           return deps.keyArn;
+        },
+        get now() {
+          return deps.now;
+        },
+        get log() {
+          return deps.log;
+        },
+      },
+      guard,
+    ),
+    ...opsAppRoutes(
+      {
+        get checkout() {
+          return deps.checkout;
         },
         get now() {
           return deps.now;

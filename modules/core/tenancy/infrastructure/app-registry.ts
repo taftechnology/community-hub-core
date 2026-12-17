@@ -15,7 +15,7 @@ import { inTransaction, type PlatformDb } from "./community-writes.js";
 // here knows about entitlements: a caller that wants a listing live says whether the community
 // holds `mobile.listing` (tenancy cannot import entitlements, which depends on it).
 
-export type BundleIds = { ios?: string; android?: string };
+export type BundleIds = { ios?: string | undefined; android?: string | undefined };
 
 export type AppSummary = {
   id: string;
