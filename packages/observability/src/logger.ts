@@ -2,7 +2,8 @@ export type LogReason =
   | "missing_hostname_header"
   | "unknown_hostname"
   | "ops_route_on_other_hostname"
-  | "other_route_on_ops_hostname";
+  | "other_route_on_ops_hostname"
+  | "api_only_route_on_other_hostname";
 
 export type LogOperation =
   | "generate_data_key"
@@ -83,6 +84,7 @@ const REASONS = new Set<LogReason>([
   "unknown_hostname",
   "ops_route_on_other_hostname",
   "other_route_on_ops_hostname",
+  "api_only_route_on_other_hostname",
 ]);
 const OPERATIONS = new Set<LogOperation>([
   "generate_data_key",

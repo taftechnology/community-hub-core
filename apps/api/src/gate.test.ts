@@ -10,6 +10,9 @@ import {
   type Surface,
   type BillingMarking,
   type RouteContext,
+  APP_DIRECTORY_COMMUNITIES,
+  APP_DIRECTORY_INFO,
+  APP_DIRECTORY_LEGACY,
   PUBLIC_EVENT_RSVP,
   PUBLIC_FORMS_SCHEMA,
   PUBLIC_FORMS_SUBMIT,
@@ -1395,5 +1398,84 @@ describe("the public checkout read's path parameter", () => {
         { method: "GET", pattern: "/v1/other/{id}", surface: "tenant", billing: "exempt", handle },
       ]),
     ).toThrow(RoutesRejected);
+  });
+});
+
+describe("the App Registry directory paths (apiOnly)", () => {
+  const PATHS = [APP_DIRECTORY_INFO, APP_DIRECTORY_COMMUNITIES, APP_DIRECTORY_LEGACY];
+
+  function directoryGate() {
+    const lines: Line[] = [];
+    const served = vi.fn();
+    const gate = createGate({
+      hostnames: HOSTS,
+      routes: PATHS.map((pattern): GateRoute => ({
+        method: "GET",
+        pattern,
+        surface: "tenant",
+        billing: "exempt",
+        apiOnly: true,
+        handle: () => {
+          served(pattern);
+          return Response.json({ ok: true });
+        },
+      })),
+      info: (_message, fields) => {
+        lines.push(fields as unknown as Line);
+      },
+    });
+    return { gate, lines, served };
+  }
+
+  function get(gate: ReturnType<typeof directoryGate>["gate"], host: string, path: string) {
+    return gate({
+      request: new Request(`https://api.test${path}?app=parish-hub-au`, {
+        headers: { "x-community-hub-hostname": host },
+      }),
+      remoteAddress: "10.0.0.8",
+    });
+  }
+
+  it.each(PATHS)("serves %s on the API hostname", async (path) => {
+    const { gate, served } = directoryGate();
+    expect((await get(gate, HOSTS.api, path)).status).toBe(200);
+    expect(served).toHaveBeenCalledWith(path);
+  });
+
+  it.each(PATHS.flatMap((path) => [HOSTS.auth, HOSTS.webhooks, HOSTS.ops].map((h) => [path, h])))(
+    "refuses %s on the %s hostname with the route unrun and one log line",
+    async (path, host) => {
+      const { gate, lines, served } = directoryGate();
+      const response = await get(gate, host as string, path as string);
+      expect(response.status).toBe(404);
+      expect(served).not.toHaveBeenCalled();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]?.reason).toBe("api_only_route_on_other_hostname");
+      expect(lines[0]?.path).toBe(path);
+      expect(JSON.stringify(lines[0])).not.toContain("parish-hub-au");
+    },
+  );
+
+  const base = {
+    method: "GET",
+    pattern: APP_DIRECTORY_INFO,
+    surface: "tenant",
+    billing: "exempt",
+    apiOnly: true,
+    handle: () => new Response(null),
+  } as const satisfies GateRoute;
+
+  it("assertRoutes accepts the three paths and refuses apiOnly anywhere else", () => {
+    expect(() => assertRoutes(PATHS.map((pattern) => ({ ...base, pattern })))).not.toThrow();
+    for (const bad of [
+      { pattern: "/v1/people/list" },
+      { method: "POST" },
+      { surface: "ops" as const },
+      { billing: "read" as const },
+    ]) {
+      expect(() => assertRoutes([{ ...base, ...bad }]), JSON.stringify(bad)).toThrow(
+        RoutesRejected,
+      );
+    }
   });
 });
