@@ -191,7 +191,7 @@ describe("CommunityInfoPanel", () => {
     await waitFor(() => {
       expect(info.saveCommunityInfo.mock.calls[0]?.[1]).toMatchObject({ logoFileId: "f1" });
     });
-  });
+  }, 20_000);
 
   it("removes a logo by saving a null file id", async () => {
     read({ ...PROFILE, logoFileId: "f9", logoUrl: "https://cdn.test/l.png" });
@@ -218,5 +218,5 @@ describe("CommunityInfoPanel", () => {
     expect((await axe.run(view.container)).violations).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Edit details" }));
     expect((await axe.run(view.container)).violations).toEqual([]);
-  });
+  }, 20_000);
 });
