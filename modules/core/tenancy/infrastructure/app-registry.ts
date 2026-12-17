@@ -478,3 +478,91 @@ export async function setListing(
     return { ok: true, id: row.id, version: row.version };
   });
 }
+
+// ---------------------------------------------------------------------------------------------
+// The public directory (§13.2 rules 1 to 3)
+// ---------------------------------------------------------------------------------------------
+
+export type LiveListing = {
+  communityId: string;
+  organisationId: string;
+  slug: string;
+  opsName: string | null;
+  typeKey: string;
+  typeLabel: string;
+  featured: boolean;
+  sortOrder: number;
+  suburb: string;
+  state: string;
+  postcode: string | null;
+  streetAddress: string | null;
+  latitude: number;
+  longitude: number;
+  verified: boolean;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+/**
+ * The live listings of an app whose community is in the app's region, has a type the app lists
+ * and is not suspended. The entitlement is checked by the caller, over the whole list at once.
+ */
+export async function listLiveListings(db: PlatformDb, appId: string): Promise<LiveListing[]> {
+  if (!isUuid(appId)) return [];
+  const rows = await db<
+    {
+      community_id: string;
+      organisation_id: string;
+      slug: string;
+      name: string | null;
+      type_key: string;
+      type_label: string;
+      featured: boolean;
+      sort_order: number;
+      suburb: string;
+      state: string;
+      postcode: string | null;
+      street_address: string | null;
+      latitude: string;
+      longitude: string;
+      verified: boolean;
+      created_at: Date;
+      updated_at: Date;
+    }[]
+  >`
+    select l.community_id, c.organisation_id, c.slug, c.name, c.type_key, t.label as type_label,
+           l.featured, l.sort_order, l.suburb, l.state, l.postcode, l.street_address,
+           l.latitude, l.longitude, l.verified, l.created_at, l.updated_at
+    from platform.app_listings l
+    join platform.mobile_apps a on a.id = l.app_id
+    join platform.communities c on c.id = l.community_id
+    join platform.community_types t on t.key = c.type_key
+    where l.app_id = ${appId}::uuid
+      and l.status = 'live'
+      and c.region = a.region
+      and c.type_key = any(a.community_types)
+      and c.suspended_at is null
+      and l.suburb is not null and l.state is not null
+      and l.latitude is not null and l.longitude is not null
+    order by l.featured desc, l.sort_order, coalesce(c.name, c.slug) collate "C", c.slug collate "C"
+  `;
+  return rows.map((row) => ({
+    communityId: row.community_id,
+    organisationId: row.organisation_id,
+    slug: row.slug,
+    opsName: row.name,
+    typeKey: row.type_key,
+    typeLabel: row.type_label,
+    featured: row.featured,
+    sortOrder: row.sort_order,
+    suburb: row.suburb,
+    state: row.state,
+    postcode: row.postcode,
+    streetAddress: row.street_address,
+    latitude: Number(row.latitude),
+    longitude: Number(row.longitude),
+    verified: row.verified,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at,
+  }));
+}

@@ -18,8 +18,10 @@ export {
 export {
   getProfile,
   readCommunityFacts,
+  readDirectoryProfiles,
   saveProfile,
   type CommunityFacts,
+  type DirectoryProfile,
   type ProfileRecord,
   type ProfileScope,
   type SaveProfileInput,
