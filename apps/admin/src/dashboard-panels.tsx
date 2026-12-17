@@ -52,8 +52,10 @@ export function ageLabel(iso: string, now: Date): string {
   return formatNoticeInstant(iso);
 }
 
-const ROW =
-  "grid min-w-0 gap-1 break-words py-3 text-foreground underline-offset-4 hover:underline";
+// The focus ring every Dashboard link shows, as the rest of the admin draws it.
+export const FOCUS_RING =
+  "focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2";
+const ROW = `grid min-w-0 gap-1 break-words py-3 text-foreground underline-offset-4 hover:underline ${FOCUS_RING}`;
 const MUTED = "text-sm text-muted-foreground";
 
 // The four panels read the same way: a head with its "View all" link, then the loading state, the
@@ -77,7 +79,7 @@ function PanelFrame({
       actions={
         <Link
           to={viewAllTo}
-          className="text-sm font-medium text-primary-ink underline-offset-4 hover:underline"
+          className={`text-sm font-medium text-primary-ink underline-offset-4 hover:underline ${FOCUS_RING}`}
         >
           {viewAll}
         </Link>

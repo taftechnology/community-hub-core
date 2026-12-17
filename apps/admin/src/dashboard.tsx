@@ -15,6 +15,7 @@ import {
 } from "./dashboard-api";
 import { quickActions, type QuickAction } from "./dashboard-actions";
 import {
+  FOCUS_RING,
   NewEnquiriesPanel,
   RecentBulletinsPanel,
   RecentEventsPanel,
@@ -200,7 +201,7 @@ function QuickActionsList({ actions }: { actions: readonly QuickAction[] }) {
                   to={action.to}
                   state={action.state}
                   aria-describedby={descriptionId}
-                  className="font-medium text-primary-ink underline-offset-4 hover:underline"
+                  className={`font-medium text-primary-ink underline-offset-4 hover:underline ${FOCUS_RING}`}
                 >
                   {action.label}
                 </Link>

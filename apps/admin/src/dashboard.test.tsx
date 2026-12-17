@@ -1366,3 +1366,54 @@ describe("Recent panels", () => {
     expect(results.violations).toEqual([]);
   });
 });
+
+describe("Keyboard focus", () => {
+  const FOCUS_RING = [
+    "focus-visible:outline-2",
+    "focus-visible:outline-solid",
+    "focus-visible:outline-ring",
+    "focus-visible:outline-offset-2",
+  ];
+
+  it("dash pin 36: every Dashboard link carries the app's focus ring", async () => {
+    serve({
+      grants: { parish: FULL },
+      handlers: [
+        (c) => (c.path === EVENTS ? eventsPanel([eventRow()]) : undefined),
+        (c) => (c.path === BULLETINS ? Response.json({ bulletins: [bulletinRow()] }) : undefined),
+        (c) => (c.path === NOTICES ? Response.json({ notices: [noticeRow()] }) : undefined),
+        (c) => (c.path === ENQUIRIES ? Response.json({ rows: [enquiryRow()] }) : undefined),
+      ],
+    });
+    await openDashboard();
+    await screen.findByRole("link", { name: /Synthetic Fete/ });
+    await screen.findByRole("link", { name: /Synthetic Bulletin/ });
+    await screen.findByRole("link", { name: /Synthetic Notice/ });
+    await screen.findByRole("link", { name: /Synthetic Form/ });
+
+    // The page is the Dashboard's own content, so the shell's navigation links are left out.
+    const page = screen.getByText(WELCOME).parentElement?.parentElement;
+    if (!page) {
+      throw new Error("no page holds the Dashboard");
+    }
+    const quickList = screen.getByRole("list", { name: "Quick Actions" });
+    const links = Array.from(page.querySelectorAll("a"));
+    const quick = links.filter((link) => quickList.contains(link));
+    const viewAll = links.filter(
+      (link) => !quickList.contains(link) && (link.textContent ?? "").startsWith("View all"),
+    );
+    const rows = links.filter(
+      (link) => !quickList.contains(link) && !(link.textContent ?? "").startsWith("View all"),
+    );
+    expect(quick.length).toBeGreaterThan(0);
+    expect(viewAll.length).toBeGreaterThan(0);
+    expect(rows.length).toBeGreaterThan(0);
+
+    for (const link of links) {
+      expect({
+        text: link.textContent,
+        missing: FOCUS_RING.filter((name) => !link.classList.contains(name)),
+      }).toEqual({ text: link.textContent, missing: [] });
+    }
+  });
+});
