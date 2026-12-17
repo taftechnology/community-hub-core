@@ -77,3 +77,24 @@ export {
 } from "../domain/suspension.js";
 export * from "./giving-accounts.js";
 export * from "./giving-receipt-default.js";
+export {
+  createApp,
+  findAppByKeyOrAlias,
+  getApp,
+  listApps,
+  listEligibleCommunities,
+  listListings,
+  setListing,
+  updateApp,
+  type AppDetail,
+  type AppFields,
+  type AppListingRow,
+  type AppSummary,
+  type AppWriteResult,
+  type BundleIds,
+  type EligibleCommunity,
+  type ListingStatus,
+  type SetListingInput,
+  type SetListingResult,
+} from "../infrastructure/app-registry.js";
+export { roundCoordinate, type AppRegistryError } from "../domain/app-registry.js";
