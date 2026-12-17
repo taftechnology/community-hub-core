@@ -170,6 +170,12 @@ Files: `apps/admin/src/dashboard.tsx`, `dashboard-api.ts`, new `dashboard-panels
 
 Run on the local stack in Brave through Playwriter with synthetic data: 1280 and 375 pixels, light and dark, keyboard only once. Walk every card, every action, Back and reload after opening a record, a community switch, a person with one permission only, an admin session, a suspended community, and one failing route. A fix is its own commit with a test.
 
+The browser check found finding B1: the Dashboard's links showed no focus ring, and it was fixed in its own commit, `905fbb55`, which adds pin 36.
+
+| Pin | Setting                                           | Test                         | Change that must make it fail                        |
+| --- | ------------------------------------------------- | ---------------------------- | ---------------------------------------------------- |
+| 36  | Every Dashboard link carries the app's focus ring | T8 fix, `dashboard.test.tsx` | Remove the ring from quick actions, View all or rows |
+
 ## Task 9: documents
 
 Commit: `docs(roadmap): mark the dashboard done`
