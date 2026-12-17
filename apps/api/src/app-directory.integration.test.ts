@@ -268,6 +268,18 @@ describe("the directory reader", () => {
     expect(calls.length).toBe(first);
   });
 
+  it("keeps the real app cached while a stream of made-up names passes through", async () => {
+    const w = await world();
+    await addCommunity(w);
+    await w.reader.read(w.appKey);
+    for (let i = 0; i < 450; i += 1) {
+      expect(await w.reader.read(`${w.prefix}-made-up-${i}`)).toBeNull();
+    }
+    const before = calls.length;
+    await w.reader.read(w.appKey);
+    expect(calls.length).toBe(before);
+  });
+
   it("falls back from Site Title to the ops name to the slug", async () => {
     const w = await world();
     const titled = await addCommunity(w, { siteTitle: "Titled", opsName: "Ops Name" });

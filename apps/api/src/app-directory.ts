@@ -53,8 +53,9 @@ export type AppDirectoryDeps = {
 
 const DEFAULT_CACHE_MS = 60_000;
 // Names that are not apps are remembered too, so a stream of made-up names cannot reach the
-// database each time; the table is bounded.
-const MAX_CACHED_NAMES = 200;
+// database each time. They live in their own bounded map, so a stream of them evicts only older
+// made-up names and never a real app's list. Found apps are bounded by the number of real apps.
+const MAX_CACHED_UNKNOWN_NAMES = 200;
 
 export type DirectoryReader = {
   /** The app and its communities, or null when no app has that key or alias. Throws on a failed read. */
@@ -72,6 +73,7 @@ function byListOrder(a: DirectoryEntry, b: DirectoryEntry): number {
 export function createDirectoryReader(deps: AppDirectoryDeps): DirectoryReader {
   const cacheMs = deps.cacheMs ?? DEFAULT_CACHE_MS;
   const cache = new Map<string, { at: number; value: Promise<AppDirectory | null> }>();
+  const unknown = new Map<string, number>();
   const base = deps.publicBaseUrl.replace(/\/+$/, "");
 
   async function compute(name: string): Promise<AppDirectory | null> {
@@ -142,21 +144,38 @@ export function createDirectoryReader(deps: AppDirectoryDeps): DirectoryReader {
       if (stored !== undefined && nowMs - stored.at < cacheMs) {
         return stored.value;
       }
-      const value = compute(name);
-      // A failure is never kept: the next caller reads again, and none sees an empty list.
-      value.catch(() => {
-        if (cache.get(name)?.value === value) {
-          cache.delete(name);
-        }
-      });
-      if (cache.size >= MAX_CACHED_NAMES && !cache.has(name)) {
-        cache.clear();
+      const seenAt = unknown.get(name);
+      if (seenAt !== undefined && nowMs - seenAt < cacheMs) {
+        return Promise.resolve(null);
       }
+      const value = compute(name);
       cache.set(name, { at: nowMs, value });
+      // A failure is never kept: the next caller reads again, and none sees an empty list.
+      value.then(
+        (result) => {
+          if (cache.get(name)?.value !== value) return;
+          if (result === null) {
+            // Not an app: move the name to the bounded map, evicting the oldest made-up name.
+            cache.delete(name);
+            unknown.delete(name);
+            if (unknown.size >= MAX_CACHED_UNKNOWN_NAMES) {
+              const oldest = unknown.keys().next();
+              if (!oldest.done) unknown.delete(oldest.value);
+            }
+            unknown.set(name, nowMs);
+          }
+        },
+        () => {
+          if (cache.get(name)?.value === value) {
+            cache.delete(name);
+          }
+        },
+      );
       return value;
     },
     clear() {
       cache.clear();
+      unknown.clear();
     },
   };
 }
