@@ -205,6 +205,8 @@ export interface NoticesList {
   readonly page: number;
   readonly pageSize: number;
   readonly total: number;
+  /** The community's saved time zone; null or absent when none is saved. */
+  readonly timeZone?: string | null;
   readonly stats: NoticeStats;
 }
 
@@ -272,6 +274,10 @@ function isStats(value: unknown): value is NoticeStats {
   );
 }
 
+function isOptionalZone(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === "string";
+}
+
 function isList(value: unknown): value is NoticesList {
   return (
     isRecord(value) &&
@@ -280,6 +286,7 @@ function isList(value: unknown): value is NoticesList {
     typeof value.page === "number" &&
     typeof value.pageSize === "number" &&
     typeof value.total === "number" &&
+    isOptionalZone(value.timeZone) &&
     isStats(value.stats)
   );
 }

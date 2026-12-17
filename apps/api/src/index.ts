@@ -44,6 +44,7 @@ import { lifeEventRoutes, type LifeEventDeps } from "./life-event-routes.js";
 import { minorViewRoutes, type MinorViewDeps } from "./minor-view-routes.js";
 import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
+import { communityInfoRoutes, type CommunityInfoRouteDeps } from "./community-info-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
@@ -75,6 +76,8 @@ import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { eventsPublicRoutes, type EventsPublicDeps } from "./events-public-routes.js";
+import { createDirectoryReader } from "./app-directory.js";
+import { appDirectoryRoutes, type AppDirectoryRouteDeps } from "./app-directory-routes.js";
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
 import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
@@ -290,6 +293,7 @@ export type BoundServices = {
   engagement: EngagementDeps;
   files: FilesRouteDeps;
   bulletins: BulletinRouteDeps;
+  communityInfo: CommunityInfoRouteDeps;
   notices: NoticeRouteDeps;
   events: EventRouteDeps;
   giving: GivingRouteDeps<GivingPorts> & { adminOrigin: string | undefined };
@@ -305,6 +309,7 @@ export type BoundServices = {
   /** What every public write route needs: the secrets, read once, and Cloudflare's check. */
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
   formsPublic: FormsPublicDeps;
+  appDirectory: AppDirectoryRouteDeps;
   eventsPublic: EventsPublicDeps;
   forms: FormsRouteDeps;
   enquiries: EnquiriesRouteDeps;
@@ -594,6 +599,13 @@ export function bindServices(
           };
         };
 
+  const communityInfoPorts: CommunityInfoRouteDeps["ports"] =
+    buildFilesService === undefined
+      ? undefined
+      : (sql) => ({
+          files: buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+        });
+
   let billingSecretInstance: BillingSecret | undefined;
   let billingPort: StripeBilling | undefined;
   const billingLog = (message: string, fields?: BillingLogFields) => {
@@ -812,6 +824,24 @@ export function bindServices(
       },
       ports: bulletinPorts,
     },
+    communityInfo: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      housekeepingLog: ({ step, errorClass }) => {
+        logger.info(`community_info_${step}_failed`, { outcome: "failed", errorClass });
+      },
+      ports: communityInfoPorts,
+    },
     notices: {
       checkout: shared.checkout,
       get kms() {
@@ -964,6 +994,16 @@ export function bindServices(
           clock: { now: shared.now },
         }),
       }),
+    },
+    appDirectory: {
+      reader: createDirectoryReader({
+        checkout: shared.checkout,
+        now: shared.now,
+        publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
+      }),
+      log: (message: string, fields: { errorClass: string }) => {
+        logger.info(message, fields);
+      },
     },
     formsPublic: {
       checkout: shared.checkout as FormsPublicDeps["checkout"],
@@ -1259,6 +1299,7 @@ export function buildRoutes(
     ...engagementRoutes(bound.engagement),
     ...filesRoutes(bound.files),
     ...bulletinRoutes(bound.bulletins),
+    ...communityInfoRoutes(bound.communityInfo),
     ...noticeRoutes(bound.notices),
     ...eventRoutes(bound.events),
     ...givingCampaignRoutes(bound.giving),
@@ -1268,6 +1309,7 @@ export function buildRoutes(
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
     ...eventsPublicRoutes(bound.eventsPublic),
+    ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),
     ...enquiriesRoutes(bound.enquiries),
     ...enquiriesChildViewRoutes(bound.enquiriesChildView),

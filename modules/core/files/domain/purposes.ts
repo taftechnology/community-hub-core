@@ -10,6 +10,11 @@ export const PURPOSES = {
     maxBytes: 52_428_800,
     permission: "bulletins.manage",
   },
+  community_logo: {
+    contentTypes: ["image/png", "image/jpeg", "image/webp"],
+    maxBytes: 2_097_152,
+    permission: "settings.manage",
+  },
 } as const satisfies Record<string, PurposeRule>;
 
 export type FilePurpose = keyof typeof PURPOSES;

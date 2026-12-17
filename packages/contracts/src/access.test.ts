@@ -134,6 +134,7 @@ describe("access bodies", () => {
         "forms.manage": false,
         "enquiries.view": false,
         "enquiries.export": false,
+        "settings.manage": false,
       };
       const entitlements = {
         "people.directory": true,
@@ -204,6 +205,7 @@ describe("access bodies", () => {
           "forms.manage": false,
           "enquiries.view": false,
           "enquiries.export": false,
+          "settings.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -254,6 +256,7 @@ describe("access bodies", () => {
           "forms.manage": false,
           "enquiries.view": false,
           "enquiries.export": false,
+          "settings.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -325,6 +328,7 @@ describe("access bodies", () => {
           "forms.manage": false,
           "enquiries.view": false,
           "enquiries.export": false,
+          "settings.manage": false,
         },
         entitlements: {
           "people.directory": true,
@@ -364,6 +368,7 @@ describe("access bodies", () => {
           "forms.manage",
           "enquiries.view",
           "enquiries.export",
+          "settings.manage",
         ]),
       );
       expect(new Set(CAPABILITIES_ALLOW_LIST.entitlements)).toEqual(
@@ -396,6 +401,7 @@ describe("access bodies", () => {
         "forms.manage",
         "enquiries.view",
         "enquiries.export",
+        "settings.manage",
       ]);
       expect([...CAPABILITIES_ALLOW_LIST.entitlements]).toEqual([
         "people.directory",
@@ -624,6 +630,7 @@ describe("access bodies", () => {
             "forms.manage",
             "enquiries.view",
             "enquiries.export",
+            "settings.manage",
             ...keys,
           ].map((key) => [key, key === "giving.refund"]),
         ),
@@ -681,6 +688,7 @@ describe("access bodies", () => {
             "giving.refund",
             "giving.export",
             "giving.settings",
+            "settings.manage",
             ...keys,
           ].map((key) => [key, key === "enquiries.view"]),
         ),
@@ -739,6 +747,7 @@ describe("access bodies", () => {
           "forms.manage": false,
           "enquiries.view": false,
           "enquiries.export": false,
+          "settings.manage": false,
         },
         entitlements: {
           "people.directory": false,
@@ -798,6 +807,7 @@ describe("access bodies", () => {
           "forms.manage": false,
           "enquiries.view": false,
           "enquiries.export": false,
+          "settings.manage": false,
         },
         entitlements: {
           "people.directory": false,
@@ -862,6 +872,7 @@ describe("access bodies", () => {
           "forms.manage": false,
           "enquiries.view": false,
           "enquiries.export": false,
+          "settings.manage": false,
         },
         entitlements: {
           "people.directory": false,

@@ -40,6 +40,7 @@ import type { Checkout } from "./checkout.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
+import { storedZone } from "./community-zone.js";
 import { empty } from "./people-routes.js";
 
 type EnquiriesSql = Parameters<typeof readSession>[0];
@@ -143,13 +144,11 @@ type FilterBody = {
 };
 
 /** The body's calendar days are the community's days: `to` is inclusive, so it ends the next midnight. */
-function filtersOf(body: FilterBody): EnquiryFilters {
+function filtersOf(body: FilterBody, zone: string): EnquiryFilters {
   return {
     ...(body.formId === undefined ? {} : { formId: body.formId }),
-    ...(body.from === undefined
-      ? {}
-      : { from: civilDayBounds(body.from, DEFAULT_TIME_ZONE).start }),
-    ...(body.to === undefined ? {} : { before: civilDayBounds(body.to, DEFAULT_TIME_ZONE).end }),
+    ...(body.from === undefined ? {} : { from: civilDayBounds(body.from, zone).start }),
+    ...(body.to === undefined ? {} : { before: civilDayBounds(body.to, zone).end }),
     ...(body.search === undefined ? {} : { search: body.search }),
   };
 }
@@ -221,6 +220,10 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
     scope: FormScope;
     sql: EnquiriesSql;
     ports: EnquiriesPorts;
+    /** The community's own time zone, else the default. */
+    zone: string;
+    /** The community's saved time zone, or null before its first save. */
+    stored: string | null;
   }) => Promise<Response>;
 
   /**
@@ -287,7 +290,9 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
         if (blockedBilling !== null) {
           return blockedBilling;
         }
-        return work({ body, userId, scope, sql, ports: deps.ports(sql) });
+        const stored = await storedZone(sql, scope);
+        const zone = stored ?? DEFAULT_TIME_ZONE;
+        return work({ body, userId, scope, sql, ports: deps.ports(sql), zone, stored });
       });
       return finish(request, response);
     } catch (error) {
@@ -296,41 +301,48 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
   }
 
   const list = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, enquiriesListBody, [VIEW], async ({ body, scope, ports }) => {
-      let cursor: EnquiryCursor | null = null;
-      if (body.cursor !== undefined) {
-        cursor = decodeCursor(body.cursor);
-        if (cursor === null) {
-          return empty(400);
+    handle(
+      request,
+      context,
+      enquiriesListBody,
+      [VIEW],
+      async ({ body, scope, ports, zone, stored }) => {
+        let cursor: EnquiryCursor | null = null;
+        if (body.cursor !== undefined) {
+          cursor = decodeCursor(body.cursor);
+          if (cursor === null) {
+            return empty(400);
+          }
         }
-      }
-      const result = await ports.enquiries.list(scope, {
-        filters: filtersOf(body),
-        cursor,
-        pageSize: ENQUIRY_PAGE_SIZE,
-      });
-      const response: EnquiriesListResponse = {
-        // A child's row carries no name, email or phone: the repository never opened it.
-        rows: result.rows.map((row) => ({
-          id: row.id,
-          reference: row.reference,
-          formId: row.formId,
-          formTitle: row.formTitle,
-          submittedAt: row.submittedAt.toISOString(),
-          isMinor: row.isMinor,
-          name: row.name,
-          email: row.email,
-          phone: row.phone,
-        })),
-        total: result.total,
-        nextCursor: result.nextCursor === null ? null : encodeCursor(result.nextCursor),
-      };
-      return answer(response);
-    });
+        const result = await ports.enquiries.list(scope, {
+          filters: filtersOf(body, zone),
+          cursor,
+          pageSize: ENQUIRY_PAGE_SIZE,
+        });
+        const response: EnquiriesListResponse = {
+          // A child's row carries no name, email or phone: the repository never opened it.
+          rows: result.rows.map((row) => ({
+            id: row.id,
+            reference: row.reference,
+            formId: row.formId,
+            formTitle: row.formTitle,
+            submittedAt: row.submittedAt.toISOString(),
+            isMinor: row.isMinor,
+            name: row.name,
+            email: row.email,
+            phone: row.phone,
+          })),
+          total: result.total,
+          nextCursor: result.nextCursor === null ? null : encodeCursor(result.nextCursor),
+          timeZone: stored,
+        };
+        return answer(response);
+      },
+    );
 
   const summary = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, enquiriesSummaryBody, [VIEW], async ({ scope, ports }) => {
-      const result = await ports.enquiries.summary(scope);
+    handle(request, context, enquiriesSummaryBody, [VIEW], async ({ scope, ports, zone }) => {
+      const result = await ports.enquiries.summary(scope, zone);
       const response: EnquiriesSummaryResponse = {
         total: result.total,
         thisWeek: result.thisWeek,
@@ -406,8 +418,8 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
       context,
       enquiriesExportBody,
       [VIEW, EXPORT],
-      async ({ body, userId, scope, ports }) => {
-        const result = await ports.enquiries.export(scope, filtersOf(body), {
+      async ({ body, userId, scope, ports, zone }) => {
+        const result = await ports.enquiries.export(scope, filtersOf(body, zone), {
           onCommitting: (tx) => record(tx, userId, EXPORTED, [body.formId ?? scope.communityId]),
         });
         // A restricted answer is never read here, and a child's row is not in `result.rows`.

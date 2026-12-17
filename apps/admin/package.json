@@ -23,7 +23,7 @@
     "react-dom": "19.3.0",
     "react-router": "7.18.5",
     "tailwindcss": "4.3.3",
-    "vite": "8.3.3"
+    "vite": "8.3.8"
   },
   "devDependencies": {
     "@testing-library/dom": "10.4.2",

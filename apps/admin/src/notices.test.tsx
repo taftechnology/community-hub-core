@@ -352,6 +352,18 @@ describe("Notice Board list", () => {
       expect(screen.getByRole("button", { name: "Delete selected" })).toBeTruthy();
     });
 
+    it("shows Times in <zone> to staff without settings.manage when the community's zone differs from the browser's", async () => {
+      const zone = browserZone() === "Australia/Perth" ? "Australia/Darwin" : "Australia/Perth";
+      installApi({ [LIST]: () => json(200, listBody(threeRows(), { timeZone: zone })) });
+      renderNotices(manageOnly);
+      expect(await screen.findByText(`Times in ${zone}`)).toBeTruthy();
+    });
+
+    it("shows no zone note when the community has saved none", async () => {
+      await loaded(threeRows(), manageOnly);
+      expect(screen.queryByTestId("zone-note")).toBeNull();
+    });
+
     it("pin 77: an approve-only person sees Approve, Reject, Pin and Unpin, and no Create, Edit, Duplicate, Delete or selection", async () => {
       await loaded(threeRows(), approveOnly);
       expect(screen.queryByRole("button", { name: "Create notice" })).toBeNull();

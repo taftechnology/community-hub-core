@@ -50,6 +50,7 @@ import {
 import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
+import { ZoneNote } from "./zone-note";
 
 // Engagement -> Events: the list. Which screen is showing, and which event it is about, lives in
 // state and nowhere else: no event id is ever written to the address.
@@ -776,6 +777,7 @@ export function EventsPage() {
   return (
     <div className="flex flex-col gap-4">
       <ScreenTitle ref={titleRef}>{TEXT.title}</ScreenTitle>
+      <ZoneNote zone={data?.timeZone ?? null} />
 
       <div className="flex flex-wrap gap-2">
         {noEvents ? null : (

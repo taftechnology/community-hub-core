@@ -304,6 +304,20 @@ describe("the routes an admin session may call", () => {
       communities: [{ id: a.communityId, slug: a.slug, label: a.slug }],
     });
 
+    // Once the community has saved a Site Title, the shell shows it, as the staff list does.
+    await directSql`
+      insert into app.community_profiles (org_id, community_id, site_title, time_zone, version, updated_at, updated_by_user_id)
+      values (${a.orgId}::uuid, ${a.communityId}::uuid, 'Synthetic Site Title', 'Australia/Sydney', 1, now(), ${operatorUserId}::uuid)
+    `;
+    try {
+      const titled = await call("/v1/access/communities/list", {}, token);
+      expect(titled.json).toEqual({
+        communities: [{ id: a.communityId, slug: a.slug, label: "Synthetic Site Title" }],
+      });
+    } finally {
+      await directSql`delete from app.community_profiles where community_id = ${a.communityId}::uuid`;
+    }
+
     const caps = await call("/v1/access/capabilities", { communitySlug: a.slug }, token);
     expect(caps.status).toBe(200);
     expect(caps.json?.supportSession).toEqual({ communityName: a.slug });

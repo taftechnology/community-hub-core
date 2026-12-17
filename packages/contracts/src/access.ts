@@ -191,6 +191,7 @@ export const CAPABILITIES_PERMISSIONS = [
   "forms.manage",
   "enquiries.view",
   "enquiries.export",
+  "settings.manage",
 ] as const;
 
 export const CAPABILITIES_ENTITLEMENTS = [
@@ -236,6 +237,7 @@ export const capabilitiesResponse = z
         "forms.manage": z.boolean(),
         "enquiries.view": z.boolean(),
         "enquiries.export": z.boolean(),
+        "settings.manage": z.boolean(),
       })
       .strict(),
     entitlements: z

@@ -59,6 +59,7 @@ import {
 import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
+import { ZoneNote } from "./zone-note";
 
 // Engagement -> Notice Board: the list. Which screen is showing, and which notice it is about,
 // lives in state and nowhere else: no notice id is ever written to the address.
@@ -767,6 +768,7 @@ export function NoticesPage() {
     <div className="flex flex-col gap-4">
       <ScreenTitle ref={titleRef}>{TEXT.title}</ScreenTitle>
       <p className="m-0 text-sm text-muted-foreground">{TEXT.subtitle}</p>
+      <ZoneNote zone={data?.timeZone ?? null} />
 
       <div className="flex flex-wrap gap-2">
         {canManage && !pristineEmpty ? (

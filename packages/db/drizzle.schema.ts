@@ -9,6 +9,7 @@ import { identityTables } from "../../modules/core/identity/db/schema.js";
 import { peopleTables } from "../../modules/core/people/db/schema.js";
 import { platformTables } from "../../modules/core/tenancy/db/schema.js";
 import { usageTables } from "../../modules/core/usage/db/schema.js";
+import { communityInfoTables } from "../../modules/features/community-info/db/schema.js";
 import { engagementTables } from "../../modules/features/engagement/db/schema.js";
 import { formsTables } from "../../modules/features/forms/db/schema.js";
 import { givingTables } from "../../modules/features/giving/db/schema.js";
@@ -27,6 +28,8 @@ export const communityTypes = platformRows.communityTypes;
 export const communitySuspensionEvents = platformRows.communitySuspensionEvents;
 export const givingAccounts = platformRows.givingAccounts;
 export const givingReceiptDefault = platformRows.givingReceiptDefault;
+export const mobileApps = platformRows.mobileApps;
+export const appListings = platformRows.appListings;
 
 rememberPlatformTables({
   organisationId: organisations.id,
@@ -148,3 +151,7 @@ export const formSubmissionKeys = formsRows.formSubmissionKeys;
 export const formRecipients = formsRows.formRecipients;
 export const publicSiteOrigins = formsRows.publicSiteOrigins;
 export const publicRateLimits = formsRows.publicRateLimits;
+
+const communityInfoRows = communityInfoTables(appNamespace, { files });
+
+export const communityProfiles = communityInfoRows.communityProfiles;

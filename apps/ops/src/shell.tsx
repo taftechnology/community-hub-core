@@ -19,6 +19,7 @@ import {
   Menu,
   Receipt,
   Shield,
+  Smartphone,
   Tag,
 } from "lucide-react";
 import {
@@ -48,6 +49,7 @@ import {
   COMMUNITY_TYPES_HEADING,
   GENERIC_ERROR_MESSAGE,
   MENU_BUTTON_LABEL,
+  APPS_NAV_LABEL,
   NAV_DIRECTORY_LABEL,
   OPERATORS_HEADING,
   OPERATORS_ROLE_NAMES,
@@ -75,6 +77,8 @@ import { SetupCode } from "./setup-code.js";
 import { NewCommunity } from "./new-community.js";
 import { Organisation } from "./organisation.js";
 import { CommunityTypes } from "./community-types.js";
+import { MobileApp } from "./mobile-app.js";
+import { MobileApps, NewApp } from "./mobile-apps.js";
 import { Operators } from "./operators.js";
 import { Audit } from "./audit.js";
 import { GivingReceiptWording } from "./giving-receipt-wording.js";
@@ -201,6 +205,19 @@ function modulesCapsFrom(body: unknown): ModulesCaps {
   };
 }
 
+// The App Registry: apps and listings are read by `platform_admin` and `platform_support`, and
+// changed by `platform_admin` alone.
+type AppsCaps = { view: boolean; manage: boolean };
+
+const NO_APPS: AppsCaps = { view: false, manage: false };
+
+function appsCapsFrom(body: unknown): AppsCaps {
+  return {
+    view: grants(body, ADMIN_ROLE, "ops.apps.view") || grants(body, SUPPORT_ROLE, "ops.apps.view"),
+    manage: grants(body, ADMIN_ROLE, "ops.apps.manage"),
+  };
+}
+
 // Opening a community's admin as support is held by all three platform roles.
 function canOpenAdminFrom(body: unknown): boolean {
   return (
@@ -254,6 +271,7 @@ function roleNames(roles: readonly string[]): string {
 function activeIdFor(pathname: string): string | undefined {
   const table: Array<[string, string]> = [
     ["/community-types", "community-types"],
+    ["/apps", "apps"],
     ["/billing/prices", "prices"],
     ["/giving/receipt-wording", "giving-receipt"],
     ["/support", "support"],
@@ -295,6 +313,42 @@ function OrganisationRoute({ deps }: { deps: OpsDeps }) {
   }
 
   return <Organisation deps={deps} />;
+}
+
+function AppsRoute() {
+  const { status, canViewApps } = useAuthState();
+
+  if (status === "signed-out") {
+    return <Navigate to="/sign-in" replace />;
+  }
+  if (canViewApps === undefined) {
+    return null;
+  }
+  return canViewApps ? <MobileApps /> : <Navigate to="/" replace />;
+}
+
+function AppNewRoute() {
+  const { status, canManageApps } = useAuthState();
+
+  if (status === "signed-out") {
+    return <Navigate to="/sign-in" replace />;
+  }
+  if (canManageApps === undefined) {
+    return null;
+  }
+  return canManageApps ? <NewApp /> : <Navigate to="/apps" replace />;
+}
+
+function AppRoute() {
+  const { status, canViewApps } = useAuthState();
+
+  if (status === "signed-out") {
+    return <Navigate to="/sign-in" replace />;
+  }
+  if (canViewApps === undefined) {
+    return null;
+  }
+  return canViewApps ? <MobileApp /> : <Navigate to="/" replace />;
 }
 
 function CommunityTypesRoute() {
@@ -469,6 +523,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
   const [billingCaps, setBillingCaps] = useState<BillingCaps | undefined>(undefined);
   const [givingCaps, setGivingCaps] = useState<GivingCaps | undefined>(undefined);
   const [modulesCaps, setModulesCaps] = useState<ModulesCaps | undefined>(undefined);
+  const [appsCaps, setAppsCaps] = useState<AppsCaps | undefined>(undefined);
   const [canViewSupport, setCanViewSupport] = useState<boolean | undefined>(undefined);
   const [canOpenAdmin, setCanOpenAdmin] = useState<boolean | undefined>(undefined);
   const [roles, setRoles] = useState<string[] | undefined>(undefined);
@@ -494,6 +549,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       setBillingCaps(billingCapsFrom(res.body));
       setGivingCaps(givingCapsFrom(res.body));
       setModulesCaps(modulesCapsFrom(res.body));
+      setAppsCaps(appsCapsFrom(res.body));
       setCanViewSupport(canViewSupportFrom(res.body));
       setCanOpenAdmin(canOpenAdminFrom(res.body));
       setRoles(rolesFrom(res.body));
@@ -526,6 +582,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     setBillingCaps(undefined);
     setGivingCaps(undefined);
     setModulesCaps(undefined);
+    setAppsCaps(undefined);
     setCanViewSupport(undefined);
     setCanOpenAdmin(undefined);
     setRoles(undefined);
@@ -550,6 +607,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         billingCaps !== undefined &&
         givingCaps !== undefined &&
         modulesCaps !== undefined &&
+        appsCaps !== undefined &&
         canViewSupport !== undefined &&
         canOpenAdmin !== undefined &&
         roles !== undefined)
@@ -567,6 +625,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
         setBillingCaps(ok ? billingCapsFrom(res.body) : NO_BILLING);
         setGivingCaps(ok ? givingCapsFrom(res.body) : NO_GIVING);
         setModulesCaps(ok ? modulesCapsFrom(res.body) : NO_MODULES);
+        setAppsCaps(ok ? appsCapsFrom(res.body) : NO_APPS);
         setCanViewSupport(ok && canViewSupportFrom(res.body));
         setCanOpenAdmin(ok && canOpenAdminFrom(res.body));
         setRoles(ok ? rolesFrom(res.body) : []);
@@ -584,6 +643,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
     billingCaps,
     givingCaps,
     modulesCaps,
+    appsCaps,
     canViewSupport,
     canOpenAdmin,
     roles,
@@ -637,6 +697,8 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       canConfirmStripeEmailsOff: givingCaps?.stripeEmailsOff,
       canViewModules: modulesCaps?.view,
       canEditModules: modulesCaps?.edit,
+      canViewApps: appsCaps?.view,
+      canManageApps: appsCaps?.manage,
       canViewSupport,
       canOpenAdmin,
     }),
@@ -655,6 +717,7 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       billingCaps,
       givingCaps,
       modulesCaps,
+      appsCaps,
       canViewSupport,
       canOpenAdmin,
     ],
@@ -683,6 +746,17 @@ function ShellLayout({ deps }: { deps: OpsDeps }) {
       heading: "Communities",
       icon: <Columns3 className="size-4 shrink-0" aria-hidden="true" />,
     },
+    ...(appsCaps?.view === true
+      ? [
+          {
+            id: "apps",
+            label: APPS_NAV_LABEL,
+            href: "/apps",
+            heading: "Communities" as const,
+            icon: <Smartphone className="size-4 shrink-0" aria-hidden="true" />,
+          },
+        ]
+      : []),
     ...(billingCaps?.view === true
       ? [
           {
@@ -917,6 +991,18 @@ export function createOpsRouter(deps: OpsDeps) {
         {
           path: "/organisations/:organisationId",
           element: <OrganisationRoute deps={deps} />,
+        },
+        {
+          path: "/apps",
+          element: <AppsRoute />,
+        },
+        {
+          path: "/apps/new",
+          element: <AppNewRoute />,
+        },
+        {
+          path: "/apps/:appId",
+          element: <AppRoute />,
         },
         {
           path: "/community-types",

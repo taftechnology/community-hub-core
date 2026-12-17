@@ -90,6 +90,7 @@ describe("core.identity manifest", () => {
         "operator_events.ticket_reference": "internal",
         "operator_events.target_organisation_id": "internal",
         "operator_events.target_community_id": "internal",
+        "operator_events.target_app_id": "internal",
         "operator_events.actor_user_id": "internal",
         "operator_events.subject_key": "internal",
         "invitation_emails.invitation_id": "internal",

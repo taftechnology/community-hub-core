@@ -47,6 +47,7 @@ import type { Checkout } from "./checkout.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
+import { storedZone, withZone } from "./community-zone.js";
 import { empty } from "./people-routes.js";
 import {
   auditDenied,
@@ -424,6 +425,8 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
       scope: Scope;
       sql: EventSql;
       ports: EventPorts;
+      /** The community's saved time zone, or null before its first save. */
+      zone: string | null;
       audit: (
         tx: AppTransaction,
         action: string,
@@ -451,13 +454,15 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
         if (!allowed) {
           return refusal(caller);
         }
+        const zone = await storedZone(sql, scope);
         return work({
-          body,
+          body: withZone(body, zone),
           userId,
           caller,
           scope,
           sql,
           ports: build(sql),
+          zone,
           audit: (tx, action, targetIds, usage) =>
             record(tx, caller, context.pattern, scope.communityId, action, targetIds, usage),
         });
@@ -481,31 +486,38 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
   }
 
   const list = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventsListBody, false, async ({ body, userId, scope, sql, ports }) => {
-      const result = await ports.events.list(scope, {
-        ...eventFiltersOf(body),
-        ...(body.page === undefined ? {} : { page: body.page }),
-      });
-      const names = await withAppTransaction(sql, scope, (tx) =>
-        authorNames(
-          tx,
-          deps,
-          userId,
-          result.events.map((row) => row.authorUserId),
-        ),
-      );
-      const answer: EventsListResponse = {
-        events: result.events.map((row) =>
-          toRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
-        ),
-        page: result.page,
-        pageSize: result.pageSize,
-        total: result.total,
-        stats: result.stats,
-        categories: result.categories,
-      };
-      return Response.json(answer);
-    });
+    handle(
+      request,
+      context,
+      eventsListBody,
+      false,
+      async ({ body, userId, scope, sql, ports, zone }) => {
+        const result = await ports.events.list(scope, {
+          ...eventFiltersOf(body),
+          ...(body.page === undefined ? {} : { page: body.page }),
+        });
+        const names = await withAppTransaction(sql, scope, (tx) =>
+          authorNames(
+            tx,
+            deps,
+            userId,
+            result.events.map((row) => row.authorUserId),
+          ),
+        );
+        const answer: EventsListResponse = {
+          events: result.events.map((row) =>
+            toRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
+          ),
+          page: result.page,
+          pageSize: result.pageSize,
+          total: result.total,
+          timeZone: zone,
+          stats: result.stats,
+          categories: result.categories,
+        };
+        return Response.json(answer);
+      },
+    );
 
   const recentEvents = (request: Request, context: RouteContext): Promise<Response> =>
     handle(request, context, eventsRecentBody, false, async ({ userId, scope, sql, ports }) => {

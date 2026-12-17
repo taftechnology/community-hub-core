@@ -79,6 +79,7 @@ export function listBody(
     page?: number;
     pageSize?: number;
     total?: number;
+    timeZone?: string | null;
     stats?: { total: number; active: number; pending: number; pinned: number };
   } = {},
 ) {
@@ -87,6 +88,7 @@ export function listBody(
     page: over.page ?? 1,
     pageSize: over.pageSize ?? 25,
     total: over.total ?? rows.length,
+    timeZone: over.timeZone ?? null,
     stats: over.stats ?? {
       total: rows.length,
       active: rows.filter((r) => r.status === "live").length,

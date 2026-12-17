@@ -74,6 +74,9 @@ export type AuthContextValue = {
   // Whether it grants opening a community's admin as support (`ops.admin_sessions.open`, held by
   // all three platform roles). Undefined until read; the button waits for true.
   canOpenAdmin?: boolean | undefined;
+  // What it grants for the App Registry: reading apps and listings, and changing them.
+  canViewApps?: boolean | undefined;
+  canManageApps?: boolean | undefined;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);

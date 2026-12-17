@@ -261,6 +261,8 @@ export const noticesListResponse = z
     page: z.number().int().min(1),
     pageSize: z.number().int().min(1),
     total: z.number().int().min(0),
+    /** The community's saved time zone, which dates and times are read in; null when none is saved. */
+    timeZone: z.string().nullable(),
     /** Counts of the whole community, never of the filtered page. */
     stats: z
       .object({

@@ -896,19 +896,24 @@ There is **one Expo codebase** (`apps/mobile`) and **many store apps**. Launch i
 
 ### 13.1 Model
 
-`platform` schema (no personal data). The D1 store was superseded by ADR 0009.
+`platform` schema (no personal data). The D1 store was superseded by ADR 0009. Built in A10b ([ADR 0038](docs/adr/0038-app-registry.md), migration `0050`).
 
 ```
-mobile_apps     id, key, name, bundle_ids, store_accounts, branding, push_app_id,
-                mode ('directory' | 'single'),
-                region,                      -- cell this store app serves ('au' at launch)
+mobile_apps     id, key (unique), aliases[], name, bundle_ids {ios, android}, push_app_id,
+                mode ('directory'; 'single' is checked out until white-label is decided),
+                region ('au' at launch),     -- cell this store app serves
                 community_types[],           -- types that may be listed, e.g. ['church']
                 vertical,                    -- faith-church | faith-mosque | sports-club
-                min_supported_version, review_account_ref
-app_listings    app_id, community_id, status ('draft' | 'live' | 'hidden'), featured, sort_order
-communities     id, org_id, slug, name, type_key, vertical_pack, suspended_at, suspended_reason,
-                region, logo_url, public_location, verified
+                min_supported_version, version
+app_listings    id, app_id, community_id (unique per app), status ('draft' | 'live' | 'hidden'),
+                featured, sort_order,
+                suburb, state, postcode, street_address (optional),
+                latitude, longitude (numeric(5,2): about 1 km), verified,   -- all per listing
+                version, updated_by_operator_id
+communities     id, org_id, slug, name, type_key, vertical_pack, suspended_at, suspended_reason, region
 ```
+
+A listing cannot be `live` without a suburb, a state and coordinates. `verified` is set per listing, so per app. Store accounts, branding and the review account are not stored in core (the stores hold them).
 
 `communities.type_key` comes from `platform.community_types`. At launch the list holds only `church`. A `platform_admin` sets and changes it from the ops console, and adds types there. `name` (also on `platform.organisations`), `type_key`, `vertical_pack`, `suspended_at` and `suspended_reason` exist on `platform.communities` since migration `0031`. Changing the type does not change the pack. A suspended community is read-only for its staff ([ADR 0027](docs/adr/0027-ops-console-first-owner.md)). It drives app listing, the default vertical pack and the default website template (project owner, 2026-12-06; [`docs/ops-console.md`](docs/ops-console.md) §1).
 
@@ -925,32 +930,33 @@ Later rows are added without changing core, for example:
 - an Australian sports-club directory (`region = au`, `community_types = ['sports-club']`)
 - a Canadian parish directory (`region = ca`, `community_types = ['church']`, a **different store name**)
 
-SaaS operators create the app row and attach listings in the ops console. A community must hold `mobile.listing` (directory) or `mobile.whitelabel` (single). Entitlement is necessary, not sufficient: **nothing appears in an app until an operator lists it on that app.**
+SaaS operators create the app row and attach listings in the ops console ([`docs/ops-console.md`](docs/ops-console.md) §8). A community must hold `mobile.listing` (directory) or `mobile.whitelabel` (single). Entitlement is necessary, not sufficient: **nothing appears in an app until an operator lists it on that app.** Going live reads the entitlement fresh and refuses without it; the directory checks it on every read, so a lapse drops the community without an operator action.
 
 ### 13.2 Listing rules (enforced)
 
-The directory for `GET /v1/apps/{appKey}/communities` is **exactly** the live listings for that app. It is not “all communities”, “all of this type”, or “all of this region”.
+The directory for `GET /v1/apps/communities?app={appKey}` is **exactly** the live listings for that app. It is not “all communities”, “all of this type”, or “all of this region”.
 
 1. A community is returned only if `app_listings.status = 'live'` for this `app_id`.
 2. The community's `region` must match the app's `region` (Parish Hub AU never lists a Canadian parish, even if someone tries).
 3. The community's `type` must be in the app's `community_types` (Parish Hub never lists a mosque or a sports club).
-4. `?near=` only reorders **within that list**. It does not pull in communities listed on other apps.
-5. Draft and hidden listings are invisible to the store app. Featured and sort_order are display only.
+4. There is no server-side `near`. The app sorts the list by distance on the phone, so the device's location never reaches the server. Location is the listing's suburb and rounded coordinates, about a kilometre, so a parish is not pinpointed; the street address is shown only when the parish asked for it.
+5. Draft and hidden listings are invisible to the store app. Featured and sort_order are display only, and a suspended community or one without `mobile.listing` is left out.
 6. The same community may be live on more than one app (directory + white-label). It must not leak into an app it is not listed on.
 7. In a signed-in session, the community switcher shows only memberships that are also live on **this** `APP_KEY`. A person who belongs to a parish and a cricket club does not see the club inside Parish Hub.
 
-CI / contract tests: calling the communities endpoint with `parish-hub-au` must not return a community whose type is not `church` or whose region is not `au`, and must not return a church that has no live listing on that app.
+CI / contract tests: calling the communities endpoint with `parish-hub-au` must not return a community whose type is not `church` or whose region is not `au`, and must not return a church that has no live listing on that app, a suspended one or an unentitled one.
 
 ### 13.3 Flow
 
 ```
 App build contains APP_KEY (e.g. parish-hub-au)
 
-1. GET https://api.communityhub.one/v1/apps/{appKey}
-      → name, branding, min_supported_version, mode, region, community_types
-2. GET https://api.communityhub.one/v1/apps/{appKey}/communities?near=lat,lng
-      → only live listings for this app
-      → [{ id, slug, name, type, logo, region: 'au', api: 'https://au.api.communityhub.one' }]
+1. GET https://api.communityhub.one/v1/apps/info?app={appKey}
+      → key, name, mode, region, communityTypes, minSupportedVersion
+2. GET https://api.communityhub.one/v1/apps/communities?app={appKey}
+      → only live listings for this app, ordered featured, sort order, name
+      → [{ id, slug, name, type, region: 'au', logoUrl, suburb, state, postcode, address,
+           latitude, longitude, verified, siteUrl, apiUrl }]
 3. Guest:
    GET {api}/v1/c/{slug}/public/{events|bulletins|notices|service-times|campaigns|articles}
       → public content from the Sydney API
@@ -960,9 +966,9 @@ App build contains APP_KEY (e.g. parish-hub-au)
    GET  {api}/v1/c/{slug}/app-home      → welcome text, quick access cards, posts
 ```
 
-- Auth and discovery are the Sydney service. There is no separate global tier. Directory metadata contains no personal data.
+- Auth and discovery are the Sydney service. There is no separate global tier. Directory metadata contains no personal data. The two public paths and the legacy path (§13.6) are served on the API hostname only; the gate refuses them on the auth, webhooks and ops hostnames. Responses carry `Cache-Control: public, max-age=300` over a one-minute per-task list cache. A failed read is a 503, never an empty list.
+- The directory reads each community's Site Title, Site description and logo key through one narrow definer function, `app.app_directory_profiles`, called from the one reader that opens an unscoped transaction for it (a third caller; ADR 0026 point 6, ADR 0038).
 - Home screen cards are driven by entitlements plus community configuration and the app's vertical pack, replacing today's `mobile-app/settings` payload.
-- Location for "near me" is sent as coarse coordinates and not stored.
 
 ### 13.4 Builds
 
@@ -978,6 +984,8 @@ App build contains APP_KEY (e.g. parish-hub-au)
 ### 13.6 Compatibility with existing app versions
 
 During migration the App Registry returns `site_url = https://{slug}.communityhub.one` to old Parish Hub builds. `apps/api` serves the legacy `/api/mobile-app/*` and `/api/v1/mobile-app/*` response shapes, plus `/api/(v1/)mobile/auth/*`, `DELETE /api/(v1/)mobile/account`, `/api/(v1/)community/info` and `/api/(v1/)forms/{slug}/submit` (which old builds also call), for that hostname through a compatibility router, fixed to use session identity instead of email parameters. The router is removed once `min_supported_version` excludes those builds. Old builds still only see communities listed on Parish Hub.
+
+The installed app's list is served now, ahead of A10d, at `GET /api/v1/communities` on the API hostname in the Control Panel's exact array shape, for `parish-hub-au` only: `id` (the community id as a string), `is_verified` as 0 or 1, `logo` null, coordinates as strings, and `address` and `city` never null, because the app lower-cases them and shows `{address}, {city}`. With a street address those are the street and the suburb; without one, the suburb and the state. A10d points `communityhub.one` at core and confirms the rest of the app's calls.
 
 ---
 
