@@ -3553,7 +3553,12 @@ describe("public RSVP: the open-event read, the public add, RSVP activity and ti
 });
 
 describe("dashboard: recent events read", () => {
-  async function plantDirect(orgId: string, communityId: string, title: string): Promise<string> {
+  async function plantDirect(
+    orgId: string,
+    communityId: string,
+    title: string,
+    dates: { startDate: string; endDate: string } = { startDate: TOMORROW, endDate: TOMORROW },
+  ): Promise<string> {
     const id = newId();
     await direct`
       insert into app.events (
@@ -3564,13 +3569,15 @@ describe("dashboard: recent events read", () => {
       ) values (
         ${orgId}::uuid, ${communityId}::uuid, ${id}::uuid, ${title}, 'Planted event.',
         array['Community']::text[], array[]::text[],
-        ${TOMORROW}::date, '10:00'::time, ${TOMORROW}::date, '12:00'::time,
+        ${dates.startDate}::date, '10:00'::time, ${dates.endDate}::date, '12:00'::time,
         'physical', '10 Main Rd', 'Sydney', 'NSW', '2000',
         'published', ${EARLIER}, 0, ${ACTOR_A}::uuid, ${clock}, ${clock}
       )
     `;
     return id;
   }
+
+  const PAST = { startDate: shift(TODAY, -3), endDate: YESTERDAY };
 
   function ids(rows: { id: string }[]): string[] {
     return rows.map((r) => r.id);
@@ -3748,6 +3755,66 @@ describe("dashboard: recent events read", () => {
     const withActive = await repo.recent(a1);
     expect(withActive.activeCount).toBe(1);
     expect(withActive.events.every((e) => e.lifecycle !== "completed")).toBe(true);
+  });
+
+  it("dash pin 1 (past): the past fallback stays in its organisation, even on a connection bypassing RLS", async () => {
+    const own = await seedEvent(a1, { title: "Own past", ...PAST });
+    await seedEvent(a2, { title: "Other community past", ...PAST });
+    await seedEvent(b1, { title: "Other organisation past", ...PAST });
+    const wrongOrgRightCommunity = await plantDirect(
+      b1.orgId,
+      a1.communityId,
+      "Wrong organisation past",
+      PAST,
+    );
+
+    for (const sql of [app, direct]) {
+      // Positive control: the same call reaches its own row on either connection.
+      const read = await build(sql).recent(a1);
+      expect(read.activeCount).toBe(0);
+      expect(ids(read.events)).toEqual([own]);
+    }
+    const mixed = await build(direct).recent({ orgId: b1.orgId, communityId: a1.communityId });
+    expect(mixed.activeCount).toBe(0);
+    expect(ids(mixed.events)).toEqual([wrongOrgRightCommunity]);
+  });
+
+  it("dash pin 2 (past): the past fallback stays in its community, even on a connection bypassing RLS", async () => {
+    const own = await seedEvent(a1, { title: "Own past", ...PAST });
+    const sameOrgOtherCommunity = await seedEvent(a2, { title: "Other community past", ...PAST });
+    await seedEvent(b1, { title: "Other organisation past", ...PAST });
+    const rightOrgOtherCommunity = await plantDirect(
+      a1.orgId,
+      b1.communityId,
+      "Wrong community past",
+      PAST,
+    );
+
+    expect(ids((await build(app).recent(a1)).events)).toEqual([own]);
+    expect(ids((await build(app).recent(a2)).events)).toEqual([sameOrgOtherCommunity]);
+    const mixed = await build(direct).recent({ orgId: a1.orgId, communityId: b1.communityId });
+    expect(mixed.activeCount).toBe(0);
+    expect(ids(mixed.events)).toEqual([rightOrgOtherCommunity]);
+  });
+
+  it("dash pin 5 (past): a past scheduled event and a past draft are left out of the fallback", async () => {
+    const valid = await seedEvent(a1, { title: "Valid past", ...PAST });
+    await seedEvent(a1, { title: "Past scheduled", publishAt: LATER, ...PAST });
+    await seedEvent(a1, { title: "Past draft", status: "draft", ...PAST });
+
+    const read = await repo.recent(a1);
+    expect(read.activeCount).toBe(0);
+    expect(ids(read.events)).toEqual([valid]);
+  });
+
+  it("in the past fallback an untimed event comes before a timed one on the same day", async () => {
+    const day = { startDate: shift(TODAY, -2), endDate: YESTERDAY };
+    const timed = await seedEvent(a1, { title: "Timed past", ...day, startTime: "09:00" });
+    const untimed = await seedEvent(a1, { title: "Untimed past", ...day, startTime: null });
+
+    const read = await repo.recent(a1);
+    expect(read.activeCount).toBe(0);
+    expect(ids(read.events)).toEqual([untimed, timed]);
   });
 
   it("no events at all gives 0, 0 and an empty list", async () => {
