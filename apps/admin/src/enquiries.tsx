@@ -37,6 +37,7 @@ import {
 import { EnquiryView } from "./enquiry-view";
 import { downloadCsv, formatInstant } from "./events-api";
 import { listForms } from "./forms-api";
+import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 
@@ -106,7 +107,7 @@ function actionsButton(id: string): HTMLButtonElement | null | undefined {
 }
 
 export function EnquiriesPage() {
-  const { access } = usePeopleAccess();
+  const { access, loaded: accessLoaded } = usePeopleAccess();
   const { slug, version } = useCommunity();
   const entitled = access.entitlements["module.forms"] === true;
   const permitted = access.permissions["enquiries.view"] === true;
@@ -179,6 +180,22 @@ export function EnquiriesPage() {
     setDialogError(undefined);
     setReloadKey(0);
   }, [communityKey]);
+
+  // A request from the Dashboard (navigation state) opens one enquiry, once the community and its
+  // permissions are in and after the reset above. EnquiryView reads the detail, as a click on the
+  // row does. A create request is not for this screen and is only cleared.
+  useOpenRequest({
+    ready: slug !== "" && accessLoaded !== false,
+    communityKey: slug === "" ? "" : communityKey,
+    act: (request: OpenRequest) => {
+      if (!canUse || request.kind !== "open") {
+        return;
+      }
+      setMessage(null);
+      setProblem(null);
+      setMode({ kind: "detail", id: request.id, print: false });
+    },
+  });
 
   function guard(kind: keyof typeof gens.current): IsCurrent {
     const mine = ++gens.current[kind];

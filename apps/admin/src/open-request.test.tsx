@@ -197,7 +197,7 @@ describe("useOpenRequest", () => {
     expect(router.state.historyAction).toBe("POP");
   });
 
-  it("does not act for a second request that arrives after the first was handled", async () => {
+  it("acts again for a new request that arrives after the first was handled", async () => {
     const { router, run } = renderProbe({ state: { open: ID } });
     await act(async () => {});
     await act(async () => {

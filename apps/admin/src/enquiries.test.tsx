@@ -9,9 +9,11 @@ import {
   communityAdmin,
   deferred,
   DELETE,
+  detailOf,
   exporter,
   EXPORT,
   FORMS_LIST,
+  GET,
   installApi,
   json,
   LIST,
@@ -490,5 +492,149 @@ describe("Enquiries list", () => {
       await communitiesLoaded();
       expect((await axe.run(denied.container)).violations).toEqual([]);
     });
+  });
+});
+
+describe("Opening from navigation state", () => {
+  const CHILD_NOTICE =
+    "Child's submission. The details are held securely and can be opened only by a Community Admin.";
+
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it("opens the enquiry named in the state with one detail read, then clears the state with a replace", async () => {
+    const row = makeRow({ name: "Sentinel Nav" });
+    const api = installApi({
+      [LIST]: () => json(200, listBody([row])),
+      [SUMMARY]: () => json(200, summaryBody()),
+      [GET]: () => json(200, detailOf(row)),
+    });
+    const { router } = renderEnquiries(reader, { initialState: { open: row.id } });
+    expect(await screen.findByText("Your name")).toBeTruthy();
+    await settle();
+    expect(api.bodies(GET)).toEqual([{ communitySlug: SLUG, submissionId: row.id }]);
+    expect(router.state.location.state).toBeNull();
+    expect(router.state.historyAction).toBe("REPLACE");
+    expect(router.state.location.pathname).toBe("/enquiries");
+    expect(router.state.location.search).toBe("");
+  });
+
+  it("opens a child's enquiry with the same detail read as a click, and shows only the notice", async () => {
+    const child = makeChildRow();
+    const api = installApi({
+      [LIST]: () => json(200, listBody([child])),
+      [SUMMARY]: () => json(200, summaryBody()),
+      [GET]: () => json(200, detailOf(child)),
+    });
+    const { router } = renderEnquiries(reader, { initialState: { open: child.id } });
+    expect(await screen.findByText(CHILD_NOTICE)).toBeTruthy();
+    await settle();
+    expect(api.bodies(GET)).toEqual([{ communitySlug: SLUG, submissionId: child.id }]);
+    expect(screen.queryByRole("button", { name: "Print" })).toBeNull();
+    expect(router.state.location.state).toBeNull();
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("a create request is ignored and cleared: no form and no detail read", async () => {
+    const row = makeRow({ name: "Sentinel Delta" });
+    const api = installApi({
+      [LIST]: () => json(200, listBody([row])),
+      [SUMMARY]: () => json(200, summaryBody()),
+      [GET]: () => json(200, detailOf(row)),
+    });
+    const { router } = renderEnquiries(reader, { initialState: { create: true } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    expect(await screen.findByText("Sentinel Delta")).toBeTruthy();
+    await settle();
+    expect(api.count(GET)).toBe(0);
+    expect(screen.queryByText("Your name")).toBeNull();
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("a person without enquiries.view makes no detail read and the state is cleared", async () => {
+    const row = makeRow();
+    const api = installApi({ [GET]: () => json(200, detailOf(row)) });
+    const { router } = renderEnquiries(noAccess, { initialState: { open: row.id } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.count(GET)).toBe(0);
+    expect(api.count(LIST)).toBe(0);
+    expect(screen.getByText("You do not have access to this page.")).toBeTruthy();
+  });
+
+  it("an unentitled community makes no detail read and the state is cleared", async () => {
+    const row = makeRow();
+    const api = installApi({ [GET]: () => json(200, detailOf(row)) });
+    const { router } = renderEnquiries(unentitledReader, { initialState: { open: row.id } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.count(GET)).toBe(0);
+    expect(screen.getByText(/Enquiries are not included in your plan/)).toBeTruthy();
+  });
+
+  it("waits for the permissions to load before it opens anything", async () => {
+    const row = makeRow({ name: "Sentinel Epsilon" });
+    const api = installApi({
+      [LIST]: () => json(200, listBody([row])),
+      [SUMMARY]: () => json(200, summaryBody()),
+      [GET]: () => json(200, detailOf(row)),
+    });
+    const { router, setLoaded } = renderEnquiries(reader, {
+      initialState: { open: row.id },
+      loaded: false,
+    });
+    expect(await screen.findByText("Sentinel Epsilon")).toBeTruthy();
+    await settle();
+    expect(api.count(GET)).toBe(0);
+    expect(router.state.location.state).toEqual({ open: row.id });
+    setLoaded(true);
+    expect(await screen.findByText("Your name")).toBeTruthy();
+    await settle();
+    expect(api.count(GET)).toBe(1);
+    expect(router.state.location.state).toBeNull();
+  });
+
+  it("a community switched before the permissions load gives no request and clears the state", async () => {
+    const row = makeRow({ name: "Sentinel Zeta" });
+    const api = installApi({
+      [LIST]: () => json(200, listBody([row])),
+      [SUMMARY]: () => json(200, summaryBody()),
+      [GET]: () => json(200, detailOf(row)),
+    });
+    const { router, setLoaded } = renderEnquiries(reader, {
+      initialState: { open: row.id },
+      loaded: false,
+    });
+    await communitiesLoaded();
+    await screen.findByText("Sentinel Zeta");
+    chooseCommunity(OTHER_SLUG);
+    await settle();
+    setLoaded(true);
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    expect(api.count(GET)).toBe(0);
+    expect(router.state.historyAction).toBe("REPLACE");
+  });
+
+  it("dash pin 24: a person without enquiries.view who is later given it makes no detail read", async () => {
+    const row = makeRow();
+    const api = installApi({
+      [LIST]: () => json(200, listBody([row])),
+      [SUMMARY]: () => json(200, summaryBody()),
+      [GET]: () => json(200, detailOf(row)),
+    });
+    const { router, setAccess } = renderEnquiries(noAccess, { initialState: { open: row.id } });
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    await settle();
+    setAccess(reader);
+    await settle();
+    await settle();
+    expect(api.count(GET)).toBe(0);
   });
 });

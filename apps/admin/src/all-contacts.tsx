@@ -27,6 +27,7 @@ import { post } from "./api";
 import { useBillingStatus } from "./billing-status";
 import { useCommunity } from "./community";
 import { readAccessToken } from "./directory";
+import { type OpenRequest, useOpenRequest } from "./open-request";
 import { usePeopleAccess } from "./people-access";
 import {
   type ContactFormData,
@@ -873,7 +874,7 @@ function ContactActivityPanel({
 export function AllContactsPage() {
   const token = readAccessToken();
   const { slug, version } = useCommunity();
-  const { access } = usePeopleAccess();
+  const { access, loaded: accessLoaded } = usePeopleAccess();
   const { status, readiness, refresh: refreshBilling } = useBillingStatus();
   const [searchParams, setSearchParams] = useSearchParams();
   const personParam = searchParams.get("person");
@@ -1411,6 +1412,30 @@ export function AllContactsPage() {
     access.permissions["people.view"],
     openDetail,
   ]);
+
+  // A request from the Dashboard (navigation state) starts the add form, once the community, its
+  // permissions and billing have answered. It is the Add contact button's own action, so the same
+  // rules hold: the permissions and writes not hidden. An open request is not for this screen and is
+  // only cleared. An address with a ?person= link keeps its panel, so a create request there is only
+  // cleared.
+  useOpenRequest({
+    ready: slug !== "" && accessLoaded !== false && readiness !== "loading",
+    communityKey: slug === "" ? "" : `${slug}|${String(version)}`,
+    act: (request: OpenRequest) => {
+      if (
+        request.kind !== "create" ||
+        personParam !== null ||
+        access.suspended ||
+        !access.entitlements["people.directory"] ||
+        !access.permissions["people.view"] ||
+        !access.permissions["people.manage"] ||
+        hideWrites
+      ) {
+        return;
+      }
+      openAdd();
+    },
+  });
 
   function reloadDetail() {
     if (selectedPersonId && slug) {

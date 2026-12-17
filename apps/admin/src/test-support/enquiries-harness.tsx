@@ -174,7 +174,12 @@ function ChooseCommunityControls() {
 
 export function renderEnquiries(
   access: PeopleAccess = reader,
-): RenderResult & { router: ReturnType<typeof createMemoryRouter> } {
+  options: { initialState?: unknown; loaded?: boolean } = {},
+): RenderResult & {
+  router: ReturnType<typeof createMemoryRouter>;
+  setLoaded: (loaded: boolean) => void;
+  setAccess: (access: PeopleAccess) => void;
+} {
   sessionStorage.setItem("community-hub.access-token", "test-token");
   sessionStorage.setItem("community-hub.community", SLUG);
   const router = createMemoryRouter(
@@ -182,11 +187,14 @@ export function renderEnquiries(
       { path: "/enquiries", element: <EnquiriesPage /> },
       { path: "*", element: <div>Elsewhere</div> },
     ],
-    { initialEntries: ["/enquiries"] },
+    {
+      initialEntries: [{ pathname: "/enquiries", state: options.initialState ?? null }],
+    },
   );
   installCommunitiesList([SLUG, OTHER_SLUG]);
-  const rendered = render(
-    <PeopleAccessContext.Provider value={{ access }}>
+  let current = { access, loaded: options.loaded ?? true };
+  const page = () => (
+    <PeopleAccessContext.Provider value={{ access: current.access, loaded: current.loaded }}>
       <CommunityProvider>
         <BillingStatusContext.Provider
           value={{
@@ -206,7 +214,19 @@ export function renderEnquiries(
           <RouterProvider router={router} />
         </BillingStatusContext.Provider>
       </CommunityProvider>
-    </PeopleAccessContext.Provider>,
+    </PeopleAccessContext.Provider>
   );
-  return { ...rendered, router };
+  const rendered = render(page());
+  return {
+    ...rendered,
+    router,
+    setLoaded: (loaded: boolean) => {
+      current = { ...current, loaded };
+      rendered.rerender(page());
+    },
+    setAccess: (next: PeopleAccess) => {
+      current = { ...current, access: next };
+      rendered.rerender(page());
+    },
+  };
 }
