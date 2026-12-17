@@ -547,13 +547,14 @@ export function createNoticesRepository(deps: NoticesRepositoryDeps) {
   }
 
   /**
-   * The Dashboard's read: the three newest notices that are live today in Sydney, by creation. A
-   * pinned notice gets no priority here. Reads only; it writes nothing.
+   * The Dashboard's read: the three newest notices that are live today in the community's zone, by
+   * creation. A pinned notice gets no priority here. Reads only; it writes nothing.
    */
-  function recent(scope: NoticeScope): Promise<NoticeRecentRow[]> {
+  function recent(scope: NoticeScope, timeZone: string): Promise<NoticeRecentRow[]> {
     return run("notices.recent", undefined, "read", async () => {
       assertScope(scope);
-      const today = todayInZone(now(), DEFAULT_PUBLIC_TIME_ZONE);
+      assertZone(timeZone);
+      const today = todayInZone(now(), timeZone);
       const rows = await withAppTransaction(
         sql,
         scope,

@@ -2035,17 +2035,17 @@ describe("dashboard: recent notices read", () => {
 
     // Positive control: each scope reaches its own rows on either connection.
     for (const sql of [app, direct]) {
-      expect(ids(await build(sql).recent(a1))).toEqual([own]);
-      expect(ids(await build(sql).recent(a2))).toEqual([sameOrgOtherCommunity]);
-      expect(ids(await build(sql).recent(b1))).toEqual([otherOrg]);
+      expect(ids(await build(sql).recent(a1, SYDNEY))).toEqual([own]);
+      expect(ids(await build(sql).recent(a2, SYDNEY))).toEqual([sameOrgOtherCommunity]);
+      expect(ids(await build(sql).recent(b1, SYDNEY))).toEqual([otherOrg]);
     }
     const bypassing = build(direct);
-    expect(ids(await bypassing.recent({ orgId: a1.orgId, communityId: b1.communityId }))).toEqual([
-      mixedA,
-    ]);
-    expect(ids(await bypassing.recent({ orgId: b1.orgId, communityId: a1.communityId }))).toEqual([
-      mixedB,
-    ]);
+    expect(
+      ids(await bypassing.recent({ orgId: a1.orgId, communityId: b1.communityId }, SYDNEY)),
+    ).toEqual([mixedA]);
+    expect(
+      ids(await bypassing.recent({ orgId: b1.orgId, communityId: a1.communityId }, SYDNEY)),
+    ).toEqual([mixedB]);
   });
 
   it("dash pin 13: only live notices show: pending, rejected, inactive, expired and scheduled rows are left out", async () => {
@@ -2056,7 +2056,7 @@ describe("dashboard: recent notices read", () => {
     await seed(a1, { title: "Expired", publishDate: shift(TODAY, -3), expiryDate: YESTERDAY });
     await seed(a1, { title: "Scheduled", publishDate: TOMORROW });
 
-    expect(ids(await repo.recent(a1))).toEqual([live]);
+    expect(ids(await repo.recent(a1, SYDNEY))).toEqual([live]);
   });
 
   it("a notice published on 1 January is live at 2026-12-31T13:30Z, because that is 1 January in Sydney", async () => {
@@ -2064,11 +2064,11 @@ describe("dashboard: recent notices read", () => {
     const newYear = await seed(a1, { title: "New Year", publishDate: "2027-01-01" });
     await seed(a1, { title: "Next week", publishDate: "2027-01-08" });
 
-    expect(ids(await repo.recent(a1))).toEqual([newYear]);
+    expect(ids(await repo.recent(a1, SYDNEY))).toEqual([newYear]);
   });
 
   it("lists the three newest live notices by creation, a pinned older one does not jump ahead, and an empty list when there are none", async () => {
-    expect(await repo.recent(a1)).toEqual([]);
+    expect(await repo.recent(a1, SYDNEY)).toEqual([]);
     await seed(a1, {
       title: "Old and pinned",
       createdAt: new Date("2026-06-01T00:00:00.000Z"),
@@ -2087,7 +2087,7 @@ describe("dashboard: recent notices read", () => {
       createdAt: new Date("2026-06-09T00:00:00.000Z"),
     });
 
-    const rows = await repo.recent(a1);
+    const rows = await repo.recent(a1, SYDNEY);
     expect(ids(rows)).toEqual([newest, newer, middle]);
     expect(rows[0]).toEqual({
       id: newest,

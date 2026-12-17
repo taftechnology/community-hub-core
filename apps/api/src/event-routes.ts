@@ -520,25 +520,31 @@ export function eventRoutes(deps: EventRouteDeps): GateRoute[] {
     );
 
   const recentEvents = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, eventsRecentBody, false, async ({ userId, scope, sql, ports }) => {
-      const result = await ports.events.recent(scope);
-      const names = await withAppTransaction(sql, scope, (tx) =>
-        authorNames(
-          tx,
-          deps,
-          userId,
-          result.events.map((row) => row.authorUserId),
-        ),
-      );
-      const answer: EventsRecentResponse = {
-        activeCount: result.activeCount,
-        startingThisMonth: result.startingThisMonth,
-        events: result.events.map((row) =>
-          toRecentRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
-        ),
-      };
-      return Response.json(answer);
-    });
+    handle(
+      request,
+      context,
+      eventsRecentBody,
+      false,
+      async ({ userId, scope, sql, ports, zone }) => {
+        const result = await ports.events.recent(scope, zone ?? "Australia/Sydney");
+        const names = await withAppTransaction(sql, scope, (tx) =>
+          authorNames(
+            tx,
+            deps,
+            userId,
+            result.events.map((row) => row.authorUserId),
+          ),
+        );
+        const answer: EventsRecentResponse = {
+          activeCount: result.activeCount,
+          startingThisMonth: result.startingThisMonth,
+          events: result.events.map((row) =>
+            toRecentRow(row, names.get(row.authorUserId) ?? UNKNOWN_AUTHOR),
+          ),
+        };
+        return Response.json(answer);
+      },
+    );
 
   const getOne = (request: Request, context: RouteContext): Promise<Response> =>
     handle(request, context, eventsGetBody, false, async ({ body, userId, scope, sql, ports }) => {

@@ -112,6 +112,8 @@ async function plantGift(scope: Scope, campaignId: string, gift: Gift): Promise<
   `;
 }
 
+const SYDNEY = "Australia/Sydney";
+
 // Sydney is UTC+11 from 4 October 2026 to 4 April 2027 and UTC+10 otherwise in this file's dates.
 // Wednesday 9 December 2026, 10:00 in Sydney, is 23:00 UTC on 8 December.
 const WED_10AM = new Date("2026-12-08T23:00:00Z");
@@ -147,15 +149,15 @@ describe("giving finance week read", () => {
 
     // Positive control: the app connection reads each own pair, and the same call on the direct
     // connection returns the same answer, so the read is correct before the mixed pairs.
-    expect((await repo(appSql).week(a1, WED_10AM)).thisWeekCents).toBe(100);
-    expect((await repo(direct).week(a1, WED_10AM)).thisWeekCents).toBe(100);
+    expect((await repo(appSql).week(a1, WED_10AM, SYDNEY)).thisWeekCents).toBe(100);
+    expect((await repo(direct).week(a1, WED_10AM, SYDNEY)).thisWeekCents).toBe(100);
 
     const bypassing = repo(direct);
-    expect(await bypassing.week(mixedOne, WED_10AM)).toEqual({
+    expect(await bypassing.week(mixedOne, WED_10AM, SYDNEY)).toEqual({
       thisWeekCents: 800,
       lastWeekCents: 0,
     });
-    expect(await bypassing.week(mixedTwo, WED_10AM)).toEqual({
+    expect(await bypassing.week(mixedTwo, WED_10AM, SYDNEY)).toEqual({
       thisWeekCents: 1600,
       lastWeekCents: 0,
     });
@@ -184,7 +186,7 @@ describe("giving finance week read", () => {
     // Fully refunded: nothing left.
     await plantGift(scope, campaign, { cents: 6000, createdAt: when, refunded: 6000 });
 
-    expect(await repo(direct).week(scope, WED_10AM)).toEqual({
+    expect(await repo(direct).week(scope, WED_10AM, SYDNEY)).toEqual({
       thisWeekCents: 10000 + 3800,
       lastWeekCents: 0,
     });
@@ -194,7 +196,7 @@ describe("giving finance week read", () => {
     const scope = await makeScope();
     const gone = await plantCampaign(scope, true);
     await plantGift(scope, gone, { cents: 7000, createdAt: "2026-12-08T22:00:00Z" });
-    expect(await repo(direct).week(scope, WED_10AM)).toEqual({
+    expect(await repo(direct).week(scope, WED_10AM, SYDNEY)).toEqual({
       thisWeekCents: 7000,
       lastWeekCents: 0,
     });
@@ -215,7 +217,7 @@ describe("giving finance week read", () => {
     await plantGift(scope, campaign, { cents: 32000, createdAt: "2026-12-01T23:00:00Z" });
     await plantGift(scope, campaign, { cents: 64000, createdAt: "2026-12-08T23:00:00Z" });
 
-    expect(await repo(direct).week(scope, WED_10AM)).toEqual({
+    expect(await repo(direct).week(scope, WED_10AM, SYDNEY)).toEqual({
       thisWeekCents: 3000,
       lastWeekCents: 12000,
     });
@@ -232,7 +234,10 @@ describe("giving finance week read", () => {
     await plantGift(scope, campaign, { cents: 4400, createdAt: "2026-11-29T13:00:00Z" });
     await plantGift(scope, campaign, { cents: 8800, createdAt: "2026-11-29T12:59:59Z" });
 
-    expect(await repo(direct).week(scope, monday)).toEqual({ thisWeekCents: 0, lastWeekCents: 0 });
+    expect(await repo(direct).week(scope, monday, SYDNEY)).toEqual({
+      thisWeekCents: 0,
+      lastWeekCents: 0,
+    });
   });
 
   it("dash pin 20: daylight saving changes move the comparison by Sydney's clock, and the skipped and repeated 02:30 read as the database reads them", async () => {
@@ -242,7 +247,7 @@ describe("giving finance week read", () => {
     const aprilCampaign = await plantCampaign(april);
     await plantGift(april, aprilCampaign, { cents: 1000, createdAt: "2026-04-07T00:00:00Z" });
     await plantGift(april, aprilCampaign, { cents: 100, createdAt: "2026-03-31T23:30:00Z" });
-    expect(await repo(direct).week(april, new Date("2026-04-08T00:00:00Z"))).toEqual({
+    expect(await repo(direct).week(april, new Date("2026-04-08T00:00:00Z"), SYDNEY)).toEqual({
       thisWeekCents: 1000,
       lastWeekCents: 0,
     });
@@ -252,7 +257,7 @@ describe("giving finance week read", () => {
     const october = await makeScope();
     const octoberCampaign = await plantCampaign(october);
     await plantGift(october, octoberCampaign, { cents: 200, createdAt: "2026-09-29T23:30:00Z" });
-    expect(await repo(direct).week(october, new Date("2026-10-06T23:00:00Z"))).toEqual({
+    expect(await repo(direct).week(october, new Date("2026-10-06T23:00:00Z"), SYDNEY)).toEqual({
       thisWeekCents: 0,
       lastWeekCents: 200,
     });
@@ -263,7 +268,7 @@ describe("giving finance week read", () => {
     const skipped = await makeScope();
     const skippedCampaign = await plantCampaign(skipped);
     await plantGift(skipped, skippedCampaign, { cents: 300, createdAt: "2026-10-03T16:00:00Z" });
-    expect(await repo(direct).week(skipped, new Date("2026-10-10T15:30:00Z"))).toEqual({
+    expect(await repo(direct).week(skipped, new Date("2026-10-10T15:30:00Z"), SYDNEY)).toEqual({
       thisWeekCents: 0,
       lastWeekCents: 300,
     });
@@ -275,15 +280,36 @@ describe("giving finance week read", () => {
     const repeatedCampaign = await plantCampaign(repeated);
     await plantGift(repeated, repeatedCampaign, { cents: 400, createdAt: "2026-04-04T16:00:00Z" });
     await plantGift(repeated, repeatedCampaign, { cents: 500, createdAt: "2026-04-04T16:45:00Z" });
-    expect(await repo(direct).week(repeated, new Date("2026-04-11T16:30:00Z"))).toEqual({
+    expect(await repo(direct).week(repeated, new Date("2026-04-11T16:30:00Z"), SYDNEY)).toEqual({
       thisWeekCents: 0,
       lastWeekCents: 400,
     });
   });
 
+  it("a zone with its own daylight-saving rule: the week starts at that zone's Monday 00:00, not a fixed offset", async () => {
+    // New York moved to EDT on 8 March 2026, so Monday 9 March 00:00 is 04:00 UTC. A fixed UTC-5
+    // reading would start the week an hour later, at 05:00 UTC.
+    // now = Wednesday 11 March 2026 12:00 EDT, 16:00 UTC. This week starts at 04:00 UTC on 9 March.
+    const scope = await makeScope();
+    const campaign = await plantCampaign(scope);
+    await plantGift(scope, campaign, { cents: 500, createdAt: "2026-03-09T04:30:00Z" });
+    await plantGift(scope, campaign, { cents: 1000, createdAt: "2026-03-09T03:30:00Z" });
+    await plantGift(scope, campaign, { cents: 2000, createdAt: "2026-03-03T12:00:00Z" });
+
+    expect(
+      await repo(direct).week(scope, new Date("2026-03-11T16:00:00Z"), "America/New_York"),
+    ).toEqual({ thisWeekCents: 500, lastWeekCents: 2000 });
+  });
+
+  it("refuses a zone that is not a time zone name", async () => {
+    await expect(
+      repo(direct).week(await makeScope(), WED_10AM, "Not/A_Zone"),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+  });
+
   it("refuses a scope that is not a UUID", async () => {
     await expect(
-      repo(direct).week({ orgId: "not-a-uuid", communityId: newId() }, WED_10AM),
+      repo(direct).week({ orgId: "not-a-uuid", communityId: newId() }, WED_10AM, SYDNEY),
     ).rejects.toMatchObject({ code: "invalid_input" });
   });
 });

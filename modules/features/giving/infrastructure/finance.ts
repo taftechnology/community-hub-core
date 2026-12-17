@@ -7,7 +7,6 @@ import {
   receiptDisplayStatus,
   type ReceiptDisplayStatus,
 } from "../domain/donation.js";
-import { GIVING_TIME_ZONE } from "../domain/campaign.js";
 import { GivingError } from "../domain/error.js";
 import { DONOR_NAME_LABEL, type DonorSealer, type LedgerScope } from "./ledger.js";
 
@@ -16,6 +15,19 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 export const TOP_DONORS_MAX = 10;
 const CAMPAIGNS_MAX = 20;
 const RECENT_RECEIPTS_MAX = 25;
+
+/** A time zone name the runtime knows, checked before the database is asked to read it. */
+function isZoneName(timeZone: unknown): timeZone is string {
+  if (typeof timeZone !== "string") {
+    return false;
+  }
+  try {
+    Intl.DateTimeFormat("en-US", { timeZone }).resolvedOptions();
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface FinanceDeps {
   readonly sql: Sql;
@@ -77,12 +89,12 @@ export function createFinanceRepository(deps: FinanceDeps) {
     /**
      * The Dashboard's two week totals, from one statement that reads at most two weeks of
      * payments. A gift belongs to the week of its payment's created_at, net of refunds, as the
-     * Donations list dates it. This week runs from Monday 00:00 in Sydney to now. Last week runs
-     * from the Monday before to the same clock time one week earlier, computed on Sydney's local
-     * time so a daylight-saving change does not move it by an hour.
+     * Donations list dates it. This week runs from Monday 00:00 in the given zone to now. Last week
+     * runs from the Monday before to the same clock time one week earlier, computed on that zone's
+     * local time so a daylight-saving change does not move it by an hour.
      */
-    async week(scope: LedgerScope, now: Date): Promise<FinanceWeek> {
-      if (!UUID_RE.test(scope.orgId) || !UUID_RE.test(scope.communityId)) {
+    async week(scope: LedgerScope, now: Date, timeZone: string): Promise<FinanceWeek> {
+      if (!UUID_RE.test(scope.orgId) || !UUID_RE.test(scope.communityId) || !isZoneName(timeZone)) {
         throw new GivingError("invalid_input");
       }
       return withAppTransaction(deps.sql, scope, async (tx) => {
@@ -93,7 +105,7 @@ export function createFinanceRepository(deps: FinanceDeps) {
               (date_trunc('week', now_at at time zone zone) - interval '7 days') at time zone zone as last_start,
               ((now_at at time zone zone) - interval '7 days') at time zone zone as last_end,
               now_at
-            from (select ${now.toISOString()}::timestamptz as now_at, ${GIVING_TIME_ZONE}::text as zone) n
+            from (select ${now.toISOString()}::timestamptz as now_at, ${timeZone}::text as zone) n
           )
           select
             coalesce(sum(p.amount_cents - p.refunded_cents)

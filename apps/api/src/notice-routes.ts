@@ -466,8 +466,8 @@ export function noticeRoutes(deps: NoticeRouteDeps): GateRoute[] {
    * notice permission, as the list takes. It writes nothing.
    */
   const recentNotices = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, noticesRecentBody, "either", false, async ({ scope, ports }) => {
-      const rows = await ports.notices.recent(scope);
+    handle(request, context, noticesRecentBody, "either", false, async ({ scope, ports, zone }) => {
+      const rows = await ports.notices.recent(scope, zone ?? "Australia/Sydney");
       const answer: NoticesRecentResponse = {
         notices: rows.map((row) => ({
           id: row.id,

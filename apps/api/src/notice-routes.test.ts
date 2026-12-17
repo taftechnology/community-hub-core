@@ -711,7 +711,11 @@ describe("notice routes", () => {
           },
         ],
       });
-      expect(notices.recent).toHaveBeenCalledWith({ orgId: ORG, communityId: COMMUNITY });
+      // No zone is saved in this test, so the route passes Sydney.
+      expect(notices.recent).toHaveBeenCalledWith(
+        { orgId: ORG, communityId: COMMUNITY },
+        "Australia/Sydney",
+      );
     });
   });
 

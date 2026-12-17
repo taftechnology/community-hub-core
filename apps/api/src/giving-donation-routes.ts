@@ -16,15 +16,17 @@ import {
   type GivingFinanceWeekResponse,
 } from "@community-hub/contracts/giving";
 import { withAppTransaction } from "@community-hub/db";
-import type {
-  DonationDetail,
-  DonationFilters,
-  DonationRow,
-  DonationsRepository,
-  FinanceRead,
-  FinanceRepository,
+import {
+  GIVING_TIME_ZONE,
+  type DonationDetail,
+  type DonationFilters,
+  type DonationRow,
+  type DonationsRepository,
+  type FinanceRead,
+  type FinanceRepository,
 } from "@community-hub/giving";
 
+import { storedZone } from "./community-zone.js";
 import type { GateRoute } from "./gate.js";
 import { givingKit, type GivingRouteDeps } from "./giving-route-kit.js";
 
@@ -298,8 +300,10 @@ export function givingDonationRoutes(deps: GivingDonationRouteDeps): GateRoute[]
     );
 
   const financeWeek: GateRoute["handle"] = (request, context) =>
-    handle(request, context, givingFinanceWeekBody, VIEW, async ({ scope, ports }) => {
-      const totals = await ports.finance.week(scope, deps.now());
+    handle(request, context, givingFinanceWeekBody, VIEW, async ({ scope, sql, ports }) => {
+      // The community's own zone, or the Giving zone until it saves one.
+      const zone = await storedZone(sql, scope);
+      const totals = await ports.finance.week(scope, deps.now(), zone ?? GIVING_TIME_ZONE);
       // Exactly the two totals, so nothing else from the read can reach the answer.
       const answer: GivingFinanceWeekResponse = {
         thisWeekCents: totals.thisWeekCents,

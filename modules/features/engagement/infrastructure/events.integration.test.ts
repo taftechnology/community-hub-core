@@ -3595,12 +3595,12 @@ describe("dashboard: recent events read", () => {
 
     for (const sql of [app, direct]) {
       // Positive control: the same call reaches its own row on either connection.
-      const own1 = await build(sql).recent(a1);
+      const own1 = await build(sql).recent(a1, SYDNEY);
       expect(own1.activeCount).toBe(1);
       expect(ids(own1.events)).toEqual([own]);
     }
     const bypassing = build(direct);
-    const mixed = await bypassing.recent({ orgId: b1.orgId, communityId: a1.communityId });
+    const mixed = await bypassing.recent({ orgId: b1.orgId, communityId: a1.communityId }, SYDNEY);
     expect(mixed.activeCount).toBe(1);
     expect(ids(mixed.events)).toEqual([wrongOrgRightCommunity]);
   });
@@ -3615,11 +3615,11 @@ describe("dashboard: recent events read", () => {
     await seedEvent(b1, { title: "Other organisation", startDate: TOMORROW, endDate: TOMORROW });
     const rightOrgOtherCommunity = await plantDirect(a1.orgId, b1.communityId, "Wrong community");
 
-    const ownRead = await build(app).recent(a1);
+    const ownRead = await build(app).recent(a1, SYDNEY);
     expect(ids(ownRead.events)).toEqual([own]);
-    expect(ids((await build(app).recent(a2)).events)).toEqual([sameOrgOtherCommunity]);
+    expect(ids((await build(app).recent(a2, SYDNEY)).events)).toEqual([sameOrgOtherCommunity]);
     const bypassing = build(direct);
-    const mixed = await bypassing.recent({ orgId: a1.orgId, communityId: b1.communityId });
+    const mixed = await bypassing.recent({ orgId: a1.orgId, communityId: b1.communityId }, SYDNEY);
     expect(mixed.activeCount).toBe(1);
     expect(ids(mixed.events)).toEqual([rightOrgOtherCommunity]);
   });
@@ -3639,7 +3639,7 @@ describe("dashboard: recent events read", () => {
       endDate: TOMORROW,
     });
 
-    const read = await repo.recent(a1);
+    const read = await repo.recent(a1, SYDNEY);
     expect(read.activeCount).toBe(1);
     expect(ids(read.events)).toEqual([live]);
   });
@@ -3658,7 +3658,7 @@ describe("dashboard: recent events read", () => {
       endDate: "2027-01-02",
     });
 
-    const read = await repo.recent(a1);
+    const read = await repo.recent(a1, SYDNEY);
     expect(read.activeCount).toBe(1);
     expect(read.startingThisMonth).toBe(1);
     expect(ids(read.events)).toEqual([startsSecond]);
@@ -3681,7 +3681,7 @@ describe("dashboard: recent events read", () => {
       endDate: shift(TODAY, -8),
     });
 
-    const read = await repo.recent(a1);
+    const read = await repo.recent(a1, SYDNEY);
     expect(read.activeCount).toBe(2);
     expect(read.startingThisMonth).toBe(1);
     expect(read.startingThisMonth).toBeLessThanOrEqual(read.activeCount);
@@ -3704,7 +3704,7 @@ describe("dashboard: recent events read", () => {
       startTime: "09:00",
     });
 
-    expect(ids((await repo.recent(a1)).events)).toEqual([timed, untimed]);
+    expect(ids((await repo.recent(a1, SYDNEY)).events)).toEqual([timed, untimed]);
   });
 
   it("a full tie falls back to id", async () => {
@@ -3714,7 +3714,7 @@ describe("dashboard: recent events read", () => {
     await seedEvent(a1, { id: high, title: "Higher id", startDate: TOMORROW, endDate: TOMORROW });
     await seedEvent(a1, { id: low, title: "Lower id", startDate: TOMORROW, endDate: TOMORROW });
 
-    expect(ids((await repo.recent(a1)).events)).toEqual([low, high]);
+    expect(ids((await repo.recent(a1, SYDNEY)).events)).toEqual([low, high]);
   });
 
   it("the past fallback is used only when the active set is empty: the three latest published past events, newest first", async () => {
@@ -3745,14 +3745,14 @@ describe("dashboard: recent events read", () => {
       endDate: YESTERDAY,
     });
 
-    const read = await repo.recent(a1);
+    const read = await repo.recent(a1, SYDNEY);
     expect(read.activeCount).toBe(0);
     expect(read.startingThisMonth).toBe(0);
     expect(ids(read.events)).toEqual([latest, middle, older]);
     expect(ids(read.events)).not.toContain(oldest);
 
     await seedEvent(a1, { title: "Now", startDate: TODAY, endDate: TODAY });
-    const withActive = await repo.recent(a1);
+    const withActive = await repo.recent(a1, SYDNEY);
     expect(withActive.activeCount).toBe(1);
     expect(withActive.events.every((e) => e.lifecycle !== "completed")).toBe(true);
   });
@@ -3770,11 +3770,14 @@ describe("dashboard: recent events read", () => {
 
     for (const sql of [app, direct]) {
       // Positive control: the same call reaches its own row on either connection.
-      const read = await build(sql).recent(a1);
+      const read = await build(sql).recent(a1, SYDNEY);
       expect(read.activeCount).toBe(0);
       expect(ids(read.events)).toEqual([own]);
     }
-    const mixed = await build(direct).recent({ orgId: b1.orgId, communityId: a1.communityId });
+    const mixed = await build(direct).recent(
+      { orgId: b1.orgId, communityId: a1.communityId },
+      SYDNEY,
+    );
     expect(mixed.activeCount).toBe(0);
     expect(ids(mixed.events)).toEqual([wrongOrgRightCommunity]);
   });
@@ -3790,9 +3793,12 @@ describe("dashboard: recent events read", () => {
       PAST,
     );
 
-    expect(ids((await build(app).recent(a1)).events)).toEqual([own]);
-    expect(ids((await build(app).recent(a2)).events)).toEqual([sameOrgOtherCommunity]);
-    const mixed = await build(direct).recent({ orgId: a1.orgId, communityId: b1.communityId });
+    expect(ids((await build(app).recent(a1, SYDNEY)).events)).toEqual([own]);
+    expect(ids((await build(app).recent(a2, SYDNEY)).events)).toEqual([sameOrgOtherCommunity]);
+    const mixed = await build(direct).recent(
+      { orgId: a1.orgId, communityId: b1.communityId },
+      SYDNEY,
+    );
     expect(mixed.activeCount).toBe(0);
     expect(ids(mixed.events)).toEqual([rightOrgOtherCommunity]);
   });
@@ -3802,7 +3808,7 @@ describe("dashboard: recent events read", () => {
     await seedEvent(a1, { title: "Past scheduled", publishAt: LATER, ...PAST });
     await seedEvent(a1, { title: "Past draft", status: "draft", ...PAST });
 
-    const read = await repo.recent(a1);
+    const read = await repo.recent(a1, SYDNEY);
     expect(read.activeCount).toBe(0);
     expect(ids(read.events)).toEqual([valid]);
   });
@@ -3812,12 +3818,16 @@ describe("dashboard: recent events read", () => {
     const timed = await seedEvent(a1, { title: "Timed past", ...day, startTime: "09:00" });
     const untimed = await seedEvent(a1, { title: "Untimed past", ...day, startTime: null });
 
-    const read = await repo.recent(a1);
+    const read = await repo.recent(a1, SYDNEY);
     expect(read.activeCount).toBe(0);
     expect(ids(read.events)).toEqual([untimed, timed]);
   });
 
   it("no events at all gives 0, 0 and an empty list", async () => {
-    expect(await repo.recent(a1)).toEqual({ activeCount: 0, startingThisMonth: 0, events: [] });
+    expect(await repo.recent(a1, SYDNEY)).toEqual({
+      activeCount: 0,
+      startingThisMonth: 0,
+      events: [],
+    });
   });
 });

@@ -884,6 +884,34 @@ describe("giving donation routes real-database integration", { timeout: 240_000 
     expect(answer.text).not.toContain(a.campaignId);
   });
 
+  it("dash pin 35: the week route uses the community's own zone: a gift between Monday 00:00 Sydney and Monday 00:00 Perth is this week only where no zone is saved", async () => {
+    // now is Monday 14 December 2026, 02:00 UTC. Monday 00:00 is 13 December 13:00 UTC in Sydney and
+    // 13 December 16:00 UTC in Perth, so a gift at 14:30 UTC on 13 December is this week in Sydney only.
+    const perth = await newOrg("week-perth", { entitled: true });
+    const none = await newOrg("week-none", { entitled: true });
+    await direct`
+      insert into app.community_profiles
+        (org_id, community_id, site_title, time_zone, version, updated_at, updated_by_user_id)
+      values
+        (${perth.orgId}::uuid, ${perth.scope.communityId}::uuid, 'Synthetic Perth', 'Australia/Perth', 1, ${CLOCK}, ${perth.owner.userId}::uuid)
+    `;
+    for (const org of [perth, none]) {
+      const made = await gift(org, { amount: 700 });
+      await direct`
+        update app.payments set created_at = ${"2026-12-13T14:30:00Z"}::timestamptz
+        where org_id = ${org.orgId}::uuid and id = ${made.paymentId}::uuid
+      `;
+    }
+    const read = async (org: Org) => {
+      const answer = await post(WEEK_ROUTE, { communitySlug: org.slug }, org.owner.accessToken);
+      expect(answer.status, answer.text).toBe(200);
+      return givingFinanceWeekResponse.parse(json(answer));
+    };
+
+    expect(await read(perth)).toEqual({ thisWeekCents: 0, lastWeekCents: 0 });
+    expect(await read(none)).toEqual({ thisWeekCents: 700, lastWeekCents: 0 });
+  });
+
   // ---- list and view ---------------------------------------------------------------------------
 
   it("lists with filters and exact-email search, shows Anonymous, hides expired and deleted, and pages", async () => {

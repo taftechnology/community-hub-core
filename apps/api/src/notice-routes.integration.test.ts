@@ -8,6 +8,7 @@ import {
   noticeDetail,
   noticesDeleteResponse,
   noticesListResponse,
+  noticesRecentResponse,
 } from "@community-hub/contracts/notices";
 import { createLocalKmsPort } from "@community-hub/crypto/testing";
 import {
@@ -205,7 +206,9 @@ describe("notice routes real-database integration", { timeout: 120_000 }, () => 
   // Each reading of the clock is a millisecond later than the last, so two writes never share an
   // updated_at and a stale version is told apart from a current one.
   let tick = 0;
-  const now = () => new Date(CLOCK.getTime() + tick++);
+  // fixedClock pins the clock for a test that needs one day in each zone; otherwise nothing changes.
+  let fixedClock: Date | undefined;
+  const now = () => fixedClock ?? new Date(CLOCK.getTime() + tick++);
 
   function portsFor(sql: unknown): NoticePorts {
     return {
@@ -1334,4 +1337,43 @@ describe("notice routes real-database integration", { timeout: 120_000 }, () => 
     expect(everything).not.toContain(MINOR_GIVEN + " " + MINOR_FAMILY);
     expect(everything).not.toContain("Gone Person");
   }, 120_000);
+
+  it("dash pin 34: recent notices reads the community's own zone: a notice that has begun in Sydney but not in Perth is live only where no zone is saved", async () => {
+    // 14:00 UTC on 12 December 2026 is 13 December in Sydney and 12 December in Perth.
+    const z = await newOrg("zoneperth", { entitled: true, stripeStatus: "active", communities: 2 });
+    const perth = z.scopes[0] as Scope;
+    await direct`
+      insert into app.community_profiles
+        (org_id, community_id, site_title, time_zone, version, updated_at, updated_by_user_id)
+      values
+        (${perth.orgId}::uuid, ${perth.communityId}::uuid, 'Synthetic Perth', 'Australia/Perth', 1, ${CLOCK}, ${z.owner.userId}::uuid)
+    `;
+    const begun = addDays(1);
+    await create(z.owner.accessToken, z.slug, { publishDate: begun });
+    const noneNotice = await create(z.owner.accessToken, z.slug2, { publishDate: begun });
+    // The owner signs in again at the instant read: a session from CLOCK would have expired.
+    const ownerEmail = `ntc-owner-zoneperth-${z.tag}@example.test`;
+    // One sign-in per instant: a second one at the same time would reuse its one-time code.
+    const tokenAt = new Map<number, string>();
+    const read = async (at: Date, slug: string) => {
+      fixedClock = at;
+      let accessToken = tokenAt.get(at.getTime());
+      if (accessToken === undefined) {
+        accessToken = (await signInWithTotpInProcess(identity, kms, KEY_ARN, ownerEmail, at))
+          .accessToken;
+        tokenAt.set(at.getTime(), accessToken);
+      }
+      const answer = await post(`${BASE}/recent`, { communitySlug: slug }, accessToken);
+      expect(answer.status, answer.text).toBe(200);
+      return noticesRecentResponse.parse(json(answer));
+    };
+
+    try {
+      const noon = new Date("2026-12-12T14:00:00Z");
+      expect((await read(noon, z.slug)).notices).toEqual([]);
+      expect((await read(noon, z.slug2)).notices.map((n) => n.id)).toEqual([noneNotice.id]);
+    } finally {
+      fixedClock = undefined;
+    }
+  });
 });

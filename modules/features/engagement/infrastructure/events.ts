@@ -1259,15 +1259,16 @@ export function createEventsRepository(deps: EventsRepositoryDeps) {
   }
 
   /**
-   * The Dashboard's read. The active set is published events that end today or later, in Sydney.
-   * The count and the rows come from one transaction. The past fallback is used only when the
-   * active set is empty.
+   * The Dashboard's read. The active set is published events that end today or later, in the
+   * community's zone. The count and the rows come from one transaction. The past fallback is used
+   * only when the active set is empty.
    */
-  function recent(scope: EventScope): Promise<EventRecentList> {
+  function recent(scope: EventScope, timeZone: string): Promise<EventRecentList> {
     return run("events.recent", {}, "read", async () => {
       assertScope(scope);
+      assertZone(timeZone);
       const at = now();
-      const today = todayInZone(at, DEFAULT_TIME_ZONE);
+      const today = todayInZone(at, timeZone);
       const month = monthBounds(today);
       return withAppTransaction(sql, scope, async (tx) => {
         const counted = await tx<{ active: number; starting: number }[]>`

@@ -1937,4 +1937,77 @@ describe("event routes real-database integration", { timeout: 180_000 }, () => {
     expect(parsed.events.find((r) => r.id === minorEvent.id)?.organiser).toBe("Unknown");
     expect(read.text).not.toContain(MINOR_FAMILY);
   });
+
+  it("dash pin 33: recent events reads the community's own zone: an event over in Sydney is still on in Perth, and the month turns by the community's clock", async () => {
+    // 14:00 UTC on 12 December 2026 is 13 December in Sydney and 12 December in Perth. 14:00 UTC on
+    // 31 December is 1 January in Sydney and 31 December in Perth.
+    const z = await newOrg("zoneperth", {
+      entitlements: ["module.engagement", "people.directory"],
+      stripeStatus: "active",
+      communities: 2,
+    });
+    const perth = z.scopes[0] as Scope;
+    await direct`
+      insert into app.community_profiles
+        (org_id, community_id, site_title, time_zone, version, updated_at, updated_by_user_id)
+      values
+        (${perth.orgId}::uuid, ${perth.communityId}::uuid, 'Synthetic Perth', 'Australia/Perth', 1, ${CLOCK}, ${z.owner.userId}::uuid)
+    `;
+    const over = {
+      startDate: "2026-12-12",
+      endDate: "2026-12-12",
+      startTime: "08:00",
+      endTime: "09:00",
+    };
+    const newYear = {
+      startDate: "2027-01-01",
+      endDate: "2027-01-01",
+      startTime: "08:00",
+      endTime: "09:00",
+    };
+    const perthOver = await createEvent(z.owner.accessToken, z.slug, over);
+    const perthNewYear = await createEvent(z.owner.accessToken, z.slug, newYear);
+    await createEvent(z.owner.accessToken, z.slug2, over);
+    const noneNewYear = await createEvent(z.owner.accessToken, z.slug2, newYear);
+    // The owner signs in again at each instant read: a session from CLOCK would have expired.
+    const ownerEmail = `evt-owner-zoneperth-${z.tag}@example.test`;
+    // One sign-in per instant: a second one at the same time would reuse its one-time code.
+    const tokenAt = new Map<number, string>();
+    const read = async (at: Date, slug: string) => {
+      fixedClock = at;
+      let accessToken = tokenAt.get(at.getTime());
+      if (accessToken === undefined) {
+        accessToken = (await signInWithTotpInProcess(identity, kms, KEY_ARN, ownerEmail, at))
+          .accessToken;
+        tokenAt.set(at.getTime(), accessToken);
+      }
+      const answer = await post(`${BASE}/recent`, { communitySlug: slug }, accessToken);
+      expect(answer.status, answer.text).toBe(200);
+      return eventsRecentResponse.parse(json(answer));
+    };
+
+    try {
+      const noon = new Date("2026-12-12T14:00:00Z");
+      const perthNow = await read(noon, z.slug);
+      expect(perthNow.activeCount).toBe(2);
+      expect(perthNow.startingThisMonth).toBe(1);
+      expect(perthNow.events.map((r) => r.id)).toEqual([perthOver.id, perthNewYear.id]);
+      const noneNow = await read(noon, z.slug2);
+      expect(noneNow.activeCount).toBe(1);
+      expect(noneNow.startingThisMonth).toBe(0);
+      expect(noneNow.events.map((r) => r.id)).toEqual([noneNewYear.id]);
+
+      // The month boundary: Sydney has turned to January, Perth is still in December.
+      const newYearEve = new Date("2026-12-31T14:00:00Z");
+      const perthEnd = await read(newYearEve, z.slug);
+      expect(perthEnd.activeCount).toBe(1);
+      expect(perthEnd.startingThisMonth).toBe(0);
+      expect(perthEnd.events.map((r) => r.id)).toEqual([perthNewYear.id]);
+      const noneEnd = await read(newYearEve, z.slug2);
+      expect(noneEnd.startingThisMonth).toBe(1);
+      expect(noneEnd.events.map((r) => r.id)).toEqual([noneNewYear.id]);
+    } finally {
+      fixedClock = undefined;
+    }
+  });
 });
