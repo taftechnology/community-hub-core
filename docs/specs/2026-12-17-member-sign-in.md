@@ -62,7 +62,7 @@ A hidden (deleted) contact, a minor and any other address are not eligible. Mino
 ### Sign-in
 
 1. **Send a code.** `POST /v1/member/auth/start {community, email}`.
-   - It always answers 204, at once. It does the same database reads for an eligible and an ineligible address, so it never reveals whether an address is known.
+   - It always answers 204, at once. The account lookup, the code and the send run after the answer, so the time to answer never reveals whether an address is known.
    - For an eligible address, it stores a 6-digit code for that community, valid for 10 minutes. It then hands the email to a send the route does not wait for, so the answer goes out first.
    - A send failure is caught and logged by error class only. The code stays unusable to anyone without the email.
    - A new code makes the previous one for that address and community unusable.
@@ -306,7 +306,7 @@ A new `SECURITY DEFINER` function, following ADR 0026's pattern: `search_path = 
   - the source limit slows it;
   - Laravel's lack of a lockout was worse.
 - **Account discovery.**
-  - Start and register answer 204 for every address, at once, with the same reads.
+  - Start and register answer 204 for every address, at once. The work that depends on the address (the account lookup, the code, the send, the contact save) runs after the answer.
   - Verify gives the same 422 for an unknown address and a wrong code.
   - The block is checked only after a correct code.
 - **A stolen phone.** The token lasts 30 days. Delete my account, Block, and a staff edit to the contact end it, through the per-call re-check.

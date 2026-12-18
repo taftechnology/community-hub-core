@@ -266,35 +266,42 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
       if (!target.ok) {
         return done(notFound());
       }
-      // The same reads for every address: the account lookup, then the link check, a nil account
-      // standing in when there is none.
-      const user = await identity((sql) =>
-        findUserByEmail(sql, deps.kms(), deps.keyArn, { email: body.email }).catch(() => null),
-      );
-      const access = await inCommunity(target.scope, (tx) =>
-        memberAccess(tx, user?.userId ?? NIL_UUID),
-      );
-      const eligible = target.target.contact || access.kind !== "none";
-      const started = await identity((sql) =>
-        startMemberSignIn(sql, deps.kms(), deps.keyArn, deps.mail, {
-          email: body.email,
-          communityId: body.community,
-          eligible,
-          siteTitle: target.target.siteTitle,
-          now: deps.now(),
-        }),
-      );
-      const send = started.send;
-      if (send !== null) {
-        // Not awaited: the answer goes out first and a send failure is never visible to the caller.
-        deps.deferred.run(async () => {
-          try {
-            await send();
-          } catch (error) {
-            deps.report("member_send_failed", { errorClass: errorClassOf(error) });
+      // Everything that depends on the address belongs to the account or the contact (the account
+      // lookup, the link check, the code and the send) runs after the answer, so the time to
+      // answer does not tell a contact from anyone else. The answer is 204 for every address.
+      const scope = target.scope;
+      const siteTitle = target.target.siteTitle;
+      const isContact = target.target.contact;
+      deps.deferred.run(async () => {
+        try {
+          const user = await identity((sql) =>
+            findUserByEmail(sql, deps.kms(), deps.keyArn, { email: body.email }).catch(() => null),
+          );
+          const access = await inCommunity(scope, (tx) =>
+            memberAccess(tx, user?.userId ?? NIL_UUID),
+          );
+          const eligible = isContact || access.kind !== "none";
+          const started = await identity((sql) =>
+            startMemberSignIn(sql, deps.kms(), deps.keyArn, deps.mail, {
+              email: body.email,
+              communityId: body.community,
+              eligible,
+              siteTitle,
+              now: deps.now(),
+            }),
+          );
+          const send = started.send;
+          if (send !== null) {
+            try {
+              await send();
+            } catch (error) {
+              deps.report("member_send_failed", { errorClass: errorClassOf(error) });
+            }
           }
-        });
-      }
+        } catch (error) {
+          deps.report("member_start_failed", { errorClass: errorClassOf(error) });
+        }
+      });
       return done(bare(204));
     } catch {
       return done(unavailable());
@@ -414,7 +421,16 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
       if (!target.ok) {
         return done(notFound());
       }
-      await inCommunity(target.scope, (tx) => registerContact(tx, body));
+      // The save runs after the answer, so the time to answer does not tell a new address from one
+      // a contact already holds.
+      const scope = target.scope;
+      deps.deferred.run(async () => {
+        try {
+          await inCommunity(scope, (tx) => registerContact(tx, body));
+        } catch (error) {
+          deps.report("member_register_failed", { errorClass: errorClassOf(error) });
+        }
+      });
       return done(bare(204));
     } catch {
       return done(unavailable());

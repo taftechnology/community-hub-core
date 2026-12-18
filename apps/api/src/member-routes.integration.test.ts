@@ -24,7 +24,7 @@ import {
 import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { createDeferredTracker } from "./deferred.js";
+import { createDeferredTracker, type DeferredJob, type DeferredTracker } from "./deferred.js";
 import { memberRoutes, splitAtLastSpace } from "./member-routes.js";
 import { API_HOSTNAME, CLOCK, IP_SENTINEL } from "./test-support/forms-public-harness.js";
 
@@ -65,6 +65,7 @@ describe("member start, verify and register routes, real database", { timeout: 1
   const deleted: { to: string; siteTitle: string }[] = [];
   let identityCalls = 0;
   let failIdentityCall: number | null = null;
+  let failAppCalls = false;
   let handlers: Map<string, (request: Request) => Promise<Response> | Response>;
   let counter = 0;
 
@@ -129,10 +130,14 @@ describe("member start, verify and register routes, real database", { timeout: 1
   async function post(
     pattern: string,
     body: unknown,
-    options: { headers?: Record<string, string>; host?: string } = {},
+    options: {
+      headers?: Record<string, string>;
+      host?: string;
+      use?: typeof handlers;
+    } = {},
   ): Promise<{ status: number; headers: Headers; json: Record<string, unknown> | null }> {
     identityCalls = 0;
-    const handle = handlers.get(pattern);
+    const handle = (options.use ?? handlers).get(pattern);
     if (handle === undefined) {
       throw new Error(`no route ${pattern}`);
     }
@@ -164,8 +169,12 @@ describe("member start, verify and register routes, real database", { timeout: 1
     post("/v1/member/auth/start", { community: w.communityId, email });
   const verify = (w: World, email: string, code: string) =>
     post("/v1/member/auth/verify", { community: w.communityId, email, code });
-  const register = (w: World, body: Record<string, unknown>) =>
-    post("/v1/member/register", { community: w.communityId, ...body });
+  // The contact is saved after the answer, so the helper waits for the deferred work to settle.
+  const register = async (w: World, body: Record<string, unknown>) => {
+    const answer = await post("/v1/member/register", { community: w.communityId, ...body });
+    await drain();
+    return answer;
+  };
 
   async function codeFor(w: World, email: string): Promise<string> {
     sent.length = 0;
@@ -199,12 +208,15 @@ describe("member start, verify and register routes, real database", { timeout: 1
     );
   }
 
-  beforeAll(async () => {
-    await applyProductMigrations(direct);
-    await direct`delete from identity.identity_keys`;
+  function buildHandlers(
+    tracker: DeferredTracker,
+  ): Map<string, (request: Request) => Promise<Response> | Response> {
     const routes = memberRoutes({
       checkout: async (role, run) => {
         checkouts.push(role);
+        if (role === "app" && failAppCalls) {
+          throw new RangeError("synthetic app failure");
+        }
         if (role === "identity") {
           identityCalls += 1;
           if (failIdentityCall === identityCalls) {
@@ -259,9 +271,15 @@ describe("member start, verify and register routes, real database", { timeout: 1
           sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
           now: () => new Date(),
         }),
-      deferred,
+      deferred: tracker,
     });
-    handlers = new Map(routes.map((r) => [r.pattern, r.handle as never]));
+    return new Map(routes.map((r) => [r.pattern, r.handle as never]));
+  }
+
+  beforeAll(async () => {
+    await applyProductMigrations(direct);
+    await direct`delete from identity.identity_keys`;
+    handlers = buildHandlers(deferred);
   });
 
   afterAll(async () => {
@@ -308,6 +326,112 @@ describe("member start, verify and register routes, real database", { timeout: 1
       where community_id = ${w.communityId}::uuid and purpose = 'member_sign_in'
     `;
     expect(challenges[0]?.n).toBe(1);
+  });
+
+  it("start and register answer 204 before any deferred work runs, the same for a known and an unknown address", async () => {
+    const w = await world("held");
+    const known = address();
+    await contact(w, { email: known });
+    const unknown = address();
+    const held: DeferredJob[] = [];
+    const holding: DeferredTracker = {
+      run: (job) => {
+        held.push(job);
+      },
+      drain: () => Promise.resolve(),
+      size: () => ({ running: 0, waiting: held.length }),
+    };
+    const blocked = buildHandlers(holding);
+    const challenges = async () =>
+      (
+        await direct`
+          select count(*)::int as n from identity.otp_challenges
+          where community_id = ${w.communityId}::uuid and purpose = 'member_sign_in'
+        `
+      )[0]?.n;
+
+    sent.length = 0;
+    const answers = [];
+    for (const email of [known, unknown]) {
+      answers.push(
+        await post("/v1/member/auth/start", { community: w.communityId, email }, { use: blocked }),
+      );
+    }
+    // Both answered, the same, and nothing was stored or sent yet.
+    expect(answers.map((a) => a.status)).toEqual([204, 204]);
+    expect(answers.map((a) => a.headers.get("cache-control"))).toEqual(["no-store", "no-store"]);
+    expect(await challenges()).toBe(0);
+    expect(sent).toHaveLength(0);
+
+    const created = [];
+    for (const email of [known, address()]) {
+      created.push(
+        await post(
+          "/v1/member/register",
+          { community: w.communityId, name: "Ada Lovelace", email },
+          { use: blocked },
+        ),
+      );
+    }
+    expect(created.map((a) => a.status)).toEqual([204, 204]);
+    expect(await personsOf(w)).toHaveLength(1);
+
+    // The held work then runs, as the tracker would have run it.
+    for (const job of held.splice(0)) {
+      await withRequest({ requestId: REQUEST_ID }, job);
+    }
+    expect(await challenges()).toBe(1);
+    expect(sent.map((m) => m.to)).toEqual([known]);
+    expect(await personsOf(w)).toHaveLength(2);
+  });
+
+  it("start and register still answered 204 when their deferred work fails, and log the class only", async () => {
+    const w = await world("deferfail");
+    const email = address();
+    await contact(w, { email });
+    const held: DeferredJob[] = [];
+    const blocked = buildHandlers({
+      run: (job) => {
+        held.push(job);
+      },
+      drain: () => Promise.resolve(),
+      size: () => ({ running: 0, waiting: held.length }),
+    });
+    expect(
+      (await post("/v1/member/auth/start", { community: w.communityId, email }, { use: blocked }))
+        .status,
+    ).toBe(204);
+    expect(
+      (
+        await post(
+          "/v1/member/register",
+          { community: w.communityId, name: "Ada Lovelace", email: address() },
+          { use: blocked },
+        )
+      ).status,
+    ).toBe(204);
+    expect(held).toHaveLength(2);
+    logs.length = 0;
+    const [startJob, registerJob] = held;
+    // Start's deferred work reads the account through identity first.
+    failIdentityCall = 1;
+    try {
+      await withRequest({ requestId: REQUEST_ID }, () => startJob?.() ?? Promise.resolve());
+    } finally {
+      failIdentityCall = null;
+    }
+    failAppCalls = true;
+    try {
+      await withRequest({ requestId: REQUEST_ID }, () => registerJob?.() ?? Promise.resolve());
+    } finally {
+      failAppCalls = false;
+    }
+    expect(logs.find((l) => l.message === "member_start_failed")?.fields).toEqual({
+      errorClass: "RangeError",
+    });
+    expect(logs.find((l) => l.message === "member_register_failed")?.fields).toEqual({
+      errorClass: "RangeError",
+    });
   });
 
   it("start answers 204 at once even when the send never resolves", async () => {
