@@ -93,6 +93,26 @@ describe("mobile home public routes", () => {
     expect((await run(routes(), PUBLIC_APP_HOME, noAddress)).status).toBe(503);
   });
 
+  it("answers 503 before any read when the public base address is empty or not https", async () => {
+    for (const publicBaseUrl of ["", "http://files.example.test", "files.example.test"]) {
+      let reads = 0;
+      const map = routes({
+        publicBaseUrl,
+        checkout: () => {
+          reads += 1;
+          return Promise.reject(new Error("the database must not be reached"));
+        },
+      });
+      for (const pattern of [PUBLIC_APP_HOME, PUBLIC_APP_HOME_SCREEN]) {
+        const query = pattern === PUBLIC_APP_HOME ? "" : "&screen=events";
+        const res = await run(map, pattern, get(`${pattern}?community=${COMMUNITY}${query}`));
+        expect(res.status, `${publicBaseUrl} ${pattern}`).toBe(503);
+        expect(await res.json()).toEqual({ error: "unavailable" });
+      }
+      expect(reads, publicBaseUrl).toBe(0);
+    }
+  });
+
   it("answers 503 when the database fails, never an empty home", async () => {
     const res = await run(
       routes(),

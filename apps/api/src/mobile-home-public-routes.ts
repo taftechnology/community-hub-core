@@ -99,6 +99,10 @@ export function mobileHomePublicRoutes(deps: MobileHomePublicDeps): GateRoute[] 
     if (parsed === null) {
       return done(bare(400));
     }
+    // Fail closed: with no https base address a picture would be sent as a relative address.
+    if (!deps.publicBaseUrl.startsWith("https://")) {
+      return done(unavailable());
+    }
     const key = deps.config.limiterKey;
     const address = request.headers.get(CLIENT_IP_HEADER)?.trim();
     if (
