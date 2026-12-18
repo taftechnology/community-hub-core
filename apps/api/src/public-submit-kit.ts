@@ -260,6 +260,13 @@ export type PublicTargetInput<T> = {
   readonly origin: string | undefined;
   readonly entitlement: EntitlementKey;
   /**
+   * `write` (the default) is every public write: billing read-only refuses it and a present
+   * `Origin` must be one of the community's website addresses. `read` is a read that changes
+   * nothing and is not made from a browser page (the app): it skips those two steps and still asks
+   * the community, the entitlement, suspension and the target, in the same order.
+   */
+  readonly mode?: "write" | "read";
+  /**
    * Finds the route's own target (a form, an event) inside the community's transaction. It is given
    * the scope the transaction runs under: the community's, or the nil scope for an unknown one.
    */
@@ -339,22 +346,25 @@ export async function resolvePublicTarget<T>(
   );
   record("entitlement");
 
+  const readMode = input.mode === "read";
   let readOnly = false;
-  await counting("platform", async (sql) => {
-    try {
-      await ports.assertWritable(sql, scope.orgId, deps.now());
-    } catch (error) {
-      if (
-        error instanceof BillingReadOnly ||
-        (error instanceof Error && error.name === "BillingReadOnly")
-      ) {
-        readOnly = true;
-        return;
+  if (!readMode) {
+    await counting("platform", async (sql) => {
+      try {
+        await ports.assertWritable(sql, scope.orgId, deps.now());
+      } catch (error) {
+        if (
+          error instanceof BillingReadOnly ||
+          (error instanceof Error && error.name === "BillingReadOnly")
+        ) {
+          readOnly = true;
+          return;
+        }
+        throw error;
       }
-      throw error;
-    }
-  });
-  record("read_only");
+    });
+    record("read_only");
+  }
 
   const suspended = await counting("platform", (sql) => ports.isSuspended(sql, scope));
   record("suspended");
@@ -364,8 +374,10 @@ export async function resolvePublicTarget<T>(
       const tx = counted(rawTx, tick);
       // Always asked, with an empty address when the request had no `Origin`; the answer is used
       // only when it had one.
-      const originAllowed = await ports.originAllowed(tx, input.origin ?? "");
-      record("origin");
+      const originAllowed = readMode ? true : await ports.originAllowed(tx, input.origin ?? "");
+      if (!readMode) {
+        record("origin");
+      }
       const target = await input.find(tx, scope);
       record("target");
       return { originAllowed, target };

@@ -113,6 +113,37 @@ function formIdsOf(tiles: unknown): Map<string, string> {
   return found;
 }
 
+/** The home as the app reads it, inside a transaction the caller already holds for the scope. */
+export async function readPublicHomeIn(
+  tx: AppTransaction,
+  scope: HomeScope,
+  context: { readonly publicBaseUrl: string; readonly note?: (n: ProjectionNote) => void },
+) {
+  const home = await getHome(tx, scope);
+  const posts = await listPublicPosts(tx, scope);
+  const contact = await readAppContact(tx, scope);
+  return projectHome(home, posts, {
+    publicBaseUrl: context.publicBaseUrl,
+    fallbackLogoKey: contact.logoPublicKey,
+    ...(context.note === undefined ? {} : { note: context.note }),
+  });
+}
+
+/** One custom screen as the app reads it; null for a screen the app does not serve. */
+export async function readPublicScreenIn(
+  tx: AppTransaction,
+  scope: HomeScope,
+  key: string,
+  context: { readonly note?: (n: ProjectionNote) => void } = {},
+) {
+  const home = await getHome(tx, scope);
+  const published = new Map(
+    (await listPublishedFormsIn(tx)).map((form) => [form.id, { id: form.id, slug: form.slug }]),
+  );
+  const contact = await readAppContact(tx, scope);
+  return projectScreen(home?.tiles ?? defaultTiles(), key, published, contact, context.note);
+}
+
 export function createMobileHomeService(deps: MobileHomeServiceDeps) {
   const { sql, files } = deps;
   const now = deps.now ?? (() => new Date());
@@ -449,16 +480,7 @@ export function createMobileHomeService(deps: MobileHomeServiceDeps) {
     scope: HomeScope,
     context: { readonly publicBaseUrl: string; readonly note?: (n: ProjectionNote) => void },
   ) {
-    return withAppTransaction(sql, scope, async (tx) => {
-      const home = await getHome(tx, scope);
-      const posts = await listPublicPosts(tx, scope);
-      const contact = await contactOf(tx, scope);
-      return projectHome(home, posts, {
-        publicBaseUrl: context.publicBaseUrl,
-        fallbackLogoKey: contact.logoPublicKey,
-        ...(context.note === undefined ? {} : { note: context.note }),
-      });
-    });
+    return withAppTransaction(sql, scope, (tx) => readPublicHomeIn(tx, scope, context));
   }
 
   async function readPublicScreen(
@@ -466,14 +488,7 @@ export function createMobileHomeService(deps: MobileHomeServiceDeps) {
     key: string,
     context: { readonly note?: (n: ProjectionNote) => void } = {},
   ) {
-    return withAppTransaction(sql, scope, async (tx) => {
-      const home = await getHome(tx, scope);
-      const published = new Map(
-        (await listPublishedFormsIn(tx)).map((form) => [form.id, { id: form.id, slug: form.slug }]),
-      );
-      const contact = await contactOf(tx, scope);
-      return projectScreen(home?.tiles ?? defaultTiles(), key, published, contact, context.note);
-    });
+    return withAppTransaction(sql, scope, (tx) => readPublicScreenIn(tx, scope, key, context));
   }
 
   return {

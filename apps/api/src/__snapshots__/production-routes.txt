@@ -161,6 +161,8 @@ GET /v1/public/giving/checkouts/{session_id} tenant exempt
 POST /v1/webhooks/giving/stripe tenant exempt
 GET /v1/public/forms/schema tenant exempt
 POST /v1/public/forms/submissions tenant exempt
+GET /v1/public/app-home tenant exempt
+GET /v1/public/app-home/screen tenant exempt
 POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt

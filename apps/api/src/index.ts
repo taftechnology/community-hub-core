@@ -46,6 +46,7 @@ import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { communityInfoRoutes, type CommunityInfoRouteDeps } from "./community-info-routes.js";
 import { mobileHomeRoutes, type MobileHomeRouteDeps } from "./mobile-home-routes.js";
+import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home-public-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
@@ -311,6 +312,7 @@ export type BoundServices = {
   /** What every public write route needs: the secrets, read once, and Cloudflare's check. */
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
   formsPublic: FormsPublicDeps;
+  mobileHomePublic: MobileHomePublicDeps;
   appDirectory: AppDirectoryRouteDeps;
   eventsPublic: EventsPublicDeps;
   forms: FormsRouteDeps;
@@ -1102,6 +1104,25 @@ export function bindServices(
         },
       }),
     },
+    mobileHomePublic: {
+      checkout: shared.checkout as MobileHomePublicDeps["checkout"],
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: { errorClass: string }) => {
+        logger.info(message, fields);
+      },
+      config: { limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
+      limiter: (sql) =>
+        createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      note: (note) => {
+        logger.info("mobile_home_projection_note", { errorCode: note });
+      },
+    },
     givingCheckout: {
       checkout: shared.checkout,
       now: shared.now,
@@ -1336,6 +1357,7 @@ export function buildRoutes(
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
+    ...mobileHomePublicRoutes(bound.mobileHomePublic),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),

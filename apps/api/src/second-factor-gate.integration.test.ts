@@ -208,6 +208,9 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /v1/apps/info",
   "GET /v1/apps/communities",
   "GET /api/v1/communities",
+  // The Parish Hub app's home reads: no sign-in, public content only (spec 2026-12-17-mobile-home).
+  "GET /v1/public/app-home",
+  "GET /v1/public/app-home/screen",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([
