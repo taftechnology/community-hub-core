@@ -314,12 +314,17 @@ export type MobileHomeSaveResponse = z.infer<typeof mobileHomeSaveResponse>;
 
 /**
  * 400: each invalid field, named by its path (for example `tiles.2.title`), with a fixed message
- * that holds no value. `error` is `invalid` for a field, `picture_required`, `contact_title_required`
+ * that holds no value. `error` is `validation_failed` for a field, `picture_required`, `contact_title_required`
  * or `form_not_found` for the three named refusals.
  */
 export const mobileHomeFieldErrors = z
   .object({
-    error: z.enum(["invalid", "picture_required", "contact_title_required", "form_not_found"]),
+    error: z.enum([
+      "validation_failed",
+      "picture_required",
+      "contact_title_required",
+      "form_not_found",
+    ]),
     fields: z.record(z.string(), z.string()),
   })
   .strict();

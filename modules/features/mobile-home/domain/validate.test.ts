@@ -326,6 +326,13 @@ describe("validateNavigation", () => {
   it("refuses duplicate keys", () => {
     expect(validateNavigation([nav(), nav()]).ok).toBe(false);
   });
+
+  it("names an ordinary field refusal validation_failed", () => {
+    expect(validateNavigation([nav({ label: " " })])).toMatchObject({
+      ok: false,
+      code: "validation_failed",
+    });
+  });
 });
 
 describe("validatePost", () => {

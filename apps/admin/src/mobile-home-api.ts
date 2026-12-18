@@ -17,7 +17,8 @@ export type MobileOutcome<T> =
   | { readonly kind: "ok"; readonly data: T }
   | {
       readonly kind: "invalid";
-      readonly error: "invalid" | "picture_required" | "contact_title_required" | "form_not_found";
+      readonly error:
+        "validation_failed" | "picture_required" | "contact_title_required" | "form_not_found";
       readonly fields: Readonly<Record<string, string>>;
     }
   | { readonly kind: "conflict" }

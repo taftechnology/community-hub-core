@@ -292,7 +292,7 @@ export function mobileHomeRoutes(deps: MobileHomeRouteDeps): GateRoute[] {
           return fieldErrors(
             error.refusal === "picture_required" || error.refusal === "contact_title_required"
               ? error.refusal
-              : "invalid",
+              : "validation_failed",
             error.fields,
           );
         default:
@@ -306,7 +306,7 @@ export function mobileHomeRoutes(deps: MobileHomeRouteDeps): GateRoute[] {
       if (error.code === "store_failed") {
         return failure(502, "files_failed");
       }
-      return fieldErrors("invalid", { picture: PICTURE_REFUSED });
+      return fieldErrors("validation_failed", { picture: PICTURE_REFUSED });
     }
     return empty(500);
   }

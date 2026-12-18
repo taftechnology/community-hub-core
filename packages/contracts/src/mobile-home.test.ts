@@ -229,10 +229,11 @@ describe("mobile home contracts", () => {
     expect(mobileHomeConflict.safeParse({ error: "version_conflict" }).success).toBe(true);
     expect(
       mobileHomeFieldErrors.safeParse({
-        error: "invalid",
+        error: "validation_failed",
         fields: { "tiles.0.title": "Enter a title" },
       }).success,
     ).toBe(true);
     expect(mobileHomeFieldErrors.safeParse({ error: "nope", fields: {} }).success).toBe(false);
+    expect(mobileHomeFieldErrors.safeParse({ error: "invalid", fields: {} }).success).toBe(false);
   });
 });

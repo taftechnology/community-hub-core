@@ -19,7 +19,7 @@ import { CONTACT_KEY, DEFAULT_WELCOME } from "./defaults.js";
 /** A refusal names each invalid field by its path, with a fixed message that holds no value. */
 export type FieldErrors = Record<string, string>;
 
-export type RefusalCode = "invalid" | "picture_required" | "contact_title_required";
+export type RefusalCode = "validation_failed" | "picture_required" | "contact_title_required";
 
 export type Checked<T> =
   | { readonly ok: true; readonly value: T }
@@ -31,7 +31,7 @@ const ID_RE = /^[A-Za-z0-9_-]{1,80}$/;
 export const CONTACT_TITLE_MESSAGE =
   "Keep the word Contact in this title so the app shows call and email buttons";
 
-function failure<T>(errors: FieldErrors, code: RefusalCode = "invalid"): Checked<T> {
+function failure<T>(errors: FieldErrors, code: RefusalCode = "validation_failed"): Checked<T> {
   return { ok: false, code, errors };
 }
 
@@ -302,7 +302,7 @@ export function validateTiles(tiles: readonly MobileTile[]): Checked<MobileTile[
   if (Object.keys(errors).length > 0) {
     // A title that lost its word is its own refusal only when nothing else is wrong.
     const onlyContact = contactTitle && Object.keys(errors).length === 1;
-    return failure(errors, onlyContact ? "contact_title_required" : "invalid");
+    return failure(errors, onlyContact ? "contact_title_required" : "validation_failed");
   }
   return { ok: true, value };
 }

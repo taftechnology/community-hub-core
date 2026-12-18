@@ -237,7 +237,7 @@ describe("Screens tab", () => {
   it("lists server problems against their screen and keeps the edits", async () => {
     api.saveMobileHome.mockResolvedValue({
       kind: "invalid",
-      error: "invalid",
+      error: "validation_failed",
       fields: { "tiles.0.title": "Use 60 characters or fewer" },
     });
     setup();

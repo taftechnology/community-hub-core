@@ -106,7 +106,7 @@ describe("Navigation tab", () => {
   it("lists server problems, a conflict and a failed save", async () => {
     api.saveMobileHome.mockResolvedValueOnce({
       kind: "invalid",
-      error: "invalid",
+      error: "validation_failed",
       fields: { "navigation.0.label": "Use 20 characters or fewer" },
     });
     const { props } = setup();

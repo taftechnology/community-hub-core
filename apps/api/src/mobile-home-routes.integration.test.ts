@@ -519,7 +519,7 @@ describe("mobile home routes integration tests (real DB, in-memory file store)",
     const text = await res.text();
     expect(text).not.toContain("SENTINEL");
     const parsed = mobileHomeFieldErrors.parse(JSON.parse(text));
-    expect(parsed.error).toBe("invalid");
+    expect(parsed.error).toBe("validation_failed");
     expect(Object.keys(parsed.fields).sort()).toEqual([
       "navigation.0.action",
       "navigation.0.icon",

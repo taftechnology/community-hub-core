@@ -143,7 +143,7 @@ describe("Mobile app page, shell and Latest Updates", () => {
     loaded();
     api.saveMobileHome.mockResolvedValue({
       kind: "invalid",
-      error: "invalid",
+      error: "validation_failed",
       fields: { "welcome.title": "Use 80 characters or fewer" },
     });
     renderPage();
@@ -330,7 +330,7 @@ describe("Mobile app page, shell and Latest Updates", () => {
       loaded();
       api.createMobilePost.mockResolvedValueOnce({
         kind: "invalid",
-        error: "invalid",
+        error: "validation_failed",
         fields: { title: "Enter a title" },
       });
       renderPage();
