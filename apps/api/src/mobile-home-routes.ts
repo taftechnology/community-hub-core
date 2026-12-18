@@ -187,8 +187,21 @@ export function mobileHomeRoutes(deps: MobileHomeRouteDeps): GateRoute[] {
     if (!supportInScope(caller, scope)) {
       return empty(404);
     }
+    // The permission comes first, so a caller without it gets the same answer whatever the
+    // community's plan. Only a permitted caller is told the plan lacks the app.
+    const allowed = await deps.checkout("app", (sql) =>
+      withAppTransaction(sql, scope, async (tx) => {
+        const held = await holds(tx, caller, MANAGE);
+        if (!held) {
+          await auditDenied(tx, caller, scope, { action: DENIED, purpose: DENIED });
+        }
+        return held;
+      }),
+    );
+    if (!allowed) {
+      return refusal(caller);
+    }
     const guardDeps = { checkout: deps.checkout, now: deps.now, guardLog: deps.guardLog };
-    // The plan is checked before the permission: a community without the app has no page to deny.
     if (!(await checkEntitlement(guardDeps, scope, ENTITLEMENT))) {
       return failure(403, "entitlement_missing");
     }
@@ -247,19 +260,9 @@ export function mobileHomeRoutes(deps: MobileHomeRouteDeps): GateRoute[] {
       return finish(request, scope);
     }
     try {
-      const response = await deps.checkout("app", async (sql) => {
-        const allowed = await withAppTransaction(sql, scope, async (tx) => {
-          const held = await holds(tx, caller, MANAGE);
-          if (!held) {
-            await auditDenied(tx, caller, scope, { action: DENIED, purpose: DENIED });
-          }
-          return held;
-        });
-        if (!allowed) {
-          return refusal(caller);
-        }
-        return work({ body: parsed.data, caller, scope, sql, ports: build(sql) });
-      });
+      const response = await deps.checkout("app", (sql) =>
+        work({ body: parsed.data, caller, scope, sql, ports: build(sql) }),
+      );
       return finish(request, response);
     } catch (error) {
       return finish(request, mapError(error));

@@ -417,6 +417,20 @@ describe("mobile home routes integration tests (real DB, in-memory file store)",
     expect(rows).toHaveLength(0);
   });
 
+  it("gives a caller without the permission the same answer whatever the community's plan", async () => {
+    for (const [path, build] of ALL_ROUTES) {
+      const entitled = await post(`${BASE}/${path}`, build(slugA), tokenNoGrant);
+      const unentitled = await post(`${BASE}/${path}`, build(slugNo), tokenNoGrant);
+      expect(unentitled.status, path).toBe(entitled.status);
+      expect(await unentitled.text(), path).toBe(await entitled.text());
+      // An owner elsewhere holds nothing here, so a community without the plan reveals nothing either.
+      const elsewhere = await post(`${BASE}/${path}`, build(slugNo), tokenB);
+      const elsewhereEntitled = await post(`${BASE}/${path}`, build(slugA), tokenB);
+      expect(elsewhere.status, path).toBe(elsewhereEntitled.status);
+      expect(await elsewhere.text(), path).toBe(await elsewhereEntitled.text());
+    }
+  });
+
   it("answers 404 for another API hostname, 415 for a wrong content type and 400 for a bad body", async () => {
     const wrongHost = await fetch(`http://127.0.0.1:${PORT}${BASE}/get`, {
       method: "POST",
