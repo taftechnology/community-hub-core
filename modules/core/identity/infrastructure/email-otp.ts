@@ -83,6 +83,51 @@ export async function startEmailOtp(
   }
 }
 
+export type ConsumeOtpInput = {
+  emailBidx: Uint8Array;
+  codeHash: Uint8Array;
+  purpose: OtpPurpose | "member_sign_in";
+  /** The community a `member_sign_in` code is bound to; null for every other purpose. */
+  communityId: string | null;
+  now: Date;
+};
+
+/**
+ * Checks one code against the live challenge for the address, purpose and community. A match uses
+ * the code up. A mismatch counts as one try, and the fifth uses the code up. The purpose and the
+ * community are always part of the match, so a code never works for another purpose or community.
+ */
+export async function consumeOtp(sql: Sql, input: ConsumeOtpInput): Promise<boolean> {
+  const now = input.now.toISOString();
+  const decided = await sql<{ matched: boolean }[]>`
+    update identity.otp_challenges
+    set
+      attempts = case
+        when code_hash = ${input.codeHash} then attempts
+        else attempts + 1
+      end,
+      consumed_at = case
+        when code_hash = ${input.codeHash} then ${now}::timestamptz
+        when attempts + 1 >= 5 then ${now}::timestamptz
+        else consumed_at
+      end
+    where id = (
+      select id
+      from identity.otp_challenges
+      where email_bidx = ${input.emailBidx}
+        and purpose = ${input.purpose}
+        and community_id is not distinct from ${input.communityId}::uuid
+        and consumed_at is null
+        and expires_at >= ${now}::timestamptz
+        and attempts < 5
+      limit 1
+      for update
+    )
+    returning (code_hash = ${input.codeHash}) as matched
+  `;
+  return decided[0]?.matched === true;
+}
+
 export async function verifyEmailOtp(
   sql: Sql,
   kms: KmsPort,
@@ -104,33 +149,14 @@ export async function verifyEmailOtp(
   const keys = await deriveIdentityEmailKeys(sql, kms, keyArn);
   const emailBidx = await emailBlindIndex(keys.bidx, email);
   const codeHash = await hmac(keys.bidx, "identity.otp", new TextEncoder().encode(input.code));
-  const now = input.now.toISOString();
-  const decided = await sql<{ matched: boolean }[]>`
-    update identity.otp_challenges
-    set
-      attempts = case
-        when code_hash = ${codeHash} then attempts
-        else attempts + 1
-      end,
-      consumed_at = case
-        when code_hash = ${codeHash} then ${now}::timestamptz
-        when attempts + 1 >= 5 then ${now}::timestamptz
-        else consumed_at
-      end
-    where id = (
-      select id
-      from identity.otp_challenges
-      where email_bidx = ${emailBidx}
-        and purpose = 'sign_in'
-        and consumed_at is null
-        and expires_at >= ${now}::timestamptz
-        and attempts < 5
-      limit 1
-      for update
-    )
-    returning (code_hash = ${codeHash}) as matched
-  `;
-  if (decided[0]?.matched !== true) {
+  const matched = await consumeOtp(sql, {
+    emailBidx,
+    codeHash,
+    purpose: "sign_in",
+    communityId: null,
+    now: input.now,
+  });
+  if (!matched) {
     return null;
   }
   const { userId } = await findOrCreateUserByKeys(sql, keys, email, emailBidx);

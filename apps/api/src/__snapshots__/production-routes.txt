@@ -34,6 +34,7 @@ POST /v1/access/user-links tenant write
 POST /v1/access/user-links/delete tenant write
 POST /v1/access/second-factor/reset tenant read
 POST /v1/access/users/setup-code tenant read
+POST /v1/access/members/app-status tenant read
 POST /v1/access/members/deactivate tenant read
 POST /v1/access/members/reactivate tenant write
 POST /v1/access/members/remove tenant read
@@ -163,6 +164,10 @@ GET /v1/public/forms/schema tenant exempt
 POST /v1/public/forms/submissions tenant exempt
 GET /v1/public/app-home tenant exempt
 GET /v1/public/app-home/screen tenant exempt
+POST /v1/member/auth/start tenant exempt
+POST /v1/member/auth/verify tenant exempt
+POST /v1/member/register tenant exempt
+POST /v1/member/account/delete tenant exempt
 POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt

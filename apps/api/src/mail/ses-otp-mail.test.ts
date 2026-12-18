@@ -314,4 +314,36 @@ describe("createSesOtpMail", () => {
     expect(Object.keys(simple?.Body ?? {})).toEqual(["Text"]);
     expect(infoCalls).toEqual([{ operation: "send_email", outcome: "ok" }]);
   });
+
+  it("sends a member code with the Site Title, in plain text, with no link and no ignore-line change", async () => {
+    const commands: SendEmailCommand[] = [];
+    const client: SesClientLike = {
+      send: vi.fn(async (command) => {
+        commands.push(command);
+        return { MessageId: "msg-member" };
+      }),
+    };
+    const mail = createSesOtpMail({
+      client: () => client,
+      from,
+      configurationSet,
+      info: () => undefined,
+    });
+
+    await mail.send({
+      to,
+      code: "123456",
+      purpose: "member_sign_in",
+      siteTitle: "St Synthetic Parish",
+    });
+
+    const message = commands[0]?.input.Content?.Simple;
+    expect(message?.Subject?.Data).toBe("Your Parish Hub sign-in code");
+    const body = message?.Body?.Text?.Data ?? "";
+    expect(message?.Body?.Html).toBeUndefined();
+    expect(body).toContain("123456");
+    expect(body).toContain("St Synthetic Parish");
+    expect(body).toContain("If you didn't ask for this code, you can ignore this email.");
+    expect(body).not.toMatch(/https?:|www\./i);
+  });
 });

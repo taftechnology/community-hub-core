@@ -8,7 +8,9 @@ import {
   listCommunitiesBody,
   listGrantsBody,
   listUsersBody,
+  appMemberBody,
   memberActionBody,
+  memberStatusBody,
   revokeGrantBody,
   secondFactorResetRequest,
   unlinkUserBody,
@@ -19,6 +21,7 @@ import {
 import {
   AccessError,
   authoriseMemberRemoval,
+  readAppMember,
   authoriseSecondFactorReset,
   communityLabel,
   createCustomRole,
@@ -56,6 +59,7 @@ import {
 import {
   consumeFreshFactor,
   deleteSetupCode,
+  endMemberSessions,
   formatSetupCode,
   issueSetupCode,
   lastSignIns,
@@ -594,6 +598,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
   }
 
   type ScopedTargetContext = {
+    fromApp: boolean;
     scope: Scope;
     actorUserId: string;
     token: string;
@@ -646,9 +651,12 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     request: Request,
     context: RouteContext,
     schema: {
-      safeParse(
-        data: unknown,
-      ): { success: true; data: { communitySlug: string; userId: string } } | { success: false };
+      safeParse(data: unknown):
+        | {
+            success: true;
+            data: { communitySlug: string; userId: string; fromApp?: boolean | undefined };
+          }
+        | { success: false };
     },
   ): Promise<ScopedTargetContext | Response> {
     const hidden = foreignHost(request);
@@ -677,6 +685,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     // One spelling of the id from here on: the identity locks, the sorted lock order and the
     // notice all read it.
     return {
+      fromApp: body.fromApp === true,
       scope,
       actorUserId: actor.userId,
       token,
@@ -968,7 +977,7 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
     status: MemberStatus,
   ): Promise<Response> {
     try {
-      const resolved = await resolveScopedTarget(request, context, memberActionBody);
+      const resolved = await resolveScopedTarget(request, context, memberStatusBody);
       if (resolved instanceof Response) {
         return resolved;
       }
@@ -978,8 +987,29 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           userId: resolved.targetUserId,
           status,
           actorUserId: resolved.actorUserId,
+          fromApp: resolved.fromApp,
         }),
       );
+      // A Block from Contact Details ends the account's member sessions in the blocking
+      // organisation, after the status commits. The status is per organisation, so another
+      // organisation's sessions stay. The per-call re-check already refuses the token; this ends
+      // the rows. A failure here is logged and does not undo the Block, which has committed.
+      if (!(outcome instanceof AccessError) && status === "deactivated" && resolved.fromApp) {
+        try {
+          await deps.checkout("identity", (sql) =>
+            endMemberSessions(sql, {
+              userId: resolved.targetUserId,
+              orgId: resolved.scope.orgId,
+              now: deps.now(),
+            }),
+          );
+        } catch (error) {
+          deps.log("member_sessions_end_failed", {
+            accountId: resolved.targetUserId,
+            errorClass: errorClassFor(error),
+          });
+        }
+      }
       return noStore(finish(outcome, () => Response.json({})));
     } catch (error) {
       deps.log("request", {
@@ -1781,6 +1811,49 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
       surface: "tenant",
       billing: "read",
       handle: (request, context) => issueUserSetupCode(request, context),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/access/members/app-status",
+      surface: "tenant",
+      billing: "read",
+      handle: async (request, context) => {
+        try {
+          const hidden = foreignHost(request);
+          if (hidden !== undefined) {
+            return noStore(hidden);
+          }
+          const body = await parse(request, appMemberBody);
+          if (body === undefined) {
+            return noStore(empty(400));
+          }
+          const actor = await sessionUser(request);
+          if (actor instanceof Response) {
+            return noStore(actor);
+          }
+          const scope = await communityScope(body.communitySlug, context, actor.userId);
+          if (scope === null) {
+            return noStore(empty(403));
+          }
+          if (scope instanceof Response) {
+            return noStore(scope);
+          }
+          const app = await deps.checkout("app", (sql) =>
+            withAppTransaction(sql, scope, (tx) =>
+              readAppMember(tx, { actorUserId: actor.userId, personId: body.personId }),
+            ),
+          );
+          return noStore(Response.json({ app }));
+        } catch (error) {
+          deps.log("request", {
+            path: new URL(request.url).pathname,
+            status: 500,
+            requestId: getRequestContext().requestId,
+            errorClass: errorClassFor(error),
+          });
+          return noStore(empty(500));
+        }
+      },
     },
     {
       method: "POST",

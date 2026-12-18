@@ -1,0 +1,1056 @@
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { createLocalKmsPort } from "@community-hub/crypto/testing";
+import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
+import {
+  createPlaintextAppSql,
+  createPlaintextDirectSql,
+  createPlaintextIdentitySql,
+  createPlaintextPlatformSql,
+} from "@community-hub/db/plaintext";
+import { assignPlan, upsertPlan } from "@community-hub/entitlements";
+import { createFormsRateLimiter } from "@community-hub/forms";
+import { withRequest } from "@community-hub/kernel";
+import { bootstrapOwner, grantRole } from "@community-hub/access";
+import { closedAccountAddress, startMemberSignIn } from "@community-hub/identity";
+import {
+  createHousehold,
+  createPerson,
+  hidePerson,
+  openCommunityKeySession,
+} from "@community-hub/people";
+import { suspendCommunity } from "@community-hub/tenancy";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import { createDeferredTracker, type DeferredJob, type DeferredTracker } from "./deferred.js";
+import { memberRoutes, splitAtLastSpace } from "./member-routes.js";
+import { API_HOSTNAME, CLOCK, IP_SENTINEL } from "./test-support/forms-public-harness.js";
+
+// Task 4 of the member sign-in plan: start, verify and register through the real routes, over a real
+// database and a local KMS. Everything here is synthetic.
+
+const RUNTIME = path.resolve(
+  path.dirname(fileURLToPath(import.meta.url)),
+  "../../../packages/db/test/.runtime.json",
+);
+const KEY_ARN = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
+const REQUEST_ID = "88888888-8888-4888-8888-888888888888";
+
+type Runtime = {
+  productOnlyUrl: string;
+  passwords: { app: string; identity: string; platform: string };
+};
+const runtime = JSON.parse(readFileSync(RUNTIME, "utf8")) as Runtime;
+const roleUrl = (role: "app" | "identity" | "platform") =>
+  `postgres://${role}:${encodeURIComponent(runtime.passwords[role])}@127.0.0.1:5432/hub_product_only`;
+
+type World = { orgId: string; communityId: string };
+type Sent = { to: string; code: string; purpose: string; siteTitle?: string | undefined };
+
+describe("member start, verify and register routes, real database", { timeout: 120_000 }, () => {
+  const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+  const app = createPlaintextAppSql(roleUrl("app"));
+  const identity = createPlaintextIdentitySql(roleUrl("identity"));
+  const platform = createPlaintextPlatformSql(roleUrl("platform"));
+  const kms = createLocalKmsPort();
+  const sfx = newId().slice(-8);
+  const sent: Sent[] = [];
+  const logs: { message: string; fields: unknown }[] = [];
+  const checkouts: string[] = [];
+  const deferred = createDeferredTracker();
+  let mailMode: "ok" | "hang" | "fail" = "ok";
+  let accountMailMode: "ok" | "fail" = "ok";
+  const deleted: { to: string; siteTitle: string }[] = [];
+  let identityCalls = 0;
+  let failIdentityCall: number | null = null;
+  let failAppCalls = false;
+  let handlers: Map<string, (request: Request) => Promise<Response> | Response>;
+  let counter = 0;
+
+  async function world(label: string, entitled = true): Promise<World> {
+    const orgId = newId();
+    const communityId = newId();
+    const tag = `${label}-${sfx}`;
+    await platform.begin(async (tx) => {
+      await tx`
+        insert into platform.organisations (id, slug, region, kind)
+        values (${orgId}::uuid, ${`mr-${tag}`}, 'au', 'implicit')
+      `;
+      await tx`
+        insert into platform.communities (id, organisation_id, slug, region)
+        values (${communityId}::uuid, ${orgId}::uuid, ${`mr-${tag}`}, 'au')
+      `;
+    });
+    const planKey = `synth_mr_plan_${tag.replace(/-/g, "_")}`;
+    await upsertPlan(platform, {
+      key: planKey,
+      entitlements: entitled ? [{ key: "mobile.listing", limit: null }] : [],
+    });
+    await assignPlan(platform, { organisationId: orgId, planKey, now: CLOCK });
+    await platform`
+      insert into platform.billing_accounts (organisation_id, mode, stripe_customer_id, stripe_subscription_id, stripe_status)
+      values (${orgId}::uuid, 'self_serve', ${`cus_${tag}`}, ${`sub_${tag}`}, 'active')
+    `;
+    return { orgId, communityId };
+  }
+
+  async function contact(
+    w: World,
+    options: { email: string; phone?: string | null; hidden?: boolean },
+  ): Promise<string> {
+    return withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        const made = await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: true,
+          householdId: null,
+          dateOfBirth: null,
+          givenName: "Pat",
+          familyName: "Parishioner",
+          email: options.email,
+          phone: options.phone ?? null,
+          actorUserId: null,
+          source: "manual",
+        });
+        if (options.hidden === true) {
+          await hidePerson(tx, { personId: made.personId, actorUserId: newId() });
+        }
+        return made.personId;
+      }),
+    );
+  }
+
+  function address(): string {
+    counter += 1;
+    return `mr.${counter}.${sfx}@example.test`;
+  }
+
+  async function post(
+    pattern: string,
+    body: unknown,
+    options: {
+      headers?: Record<string, string>;
+      host?: string;
+      use?: typeof handlers;
+    } = {},
+  ): Promise<{ status: number; headers: Headers; json: Record<string, unknown> | null }> {
+    identityCalls = 0;
+    const handle = (options.use ?? handlers).get(pattern);
+    if (handle === undefined) {
+      throw new Error(`no route ${pattern}`);
+    }
+    const response = await withRequest({ requestId: REQUEST_ID }, () =>
+      Promise.resolve(
+        handle(
+          new Request(`http://127.0.0.1${pattern}`, {
+            method: "POST",
+            headers: {
+              "content-type": "application/json",
+              "x-community-hub-hostname": options.host ?? API_HOSTNAME,
+              "x-community-hub-client-ip": IP_SENTINEL,
+              ...options.headers,
+            },
+            body: JSON.stringify(body),
+          }),
+        ),
+      ),
+    );
+    const text = await response.text();
+    return {
+      status: response.status,
+      headers: response.headers,
+      json: text === "" ? null : (JSON.parse(text) as Record<string, unknown>),
+    };
+  }
+
+  const start = (w: World, email: string) =>
+    post("/v1/member/auth/start", { community: w.communityId, email });
+  const verify = (w: World, email: string, code: string) =>
+    post("/v1/member/auth/verify", { community: w.communityId, email, code });
+  // The contact is saved after the answer, so the helper waits for the deferred work to settle.
+  const register = async (w: World, body: Record<string, unknown>) => {
+    const answer = await post("/v1/member/register", { community: w.communityId, ...body });
+    await drain();
+    return answer;
+  };
+
+  async function codeFor(w: World, email: string): Promise<string> {
+    sent.length = 0;
+    expect((await start(w, email)).status).toBe(204);
+    await deferred.drain(2_000, (ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    const mail = sent.find((s) => s.to === email.toLowerCase());
+    expect(mail, "a code was sent").toBeDefined();
+    return mail!.code;
+  }
+
+  async function personsOf(
+    w: World,
+  ): Promise<
+    { given_name: string | null; family_name: string | null; source: string; deleted: boolean }[]
+  > {
+    return withAppTransaction(
+      direct,
+      w,
+      async (tx) =>
+        tx<
+          {
+            given_name: string | null;
+            family_name: string | null;
+            source: string;
+            deleted: boolean;
+          }[]
+        >`
+        select given_name, family_name, source, (deleted_at is not null) as deleted
+        from app.persons where org_id = ${w.orgId}::uuid order by created_at
+      `,
+    );
+  }
+
+  function buildHandlers(
+    tracker: DeferredTracker,
+  ): Map<string, (request: Request) => Promise<Response> | Response> {
+    const routes = memberRoutes({
+      checkout: async (role, run) => {
+        checkouts.push(role);
+        if (role === "app" && failAppCalls) {
+          throw new RangeError("synthetic app failure");
+        }
+        if (role === "identity") {
+          identityCalls += 1;
+          if (failIdentityCall === identityCalls) {
+            throw new RangeError("synthetic identity failure");
+          }
+        }
+        const db = role === "app" ? app : role === "identity" ? identity : platform;
+        return run(db as never);
+      },
+      kms: () => kms,
+      keyArn: KEY_ARN,
+      mail: {
+        send(message) {
+          if (mailMode === "hang") {
+            return new Promise<void>(() => undefined);
+          }
+          if (mailMode === "fail") {
+            return Promise.reject(new TypeError("synthetic send failure"));
+          }
+          sent.push({
+            to: message.to,
+            code: message.code,
+            purpose: message.purpose,
+            siteTitle: message.siteTitle,
+          });
+          return Promise.resolve();
+        },
+      },
+      accountMail: {
+        sendDeleted(message) {
+          if (accountMailMode === "fail") {
+            return Promise.reject(new TypeError("synthetic account mail failure"));
+          }
+          deleted.push(message);
+          return Promise.resolve();
+        },
+      },
+      now: () => new Date(),
+      apiHostname: API_HOSTNAME,
+      log: (message, fields) => {
+        logs.push({ message, fields });
+      },
+      report: (message, fields) => {
+        logs.push({ message, fields });
+      },
+      guardLog: (message, fields) => {
+        logs.push({ message, fields });
+      },
+      config: { limiterKey: new Uint8Array(32).fill(7) },
+      limiter: (sql) =>
+        createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: () => new Date(),
+        }),
+      deferred: tracker,
+    });
+    return new Map(routes.map((r) => [r.pattern, r.handle as never]));
+  }
+
+  beforeAll(async () => {
+    await applyProductMigrations(direct);
+    await direct`delete from identity.identity_keys`;
+    handlers = buildHandlers(deferred);
+  });
+
+  afterAll(async () => {
+    await app.end({ timeout: 1 });
+    await identity.end({ timeout: 1 });
+    await platform.end({ timeout: 1 });
+    await direct.end({ timeout: 1 });
+  });
+
+  it("splits a name at the last space", () => {
+    expect(splitAtLastSpace("Mary Ann Smith")).toEqual({ given: "Mary Ann", family: "Smith" });
+    expect(splitAtLastSpace("Ada Lovelace")).toEqual({ given: "Ada", family: "Lovelace" });
+    expect(splitAtLastSpace("Cher")).toEqual({ given: "Cher", family: "-" });
+  });
+
+  it("start answers 204 for a known and an unknown address, makes one code for the known one, and does the same reads", async () => {
+    const w = await world("start");
+    const known = address();
+    await contact(w, { email: known });
+    const unknown = address();
+
+    checkouts.length = 0;
+    sent.length = 0;
+    const a = await start(w, known);
+    await deferred.drain(2_000, (ms) => new Promise((r) => setTimeout(r, ms)));
+    const knownChecks = [...checkouts];
+
+    checkouts.length = 0;
+    const b = await start(w, unknown);
+    await deferred.drain(2_000, (ms) => new Promise((r) => setTimeout(r, ms)));
+    const unknownChecks = [...checkouts];
+
+    expect(a.status).toBe(204);
+    expect(b.status).toBe(204);
+    expect(a.headers.get("cache-control")).toBe("no-store");
+    expect(b.headers.get("cache-control")).toBe("no-store");
+    expect(knownChecks).toEqual(unknownChecks);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]?.to).toBe(known);
+    expect(sent[0]?.purpose).toBe("member_sign_in");
+    expect(sent[0]?.code).toMatch(/^\d{6}$/);
+    const challenges = await direct`
+      select count(*)::int as n from identity.otp_challenges
+      where community_id = ${w.communityId}::uuid and purpose = 'member_sign_in'
+    `;
+    expect(challenges[0]?.n).toBe(1);
+  });
+
+  it("start and register answer 204 before any deferred work runs, the same for a known and an unknown address", async () => {
+    const w = await world("held");
+    const known = address();
+    await contact(w, { email: known });
+    const unknown = address();
+    const held: DeferredJob[] = [];
+    const holding: DeferredTracker = {
+      run: (job) => {
+        held.push(job);
+      },
+      drain: () => Promise.resolve(),
+      size: () => ({ running: 0, waiting: held.length }),
+    };
+    const blocked = buildHandlers(holding);
+    const challenges = async () =>
+      (
+        await direct`
+          select count(*)::int as n from identity.otp_challenges
+          where community_id = ${w.communityId}::uuid and purpose = 'member_sign_in'
+        `
+      )[0]?.n;
+
+    sent.length = 0;
+    const answers = [];
+    for (const email of [known, unknown]) {
+      answers.push(
+        await post("/v1/member/auth/start", { community: w.communityId, email }, { use: blocked }),
+      );
+    }
+    // Both answered, the same, and nothing was stored or sent yet.
+    expect(answers.map((a) => a.status)).toEqual([204, 204]);
+    expect(answers.map((a) => a.headers.get("cache-control"))).toEqual(["no-store", "no-store"]);
+    expect(await challenges()).toBe(0);
+    expect(sent).toHaveLength(0);
+
+    const created = [];
+    for (const email of [known, address()]) {
+      created.push(
+        await post(
+          "/v1/member/register",
+          { community: w.communityId, name: "Ada Lovelace", email },
+          { use: blocked },
+        ),
+      );
+    }
+    expect(created.map((a) => a.status)).toEqual([204, 204]);
+    expect(await personsOf(w)).toHaveLength(1);
+
+    // The held work then runs, as the tracker would have run it.
+    for (const job of held.splice(0)) {
+      await withRequest({ requestId: REQUEST_ID }, job);
+    }
+    expect(await challenges()).toBe(1);
+    expect(sent.map((m) => m.to)).toEqual([known]);
+    expect(await personsOf(w)).toHaveLength(2);
+  });
+
+  it("start and register still answered 204 when their deferred work fails, and log the class only", async () => {
+    const w = await world("deferfail");
+    const email = address();
+    await contact(w, { email });
+    const held: DeferredJob[] = [];
+    const blocked = buildHandlers({
+      run: (job) => {
+        held.push(job);
+      },
+      drain: () => Promise.resolve(),
+      size: () => ({ running: 0, waiting: held.length }),
+    });
+    expect(
+      (await post("/v1/member/auth/start", { community: w.communityId, email }, { use: blocked }))
+        .status,
+    ).toBe(204);
+    expect(
+      (
+        await post(
+          "/v1/member/register",
+          { community: w.communityId, name: "Ada Lovelace", email: address() },
+          { use: blocked },
+        )
+      ).status,
+    ).toBe(204);
+    expect(held).toHaveLength(2);
+    logs.length = 0;
+    const [startJob, registerJob] = held;
+    // Start's deferred work reads the account through identity first.
+    failIdentityCall = 1;
+    try {
+      await withRequest({ requestId: REQUEST_ID }, () => startJob?.() ?? Promise.resolve());
+    } finally {
+      failIdentityCall = null;
+    }
+    failAppCalls = true;
+    try {
+      await withRequest({ requestId: REQUEST_ID }, () => registerJob?.() ?? Promise.resolve());
+    } finally {
+      failAppCalls = false;
+    }
+    expect(logs.find((l) => l.message === "member_start_failed")?.fields).toEqual({
+      errorClass: "RangeError",
+    });
+    expect(logs.find((l) => l.message === "member_register_failed")?.fields).toEqual({
+      errorClass: "RangeError",
+    });
+  });
+
+  it("start answers 204 at once even when the send never resolves", async () => {
+    const w = await world("hang");
+    const email = address();
+    await contact(w, { email });
+    mailMode = "hang";
+    try {
+      const answered = await Promise.race([
+        start(w, email).then((r) => r.status),
+        new Promise<string>((resolve) => setTimeout(() => resolve("timed out"), 5_000)),
+      ]);
+      expect(answered).toBe(204);
+    } finally {
+      mailMode = "ok";
+    }
+  });
+
+  it("start answers 204 when the send fails and logs the class only", async () => {
+    const w = await world("fail");
+    const email = address();
+    await contact(w, { email });
+    mailMode = "fail";
+    logs.length = 0;
+    try {
+      expect((await start(w, email)).status).toBe(204);
+      await deferred.drain(2_000, (ms) => new Promise((r) => setTimeout(r, ms)));
+    } finally {
+      mailMode = "ok";
+    }
+    const failed = logs.find((l) => l.message === "member_send_failed");
+    expect(failed?.fields).toEqual({ errorClass: "TypeError" });
+  });
+
+  it("verify answers 400 for a code that is not six digits, and that is not a try", async () => {
+    const w = await world("six");
+    const email = address();
+    await contact(w, { email });
+    const code = await codeFor(w, email);
+    for (const bad of ["12345", "1234567", "abcdef", "12 456"]) {
+      expect((await verify(w, email, bad)).status, bad).toBe(400);
+    }
+    const tries = await direct`
+      select coalesce(sum(attempts), 0)::int as n from identity.otp_challenges
+      where community_id = ${w.communityId}::uuid
+    `;
+    expect(tries[0]?.n).toBe(0);
+    expect((await verify(w, email, code)).status).toBe(200);
+  });
+
+  it("verify answers 422 code_invalid for a wrong code and for an address with no code", async () => {
+    const w = await world("wrong");
+    const email = address();
+    await contact(w, { email });
+    const code = await codeFor(w, email);
+    const wrong = code === "000000" ? "111111" : "000000";
+    const a = await verify(w, email, wrong);
+    expect(a.status).toBe(422);
+    expect(a.json).toEqual({ error: "code_invalid" });
+    const b = await verify(w, address(), "123456");
+    expect(b.status).toBe(422);
+    expect(b.json).toEqual({ error: "code_invalid" });
+  });
+
+  it("verify signs a known parishioner in: token, name, normalised address, membership, link, no role", async () => {
+    const w = await world("ok");
+    const email = address();
+    const personId = await contact(w, { email });
+    const code = await codeFor(w, email);
+    const answer = await verify(w, email.toUpperCase(), code);
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    const body = answer.json as {
+      token: string;
+      expiresIn: number;
+      user: { id: string; name: string; email: string };
+    };
+    expect(body.expiresIn).toBe(2_592_000);
+    expect(body.user.name).toBe("Pat Parishioner");
+    expect(body.user.email).toBe(email);
+    expect(body.token.length).toBeGreaterThan(20);
+    const sessions = await direct`
+      select kind, member_community_id::text as community
+      from identity.sessions where user_id = ${body.user.id}::uuid
+    `;
+    expect(sessions).toEqual([{ kind: "member", community: w.communityId }]);
+    const members = await direct`
+      select source from app.organisation_members
+      where org_id = ${w.orgId}::uuid and user_id = ${body.user.id}::uuid
+    `;
+    expect(members).toEqual([{ source: "mobile_app" }]);
+    const links = await direct`
+      select person_id::text as person from app.user_links
+      where org_id = ${w.orgId}::uuid and user_id = ${body.user.id}::uuid
+    `;
+    expect(links).toEqual([{ person: personId }]);
+    const roles = await direct`
+      select
+        (select count(*)::int from app.organisation_role_grants where org_id = ${w.orgId}::uuid) +
+        (select count(*)::int from app.community_role_grants where org_id = ${w.orgId}::uuid) as n
+    `;
+    expect(roles[0]?.n).toBe(0);
+  });
+
+  it("verify checks the block only after a correct code: a wrong code is 422, a right one is 403 with no session", async () => {
+    const w = await world("block");
+    const email = address();
+    await contact(w, { email });
+    const first = await verify(w, email, await codeFor(w, email));
+    const userId = (first.json as { user: { id: string } }).user.id;
+    await direct`
+      update app.organisation_members set status = 'deactivated'
+      where org_id = ${w.orgId}::uuid and user_id = ${userId}::uuid
+    `;
+    // A blocked member's code still sends.
+    const code = await codeFor(w, email);
+    const wrong = code === "000000" ? "111111" : "000000";
+    const a = await verify(w, email, wrong);
+    expect(a.status).toBe(422);
+    expect(a.json).toEqual({ error: "code_invalid" });
+    const before =
+      await direct`select count(*)::int as n from identity.sessions where user_id = ${userId}::uuid`;
+    const b = await verify(w, email, code);
+    expect(b.status).toBe(403);
+    expect(b.json).toEqual({ error: "account_blocked" });
+    const after =
+      await direct`select count(*)::int as n from identity.sessions where user_id = ${userId}::uuid`;
+    expect(after[0]?.n).toBe(before[0]?.n);
+  });
+
+  it("answers a bare 404 for an unknown, unentitled or suspended community, and for another hostname", async () => {
+    const email = address();
+    const unknown = { orgId: newId(), communityId: newId() };
+    expect((await start(unknown, email)).status).toBe(404);
+    const unentitled = await world("noent", false);
+    expect((await start(unentitled, email)).status).toBe(404);
+    expect((await verify(unentitled, email, "123456")).status).toBe(404);
+    expect((await register(unentitled, { name: "Ada Lovelace", email })).status).toBe(404);
+    const suspended = await world("susp");
+    const result = await suspendCommunity(platform as never, {
+      communityId: suspended.communityId,
+      reason: "other",
+      operatorUserId: newId(),
+      now: CLOCK,
+    });
+    expect(result.ok).toBe(true);
+    expect((await start(suspended, email)).status).toBe(404);
+    const live = await world("host");
+    const other = await post(
+      "/v1/member/auth/start",
+      { community: live.communityId, email },
+      { host: "auth.au.example.test" },
+    );
+    expect(other.status).toBe(404);
+  });
+
+  it("answers 400 for a malformed body and 415 for another content type", async () => {
+    const w = await world("shape");
+    expect(
+      (await post("/v1/member/auth/start", { community: w.communityId, email: "no-at-sign" }))
+        .status,
+    ).toBe(400);
+    expect(
+      (await post("/v1/member/auth/start", { community: "nope", email: address() })).status,
+    ).toBe(400);
+    expect(
+      (
+        await post("/v1/member/auth/start", {
+          community: w.communityId,
+          email: address(),
+          extra: 1,
+        })
+      ).status,
+    ).toBe(400);
+    expect(
+      (
+        await post(
+          "/v1/member/auth/start",
+          { community: w.communityId, email: address() },
+          { headers: { "content-type": "text/plain" } },
+        )
+      ).status,
+    ).toBe(415);
+  });
+
+  it("register creates the contact once, with source mobile_app, and never overwrites it", async () => {
+    const w = await world("reg");
+    const email = address();
+    const first = await register(w, { name: "Mary Ann Smith", email });
+    expect(first.status).toBe(204);
+    expect(first.headers.get("cache-control")).toBe("no-store");
+    expect(await personsOf(w)).toEqual([
+      { given_name: "Mary Ann", family_name: "Smith", source: "mobile_app", deleted: false },
+    ]);
+    const second = await register(w, { name: "Someone Else", email, phone: "0491570111" });
+    expect(second.status).toBe(204);
+    expect(await personsOf(w)).toEqual([
+      { given_name: "Mary Ann", family_name: "Smith", source: "mobile_app", deleted: false },
+    ]);
+  });
+
+  it("register makes nothing for an address held by a hidden contact, and does not bring it back", async () => {
+    const w = await world("hidden");
+    const email = address();
+    await contact(w, { email, hidden: true });
+    expect((await register(w, { name: "Ada Lovelace", email })).status).toBe(204);
+    const rows = await personsOf(w);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]?.deleted).toBe(true);
+  });
+
+  it("register makes a contact for a new address whose phone another contact holds", async () => {
+    const w = await world("phone");
+    await contact(w, { email: address(), phone: "0491570222" });
+    const email = address();
+    expect((await register(w, { name: "Grace Hopper", email, phone: "0491570222" })).status).toBe(
+      204,
+    );
+    const rows = await personsOf(w);
+    expect(rows).toHaveLength(2);
+    expect(rows[1]).toEqual({
+      given_name: "Grace",
+      family_name: "Hopper",
+      source: "mobile_app",
+      deleted: false,
+    });
+  });
+
+  it("answers 429 over the register limit", async () => {
+    const w = await world("limit");
+    const statuses: number[] = [];
+    for (let i = 0; i < 7; i += 1) {
+      statuses.push((await register(w, { name: "Ada Lovelace", email: address() })).status);
+    }
+    expect(statuses.slice(0, 6)).toEqual([204, 204, 204, 204, 204, 204]);
+    expect(statuses[6]).toBe(429);
+  });
+
+  it("logs the pattern, the status and the request id only", async () => {
+    const w = await world("logs");
+    const email = address();
+    await contact(w, { email });
+    logs.length = 0;
+    const code = await codeFor(w, email);
+    const signedIn = await verify(w, email, code);
+    const token = (signedIn.json as { token: string }).token;
+    await register(w, { name: "Ada Lovelace", email: address(), phone: "0491570333" });
+    const text = JSON.stringify(logs);
+    expect(logs.length).toBeGreaterThan(0);
+    for (const secret of [email, code, token, w.communityId, w.orgId, "0491570333", "Lovelace"]) {
+      expect(text).not.toContain(secret);
+    }
+    for (const entry of logs.filter((l) => l.message === "request")) {
+      expect(Object.keys(entry.fields as object).sort()).toEqual(["path", "requestId", "status"]);
+    }
+  });
+
+  // ---- delete my account ---------------------------------------------------------------------
+
+  async function signIn(w: World, email: string): Promise<{ token: string; userId: string }> {
+    const answer = await verify(w, email, await codeFor(w, email));
+    expect(answer.status).toBe(200);
+    const body = answer.json as { token: string; user: { id: string } };
+    return { token: body.token, userId: body.user.id };
+  }
+
+  const remove = (w: World, token: string) =>
+    post(
+      "/v1/member/account/delete",
+      { community: w.communityId },
+      {
+        headers: { authorization: `Bearer ${token}` },
+      },
+    );
+
+  async function drain(): Promise<void> {
+    await deferred.drain(2_000, (ms) => new Promise((r) => setTimeout(r, ms)));
+  }
+
+  async function countPersons(w: World, email: string): Promise<number> {
+    const keys = await withAppTransaction(app, w, async (tx) => {
+      const session = await openCommunityKeySession(tx, kms, KEY_ARN, { create: true });
+      return (await session.contactIndexes({ email, phone: null })).emailBidx as Uint8Array;
+    });
+    const rows = await withAppTransaction(
+      direct,
+      w,
+      (tx) =>
+        tx<{ n: number }[]>`
+        select count(*)::int as n from app.persons where org_id = ${w.orgId}::uuid and email_bidx = ${keys}
+      `,
+    );
+    return rows[0]?.n ?? 0;
+  }
+
+  it("delete removes the contact and its membership, closes the account, ends the token, mails the address and audits ids only", async () => {
+    const w = await world("del");
+    const email = address();
+    const personId = await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    deleted.length = 0;
+    logs.length = 0;
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(200);
+    expect(answer.json).toEqual({ deleted: true });
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    expect(await countPersons(w, email)).toBe(0);
+    const left = await direct`
+      select (
+        (select count(*) from app.user_links where user_id = ${userId}::uuid) +
+        (select count(*) from app.organisation_members where user_id = ${userId}::uuid)
+      )::int as n
+    `;
+    expect(left[0]?.n).toBe(0);
+    // The account is closed: no name, every session ended, and it no longer matches the address.
+    const user = await direct`select name from identity.users where id = ${userId}::uuid`;
+    expect(user[0]?.name).toBeNull();
+    const live = await direct`
+      select count(*)::int as n from identity.sessions where user_id = ${userId}::uuid and revoked_at is null
+    `;
+    expect(live[0]?.n).toBe(0);
+    expect(closedAccountAddress(userId)).toBe(`deleted-${userId}@invalid`);
+    // The token is refused from now on.
+    expect((await remove(w, token)).status).toBe(401);
+    // The confirmation went to the address the account had.
+    expect(deleted).toEqual([{ to: email, siteTitle: "your parish" }]);
+    // One audit row, with the account id and the contact id only.
+    const audit = await direct`
+      select actor_id::text as actor_id, target_ids::text[] as target_ids
+      from app.audit_events where action = 'access.member.self_deleted' and actor_id = ${userId}::uuid
+    `;
+    expect(audit).toHaveLength(1);
+    expect([...(audit[0]?.target_ids as string[])].sort()).toEqual([personId, userId].sort());
+    // The logs name no address, token or community.
+    const text = JSON.stringify(logs);
+    for (const secret of [email, token, w.communityId]) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it("delete leaves an account that another organisation uses open, and ends only this community's sessions", async () => {
+    const a = await world("del-a");
+    const b = await world("del-b");
+    const email = address();
+    await contact(a, { email });
+    await contact(b, { email });
+    const first = await signIn(a, email);
+    const second = await signIn(b, email);
+    expect(second.userId).toBe(first.userId);
+    expect((await remove(a, first.token)).status).toBe(200);
+    await drain();
+    const sessions = await direct`
+      select member_community_id::text as community, (revoked_at is null) as live
+      from identity.sessions where user_id = ${first.userId}::uuid and kind = 'member'
+    `;
+    expect(sessions.find((s) => s.community === a.communityId)?.live).toBe(false);
+    expect(sessions.find((s) => s.community === b.communityId)?.live).toBe(true);
+    // The account still signs in to the other community: its other contact and membership stay.
+    expect(await countPersons(b, email)).toBe(1);
+    const stillThere = await direct`
+      select count(*)::int as n from app.organisation_members
+      where org_id = ${b.orgId}::uuid and user_id = ${first.userId}::uuid
+    `;
+    expect(stillThere[0]?.n).toBe(1);
+    const open = await direct`select name from identity.users where id = ${first.userId}::uuid`;
+    expect(open).toHaveLength(1);
+  });
+
+  it("delete refuses a community admin with 403 staff_account and deletes nothing", async () => {
+    const w = await world("del-staff");
+    const email = address();
+    await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    const owner = newId();
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        await bootstrapOwner(tx, { now: CLOCK, userId: owner, actorUserId: owner });
+        await grantRole(tx, {
+          now: CLOCK,
+          userId,
+          roleKey: "community_admin",
+          customRoleId: null,
+          actorUserId: owner,
+        });
+      }),
+    );
+    deleted.length = 0;
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(403);
+    expect(answer.json).toEqual({ error: "staff_account" });
+    expect(await countPersons(w, email)).toBe(1);
+    expect(deleted).toHaveLength(0);
+  });
+
+  it("delete refuses a platform operator with 403 staff_account and deletes nothing", async () => {
+    const w = await world("del-op");
+    const email = address();
+    await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    await direct`
+      insert into identity.operator_grants (
+        id, user_id, role_key, enrolment_code_hash, granted_at, enrolment_expires_at, activated_at, revoked_at
+      ) values (
+        ${newId()}, ${userId}, 'platform_support', ${Buffer.from(newId())},
+        now() - interval '2 hours', now() - interval '1 hour', now() - interval '1 hour', ${null}
+      )
+    `;
+    try {
+      deleted.length = 0;
+      const answer = await remove(w, token);
+      await drain();
+      expect(answer.status).toBe(403);
+      expect(answer.json).toEqual({ error: "staff_account" });
+      expect(await countPersons(w, email)).toBe(1);
+      expect(deleted).toHaveLength(0);
+    } finally {
+      await direct`delete from identity.operator_events where user_id = ${userId}::uuid`;
+      await direct`delete from identity.operator_grants where user_id = ${userId}::uuid`;
+    }
+  });
+
+  it("delete refuses a sole guardian with 409 sole_guardian, deletes nothing and sends nothing", async () => {
+    const w = await world("del-guard");
+    const email = address();
+    const { personId } = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        const household = await createHousehold(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          label: null,
+          actorUserId: null,
+        });
+        const parent = await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: true,
+          householdId: household.householdId,
+          dateOfBirth: null,
+          givenName: "Pat",
+          familyName: "Parent",
+          email,
+          phone: null,
+          actorUserId: null,
+          source: "manual",
+        });
+        const child = await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: false,
+          householdId: household.householdId,
+          dateOfBirth: "2018-03-02",
+          givenName: "Kid",
+          familyName: "Parent",
+          email: `kid.${sfx}.${counter}@example.test`,
+          phone: null,
+          actorUserId: null,
+          source: "manual",
+        });
+        await tx`
+          insert into app.guardian_links (id, org_id, community_id, household_id, guardian_person_id, child_person_id, consent, pickup, view, manage)
+          values (${newId()}, ${w.orgId}, ${w.communityId}, ${household.householdId}, ${parent.personId}, ${child.personId}, true, false, true, false)
+        `;
+        return { personId: parent.personId };
+      }),
+    );
+    void personId;
+    const { token } = await signIn(w, email);
+    deleted.length = 0;
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(409);
+    expect(answer.json).toEqual({ error: "sole_guardian" });
+    expect(await countPersons(w, email)).toBe(1);
+    expect(deleted).toHaveLength(0);
+    // The token still works: nothing was ended.
+    expect((await remove(w, token)).status).toBe(409);
+  });
+
+  it("start gives a minor contact's address no code, and a code forced for it enrols no one", async () => {
+    const w = await world("minor");
+    const email = address();
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        const household = await createHousehold(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          label: null,
+          actorUserId: null,
+        });
+        await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: false,
+          householdId: household.householdId,
+          dateOfBirth: "2012-05-06",
+          givenName: "Kid",
+          familyName: "Minor",
+          email,
+          phone: null,
+          actorUserId: null,
+          source: "manual",
+        });
+      }),
+    );
+    sent.length = 0;
+    expect((await start(w, email)).status).toBe(204);
+    await drain();
+    expect(sent).toHaveLength(0);
+    const challenges = await direct`
+      select count(*)::int as n from identity.otp_challenges where community_id = ${w.communityId}::uuid
+    `;
+    expect(challenges[0]?.n).toBe(0);
+
+    // A code made for the address anyway (here past the eligibility check) still enrols no one:
+    // the contact is not a visible adult, so verify answers as it does for a wrong code.
+    let forced = "";
+    const started = await startMemberSignIn(
+      identity as never,
+      kms,
+      KEY_ARN,
+      {
+        send: (message: { code: string }) => {
+          forced = message.code;
+          return Promise.resolve();
+        },
+      } as never,
+      {
+        email,
+        communityId: w.communityId,
+        eligible: true,
+        siteTitle: "Synthetic parish",
+        now: new Date(),
+      },
+    );
+    await started.send?.();
+    expect(forced).toMatch(/^\d{6}$/);
+    const answer = await verify(w, email, forced);
+    expect(answer.status).toBe(422);
+    expect(answer.json).toEqual({ error: "code_invalid" });
+    const enrolled = await direct`
+      select
+        (select count(*)::int from app.organisation_members where org_id = ${w.orgId}::uuid) +
+        (select count(*)::int from app.user_links where org_id = ${w.orgId}::uuid) as n
+    `;
+    expect(enrolled[0]?.n).toBe(0);
+  });
+
+  it("delete answers 401 and deletes nothing when staff make the signed-in contact a minor", async () => {
+    const w = await world("del-minor");
+    const email = address();
+    const personId = await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    // The staff edit, as the database sees it: the contact is now a minor.
+    const householdId = newId();
+    const blob = Buffer.from("0123456789abcdef0123456789abcdef");
+    await direct`insert into app.households (id, org_id, community_id) values (${householdId}, ${w.orgId}, ${w.communityId})`;
+    await direct`
+      update app.persons
+      set is_minor = true, age_basis = 'unknown', household_id = ${householdId}::uuid,
+          given_name = null, family_name = null,
+          given_name_restricted = ${blob}, family_name_restricted = ${blob}
+      where id = ${personId}::uuid and org_id = ${w.orgId}::uuid
+    `;
+    deleted.length = 0;
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(401);
+    expect(deleted).toHaveLength(0);
+    const persons = await direct`
+      select count(*)::int as n from app.persons where id = ${personId}::uuid
+    `;
+    expect(persons[0]?.n).toBe(1);
+    const links = await direct`
+      select count(*)::int as n from app.user_links where user_id = ${userId}::uuid
+    `;
+    expect(links[0]?.n).toBe(1);
+    const user = await direct`select name from identity.users where id = ${userId}::uuid`;
+    expect(user).toHaveLength(1);
+    const live = await direct`
+      select count(*)::int as n from identity.sessions where user_id = ${userId}::uuid and revoked_at is null
+    `;
+    expect(live[0]?.n).toBe(1);
+  });
+
+  it("delete still answers 200 when the confirmation email fails, and logs the class only", async () => {
+    const w = await world("del-mail");
+    const email = address();
+    await contact(w, { email });
+    const { token } = await signIn(w, email);
+    accountMailMode = "fail";
+    logs.length = 0;
+    try {
+      const answer = await remove(w, token);
+      await drain();
+      expect(answer.status).toBe(200);
+    } finally {
+      accountMailMode = "ok";
+    }
+    const failed = logs.find((l) => l.message === "member_account_mail_failed");
+    expect(failed?.fields).toEqual({ errorClass: "TypeError" });
+    expect(await countPersons(w, email)).toBe(0);
+  });
+
+  it("delete still answers 200 when the close fails, logs member_close_failed with the account id, and the token is then refused", async () => {
+    const w = await world("del-close");
+    const email = address();
+    await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    logs.length = 0;
+    // The identity calls of one delete: the session read, the address and operator read, the close.
+    failIdentityCall = 3;
+    let answer: { status: number };
+    try {
+      answer = await remove(w, token);
+    } finally {
+      failIdentityCall = null;
+    }
+    await drain();
+    expect(answer.status).toBe(200);
+    const failed = logs.find((l) => l.message === "member_close_failed");
+    expect(failed?.fields).toEqual({ accountId: userId, errorClass: "RangeError" });
+    expect(await countPersons(w, email)).toBe(0);
+    expect((await remove(w, token)).status).toBe(401);
+  });
+});

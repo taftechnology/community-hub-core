@@ -19,6 +19,8 @@ import {
   rejectingSecondFactorNotice,
   type OperatorEnrolmentMail,
   type OtpMail,
+  type MemberAccountMail,
+  rejectingMemberAccountMail,
   type SecondFactorNotice,
 } from "@community-hub/identity";
 import { healthRequest } from "@community-hub/kernel";
@@ -46,6 +48,7 @@ import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { communityInfoRoutes, type CommunityInfoRouteDeps } from "./community-info-routes.js";
 import { mobileHomeRoutes, type MobileHomeRouteDeps } from "./mobile-home-routes.js";
+import { memberRoutes, type MemberRouteDeps } from "./member-routes.js";
 import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home-public-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
@@ -132,6 +135,7 @@ import { RoutesRejected, type GateRoute } from "./gate.js";
 import { createAwsKmsPort } from "./kms/aws-kms-adapter.js";
 import { createSesOperatorEnrolmentLink } from "./mail/ses-operator-enrolment-link.js";
 import { createSesOtpMail } from "./mail/ses-otp-mail.js";
+import { createSesMemberAccountMail } from "./mail/ses-member-account-mail.js";
 import { createSesSecondFactorNotice } from "./mail/ses-second-factor-notice.js";
 import { createSesInvitationMail } from "./mail/ses-invitation-mail.js";
 import { createSesSupportReceipt } from "./mail/ses-support-receipt.js";
@@ -264,6 +268,7 @@ export type ServiceOverrides = {
   readonly otpMail?: OtpMail;
   readonly operatorEnrolmentMail?: OperatorEnrolmentMail;
   readonly secondFactorNotice?: SecondFactorNotice;
+  readonly memberAccountMail?: MemberAccountMail;
   readonly invitationMail?: InvitationMail;
   readonly supportReceiptMail?: SupportReceiptMail;
   readonly billingNoticeMail?: BillingNoticeMail;
@@ -313,6 +318,7 @@ export type BoundServices = {
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
   formsPublic: FormsPublicDeps;
   mobileHomePublic: MobileHomePublicDeps;
+  member: MemberRouteDeps;
   appDirectory: AppDirectoryRouteDeps;
   eventsPublic: EventsPublicDeps;
   forms: FormsRouteDeps;
@@ -428,6 +434,22 @@ export function bindServices(
           },
         })
       : rejectingSecondFactorNotice);
+
+  const memberAccountMail: MemberAccountMail =
+    overrides?.memberAccountMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesMemberAccountMail({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : rejectingMemberAccountMail);
 
   const invitationMail: InvitationMail =
     overrides?.invitationMail ??
@@ -1123,6 +1145,29 @@ export function bindServices(
         logger.info("mobile_home_projection_note", { errorCode: note });
       },
     },
+    member: {
+      checkout: shared.checkout as MemberRouteDeps["checkout"],
+      kms: () => shared.kms,
+      keyArn: shared.keyArn,
+      mail,
+      accountMail: memberAccountMail,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      report: (message: string, fields: { accountId?: string; errorClass: string }) => {
+        logger.info(message, fields);
+      },
+      guardLog: (message: string, fields: { errorClass: string }) => {
+        logger.info(message, fields);
+      },
+      config: { limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      limiter: (sql) =>
+        createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      deferred,
+    },
     givingCheckout: {
       checkout: shared.checkout,
       now: shared.now,
@@ -1358,6 +1403,7 @@ export function buildRoutes(
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
     ...mobileHomePublicRoutes(bound.mobileHomePublic),
+    ...memberRoutes(bound.member),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),

@@ -2,7 +2,8 @@ import { newId } from "@community-hub/db";
 import type { Sql, TransactionSql } from "postgres";
 
 export type SessionEventAction = "signed_in" | "signed_out" | "family_revoked";
-export type SessionEventMethod = "passkey" | "totp" | "backup_code" | "factor_setup";
+export type SessionEventMethod =
+  "passkey" | "totp" | "backup_code" | "factor_setup" | "member_email_code";
 
 export type RecordSessionEventInput =
   | {

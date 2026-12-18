@@ -7,10 +7,10 @@ export function digitFromByte(byte: number): string | null {
   return String(byte % 10);
 }
 
-export function eightDigitsFrom(read: (bytes: Uint8Array) => void): string {
+function digitsFrom(count: number, read: (bytes: Uint8Array) => void): string {
   const digits: string[] = [];
-  const bytes = new Uint8Array(8);
-  while (digits.length < 8) {
+  const bytes = new Uint8Array(count);
+  while (digits.length < count) {
     read(bytes);
     for (const byte of bytes) {
       const digit = digitFromByte(byte);
@@ -18,10 +18,19 @@ export function eightDigitsFrom(read: (bytes: Uint8Array) => void): string {
         continue;
       }
       digits.push(digit);
-      if (digits.length === 8) {
+      if (digits.length === count) {
         break;
       }
     }
   }
   return digits.join("");
+}
+
+export function eightDigitsFrom(read: (bytes: Uint8Array) => void): string {
+  return digitsFrom(8, read);
+}
+
+// A parishioner's code is six digits: the installed Parish Hub app accepts exactly six (ADR 0039).
+export function sixDigitsFrom(read: (bytes: Uint8Array) => void): string {
+  return digitsFrom(6, read);
 }

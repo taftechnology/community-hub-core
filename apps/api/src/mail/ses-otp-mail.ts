@@ -45,8 +45,18 @@ class TimeoutError extends Error {
   }
 }
 
-function otpContentFor(purpose: OtpMailPurpose, code: string): { subject: string; body: string } {
+function otpContentFor(
+  purpose: OtpMailPurpose,
+  code: string,
+  siteTitle?: string,
+): { subject: string; body: string } {
   switch (purpose) {
+    case "member_sign_in":
+      // A parishioner's code (ADR 0039): plain text, the community's Site Title, no link.
+      return {
+        subject: "Your Parish Hub sign-in code",
+        body: `Your Parish Hub sign-in code for ${siteTitle ?? "your parish"} is ${code}. It expires in 10 minutes.\n\nIf you didn't ask for this code, you can ignore this email.`,
+      };
     case "email_change":
       return {
         subject: "Confirm your new Community Hub email",
@@ -71,13 +81,13 @@ export function createSesOtpMail(options: {
   const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
 
   return {
-    async send({ to, code, purpose }): Promise<void> {
+    async send({ to, code, purpose, siteTitle }): Promise<void> {
       const controller = new AbortController();
       let timer: ReturnType<typeof setTimeout> | undefined;
 
       try {
         const sesClient = options.client();
-        const content = otpContentFor(purpose, code);
+        const content = otpContentFor(purpose, code, siteTitle);
         const command = new SendEmailCommand({
           FromEmailAddress: options.from,
           Destination: {

@@ -62,6 +62,9 @@ defineAuditAction("access.member.reactivated");
 defineAuditPurpose("access.member.reactivated");
 defineAuditAction("access.member.removed");
 defineAuditPurpose("access.member.removed");
+// A parishioner deletes their own account (ADR 0040). IDs only: the account and the contact.
+defineAuditAction("access.member.self_deleted");
+defineAuditPurpose("access.member.self_deleted");
 
 export { AccessError } from "../domain/error.js";
 export type { InvitationAddresses } from "../domain/invitation-addresses.js";
@@ -125,6 +128,14 @@ export {
   type MemberStatus,
   type SetMemberStatusInput,
 } from "../infrastructure/member-status.js";
+export { readAppMember, type AppMember } from "../infrastructure/member-app.js";
+export { memberAccess, type MemberAccess } from "../infrastructure/member-access.js";
+export {
+  enrolMember,
+  type EnrolMemberInput,
+  type EnrolMemberResult,
+} from "../infrastructure/member-enrolment.js";
+export { selfDeleteMember, type SelfDeleteResult } from "../infrastructure/self-delete.js";
 export {
   authoriseMemberRemoval,
   removeMember,

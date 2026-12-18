@@ -17,8 +17,11 @@ const CONTEXT = { key_kind: "identity", region: "au", key_version: "1" } as cons
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ACCESS_MS = 15 * 60 * 1000;
 const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
+// A member session lasts 30 days from sign-in and never refreshes (ADR 0039).
+const MEMBER_MS = 30 * 24 * 60 * 60 * 1000;
 
-export type SessionKind = "tenant" | "operator" | "enrolment" | "second_factor" | "support";
+export type SessionKind =
+  "tenant" | "operator" | "enrolment" | "second_factor" | "support" | "member";
 
 export type SessionFactor = "passkey_uv" | "otp_totp" | "otp_passkey" | "otp_backup_code";
 
@@ -32,6 +35,8 @@ export type SessionTokens = {
 export type ReadSessionResult = {
   userId: string;
   sessionId: string;
+  /** Set only for a `member` session: the organisation and community it is bound to. */
+  member?: { orgId: string; communityId: string };
 };
 
 export type RevokedSessionRow = {
@@ -54,8 +59,10 @@ export type EndSessionInput = {
   now: Date;
 };
 
-function accessExpiresInSeconds(now: Date, accessExpiresAt: Date): number {
-  return Math.max(0, Math.min(900, Math.floor((accessExpiresAt.getTime() - now.getTime()) / 1000)));
+function accessExpiresInSeconds(now: Date, accessExpiresAt: Date, kind?: SessionKind): number {
+  const seconds = Math.floor((accessExpiresAt.getTime() - now.getTime()) / 1000);
+  // The 900-second cap is for refreshed tokens. A member token lasts its whole life (ADR 0039).
+  return Math.max(0, kind === "member" ? seconds : Math.min(900, seconds));
 }
 
 export function computeSessionExpiries(input: {
@@ -77,7 +84,12 @@ export function computeSessionExpiries(input: {
     if (input.absoluteExpiresAt !== undefined) {
       throw new IdentityError("invalid_ceremony");
     }
-    if (kind !== "tenant" && kind !== "enrolment" && kind !== "second_factor") {
+    if (
+      kind !== "tenant" &&
+      kind !== "enrolment" &&
+      kind !== "second_factor" &&
+      kind !== "member"
+    ) {
       throw new IdentityError("invalid_ceremony");
     }
   }
@@ -92,6 +104,11 @@ export function computeSessionExpiries(input: {
     const absMs = input.absoluteExpiresAt!.getTime();
     accessExpiresAt = new Date(Math.min(input.now.getTime() + ACCESS_MS, absMs));
     refreshExpiresAt = new Date(Math.min(input.now.getTime() + REFRESH_MS, absMs));
+  } else if (kind === "member") {
+    // A member session never refreshes: both expiries are the one 30-day lifetime, with no
+    // absolute expiry, so `sessions_absolute_expiry` is unchanged.
+    accessExpiresAt = new Date(input.now.getTime() + MEMBER_MS);
+    refreshExpiresAt = accessExpiresAt;
   } else if (kind === "enrolment" || kind === "second_factor") {
     accessExpiresAt = new Date(input.now.getTime() + ACCESS_MS);
     refreshExpiresAt = accessExpiresAt;
@@ -132,6 +149,16 @@ export type CreateSessionNonTenantInput = {
   recoveryUntil?: Date | null;
 };
 
+// A member session (ADR 0039) is made only by `createMemberSession`, which also writes its
+// `signed_in` row. This shape is for `createSessionWithoutRecord`, a test fixture helper.
+export type CreateSessionMemberInput = {
+  userId: string;
+  now: Date;
+  refreshFamily?: string;
+  kind: "member";
+  member: { orgId: string; communityId: string };
+};
+
 // Non-tenant sessions only. A tenant session is a sign-in and has a `signed_in` row (ADR 0026), which
 // only `createSessionInTransaction` writes, in the transaction that inserts the session.
 export async function createSession(
@@ -149,13 +176,15 @@ export async function createSessionWithoutRecord(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
-  input: CreateSessionTenantInput | CreateSessionNonTenantInput,
+  input: CreateSessionTenantInput | CreateSessionNonTenantInput | CreateSessionMemberInput,
 ): Promise<SessionTokens> {
   const { kind, accessExpiresAt, refreshExpiresAt, absoluteExpiresAt } =
     computeSessionExpiries(input);
-  if (kind === "tenant" && input.factor === undefined) {
+  const factor = "factor" in input ? input.factor : undefined;
+  if (kind === "tenant" && factor === undefined) {
     throw new IdentityError("invalid_ceremony");
   }
+  const member = memberBinding(kind, "member" in input ? input.member : undefined);
   const minted = await mint(sql, kms, keyArn);
   const refreshFamily = input.refreshFamily ?? newId();
   await insertSession(sql, {
@@ -168,16 +197,28 @@ export async function createSessionWithoutRecord(
     refreshExpiresAt,
     kind,
     absoluteExpiresAt,
-    factor: input.factor ?? null,
-    freshFactorAt: input.freshFactorAt ?? null,
-    recoveryUntil: input.recoveryUntil ?? null,
+    factor: factor ?? null,
+    freshFactorAt: "freshFactorAt" in input ? (input.freshFactorAt ?? null) : null,
+    recoveryUntil: "recoveryUntil" in input ? (input.recoveryUntil ?? null) : null,
+    ...(member === undefined ? {} : { member }),
   });
   return {
     userId: input.userId,
     accessToken: minted.accessToken,
     refreshToken: minted.refreshToken,
-    expiresIn: accessExpiresInSeconds(input.now, accessExpiresAt),
+    expiresIn: accessExpiresInSeconds(input.now, accessExpiresAt, kind),
   };
+}
+
+// A member session carries its binding, and no other kind may.
+function memberBinding(
+  kind: SessionKind,
+  member: { orgId: string; communityId: string } | undefined,
+): { orgId: string; communityId: string } | undefined {
+  if ((kind === "member") !== (member !== undefined)) {
+    throw new IdentityError("invalid_ceremony");
+  }
+  return member;
 }
 
 export type CreateSessionInTransactionInput =
@@ -264,8 +305,15 @@ export async function readSession(
   const bidx = await bidxKey(sql, kms, keyArn);
   const accessHash = await hmac(bidx, "identity.access", raw);
   const now = input.now.toISOString();
-  const rows = await sql<{ id: string; user_id: string }[]>`
-    select id, user_id from identity.sessions
+  const rows = await sql<
+    {
+      id: string;
+      user_id: string;
+      member_org_id: string | null;
+      member_community_id: string | null;
+    }[]
+  >`
+    select id, user_id, member_org_id, member_community_id from identity.sessions
     where access_hash = ${accessHash}
       and revoked_at is null
       and access_expires_at > ${now}::timestamptz
@@ -273,7 +321,14 @@ export async function readSession(
       and (kind <> 'tenant' or factor is not null)
   `;
   const row = rows[0];
-  return row === undefined ? null : { userId: row.user_id, sessionId: row.id };
+  if (row === undefined) {
+    return null;
+  }
+  const read: ReadSessionResult = { userId: row.user_id, sessionId: row.id };
+  if (row.member_org_id !== null && row.member_community_id !== null) {
+    read.member = { orgId: row.member_org_id, communityId: row.member_community_id };
+  }
+  return read;
 }
 
 export async function readSessionWithKind(
@@ -320,7 +375,7 @@ export async function refreshSession(
     return null;
   }
   const kinds = (input.kinds ?? ["tenant"]).filter(
-    (k) => k !== "enrolment" && k !== "second_factor" && k !== "support",
+    (k) => k !== "enrolment" && k !== "second_factor" && k !== "support" && k !== "member",
   );
   if (kinds.length === 0) {
     return null;
@@ -609,6 +664,7 @@ export async function insertSession(
     freshFactorAt: Date | null;
     recoveryUntil: Date | null;
     support?: { orgId: string; communityId: string; operatorFamily: string } | undefined;
+    member?: { orgId: string; communityId: string } | undefined;
   },
 ): Promise<void> {
   await sql`
@@ -616,7 +672,8 @@ export async function insertSession(
       id, user_id, refresh_family, access_hash, refresh_hash,
       access_expires_at, refresh_expires_at, kind, absolute_expires_at,
       factor, fresh_factor_at, recovery_until,
-      support_org_id, support_community_id, operator_family
+      support_org_id, support_community_id, operator_family,
+      member_org_id, member_community_id
     )
     values (
       ${input.id},
@@ -633,7 +690,9 @@ export async function insertSession(
       ${input.recoveryUntil ? input.recoveryUntil.toISOString() : null}::timestamptz,
       ${input.support?.orgId ?? null},
       ${input.support?.communityId ?? null},
-      ${input.support?.operatorFamily ?? null}
+      ${input.support?.operatorFamily ?? null},
+      ${input.member?.orgId ?? null},
+      ${input.member?.communityId ?? null}
     )
   `;
 }

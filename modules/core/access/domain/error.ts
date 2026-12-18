@@ -26,7 +26,10 @@ export type AccessErrorCode =
   | "person_linked"
   | "person_minor"
   | "person_not_found"
-  | "role_not_found";
+  | "role_not_found"
+  | "staff_account"
+  | "sole_guardian"
+  | "not_linked";
 
 export class AccessError extends Error {
   readonly code: AccessErrorCode;

@@ -37,6 +37,7 @@ import {
 } from "./contact-fields";
 import { duplicateDeletedMessage, readErrorCode } from "./duplicate-deleted";
 import { TONE_CHIP, TONE_DOT } from "./groups";
+import { ParishHubAppLine } from "./parish-hub-app-line";
 import { ScreenTitle } from "./screen-title";
 
 export const PERSON_SOURCES = [
@@ -873,7 +874,7 @@ function ContactActivityPanel({
 
 export function AllContactsPage() {
   const token = readAccessToken();
-  const { slug, version } = useCommunity();
+  const { slug, version, communities } = useCommunity();
   const { access, loaded: accessLoaded } = usePeopleAccess();
   const { status, readiness, refresh: refreshBilling } = useBillingStatus();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -2048,6 +2049,14 @@ export function AllContactsPage() {
 
         {detailLoaded && detailPerson.isAdultConfirmed && slug ? (
           <>
+            <ParishHubAppLine
+              key={`app-${detailPerson.personId}`}
+              slug={slug}
+              personId={detailPerson.personId}
+              allowed={access.roles.orgOwner || access.roles.orgAdmin}
+              canWrite={!hideWrites}
+              communityCount={communities.length}
+            />
             {access.entitlements["groups.basic"] === true ? (
               <ContactGroupsPanel
                 key={`groups-${detailPerson.personId}`}

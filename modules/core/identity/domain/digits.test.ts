@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { digitFromByte, eightDigitsFrom } from "./digits.js";
+import { digitFromByte, eightDigitsFrom, sixDigitsFrom } from "./digits.js";
 
 describe("one-time code digits", () => {
   it("rejects bytes that would bias a decimal digit", () => {
@@ -21,5 +21,18 @@ describe("one-time code digits", () => {
       }
     });
     expect(code).toBe("90012345");
+  });
+
+  it("fills exactly six digits for a member code and skips rejected bytes", () => {
+    const source = [250, 255, 249, 0, 10, 21, 32, 43, 54, 65];
+    let index = 0;
+    const code = sixDigitsFrom((bytes) => {
+      for (let offset = 0; offset < bytes.length; offset += 1) {
+        bytes[offset] = source[index] ?? 1;
+        index += 1;
+      }
+    });
+    expect(code).toMatch(/^\d{6}$/);
+    expect(code).toBe("900123");
   });
 });

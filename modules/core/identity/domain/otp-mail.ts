@@ -1,9 +1,15 @@
 import { IdentityError } from "./error.js";
 
-export type OtpMailPurpose = "sign_in" | "operator_enrolment" | "email_change";
+export type OtpMailPurpose = "sign_in" | "operator_enrolment" | "email_change" | "member_sign_in";
 
 export type OtpMail = {
-  send(input: { to: string; code: string; purpose: OtpMailPurpose }): Promise<void>;
+  /** `siteTitle` is the community's Site Title, carried only by a `member_sign_in` code. */
+  send(input: {
+    to: string;
+    code: string;
+    purpose: OtpMailPurpose;
+    siteTitle?: string | undefined;
+  }): Promise<void>;
 };
 
 export class OtpMailUnavailable extends IdentityError {

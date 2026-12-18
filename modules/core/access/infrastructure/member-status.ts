@@ -11,6 +11,11 @@ export type SetMemberStatusInput = {
   readonly userId: string;
   readonly status: MemberStatus;
   readonly actorUserId: string;
+  /**
+   * Set by Block and Unblock on Contact Details. The target is then refused when it holds any role,
+   * in the organisation or in any community: such an account is managed in Users & Roles.
+   */
+  readonly fromApp?: boolean | undefined;
 };
 
 const DEACTIVATED = "access.member.deactivated";
@@ -44,6 +49,17 @@ export async function setMemberStatus(
     throw new AccessError("forbidden");
   }
 
+  if (input.fromApp === true && (await holdsAnyRole(tx, userId))) {
+    await appendAuditEvent(tx, {
+      actorKind: "user",
+      actorId: actorUserId,
+      action: "access.permission.denied",
+      purpose,
+      targetIds: [userId],
+    });
+    throw new AccessError("forbidden");
+  }
+
   const updated = await tx<{ user_id: string }[]>`
     update app.organisation_members
     set status = ${input.status}
@@ -63,4 +79,20 @@ export async function setMemberStatus(
     purpose,
     targetIds: [userId],
   });
+}
+
+/** True when the account holds any role in this organisation, at organisation or community level. */
+export async function holdsAnyRole(tx: AppTransaction, userId: string): Promise<boolean> {
+  const rows = await tx<{ held: boolean }[]>`
+    select (
+      exists (
+        select 1 from app.organisation_role_grants
+        where org_id = current_setting('app.org_id')::uuid and user_id = ${userId}::uuid
+      ) or exists (
+        select 1 from app.community_role_grants
+        where org_id = current_setting('app.org_id')::uuid and user_id = ${userId}::uuid
+      )
+    ) as held
+  `;
+  return rows[0]?.held ?? false;
 }
