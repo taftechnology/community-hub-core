@@ -19,6 +19,8 @@ import {
   rejectingSecondFactorNotice,
   type OperatorEnrolmentMail,
   type OtpMail,
+  type MemberAccountMail,
+  rejectingMemberAccountMail,
   type SecondFactorNotice,
 } from "@community-hub/identity";
 import { healthRequest } from "@community-hub/kernel";
@@ -133,6 +135,7 @@ import { RoutesRejected, type GateRoute } from "./gate.js";
 import { createAwsKmsPort } from "./kms/aws-kms-adapter.js";
 import { createSesOperatorEnrolmentLink } from "./mail/ses-operator-enrolment-link.js";
 import { createSesOtpMail } from "./mail/ses-otp-mail.js";
+import { createSesMemberAccountMail } from "./mail/ses-member-account-mail.js";
 import { createSesSecondFactorNotice } from "./mail/ses-second-factor-notice.js";
 import { createSesInvitationMail } from "./mail/ses-invitation-mail.js";
 import { createSesSupportReceipt } from "./mail/ses-support-receipt.js";
@@ -265,6 +268,7 @@ export type ServiceOverrides = {
   readonly otpMail?: OtpMail;
   readonly operatorEnrolmentMail?: OperatorEnrolmentMail;
   readonly secondFactorNotice?: SecondFactorNotice;
+  readonly memberAccountMail?: MemberAccountMail;
   readonly invitationMail?: InvitationMail;
   readonly supportReceiptMail?: SupportReceiptMail;
   readonly billingNoticeMail?: BillingNoticeMail;
@@ -430,6 +434,22 @@ export function bindServices(
           },
         })
       : rejectingSecondFactorNotice);
+
+  const memberAccountMail: MemberAccountMail =
+    overrides?.memberAccountMail ??
+    (env.MAIL_FROM_ADDRESS !== undefined && env.SES_CONFIGURATION_SET !== undefined
+      ? createSesMemberAccountMail({
+          client: () => {
+            sesClient ??= new SESv2Client({ region: env.AWS_REGION, maxAttempts: 1 });
+            return sesClient;
+          },
+          from: env.MAIL_FROM_ADDRESS,
+          configurationSet: env.SES_CONFIGURATION_SET,
+          info: (fields) => {
+            logger.info("mail", fields);
+          },
+        })
+      : rejectingMemberAccountMail);
 
   const invitationMail: InvitationMail =
     overrides?.invitationMail ??
@@ -1130,9 +1150,13 @@ export function bindServices(
       kms: () => shared.kms,
       keyArn: shared.keyArn,
       mail,
+      accountMail: memberAccountMail,
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
       log: shared.log,
+      report: (message: string, fields: { accountId?: string; errorClass: string }) => {
+        logger.info(message, fields);
+      },
       guardLog: (message: string, fields: { errorClass: string }) => {
         logger.info(message, fields);
       },

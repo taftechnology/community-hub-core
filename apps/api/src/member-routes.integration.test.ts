@@ -13,7 +13,14 @@ import {
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFormsRateLimiter } from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
-import { createPerson, hidePerson } from "@community-hub/people";
+import { bootstrapOwner, grantRole } from "@community-hub/access";
+import { closedAccountAddress } from "@community-hub/identity";
+import {
+  createHousehold,
+  createPerson,
+  hidePerson,
+  openCommunityKeySession,
+} from "@community-hub/people";
 import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -54,6 +61,10 @@ describe("member start, verify and register routes, real database", { timeout: 1
   const checkouts: string[] = [];
   const deferred = createDeferredTracker();
   let mailMode: "ok" | "hang" | "fail" = "ok";
+  let accountMailMode: "ok" | "fail" = "ok";
+  const deleted: { to: string; siteTitle: string }[] = [];
+  let identityCalls = 0;
+  let failIdentityCall: number | null = null;
   let handlers: Map<string, (request: Request) => Promise<Response> | Response>;
   let counter = 0;
 
@@ -120,6 +131,7 @@ describe("member start, verify and register routes, real database", { timeout: 1
     body: unknown,
     options: { headers?: Record<string, string>; host?: string } = {},
   ): Promise<{ status: number; headers: Headers; json: Record<string, unknown> | null }> {
+    identityCalls = 0;
     const handle = handlers.get(pattern);
     if (handle === undefined) {
       throw new Error(`no route ${pattern}`);
@@ -193,6 +205,12 @@ describe("member start, verify and register routes, real database", { timeout: 1
     const routes = memberRoutes({
       checkout: async (role, run) => {
         checkouts.push(role);
+        if (role === "identity") {
+          identityCalls += 1;
+          if (failIdentityCall === identityCalls) {
+            throw new RangeError("synthetic identity failure");
+          }
+        }
         const db = role === "app" ? app : role === "identity" ? identity : platform;
         return run(db as never);
       },
@@ -215,9 +233,21 @@ describe("member start, verify and register routes, real database", { timeout: 1
           return Promise.resolve();
         },
       },
+      accountMail: {
+        sendDeleted(message) {
+          if (accountMailMode === "fail") {
+            return Promise.reject(new TypeError("synthetic account mail failure"));
+          }
+          deleted.push(message);
+          return Promise.resolve();
+        },
+      },
       now: () => new Date(),
       apiHostname: API_HOSTNAME,
       log: (message, fields) => {
+        logs.push({ message, fields });
+      },
+      report: (message, fields) => {
         logs.push({ message, fields });
       },
       guardLog: (message, fields) => {
@@ -533,5 +563,266 @@ describe("member start, verify and register routes, real database", { timeout: 1
     for (const entry of logs.filter((l) => l.message === "request")) {
       expect(Object.keys(entry.fields as object).sort()).toEqual(["path", "requestId", "status"]);
     }
+  });
+
+  // ---- delete my account ---------------------------------------------------------------------
+
+  async function signIn(w: World, email: string): Promise<{ token: string; userId: string }> {
+    const answer = await verify(w, email, await codeFor(w, email));
+    expect(answer.status).toBe(200);
+    const body = answer.json as { token: string; user: { id: string } };
+    return { token: body.token, userId: body.user.id };
+  }
+
+  const remove = (w: World, token: string) =>
+    post(
+      "/v1/member/account/delete",
+      { community: w.communityId },
+      {
+        headers: { authorization: `Bearer ${token}` },
+      },
+    );
+
+  async function drain(): Promise<void> {
+    await deferred.drain(2_000, (ms) => new Promise((r) => setTimeout(r, ms)));
+  }
+
+  async function countPersons(w: World, email: string): Promise<number> {
+    const keys = await withAppTransaction(app, w, async (tx) => {
+      const session = await openCommunityKeySession(tx, kms, KEY_ARN, { create: true });
+      return (await session.contactIndexes({ email, phone: null })).emailBidx as Uint8Array;
+    });
+    const rows = await withAppTransaction(
+      direct,
+      w,
+      (tx) =>
+        tx<{ n: number }[]>`
+        select count(*)::int as n from app.persons where org_id = ${w.orgId}::uuid and email_bidx = ${keys}
+      `,
+    );
+    return rows[0]?.n ?? 0;
+  }
+
+  it("delete removes the contact and its membership, closes the account, ends the token, mails the address and audits ids only", async () => {
+    const w = await world("del");
+    const email = address();
+    const personId = await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    deleted.length = 0;
+    logs.length = 0;
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(200);
+    expect(answer.json).toEqual({ deleted: true });
+    expect(answer.headers.get("cache-control")).toBe("no-store");
+    expect(await countPersons(w, email)).toBe(0);
+    const left = await direct`
+      select (
+        (select count(*) from app.user_links where user_id = ${userId}::uuid) +
+        (select count(*) from app.organisation_members where user_id = ${userId}::uuid)
+      )::int as n
+    `;
+    expect(left[0]?.n).toBe(0);
+    // The account is closed: no name, every session ended, and it no longer matches the address.
+    const user = await direct`select name from identity.users where id = ${userId}::uuid`;
+    expect(user[0]?.name).toBeNull();
+    const live = await direct`
+      select count(*)::int as n from identity.sessions where user_id = ${userId}::uuid and revoked_at is null
+    `;
+    expect(live[0]?.n).toBe(0);
+    expect(closedAccountAddress(userId)).toBe(`deleted-${userId}@invalid`);
+    // The token is refused from now on.
+    expect((await remove(w, token)).status).toBe(401);
+    // The confirmation went to the address the account had.
+    expect(deleted).toEqual([{ to: email, siteTitle: "your parish" }]);
+    // One audit row, with the account id and the contact id only.
+    const audit = await direct`
+      select actor_id::text as actor_id, target_ids::text[] as target_ids
+      from app.audit_events where action = 'access.member.self_deleted' and actor_id = ${userId}::uuid
+    `;
+    expect(audit).toHaveLength(1);
+    expect([...(audit[0]?.target_ids as string[])].sort()).toEqual([personId, userId].sort());
+    // The logs name no address, token or community.
+    const text = JSON.stringify(logs);
+    for (const secret of [email, token, w.communityId]) {
+      expect(text).not.toContain(secret);
+    }
+  });
+
+  it("delete leaves an account that another organisation uses open, and ends only this community's sessions", async () => {
+    const a = await world("del-a");
+    const b = await world("del-b");
+    const email = address();
+    await contact(a, { email });
+    await contact(b, { email });
+    const first = await signIn(a, email);
+    const second = await signIn(b, email);
+    expect(second.userId).toBe(first.userId);
+    expect((await remove(a, first.token)).status).toBe(200);
+    await drain();
+    const sessions = await direct`
+      select member_community_id::text as community, (revoked_at is null) as live
+      from identity.sessions where user_id = ${first.userId}::uuid and kind = 'member'
+    `;
+    expect(sessions.find((s) => s.community === a.communityId)?.live).toBe(false);
+    expect(sessions.find((s) => s.community === b.communityId)?.live).toBe(true);
+    // The account still signs in to the other community: its other contact and membership stay.
+    expect(await countPersons(b, email)).toBe(1);
+    const stillThere = await direct`
+      select count(*)::int as n from app.organisation_members
+      where org_id = ${b.orgId}::uuid and user_id = ${first.userId}::uuid
+    `;
+    expect(stillThere[0]?.n).toBe(1);
+    const open = await direct`select name from identity.users where id = ${first.userId}::uuid`;
+    expect(open).toHaveLength(1);
+  });
+
+  it("delete refuses a community admin with 403 staff_account and deletes nothing", async () => {
+    const w = await world("del-staff");
+    const email = address();
+    await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    const owner = newId();
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        await bootstrapOwner(tx, { now: CLOCK, userId: owner, actorUserId: owner });
+        await grantRole(tx, {
+          now: CLOCK,
+          userId,
+          roleKey: "community_admin",
+          customRoleId: null,
+          actorUserId: owner,
+        });
+      }),
+    );
+    deleted.length = 0;
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(403);
+    expect(answer.json).toEqual({ error: "staff_account" });
+    expect(await countPersons(w, email)).toBe(1);
+    expect(deleted).toHaveLength(0);
+  });
+
+  it("delete refuses a platform operator with 403 staff_account and deletes nothing", async () => {
+    const w = await world("del-op");
+    const email = address();
+    await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    await direct`
+      insert into identity.operator_grants (
+        id, user_id, role_key, enrolment_code_hash, granted_at, enrolment_expires_at, activated_at, revoked_at
+      ) values (
+        ${newId()}, ${userId}, 'platform_support', ${Buffer.from(newId())},
+        now() - interval '2 hours', now() - interval '1 hour', now() - interval '1 hour', ${null}
+      )
+    `;
+    try {
+      deleted.length = 0;
+      const answer = await remove(w, token);
+      await drain();
+      expect(answer.status).toBe(403);
+      expect(answer.json).toEqual({ error: "staff_account" });
+      expect(await countPersons(w, email)).toBe(1);
+      expect(deleted).toHaveLength(0);
+    } finally {
+      await direct`delete from identity.operator_events where user_id = ${userId}::uuid`;
+      await direct`delete from identity.operator_grants where user_id = ${userId}::uuid`;
+    }
+  });
+
+  it("delete refuses a sole guardian with 409 sole_guardian, deletes nothing and sends nothing", async () => {
+    const w = await world("del-guard");
+    const email = address();
+    const { personId } = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        const household = await createHousehold(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          label: null,
+          actorUserId: null,
+        });
+        const parent = await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: true,
+          householdId: household.householdId,
+          dateOfBirth: null,
+          givenName: "Pat",
+          familyName: "Parent",
+          email,
+          phone: null,
+          actorUserId: null,
+          source: "manual",
+        });
+        const child = await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: false,
+          householdId: household.householdId,
+          dateOfBirth: "2018-03-02",
+          givenName: "Kid",
+          familyName: "Parent",
+          email: `kid.${sfx}.${counter}@example.test`,
+          phone: null,
+          actorUserId: null,
+          source: "manual",
+        });
+        await tx`
+          insert into app.guardian_links (id, org_id, community_id, household_id, guardian_person_id, child_person_id, consent, pickup, view, manage)
+          values (${newId()}, ${w.orgId}, ${w.communityId}, ${household.householdId}, ${parent.personId}, ${child.personId}, true, false, true, false)
+        `;
+        return { personId: parent.personId };
+      }),
+    );
+    void personId;
+    const { token } = await signIn(w, email);
+    deleted.length = 0;
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(409);
+    expect(answer.json).toEqual({ error: "sole_guardian" });
+    expect(await countPersons(w, email)).toBe(1);
+    expect(deleted).toHaveLength(0);
+    // The token still works: nothing was ended.
+    expect((await remove(w, token)).status).toBe(409);
+  });
+
+  it("delete still answers 200 when the confirmation email fails, and logs the class only", async () => {
+    const w = await world("del-mail");
+    const email = address();
+    await contact(w, { email });
+    const { token } = await signIn(w, email);
+    accountMailMode = "fail";
+    logs.length = 0;
+    try {
+      const answer = await remove(w, token);
+      await drain();
+      expect(answer.status).toBe(200);
+    } finally {
+      accountMailMode = "ok";
+    }
+    const failed = logs.find((l) => l.message === "member_account_mail_failed");
+    expect(failed?.fields).toEqual({ errorClass: "TypeError" });
+    expect(await countPersons(w, email)).toBe(0);
+  });
+
+  it("delete still answers 200 when the close fails, logs member_close_failed with the account id, and the token is then refused", async () => {
+    const w = await world("del-close");
+    const email = address();
+    await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    logs.length = 0;
+    // The identity calls of one delete: the session read, the address and operator read, the close.
+    failIdentityCall = 3;
+    let answer: { status: number };
+    try {
+      answer = await remove(w, token);
+    } finally {
+      failIdentityCall = null;
+    }
+    await drain();
+    expect(answer.status).toBe(200);
+    const failed = logs.find((l) => l.message === "member_close_failed");
+    expect(failed?.fields).toEqual({ accountId: userId, errorClass: "RangeError" });
+    expect(await countPersons(w, email)).toBe(0);
+    expect((await remove(w, token)).status).toBe(401);
   });
 });

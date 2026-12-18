@@ -1,4 +1,4 @@
-import { enrolMember, memberAccess } from "@community-hub/access";
+import { AccessError, enrolMember, memberAccess, selfDeleteMember } from "@community-hub/access";
 import { readCommunityFacts } from "@community-hub/community-info";
 import {
   MEMBER_TOKEN_SECONDS,
@@ -11,11 +11,16 @@ import type { KmsPort } from "@community-hub/crypto";
 import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 import type { FormScope, FormsRateLimiter, RateLimitRule } from "@community-hub/forms";
 import {
+  closeAccount,
   createMemberSession,
+  endMemberSessions,
   findUserByEmail,
+  isLiveOperator,
   readSession,
+  readUserEmails,
   startMemberSignIn,
   verifyMemberSignIn,
+  type MemberAccountMail,
   type OtpMail,
 } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
@@ -83,9 +88,14 @@ export type MemberRouteDeps = {
   readonly kms: () => KmsPort;
   readonly keyArn: string;
   readonly mail: OtpMail;
+  /** The confirmation after a deletion. */
+  readonly accountMail: MemberAccountMail;
   readonly now: () => Date;
   readonly apiHostname: string;
+  /** The one request line: the route pattern, the status and the request id. */
   readonly log: (message: string, fields?: Record<string, unknown>) => void;
+  /** Named failures after an answer (a send, a close). The account id and the error class only. */
+  readonly report: (message: string, fields: { accountId?: string; errorClass: string }) => void;
   readonly guardLog?: EntitlementGuardDeps["guardLog"];
   /** Only the limiter key is read: the app has no Turnstile. */
   readonly config: Pick<PublicConfig, "limiterKey">;
@@ -281,7 +291,7 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
           try {
             await send();
           } catch (error) {
-            deps.log("member_send_failed", { errorClass: errorClassOf(error) });
+            deps.report("member_send_failed", { errorClass: errorClassOf(error) });
           }
         });
       }
@@ -465,7 +475,7 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
     }
   }
 
-  // ---- delete (the session checks; the removal itself is the next task) ----------------------
+  // ---- delete my account (ADR 0040) ----------------------------------------------------------
 
   const remove: GateRoute["handle"] = async (request) => {
     const done = finish(MEMBER_ACCOUNT_DELETE);
@@ -519,11 +529,74 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
       if (!target.ok) {
         return done(notFound());
       }
-      const access = await inCommunity(target.scope, (tx) => memberAccess(tx, userId));
+      const scope = target.scope;
+      // 1. The per-call re-check, in the community.
+      const access = await inCommunity(scope, (tx) => memberAccess(tx, userId));
       if (access.kind !== "ok") {
         return done(bare(401));
       }
-      return done(unavailable());
+      // 2. The address the account has now, for the confirmation. 3. An operator is refused.
+      const held = await identity(async (sql) => ({
+        email: (await readUserEmails(sql, deps.kms(), deps.keyArn, [userId])).get(userId),
+        operator: await isLiveOperator(sql, { userId }),
+      }));
+      if (held.operator) {
+        return done(memberError(403, "staff_account"));
+      }
+      // 4. The deletion, in the community's own transaction. A refusal rolls everything back.
+      let siteTitle = "your parish";
+      let outcome: { stillUsed: boolean };
+      try {
+        outcome = await inCommunity(scope, async (tx) => {
+          const facts = await readCommunityFacts(tx, scope);
+          siteTitle = facts.siteTitle ?? siteTitle;
+          const result = await selfDeleteMember(tx, { userId });
+          return { stillUsed: result.accountStillUsed };
+        });
+      } catch (error) {
+        if (error instanceof AccessError) {
+          if (error.code === "staff_account") {
+            return done(memberError(403, "staff_account"));
+          }
+          if (error.code === "sole_guardian") {
+            return done(memberError(409, "sole_guardian"));
+          }
+          if (error.code === "not_linked") {
+            return done(bare(401));
+          }
+        }
+        throw error;
+      }
+      // 5. After the commit: close an account nothing else uses, or end this community's sessions.
+      // A failure is logged with the account id and never undoes the deletion.
+      try {
+        if (outcome.stillUsed) {
+          await identity((sql) =>
+            endMemberSessions(sql, { userId, communityId: body.community, now: deps.now() }),
+          );
+        } else {
+          await identity((sql) =>
+            closeAccount(sql, deps.kms(), deps.keyArn, { userId, now: deps.now() }),
+          );
+        }
+      } catch (error) {
+        deps.report(outcome.stillUsed ? "member_sessions_end_failed" : "member_close_failed", {
+          accountId: userId,
+          errorClass: errorClassOf(error),
+        });
+      }
+      // 6. The confirmation, after the answer. A failed email is logged by class only.
+      const to = held.email;
+      if (to !== undefined) {
+        deps.deferred.run(async () => {
+          try {
+            await deps.accountMail.sendDeleted({ to, siteTitle });
+          } catch (error) {
+            deps.report("member_account_mail_failed", { errorClass: errorClassOf(error) });
+          }
+        });
+      }
+      return done(jsonAnswer(200, { deleted: true }));
     } catch {
       return done(unavailable());
     }

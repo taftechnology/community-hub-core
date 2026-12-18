@@ -332,4 +332,27 @@ describe("createLogger", () => {
 
     expect(logger.getDroppedFieldCount()).toBe(1);
   });
+
+  it("keeps an account id that is a UUID and drops anything else, counting it", () => {
+    const lines: string[] = [];
+    const logger = createLogger({ write: (line) => lines.push(line) });
+    logger.info("member_close_failed", {
+      accountId: "12345678-1234-4234-8234-1234567890ab",
+      errorClass: "TypeError",
+    });
+    logger.info("bad account id", {
+      accountId: "ada@example.test",
+    } as unknown as LogFields);
+    logger.info("padded account id", {
+      accountId: "12345678-1234-4234-8234-1234567890ab ada@example.test",
+    } as unknown as LogFields);
+
+    const first = JSON.parse(lines[0] ?? "{}") as Record<string, unknown>;
+    expect(first.accountId).toBe("12345678-1234-4234-8234-1234567890ab");
+    expect("accountId" in (JSON.parse(lines[1] ?? "{}") as object)).toBe(false);
+    expect("accountId" in (JSON.parse(lines[2] ?? "{}") as object)).toBe(false);
+    expect(lines[1]).not.toContain("ada@example.test");
+    expect(lines[2]).not.toContain("ada@example.test");
+    expect(logger.getDroppedFieldCount()).toBe(2);
+  });
 });

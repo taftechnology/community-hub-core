@@ -39,6 +39,11 @@ defineAuditPurpose("support.action.campaigns_delete");
 
 export { IdentityError } from "../domain/error.js";
 export {
+  MemberAccountMailUnavailable,
+  rejectingMemberAccountMail,
+  type MemberAccountMail,
+} from "../domain/member-account-mail.js";
+export {
   OperatorEnrolmentMailUnavailable,
   rejectingOperatorEnrolmentMail,
   type OperatorEnrolmentMail,
@@ -208,6 +213,7 @@ export {
 } from "../infrastructure/operator.js";
 export {
   findOperatorByEmail,
+  isLiveOperator,
   hasOperatorEvent,
   listOperatorEvents,
   listOperators,

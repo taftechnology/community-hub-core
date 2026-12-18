@@ -9,6 +9,7 @@ const spies = vi.hoisted(() => ({
   awsKms: vi.fn(),
   sesOtp: vi.fn(),
   sesNotice: vi.fn(),
+  sesMemberAccount: vi.fn(),
   sesInvitation: vi.fn(),
   sesSupport: vi.fn(),
   sesBillingNotice: vi.fn(),
@@ -36,6 +37,9 @@ vi.mock("./kms/aws-kms-adapter.js", () => ({ createAwsKmsPort: spies.awsKms }));
 vi.mock("./mail/ses-otp-mail.js", () => ({ createSesOtpMail: spies.sesOtp }));
 vi.mock("./mail/ses-second-factor-notice.js", () => ({
   createSesSecondFactorNotice: spies.sesNotice,
+}));
+vi.mock("./mail/ses-member-account-mail.js", () => ({
+  createSesMemberAccountMail: spies.sesMemberAccount,
 }));
 vi.mock("./mail/ses-invitation-mail.js", () => ({ createSesInvitationMail: spies.sesInvitation }));
 vi.mock("./mail/ses-support-receipt.js", () => ({ createSesSupportReceipt: spies.sesSupport }));
@@ -67,7 +71,12 @@ import type { InvitationMail } from "@community-hub/access";
 import type { BillingNoticeMail, StripeBilling } from "@community-hub/billing";
 import type { KmsPort } from "@community-hub/crypto";
 import type { ObjectStore, PublicFileCdn } from "@community-hub/files";
-import type { OperatorEnrolmentMail, OtpMail, SecondFactorNotice } from "@community-hub/identity";
+import type {
+  MemberAccountMail,
+  OperatorEnrolmentMail,
+  OtpMail,
+  SecondFactorNotice,
+} from "@community-hub/identity";
 import type { PaymentProvider } from "@community-hub/payments";
 import type { ReceiptMail } from "@community-hub/giving";
 import type { SupportReceiptMail } from "@community-hub/support";
@@ -144,6 +153,7 @@ describe("bindServices overrides", () => {
     spies.awsKms.mockReturnValue(sentinel("aws-kms"));
     spies.sesOtp.mockReturnValue(sentinel("ses-otp"));
     spies.sesNotice.mockReturnValue(sentinel("ses-notice"));
+    spies.sesMemberAccount.mockReturnValue(sentinel("ses-member-account"));
     spies.sesInvitation.mockReturnValue(sentinel("ses-invitation"));
     spies.sesSupport.mockReturnValue(sentinel("ses-support"));
     spies.sesBillingNotice.mockReturnValue(sentinel("ses-billing-notice"));
@@ -160,6 +170,7 @@ describe("bindServices overrides", () => {
     expect(spies.awsKms).toHaveBeenCalledTimes(1);
     expect(bound.auth.mail).toBe(spies.sesOtp.mock.results[0]?.value);
     expect(bound.auth.notice).toBe(spies.sesNotice.mock.results[0]?.value);
+    expect(bound.member.accountMail).toBe(spies.sesMemberAccount.mock.results[0]?.value);
     expect(bound.invitations.mail).toBe(spies.sesInvitation.mock.results[0]?.value);
     expect(bound.support.receiptMail).toBe(spies.sesSupport.mock.results[0]?.value);
     expect(spies.sesBillingNotice).toHaveBeenCalledTimes(1);
@@ -192,6 +203,7 @@ describe("bindServices overrides", () => {
       otpMail: sentinel("otp-override") as OtpMail,
       operatorEnrolmentMail: sentinel("enrolment-link-override") as OperatorEnrolmentMail,
       secondFactorNotice: sentinel("notice-override") as SecondFactorNotice,
+      memberAccountMail: sentinel("member-account-override") as MemberAccountMail,
       invitationMail: sentinel("invitation-override") as InvitationMail,
       supportReceiptMail: sentinel("support-receipt-override") as SupportReceiptMail,
       billingNoticeMail: sentinel("billing-notice-override") as BillingNoticeMail,
@@ -218,6 +230,7 @@ describe("bindServices overrides", () => {
     expect(bound.ops.enrolmentLinkMail).toBe(overrides.operatorEnrolmentMail);
     expect(bound.auth.notice).toBe(overrides.secondFactorNotice);
     expect(bound.access.notice).toBe(overrides.secondFactorNotice);
+    expect(bound.member.accountMail).toBe(overrides.memberAccountMail);
     expect(bound.invitations.mail).toBe(overrides.invitationMail);
     expect(bound.support.receiptMail).toBe(overrides.supportReceiptMail);
     expect(bound.givingWebhook.afterProcessed).toBeTypeOf("function");
@@ -236,6 +249,7 @@ describe("bindServices overrides", () => {
       spies.awsKms,
       spies.sesOtp,
       spies.sesNotice,
+      spies.sesMemberAccount,
       spies.sesInvitation,
       spies.sesSupport,
       spies.sesBillingNotice,

@@ -198,6 +198,19 @@ export async function findOperatorByEmail(
   return live.length === 0 ? null : { userId: user.userId };
 }
 
+/**
+ * Whether the account holds a live platform grant. A parishioner's delete route refuses such an
+ * account (ADR 0040), as it refuses one that holds a role.
+ */
+export async function isLiveOperator(sql: Sql, input: { userId: string }): Promise<boolean> {
+  const live = await sql<{ id: string }[]>`
+    select id from identity.operator_grants
+    where user_id = ${input.userId} and revoked_at is null
+    limit 1
+  `;
+  return live.length > 0;
+}
+
 export type OperatorEventRow = {
   id: string;
   userId: string;

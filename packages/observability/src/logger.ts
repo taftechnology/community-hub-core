@@ -30,6 +30,8 @@ export type LogFields = {
   key_kind?: LogKeyKind;
   outcome?: LogOutcome;
   organisationId?: string;
+  /** An account id, a UUID with no meaning outside the identity schema. Never an address or a name. */
+  accountId?: string;
   stripeEventId?: string;
   stripeEventType?: string;
   /** A thrown error's class name. Anything that is not a plain identifier is logged as `Error`. */
@@ -65,6 +67,7 @@ const ALLOWED_LOG_KEYS: ReadonlySet<LogFieldKey> = new Set([
   "key_kind",
   "outcome",
   "organisationId",
+  "accountId",
   "stripeEventId",
   "stripeEventType",
   "errorClass",
@@ -224,6 +227,14 @@ function sanitizeFields(raw: unknown): { fields: LogFields; dropped: number } {
       case "organisationId": {
         if (typeof value === "string" && UUID.test(value)) {
           fields.organisationId = value;
+        } else if (value !== undefined) {
+          dropped += 1;
+        }
+        break;
+      }
+      case "accountId": {
+        if (typeof value === "string" && UUID.test(value)) {
+          fields.accountId = value;
         } else if (value !== undefined) {
           dropped += 1;
         }
