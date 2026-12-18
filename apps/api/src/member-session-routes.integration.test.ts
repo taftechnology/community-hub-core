@@ -142,8 +142,8 @@ describe("member sessions and every other route", () => {
   const routes = productionRoutes(buildEnv(), pem);
   const now = new Date();
   const userIds: string[] = [];
-  let community: { orgId: string; communityId: string };
-  let other: { orgId: string; communityId: string };
+  let community: { orgId: string; communityId: string; slug: string };
+  let other: { orgId: string; communityId: string; slug: string };
   const tokens: Record<string, string> = {};
 
   async function seedCommunity(label: string) {
@@ -162,7 +162,7 @@ describe("member sessions and every other route", () => {
       insert into platform.billing_accounts (organisation_id, mode, stripe_customer_id, stripe_subscription_id, stripe_status)
       values (${org.organisationId}::uuid, 'self_serve', ${`cus_${newId().slice(-8)}`}, ${`sub_${newId().slice(-8)}`}, 'active')
     `;
-    return { orgId: org.organisationId, communityId: org.communityId };
+    return { orgId: org.organisationId, communityId: org.communityId, slug };
   }
 
   async function enrolledMember(scope: { orgId: string; communityId: string }, email: string) {
@@ -342,6 +342,27 @@ describe("member sessions and every other route", () => {
     expect(checked).toContain("/v1/access/communities/list");
     expect(checked).toContain("/v1/account/profile/read");
     expect(checked).toContain("/v1/auth/session/end");
+  });
+
+  it("refuses a member token on every staff route when the body names the member's own real community, as it refuses no session at all", async () => {
+    const garbage = "g".repeat(43);
+    let checked = 0;
+    for (const route of routes) {
+      if (
+        route.surface !== "tenant" ||
+        MEMBER_PATTERNS.has(route.pattern) ||
+        NO_SESSION.some((prefix) => route.pattern.startsWith(prefix))
+      ) {
+        continue;
+      }
+      const body = { communitySlug: community.slug, community: community.slug };
+      const nothing = await call(route, body, garbage);
+      const member = await call(route, body, tokens.member!);
+      expect(member.status, `${route.method} ${route.pattern}`).toBe(nothing.status);
+      expect([400, 401, 404], `${route.method} ${route.pattern}`).toContain(member.status);
+      checked += 1;
+    }
+    expect(checked).toBeGreaterThan(100);
   });
 
   it("refuses a member token with a staff-shaped body that names its own community", async () => {

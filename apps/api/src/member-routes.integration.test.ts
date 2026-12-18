@@ -14,7 +14,7 @@ import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFormsRateLimiter } from "@community-hub/forms";
 import { withRequest } from "@community-hub/kernel";
 import { bootstrapOwner, grantRole } from "@community-hub/access";
-import { closedAccountAddress } from "@community-hub/identity";
+import { closedAccountAddress, startMemberSignIn } from "@community-hub/identity";
 import {
   createHousehold,
   createPerson,
@@ -907,6 +907,110 @@ describe("member start, verify and register routes, real database", { timeout: 1
     expect(deleted).toHaveLength(0);
     // The token still works: nothing was ended.
     expect((await remove(w, token)).status).toBe(409);
+  });
+
+  it("start gives a minor contact's address no code, and a code forced for it enrols no one", async () => {
+    const w = await world("minor");
+    const email = address();
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, w, async (tx) => {
+        const household = await createHousehold(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          label: null,
+          actorUserId: null,
+        });
+        await createPerson(tx, kms, KEY_ARN, {
+          now: CLOCK,
+          declaredAdult: false,
+          householdId: household.householdId,
+          dateOfBirth: "2012-05-06",
+          givenName: "Kid",
+          familyName: "Minor",
+          email,
+          phone: null,
+          actorUserId: null,
+          source: "manual",
+        });
+      }),
+    );
+    sent.length = 0;
+    expect((await start(w, email)).status).toBe(204);
+    await drain();
+    expect(sent).toHaveLength(0);
+    const challenges = await direct`
+      select count(*)::int as n from identity.otp_challenges where community_id = ${w.communityId}::uuid
+    `;
+    expect(challenges[0]?.n).toBe(0);
+
+    // A code made for the address anyway (here past the eligibility check) still enrols no one:
+    // the contact is not a visible adult, so verify answers as it does for a wrong code.
+    let forced = "";
+    const started = await startMemberSignIn(
+      identity as never,
+      kms,
+      KEY_ARN,
+      {
+        send: (message: { code: string }) => {
+          forced = message.code;
+          return Promise.resolve();
+        },
+      } as never,
+      {
+        email,
+        communityId: w.communityId,
+        eligible: true,
+        siteTitle: "Synthetic parish",
+        now: new Date(),
+      },
+    );
+    await started.send?.();
+    expect(forced).toMatch(/^\d{6}$/);
+    const answer = await verify(w, email, forced);
+    expect(answer.status).toBe(422);
+    expect(answer.json).toEqual({ error: "code_invalid" });
+    const enrolled = await direct`
+      select
+        (select count(*)::int from app.organisation_members where org_id = ${w.orgId}::uuid) +
+        (select count(*)::int from app.user_links where org_id = ${w.orgId}::uuid) as n
+    `;
+    expect(enrolled[0]?.n).toBe(0);
+  });
+
+  it("delete answers 401 and deletes nothing when staff make the signed-in contact a minor", async () => {
+    const w = await world("del-minor");
+    const email = address();
+    const personId = await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    // The staff edit, as the database sees it: the contact is now a minor.
+    const householdId = newId();
+    const blob = Buffer.from("0123456789abcdef0123456789abcdef");
+    await direct`insert into app.households (id, org_id, community_id) values (${householdId}, ${w.orgId}, ${w.communityId})`;
+    await direct`
+      update app.persons
+      set is_minor = true, age_basis = 'unknown', household_id = ${householdId}::uuid,
+          given_name = null, family_name = null,
+          given_name_restricted = ${blob}, family_name_restricted = ${blob}
+      where id = ${personId}::uuid and org_id = ${w.orgId}::uuid
+    `;
+    deleted.length = 0;
+    const answer = await remove(w, token);
+    await drain();
+    expect(answer.status).toBe(401);
+    expect(deleted).toHaveLength(0);
+    const persons = await direct`
+      select count(*)::int as n from app.persons where id = ${personId}::uuid
+    `;
+    expect(persons[0]?.n).toBe(1);
+    const links = await direct`
+      select count(*)::int as n from app.user_links where user_id = ${userId}::uuid
+    `;
+    expect(links[0]?.n).toBe(1);
+    const user = await direct`select name from identity.users where id = ${userId}::uuid`;
+    expect(user).toHaveLength(1);
+    const live = await direct`
+      select count(*)::int as n from identity.sessions where user_id = ${userId}::uuid and revoked_at is null
+    `;
+    expect(live[0]?.n).toBe(1);
   });
 
   it("delete still answers 200 when the confirmation email fails, and logs the class only", async () => {
