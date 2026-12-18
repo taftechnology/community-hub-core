@@ -66,10 +66,20 @@ export function identityTables(identity: PgSchema) {
       expiresAt: tz("expires_at").notNull(),
       consumedAt: tz("consumed_at"),
       purpose: text("purpose").notNull().default("sign_in"),
+      // Set only on a `member_sign_in` code (ADR 0039): the community it is bound to
+      // (classification: internal).
+      communityId: uuid("community_id"),
     },
     (t) => [
       check("otp_challenges_attempts", sql`${t.attempts} >= 0 and ${t.attempts} <= 5`),
-      check("otp_challenges_purpose", sql`${t.purpose} in ('sign_in', 'operator_enrolment')`),
+      check(
+        "otp_challenges_purpose",
+        sql`${t.purpose} in ('sign_in', 'operator_enrolment', 'member_sign_in')`,
+      ),
+      check(
+        "otp_challenges_community",
+        sql`(${t.purpose} = 'member_sign_in') = (${t.communityId} is not null)`,
+      ),
       index("otp_challenges_email_bidx_idx").on(t.emailBidx),
       index("otp_challenges_email_bidx_purpose_idx").on(t.emailBidx, t.purpose),
     ],
@@ -152,6 +162,10 @@ export function identityTables(identity: PgSchema) {
       supportOrgId: uuid("support_org_id"),
       supportCommunityId: uuid("support_community_id"),
       operatorFamily: uuid("operator_family"),
+      // Set only on a `member` session (ADR 0039): the organisation and community it is bound to
+      // (classification: internal).
+      memberOrgId: uuid("member_org_id"),
+      memberCommunityId: uuid("member_community_id"),
     },
     (t) => [
       unique("sessions_access_hash_unique").on(t.accessHash),
@@ -162,7 +176,7 @@ export function identityTables(identity: PgSchema) {
       index("sessions_refresh_family_idx").on(t.refreshFamily),
       check(
         "sessions_kind_v2",
-        sql`${t.kind} in ('tenant', 'operator', 'enrolment', 'second_factor', 'support')`,
+        sql`${t.kind} in ('tenant', 'operator', 'enrolment', 'second_factor', 'support', 'member')`,
       ),
       check(
         "sessions_absolute_expiry",
@@ -171,6 +185,10 @@ export function identityTables(identity: PgSchema) {
       check(
         "sessions_support_binding",
         sql`((${t.kind} = 'support') = (${t.supportOrgId} is not null)) and ((${t.kind} = 'support') = (${t.supportCommunityId} is not null)) and ((${t.kind} = 'support') = (${t.operatorFamily} is not null))`,
+      ),
+      check(
+        "sessions_member_binding",
+        sql`((${t.kind} = 'member') = (${t.memberOrgId} is not null)) and ((${t.kind} = 'member') = (${t.memberCommunityId} is not null))`,
       ),
       check(
         "sessions_factor",
@@ -434,7 +452,7 @@ export function identityTables(identity: PgSchema) {
       ),
       check(
         "session_events_method",
-        sql`${t.method} is null or ${t.method} in ('passkey', 'totp', 'backup_code', 'factor_setup')`,
+        sql`${t.method} is null or ${t.method} in ('passkey', 'totp', 'backup_code', 'factor_setup', 'member_email_code')`,
       ),
       check(
         "session_events_method_action",

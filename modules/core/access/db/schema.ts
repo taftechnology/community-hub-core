@@ -245,7 +245,7 @@ export function accessTables(app: PgSchema) {
         primaryKey({ columns: [t.orgId, t.userId] }),
         check(
           "organisation_members_source",
-          sql`${t.source} in ('invitation', 'provision', 'backfill')`,
+          sql`${t.source} in ('invitation', 'provision', 'backfill', 'mobile_app')`,
         ),
         check("organisation_members_status", sql`${t.status} in ('active', 'deactivated')`),
         pgPolicy("org_isolation", {
