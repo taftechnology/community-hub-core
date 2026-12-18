@@ -104,6 +104,12 @@ POST /v1/engagement/bulletins/duplicate tenant write
 POST /v1/engagement/bulletins/delete tenant write
 POST /v1/community-info/get tenant read
 POST /v1/community-info/save tenant write
+POST /v1/mobile-home/get tenant read
+POST /v1/mobile-home/save tenant write
+POST /v1/mobile-home/posts/list tenant read
+POST /v1/mobile-home/posts/create tenant write
+POST /v1/mobile-home/posts/update tenant write
+POST /v1/mobile-home/posts/delete tenant write
 POST /v1/engagement/notices/list tenant read
 POST /v1/engagement/notices/recent tenant read
 POST /v1/engagement/notices/get tenant read
@@ -155,6 +161,8 @@ GET /v1/public/giving/checkouts/{session_id} tenant exempt
 POST /v1/webhooks/giving/stripe tenant exempt
 GET /v1/public/forms/schema tenant exempt
 POST /v1/public/forms/submissions tenant exempt
+GET /v1/public/app-home tenant exempt
+GET /v1/public/app-home/screen tenant exempt
 POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt

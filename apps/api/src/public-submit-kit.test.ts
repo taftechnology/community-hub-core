@@ -361,6 +361,39 @@ describe("resolvePublicTarget", () => {
     expect(result.ok).toBe(true);
   });
 
+  it("read mode skips billing read-only and the origin, and still asks suspension, in the same order", async () => {
+    const h = harness({ readOnly: true, originAllowed: false });
+    const result = await resolvePublicTarget(h.deps, { ...input(h.find), mode: "read" });
+    expect(result.ok).toBe(true);
+    const order = h.calls.map((call) => call.split(":")[0]);
+    expect(order).toEqual(["community", "entitlement", "suspended", "transaction", "find"]);
+    expect(h.lines.map(([name]) => name)).toEqual([
+      "community",
+      "entitlement",
+      "suspended",
+      "target",
+    ]);
+  });
+
+  it.each([
+    ["no entitlement", { entitled: false }],
+    ["suspended", { suspended: true }],
+    ["an unknown community", { community: false }],
+    ["no such target", { target: false }],
+  ] as Array<[string, Cause]>)("read mode still refuses %s", async (_name, cause) => {
+    const h = harness(cause);
+    const result = await resolvePublicTarget(h.deps, { ...input(h.find), mode: "read" });
+    expect(result.ok).toBe(false);
+  });
+
+  it("the default mode is unchanged: read-only refuses and the origin is asked", async () => {
+    const h = harness({ readOnly: true });
+    expect((await resolvePublicTarget(h.deps, input(h.find))).ok).toBe(false);
+    const w = harness();
+    await resolvePublicTarget(w.deps, input(w.find));
+    expect(w.calls.some((c) => c.startsWith("origin:"))).toBe(true);
+  });
+
   it("rethrows an error that is not billing read-only", async () => {
     const h = harness();
     h.deps.ports.assertWritable = () => Promise.reject(new TypeError("down"));

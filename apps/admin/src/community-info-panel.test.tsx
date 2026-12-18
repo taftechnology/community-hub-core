@@ -88,6 +88,13 @@ describe("CommunityInfoPanel", () => {
     expect(screen.getByText(/Do not use a photo of a child/)).toBeTruthy();
   });
 
+  it("says the four contact fields show in the Parish Hub app", async () => {
+    read(PROFILE);
+    render(<CommunityInfoPanel />);
+    fireEvent.click(await screen.findByRole("button", { name: "Edit details" }));
+    expect(screen.getByText("These show in the Parish Hub app.")).toBeTruthy();
+  });
+
   it("shows each field error beside its field and keeps the values", async () => {
     read(PROFILE);
     info.saveCommunityInfo.mockResolvedValue({

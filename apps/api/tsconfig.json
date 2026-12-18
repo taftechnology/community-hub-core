@@ -26,6 +26,7 @@
     { "path": "../../modules/features/giving" },
     { "path": "../../modules/features/forms" },
     { "path": "../../modules/features/community-info" },
+    { "path": "../../modules/features/mobile-home" },
     { "path": "../../packages/payments" }
   ]
 }

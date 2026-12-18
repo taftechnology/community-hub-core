@@ -71,6 +71,7 @@ import { givingDonationRoutes } from "./giving-donation-routes.js";
 import { givingSettingsRoutes } from "./giving-settings-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
 import { communityInfoRoutes } from "./community-info-routes.js";
+import { mobileHomeRoutes } from "./mobile-home-routes.js";
 import { filesRoutes } from "./files-routes.js";
 import { enquiriesRoutes } from "./enquiries-routes.js";
 import { createFormSealer } from "./forms-sealer.js";
@@ -125,6 +126,13 @@ const EVENT_EDITED_TITLE = "Edited event by the guard test";
 
 // The community info save route builds the files service after the guard, which is unset here.
 const COMMUNITY_INFO_WRITE_ROUTE_KEYS = ["POST /v1/community-info/save"];
+// The mobile home write routes build the files service after the guard, which is unset here.
+const MOBILE_HOME_WRITE_ROUTE_KEYS = [
+  "POST /v1/mobile-home/save",
+  "POST /v1/mobile-home/posts/create",
+  "POST /v1/mobile-home/posts/update",
+  "POST /v1/mobile-home/posts/delete",
+];
 const FILES_ROUTE_KEYS = ["POST /v1/files/uploads", "POST /v1/files/uploads/complete"];
 // The bulletin write routes also call S3 after the guard, so they are exercised up to the guard.
 const BULLETIN_WRITE_ROUTE_KEYS = [
@@ -294,6 +302,7 @@ describe("billing guard against a real database", () => {
         { key: "module.engagement", limit: null },
         { key: "module.giving", limit: null },
         { key: "module.forms", limit: null },
+        { key: "mobile.listing", limit: null },
       ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now });
@@ -2825,6 +2834,20 @@ describe("billing guard against a real database", () => {
           throw new Error("no S3 in this test");
         },
       }),
+      ...mobileHomeRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        publicBaseUrl: "https://files.example.test",
+        log: () => undefined,
+        guardLog: () => undefined,
+        housekeepingLog: () => undefined,
+        ports: () => {
+          throw new Error("no S3 in this test");
+        },
+      }),
       // The notice routes never reach S3, so every one is exercised in full.
       ...noticeRoutes({
         checkout,
@@ -3007,6 +3030,7 @@ describe("billing guard against a real database", () => {
         .filter((key) => !FILES_ROUTE_KEYS.includes(key))
         .filter((key) => !BULLETIN_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !COMMUNITY_INFO_WRITE_ROUTE_KEYS.includes(key))
+        .filter((key) => !MOBILE_HOME_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !GIVING_PROVIDER_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !GIVING_DONATION_WRITE_ROUTE_KEYS.includes(key)),
     );
@@ -3162,6 +3186,46 @@ describe("billing guard against a real database", () => {
     );
     expect(response.status).toBe(402);
     expect(await response.text()).toBe("");
+  }, 30_000);
+
+  it("refuses the four mobile home write routes with 402 and an empty body in the read_only state, before the files service", async () => {
+    const routes = productionRoutes(envFor(PORT), pem);
+    const present = routes
+      .filter((r) => (r as { billing?: string }).billing === "write")
+      .map((r) => `${r.method} ${r.pattern}`);
+    for (const key of MOBILE_HOME_WRITE_ROUTE_KEYS) {
+      expect(present).toContain(key);
+    }
+    const setup = await createFreshSetup("read_only");
+    const id = newId();
+    const bodies: Record<string, unknown> = {
+      "/v1/mobile-home/save": {
+        tab: "navigation",
+        communitySlug: setup.slug,
+        version: null,
+        navigation: [],
+      },
+      "/v1/mobile-home/posts/create": {
+        communitySlug: setup.slug,
+        title: "Synthetic post",
+        text: "Synthetic",
+        pictureFileId: null,
+      },
+      "/v1/mobile-home/posts/update": {
+        communitySlug: setup.slug,
+        id,
+        title: "Synthetic post",
+        text: "Synthetic",
+        pictureFileId: null,
+      },
+      "/v1/mobile-home/posts/delete": { communitySlug: setup.slug, id },
+    };
+    for (const key of MOBILE_HOME_WRITE_ROUTE_KEYS) {
+      const path = key.slice("POST ".length);
+      const response = await post(path, bodies[path], setup.token);
+      expect(response.status, path).toBe(402);
+      expect(await response.text(), path).toBe("");
+    }
   }, 30_000);
 
   it("refuses the four bulletin write routes with 402 and an empty body in the read_only state, before any S3 call", async () => {

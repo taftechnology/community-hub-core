@@ -41,6 +41,12 @@ const APP_DIRECTORY_PATHS: ReadonlySet<string> = new Set([
 export const PUBLIC_FORMS_SCHEMA = "/v1/public/forms/schema";
 export const PUBLIC_FORMS_SUBMIT = "/v1/public/forms/submissions";
 export const PUBLIC_EVENT_RSVP = "/v1/public/events/rsvps";
+
+// The Parish Hub app's two reads of a community's home (spec 2026-12-17-mobile-home). Fixed GET
+// paths; the community is a query parameter, not a path part. They are not called from a browser
+// page, so they are not on the preflight list.
+export const PUBLIC_APP_HOME = "/v1/public/app-home";
+export const PUBLIC_APP_HOME_SCREEN = "/v1/public/app-home/screen";
 const PUBLIC_SUBMIT_PATHS: ReadonlySet<string> = new Set([
   PUBLIC_FORMS_SCHEMA,
   PUBLIC_FORMS_SUBMIT,

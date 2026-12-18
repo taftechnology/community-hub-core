@@ -29,14 +29,19 @@ describe("community info schema", () => {
     expect(columns).toContain("community_id");
   });
 
-  // The App Registry's public directory serves these three (spec 2026-12-16-app-registry).
+  // The App Registry's public directory serves the first three (spec 2026-12-16-app-registry); the
+  // Parish Hub app's contact screen serves the last four (spec 2026-12-17-mobile-home).
   const PUBLIC_COLUMNS = [
     "community_profiles.site_title",
     "community_profiles.site_description",
     "community_profiles.logo_public_key",
+    "community_profiles.physical_address",
+    "community_profiles.phone",
+    "community_profiles.emergency_phone",
+    "community_profiles.general_email",
   ];
 
-  it("classifies exactly the columns the schema declares, three public and the rest internal", () => {
+  it("classifies exactly the columns the schema declares, seven public and the rest internal", () => {
     const declared = Object.values(getTableColumns(tables().communityProfiles)).map(
       (c) => `community_profiles.${c.name}`,
     );

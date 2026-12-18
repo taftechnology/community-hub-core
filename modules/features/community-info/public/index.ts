@@ -17,9 +17,11 @@ export {
 } from "../domain/profile.js";
 export {
   getProfile,
+  readAppContact,
   readCommunityFacts,
   readDirectoryProfiles,
   saveProfile,
+  type AppContact,
   type CommunityFacts,
   type DirectoryProfile,
   type ProfileRecord,

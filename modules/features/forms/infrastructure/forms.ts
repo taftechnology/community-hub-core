@@ -277,6 +277,35 @@ export interface FormsRepository {
   ): Promise<{ created: string[] }>;
 }
 
+/** An active form with a published version: what the app's screens may point at. */
+export interface PublishedFormSummary {
+  readonly id: string;
+  readonly slug: string;
+  readonly title: string;
+}
+
+/**
+ * The community's active, non-system forms that have a published version, by title. Runs in the
+ * caller's tenant transaction. Used to check and to resolve the form a Parish Hub screen links to.
+ */
+export async function listPublishedFormsIn(tx: AppTransaction): Promise<PublishedFormSummary[]> {
+  const rows = await tx<{ id: string; slug: string; title: string }[]>`
+    select f.id::text as id, f.slug, f.title
+    from app.forms f
+    where f.org_id = current_setting('app.org_id')::uuid
+      and f.community_id = current_setting('app.community_id')::uuid
+      and f.status = 'active'
+      and f.system_key is null
+      and exists (
+        select 1 from app.form_versions v
+        where v.org_id = f.org_id and v.community_id = f.community_id
+          and v.form_id = f.id and v.state = 'published'
+      )
+    order by lower(f.title), f.id
+  `;
+  return rows;
+}
+
 /** The form behind a public slug, or null. Runs in the caller's transaction. */
 export async function findActiveFormIn(
   tx: AppTransaction,

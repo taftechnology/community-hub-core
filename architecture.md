@@ -961,15 +961,18 @@ App build contains APP_KEY (e.g. parish-hub-au)
 3. Guest:
    GET {api}/v1/c/{slug}/public/{events|bulletins|notices|service-times|campaigns|articles}
       → public content from the Sydney API
+   GET {api}/v1/public/app-home?communityId={id}
+   GET {api}/v1/public/app-home/screen?communityId={id}&key={tileKey}
+      → the community's app home (logo, welcome banner, quick access tiles, bottom bar, latest
+        posts) and one custom screen; published by the Mobile app page (Settings → Mobile app)
 4. Member:
    POST {api}/v1/auth/email-otp/start   → POST {api}/v1/auth/email-otp/verify
    GET  {api}/v1/c/{slug}/me/{profile|household|donations|rsvps|certificate-requests}
-   GET  {api}/v1/c/{slug}/app-home      → welcome text, quick access cards, posts
 ```
 
 - Auth and discovery are the Sydney service. There is no separate global tier. Directory metadata contains no personal data. The two public paths and the legacy path (§13.6) are served on the API hostname only; the gate refuses them on the auth, webhooks and ops hostnames. Responses carry `Cache-Control: public, max-age=300` over a one-minute per-task list cache. A failed read is a 503, never an empty list.
 - The directory reads each community's Site Title, Site description and logo key through one narrow definer function, `app.app_directory_profiles`, called from the one reader that opens an unscoped transaction for it (a third caller; ADR 0026 point 6, ADR 0038).
-- Home screen cards are driven by entitlements plus community configuration and the app's vertical pack, replacing today's `mobile-app/settings` payload.
+- The app home is read by community id as a query parameter, not by slug in the path, and needs no sign-in. The `mobile.listing` entitlement gates it: an unknown, unentitled or suspended community, and a screen key that does not exist, are answered with a bare 404. The reads are tenant reads exempt from the read-only billing guard, limited to 120 per minute per source, and carry `Cache-Control: public, max-age=60`. A database failure is a 503. A tile appears only when it is on and (for a screen the app owns) its module is enabled; a minor never appears and no picture is a draft or restricted file. Home screen content (cards, posts, welcome text, bottom bar) is configured by Community Admins on the Mobile app page, replacing today's `mobile-app/settings` payload.
 
 ### 13.4 Builds
 

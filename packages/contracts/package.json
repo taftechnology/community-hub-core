@@ -87,6 +87,10 @@
       "types": "./dist/community-info.d.ts",
       "import": "./dist/community-info.js"
     },
+    "./mobile-home": {
+      "types": "./dist/mobile-home.d.ts",
+      "import": "./dist/mobile-home.js"
+    },
     "./support": {
       "types": "./dist/support.d.ts",
       "import": "./dist/support.js"

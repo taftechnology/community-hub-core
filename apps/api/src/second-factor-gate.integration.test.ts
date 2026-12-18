@@ -208,6 +208,9 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /v1/apps/info",
   "GET /v1/apps/communities",
   "GET /api/v1/communities",
+  // The Parish Hub app's home reads: no sign-in, public content only (spec 2026-12-17-mobile-home).
+  "GET /v1/public/app-home",
+  "GET /v1/public/app-home/screen",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([
@@ -887,6 +890,38 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
         logoFileId: null,
       },
     },
+  ],
+  ["POST /v1/mobile-home/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/mobile-home/save",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        tab: "navigation",
+        communitySlug: slug,
+        version: null,
+        navigation: [],
+      },
+    },
+  ],
+  ["POST /v1/mobile-home/posts/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/mobile-home/posts/create",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, title: "T", text: "X", pictureFileId: null },
+    },
+  ],
+  [
+    "POST /v1/mobile-home/posts/update",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, title: "T", text: "X", pictureFileId: null },
+    },
+  ],
+  [
+    "POST /v1/mobile-home/posts/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
   ],
   [
     "POST /v1/engagement/bulletins/duplicate",

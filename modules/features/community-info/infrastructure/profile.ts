@@ -209,6 +209,43 @@ export async function readCommunityFacts(
     : { siteTitle: row.site_title, timeZone: row.time_zone };
 }
 
+/**
+ * What the Parish Hub app shows on its contact screen and as its default logo: the five values the
+ * Community Info page marks "These show in the Parish Hub app". Public by classification.
+ */
+export interface AppContact {
+  readonly logoPublicKey: string | null;
+  readonly physicalAddress: string | null;
+  readonly phone: string | null;
+  readonly emergencyPhone: string | null;
+  readonly generalEmail: string | null;
+}
+
+export async function readAppContact(tx: AppTransaction, scope: ProfileScope): Promise<AppContact> {
+  requireScope(scope);
+  const rows = await tx<
+    {
+      logo_public_key: string | null;
+      physical_address: string | null;
+      phone: string | null;
+      emergency_phone: string | null;
+      general_email: string | null;
+    }[]
+  >`
+    select logo_public_key, physical_address, phone, emergency_phone, general_email
+    from app.community_profiles
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+  `;
+  const row = rows[0];
+  return {
+    logoPublicKey: row?.logo_public_key ?? null,
+    physicalAddress: row?.physical_address ?? null,
+    phone: row?.phone ?? null,
+    emergencyPhone: row?.emergency_phone ?? null,
+    generalEmail: row?.general_email ?? null,
+  };
+}
+
 export interface DirectoryProfile {
   readonly communityId: string;
   readonly siteTitle: string;

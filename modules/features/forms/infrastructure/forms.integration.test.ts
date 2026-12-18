@@ -30,6 +30,7 @@ import {
   createFormsRepository,
   ensureSystemFormIn,
   findActiveFormIn,
+  listPublishedFormsIn,
   remapKeys,
 } from "./forms.js";
 import { createOriginsRepository } from "./origins.js";
@@ -755,6 +756,26 @@ describe("the hidden system form (public event RSVP)", () => {
     expect((await plain.installReadyMade(own, { actorUserId: ACTOR })).created).toEqual([
       "plain-contact",
     ]);
+  });
+
+  it("lists only active, non-system forms with a published version, for the caller's community", async () => {
+    const own = await makeScope(direct);
+    const other = await makeScope(direct);
+    const live = await publishedForm(forms(), own, "Zeta enquiry", ACTOR);
+    const alpha = await publishedForm(forms(), own, "alpha sign-up", ACTOR);
+    await publishedForm(forms(), other, "Other community", ACTOR);
+    const draft = await forms().createForm(own, {
+      actorUserId: ACTOR,
+      title: "Unfinished",
+      definition: sampleDefinition(),
+      settings: SETTINGS,
+    });
+    await ensure(own);
+    const listed = await withAppTransaction(app, own, (tx) => listPublishedFormsIn(tx));
+    expect(listed.map((form) => form.title)).toEqual(["alpha sign-up", "Zeta enquiry"]);
+    expect(listed.map((form) => form.id)).toEqual([alpha.formId, live.formId]);
+    expect(listed.map((form) => form.id)).not.toContain(draft.id);
+    expect(Object.keys(listed[0] ?? {}).sort()).toEqual(["id", "slug", "title"]);
   });
 
   it("pin 24: the system form is never served publicly, even when its status is active", async () => {

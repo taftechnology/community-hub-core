@@ -448,6 +448,16 @@ describe("AdminNav", () => {
     }
   });
 
+  it("lists Mobile app under Settings only for a caller holding settings.manage", () => {
+    const without = renderNav();
+    expect(screen.queryByRole("link", { name: "Mobile app" })).toBeNull();
+    without.unmount();
+    renderNav({ permissions: { "settings.manage": true } });
+    expect(screen.getByRole("link", { name: "Mobile app" }).getAttribute("href")).toBe(
+      "/settings/mobile-app",
+    );
+  });
+
   it("findActiveId selects security on /settings/security", () => {
     const footer = [
       {
