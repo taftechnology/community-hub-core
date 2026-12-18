@@ -2,7 +2,7 @@ import type { AppTransaction } from "@community-hub/db";
 
 import { parseUuid } from "../domain/role.js";
 
-export type MembershipSource = "invitation" | "provision" | "backfill";
+export type MembershipSource = "invitation" | "provision" | "backfill" | "mobile_app";
 
 export interface InsertMembershipInput {
   readonly userId: string;

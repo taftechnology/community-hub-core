@@ -136,6 +136,18 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
     "minor-refused",
     "matches adults only, by index bytes; returns an id and a deleted flag",
   ],
+  findVisibleAdultByEmail: [
+    "minor-refused",
+    "matches a visible adult by the address index only; a minor is never found; returns an id and two clear names",
+  ],
+  findVisibleAdultById: [
+    "minor-refused",
+    "a minor is not found; returns an id and two clear names of a visible adult",
+  ],
+  adultAddressInUse: [
+    "minor-refused",
+    "answers whether an adult holds an address index; a minor never does; returns a boolean",
+  ],
   readRosterNames: ["checked", "adults by name; a minor is only counted, or an id and a label"],
   visiblePersonIds: ["checked", "ids only; a minor's id only for a Community Admin"],
   readRosterContacts: ["minor-refused", "a minor has no row; adults' contact details only"],
@@ -713,11 +725,25 @@ add("findAdultByContact", false, "", async (x) => {
   const idx = await session.contactIndexes({ email: "sweep.contact@example.test", phone: null });
   return people.findAdultByContact(x.tx, idx);
 });
+add("findVisibleAdultByEmail", false, "", async (x) => {
+  const session = await people.openCommunityKeySession(x.tx, x.kms, KEY_ARN, { create: true });
+  const idx = await session.contactIndexes({ email: "sweep.contact@example.test", phone: null });
+  return people.findVisibleAdultByEmail(x.tx, { emailBidx: idx.emailBidx as Uint8Array });
+});
+add("adultAddressInUse", false, "", async (x) => {
+  const session = await people.openCommunityKeySession(x.tx, x.kms, KEY_ARN, { create: true });
+  const idx = await session.contactIndexes({ email: "sweep.contact@example.test", phone: null });
+  return people.adultAddressInUse(x.tx, { emailBidx: idx.emailBidx as Uint8Array });
+});
 add("readEmergencyContacts", false, "", (x) =>
   people.readEmergencyContacts(x.tx, x.kms, KEY_ARN, {
     householdId: x.t.householdId,
     actorUserId: x.actor,
   }),
+);
+
+addForEachChild("findVisibleAdultById", false, (x, child) =>
+  people.findVisibleAdultById(x.tx, child.id),
 );
 
 // minor-refused writers and readers, called with each child

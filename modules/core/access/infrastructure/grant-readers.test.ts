@@ -71,6 +71,16 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
     reason:
       "Writes role grants and user links when an invitation is accepted; its authority check uses loadActor, and it reads user_links for linked-person conflicts.",
   },
+  "modules/core/access/infrastructure/member-access.ts": {
+    classification: "decision reader",
+    reason:
+      "memberAccess (ADR 0039) re-checks a parishioner on every call: the user link points to a visible adult and the membership is active. It reads the link only and grants nothing.",
+  },
+  "modules/core/access/infrastructure/self-delete.ts": {
+    classification: "writer",
+    reason:
+      "selfDeleteMember (ADR 0040) reads the account's own link in the scoped community, then calls the self-deletion definer function, which deletes that link with the contact.",
+  },
   "modules/core/access/infrastructure/delete-blockers.ts": {
     classification: "display or data",
     reason: "Checks user_links to report delete blockers for a person.",

@@ -91,6 +91,10 @@
       "types": "./dist/mobile-home.d.ts",
       "import": "./dist/mobile-home.js"
     },
+    "./member": {
+      "types": "./dist/member.d.ts",
+      "import": "./dist/member.js"
+    },
     "./support": {
       "types": "./dist/support.d.ts",
       "import": "./dist/support.js"
