@@ -589,10 +589,10 @@ describe("mobile home routes integration tests (real DB, in-memory file store)",
   });
 
   it("publishes a picture on save only, replaces it, and drains the queued copy on the next get", async () => {
+    const publicBefore = store.publicObjects.size;
     const fileA = await checkedPicture(orgA, communityA);
     // Uploaded, not saved: nothing is public.
-    const publicBefore = store.publicObjects.size;
-    expect(publicBefore).toBeGreaterThanOrEqual(0);
+    expect(store.publicObjects.size).toBe(publicBefore);
     const saved = await post(`${BASE}/save`, latestBody(slugA, { logoFileId: fileA }), tokenA);
     expect(saved.status).toBe(200);
     const first = mobileHomeSaveResponse.parse(await saved.json());
