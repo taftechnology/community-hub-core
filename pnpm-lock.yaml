@@ -189,6 +189,9 @@ importers:
       '@community-hub/kernel':
         specifier: workspace:*
         version: link:../../packages/kernel
+      '@community-hub/mobile-home':
+        specifier: workspace:*
+        version: link:../../modules/features/mobile-home
       '@community-hub/observability':
         specifier: workspace:*
         version: link:../../packages/observability

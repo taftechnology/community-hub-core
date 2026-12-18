@@ -888,6 +888,38 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       },
     },
   ],
+  ["POST /v1/mobile-home/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/mobile-home/save",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        tab: "navigation",
+        communitySlug: slug,
+        version: null,
+        navigation: [],
+      },
+    },
+  ],
+  ["POST /v1/mobile-home/posts/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/mobile-home/posts/create",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, title: "T", text: "X", pictureFileId: null },
+    },
+  ],
+  [
+    "POST /v1/mobile-home/posts/update",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, title: "T", text: "X", pictureFileId: null },
+    },
+  ],
+  [
+    "POST /v1/mobile-home/posts/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
   [
     "POST /v1/engagement/bulletins/duplicate",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },

@@ -1,3 +1,16 @@
+import { defineAuditAction, defineAuditPurpose } from "@community-hub/kernel/module";
+
+defineAuditAction("mobile_home.settings.saved");
+defineAuditPurpose("mobile_home.settings.saved");
+defineAuditAction("mobile_home.post.created");
+defineAuditPurpose("mobile_home.post.created");
+defineAuditAction("mobile_home.post.updated");
+defineAuditPurpose("mobile_home.post.updated");
+defineAuditAction("mobile_home.post.deleted");
+defineAuditPurpose("mobile_home.post.deleted");
+defineAuditAction("mobile_home.permission.denied");
+defineAuditPurpose("mobile_home.permission.denied");
+
 export { WELCOME_STYLES } from "../db/schema.js";
 export {
   CONTACT_KEY,

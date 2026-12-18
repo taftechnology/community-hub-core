@@ -104,6 +104,12 @@ POST /v1/engagement/bulletins/duplicate tenant write
 POST /v1/engagement/bulletins/delete tenant write
 POST /v1/community-info/get tenant read
 POST /v1/community-info/save tenant write
+POST /v1/mobile-home/get tenant read
+POST /v1/mobile-home/save tenant write
+POST /v1/mobile-home/posts/list tenant read
+POST /v1/mobile-home/posts/create tenant write
+POST /v1/mobile-home/posts/update tenant write
+POST /v1/mobile-home/posts/delete tenant write
 POST /v1/engagement/notices/list tenant read
 POST /v1/engagement/notices/recent tenant read
 POST /v1/engagement/notices/get tenant read
