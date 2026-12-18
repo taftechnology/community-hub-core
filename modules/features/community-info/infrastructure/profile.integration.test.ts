@@ -10,6 +10,7 @@ import { CommunityInfoError } from "../domain/error.js";
 import { validateProfile, type Profile } from "../domain/profile.js";
 import {
   getProfile,
+  readAppContact,
   readCommunityFacts,
   saveProfile,
   type ProfileScope,
@@ -278,5 +279,39 @@ describe("community facts (the public read)", () => {
     const scope = await makeScope();
     const facts = await withAppTransaction(appSql, scope, (tx) => readCommunityFacts(tx, scope));
     expect(facts).toEqual({ siteTitle: null, timeZone: null });
+  });
+
+  it("reads the five app values and nothing else, and nulls before the first save", async () => {
+    const scope = await makeScope();
+    const none = await withAppTransaction(appSql, scope, (tx) => readAppContact(tx, scope));
+    expect(none).toEqual({
+      logoPublicKey: null,
+      physicalAddress: null,
+      phone: null,
+      emergencyPhone: null,
+      generalEmail: null,
+    });
+    await doSave(
+      scope,
+      save({
+        profile: profile({
+          physicalAddress: "1 Example St",
+          mailingAddress: "PO Box 9 Secret",
+          phone: "02 9000 0000",
+          emergencyPhone: "0400 000 000",
+          fax: "02 9000 0001",
+          generalEmail: "office@example.org",
+        }),
+      }),
+    );
+    const read = await withAppTransaction(appSql, scope, (tx) => readAppContact(tx, scope));
+    expect(read).toEqual({
+      logoPublicKey: null,
+      physicalAddress: "1 Example St",
+      phone: "02 9000 0000",
+      emergencyPhone: "0400 000 000",
+      generalEmail: "office@example.org",
+    });
+    expect(JSON.stringify(read)).not.toContain("Secret");
   });
 });
