@@ -10,6 +10,7 @@ import { useCommunity } from "./community";
 import { getMobileHome } from "./mobile-home-api";
 import { MOBILE_TEXT } from "./mobile-home-model";
 import { LatestTab } from "./mobile-home-latest";
+import { ScreensTab } from "./mobile-home-screens";
 import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 
@@ -18,10 +19,11 @@ import { ScreenTitle } from "./screen-title";
 // for a person holding settings.manage. A community whose plan lacks the app sees the plan message
 // and no form.
 
-export type TabKey = "latest";
+export type TabKey = "latest" | "screens";
 
 const TAB_ITEMS: { value: TabKey; label: string }[] = [
   { value: "latest", label: "Latest Updates" },
+  { value: "screens", label: "Screens" },
 ];
 
 type Screen =
@@ -156,6 +158,15 @@ export function MobileHomePage() {
           />
           {tab === "latest" && (
             <LatestTab
+              slug={slug}
+              home={screen.home}
+              onSaved={onSaved}
+              onReload={onReload}
+              onDirtyChange={setDirty}
+            />
+          )}
+          {tab === "screens" && (
+            <ScreensTab
               slug={slug}
               home={screen.home}
               onSaved={onSaved}

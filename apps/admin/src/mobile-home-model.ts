@@ -30,3 +30,25 @@ export interface TabProps {
   readonly onReload: () => void;
   readonly onDirtyChange: (dirty: boolean) => void;
 }
+
+/** A short random id for a new screen, item, row or bar item. Lowercase letters and digits. */
+export function randomId(prefix: string): string {
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  return prefix + Array.from(bytes, (byte) => (byte % 36).toString(36)).join("");
+}
+
+/** A new custom screen's key: `custom_` and 8 lowercase letters or digits, never changed after. */
+export const newScreenKey = (): string => randomId("custom_");
+
+/** Moves one entry up (-1) or down (+1). Out of range leaves the list as it was. */
+export function moved<T>(list: readonly T[], index: number, by: -1 | 1): T[] {
+  const target = index + by;
+  const next = [...list];
+  if (index < 0 || index >= list.length || target < 0 || target >= list.length) {
+    return next;
+  }
+  const [entry] = next.splice(index, 1);
+  next.splice(target, 0, entry as T);
+  return next;
+}
