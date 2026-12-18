@@ -340,7 +340,7 @@ describe("access routes", () => {
     identity.readUserProfiles.mockResolvedValue(new Map());
   });
 
-  it("registers sixteen tenant posts", () => {
+  it("registers seventeen tenant posts", () => {
     const routes = accessRoutes(deps());
     expect(routes.map((item) => `${item.method} ${item.pattern}`)).toEqual([
       "POST /v1/access/grants/list",
@@ -356,6 +356,7 @@ describe("access routes", () => {
       "POST /v1/access/user-links/delete",
       "POST /v1/access/second-factor/reset",
       "POST /v1/access/users/setup-code",
+      "POST /v1/access/members/app-status",
       "POST /v1/access/members/deactivate",
       "POST /v1/access/members/reactivate",
       "POST /v1/access/members/remove",
@@ -2983,6 +2984,7 @@ describe("access routes", () => {
         userId: TARGET,
         status: "deactivated",
         actorUserId: USER,
+        fromApp: false,
       });
 
       access.setMemberStatus.mockResolvedValueOnce(undefined);

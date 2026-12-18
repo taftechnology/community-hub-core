@@ -310,6 +310,40 @@ export const memberActionBody = z
 
 export type MemberActionBody = z.infer<typeof memberActionBody>;
 
+/** Block and Unblock from Contact Details carry `fromApp`: a holder of any role is then refused. */
+export const memberStatusBody = z
+  .object({
+    communitySlug: slug,
+    userId: uuid,
+    fromApp: z.boolean().optional(),
+  })
+  .strict();
+
+export type MemberStatusBody = z.infer<typeof memberStatusBody>;
+
+export const appMemberBody = z
+  .object({
+    communitySlug: slug,
+    personId: uuid,
+  })
+  .strict();
+
+export type AppMemberBody = z.infer<typeof appMemberBody>;
+
+export const appMemberResponse = z
+  .object({
+    app: z
+      .object({
+        userId: uuid,
+        state: z.enum(["signed_in", "blocked"]),
+      })
+      .strict()
+      .nullable(),
+  })
+  .strict();
+
+export type AppMemberResponse = z.infer<typeof appMemberResponse>;
+
 export const createInvitationBody = z
   .object({
     communitySlug: slug,

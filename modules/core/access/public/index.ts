@@ -128,6 +128,7 @@ export {
   type MemberStatus,
   type SetMemberStatusInput,
 } from "../infrastructure/member-status.js";
+export { readAppMember, type AppMember } from "../infrastructure/member-app.js";
 export { memberAccess, type MemberAccess } from "../infrastructure/member-access.js";
 export {
   enrolMember,

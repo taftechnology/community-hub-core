@@ -24,6 +24,7 @@ import {
   listGrantsBody,
   listInvitationsBody,
   listUsersBody,
+  appMemberBody,
   memberActionBody,
   revokeGrantBody,
   secondFactorResetRequest,
@@ -1006,6 +1007,11 @@ const ROUTES: Record<string, RouteSpec> = {
     file: ACCESS_FILE,
     schema: issueSetupCodeRequest,
     nonAdmin: ({ memberUserId }) => [call("a member's set-up code", { userId: memberUserId })],
+  },
+  "POST /v1/access/members/app-status": {
+    file: ACCESS_FILE,
+    schema: appMemberBody,
+    nonAdmin: ({ memberUserId }) => [call("a member's app line", { personId: memberUserId })],
   },
   "POST /v1/access/members/deactivate": {
     file: ACCESS_FILE,

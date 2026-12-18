@@ -541,6 +541,97 @@ describe("All Contacts Screen", () => {
     expect(screen.queryByRole("button", { name: "Edit contact" })).toBeNull();
   });
 
+  describe("Parish Hub app line on Contact Details", () => {
+    const PERSON_ID = "00000000-0000-4000-8000-000000000001";
+    const USER_ID = "00000000-0000-4000-8000-0000000000aa";
+
+    function mockWithApp(roles: { orgOwner: boolean; orgAdmin: boolean }, paths: string[]) {
+      vi.spyOn(globalThis, "fetch").mockImplementation(async (info) => {
+        const path = String(info).replace(/^https?:\/\/[^/]+/, "");
+        paths.push(path);
+        const reply = (body: unknown) =>
+          new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { "content-type": "application/json" },
+          });
+        if (path === "/v1/access/capabilities") {
+          return reply({
+            permissions: { "people.view": true, "people.manage": true },
+            entitlements: { "people.directory": true, "people.households": true },
+            roles: { communityAdmin: false, ...roles },
+          });
+        }
+        if (path === "/v1/people/list") {
+          return reply({
+            items: [
+              {
+                id: PERSON_ID,
+                personId: PERSON_ID,
+                isMinor: false,
+                givenName: "Grace",
+                familyName: "Hopper",
+                version: 1,
+              },
+            ],
+            nextCursor: null,
+          });
+        }
+        if (path === "/v1/people/read") {
+          return reply({
+            personId: PERSON_ID,
+            householdId: null,
+            isMinor: false,
+            givenName: "Grace",
+            familyName: "Hopper",
+            email: null,
+            phone: null,
+            dateOfBirth: null,
+            version: 1,
+          });
+        }
+        if (path === "/v1/access/members/app-status") {
+          return reply({ app: { userId: USER_ID, state: "signed_in" } });
+        }
+        if (path === "/v1/billing/status") {
+          return reply({
+            state: "ok",
+            trial_end: null,
+            grace_until: null,
+            canView: true,
+            canManage: true,
+          });
+        }
+        return new Response(null, { status: 404 });
+      });
+    }
+
+    it("shows the line to an organisation owner", async () => {
+      sessionStorage.setItem("community-hub.access-token", TOKEN);
+      const paths: string[] = [];
+      mockWithApp({ orgOwner: true, orgAdmin: false }, paths);
+      installCommunitiesList([SLUG]);
+      await showContacts();
+      await communitiesLoaded();
+      fireEvent.click(await screen.findByRole("button", { name: /^View/ }));
+      expect(await screen.findByRole("heading", { name: "Contact Details" })).toBeTruthy();
+      expect(await screen.findByText("Signed in to the app")).toBeTruthy();
+      expect(screen.getByRole("button", { name: "Block from the app" })).toBeTruthy();
+    });
+
+    it("asks nothing and shows nothing to a caller who is not an owner or admin", async () => {
+      sessionStorage.setItem("community-hub.access-token", TOKEN);
+      const paths: string[] = [];
+      mockWithApp({ orgOwner: false, orgAdmin: false }, paths);
+      installCommunitiesList([SLUG]);
+      await showContacts();
+      await communitiesLoaded();
+      fireEvent.click(await screen.findByRole("button", { name: /^View/ }));
+      expect(await screen.findByText("Given name:")).toBeTruthy();
+      expect(paths).not.toContain("/v1/access/members/app-status");
+      expect(screen.queryByText("Signed in to the app")).toBeNull();
+    });
+  });
+
   it("hides Add and Edit controls when billing status is read_only (Pin 15)", async () => {
     sessionStorage.setItem("community-hub.access-token", TOKEN);
     const adultPerson = {
