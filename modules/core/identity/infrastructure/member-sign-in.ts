@@ -157,23 +157,33 @@ export async function verifyMemberSignIn(
   const emailBidx = await emailBlindIndex(keys.bidx, email);
   const codeHash = await hmac(keys.bidx, "identity.otp", new TextEncoder().encode(input.code));
   const windowStart = new Date(input.now.getTime() - HOUR_MS + TEN_MINUTES_MS).toISOString();
-  const wrong = await sql<{ wrong: number }[]>`
-    select coalesce(sum(attempts), 0)::int as wrong
-    from identity.otp_challenges
-    where email_bidx = ${emailBidx}
-      and purpose = ${PURPOSE}
-      and community_id = ${input.communityId}::uuid
-      and expires_at > ${windowStart}::timestamptz
-  `;
-  if ((wrong[0]?.wrong ?? 0) >= MEMBER_WRONG_TRIES_PER_HOUR) {
-    return null;
-  }
-  const matched = await consumeOtp(sql, {
-    emailBidx,
-    codeHash,
-    purpose: PURPOSE,
-    communityId: input.communityId,
-    now: input.now,
+  // The count of wrong tries and the try itself are one step under the lock a start takes for the
+  // same address and community, so concurrent wrong codes cannot each pass the check at nine and
+  // together go past ten.
+  const matched = await sql.begin(async (tx) => {
+    await tx`
+      select pg_advisory_xact_lock(
+        hashtextextended('otp:' || encode(${emailBidx}, 'hex') || ':' || ${input.communityId}::text, 0)
+      )
+    `;
+    const wrong = await tx<{ wrong: number }[]>`
+      select coalesce(sum(attempts), 0)::int as wrong
+      from identity.otp_challenges
+      where email_bidx = ${emailBidx}
+        and purpose = ${PURPOSE}
+        and community_id = ${input.communityId}::uuid
+        and expires_at > ${windowStart}::timestamptz
+    `;
+    if ((wrong[0]?.wrong ?? 0) >= MEMBER_WRONG_TRIES_PER_HOUR) {
+      return false;
+    }
+    return consumeOtp(tx as unknown as Sql, {
+      emailBidx,
+      codeHash,
+      purpose: PURPOSE,
+      communityId: input.communityId,
+      now: input.now,
+    });
   });
   if (!matched) {
     return null;

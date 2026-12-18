@@ -296,6 +296,34 @@ describe("member sign-in code", () => {
     });
   });
 
+  it("does not let concurrent wrong codes go past ten wrong tries in the hour", async () => {
+    await withSql(async (sql) => {
+      const mail = new MemoryMail();
+      await start(sql, mail);
+      const code = mail.last?.code ?? "";
+      // Two spent codes with nine wrong tries between them: one more wrong try is the last.
+      for (const attempts of [5, 4]) {
+        await sql`
+          insert into identity.otp_challenges (
+            id, email_bidx, code_hash, attempts, expires_at, purpose, community_id, consumed_at
+          )
+          select gen_random_uuid(), email_bidx, ${new Uint8Array(32).fill(attempts)}, ${attempts},
+            ${new Date(NOW.getTime() + 60_000).toISOString()}::timestamptz, purpose, community_id,
+            ${NOW.toISOString()}::timestamptz
+          from identity.otp_challenges where consumed_at is null limit 1
+        `;
+      }
+      const wrong = code === "000000" ? "111111" : "000000";
+      const answers = await Promise.all(Array.from({ length: 5 }, () => verify(sql, wrong)));
+      expect(answers.every((answer) => answer === null)).toBe(true);
+      const total = await sql<{ n: number }[]>`
+        select sum(attempts)::int as n from identity.otp_challenges
+        where community_id = ${COMMUNITY_A}::uuid
+      `;
+      expect(total[0]?.n).toBe(10);
+    });
+  });
+
   it("refuses a correct code once ten wrong tries are recorded in the hour", async () => {
     await withSql(async (sql) => {
       const mail = new MemoryMail();
