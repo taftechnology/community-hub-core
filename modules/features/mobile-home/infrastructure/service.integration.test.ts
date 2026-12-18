@@ -428,6 +428,181 @@ describe("pictures", () => {
   });
 });
 
+describe("one picture file in one place", () => {
+  const USED = "This picture is already used. Upload it again.";
+
+  async function statusOf(fileId: string): Promise<string | undefined> {
+    const rows = await direct<
+      { status: string }[]
+    >`select status from app.files where id = ${fileId}::uuid`;
+    return rows[0]?.status;
+  }
+
+  async function refusal(promise: Promise<unknown>): Promise<MobileHomeError> {
+    const error = await promise.catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(MobileHomeError);
+    expect((error as MobileHomeError).code).toBe("invalid_fields");
+    return error as MobileHomeError;
+  }
+
+  it("refuses the logo's file as the welcome picture, and discards nothing", async () => {
+    const scope = await makeScope();
+    const { svc } = service();
+    const f = await uploadedPicture(scope);
+    const h = await uploadedPicture(scope);
+    await svc.saveLatest(scope, {
+      expectedVersion: null,
+      actorUserId: ACTOR,
+      latest: latestInput({}, f),
+    });
+    const error = await refusal(
+      svc.saveLatest(scope, {
+        expectedVersion: 1,
+        actorUserId: ACTOR,
+        latest: latestInput({ style: "picture", pictureFileId: f }, h),
+      }),
+    );
+    expect(error.fields).toEqual({ "welcome.picture": USED });
+    const home = await readHome(scope);
+    expect(home?.version).toBe(1);
+    expect(home?.logoFileId).toBe(f);
+    expect(await statusOf(f)).toBe("ready");
+    expect(await statusOf(h)).toBe("checked");
+  });
+
+  it("refuses the welcome picture's file as the logo", async () => {
+    const scope = await makeScope();
+    const { svc } = service();
+    const f = await uploadedPicture(scope);
+    const h = await uploadedPicture(scope);
+    await svc.saveLatest(scope, {
+      expectedVersion: null,
+      actorUserId: ACTOR,
+      latest: latestInput({ style: "picture", pictureFileId: f }),
+    });
+    const error = await refusal(
+      svc.saveLatest(scope, {
+        expectedVersion: 1,
+        actorUserId: ACTOR,
+        latest: latestInput({ style: "picture", pictureFileId: h }, f),
+      }),
+    );
+    expect(error.fields).toEqual({ logo: USED });
+    expect(await statusOf(f)).toBe("ready");
+  });
+
+  it("refuses the welcome picture's file on a post, and the logo's file too", async () => {
+    const scope = await makeScope();
+    const { svc } = service();
+    const f = await uploadedPicture(scope);
+    const g = await uploadedPicture(scope);
+    await svc.saveLatest(scope, {
+      expectedVersion: null,
+      actorUserId: ACTOR,
+      latest: latestInput({ style: "picture", pictureFileId: f }, g),
+    });
+    for (const used of [f, g]) {
+      const error = await refusal(
+        svc.createPost(scope, {
+          actorUserId: ACTOR,
+          title: "T",
+          text: "X",
+          pictureFileId: used,
+        }),
+      );
+      expect(error.fields).toEqual({ picture: USED });
+      expect(await statusOf(used)).toBe("ready");
+    }
+    expect(await svc.listPosts(scope)).toEqual([]);
+  });
+
+  it("refuses one post's file on another post, on create and on update", async () => {
+    const scope = await makeScope();
+    const { svc } = service();
+    const f = await uploadedPicture(scope);
+    const first = await svc.createPost(scope, {
+      actorUserId: ACTOR,
+      title: "One",
+      text: "X",
+      pictureFileId: f,
+    });
+    const copies = store.publicObjects.size;
+    const error = await refusal(
+      svc.createPost(scope, { actorUserId: ACTOR, title: "Two", text: "X", pictureFileId: f }),
+    );
+    expect(error.fields).toEqual({ picture: USED });
+    const second = await svc.createPost(scope, {
+      actorUserId: ACTOR,
+      title: "Two",
+      text: "X",
+      pictureFileId: null,
+    });
+    const onUpdate = await refusal(
+      svc.updatePost(scope, { id: second.id, title: "Two", text: "X", pictureFileId: f }),
+    );
+    expect(onUpdate.fields).toEqual({ picture: USED });
+    expect(await statusOf(f)).toBe("ready");
+    const posts = await svc.listPosts(scope);
+    expect(posts.find((p) => p.id === first.id)?.pictureFileId).toBe(f);
+    expect(posts.find((p) => p.id === second.id)?.pictureFileId).toBeNull();
+    // A refused save leaves no stray public copy.
+    expect(store.publicObjects.size).toBe(copies);
+  });
+
+  it("lets a post keep its own file when only its text changes", async () => {
+    const scope = await makeScope();
+    const { svc } = service();
+    const f = await uploadedPicture(scope);
+    const post = await svc.createPost(scope, {
+      actorUserId: ACTOR,
+      title: "One",
+      text: "X",
+      pictureFileId: f,
+    });
+    const edited = await svc.updatePost(scope, {
+      id: post.id,
+      title: "One!",
+      text: "X",
+      pictureFileId: f,
+    });
+    expect(edited.pictureFileId).toBe(f);
+    expect(edited.picturePublicKey).toBe(post.picturePublicKey);
+  });
+
+  it("refuses another community's file on the logo, a post's create and a post's update", async () => {
+    const mine = await makeScope();
+    const theirs = await makeScope();
+    const { svc } = service();
+    const foreign = await uploadedPicture(theirs);
+    const mark = store.publicObjects.size;
+    const own = await svc.createPost(mine, {
+      actorUserId: ACTOR,
+      title: "Mine",
+      text: "X",
+      pictureFileId: null,
+    });
+    const codes = await Promise.all(
+      [
+        svc.saveLatest(mine, {
+          expectedVersion: null,
+          actorUserId: ACTOR,
+          latest: latestInput({}, foreign),
+        }),
+        svc.createPost(mine, { actorUserId: ACTOR, title: "T", text: "X", pictureFileId: foreign }),
+        svc.updatePost(mine, { id: own.id, title: "T", text: "X", pictureFileId: foreign }),
+      ].map(async (attempt) => {
+        const error = await attempt.catch((e: unknown) => e);
+        return (error as { code?: string }).code;
+      }),
+    );
+    expect(codes).toEqual(["not_found", "not_found", "not_found"]);
+    expect(await readHome(mine)).toBeNull();
+    expect((await svc.listPosts(mine)).map((p) => p.id)).toEqual([own.id]);
+    expect(await statusOf(foreign)).toBe("checked");
+    expect(store.publicObjects.size).toBe(mark);
+  });
+});
+
 describe("posts", () => {
   it("creates, lists newest first, updates and deletes, with its picture", async () => {
     const scope = await makeScope();

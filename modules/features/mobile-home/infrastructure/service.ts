@@ -21,7 +21,15 @@ import {
   type LatestInput,
 } from "../domain/validate.js";
 import { defaultTiles } from "../domain/defaults.js";
-import { getHome, saveHomeTab, type HomeRecord, type HomeScope } from "./home.js";
+import {
+  getHome,
+  lockHome,
+  lockPictures,
+  pictureInUse,
+  saveHomeTab,
+  type HomeRecord,
+  type HomeScope,
+} from "./home.js";
 import {
   deletePostRow,
   getPost,
@@ -33,6 +41,24 @@ import {
 } from "./posts.js";
 
 const PURPOSE = "mobile_home_picture" as const;
+
+const PICTURE_USED = "This picture is already used. Upload it again.";
+
+/**
+ * Refuses a file that already serves another place in this community. One file in two places would
+ * be discarded when either is replaced, while the other still points at it. The caller holds
+ * `lockPictures`, and calls this only for a slot whose file is changing.
+ */
+async function refuseUsedPicture(
+  tx: AppTransaction,
+  scope: HomeScope,
+  fileId: string,
+  field: string,
+): Promise<void> {
+  if (await pictureInUse(tx, scope, fileId)) {
+    throw new MobileHomeError("invalid_fields", { [field]: PICTURE_USED });
+  }
+}
 
 type Files = Pick<
   FilesService,
@@ -228,6 +254,18 @@ export function createMobileHomeService(deps: MobileHomeServiceDeps) {
     let queued = false;
     try {
       const saved = await withAppTransaction(sql, scope, async (tx) => {
+        await lockPictures(tx, scope);
+        const locked = await lockHome(tx, scope);
+        if (logoChanged && latest.logoFileId !== null && latest.logoFileId !== locked?.logoFileId) {
+          await refuseUsedPicture(tx, scope, latest.logoFileId, "logo");
+        }
+        if (
+          pictureChanged &&
+          latest.pictureFileId !== null &&
+          latest.pictureFileId !== locked?.welcomePictureFileId
+        ) {
+          await refuseUsedPicture(tx, scope, latest.pictureFileId, "welcome.picture");
+        }
         const result = await saveHomeTab(tx, scope, {
           tab: "latest",
           input: {
@@ -365,6 +403,8 @@ export function createMobileHomeService(deps: MobileHomeServiceDeps) {
     try {
       return await withAppTransaction(sql, scope, async (tx) => {
         if (input.pictureFileId !== null && key !== null) {
+          await lockPictures(tx, scope);
+          await refuseUsedPicture(tx, scope, input.pictureFileId, "picture");
           await files.claimForAttach(tx, scope, input.pictureFileId, PURPOSE);
           await files.confirmPublicCopy(tx, scope, key);
         }
@@ -411,6 +451,7 @@ export function createMobileHomeService(deps: MobileHomeServiceDeps) {
     let queued = false;
     try {
       const record = await withAppTransaction(sql, scope, async (tx) => {
+        await lockPictures(tx, scope);
         const locked = await getPost(tx, scope, input.id, true);
         if (locked === null) {
           throw new MobileHomeError("not_found");
@@ -418,6 +459,9 @@ export function createMobileHomeService(deps: MobileHomeServiceDeps) {
         let pictureFileId = locked.pictureFileId;
         let picturePublicKey = locked.picturePublicKey;
         if (input.pictureFileId !== locked.pictureFileId) {
+          if (input.pictureFileId !== null) {
+            await refuseUsedPicture(tx, scope, input.pictureFileId, "picture");
+          }
           if (input.pictureFileId !== null && key !== null) {
             await files.claimForAttach(tx, scope, input.pictureFileId, PURPOSE);
             await files.confirmPublicCopy(tx, scope, key);

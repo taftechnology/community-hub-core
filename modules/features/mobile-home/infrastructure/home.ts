@@ -94,6 +94,53 @@ export async function getHome(tx: AppTransaction, scope: HomeScope): Promise<Hom
   return rows[0] === undefined ? null : toRecord(rows[0]);
 }
 
+/**
+ * Serialises every save that attaches a picture in this community, so two saves cannot both pass
+ * `pictureInUse` for the same file. Taken before any row lock, in every such save.
+ */
+export async function lockPictures(tx: AppTransaction, scope: HomeScope): Promise<void> {
+  requireScope(scope);
+  await tx`select pg_advisory_xact_lock(hashtextextended(${`mobile_home_pictures:${scope.communityId}`}, 0))`;
+}
+
+/** Locks the community's home row, if it has one, and returns it. Call after `lockPictures`. */
+export async function lockHome(tx: AppTransaction, scope: HomeScope): Promise<HomeRecord | null> {
+  requireScope(scope);
+  const rows = await tx<Row[]>`
+    select logo_file_id::text as logo_file_id, logo_public_key, welcome_show, welcome_style,
+           welcome_title, welcome_description, welcome_show_tag,
+           welcome_picture_file_id::text as welcome_picture_file_id, welcome_picture_public_key,
+           tiles, navigation, version, updated_at, updated_by_user_id::text as updated_by_user_id
+    from app.mobile_home
+    where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+    for update
+  `;
+  return rows[0] === undefined ? null : toRecord(rows[0]);
+}
+
+/** Whether the file is the app logo, the welcome picture or a post's picture in this community. */
+export async function pictureInUse(
+  tx: AppTransaction,
+  scope: HomeScope,
+  fileId: string,
+): Promise<boolean> {
+  requireScope(scope);
+  const rows = await tx<{ used: boolean }[]>`
+    select (
+      exists (
+        select 1 from app.mobile_home
+        where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+          and (logo_file_id = ${fileId}::uuid or welcome_picture_file_id = ${fileId}::uuid)
+      ) or exists (
+        select 1 from app.mobile_home_posts
+        where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+          and picture_file_id = ${fileId}::uuid
+      )
+    ) as used
+  `;
+  return rows[0]?.used === true;
+}
+
 /** What a tab save replaced, so the caller can retire the pictures it no longer uses. */
 export interface PreviousPictures {
   readonly logoFileId: string | null;
