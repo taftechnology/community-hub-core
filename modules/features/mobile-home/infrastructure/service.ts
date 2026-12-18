@@ -443,12 +443,14 @@ export function createMobileHomeService(deps: MobileHomeServiceDeps) {
     if (current === null) {
       throw new MobileHomeError("not_found");
     }
-    const changed = input.pictureFileId !== current.pictureFileId;
+    // A guess from an unlocked read, used only to decide whether to publish a copy before the
+    // transaction. Whether the picture changed is decided again from the locked row.
     let key: string | null = null;
-    if (changed && input.pictureFileId !== null) {
+    if (input.pictureFileId !== null && input.pictureFileId !== current.pictureFileId) {
       key = await publish(scope, input.pictureFileId);
     }
     let queued = false;
+    let keyUsed = false;
     try {
       const record = await withAppTransaction(sql, scope, async (tx) => {
         await lockPictures(tx, scope);
@@ -460,11 +462,15 @@ export function createMobileHomeService(deps: MobileHomeServiceDeps) {
         let picturePublicKey = locked.picturePublicKey;
         if (input.pictureFileId !== locked.pictureFileId) {
           if (input.pictureFileId !== null) {
+            if (key === null) {
+              // Another update changed the picture after the unlocked read, so no copy was made
+              // for this file. Attaching it now would leave the post on an unclaimed file.
+              throw new MobileHomeError("version_conflict");
+            }
             await refuseUsedPicture(tx, scope, input.pictureFileId, "picture");
-          }
-          if (input.pictureFileId !== null && key !== null) {
             await files.claimForAttach(tx, scope, input.pictureFileId, PURPOSE);
             await files.confirmPublicCopy(tx, scope, key);
+            keyUsed = true;
           }
           if (locked.pictureFileId !== null) {
             await files.discard(tx, scope, locked.pictureFileId);
@@ -486,6 +492,10 @@ export function createMobileHomeService(deps: MobileHomeServiceDeps) {
         await hooks?.onCommitting?.(tx, { targetIds: [updated.id] });
         return updated;
       });
+      if (!keyUsed) {
+        // Another update set the same file first: the copy made for this one is not needed.
+        await deleteOwnCopies([key]);
+      }
       if (queued) {
         await drain(scope);
       }

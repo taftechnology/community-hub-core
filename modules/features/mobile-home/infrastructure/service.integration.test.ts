@@ -713,6 +713,89 @@ describe("posts", () => {
   });
 });
 
+describe("a post update that crosses another update", () => {
+  /** A service whose second transaction starts only after `between` has run: the unlocked read is stale by then. */
+  function crossed(between: () => Promise<void>) {
+    let begins = 0;
+    const gated = new Proxy(appSql, {
+      get(target, prop, receiver) {
+        if (prop === "begin") {
+          return async (...args: unknown[]) => {
+            begins += 1;
+            if (begins === 2) {
+              await between();
+            }
+            return (target.begin as (...a: unknown[]) => unknown)(...args);
+          };
+        }
+        return Reflect.get(target, prop, receiver) as unknown;
+      },
+    });
+    const files = createFilesService({ sql: appSql, store, cdn, now: () => NOW });
+    return createMobileHomeService({ sql: gated as AppSql, files, now: () => NOW });
+  }
+
+  async function statusOf(fileId: string): Promise<string | undefined> {
+    const rows = await direct<
+      { status: string }[]
+    >`select status from app.files where id = ${fileId}::uuid`;
+    return rows[0]?.status;
+  }
+
+  it("does not leave the post on a file the other update discarded", async () => {
+    const scope = await makeScope();
+    const { svc } = service();
+    const f1 = await uploadedPicture(scope);
+    const f3 = await uploadedPicture(scope);
+    const post = await svc.createPost(scope, {
+      actorUserId: ACTOR,
+      title: "T",
+      text: "X",
+      pictureFileId: f1,
+    });
+    // This update asks for f1, which it read as unchanged; before its lock another update moves the post to f3.
+    const stale = crossed(async () => {
+      await svc.updatePost(scope, { id: post.id, title: "T", text: "X", pictureFileId: f3 });
+    });
+    const code = await codeOf(
+      stale.updatePost(scope, { id: post.id, title: "T2", text: "X", pictureFileId: f1 }),
+    );
+    expect(code).toBe("version_conflict");
+    const kept = (await svc.listPosts(scope)).find((p) => p.id === post.id);
+    expect(kept?.pictureFileId).toBe(f3);
+    expect(kept?.title).toBe("T");
+    expect(await statusOf(f3)).toBe("ready");
+    expect(await statusOf(f1)).toBe("discarded");
+  });
+
+  it("removes the copy it made when the other update already set the same file", async () => {
+    const scope = await makeScope();
+    const { svc } = service();
+    const f1 = await uploadedPicture(scope);
+    const f2 = await uploadedPicture(scope);
+    const base = store.publicObjects.size;
+    const post = await svc.createPost(scope, {
+      actorUserId: ACTOR,
+      title: "T",
+      text: "X",
+      pictureFileId: f1,
+    });
+    const stale = crossed(async () => {
+      await svc.updatePost(scope, { id: post.id, title: "T", text: "X", pictureFileId: f2 });
+    });
+    const saved = await stale.updatePost(scope, {
+      id: post.id,
+      title: "T2",
+      text: "X",
+      pictureFileId: f2,
+    });
+    expect(saved.pictureFileId).toBe(f2);
+    expect(saved.title).toBe("T2");
+    expect(store.publicObjects.size).toBe(base + 1);
+    expect(store.publicObjects.has(saved.picturePublicKey as string)).toBe(true);
+  });
+});
+
 describe("the public reads", () => {
   it("sends the defaults for a community that never saved, with the Community Info logo", async () => {
     const scope = await makeScope();
