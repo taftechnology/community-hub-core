@@ -46,6 +46,7 @@ import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { communityInfoRoutes, type CommunityInfoRouteDeps } from "./community-info-routes.js";
 import { mobileHomeRoutes, type MobileHomeRouteDeps } from "./mobile-home-routes.js";
+import { memberRoutes, type MemberRouteDeps } from "./member-routes.js";
 import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home-public-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
@@ -313,6 +314,7 @@ export type BoundServices = {
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
   formsPublic: FormsPublicDeps;
   mobileHomePublic: MobileHomePublicDeps;
+  member: MemberRouteDeps;
   appDirectory: AppDirectoryRouteDeps;
   eventsPublic: EventsPublicDeps;
   forms: FormsRouteDeps;
@@ -1123,6 +1125,25 @@ export function bindServices(
         logger.info("mobile_home_projection_note", { errorCode: note });
       },
     },
+    member: {
+      checkout: shared.checkout as MemberRouteDeps["checkout"],
+      kms: () => shared.kms,
+      keyArn: shared.keyArn,
+      mail,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: { errorClass: string }) => {
+        logger.info(message, fields);
+      },
+      config: { limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      limiter: (sql) =>
+        createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      deferred,
+    },
     givingCheckout: {
       checkout: shared.checkout,
       now: shared.now,
@@ -1358,6 +1379,7 @@ export function buildRoutes(
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
     ...mobileHomePublicRoutes(bound.mobileHomePublic),
+    ...memberRoutes(bound.member),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),

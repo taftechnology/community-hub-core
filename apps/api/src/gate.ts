@@ -21,7 +21,8 @@ export type GateRoute = {
     "webhooks" | "content" | "bulletin" | "support" | "notice" | "event" | "giving" | "forms";
   static?: true;
   // Served on the API hostname only: the gate refuses it on the auth, webhooks and ops hostnames.
-  // Only the App Registry's three public directory reads carry it (`assertRoutes`).
+  // Only the App Registry's three public directory reads and the four member routes carry it
+  // (`assertRoutes`).
   apiOnly?: true;
 };
 
@@ -47,6 +48,19 @@ export const PUBLIC_EVENT_RSVP = "/v1/public/events/rsvps";
 // page, so they are not on the preflight list.
 export const PUBLIC_APP_HOME = "/v1/public/app-home";
 export const PUBLIC_APP_HOME_SCREEN = "/v1/public/app-home/screen";
+// The Parish Hub app's sign-in and register (spec 2026-12-17-member-sign-in, ADR 0039). Fixed POST
+// paths on the API hostname only; the community is in the JSON body. The delete route reads a
+// member session, not a staff one.
+export const MEMBER_AUTH_START = "/v1/member/auth/start";
+export const MEMBER_AUTH_VERIFY = "/v1/member/auth/verify";
+export const MEMBER_REGISTER = "/v1/member/register";
+export const MEMBER_ACCOUNT_DELETE = "/v1/member/account/delete";
+const MEMBER_PATHS: ReadonlySet<string> = new Set([
+  MEMBER_AUTH_START,
+  MEMBER_AUTH_VERIFY,
+  MEMBER_REGISTER,
+  MEMBER_ACCOUNT_DELETE,
+]);
 const PUBLIC_SUBMIT_PATHS: ReadonlySet<string> = new Set([
   PUBLIC_FORMS_SCHEMA,
   PUBLIC_FORMS_SUBMIT,
@@ -192,11 +206,11 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
       route.apiOnly !== undefined &&
       !(
         route.apiOnly === true &&
-        route.method === "GET" &&
         route.surface === "tenant" &&
         route.billing === "exempt" &&
         route.largeBody === undefined &&
-        APP_DIRECTORY_PATHS.has(route.pattern)
+        ((route.method === "GET" && APP_DIRECTORY_PATHS.has(route.pattern)) ||
+          (route.method === "POST" && MEMBER_PATHS.has(route.pattern)))
       )
     ) {
       throw new RoutesRejected();

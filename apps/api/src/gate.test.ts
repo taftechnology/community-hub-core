@@ -13,6 +13,10 @@ import {
   APP_DIRECTORY_COMMUNITIES,
   APP_DIRECTORY_INFO,
   APP_DIRECTORY_LEGACY,
+  MEMBER_ACCOUNT_DELETE,
+  MEMBER_AUTH_START,
+  MEMBER_AUTH_VERIFY,
+  MEMBER_REGISTER,
   PUBLIC_EVENT_RSVP,
   PUBLIC_FORMS_SCHEMA,
   PUBLIC_FORMS_SUBMIT,
@@ -1472,6 +1476,85 @@ describe("the App Registry directory paths (apiOnly)", () => {
       { method: "POST" },
       { surface: "ops" as const },
       { billing: "read" as const },
+    ]) {
+      expect(() => assertRoutes([{ ...base, ...bad }]), JSON.stringify(bad)).toThrow(
+        RoutesRejected,
+      );
+    }
+  });
+});
+
+describe("the member paths (apiOnly)", () => {
+  const PATHS = [MEMBER_AUTH_START, MEMBER_AUTH_VERIFY, MEMBER_REGISTER, MEMBER_ACCOUNT_DELETE];
+
+  function memberGate() {
+    const lines: Line[] = [];
+    const served = vi.fn();
+    const gate = createGate({
+      hostnames: HOSTS,
+      routes: PATHS.map((pattern): GateRoute => ({
+        method: "POST",
+        pattern,
+        surface: "tenant",
+        billing: "exempt",
+        apiOnly: true,
+        handle: () => {
+          served(pattern);
+          return new Response(null, { status: 204 });
+        },
+      })),
+      info: (_message, fields) => {
+        lines.push(fields as unknown as Line);
+      },
+    });
+    return { gate, lines, served };
+  }
+
+  function post(gate: ReturnType<typeof memberGate>["gate"], host: string, path: string) {
+    return gate({
+      request: new Request(`https://api.test${path}`, {
+        method: "POST",
+        headers: { "x-community-hub-hostname": host, "content-type": "application/json" },
+        body: "{}",
+      }),
+      remoteAddress: "10.0.0.8",
+    });
+  }
+
+  it.each(PATHS)("serves %s on the API hostname", async (path) => {
+    const { gate, served } = memberGate();
+    expect((await post(gate, HOSTS.api, path)).status).toBe(204);
+    expect(served).toHaveBeenCalledWith(path);
+  });
+
+  it.each(PATHS.flatMap((path) => [HOSTS.auth, HOSTS.webhooks, HOSTS.ops].map((h) => [path, h])))(
+    "refuses %s on the %s hostname with the route unrun",
+    async (path, host) => {
+      const { gate, lines, served } = memberGate();
+      const response = await post(gate, host as string, path as string);
+      expect(response.status).toBe(404);
+      expect(served).not.toHaveBeenCalled();
+      expect(lines[0]?.reason).toBe("api_only_route_on_other_hostname");
+    },
+  );
+
+  const base = {
+    method: "POST",
+    pattern: MEMBER_AUTH_START,
+    surface: "tenant",
+    billing: "exempt",
+    apiOnly: true,
+    handle: () => new Response(null),
+  } as const satisfies GateRoute;
+
+  it("assertRoutes accepts the four paths and refuses apiOnly anywhere else", () => {
+    expect(() => assertRoutes(PATHS.map((pattern) => ({ ...base, pattern })))).not.toThrow();
+    for (const bad of [
+      { pattern: "/v1/people/list" },
+      { pattern: APP_DIRECTORY_INFO },
+      { method: "GET" },
+      { surface: "ops" as const },
+      { billing: "write" as const },
     ]) {
       expect(() => assertRoutes([{ ...base, ...bad }]), JSON.stringify(bad)).toThrow(
         RoutesRejected,

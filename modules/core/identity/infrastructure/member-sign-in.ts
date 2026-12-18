@@ -131,14 +131,15 @@ export type VerifyMemberSignInInput = {
 /**
  * Checks a six-digit code for the address and community. A code that is not six digits is refused
  * without a try. After 10 wrong tries in an hour, across codes, it refuses without looking at the
- * code. A match finds or makes the account for the address. It makes no session.
+ * code. A match finds or makes the account for the address and returns it with the normalised
+ * address. It makes no session.
  */
 export async function verifyMemberSignIn(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
   input: VerifyMemberSignInInput,
-): Promise<{ userId: string } | null> {
+): Promise<{ userId: string; email: string } | null> {
   assertCommunity(input.communityId);
   let email: string;
   try {
@@ -177,7 +178,8 @@ export async function verifyMemberSignIn(
   if (!matched) {
     return null;
   }
-  return await findOrCreateUserByKeys(sql, keys, email, emailBidx);
+  const found = await findOrCreateUserByKeys(sql, keys, email, emailBidx);
+  return { userId: found.userId, email };
 }
 
 export type MemberSessionTokens = {

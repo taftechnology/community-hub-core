@@ -171,7 +171,7 @@ describe("member sign-in code", () => {
       await start(sql, mail);
       const code = mail.last?.code ?? "";
       const first = await verify(sql, code);
-      expect(first).toEqual({ userId: expect.any(String) });
+      expect(first).toEqual({ userId: expect.any(String), email: "ada@example.com" });
       expect(await verify(sql, code)).toBeNull();
       expect(await sql`select 1 from identity.sessions`).toHaveLength(0);
       // The same address on a later sign-in finds the same account.

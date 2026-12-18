@@ -211,6 +211,10 @@ const PUBLIC_ROUTES = new Set<string>([
   // The Parish Hub app's home reads: no sign-in, public content only (spec 2026-12-17-mobile-home).
   "GET /v1/public/app-home",
   "GET /v1/public/app-home/screen",
+  // The parishioner's sign-in and register: a code or nothing, no bearer session (ADR 0039).
+  "POST /v1/member/auth/start",
+  "POST /v1/member/auth/verify",
+  "POST /v1/member/register",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([
@@ -890,6 +894,11 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
         logoFileId: null,
       },
     },
+  ],
+  // A member session's own route: a second_factor or a support token is refused with a bare 401.
+  [
+    "POST /v1/member/account/delete",
+    { hostname: API_HOSTNAME, body: { community: "00000000-0000-4000-8000-000000000001" } },
   ],
   ["POST /v1/mobile-home/get", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
