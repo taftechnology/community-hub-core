@@ -86,6 +86,9 @@ async function clearIdentity(sql: IdentitySql): Promise<void> {
   }
   await sql`delete from identity.sessions`;
   await sql`delete from identity.otp_challenges`;
+  await sql`delete from identity.passkey_credentials`;
+  await sql`delete from identity.totp_credentials`;
+  await sql`delete from identity.backup_codes`;
   await sql`delete from identity.users`;
   await sql`delete from identity.identity_keys`;
 }
@@ -502,6 +505,48 @@ describe("closeAccount", () => {
         now: new Date(NOW.getTime() + 1000),
       });
       expect(again?.userId).not.toBe(userId);
+    });
+  });
+
+  it("removes the account's passkeys, authenticator and backup codes with it", async () => {
+    await withSql(async (sql) => {
+      const mail = new MemoryMail();
+      await start(sql, mail);
+      const userId = (await verify(sql, mail.last?.code ?? ""))?.userId ?? "";
+      await start(sql, mail, { email: "bob@example.com" });
+      const bobId =
+        (await verify(sql, mail.last?.code ?? "", { email: "bob@example.com" }))?.userId ?? "";
+      for (const id of [userId, bobId]) {
+        await sql`
+          insert into identity.passkey_credentials (
+            id, user_id, credential_id, cose_key, sign_count, user_verified, created_at
+          ) values (
+            gen_random_uuid(), ${id}, ${crypto.getRandomValues(new Uint8Array(32))},
+            ${new Uint8Array([1, 2, 3])}, 0, true, ${NOW.toISOString()}::timestamptz
+          )
+        `;
+        await sql`
+          insert into identity.totp_credentials (id, user_id, secret, confirmed_at, created_at)
+          values (gen_random_uuid(), ${id}, ${new Uint8Array([9, 9])},
+            ${NOW.toISOString()}::timestamptz, ${NOW.toISOString()}::timestamptz)
+        `;
+        await sql`
+          insert into identity.backup_codes (id, user_id, code_hash, created_at)
+          values (gen_random_uuid(), ${id}, ${crypto.getRandomValues(new Uint8Array(32))},
+            ${NOW.toISOString()}::timestamptz)
+        `;
+      }
+      await closeAccount(sql, kms, KEY_ARN, { userId, now: NOW });
+      for (const table of ["passkey_credentials", "totp_credentials", "backup_codes"]) {
+        const mine = await sql.unsafe(`select 1 from identity.${table} where user_id = $1`, [
+          userId,
+        ]);
+        const theirs = await sql.unsafe(`select 1 from identity.${table} where user_id = $1`, [
+          bobId,
+        ]);
+        expect(mine, table).toHaveLength(0);
+        expect(theirs, `${table} of another account`).toHaveLength(1);
+      }
     });
   });
 

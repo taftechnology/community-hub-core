@@ -15,7 +15,8 @@ export function closedAccountAddress(userId: string): string {
  * Closes an account that nothing else uses (ADR 0040), in one identity transaction: its address
  * becomes the placeholder `deleted-<account id>@invalid`, encrypted as addresses are, with an index
  * unique to the account that no real sign-in can match. Its name is cleared, the addresses on its
- * address-change rows are cleared, and every session it has is ended. The row and its append-only
+ * address-change rows are cleared, every session it has is ended, and its passkeys, authenticator
+ * and backup codes are deleted. The row and its append-only
  * sign-in history stay, without an address.
  */
 export async function closeAccount(
@@ -69,5 +70,8 @@ export async function closeAccount(
       where user_id = ${input.userId}
         and revoked_at is null
     `;
+    await tx`delete from identity.passkey_credentials where user_id = ${input.userId}`;
+    await tx`delete from identity.totp_credentials where user_id = ${input.userId}`;
+    await tx`delete from identity.backup_codes where user_id = ${input.userId}`;
   });
 }
