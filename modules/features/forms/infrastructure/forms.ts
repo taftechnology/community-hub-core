@@ -277,7 +277,6 @@ export interface FormsRepository {
   ): Promise<{ created: string[] }>;
 }
 
-/** The form behind a public slug, or null. Runs in the caller's transaction. */
 /** An active form with a published version: what the app's screens may point at. */
 export interface PublishedFormSummary {
   readonly id: string;
@@ -307,6 +306,7 @@ export async function listPublishedFormsIn(tx: AppTransaction): Promise<Publishe
   return rows;
 }
 
+/** The form behind a public slug, or null. Runs in the caller's transaction. */
 export async function findActiveFormIn(
   tx: AppTransaction,
   slug: string,
