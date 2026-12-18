@@ -21,6 +21,7 @@ const TEXT = {
   officeHint:
     "Use the office's details, not a person's. These may later appear in the app and on the website.",
   childHint: "Do not use a photo of a child.",
+  appHint: "These show in the Parish Hub app.",
   loading: "Loading community information",
   loadFailed: "The community information could not be loaded.",
   saveFailed: "The details could not be saved. Try again.",
@@ -474,15 +475,6 @@ function EditForm(props: {
             }}
           />
         </Field>
-        <Field label="Mailing address" {...err("mailingAddress")}>
-          <Textarea
-            rows={3}
-            value={values.mailingAddress}
-            onChange={(e) => {
-              set("mailingAddress", e.target.value);
-            }}
-          />
-        </Field>
         <Field label="Phone" {...err("phone")}>
           <Input
             type="tel"
@@ -501,21 +493,33 @@ function EditForm(props: {
             }}
           />
         </Field>
-        <Field label="Fax" {...err("fax")}>
-          <Input
-            type="tel"
-            value={values.fax}
-            onChange={(e) => {
-              set("fax", e.target.value);
-            }}
-          />
-        </Field>
         <Field label="General email" {...err("generalEmail")}>
           <Input
             type="email"
             value={values.generalEmail}
             onChange={(e) => {
               set("generalEmail", e.target.value);
+            }}
+          />
+        </Field>
+        <p className="m-0 text-[13px] text-muted-foreground sm:col-span-2">{TEXT.appHint}</p>
+      </div>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field label="Mailing address" {...err("mailingAddress")}>
+          <Textarea
+            rows={3}
+            value={values.mailingAddress}
+            onChange={(e) => {
+              set("mailingAddress", e.target.value);
+            }}
+          />
+        </Field>
+        <Field label="Fax" {...err("fax")}>
+          <Input
+            type="tel"
+            value={values.fax}
+            onChange={(e) => {
+              set("fax", e.target.value);
             }}
           />
         </Field>

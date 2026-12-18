@@ -232,6 +232,10 @@ export function useSidebarItems(): {
               label: "Module Toggles",
               href: "/settings/modules",
             },
+            // The page edits the Parish Hub app's home; it needs settings.manage, like Community Info.
+            ...(access.permissions["settings.manage"] === true
+              ? [{ id: "mobile-app", label: "Mobile app", href: "/settings/mobile-app" }]
+              : []),
           ],
         },
       ];

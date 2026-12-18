@@ -10,6 +10,7 @@ export const SHELL_PATHS = [
   "/settings/users",
   "/settings/security",
   "/settings/modules",
+  "/settings/mobile-app",
   "/contacts",
   "/groups",
   "/groups/:id",

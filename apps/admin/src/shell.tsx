@@ -30,6 +30,7 @@ import { SupportRequestPage } from "./support-request";
 import { SupportNoticeScreen } from "./support-notice";
 import { clearSupportNotice, getSupportNotice, subscribeSupportNotice } from "./support-session";
 import { GeneralSettingsPage } from "./general-settings";
+import { MobileHomePage } from "./mobile-home";
 import { ModuleTogglesPage } from "./module-toggles";
 import { NoticesPage } from "./notices";
 import { ServiceTimesPage } from "./service-times";
@@ -111,6 +112,7 @@ const SHELL_ELEMENTS: Record<ShellPath, ReactNode> = {
   "/settings/users": <UsersRolesPage />,
   "/settings/security": <SecurityPage />,
   "/settings/modules": <ModuleTogglesPage />,
+  "/settings/mobile-app": <MobileHomePage />,
   "/contacts": <AllContactsPage />,
   "/groups": <GroupsPage />,
   "/groups/:id": <GroupPage />,
