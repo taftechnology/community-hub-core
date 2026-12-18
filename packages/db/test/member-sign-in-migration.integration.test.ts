@@ -613,4 +613,70 @@ describe("member sign-in migration 0052", () => {
       expect(await selfDelete(scope, user2)).toBe(true);
     });
   });
+
+  describe("app.member_account_in_use", () => {
+    async function inUse(scope: Scope | null, userId: string): Promise<boolean> {
+      return asApp(sql, scope, async (tx) => {
+        const rows = await tx<
+          { r: boolean }[]
+        >`select app.member_account_in_use(${userId}::uuid) as r`;
+        return rows[0]?.r === true;
+      });
+    }
+
+    it("is owned by the migrator, runs with its owner's rights and fixed search path, and only the app role may run it", async () => {
+      const rows = await sql<
+        { owner: string; definer: boolean; config: string[]; app: boolean; others: boolean[] }[]
+      >`
+        select pg_get_userbyid(p.proowner) as owner,
+               p.prosecdef as definer,
+               p.proconfig as config,
+               has_function_privilege('app', p.oid, 'execute') as app,
+               array[
+                 has_function_privilege('identity', p.oid, 'execute'),
+                 has_function_privilege('platform', p.oid, 'execute')
+               ] as others
+        from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace
+        where n.nspname = 'app' and p.proname = 'member_account_in_use'
+      `;
+      expect(rows).toHaveLength(1);
+      expect(rows[0]?.owner).toBe("migrator");
+      expect(rows[0]?.definer).toBe(true);
+      expect(rows[0]?.config).toContain("search_path=pg_catalog, app");
+      expect(rows[0]?.app).toBe(true);
+      expect(rows[0]?.others).toEqual([false, false]);
+      const acl = await sql<{ grantee: string }[]>`
+        select case when a.grantee = 0 then 'PUBLIC' else pg_get_userbyid(a.grantee) end as grantee
+        from pg_proc p
+        join pg_namespace n on n.oid = p.pronamespace
+        cross join lateral aclexplode(p.proacl) a
+        where n.nspname = 'app' and p.proname = 'member_account_in_use'
+        order by 1
+      `;
+      expect(acl.map((r) => r.grantee)).toEqual(["app", "migrator"]);
+    });
+
+    it("answers with no tenant scope set, across organisations", async () => {
+      const here = await community();
+      const there = await community();
+      const member1 = newId();
+      const roleOnly = newId();
+      const communityRole = newId();
+      const nobody = newId();
+      await member(here, member1);
+      await member(there, roleOnly);
+      await member(there, communityRole);
+      await asApp(sql, there, async (tx) => {
+        await tx`insert into app.organisation_role_grants (id, org_id, user_id, role_key) values (${newId()}, ${there.orgId}, ${roleOnly}, 'org_auditor')`;
+        await tx`insert into app.community_role_grants (id, org_id, community_id, user_id, role_key) values (${newId()}, ${there.orgId}, ${there.communityId}, ${communityRole}, 'staff')`;
+      });
+      expect(await inUse(null, member1)).toBe(true);
+      expect(await inUse(null, roleOnly)).toBe(true);
+      expect(await inUse(null, communityRole)).toBe(true);
+      expect(await inUse(null, nobody)).toBe(false);
+      // A scope for another organisation changes nothing.
+      expect(await inUse(there, member1)).toBe(true);
+    });
+  });
 });

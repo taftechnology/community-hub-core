@@ -12,6 +12,7 @@ vi.mock("@community-hub/identity", async (importOriginal) => ({
 
 const mClose = vi.mocked(closeAccount);
 const mOperator = vi.mocked(isLiveOperator);
+const mInUse = vi.fn<(userId: string) => Promise<boolean>>();
 const ID = "11111111-1111-4111-8111-111111111111";
 const NOW = new Date("2026-12-17T12:00:00.000Z");
 
@@ -22,6 +23,7 @@ function deps(source: NodeJS.ProcessEnv): MemberCloseDeps {
     kms: {} as KmsPort,
     keyArn: "arn:aws:kms:ap-southeast-2:123456789012:key/mrk-00000000000000000000000000000000",
     now: () => NOW,
+    accountInUse: mInUse,
   };
 }
 
@@ -30,6 +32,8 @@ describe("runMemberClose", () => {
     mClose.mockReset();
     mOperator.mockReset();
     mOperator.mockResolvedValue(false);
+    mInUse.mockReset();
+    mInUse.mockResolvedValue(false);
   });
 
   it("closes the account and prints the one word", async () => {
@@ -55,6 +59,22 @@ describe("runMemberClose", () => {
     const result = await runMemberClose(deps({ MEMBER_CLOSE_ACCOUNT_ID: ID }));
     expect(result).toEqual({ exitCode: 1, stdout: "", stderr: "refused\n" });
     expect(mClose).not.toHaveBeenCalled();
+  });
+
+  it("refuses an account another organisation still uses, and closes nothing", async () => {
+    mInUse.mockResolvedValue(true);
+    const result = await runMemberClose(deps({ MEMBER_CLOSE_ACCOUNT_ID: ID }));
+    expect(result).toEqual({ exitCode: 1, stdout: "", stderr: "refused\n" });
+    expect(mInUse).toHaveBeenCalledWith(ID);
+    expect(mClose).not.toHaveBeenCalled();
+  });
+
+  it("asks whether the account is used before it closes it", async () => {
+    mClose.mockResolvedValue(undefined);
+    await runMemberClose(deps({ MEMBER_CLOSE_ACCOUNT_ID: ID }));
+    expect(mInUse.mock.invocationCallOrder[0]).toBeLessThan(
+      mClose.mock.invocationCallOrder[0] ?? 0,
+    );
   });
 
   it("maps an identity refusal to refused and any other failure to a fixed word, echoing nothing", async () => {

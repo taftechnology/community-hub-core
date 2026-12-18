@@ -12,10 +12,28 @@ ALTER TABLE "identity"."otp_challenges" ADD CONSTRAINT "otp_challenges_community
 ALTER TABLE "identity"."otp_challenges" ADD CONSTRAINT "otp_challenges_purpose" CHECK ("identity"."otp_challenges"."purpose" in ('sign_in', 'operator_enrolment', 'member_sign_in'));--> statement-breakpoint
 ALTER TABLE "identity"."session_events" ADD CONSTRAINT "session_events_method" CHECK ("identity"."session_events"."method" is null or "identity"."session_events"."method" in ('passkey', 'totp', 'backup_code', 'factor_setup', 'member_email_code'));
 --> statement-breakpoint
+-- Whether an account is still used in any organisation: a membership, an organisation role or a community role. It reads across organisations and changes nothing, and it needs no tenant scope. app.self_delete_member ends with it, and the runbook close (apps/api/src/member-close.ts) calls it, so the rule is in one place.
+CREATE FUNCTION app.member_account_in_use(p_user uuid)
+RETURNS boolean
+LANGUAGE sql
+SECURITY DEFINER
+SET search_path = pg_catalog, app
+AS $$
+  SELECT EXISTS (SELECT 1 FROM app.organisation_members WHERE user_id = p_user)
+    OR EXISTS (SELECT 1 FROM app.organisation_role_grants WHERE user_id = p_user)
+    OR EXISTS (SELECT 1 FROM app.community_role_grants WHERE user_id = p_user);
+$$;
+--> statement-breakpoint
+ALTER FUNCTION app.member_account_in_use(uuid) OWNER TO migrator;
+--> statement-breakpoint
+REVOKE ALL ON FUNCTION app.member_account_in_use(uuid) FROM PUBLIC;
+--> statement-breakpoint
+GRANT EXECUTE ON FUNCTION app.member_account_in_use(uuid) TO app;
+--> statement-breakpoint
 -- A parishioner deletes their own account in one community (ADR 0040). It follows ADR 0026 point 2: the function runs with the owner's rights, in the caller's tenant scope, for the one contact linked to the account.
 -- Its delete statements are copied from app.purge_deleted_persons (0045), but without the 720-hour wait and without the skip for a linked contact, and it voids every pending invitation for the contact, live or expired (a live one would otherwise block the delete through its RESTRICT foreign key).
 -- It refuses, with these messages: 'tenant scope required', 'p_user is required', 'staff_account' (the account holds a role in the organisation), 'not_linked' (no link in the community) and 'sole_guardian' (the contact is a minor's only visible guardian).
--- It returns whether the account still has a membership or a role in any organisation, which is the only cross-organisation fact it reads.
+-- It returns app.member_account_in_use(p_user): whether the account still has a membership or a role in any organisation, which is the only cross-organisation fact it reads.
 CREATE FUNCTION app.self_delete_member(p_user uuid)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -194,9 +212,7 @@ BEGIN
       AND user_id = p_user;
   END IF;
 
-  RETURN EXISTS (SELECT 1 FROM app.organisation_members WHERE user_id = p_user)
-    OR EXISTS (SELECT 1 FROM app.organisation_role_grants WHERE user_id = p_user)
-    OR EXISTS (SELECT 1 FROM app.community_role_grants WHERE user_id = p_user);
+  RETURN app.member_account_in_use(p_user);
 END;
 $$;
 --> statement-breakpoint
@@ -206,4 +222,4 @@ REVOKE ALL ON FUNCTION app.self_delete_member(uuid) FROM PUBLIC;
 --> statement-breakpoint
 GRANT EXECUTE ON FUNCTION app.self_delete_member(uuid) TO app;
 --> statement-breakpoint
--- Recovery note: expand only. The new session kind, otp purpose, session-event method and membership source values and the three new columns are unused by the code deployed before this change, and app.self_delete_member has one caller. To undo it: DROP FUNCTION app.self_delete_member(uuid); delete any identity.sessions rows of kind 'member', any identity.otp_challenges rows of purpose 'member_sign_in' and any identity.session_events rows of method 'member_email_code'; update or delete any app.organisation_members rows of source 'mobile_app' (only after their user_links rows are gone); then re-create sessions_kind_v2, otp_challenges_purpose, session_events_method and organisation_members_source from the migrations that last set them (see the meta snapshot 0051) without the new values, and drop sessions_member_binding, otp_challenges_community and the columns sessions.member_org_id, sessions.member_community_id and otp_challenges.community_id. Closed accounts (a placeholder address, no name) cannot be restored, by design.
+-- Recovery note: expand only. The new session kind, otp purpose, session-event method and membership source values and the three new columns are unused by the code deployed before this change, and app.self_delete_member has one caller. To undo it: DROP FUNCTION app.self_delete_member(uuid); DROP FUNCTION app.member_account_in_use(uuid); delete any identity.sessions rows of kind 'member', any identity.otp_challenges rows of purpose 'member_sign_in' and any identity.session_events rows of method 'member_email_code'; update or delete any app.organisation_members rows of source 'mobile_app' (only after their user_links rows are gone); then re-create sessions_kind_v2, otp_challenges_purpose, session_events_method and organisation_members_source from the migrations that last set them (see the meta snapshot 0051) without the new values, and drop sessions_member_binding, otp_challenges_community and the columns sessions.member_org_id, sessions.member_community_id and otp_challenges.community_id. Closed accounts (a placeholder address, no name) cannot be restored, by design.

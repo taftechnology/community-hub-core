@@ -49,4 +49,20 @@ describe("self_delete_member single-caller scan", () => {
     expect(existsSync(path.join(REPO_ROOT, CALLER))).toBe(true);
     expect(hits).toContain(CALLER);
   });
+
+  it("ADR 0040: member_account_in_use appears only in migration 0052, its db test, and the two callers", () => {
+    const symbol = "member_account_in_use";
+    const runbookClose = "apps/api/src/member-close.ts";
+    const hits = SCAN_ROOTS.flatMap((root) => walkFiles(path.join(REPO_ROOT, root)))
+      .filter((rel) => readFileSync(path.join(REPO_ROOT, rel), "utf8").includes(symbol))
+      .sort();
+
+    const unexpected = hits.filter(
+      (rel) => !MIGRATION_PATTERN.test(rel) && rel !== MIGRATION_TEST && rel !== runbookClose,
+    );
+    expect(unexpected).toEqual([]);
+    expect(hits).toContain(runbookClose);
+    expect(hits).toContain(MIGRATION_TEST);
+    expect(hits.some((rel) => MIGRATION_PATTERN.test(rel))).toBe(true);
+  });
 });

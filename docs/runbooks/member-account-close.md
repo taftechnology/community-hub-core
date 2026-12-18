@@ -23,11 +23,12 @@ An account id is a UUID with no meaning outside the identity schema. Never copy 
 
 ## Before you close
 
-Check that the account is no longer used. The service refuses to close an account when any of these hold, so a line for an account that is still used means another community kept it open and the line can be ignored:
+Check that the id is the one a `member_close_failed` line named. The command refuses an account that is still used, so a mistyped id or a line for an account another community kept open closes nothing. It prints `refused` when either of these holds:
 
-- A live operator grant. The command itself refuses this and prints `refused`.
-- A contact link or an organisation membership in any organisation.
-- A role in any organisation.
+- A live operator grant.
+- A membership or a role in any organisation (the command asks `app.member_account_in_use`).
+
+A `refused` for an account a log line named means it is still used, and the line can be ignored. It also prints `refused` when the identity module refuses the close.
 
 ## Run
 
@@ -56,16 +57,16 @@ Running the close twice for the same account is safe.
 
 ## Results
 
-| Exit | Stdout   | Stderr               | Meaning and what to do                                                                                                  |
-| ---- | -------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| 0    | `closed` | empty                | The account has no name, no address that can be matched, no passkeys and no live sessions. Go to the next account.      |
-| 1    | empty    | `env`                | `MEMBER_CLOSE_ACCOUNT_ID` is missing or is not a UUID, or the service environment could not be read. Fix and run again. |
-| 1    | empty    | `refused`            | The account holds a live operator grant, or the identity module refused the close. Do not close it. Ask the owner.      |
-| 1    | empty    | `kms`                | The envelope-key call failed. Check the key grant and status in `ap-southeast-2`, then run again.                       |
-| 1    | empty    | `connect`            | The database connection failed (a network, DNS or TLS problem). Check the task security group and subnet.               |
-| 1    | empty    | `connect <SQLSTATE>` | The database returned that error code. Check database health and credentials, then run again.                           |
-| 1    | empty    | `fail`               | Anything else. The word is the only evidence. Check the service logs, fix the cause and run again.                      |
-| none | no log   | none                 | The task never started. The stopped reason names the cause. Do not copy it into evidence, it can name a registry.       |
+| Exit | Stdout   | Stderr               | Meaning and what to do                                                                                                                                 |
+| ---- | -------- | -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 0    | `closed` | empty                | The account has no name, no address that can be matched, no passkeys and no live sessions. Go to the next account.                                     |
+| 1    | empty    | `env`                | `MEMBER_CLOSE_ACCOUNT_ID` is missing or is not a UUID, or the service environment could not be read. Fix and run again.                                |
+| 1    | empty    | `refused`            | The account holds a live operator grant or is still used in an organisation, or the identity module refused the close. Do not close it. Ask the owner. |
+| 1    | empty    | `kms`                | The envelope-key call failed. Check the key grant and status in `ap-southeast-2`, then run again.                                                      |
+| 1    | empty    | `connect`            | The database connection failed (a network, DNS or TLS problem). Check the task security group and subnet.                                              |
+| 1    | empty    | `connect <SQLSTATE>` | The database returned that error code. Check database health and credentials, then run again.                                                          |
+| 1    | empty    | `fail`               | Anything else. The word is the only evidence. Check the service logs, fix the cause and run again.                                                     |
+| none | no log   | none                 | The task never started. The stopped reason names the cause. Do not copy it into evidence, it can name a registry.                                      |
 
 ## Evidence
 
