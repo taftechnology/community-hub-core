@@ -64,6 +64,18 @@ export {
   type EmailOtpSecondFactorState,
   type OtpPurpose,
 } from "../infrastructure/email-otp.js";
+export {
+  createMemberSession,
+  endMemberSessions,
+  startMemberSignIn,
+  verifyMemberSignIn,
+  MEMBER_WRONG_TRIES_PER_HOUR,
+  type MemberSessionTokens,
+  type StartMemberSignInInput,
+  type StartMemberSignInResult,
+  type VerifyMemberSignInInput,
+} from "../infrastructure/member-sign-in.js";
+export { closeAccount, closedAccountAddress } from "../infrastructure/close-account.js";
 export { ensureIdentityKey } from "../infrastructure/identity-key.js";
 export {
   findOrCreateUserByEmail,
