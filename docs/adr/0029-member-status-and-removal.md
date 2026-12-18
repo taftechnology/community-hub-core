@@ -8,6 +8,7 @@
 - Definer precedent: [ADR 0020](0020-contact-deletion-definer-purge.md), [ADR 0021](0021-family-deletion-household-key-purge.md), [ADR 0023](0023-staff-2fa-recovery.md) and [ADR 0026](0026-community-memberships-and-session-record.md)
 - Related: [ADR 0017](0017-childrens-data-access.md) (the child-field View needs a Community Admin)
 - Amends: architecture §11.1 ("Organisation membership")
+- See also: [ADR 0039](0039-member-sessions.md) and [ADR 0040](0040-member-self-deletion.md) (app members hold a `mobile_app` membership and no role; Block and Unblock from Contact Details use the deactivate and reactivate routes with `fromApp`, and the account is closed only when nothing else uses it)
 
 ## Context
 
