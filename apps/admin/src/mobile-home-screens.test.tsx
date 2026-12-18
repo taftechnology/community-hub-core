@@ -262,7 +262,7 @@ describe("Screens tab", () => {
     setup();
     fireEvent.click(screen.getByRole("button", { name: "Move Events down" }));
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    expect(await screen.findByText("The settings could not be saved. Try again.")).toBeTruthy();
+    expect(await screen.findByText("Your changes were not saved.")).toBeTruthy();
   });
 
   it("passes axe on the tab and with each dialog open", async () => {

@@ -6,7 +6,8 @@ import type {
 export const MOBILE_TEXT = {
   title: "Mobile app",
   loading: "Loading the mobile app settings",
-  loadFailed: "The mobile app settings could not be loaded.",
+  loadFailed: "We couldn't load the mobile app settings. Try again.",
+  tryAgain: "Try again",
   noPlan: "Your plan does not include the Parish Hub app",
   noPlanHelp: "Ask Community Hub support if you would like to add it.",
   noAccess: "You do not have access to the mobile app settings.",
@@ -17,7 +18,7 @@ export const MOBILE_TEXT = {
   saved: "Mobile app settings saved.",
   notSaved: "Your changes were not saved.",
   conflict: "Someone else changed these settings. Reload to see their changes.",
-  saveFailed: "The settings could not be saved. Try again.",
+  saveFailed: "Your changes were not saved.",
 } as const;
 
 /** What each tab is given, and what it tells the page. */

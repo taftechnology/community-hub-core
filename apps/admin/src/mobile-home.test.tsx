@@ -79,12 +79,14 @@ describe("Mobile app page, shell and Latest Updates", () => {
     expect(api.listMobilePosts).not.toHaveBeenCalled();
   });
 
-  it("offers Retry when the settings do not load", async () => {
+  it("offers Try again when the settings do not load", async () => {
     api.getMobileHome.mockResolvedValueOnce({ kind: "failed", status: 500 });
     loaded();
     renderPage();
-    expect(await screen.findByText("The mobile app settings could not be loaded.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(
+      await screen.findByText("We couldn't load the mobile app settings. Try again."),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByRole("button", { name: "Save settings" })).toBeTruthy();
   });
 
@@ -177,7 +179,7 @@ describe("Mobile app page, shell and Latest Updates", () => {
       target: { value: "Keep me" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
-    expect(await screen.findByText("The settings could not be saved. Try again.")).toBeTruthy();
+    expect(await screen.findByText("Your changes were not saved.")).toBeTruthy();
     expect((screen.getByLabelText("Banner title") as HTMLInputElement).value).toBe("Keep me");
   });
 

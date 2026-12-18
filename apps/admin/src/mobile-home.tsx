@@ -134,7 +134,7 @@ export function MobileHomePage() {
             </Alert>
             <div>
               <Button type="button" onClick={onReload}>
-                Retry
+                {MOBILE_TEXT.tryAgain}
               </Button>
             </div>
           </div>
