@@ -990,12 +990,25 @@ export function accessRoutes(deps: AccessDeps): GateRoute[] {
           fromApp: resolved.fromApp,
         }),
       );
-      // A Block from Contact Details ends the account's member sessions in every community, after
-      // the status commits. The per-call re-check already refuses the token; this ends the rows.
+      // A Block from Contact Details ends the account's member sessions in the blocking
+      // organisation, after the status commits. The status is per organisation, so another
+      // organisation's sessions stay. The per-call re-check already refuses the token; this ends
+      // the rows. A failure here is logged and does not undo the Block, which has committed.
       if (!(outcome instanceof AccessError) && status === "deactivated" && resolved.fromApp) {
-        await deps.checkout("identity", (sql) =>
-          endMemberSessions(sql, { userId: resolved.targetUserId, now: deps.now() }),
-        );
+        try {
+          await deps.checkout("identity", (sql) =>
+            endMemberSessions(sql, {
+              userId: resolved.targetUserId,
+              orgId: resolved.scope.orgId,
+              now: deps.now(),
+            }),
+          );
+        } catch (error) {
+          deps.log("member_sessions_end_failed", {
+            accountId: resolved.targetUserId,
+            errorClass: errorClassFor(error),
+          });
+        }
       }
       return noStore(finish(outcome, () => Response.json({})));
     } catch (error) {

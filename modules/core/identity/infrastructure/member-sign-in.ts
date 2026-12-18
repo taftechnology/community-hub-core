@@ -246,12 +246,17 @@ export async function createMemberSession(
 }
 
 /**
- * Ends the account's live member sessions: those of one community, or every community when none is
- * given. Returns how many it ended.
+ * Ends the account's live member sessions: those of one community, those of one organisation, or
+ * every community when neither is given. Returns how many it ended.
  */
 export async function endMemberSessions(
   sql: Sql,
-  input: { userId: string; communityId?: string | undefined; now: Date },
+  input: {
+    userId: string;
+    communityId?: string | undefined;
+    orgId?: string | undefined;
+    now: Date;
+  },
 ): Promise<number> {
   if (!UUID_REGEX.test(input.userId)) {
     throw new IdentityError("invalid_input");
@@ -259,7 +264,11 @@ export async function endMemberSessions(
   if (input.communityId !== undefined) {
     assertCommunity(input.communityId);
   }
+  if (input.orgId !== undefined && !UUID_REGEX.test(input.orgId)) {
+    throw new IdentityError("invalid_input");
+  }
   const communityId = input.communityId ?? null;
+  const orgId = input.orgId ?? null;
   const ended = await sql<{ id: string }[]>`
     update identity.sessions
     set revoked_at = ${input.now.toISOString()}::timestamptz
@@ -267,6 +276,7 @@ export async function endMemberSessions(
       and kind = 'member'
       and revoked_at is null
       and (${communityId}::uuid is null or member_community_id = ${communityId}::uuid)
+      and (${orgId}::uuid is null or member_org_id = ${orgId}::uuid)
     returning id
   `;
   return ended.length;

@@ -157,9 +157,25 @@ describe("blocking an app member from Contact Details", () => {
   const kms = createLocalKmsPort();
   const mail = new MemoryMail();
 
+  // When set, the statement that ends member sessions throws, as a database fault would.
+  let failEndingSessions = false;
+  const logged: { message: string; fields: Record<string, unknown> }[] = [];
+
   const checkout = async <T>(role: Role, run: (sql: never) => Promise<T>): Promise<T> => {
     if (role === "identity") {
-      return run(identity as never);
+      if (!failEndingSessions) {
+        return run(identity as never);
+      }
+      const faulty = new Proxy(identity, {
+        apply(target, thisArg, args: unknown[]) {
+          const strings = args[0];
+          if (Array.isArray(strings) && strings.join("?").includes("and kind = 'member'")) {
+            throw new Error("synthetic fault");
+          }
+          return Reflect.apply(target, thisArg, args);
+        },
+      });
+      return run(faulty as never);
     }
     if (role === "platform") {
       return run(platform as never);
@@ -202,7 +218,9 @@ describe("blocking an app member from Contact Details", () => {
         keyArn: KEY_ARN,
         now: () => now,
         apiHostname: API_HOSTNAME,
-        log: () => undefined,
+        log: (message, fields) => {
+          logged.push({ message, fields });
+        },
         guardLog: () => undefined,
       }),
       ...householdRoutes({
@@ -493,10 +511,10 @@ describe("blocking an app member from Contact Details", () => {
     });
   });
 
-  it("Block with fromApp ends the account's member sessions in every community; Unblock does not bring them back", async () => {
-    const { scopeA1, scopeA2, ownerA } = await setupTwoOrgs();
+  it("Block with fromApp ends the account's member sessions in the blocking organisation only; Unblock does not bring them back", async () => {
+    const { scopeA1, scopeA2, scopeB1, ownerA } = await setupTwoOrgs();
     const member = await appMember(scopeA1);
-    await startMemberSessions(member.userId, [scopeA1, scopeA2]);
+    await startMemberSessions(member.userId, [scopeA1, scopeA2, scopeB1]);
     expect((await memberSessions(member.userId)).every((row) => row.live)).toBe(true);
 
     const block = await post(
@@ -506,9 +524,13 @@ describe("blocking an app member from Contact Details", () => {
       ownerA.bearer,
     );
     expect(block.status).toBe(200);
-    const ended = await memberSessions(member.userId);
-    expect(ended).toHaveLength(2);
-    expect(ended.every((row) => !row.live)).toBe(true);
+    const after = await memberSessions(member.userId);
+    expect(after).toHaveLength(3);
+    // Both communities of the blocking organisation end. Another organisation's session survives.
+    expect(after.filter((row) => row.community !== scopeB1.communityId).every((r) => !r.live)).toBe(
+      true,
+    );
+    expect(after.find((row) => row.community === scopeB1.communityId)?.live).toBe(true);
 
     await post(
       API_HOSTNAME,
@@ -516,7 +538,31 @@ describe("blocking an app member from Contact Details", () => {
       { communitySlug: scopeA1.slug, userId: member.userId, fromApp: true },
       ownerA.bearer,
     );
-    expect((await memberSessions(member.userId)).every((row) => !row.live)).toBe(true);
+    expect(
+      (await memberSessions(member.userId)).filter((row) => row.community !== scopeB1.communityId),
+    ).toSatisfy((rows: { live: boolean }[]) => rows.every((row) => !row.live));
+  });
+
+  it("answers success and logs the account id and error class when ending the sessions fails after the block committed", async () => {
+    const { scopeA1, ownerA } = await setupTwoOrgs();
+    const member = await appMember(scopeA1);
+    await startMemberSessions(member.userId, [scopeA1]);
+    logged.length = 0;
+    failEndingSessions = true;
+    try {
+      const block = await post(
+        API_HOSTNAME,
+        DEACTIVATE_PATH,
+        { communitySlug: scopeA1.slug, userId: member.userId, fromApp: true },
+        ownerA.bearer,
+      );
+      expect(block.status).toBe(200);
+    } finally {
+      failEndingSessions = false;
+    }
+    expect(await statusOf(scopeA1, member.userId)).toBe("deactivated");
+    const line = logged.find((entry) => entry.message === "member_sessions_end_failed");
+    expect(line?.fields).toEqual({ accountId: member.userId, errorClass: "Error" });
   });
 
   it("without fromApp the route behaves as before: sessions are not touched", async () => {

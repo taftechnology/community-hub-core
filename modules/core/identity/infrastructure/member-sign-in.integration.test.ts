@@ -442,6 +442,30 @@ describe("member session", () => {
       expect(await endMemberSessions(sql, { userId, now: NOW })).toBe(1);
     });
   });
+
+  it("ends the member sessions of one organisation and leaves another organisation's", async () => {
+    await withSql(async (sql) => {
+      const userId = await makeUser(sql);
+      const otherOrg = "44444444-4444-4444-8444-444444444444";
+      await createMemberSession(sql, kms, KEY_ARN, {
+        userId,
+        orgId: ORG,
+        communityId: COMMUNITY_A,
+        now: NOW,
+      });
+      await createMemberSession(sql, kms, KEY_ARN, {
+        userId,
+        orgId: otherOrg,
+        communityId: COMMUNITY_B,
+        now: NOW,
+      });
+      expect(await endMemberSessions(sql, { userId, orgId: ORG, now: NOW })).toBe(1);
+      const live = await sql<{ member_org_id: string }[]>`
+        select member_org_id::text from identity.sessions where revoked_at is null
+      `;
+      expect(live).toEqual([{ member_org_id: otherOrg }]);
+    });
+  });
 });
 
 describe("closeAccount", () => {
