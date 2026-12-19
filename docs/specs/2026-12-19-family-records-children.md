@@ -24,6 +24,12 @@ Abdus (§12 privacy), APPROVED 2026-12-19, with two checks: the move recomputes 
 
 - O1 Move has to open the child's sealed fields and life events inside the service to re-seal them under the new family's key. It also opens the child's given name for the family-label check, which already happens at add-minor. Nothing is shown, logged or returned, and only ids are audited. So no fresh second factor is asked for, beyond the Community Admin role. Architecture §12.3 point 6 gets this exception named (View, the label check and the re-seal are the only openers), plus an ADR 0017 status note. Recommended: approve.
 
+O2, project owner, 2026-12-19: yes to the five Changed parity rows, with these notes:
+
+- ADR 0020 gets a status note: minors now enter the hide and purge path.
+- A hidden child is visible and restorable only by a Community Admin. Until it is purged at 720 hours, a hidden child still counts for the family-delete guard, the sole-guardian rule and the family-label check (`label_contains_child_name`), so a restore is always safe.
+- In Edit, a field left blank keeps its value. Only the explicit Clear checkbox removes one.
+
 ## Problem
 
 A Community Admin can add a child and link guardians. They cannot correct a child's details, move a child to another family, or remove a child. Laravel could, because a child there was an ordinary contact.
@@ -130,17 +136,17 @@ The error codes `same_household`, `duplicate_contact`, `version_conflict`, `labe
 
 ## Laravel parity
 
-| Laravel                                                                    | Core                                                                                                                                                              |
-| -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Contact edit for a family member: name, email, phone, gender, DOB, address | Kept (D6); a child is no longer a contact (decisions group I) but keeps every field.                                                                              |
-| EditFamily: change a family's member list, several at a time               | Changed: Move, one child at a time, with a guardian pick, because a child now needs a guardian link. Adults keep Move adult. Abdus to confirm (O2).               |
-| FamilyObserver activity log on add and remove                              | Changed: no activity row for a child (the feed writes nothing for a minor since Children's data access); the audit row records it instead. Abdus to confirm (O2). |
-| Life events on `family_id`                                                 | Kept: a family's own events stay with the family; a child's events move with the child.                                                                           |
-| Contact delete (immediate)                                                 | Changed: hidden 30 days, then erased, as adults since Contact delete (D1). Abdus to confirm (O2).                                                                 |
-| Mobile "remove member"                                                     | Moves to the member portal row; staff use Move or Delete. Abdus to confirm (O2).                                                                                  |
-| Edit form prefilled with current values                                    | Changed: never prefilled, because a child's values are hidden until View (ADR 0017); clearing a value is kept. Abdus to confirm (O2).                             |
-| Add a contact to a group                                                   | Kept for children (D7), Community Admin only.                                                                                                                     |
+| Laravel                                                                    | Core                                                                                                                                                                     |
+| -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Contact edit for a family member: name, email, phone, gender, DOB, address | Kept (D6); a child is no longer a contact (decisions group I) but keeps every field.                                                                                     |
+| EditFamily: change a family's member list, several at a time               | Changed: Move, one child at a time, with a guardian pick, because a child now needs a guardian link. Adults keep Move adult. Project owner confirmed (O2).               |
+| FamilyObserver activity log on add and remove                              | Changed: no activity row for a child (the feed writes nothing for a minor since Children's data access); the audit row records it instead. Project owner confirmed (O2). |
+| Life events on `family_id`                                                 | Kept: a family's own events stay with the family; a child's events move with the child.                                                                                  |
+| Contact delete (immediate)                                                 | Changed: hidden 30 days, then erased, as adults since Contact delete (D1). Project owner confirmed (O2).                                                                 |
+| Mobile "remove member"                                                     | Moves to the member portal row; staff use Move or Delete. Project owner confirmed (O2).                                                                                  |
+| Edit form prefilled with current values                                    | Changed: never prefilled, because a child's values are hidden until View (ADR 0017); clearing a value is kept. Project owner confirmed (O2).                             |
+| Add a contact to a group                                                   | Kept for children (D7), Community Admin only.                                                                                                                            |
 
 ## Out-of-band
 
-No legal sign-off, no new subprocessor, no billed resource. Owner items: O1 (approved 2026-12-19) and O2 (confirm the five Changed parity rows; pending with the project owner at approval). Sensitive chunk (children's data): full plan; independent checks on Sonnet; second review when the PR opens; implementer Haiku.
+No legal sign-off, no new subprocessor, no billed resource. Owner items: O1 and O2 approved by the project owner on 2026-12-19. Sensitive chunk (children's data): full plan; independent checks on Sonnet; second review when the PR opens; implementer Haiku.
