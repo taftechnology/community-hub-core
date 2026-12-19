@@ -138,7 +138,7 @@ Every answer is `no-store` except the public reads, which keep A10c's `public, m
   The plan tests each core field type through this mapping.
 
 - It submits through the same post-Turnstile path the web submit uses: one shared function, not a copy. It passes:
-  - `under_18` as `false`, the same as an unticked box on the web form. A date of birth under 18 in the answers still makes it a child submission (ADR 0035), exactly as on the web: it is sealed under its own key, read only by a Community Admin, creates no contact and sends no confirmation.
+  - `under_18` from the app's own box. The form schema the router sends ends with the web form's under-18 question as one extra `consent` field. The installed app already renders that field type as an unticked checkbox. Its key is one no core field can take, and it is not required. A ticked box makes `under_18` true; anything else is false, as an unticked box on the web form is. `under_18` is never read from anywhere else in the body. A date of birth under 18 in the answers still makes it a child submission (ADR 0035), exactly as on the web: it is sealed under its own key, read only by a Community Admin, creates no contact and sends no confirmation. (Amended 2026-12-19 after the second review: the app now asks the same question the web form asks.)
   - no Turnstile token. A native app cannot solve one, so the call is held to the forms submission rate limit, per client address and community, plus a stricter app limit of 6 a minute.
 - The submit uses the forms submission's own target rule: `module.forms`, in write mode. The reads use `mobile.listing`, in read mode.
 - **Answers:**
