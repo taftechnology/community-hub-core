@@ -49,7 +49,7 @@ Out:
 
 - Body: `{name, status, email?, booking_type?}`. Only `status` is read. It is one of `Attending`, `Maybe`, `Pending` and `Declined`, case as sent. `name`, `email` and `booking_type` are ignored. The contact's name never changes from the app.
 - A missing or unknown status: `422 {message: "The selected status is invalid.", errors: {status: ["The selected status is invalid."]}}`. Laravel also accepted `Going` and `Not Going`, which then failed on insert. The app never sends them, and core refuses them here.
-- `{id}` is a core event id. The app takes it from the router's events list. An id that is not a UUID is the same 404 as an unknown event; it is checked before any read.
+- `{id}` is a core event id. The app takes it from the router's events list. An id that is not a UUID is the same 404 as an unknown event. It is checked before any read, the session included, so it answers 404 even with no token: it reveals nothing about any event.
 - The event must be open for RSVP: `readOpenEventIn` (published, `publish_at` reached, dated, not ended in the community's time zone, `require_rsvp` on).
   - Anything else, an unknown id included: `404 {success: false, message: "Event not found"}`. Laravel accepted unpublished and past events; core does not.
 - **First RSVP:** it is added for the member's contact with source `member` and no adding user, under the same rules as the website RSVP:
@@ -90,7 +90,7 @@ Out:
 **Staff**
 
 - The event's RSVP report shows an "App" badge for source `member`, next to the existing "Website" badge for `public`.
-- Staff can still change and delete app RSVPs as they do any RSVP. A staff delete of an app RSVP writes the `removed` activity line with the source `member`.
+- Staff can delete app RSVPs as they do any RSVP. Core has no staff route that changes an RSVP's status; staff add and delete only. A staff delete of an app RSVP writes the `removed` activity line with the source `member`.
 - The contact's Activity Logs show the app's RSVP lines like the website's: "RSVP added", "RSVP changed" and "RSVP removed".
 - The export gains nothing new: it has no source column today.
 
