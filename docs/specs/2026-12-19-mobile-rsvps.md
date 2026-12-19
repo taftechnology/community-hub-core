@@ -27,7 +27,7 @@ In:
 Out:
 
 - **Paid tickets** (`purchase-ticket`) and `has_ticket: true`. Core events have no price, so `has_ticket` is always false. Paid tickets come with Commerce.
-- **Guest RSVP by email in the app.** The installed app asks a guest to log in and sends nothing. The project owner decided on 2026-12-19 that the next app release lets a guest RSVP with an email address through a guest route for the app, with its own bot protection, because a native app cannot solve Turnstile. It must keep the website RSVP's under-18 rule: a child gets an enquiry only. That route is a new roadmap row ("Guest RSVP in the app"), added by this chunk's last task.
+- **Guest RSVP by email in the app.** The installed app asks a guest to log in and sends nothing. The project owner decided on 2026-12-19 that the next app release lets a guest RSVP with an email address through a guest route for the app, with its own bot protection, because a native app cannot solve Turnstile. It must keep the website RSVP's under-18 rule: a child gets an enquiry only. That route is a new roadmap row ("Guest RSVP in the app"), added by this chunk's last task. A guest RSVP by email matches an existing contact by email or creates one, the same as the website RSVP and form submissions do. A child still gets an enquiry only and no contact.
 - **RSVPs for family members.** Laravel has none: the app RSVPs only for the signed-in person.
 - **Push or email on RSVP.** Laravel sends neither. A3 owns notifications.
 - **`/v1/member/*` routes on the API hostname for these calls.** They come when the app moves to core's own contracts. This chunk adds the member handlers the compat routes call, so those routes can reuse them.
