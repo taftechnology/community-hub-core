@@ -703,8 +703,10 @@ describe("household routes real-database integration (finding 4)", () => {
       [minorCharlieId, minorDaisyId].sort(),
     );
     expect(children.map((child) => child.label).sort()).toEqual(["Child 1", "Child 2"]);
+    // A Community Admin's child is an id, a label and the version a child action sends back (spec
+    // Version, added by family-records-children task 5). Nothing else.
     for (const child of children) {
-      expect(Object.keys(child).sort()).toEqual(["label", "personId"]);
+      expect(Object.keys(child).sort()).toEqual(["label", "personId", "version"]);
     }
     // Each guardian link names its child as the same id and label (the three links of the fixture).
     expect(owner.guardians).toHaveLength(3);
@@ -1244,7 +1246,9 @@ describe("household routes real-database integration (finding 4)", () => {
     expect(minorIdsA2).not.toContain(minorDaisyId);
     expect(minorIdsA2).toHaveLength(1);
     // The numbering restarts in each household: George is Child 1 of his own.
-    expect(adminA2.minors.children).toEqual([{ personId: minorGeorgeId, label: "Child 1" }]);
+    expect(adminA2.minors.children).toEqual([
+      { personId: minorGeorgeId, label: "Child 1", version: 1 },
+    ]);
 
     // Guardian links: only George's links; Charlie and Daisy's links must NOT appear
     const linkIdsA2 = adminA2.guardians.map((g) => g.linkId);

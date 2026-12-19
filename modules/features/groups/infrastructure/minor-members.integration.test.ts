@@ -589,6 +589,32 @@ describe("children in group members", () => {
     });
   });
 
+  it("pin 48b: exportRosterCsv under admin leaves out a hidden child and renumbers the rest", async () => {
+    const f = await seedFixture();
+    // Child 2 of the first household is hidden: it is not in the file, and no label is kept for it.
+    await hideChildren(f.scope, [f.childTwoId]);
+
+    await inScope(f.scope, async (tx) => {
+      f.kms.reset();
+      const csv = await exportRosterCsv(tx, f.kms.kms, KEY_ARN, {
+        groupId: f.groupId,
+        childView: "admin",
+        actorUserId: f.actorUserId,
+      });
+      const lines = csv.trim().split(/\r?\n/);
+      expect(lines.slice(1)).toEqual([
+        '"Aurelia","Marchetti","leader","","","",""',
+        '"Child 1","","","","","",""',
+        '"Child 1","","","","","",""',
+      ]);
+      expect(csv).not.toContain("Child 2");
+      expectNoChildValue(csv);
+      for (const id of childIds(f)) {
+        expect(csv).not.toContain(id);
+      }
+    });
+  });
+
   it("pin 49: addMember of a minor under presence is refused as a person that does not exist", async () => {
     const f = await seedFixture();
 

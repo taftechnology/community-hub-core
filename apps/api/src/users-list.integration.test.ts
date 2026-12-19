@@ -817,6 +817,135 @@ describe("users list integration", () => {
     });
   });
 
+  it("users list: a user linked to a hidden child is a minor row for a Community Admin, and staff see no child value", async () => {
+    const tenant = await createTenant();
+    const owner = await setupOwner(tenant);
+    const scope = { orgId: tenant.organisationId, communityId: tenant.communityId };
+
+    let hiddenChildId = "";
+    const childPhone = "+61491570199";
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        const hh = await createHousehold(tx, kms, KEY_ARN, {
+          now,
+          label: "Household Hidden Users",
+          actorUserId: owner.userId,
+        });
+        const child = await createPerson(tx, kms, KEY_ARN, {
+          now,
+          declaredAdult: false,
+          householdId: hh.householdId,
+          dateOfBirth: "2015-05-05",
+          givenName: "HiddenUsersGiven",
+          familyName: "HiddenUsersFamily",
+          email: null,
+          phone: childPhone,
+          actorUserId: owner.userId,
+        });
+        hiddenChildId = child.personId;
+      }),
+    );
+
+    const childUser = await createSession(uniqueEmail("hiddenusers"));
+    await makeMember(tenant, childUser.userId);
+    const grantMember = await post(
+      API_HOSTNAME,
+      "/v1/access/grants",
+      { communitySlug: tenant.slug, userId: childUser.userId, roleKey: "member" },
+      owner.bearer,
+    );
+    expect(grantMember.status).toBe(200);
+
+    // A child cannot be hidden through the product, so the test hides and links as the migrator with
+    // the user triggers off, as the other hidden-child tests do (pin 127).
+    const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+    try {
+      await withAppTransaction(direct, scope, async (tx) => {
+        await tx.unsafe("ALTER TABLE app.persons DISABLE TRIGGER USER");
+        await tx`
+          update app.persons
+          set deleted_at = now() - interval '1 hour', deleted_by = ${newId()}::uuid
+          where id = ${hiddenChildId}::uuid
+        `;
+        await tx.unsafe("ALTER TABLE app.persons ENABLE TRIGGER USER");
+      });
+      await direct`
+        insert into app.user_links (id, org_id, community_id, user_id, person_id)
+        values (${newId()}, ${tenant.organisationId}, ${tenant.communityId}, ${childUser.userId}, ${hiddenChildId})
+      `;
+    } finally {
+      await direct.end({ timeout: 1 });
+    }
+
+    const adminUser = await createSession(uniqueEmail("hiddenusersadmin"));
+    await makeMember(tenant, adminUser.userId);
+    const grantAdmin = await post(
+      API_HOSTNAME,
+      "/v1/access/grants",
+      { communitySlug: tenant.slug, userId: adminUser.userId, roleKey: "community_admin" },
+      owner.bearer,
+    );
+    expect(grantAdmin.status).toBe(200);
+
+    const adminRes = await post(
+      API_HOSTNAME,
+      "/v1/access/users/list",
+      { communitySlug: tenant.slug },
+      adminUser.bearer,
+    );
+    expect(adminRes.status).toBe(200);
+    const adminRawText = await adminRes.text();
+    expect(adminRawText).not.toContain("HiddenUsersGiven");
+    expect(adminRawText).not.toContain(childPhone);
+    expect(adminRawText).not.toContain("61491570199");
+    const adminBody = JSON.parse(adminRawText) as ListUsersResponse;
+    expect(listUsersResponse.safeParse(adminBody).success).toBe(true);
+    expect(adminBody.users.find((u) => u.userId === childUser.userId)).toMatchObject({
+      userId: childUser.userId,
+      minor: true,
+      name: null,
+      phone: null,
+    });
+
+    const staffUser = await createSession(uniqueEmail("hiddenusersstaff"));
+    await makeMember(tenant, staffUser.userId);
+    const grantStaff = await post(
+      API_HOSTNAME,
+      "/v1/access/grants",
+      { communitySlug: tenant.slug, userId: staffUser.userId, roleKey: "staff" },
+      owner.bearer,
+    );
+    expect(grantStaff.status).toBe(200);
+
+    const staffRes = await post(
+      API_HOSTNAME,
+      "/v1/access/users/list",
+      { communitySlug: tenant.slug },
+      staffUser.bearer,
+    );
+    expect(staffRes.status).toBe(200);
+    const staffRawText = await staffRes.text();
+    expect(staffRawText).not.toContain("HiddenUsersGiven");
+    expect(staffRawText).not.toContain(childPhone);
+    expect(staffRawText).not.toContain("61491570199");
+    // Staff see the user with no linked contact: no child id and no fact that the user is a child.
+    expect(staffRawText).not.toContain(hiddenChildId);
+    const staffBody = JSON.parse(staffRawText) as ListUsersResponse;
+    expect(listUsersResponse.safeParse(staffBody).success).toBe(true);
+    expect(staffBody.users.find((u) => u.userId === childUser.userId)).toEqual({
+      userId: childUser.userId,
+      personId: null,
+      name: null,
+      email: null,
+      accountName: null,
+      phone: null,
+      minor: false,
+      awaitingSetupCode: false,
+      lastSignedInAt: null,
+      status: "active",
+    });
+  });
+
   it("pin 63: the non-admin row for a marked user linked to a child carries awaitingSetupCode false, while an unlinked marked member shows true and an organisation B member never appears", async () => {
     const tenantA = await createTenant();
     const ownerA = await setupOwner(tenantA);
