@@ -8,7 +8,7 @@ import {
   memberVerifyBody,
 } from "@community-hub/contracts/member";
 import type { KmsPort } from "@community-hub/crypto";
-import { withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import type { FormScope, FormsRateLimiter, RateLimitRule } from "@community-hub/forms";
 import {
   closeAccount,
@@ -16,9 +16,11 @@ import {
   endMemberSessions,
   findUserByEmail,
   isLiveOperator,
+  isReviewAddress,
   readSession,
   readUserEmails,
   startMemberSignIn,
+  startReviewSignIn,
   verifyMemberSignIn,
   type MemberAccountMail,
   type OtpMail,
@@ -142,6 +144,12 @@ export type MemberRefusal =
 export type MemberCaller = {
   /** The client address the gateway wrote (`x-community-hub-client-ip`), or nothing. */
   readonly address: string | undefined;
+  /**
+   * The registry key of the mobile app whose App Store review account applies (the compatibility
+   * router passes `parish-hub-au`). The `/v1/member/*` routes pass none, so they have no review
+   * account.
+   */
+  readonly reviewAppKey?: string | undefined;
 };
 
 export type MemberStartResult = MemberRefusal | { readonly kind: "started" };
@@ -284,8 +292,33 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
       const scope = target.scope;
       const siteTitle = target.target.siteTitle;
       const isContact = target.target.contact;
+      const reviewAppKey = input.reviewAppKey;
       deps.deferred.run(async () => {
         try {
+          if (reviewAppKey !== undefined) {
+            // The review address of this app in this community: the fixed code, no email. It is
+            // in the same deferred step, so the answer's timing is the same for every address.
+            const fixed = await identity((sql) =>
+              isReviewAddress(sql, deps.kms(), deps.keyArn, {
+                appKey: reviewAppKey,
+                communityId: input.communityId,
+                email: input.email,
+              }),
+            );
+            if (fixed !== null) {
+              await inCommunity(scope, (tx) => ensureReviewContact(tx, scope, input.email));
+              await identity((sql) =>
+                startReviewSignIn(sql, deps.kms(), deps.keyArn, {
+                  email: input.email,
+                  communityId: input.communityId,
+                  siteTitle,
+                  now: deps.now(),
+                  fixedCodeHash: fixed,
+                }),
+              );
+              return;
+            }
+          }
           const user = await identity((sql) =>
             findUserByEmail(sql, deps.kms(), deps.keyArn, { email: input.email }).catch(() => null),
           );
@@ -438,6 +471,56 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
       return { kind: "unavailable" };
     }
   };
+
+  /**
+   * The review account's contact: a visible adult named "App Reviewer" holding the address. It is
+   * made again when a deletion removed it, so the review account comes back. It writes
+   * `identity.review_account.used` in the community's own log, with ids only.
+   */
+  async function ensureReviewContact(
+    tx: AppTransaction,
+    scope: FormScope,
+    email: string,
+  ): Promise<void> {
+    const keys = await openCommunityKeySession(tx, deps.kms(), deps.keyArn, { create: true });
+    const { emailBidx } = await keys.contactIndexes({ email, phone: null });
+    let personId: string | null = null;
+    if (emailBidx !== null) {
+      const found = await findVisibleAdultByEmail(tx, { emailBidx });
+      personId = found?.personId ?? null;
+      if (found === null && !(await adultAddressInUse(tx, { emailBidx }))) {
+        try {
+          const made = await tx.savepoint("review_contact", (inner) =>
+            createPerson(inner as unknown as AppTransaction, deps.kms(), deps.keyArn, {
+              now: deps.now(),
+              declaredAdult: true,
+              householdId: null,
+              dateOfBirth: null,
+              givenName: "App",
+              familyName: "Reviewer",
+              email,
+              phone: null,
+              address: null,
+              actorUserId: null,
+              source: "mobile_app",
+            }),
+          );
+          personId = made.personId;
+        } catch (error) {
+          if (!(error instanceof PeopleError)) {
+            throw error;
+          }
+        }
+      }
+    }
+    await appendAuditEvent(tx, {
+      actorKind: "system",
+      actorId: null,
+      action: "identity.review_account.used",
+      purpose: "identity.review_account.used",
+      targetIds: personId === null ? [scope.communityId] : [scope.communityId, personId],
+    });
+  }
 
   /**
    * Makes the contact when no contact, visible or hidden, holds the address. Matches the address
@@ -595,8 +678,22 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
       // 6. The confirmation, after the answer. A failed email is logged by class only.
       const to = held.email;
       if (to !== undefined) {
+        const reviewAppKey = input.reviewAppKey;
         deps.deferred.run(async () => {
           try {
+            // The review account's address is the owner's, not a parishioner's: no confirmation.
+            if (
+              reviewAppKey !== undefined &&
+              (await identity((sql) =>
+                isReviewAddress(sql, deps.kms(), deps.keyArn, {
+                  appKey: reviewAppKey,
+                  communityId: input.communityId,
+                  email: to,
+                }),
+              )) !== null
+            ) {
+              return;
+            }
             await deps.accountMail.sendDeleted({ to, siteTitle });
           } catch (error) {
             deps.report("member_account_mail_failed", { errorClass: errorClassOf(error) });

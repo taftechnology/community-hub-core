@@ -18,6 +18,9 @@ import type { GateRoute } from "../gate.js";
 // in Laravel's words. The rules (eligibility, limits, lockout, the block, delete's refusals) are the
 // handler's and are not repeated here.
 
+/** The registry key of the one app the router serves (ADR 0038); its review account is keyed by it. */
+export const REVIEW_APP_KEY = "parish-hub-au";
+
 export const SEND_OTP_MESSAGE = "If that email is registered, a verification code has been sent.";
 export const INVALID_CODE_MESSAGE = "Invalid or expired verification code.";
 export const DEACTIVATED_MESSAGE = "This account has been deactivated.";
@@ -62,6 +65,7 @@ export function authSpecs(handlers: MemberHandlers): CompatSpec[] {
       communityId: community.id,
       email: cleanEmail(body.email) ?? "",
       address,
+      reviewAppKey: REVIEW_APP_KEY,
     });
     return result.kind === "started"
       ? legacyJson(200, { success: true, message: SEND_OTP_MESSAGE })
@@ -147,6 +151,7 @@ export function authSpecs(handlers: MemberHandlers): CompatSpec[] {
       communityId: community.id,
       accessToken: bearer(request),
       address,
+      reviewAppKey: REVIEW_APP_KEY,
     });
     switch (result.kind) {
       case "deleted":
