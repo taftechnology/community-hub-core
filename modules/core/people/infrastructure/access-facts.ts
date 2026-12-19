@@ -109,7 +109,9 @@ export async function guardianHasMinorLink(
 }
 
 // Whether the child end of a guardian link is a minor; null when the family has no such link. A
-// hidden child counts, because unlinkGuardian reaches their link too.
+// hidden child still counts, so the unlink route answers a non-admin the same 404 for a hidden child
+// as for a live one, rather than a 403 that would tell them the link is there. unlinkGuardian itself
+// answers not_found for a hidden child's link (pin 33), so an admin gets the same 404.
 export async function guardianLinkChildIsMinor(
   tx: AppTransaction,
   input: { householdId: string; linkId: string },

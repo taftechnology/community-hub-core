@@ -82,6 +82,7 @@ import {
   createLifeEvent,
   createPerson,
   linkGuardian,
+  updateMinor,
 } from "@community-hub/people";
 import { catalogue } from "@community-hub/policy";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
@@ -399,6 +400,8 @@ function seededChildren(targets: readonly Target[]): SeededChild[] {
           ["date of birth", child.dateOfBirth],
           ["life-event place", child.place],
           ["life-event notes", child.notes],
+          ["address", childContact(index, child.familyName).address],
+          ["gender", `"gender":"${childContact(index, child.familyName).gender}"`],
         ],
         birthdayMd: birthdayMd(child.dateOfBirth),
         ids: [
@@ -423,6 +426,16 @@ function seededChildren(targets: readonly Target[]): SeededChild[] {
     });
   }
   return out;
+}
+
+// The gender and address a seeded child also has (spec D6). createPerson refuses both for a minor,
+// so updateMinor sets them after the child is added. Derived from the child index, so no SEEDS row
+// changes.
+function childContact(index: number, familyName: string): { gender: string; address: string } {
+  return {
+    gender: index % 2 === 0 ? "female" : "other",
+    address: `${familyName} Causeway ${index}, Sweepvale`,
+  };
 }
 
 // What a caller who is not a Community Admin may never be sent about a child, as keys and shapes
@@ -490,7 +503,8 @@ function childKeyLeaks(text: string): string[] {
   return found;
 }
 
-// For a Community Admin's answers: a child entry is an id and a label and nothing more.
+// For a Community Admin's answers: a child entry is an id, a label and the version that child
+// actions send back (spec Version, the family-records-children contract), and nothing more.
 function childEntryLeaks(text: string): string[] {
   const found: string[] = [];
   walkKeys(parsedAnswer(text), "$", (record, path) => {
@@ -502,7 +516,9 @@ function childEntryLeaks(text: string): string[] {
           found.push(`${path}.${key}: not an object`);
           continue;
         }
-        const extra = Object.keys(entry).filter((k) => k !== "personId" && k !== "label");
+        const extra = Object.keys(entry).filter(
+          (k) => k !== "personId" && k !== "label" && k !== "version",
+        );
         if (extra.length > 0) {
           found.push(`${path}.${key}: ${extra.join(", ")}`);
         }
@@ -1245,6 +1261,16 @@ describe("the route sweep (pins 79, 80)", () => {
             phone: child.phone,
             dateOfBirth: child.dateOfBirth,
             actorUserId,
+          });
+          // All four contact values are set on the child (spec D6). The version is 1 until this edit.
+          const contact = childContact(index, child.familyName);
+          await updateMinor(tx, kms, KEY_ARN, {
+            personId: person.personId,
+            version: 1,
+            fields: contact,
+            clear: [],
+            actorUserId,
+            now,
           });
           childIds.push(person.personId);
           const event = await createLifeEvent(tx, kms, KEY_ARN, {

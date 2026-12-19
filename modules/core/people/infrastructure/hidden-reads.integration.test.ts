@@ -22,6 +22,7 @@ import {
   createHousehold,
   createLifeEvent,
   createPerson,
+  hideMinor,
   hidePerson,
   linkGuardian,
   listDeletedPersons,
@@ -35,6 +36,7 @@ import {
   readPerson,
   readRosterNames,
   summarisePersons,
+  updateLifeEvent,
   visiblePersonIds,
   type ListDeletedPersonsResult,
 } from "../public/index.js";
@@ -638,6 +640,94 @@ describe("hidden reads", () => {
       ).rejects.toMatchObject({
         code: "invalid_input",
       });
+    });
+  });
+
+  it("pin 35: a hidden child leaves the family's children and labels, and their life events answer as missing", async () => {
+    const scope = await setupTenant("hr35");
+    const householdId = await createHouseholdRow(scope, "Hidden Child Family");
+    const guardian = await addAdultPerson(scope, "Gina", "Childfam", householdId);
+
+    // The hidden child is created first, so a live child that counted it would be "Child 2".
+    const hiddenChild = await inScope(scope, (tx) =>
+      addMinor(tx, kms, KEY_ARN, {
+        now: NOW,
+        householdId,
+        givenName: "Hal",
+        familyName: "Childfam",
+        dateOfBirth: "2018-03-04",
+        guardianId: guardian,
+        actorUserId: null,
+      }),
+    );
+    const liveChild = await inScope(scope, (tx) =>
+      addMinor(tx, kms, KEY_ARN, {
+        now: NOW,
+        householdId,
+        givenName: "Ivo",
+        familyName: "Childfam",
+        dateOfBirth: "2019-05-06",
+        guardianId: guardian,
+        actorUserId: null,
+      }),
+    );
+    const event = await inScope(scope, (tx) =>
+      createLifeEvent(tx, kms, KEY_ARN, {
+        personId: hiddenChild.personId,
+        type: "baptism",
+        date: "2019-04-07",
+        place: null,
+        notes: null,
+        actorUserId: null,
+        now: NOW,
+      }),
+    );
+    await inScope(scope, (tx) =>
+      hideMinor(tx, { personId: hiddenChild.personId, version: 1, actorUserId: newId() }),
+    );
+
+    await inScope(scope, async (tx) => {
+      const detail = await readHouseholdDetail(tx, kms, KEY_ARN, {
+        householdId,
+        includeRestricted: true,
+        childView: "admin",
+        actorUserId: newId(),
+      });
+      expect(detail?.minors.childCount).toBe(1);
+      expect(detail?.minors.children?.map((c) => [c.personId, c.label])).toEqual([
+        [liveChild.personId, "Child 1"],
+      ]);
+
+      await expect(
+        listLifeEvents(tx, kms, KEY_ARN, {
+          childView: "admin",
+          personId: hiddenChild.personId,
+          actorUserId: null,
+        }),
+      ).rejects.toMatchObject({ code: "life_event_not_found" });
+      await expect(
+        createLifeEvent(tx, kms, KEY_ARN, {
+          personId: hiddenChild.personId,
+          type: "baptism",
+          date: "2020-01-01",
+          place: null,
+          notes: null,
+          actorUserId: null,
+          now: NOW,
+        }),
+      ).rejects.toMatchObject({ code: "life_event_not_found" });
+      await expect(
+        updateLifeEvent(tx, kms, KEY_ARN, {
+          eventId: event.eventId,
+          version: event.version,
+          type: "baptism",
+          date: "2019-04-08",
+          place: null,
+          notes: null,
+          actorUserId: null,
+          now: NOW,
+        }),
+      ).rejects.toMatchObject({ code: "life_event_not_found" });
     });
   });
 });

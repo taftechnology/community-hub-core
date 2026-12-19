@@ -20,6 +20,7 @@ import { withRequest } from "@community-hub/kernel";
 import {
   createHousehold,
   createPerson,
+  hideMinor,
   linkGuardian,
   unlinkGuardian,
   PeopleError,
@@ -1257,6 +1258,91 @@ describe("guardian links", () => {
       `;
       expect(remaining).toHaveLength(1);
       expect(remaining[0]!.id).toBe(first.linkId);
+    });
+  });
+
+  it("pin 33: unlink answers not_found for a hidden child's links, with two guardians", async () => {
+    await withTenant("unlink-hidden-child", async (tx, kms) => {
+      const home = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: null,
+        actorUserId: null,
+      });
+      const adult1 = await createPerson(tx, kms, KEY_ARN, {
+        now: NOW,
+        declaredAdult: true,
+        householdId: home.householdId,
+        dateOfBirth: null,
+        givenName: "Dana",
+        familyName: "Hidden",
+        email: null,
+        phone: null,
+        actorUserId: null,
+      });
+      const adult2 = await createPerson(tx, kms, KEY_ARN, {
+        now: NOW,
+        declaredAdult: true,
+        householdId: home.householdId,
+        dateOfBirth: null,
+        givenName: "Eli",
+        familyName: "Hidden",
+        email: null,
+        phone: null,
+        actorUserId: null,
+      });
+      const child = await createPerson(tx, kms, KEY_ARN, {
+        now: NOW,
+        declaredAdult: false,
+        householdId: home.householdId,
+        dateOfBirth: "2016-04-01",
+        givenName: "Fen",
+        familyName: "Hidden",
+        email: null,
+        phone: null,
+        actorUserId: null,
+      });
+      const first = await linkGuardian(tx, {
+        now: NOW,
+        householdId: home.householdId,
+        guardianPersonId: adult1.personId,
+        childPersonId: child.personId,
+        consent: true,
+        pickup: false,
+        view: true,
+        manage: false,
+        actorUserId: null,
+      });
+      const second = await linkGuardian(tx, {
+        now: NOW,
+        householdId: home.householdId,
+        guardianPersonId: adult2.personId,
+        childPersonId: child.personId,
+        consent: true,
+        pickup: false,
+        view: true,
+        manage: false,
+        actorUserId: null,
+      });
+
+      // The child is hidden at version 1. Both links stay in the table, and neither can be unlinked.
+      await hideMinor(tx, { personId: child.personId, version: 1, actorUserId: newId() });
+
+      for (const link of [first, second]) {
+        await expect(
+          unlinkGuardian(tx, {
+            now: NOW,
+            householdId: home.householdId,
+            linkId: link.linkId,
+            actorUserId: null,
+          }),
+        ).rejects.toMatchObject({ code: "not_found" });
+      }
+      const remaining = await tx<{ n: number }[]>`
+        select count(*)::int as n
+        from app.guardian_links
+        where child_person_id = ${child.personId}::uuid
+      `;
+      expect(remaining).toEqual([{ n: 2 }]);
     });
   });
 });

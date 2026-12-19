@@ -254,13 +254,15 @@ export async function unlinkGuardian(
     throw new PeopleError("not_found");
   }
 
-  // Pin 3: Lock the child person row for update
+  // Pin 3: Lock the child person row for update. A hidden child's links answer not found for every
+  // caller (pin 33), so the child must be live here as the guardian is.
   const lockedChild = await tx<{ id: string }[]>`
     select id::text as id
     from app.persons
     where id = ${link.child_person_id}::uuid
       and org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
     for update
   `;
   if (lockedChild[0] === undefined) {
