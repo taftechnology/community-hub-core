@@ -323,7 +323,7 @@ export function engagementTables(app: PgSchema, refs: EngagementSchemaRefs) {
           "event_rsvps_status",
           sql`${t.status} in ('attending', 'maybe', 'pending', 'declined')`,
         ),
-        check("event_rsvps_source", sql`${t.source} in ('staff', 'public')`),
+        check("event_rsvps_source", sql`${t.source} in ('staff', 'public', 'member')`),
         check(
           "event_rsvps_source_actor",
           sql`(${t.source} = 'staff') = (${t.addedByUserId} is not null)`,
