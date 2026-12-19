@@ -7,7 +7,7 @@ import { submitPublicForm, type FormsPublicDeps } from "../forms-public-routes.j
 import type { GateRoute } from "../gate.js";
 import { servePublicRead, type MobileHomePublicDeps } from "../mobile-home-public-routes.js";
 import { FORMS_BODY_MAX_BYTES } from "../server.js";
-import { dataFromFlatEntries, mapAppAnswers } from "./answer-keys.js";
+import { APP_KEY_PREFIX, dataFromFlatEntries, mapAppAnswers } from "./answer-keys.js";
 import { readRefusal } from "./home-routes.js";
 import {
   compatRoutes,
@@ -21,12 +21,20 @@ import {
 
 // The form schema and the form submit the app makes (spec 2026-12-17-mobile-compat-router, "Form
 // submissions from the app"). The submit is the web submit's own function, `submitPublicForm`, with
-// no origin, `under_18` fixed false, and the app's own limit on top.
+// no origin, `under_18` from the app's own consent box only, and the app's own limit on top.
 
 export const FILE_MESSAGE = "Files can't be sent from the app. Please use the parish website.";
 export const CHECK_ANSWERS_MESSAGE = "Please check your answers.";
 export const FORM_CHANGED_MESSAGE = "This form has changed. Please open it again.";
 const NOT_FOUND = "Form not found";
+
+/**
+ * The web form's under-18 question (ADR 0035, "Is this about someone under 18?"), sent to the app as
+ * the last field, a `consent` the app already renders as an unticked checkbox. The key is not a UUID,
+ * so no core field key can ever equal it, and it has no dot (the app turns dots in `field_<id>`).
+ */
+export const UNDER_18_KEY = "under_18";
+export const UNDER_18_QUESTION = "Is this about someone under 18?";
 
 /** The app's own limit, on top of the forms submission limit: per address and community. */
 export const APP_SUBMIT_LIMIT = { name: "forms.app_submit", windowSeconds: 60, limit: 6 } as const;
@@ -81,8 +89,16 @@ export function mapForm(form: ActiveForm) {
     title: form.title,
     slug: form.slug,
     description: form.description,
-    fields: projected.fields.map(legacyField),
+    fields: [
+      ...projected.fields.map(legacyField),
+      { id: UNDER_18_KEY, type: "consent", label: UNDER_18_QUESTION, required: false },
+    ],
   };
+}
+
+/** Only a ticked box counts; anything else, or nothing, is the unticked box of the web form. */
+function ticked(value: unknown): boolean {
+  return value === true || value === 1 || value === "1" || value === "true";
 }
 
 /** `data` of the app's body: JSON `{data:{...}}`, or the same fields flat as multipart. */
@@ -152,6 +168,8 @@ export function formSpecs(home: MobileHomePublicDeps, forms: FormsPublicDeps): C
     if (form === null) {
       return legacyError(404, NOT_FOUND);
     }
+    // The box is read here and taken out of the answers, so it is never a form answer.
+    const { [`${APP_KEY_PREFIX}${UNDER_18_KEY}`]: box, ...rest } = body.data;
     const result = await submitPublicForm(forms, {
       communityId: community.id,
       formSlug: form.slug,
@@ -160,10 +178,10 @@ export function formSpecs(home: MobileHomePublicDeps, forms: FormsPublicDeps): C
       address,
       version: form.version.number,
       token: randomUUID(),
-      // Never read from the body: a date of birth under 18 in the answers still makes a child
+      // Only the app's own box sets it. A date of birth under 18 in the answers still makes a child
       // submission (ADR 0035), exactly as on the web.
-      under18: false,
-      answers: mapAppAnswers(form.version.definition.fields, body.data),
+      under18: ticked(box),
+      answers: mapAppAnswers(form.version.definition.fields, rest),
       extraLimit: APP_SUBMIT_LIMIT,
     });
     switch (result.kind) {

@@ -272,6 +272,13 @@ describe("compat app routes, real database", { timeout: 180_000 }, () => {
         "Mass intention",
       ]);
       expect(fields.find((f) => f.id === w.keys.family)?.columns).toHaveLength(2);
+      // The web form's under-18 question is the last field, an optional consent.
+      expect(fields.at(-1)).toEqual({
+        id: "under_18",
+        type: "consent",
+        label: "Is this about someone under 18?",
+        required: false,
+      });
       // The allow-list: nothing of the classification or the mapping reaches the app.
       expect(bySlug.text).not.toContain("restricted");
       expect(bySlug.text).not.toContain("dateKind");
@@ -415,22 +422,72 @@ describe("compat app routes, real database", { timeout: 180_000 }, () => {
       expect(fh.calls.mail.every((job) => job.isChild && job.confirmationTo === null)).toBe(true);
     });
 
-    it("never reads under_18 from the body", async () => {
-      const w = await formWorld("under18");
-      // `under_18: true` in the body must not make an adult submission a child's.
-      const answer = await h.call(w, "POST", `/api/forms/${w.slug}/submit`, {
-        json: {
-          under_18: true,
-          data: {
-            [`field_${w.keys.name}_first`]: "Adult",
-            [`field_${w.keys.name}_last`]: "Person",
-            [`field_${w.keys.dob}`]: "1980-01-02",
-          },
-        },
-      });
+    it("makes a ticked under-18 box a sealed child submission: no contact, no confirmation mail", async () => {
+      const w = await formWorld("box-ticked");
+      fh.resetCounters();
+      for (const ticked of [true, "1", 1, "true"]) {
+        const answer = await submit(w, w.slug, {
+          [`field_${w.keys.name}_first`]: "Boxed",
+          [`field_${w.keys.name}_last`]: "Sentinel",
+          [`field_${w.keys.email}`]: "boxed.sentinel@example.org",
+          [`field_${w.keys.dob}`]: "1980-01-02",
+          field_under_18: ticked,
+        });
+        expect(answer.status).toBe(200);
+      }
       await fh.settle();
-      expect(answer.status).toBe(200);
-      expect((await fh.submissionRows(w.scope)).at(-1)?.is_minor).toBe(false);
+      const rows = (await fh.submissionRows(w.scope)).slice(-4);
+      for (const row of rows) {
+        expect(row.is_minor).toBe(true);
+        expect(row.child_answers).not.toBeNull();
+        expect(row.answers).toBeNull();
+        expect(row.person_id).toBeNull();
+        expect(row.submitter_email_bidx).toBeNull();
+        expect(row.text).not.toContain("boxed.sentinel");
+      }
+      expect(fh.calls.contact).toHaveLength(0);
+      expect(fh.calls.mail.every((job) => job.isChild && job.confirmationTo === null)).toBe(true);
+    });
+
+    it("treats an unticked or missing box with an adult date of birth as an adult submission", async () => {
+      const w = await formWorld("box-unticked");
+      const base = {
+        [`field_${w.keys.name}_first`]: "Adult",
+        [`field_${w.keys.name}_last`]: "Person",
+        [`field_${w.keys.dob}`]: "1980-01-02",
+      };
+      const bodies = [
+        base,
+        { ...base, field_under_18: false },
+        { ...base, field_under_18: "0" },
+        { ...base, field_under_18: "yes" },
+      ];
+      for (const data of bodies) {
+        expect((await submit(w, w.slug, data)).status).toBe(200);
+      }
+      await fh.settle();
+      const rows = (await fh.submissionRows(w.scope)).slice(-bodies.length);
+      expect(rows.every((row) => row.is_minor === false)).toBe(true);
+    });
+
+    it("does not read under_18 from the top level, from data.under_18 or from any other key", async () => {
+      const w = await formWorld("under18-wrong-key");
+      const answers = {
+        [`field_${w.keys.name}_first`]: "Adult",
+        [`field_${w.keys.name}_last`]: "Person",
+        [`field_${w.keys.dob}`]: "1980-01-02",
+      };
+      const topLevel = await h.call(w, "POST", `/api/forms/${w.slug}/submit`, {
+        json: { under_18: true, data: answers },
+      });
+      const inData = await submit(w, w.slug, { ...answers, under_18: true });
+      const otherKey = await submit(w, w.slug, { ...answers, "field_under.18": true });
+      for (const answer of [topLevel, inData, otherKey]) {
+        expect(answer.status).toBe(200);
+      }
+      await fh.settle();
+      const rows = (await fh.submissionRows(w.scope)).slice(-3);
+      expect(rows.every((row) => row.is_minor === false)).toBe(true);
     });
   });
 });
