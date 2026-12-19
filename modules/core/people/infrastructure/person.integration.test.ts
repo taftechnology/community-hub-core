@@ -1725,3 +1725,71 @@ function uuidBytes(uuid: string): Uint8Array {
   }
   return out;
 }
+
+describe("add-minor refuses gender and address (Task 3)", () => {
+  it("pin 57: createPerson refuses gender or address for a child with invalid_input, and writes no row", async () => {
+    const runtime = loadRuntime();
+    const platform = createPlaintextPlatformSql(roleUrl(runtime, "platform"));
+    const app = createPlaintextAppSql(roleUrl(runtime, "app"));
+    const kms = createLocalKmsPort();
+    const organisationId = newId();
+    const communityId = newId();
+    try {
+      await platform.begin(async (tx) => {
+        await tx`
+          insert into platform.organisations (id, slug, region, kind)
+          values (${organisationId}, ${`t3-p57-${organisationId.slice(-8)}`}, 'au', 'implicit')
+        `;
+        await tx`
+          insert into platform.communities (id, organisation_id, slug, region)
+          values (${communityId}, ${organisationId}, ${`t3-p57-${communityId.slice(-8)}`}, 'au')
+        `;
+      });
+      const scope = { orgId: organisationId, communityId };
+      const household = await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(app, scope, (tx) =>
+          createHousehold(tx, kms, KEY_ARN, {
+            now: NOW,
+            label: "Pin Fifty Seven Home",
+            actorUserId: null,
+          }),
+        ),
+      );
+      for (const extra of [{ gender: "female" }, { address: "9 Test Street" }] as const) {
+        await expect(
+          withRequest({ requestId: REQUEST_ID }, () =>
+            withAppTransaction(app, scope, (tx) =>
+              createPerson(tx, kms, KEY_ARN, {
+                now: NOW,
+                declaredAdult: false,
+                householdId: household.householdId,
+                dateOfBirth: "2018-05-05",
+                givenName: "Pinfive",
+                familyName: "Seventon",
+                email: null,
+                phone: null,
+                actorUserId: null,
+                ...extra,
+              }),
+            ),
+          ),
+        ).rejects.toMatchObject({ code: "invalid_input" });
+      }
+      const count = await withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(
+          app,
+          scope,
+          (tx) =>
+            tx<{ n: number }[]>`
+            select count(*)::int as n from app.persons
+            where household_id = ${household.householdId}::uuid
+          `,
+        ),
+      );
+      expect(count[0]?.n).toBe(0);
+    } finally {
+      await platform.end({ timeout: 1 });
+      await app.end({ timeout: 1 });
+    }
+  });
+});

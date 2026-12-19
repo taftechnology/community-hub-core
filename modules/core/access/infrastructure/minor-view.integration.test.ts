@@ -17,7 +17,7 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
-import { createHousehold, createLifeEvent, createPerson } from "@community-hub/people";
+import { createHousehold, createLifeEvent, createPerson, updateMinor } from "@community-hub/people";
 
 import {
   bootstrapOwner,
@@ -282,7 +282,7 @@ async function auditRows(tx: AppTransaction, action: string): Promise<AuditRow[]
 const VIEWED = "people.minor.field_viewed";
 const DENIED = "access.permission.denied";
 
-type PersonField = "name" | "dateOfBirth" | "email" | "phone";
+type PersonField = "name" | "dateOfBirth" | "email" | "phone" | "gender" | "address";
 type EventField = "type" | "date" | "place" | "notes";
 
 // The View as the route runs it, minus the fresh-check consume between the two calls (identity's
@@ -338,6 +338,31 @@ describe("the Community Admin's View of one child field", () => {
       expect(await view(tx, admin, parish.childTwoId, "phone")).toBeNull();
       expect(await viewEvent(tx, admin, parish.childTwoId, parish.eventTwoId, "place")).toBeNull();
       expect(await viewEvent(tx, admin, parish.childTwoId, parish.eventTwoId, "notes")).toBeNull();
+    });
+  });
+
+  it("pin 19: View gender and address return the value, and each writes one ids-only row with its own purpose", async () => {
+    const parish = await seedParish((await newScopes()).a1);
+    await inScope(parish.scope, async (tx) => {
+      const admin = parish.owner;
+      // createPerson refuses gender and address for a child; the edit sets them (Task 3).
+      await updateMinor(tx, kms, KEY_ARN, {
+        personId: parish.childOneId,
+        version: 1,
+        fields: { gender: "female", address: "5 Zephyr Road" },
+        clear: [],
+        actorUserId: null,
+        now: NOW,
+      });
+
+      expect(await view(tx, admin, parish.childOneId, "gender")).toBe("female");
+      expect(await view(tx, admin, parish.childOneId, "address")).toBe("5 Zephyr Road");
+
+      const rows = await auditRows(tx, VIEWED);
+      expect(rows.map((row) => [row.purpose, row.target_ids])).toEqual([
+        ["people.minor_view.gender", [parish.childOneId]],
+        ["people.minor_view.address", [parish.childOneId]],
+      ]);
     });
   });
 

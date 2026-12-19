@@ -107,6 +107,7 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   lifeEventPersonIsMinor: ["checked", "a fact about a life event; no field"],
   moveAdult: ["minor-refused", "a minor cannot be moved"],
   addMinor: ["writer", "returns ids only"],
+  updateMinor: ["writer", "returns a version only; edits a child's own fields"],
   addAdult: ["adult-only", "adds an adult; returns an id"],
   linkGuardian: ["writer", "returns a link id only"],
   unlinkGuardian: ["writer", "returns nothing"],
@@ -866,6 +867,16 @@ add("addMinor", false, "", (x) =>
     dateOfBirth: "2019-02-02",
     guardianId: x.t.adultId,
     actorUserId: x.actor,
+  }),
+);
+addForEachChild("updateMinor", false, (x, child) =>
+  people.updateMinor(x.tx, x.kms, KEY_ARN, {
+    personId: child.id,
+    version: 1,
+    fields: { familyName: "Sweepfamily" },
+    clear: [],
+    actorUserId: x.actor,
+    now: NOW,
   }),
 );
 addForEachChild("linkGuardian", false, (x, child) =>

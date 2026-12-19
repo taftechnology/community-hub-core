@@ -46,7 +46,9 @@ function hasWord(text: string, part: string): boolean {
   return new RegExp(`(?<!\\p{L})${escaped}(?!\\p{L})`, "u").test(text);
 }
 
-// The given names of the family's children, hidden children included until they are purged.
+// The given names of the family's children. A hidden child is included until it is purged (spec O2):
+// a hidden child still counts here, so a restore can never bring back a child whose name the label
+// now holds. The query has no deleted_at filter on purpose; do not add one (pin 58).
 async function childGivenNames(
   tx: AppTransaction,
   kms: KmsPort,

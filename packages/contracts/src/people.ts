@@ -306,7 +306,14 @@ export const peopleSummaryResponse = z
 // The Community Admin's View of a child (ADR 0017). Every field of a child is hidden until it is
 // asked for, one field at a time, after a fresh second-factor check that the View uses up. The ids
 // travel in the body, never in the URL.
-export const MINOR_VIEW_FIELDS = ["name", "dateOfBirth", "email", "phone"] as const;
+export const MINOR_VIEW_FIELDS = [
+  "name",
+  "dateOfBirth",
+  "email",
+  "phone",
+  "gender",
+  "address",
+] as const;
 export type MinorViewField = (typeof MINOR_VIEW_FIELDS)[number];
 
 export const MINOR_LIFE_EVENT_VIEW_FIELDS = ["type", "date", "place", "notes"] as const;

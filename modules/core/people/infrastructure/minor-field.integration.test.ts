@@ -24,6 +24,7 @@ import {
   createPerson,
   openMinorField,
   PeopleError,
+  updateMinor,
 } from "../public/index.js";
 
 type Runtime = {
@@ -522,6 +523,38 @@ describe("openMinorField opens one field of one child", () => {
       await expect(
         openMinorField(tx, kms, KEY_ARN, { personId: family.childOneId, field: "ssn" } as never),
       ).rejects.toMatchObject({ code: "invalid_input" });
+    });
+  });
+});
+
+describe("openMinorField opens a child's gender and address (Task 3)", () => {
+  it("opens gender and address under the household key, the same labels createPerson seals with", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+
+    // createPerson refuses gender and address for a child, so the Community Admin's edit sets them.
+    await inScope(scope, (tx) =>
+      updateMinor(tx, kms, KEY_ARN, {
+        personId: family.childOneId,
+        version: 1,
+        fields: { gender: "other", address: "3 Zephyr Terrace" },
+        clear: [],
+        actorUserId: null,
+        now: NOW,
+      }),
+    );
+
+    await inScope(scope, async (tx) => {
+      expect(
+        await openMinorField(tx, kms, KEY_ARN, { personId: family.childOneId, field: "gender" }),
+      ).toBe("other");
+      expect(
+        await openMinorField(tx, kms, KEY_ARN, { personId: family.childOneId, field: "address" }),
+      ).toBe("3 Zephyr Terrace");
+      // A child who has neither opens as null, with no error.
+      expect(
+        await openMinorField(tx, kms, KEY_ARN, { personId: family.childTwoId, field: "address" }),
+      ).toBeNull();
     });
   });
 });
