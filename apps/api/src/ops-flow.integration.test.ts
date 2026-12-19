@@ -1337,7 +1337,9 @@ describe("ops flow integration", () => {
 
     // Seed test organisation and community
     const testOrgId = newId();
-    const testOrgSlug = `pin8b-org-${Date.now()}`;
+    // The directory lists the first 500 organisations by slug; a leading 0 sorts this one first,
+    // whatever number of organisations other test files create in the shared database.
+    const testOrgSlug = `00-pin8b-org-${Date.now()}`;
     const testCommId = newId();
     const testCommSlug = `pin8b-comm-${Date.now()}`;
     await platformSql`
