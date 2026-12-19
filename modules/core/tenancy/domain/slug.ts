@@ -22,6 +22,7 @@ const RESERVED = new Set([
   "static",
   "status",
   "support",
+  "webhooks",
   "www",
 ]);
 

@@ -1734,6 +1734,7 @@ describe("community hosts and the compat routes (ADR 0041)", () => {
     `au.api.${ZONE}.x`,
     `admin.${ZONE}`,
     `www.${ZONE}`,
+    `webhooks.${ZONE}`,
     `mail.${ZONE}`,
     `ab.${ZONE}`,
     `$tmary.${ZONE}`,
