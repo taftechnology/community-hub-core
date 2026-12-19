@@ -8541,6 +8541,9 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
       addMinorResult?: Response;
       // The answer to an edit, move, delete or restore of a child. Every call is recorded in `calls`.
       childWrite?: (path: string, body: Record<string, unknown>) => Response;
+      // The household list, and the read of any other family (the Move dialog reads the target).
+      listItems?: unknown[];
+      otherFamily?: unknown;
     } = {},
   ) {
     const calls: Call[] = [];
@@ -8568,10 +8571,17 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
           });
         case "/v1/households/list":
           return json(200, {
-            items: [{ householdId: FAMILY_ID, version: 1, label: "Clarke Family", adultCount: 1 }],
+            items: options.listItems ?? [
+              { householdId: FAMILY_ID, version: 1, label: "Clarke Family", adultCount: 1 },
+            ],
             nextCursor: null,
           });
         case "/v1/households/read": {
+          if (body.householdId !== FAMILY_ID) {
+            return options.otherFamily === undefined
+              ? new Response(null, { status: 404 })
+              : json(200, options.otherFamily);
+          }
           const detail = details[Math.min(reads, details.length - 1)];
           reads += 1;
           return json(200, detail);
@@ -9342,6 +9352,95 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
 
     expect(await screen.findByRole("heading", { name: "Deleted children" })).toBeTruthy();
     expect(screen.getByText(/^Child \(deleted .+, erased on .+\)$/)).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Restore child" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Restore child/ })).toBeTruthy();
+  });
+
+  // B1: after a successful child action, focus lands on a target that still exists after the
+  // family is read again: the same child's Edit button, or the Minors heading.
+  const OTHER_FAMILY = "00000000-0000-4000-8000-000000000099";
+  const OTHER_ADULT = "00000000-0000-4000-8000-000000000098";
+  const minorsHeading = () => screen.getByRole("heading", { name: "Minors" });
+
+  it("pin B1a: after a successful Edit, focus returns to that child's Edit button, not the body", async () => {
+    install({ details: [versionedDetail(), versionedDetail()] });
+    await openFamily();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit child Child 1" }));
+    await screen.findByRole("dialog", { name: "Edit child" });
+    fireEvent.change(screen.getByLabelText("Given name"), { target: { value: "Mira" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save child" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit child" })).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Edit child Child 1" }),
+      ),
+    );
+  });
+
+  it("pin B1b: after a successful Move, focus goes to the Minors heading, not the body", async () => {
+    install({
+      listItems: [
+        { householdId: FAMILY_ID, version: 1, label: "Clarke Family", adultCount: 1 },
+        { householdId: OTHER_FAMILY, version: 1, label: "Harbourne Family", adultCount: 1 },
+      ],
+      details: [
+        versionedDetail(),
+        versionedDetail({ minors: { childCount: 1, children: [CHILD_2_VERSIONED] } }),
+      ],
+      otherFamily: {
+        householdId: OTHER_FAMILY,
+        version: 1,
+        adults: [{ personId: OTHER_ADULT, givenName: "Bea", familyName: "Harbourne", version: 1 }],
+      },
+    });
+    await openFamily();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Move child Child 1" }));
+    await screen.findByRole("dialog", { name: "Move child" });
+    fireEvent.change(screen.getByLabelText("Family to move to"), {
+      target: { value: OTHER_FAMILY },
+    });
+    await screen.findByLabelText("Guardian in that family");
+    fireEvent.click(screen.getByRole("button", { name: "Review move" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+
+    await waitFor(() => expect(document.activeElement).toBe(minorsHeading()));
+  });
+
+  it("pin B1c: after a successful Delete, focus goes to the Minors heading, not the body", async () => {
+    install({
+      details: [
+        versionedDetail(),
+        versionedDetail({
+          minors: { childCount: 1, children: [CHILD_2_VERSIONED] },
+          guardians: [],
+        }),
+      ],
+    });
+    await openFamily();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete child Child 1" }));
+    await screen.findByRole("dialog", { name: "Delete child?" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete child" }));
+
+    await waitFor(() => expect(document.activeElement).toBe(minorsHeading()));
+  });
+
+  it("pin B1d: after a successful Restore, focus goes to the Minors heading, not the body", async () => {
+    const deleted = {
+      personId: "00000000-0000-4000-8000-000000000029",
+      version: 2,
+      deletedAt: "2026-12-01T03:00:00.000Z",
+      purgeAfter: "2027-01-01T03:00:00.000Z",
+    };
+    install({
+      details: [versionedDetail({ deletedChildren: [deleted] }), versionedDetail()],
+    });
+    await openFamily();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Restore child/ }));
+
+    await waitFor(() => expect(document.activeElement).toBe(minorsHeading()));
   });
 });

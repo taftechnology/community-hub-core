@@ -1202,7 +1202,7 @@ describe("Add members dialog", () => {
     expect(api.calls.some((call) => call.body.kind === "minors")).toBe(false);
   });
 
-  it("a Community Admin sees each child as Child (family), and a child with no family name as such, and can add one", async () => {
+  it("a Community Admin sees each child as Child N (family), and a child with no family name as such, and can add one", async () => {
     const api = mockApi(
       { communityAdmin: true },
       {
@@ -1214,13 +1214,13 @@ describe("Add members dialog", () => {
     await pageReady();
     const form = await openAdd();
 
-    await within(form).findByRole("checkbox", { name: "Child (Clarke Family)" });
+    await within(form).findByRole("checkbox", { name: "Child 1 (Clarke Family)" });
     expect(
-      within(form).getByRole("checkbox", { name: "Child (family with no name)" }),
+      within(form).getByRole("checkbox", { name: "Child 1 (family with no name)" }),
     ).toBeTruthy();
     expect(api.bodies("/v1/people/list").at(-1)).toEqual({ communitySlug: SLUG, kind: "minors" });
 
-    fireEvent.click(within(form).getByRole("checkbox", { name: "Child (Clarke Family)" }));
+    fireEvent.click(within(form).getByRole("checkbox", { name: "Child 1 (Clarke Family)" }));
     fireEvent.click(within(form).getByRole("button", { name: "Add selected" }));
     await waitFor(() => expect(api.count("/v1/groups/members/add")).toBe(1));
     expect(api.bodies("/v1/groups/members/add")[0]).toEqual({
@@ -1228,6 +1228,30 @@ describe("Add members dialog", () => {
       groupId: ID_A,
       personIds: [P_CHILD],
     });
+  });
+
+  it("pin B3: two children of one family get the same Child N labels the family screen gives them", async () => {
+    // Both children are in one family; the list answers each one's label (Child 1, Child 2).
+    const FIRST_IN_FAMILY = { ...CHILD_IN_FAMILY, personId: uuid(401), label: "Child 1" };
+    const SECOND_IN_FAMILY = { ...CHILD_IN_FAMILY, personId: uuid(402), label: "Child 2" };
+    mockApi(
+      { communityAdmin: true },
+      {
+        "/v1/people/list": (body: Record<string, unknown>) =>
+          body.kind === "minors"
+            ? json({ items: [FIRST_IN_FAMILY, SECOND_IN_FAMILY], nextCursor: null })
+            : json({ items: PEOPLE, nextCursor: null }),
+      },
+    );
+    await showGroups(`/groups/${ID_A}`);
+    await pageReady();
+    const form = await openAdd();
+
+    expect(
+      await within(form).findByRole("checkbox", { name: "Child 1 (Clarke Family)" }),
+    ).toBeTruthy();
+    expect(within(form).getByRole("checkbox", { name: "Child 2 (Clarke Family)" })).toBeTruthy();
+    expect(within(form).queryByRole("checkbox", { name: "Child (Clarke Family)" })).toBeNull();
   });
 
   it("refuses a selection of more than 50", async () => {

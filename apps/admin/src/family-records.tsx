@@ -381,7 +381,16 @@ export type MinorsSectionProps = {
   onPaymentRequired?: () => void;
   // The child dialogs. They sit inside the children's View provider, so they share its scope.
   childDialogs?: ReactNode;
+  // Where focus goes once the family has been read again after a child action, and the call that
+  // says it has gone there.
+  childFocus?: ChildFocusTarget | null;
+  onChildFocusHandled?: () => void;
 };
+
+// Where keyboard focus goes after a successful child action, once the family is read again. The
+// reload takes the children's buttons off the screen, so the target is named, not remembered: the
+// same child's Edit button after an edit, else the Minors heading.
+type ChildFocusTarget = { kind: "edit"; personId: string } | { kind: "heading" };
 
 function childTarget(child: ChildRef, detail: HouseholdDetail): ChildTarget | null {
   if (child.version === undefined) {
@@ -436,12 +445,27 @@ export function MinorsSection({
   onChildChanged,
   onPaymentRequired,
   childDialogs,
+  childFocus = null,
+  onChildFocusHandled,
 }: MinorsSectionProps) {
   const minors = detailHousehold.minors;
   const canManage = canManageProp ?? Boolean(access.permissions["people.manage"]);
   const { slug } = useCommunity();
   // The child actions need the Community Admin role and nothing else.
   const canChildActions = !isReadOnly && !hideWrites && onChildAction !== undefined;
+  const minorsHeadingRef = useRef<HTMLHeadingElement>(null);
+  const editButtons = useRef(new Map<string, HTMLButtonElement>());
+  // This runs once the section has mounted with the family just read: the children's buttons are
+  // new then, so the target is looked up now.
+  useEffect(() => {
+    if (childFocus === null) {
+      return;
+    }
+    const edit =
+      childFocus.kind === "edit" ? editButtons.current.get(childFocus.personId) : undefined;
+    (edit ?? minorsHeadingRef.current)?.focus();
+    onChildFocusHandled?.();
+  }, [childFocus, onChildFocusHandled]);
   if (minors === undefined) {
     return null;
   }
@@ -538,6 +562,8 @@ export function MinorsSection({
       <Panel
         title="Minors"
         level={3}
+        headingRef={minorsHeadingRef}
+        headingTabIndex={-1}
         actions={
           canAddMinor ? (
             <Button type="button" onClick={openAddMinor}>
@@ -638,6 +664,11 @@ export function MinorsSection({
                       return (
                         <Button
                           key={kind}
+                          ref={(element: HTMLButtonElement | null) => {
+                            if (kind !== "edit") return;
+                            if (element) editButtons.current.set(child.personId, element);
+                            else editButtons.current.delete(child.personId);
+                          }}
                           type="button"
                           variant="outline"
                           size="sm"
@@ -782,6 +813,8 @@ export function FamilyRecordsPage() {
 
   // The one child action in progress (Edit, Move or Delete a child); cleared when the community changes.
   const [childAction, setChildAction] = useState<ChildAction | null>(null);
+  // Where focus goes once the family is read again after a successful child action (B1).
+  const [childFocus, setChildFocus] = useState<ChildFocusTarget | null>(null);
 
   // Ref headings for accessibility focus management
   const listHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -1188,6 +1221,7 @@ export function FamilyRecordsPage() {
     setUnlinkingLinkId(null);
     setUnlinkNotice(null);
     setChildAction(null);
+    setChildFocus(null);
     setPaymentRequired(false);
   }, [slug]);
 
@@ -1209,6 +1243,7 @@ export function FamilyRecordsPage() {
 
   function openDetail(householdId: string) {
     setListAlert(null);
+    setChildFocus(null);
     setSelectedHouseholdId(householdId);
     setView("detail");
     setDetailHousehold(null);
@@ -1234,9 +1269,11 @@ export function FamilyRecordsPage() {
     }
   }
 
-  // A child was edited, moved, hidden or restored: the dialog closes and the family is read again.
-  function reloadAfterChild() {
+  // A child was edited, moved, hidden or restored: the dialog closes, the family is read again, and
+  // focus goes to the target once the section is back (Minors heading when none is named).
+  function reloadAfterChild(target: ChildFocusTarget = { kind: "heading" }) {
     setChildAction(null);
+    setChildFocus(target);
     reloadDetail();
   }
 
@@ -2738,7 +2775,9 @@ export function FamilyRecordsPage() {
                 }}
                 hideWrites={hideWrites}
                 onChildAction={(action) => setChildAction(action)}
-                onChildChanged={reloadAfterChild}
+                onChildChanged={() => reloadAfterChild()}
+                childFocus={childFocus}
+                onChildFocusHandled={() => setChildFocus(null)}
                 onPaymentRequired={onPaymentRequired}
                 // Inside the children's View provider, so a dialog can never be fed a View's value.
                 childDialogs={
@@ -2747,7 +2786,13 @@ export function FamilyRecordsPage() {
                     action={childAction}
                     households={items ?? []}
                     paged={nextCursor !== null}
-                    onDone={reloadAfterChild}
+                    onDone={() =>
+                      reloadAfterChild(
+                        childAction?.kind === "edit"
+                          ? { kind: "edit", personId: childAction.child.personId }
+                          : { kind: "heading" },
+                      )
+                    }
                     onClose={() => setChildAction(null)}
                     onPaymentRequired={onPaymentRequired}
                   />

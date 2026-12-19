@@ -28,7 +28,11 @@ import { type HouseholdItem, formatFamilyDate } from "./family-status";
 
 export const LABEL_REFUSED =
   "The household name can't include a child's name. Use the family name.";
+// The conflict text for the Edit dialog, which has a Reload control beside it.
 export const CHILD_VERSION_CONFLICT = "This child was changed. Reload to see the latest.";
+// The conflict text where there is no Reload control (Move, Delete, Restore): close and open the family.
+export const CHILD_VERSION_CONFLICT_CLOSE =
+  "Someone else changed this child. Close this and open the family again to see the latest.";
 export const CHILD_UNDER_18 = "A child must be under 18. Adults are added with Add adult.";
 
 const SAVE_FAILED = "Unable to save. Try again.";
@@ -82,7 +86,8 @@ async function answerOf(response: Response | "unavailable"): Promise<Answer> {
   return { kind: "refused", status: response.status, code: await readErrorCode(response) };
 }
 
-function writeNotice(answer: Answer): string {
+// reloadControl is true only where the dialog shows a Reload button beside the conflict (Edit).
+function writeNotice(answer: Answer, reloadControl = false): string {
   if (answer.kind !== "refused") {
     return SAVE_FAILED;
   }
@@ -91,7 +96,9 @@ function writeNotice(answer: Answer): string {
   if (status === 403) return NOT_ALLOWED;
   if (status === 404) return NOT_FOUND;
   if (status === 400) return INVALID_INPUT;
-  if (status === 409 && code === "version_conflict") return CHILD_VERSION_CONFLICT;
+  if (status === 409 && code === "version_conflict") {
+    return reloadControl ? CHILD_VERSION_CONFLICT : CHILD_VERSION_CONFLICT_CLOSE;
+  }
   if (status === 409 && code === "duplicate_contact") return DUPLICATE_CONTACT;
   if (status === 422 && code === "invalid_date") return CHILD_UNDER_18;
   if (status === 422 && code === "label_contains_child_name") return LABEL_REFUSED;
@@ -142,6 +149,18 @@ function useSlugGeneration(slug: string) {
   return generation;
 }
 
+// A successful child action closes its dialog without returning focus to the trigger: that trigger is
+// gone once the family is read again, and the family screen moves focus to a target that exists (B1).
+function useSuccessFocus() {
+  const done = useRef(false);
+  return {
+    markDone: () => {
+      done.current = true;
+    },
+    finalFocus: () => !done.current,
+  };
+}
+
 type DialogProps = {
   slug: string;
   child: ChildTarget;
@@ -156,6 +175,7 @@ type Clearable = (typeof CLEARABLE)[number];
 function EditChildDialog({ slug, child, onDone, onClose, onPaymentRequired }: DialogProps) {
   const formId = useId();
   const generation = useSlugGeneration(slug);
+  const success = useSuccessFocus();
   // Never prefilled: each field starts empty, and an empty field keeps its value.
   const [givenName, setGivenName] = useState("");
   const [familyName, setFamilyName] = useState("");
@@ -232,6 +252,7 @@ function EditChildDialog({ slug, child, onDone, onClose, onPaymentRequired }: Di
     }
     setPending(false);
     if (answer.kind === "ok") {
+      success.markDone();
       onDone();
       return;
     }
@@ -241,7 +262,7 @@ function EditChildDialog({ slug, child, onDone, onClose, onPaymentRequired }: Di
     setConflict(
       answer.kind === "refused" && answer.status === 409 && answer.code === "version_conflict",
     );
-    setNotice(writeNotice(answer));
+    setNotice(writeNotice(answer, true));
     setRetryable(answer.kind === "network");
   }
 
@@ -251,6 +272,7 @@ function EditChildDialog({ slug, child, onDone, onClose, onPaymentRequired }: Di
   return (
     <Dialog
       open
+      finalFocus={success.finalFocus}
       onOpenChange={(open) => {
         if (!open && !pending) {
           onClose();
@@ -278,7 +300,13 @@ function EditChildDialog({ slug, child, onDone, onClose, onPaymentRequired }: Di
               </Button>
             ) : null}
             {conflict ? (
-              <Button type="button" onClick={onDone}>
+              <Button
+                type="button"
+                onClick={() => {
+                  success.markDone();
+                  onDone();
+                }}
+              >
                 Reload
               </Button>
             ) : null}
@@ -379,6 +407,7 @@ function MoveChildDialog({
   onPaymentRequired,
 }: DialogProps & { households: HouseholdItem[]; paged: boolean }) {
   const generation = useSlugGeneration(slug);
+  const success = useSuccessFocus();
   const [targetId, setTargetId] = useState("");
   const [adults, setAdults] = useState<TargetAdult[] | null>(null);
   const [adultsLoading, setAdultsLoading] = useState(false);
@@ -459,6 +488,7 @@ function MoveChildDialog({
     }
     setPending(false);
     if (answer.kind === "ok") {
+      success.markDone();
       onDone();
       return;
     }
@@ -477,6 +507,7 @@ function MoveChildDialog({
   return (
     <Dialog
       open
+      finalFocus={success.finalFocus}
       onOpenChange={(open) => {
         if (!open && !pending) {
           onClose();
@@ -723,6 +754,7 @@ export function DeletedChildrenPanel({
     setRetryItem(answer.kind === "network" ? item : null);
   }
 
+  const restoreNames = restoreButtonNames(items);
   return (
     <Panel title="Deleted children" level={3}>
       {notice !== null ? (
@@ -740,6 +772,7 @@ export function DeletedChildrenPanel({
           <DeletedChildRow
             key={item.personId}
             item={item}
+            restoreName={restoreNames.get(item.personId) ?? "Restore child"}
             busy={restoring !== null}
             showRestore={!hideWrites}
             onRestore={() => void restore(item)}
@@ -750,13 +783,29 @@ export function DeletedChildrenPanel({
   );
 }
 
+// The accessible name of each row's Restore button: "Restore child deleted <date>", with the position
+// among the rows deleted that day when more than one was ("2 of 2"). It names no child.
+function restoreButtonNames(items: DeletedChildItem[]): Map<string, string> {
+  const dates = items.map((item) => formatFamilyDate(item.deletedAt));
+  const names = new Map<string, string>();
+  dates.forEach((date, index) => {
+    const sameDay = dates.filter((other) => other === date).length;
+    const position = dates.slice(0, index + 1).filter((other) => other === date).length;
+    const suffix = sameDay > 1 ? `, ${position} of ${sameDay}` : "";
+    names.set(items[index]?.personId ?? "", `Restore child deleted ${date}${suffix}`);
+  });
+  return names;
+}
+
 function DeletedChildRow({
   item,
+  restoreName,
   busy,
   showRestore,
   onRestore,
 }: {
   item: DeletedChildItem;
+  restoreName: string;
   busy: boolean;
   showRestore: boolean;
   onRestore: () => void;
@@ -773,6 +822,7 @@ function DeletedChildRow({
           variant="outline"
           size="sm"
           disabled={busy}
+          aria-label={restoreName}
           aria-describedby={textId}
           onClick={onRestore}
         >

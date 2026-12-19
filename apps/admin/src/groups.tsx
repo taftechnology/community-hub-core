@@ -411,9 +411,10 @@ function failureMessage(failure: Failure): string {
 // Contact search for the member pickers (the existing /v1/people/list search)
 // ---------------------------------------------------------------------------------------------
 
-// A Community Admin's picker also lists the children, each as "Child (<family>)". The children's list
-// cannot be searched by name, so a search term narrows it by the family's name. A failed answer adds
-// no child and leaves the adults as they are.
+// A Community Admin's picker also lists the children, each as "Child N (<family>)", with the same N the
+// family screen gives that child (the list answers it as label; it is never a name). The children's
+// list cannot be searched by name, so a search term narrows it by the family's name. A failed answer
+// adds no child and leaves the adults as they are.
 async function loadChildPickerItems(slug: string, term: string): Promise<SearchableListItem[]> {
   const response = await post("/v1/people/list", { communitySlug: slug, kind: "minors" });
   if (response === "unavailable" || response.status !== 200) {
@@ -433,7 +434,10 @@ async function loadChildPickerItems(slug: string, term: string): Promise<Searcha
     if (needle !== "" && !(family ?? "").toLocaleLowerCase("en-AU").includes(needle)) {
       continue;
     }
-    items.push({ id: entry.personId, label: `Child (${family ?? "family with no name"})` });
+    // The label is "Child N" from the list. Anything else falls back to the bare "Child".
+    const number =
+      typeof entry.label === "string" && /^Child \d+$/.test(entry.label) ? entry.label : "Child";
+    items.push({ id: entry.personId, label: `${number} (${family ?? "family with no name"})` });
   }
   return items;
 }
