@@ -1562,3 +1562,334 @@ describe("the member paths (apiOnly)", () => {
     }
   });
 });
+
+describe("community hosts and the compat routes (ADR 0041)", () => {
+  const ZONE = "example.test";
+  type Seen = { lines: Line[]; handled: string[] };
+
+  function compatRoutes(handled: string[]): GateRoute[] {
+    const handle = (name: string) => (): Response => {
+      handled.push(name);
+      return Response.json({ ok: name });
+    };
+    return [
+      {
+        method: "GET",
+        pattern: "/api/mobile-app/settings",
+        surface: "tenant",
+        billing: "exempt",
+        compat: true,
+        handle: handle("settings"),
+      },
+      {
+        method: "GET",
+        pattern: "/api/mobile-app/custom-card/{id}",
+        surface: "tenant",
+        billing: "exempt",
+        compat: true,
+        handle: handle("card"),
+      },
+      {
+        method: "POST",
+        pattern: "/api/forms/{slug}/submit",
+        surface: "tenant",
+        billing: "exempt",
+        compat: true,
+        bodyMaxBytes: 65_536,
+        handle: handle("submit"),
+      },
+      {
+        method: "GET",
+        pattern: APP_DIRECTORY_LEGACY,
+        surface: "tenant",
+        billing: "exempt",
+        apiOnly: true,
+        handle: handle("directory"),
+      },
+      {
+        method: "GET",
+        pattern: "/v1/core-route",
+        surface: "tenant",
+        billing: "read",
+        handle: handle("core"),
+      },
+      {
+        method: "GET",
+        pattern: "/v1/ops-route",
+        surface: "ops",
+        billing: "exempt",
+        handle: handle("ops"),
+      },
+    ];
+  }
+
+  function setup(zone: string | null = ZONE) {
+    const seen: Seen = { lines: [], handled: [] };
+    const gate = createGate({
+      hostnames: HOSTS,
+      routes: compatRoutes(seen.handled),
+      ...(zone === null ? {} : { communityHostZone: zone }),
+      info: (_message, fields) => {
+        seen.lines.push(fields as unknown as Line);
+      },
+    });
+    return { gate, seen };
+  }
+
+  async function call(
+    gate: ReturnType<typeof setup>["gate"],
+    host: string,
+    method: string,
+    path: string,
+  ): Promise<Response> {
+    return gate({
+      request: new Request(`https://api.test${path}`, {
+        method,
+        headers: { "x-community-hub-hostname": host },
+      }),
+      remoteAddress: "10.0.0.8",
+    });
+  }
+
+  const COMMUNITY = `stmary.${ZONE}`;
+  const DIRECTORY = ZONE;
+
+  it.each([
+    // [host, method, path, status, handler, reason]
+    [COMMUNITY, "GET", "/api/mobile-app/settings", 200, "settings", undefined],
+    [COMMUNITY, "GET", "/api/mobile-app/custom-card/prayer_1", 200, "card", undefined],
+    [COMMUNITY, "POST", "/api/forms/contact-us/submit", 200, "submit", undefined],
+    [COMMUNITY, "GET", "/v1/core-route", 404, undefined, "other_route_on_community_hostname"],
+    [COMMUNITY, "GET", "/v1/ops-route", 404, undefined, "other_route_on_community_hostname"],
+    [COMMUNITY, "GET", "/health", 404, undefined, "other_route_on_community_hostname"],
+    [COMMUNITY, "GET", APP_DIRECTORY_LEGACY, 404, undefined, "other_route_on_community_hostname"],
+    [COMMUNITY, "GET", "/api/nothing", 404, undefined, "other_route_on_community_hostname"],
+    [
+      COMMUNITY,
+      "OPTIONS",
+      "/api/mobile-app/settings",
+      404,
+      undefined,
+      "other_route_on_community_hostname",
+    ],
+    [DIRECTORY, "GET", APP_DIRECTORY_LEGACY, 200, "directory", undefined],
+    [
+      DIRECTORY,
+      "GET",
+      "/api/mobile-app/settings",
+      404,
+      undefined,
+      "other_route_on_community_hostname",
+    ],
+    [DIRECTORY, "GET", "/v1/core-route", 404, undefined, "other_route_on_community_hostname"],
+    [
+      HOSTS.api,
+      "GET",
+      "/api/mobile-app/settings",
+      404,
+      undefined,
+      "compat_route_on_other_hostname",
+    ],
+    [
+      HOSTS.auth,
+      "GET",
+      "/api/mobile-app/settings",
+      404,
+      undefined,
+      "compat_route_on_other_hostname",
+    ],
+    [
+      HOSTS.webhooks,
+      "POST",
+      "/api/forms/x/submit",
+      404,
+      undefined,
+      "compat_route_on_other_hostname",
+    ],
+    [
+      HOSTS.ops,
+      "GET",
+      "/api/mobile-app/settings",
+      404,
+      undefined,
+      "compat_route_on_other_hostname",
+    ],
+    [HOSTS.api, "GET", APP_DIRECTORY_LEGACY, 200, "directory", undefined],
+    [HOSTS.auth, "GET", APP_DIRECTORY_LEGACY, 404, undefined, "api_only_route_on_other_hostname"],
+    [HOSTS.api, "GET", "/v1/core-route", 200, "core", undefined],
+  ] as const)("%s %s %s -> %s", async (host, method, path, status, handler, reason) => {
+    const { gate, seen } = setup();
+    const response = await call(gate, host, method, path);
+    expect(response.status).toBe(status);
+    expect(seen.handled).toEqual(handler === undefined ? [] : [handler]);
+    const line = seen.lines.find((l) => l.reason !== undefined);
+    expect(line?.reason).toBe(reason);
+    if (status === 404) {
+      expect(await response.text()).toBe("");
+    }
+  });
+
+  it.each([
+    `x.au.api.${ZONE}`,
+    `au.api.${ZONE}.x`,
+    `admin.${ZONE}`,
+    `www.${ZONE}`,
+    `webhooks.${ZONE}`,
+    `mail.${ZONE}`,
+    `ab.${ZONE}`,
+    `$tmary.${ZONE}`,
+    `-stmary.${ZONE}`,
+    `stmary-.${ZONE}`,
+    `st_mary.${ZONE}`,
+    `a.b.${ZONE}`,
+    `stmary.${ZONE}.evil.test`,
+    `stmaryexample.test`,
+    `.${ZONE}`,
+  ])("%s is not a community host", async (host) => {
+    const { gate, seen } = setup();
+    const response = await call(gate, host, "GET", "/api/mobile-app/settings");
+    expect(response.status).toBe(404);
+    expect(seen.handled).toEqual([]);
+    expect(seen.lines.find((l) => l.reason !== undefined)?.reason).toBe("unknown_hostname");
+  });
+
+  it("answers an OPTIONS preflight on a community host with 404 and no CORS headers", async () => {
+    const { gate, seen } = setup();
+    const response = await gate({
+      request: new Request("https://api.test/api/forms/contact-us/submit", {
+        method: "OPTIONS",
+        headers: {
+          "x-community-hub-hostname": COMMUNITY,
+          origin: "https://evil.example",
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "content-type",
+        },
+      }),
+      remoteAddress: "10.0.0.8",
+    });
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
+    expect(response.headers.get("access-control-allow-origin")).toBeNull();
+    expect(response.headers.get("access-control-allow-methods")).toBeNull();
+    expect(seen.handled).toEqual([]);
+    expect(seen.lines.find((l) => l.reason !== undefined)?.reason).toBe(
+      "other_route_on_community_hostname",
+    );
+  });
+
+  it("matches the host case-insensitively, so an uppercase slug arrives as a lowercase one", async () => {
+    const { gate, seen } = setup();
+    const response = await call(
+      gate,
+      `STMARY.${ZONE.toUpperCase()}`,
+      "GET",
+      "/api/mobile-app/settings",
+    );
+    expect(response.status).toBe(200);
+    expect(seen.handled).toEqual(["settings"]);
+  });
+
+  it("has no community or directory host when the zone is unset", async () => {
+    const { gate, seen } = setup(null);
+    for (const host of [COMMUNITY, DIRECTORY]) {
+      const response = await call(gate, host, "GET", "/api/mobile-app/settings");
+      expect(response.status).toBe(404);
+    }
+    expect(seen.handled).toEqual([]);
+  });
+
+  it.each([
+    "/api/mobile-app/custom-card/",
+    "/api/mobile-app/custom-card/a/b",
+    "/api/mobile-app/custom-card/a%2Fb",
+    "/api/mobile-app/custom-card/a b",
+    `/api/mobile-app/custom-card/${"x".repeat(129)}`,
+  ])("a path parameter does not match %s", async (path) => {
+    const { gate, seen } = setup();
+    const response = await call(gate, COMMUNITY, "GET", path);
+    expect(response.status).toBe(404);
+    expect(seen.handled).toEqual([]);
+  });
+
+  it("logs the route pattern, never the host or the path value", async () => {
+    const { gate, seen } = setup();
+    await call(gate, COMMUNITY, "GET", "/api/mobile-app/custom-card/prayer_1");
+    const text = JSON.stringify(seen.lines);
+    expect(text).toContain("/api/mobile-app/custom-card/{id}");
+    expect(text).not.toContain("prayer_1");
+    expect(text).not.toContain("stmary");
+  });
+
+  describe("assertRoutes", () => {
+    const base: GateRoute = {
+      method: "GET",
+      pattern: "/api/mobile-app/settings",
+      surface: "tenant",
+      billing: "exempt",
+      compat: true,
+      handle: () => new Response(null, { status: 204 }),
+    };
+
+    it("accepts a compat route, with single-segment parameters", () => {
+      expect(() =>
+        assertRoutes([
+          base,
+          { ...base, pattern: "/api/mobile-app/custom-card/{id}" },
+          { ...base, method: "POST", pattern: "/api/forms/{slug}/submit", bodyMaxBytes: 65_536 },
+          { ...base, method: "DELETE", pattern: "/api/mobile/account" },
+        ]),
+      ).not.toThrow();
+    });
+
+    it.each([
+      ["a compat route that is also apiOnly", { apiOnly: true as const }],
+      ["a compat route on a non-tenant surface", { surface: "ops" as const }],
+      ["a compat route that bills", { billing: "read" as const }],
+      ["a compat route outside /api/", { pattern: "/v1/settings" }],
+      ["a compat route with a large body marker", { largeBody: "forms" as const }],
+      ["a compat route with a bad method", { method: "PUT" }],
+      [
+        "a compat route with a partial segment parameter",
+        { pattern: "/api/forms/x-{slug}/submit" },
+      ],
+      ["a compat route with a nested parameter", { pattern: "/api/forms/{a}{b}/submit" }],
+      ["a compat route with a wildcard parameter", { pattern: "/api/forms/{slug+}/submit" }],
+      [
+        "a compat route with a body limit over the forms limit",
+        { method: "POST", bodyMaxBytes: 65_537 },
+      ],
+      ["a compat route with a zero body limit", { method: "POST", bodyMaxBytes: 0 }],
+    ])("refuses %s", (_name, change) => {
+      expect(() => assertRoutes([{ ...base, ...change }])).toThrow(RoutesRejected);
+    });
+
+    const plain: GateRoute = {
+      method: "GET",
+      pattern: "/api/mobile-app/settings",
+      surface: "tenant",
+      billing: "exempt",
+      handle: () => new Response(null, { status: 204 }),
+    };
+
+    it("refuses a parameter on a route that is not compat", () => {
+      expect(() => assertRoutes([{ ...plain, pattern: "/v1/things/{id}" }])).toThrow(
+        RoutesRejected,
+      );
+      expect(() => assertRoutes([{ ...plain, pattern: "/api/things/{id}" }])).toThrow(
+        RoutesRejected,
+      );
+    });
+
+    it("refuses a body limit on a route that is not compat", () => {
+      expect(() =>
+        assertRoutes([{ ...plain, method: "POST", pattern: "/v1/x", bodyMaxBytes: 5000 }]),
+      ).toThrow(RoutesRejected);
+    });
+
+    it("refuses compat: false", () => {
+      expect(() => assertRoutes([{ ...base, compat: false as unknown as true }])).toThrow(
+        RoutesRejected,
+      );
+    });
+  });
+});

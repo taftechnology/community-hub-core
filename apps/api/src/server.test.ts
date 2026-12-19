@@ -833,6 +833,64 @@ describe("startServer", () => {
     expect(calls).toBe(2);
   });
 
+  it("a compat form submit on a community host takes 65,536 bytes, every other compat POST keeps 4 KiB, and a regional host refuses it", async () => {
+    const env: ServiceEnv = { ...envFor(18702), COMMUNITY_HOST_ZONE: "example.test" };
+    let calls = 0;
+    const route = (pattern: string, bodyMaxBytes?: number): GateRoute => ({
+      method: "POST",
+      pattern,
+      surface: "tenant",
+      billing: "exempt",
+      compat: true,
+      ...(bodyMaxBytes === undefined ? {} : { bodyMaxBytes }),
+      handle: async (request) => {
+        calls += 1;
+        await request.text();
+        return new Response(null, { status: 204 });
+      },
+    });
+    const server = startServer({
+      env,
+      routes: [
+        health,
+        route("/api/forms/{slug}/submit", FORMS_BODY_MAX_BYTES),
+        route("/api/mobile/auth/send-otp"),
+      ],
+      signals: { on: () => undefined },
+    });
+    servers.push(server);
+    await listening(server);
+
+    const post = (path: string, size: number, hostname = "stmary.example.test") =>
+      fetch(`http://127.0.0.1:18702${path}`, {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-community-hub-hostname": hostname },
+        body: "a".repeat(size),
+      });
+
+    const atCap = await post("/api/forms/contact-us/submit", 65_536);
+    expect(atCap.status).toBe(204);
+    expect(calls).toBe(1);
+
+    const fiveKb = await post("/api/forms/contact-us/submit", 5_000);
+    expect(fiveKb.status).toBe(204);
+    expect(calls).toBe(2);
+
+    const over = await post("/api/forms/contact-us/submit", 65_537);
+    expect(over.status).toBe(413);
+    expect(await over.text()).toBe("");
+    expect(calls).toBe(2);
+
+    const other = await post("/api/mobile/auth/send-otp", 4_097);
+    expect(other.status).toBe(400);
+    expect(calls).toBe(2);
+
+    // A regional host never gets the larger limit, and the gate refuses the route there anyway.
+    const regional = await post("/api/forms/contact-us/submit", 4_097, env.API_HOSTNAME);
+    expect(regional.status).toBe(400);
+    expect(calls).toBe(2);
+  });
+
   describe("shutdown drain", () => {
     function held() {
       let release: () => void = () => undefined;

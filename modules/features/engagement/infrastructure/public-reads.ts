@@ -1,0 +1,108 @@
+import type { AppTransaction } from "@community-hub/db";
+
+import {
+  toPublicBulletins,
+  type BulletinSourceRow,
+  type PublicBulletin,
+} from "../domain/bulletins-projection.js";
+import { todayInZone } from "../domain/bulletins.js";
+import {
+  toPublicEvents,
+  type EventSourceRow,
+  type PublicEvent,
+} from "../domain/events-projection.js";
+import {
+  toPublicNotices,
+  type NoticeSourceRow,
+  type PublicNotice,
+} from "../domain/notices-projection.js";
+import { getPublishedServiceTimes } from "./service-times.js";
+
+// The public reads, inside a transaction the caller holds for one community (the Parish Hub app's
+// compatibility router, spec 2026-12-17-mobile-compat-router). Each selects only the columns of its
+// projection's allow-list (PUBLIC_*_COLUMNS and PUBLIC_*_STRUCTURAL_COLUMNS) and passes the rows
+// through the existing `toPublic*` projection, so a column that is not public cannot leave by way of
+// the app. They write nothing: a scheduled bulletin that has come due is promoted by the website's
+// own read, never here.
+
+export interface PublicReadScope {
+  readonly orgId: string;
+  readonly communityId: string;
+}
+
+/** Upcoming and ongoing published events, soonest first, as the website collection lists them. */
+export async function listPublishedEventsIn(
+  tx: AppTransaction,
+  scope: PublicReadScope,
+  context: { readonly now: Date; readonly timeZone: string },
+): Promise<{ readonly items: PublicEvent[]; readonly today: string }> {
+  const today = todayInZone(context.now, context.timeZone);
+  const rows = await tx<EventSourceRow[]>`
+    select id, title, description, categories, tags,
+           start_date::text as start_date,
+           to_char(start_time, 'HH24:MI') as start_time,
+           end_date::text as end_date,
+           to_char(end_time, 'HH24:MI') as end_time,
+           location_type, address, city, state, postcode,
+           online_platform, meeting_link, capacity, require_rsvp,
+           external_ticketing_url, video_url, status, publish_at
+    from app.events
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and status = 'published'
+      and publish_at is not null
+      and publish_at <= ${context.now}::timestamptz
+      and start_date is not null
+      and end_date is not null
+      and end_date >= ${today}::date
+    order by start_date asc, start_time asc nulls last, id asc
+  `;
+  return { items: toPublicEvents(rows, context.now, today), today };
+}
+
+/** The latest published bulletins, newest first, at most `limit`. */
+export async function listPublishedBulletinsIn(
+  tx: AppTransaction,
+  scope: PublicReadScope,
+  context: { readonly publicBaseUrl: string; readonly limit: number },
+): Promise<PublicBulletin[]> {
+  const rows = await tx<BulletinSourceRow[]>`
+    select id, title, kind, body_html, status, publish_date::text as publish_date,
+           published_at, public_object_key
+    from app.bulletins
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and status = 'published'
+    order by publish_date desc, published_at desc
+    limit ${context.limit}
+  `;
+  return toPublicBulletins(rows, context.publicBaseUrl);
+}
+
+/** Current notices, pinned first, then newest. */
+export async function listCurrentNoticesIn(
+  tx: AppTransaction,
+  scope: PublicReadScope,
+  context: { readonly now: Date; readonly timeZone: string },
+): Promise<PublicNotice[]> {
+  const today = todayInZone(context.now, context.timeZone);
+  const rows = await tx<NoticeSourceRow[]>`
+    select id, title, body_html, link, category, priority,
+           publish_date::text as publish_date, expiry_date::text as expiry_date,
+           is_active, approval_status, pinned_at
+    from app.notices
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and approval_status = 'approved'
+      and is_active
+      and publish_date <= ${today}::date
+      and (expiry_date is null or expiry_date >= ${today}::date)
+    order by pinned_at desc nulls last, publish_date desc, id
+  `;
+  return toPublicNotices(rows, today);
+}
+
+/** The stored, sanitised service times HTML; empty when none is saved. */
+export async function readPublishedServiceTimesIn(tx: AppTransaction): Promise<string> {
+  return (await getPublishedServiceTimes(tx)).html;
+}

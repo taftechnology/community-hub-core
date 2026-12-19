@@ -67,6 +67,24 @@ describe("createLogger", () => {
     expect(logger.getDroppedFieldCount()).toBe(6);
   });
 
+  it("keeps the two community-host gate reasons (ADR 0041)", () => {
+    const lines: string[] = [];
+    const logger = createLogger({ write: (line) => lines.push(line) });
+    logger.info("request", {
+      reason: "compat_route_on_other_hostname",
+      hostname: "api",
+    });
+    logger.info("request", {
+      reason: "other_route_on_community_hostname",
+      hostname: "community",
+    });
+    expect(lines.map((line) => (JSON.parse(line) as { reason: string }).reason)).toEqual([
+      "compat_route_on_other_hostname",
+      "other_route_on_community_hostname",
+    ]);
+    expect(logger.getDroppedFieldCount()).toBe(0);
+  });
+
   it("keeps send_email operation and drops unknown operations", () => {
     const lines: string[] = [];
     const logger = createLogger({ write: (line) => lines.push(line) });

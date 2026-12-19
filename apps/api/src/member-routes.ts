@@ -8,7 +8,7 @@ import {
   memberVerifyBody,
 } from "@community-hub/contracts/member";
 import type { KmsPort } from "@community-hub/crypto";
-import { withAppTransaction, type AppTransaction } from "@community-hub/db";
+import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import type { FormScope, FormsRateLimiter, RateLimitRule } from "@community-hub/forms";
 import {
   closeAccount,
@@ -16,9 +16,11 @@ import {
   endMemberSessions,
   findUserByEmail,
   isLiveOperator,
+  isReviewAddress,
   readSession,
   readUserEmails,
   startMemberSignIn,
+  startReviewSignIn,
   verifyMemberSignIn,
   type MemberAccountMail,
   type OtpMail,
@@ -128,13 +130,74 @@ export function splitAtLastSpace(name: string): { given: string; family: string 
   return { given: trimmed.slice(0, at).trim(), family: trimmed.slice(at + 1).trim() };
 }
 
+// ---- The handlers: one set of rules, two front doors -----------------------------------------
+
+/** What every handler can answer before its own work: the target or the limiter said no. */
+export type MemberRefusal =
+  /** An unknown, suspended or unentitled community: one answer for every cause. */
+  | { readonly kind: "not_available" }
+  | { readonly kind: "rate_limited" }
+  /** A secret or the client address is missing, or the work failed. */
+  | { readonly kind: "unavailable" };
+
+/** What a caller of a handler knows about the request: the source address only. */
+export type MemberCaller = {
+  /** The client address the gateway wrote (`x-community-hub-client-ip`), or nothing. */
+  readonly address: string | undefined;
+  /**
+   * The registry key of the mobile app whose App Store review account applies (the compatibility
+   * router passes `parish-hub-au`). The `/v1/member/*` routes pass none, so they have no review
+   * account.
+   */
+  readonly reviewAppKey?: string | undefined;
+};
+
+export type MemberStartResult = MemberRefusal | { readonly kind: "started" };
+export type MemberVerifyResult =
+  | MemberRefusal
+  /** A wrong, used or locked-out code, or a code with no contact behind it. */
+  | { readonly kind: "code_invalid" }
+  | { readonly kind: "blocked" }
+  | {
+      readonly kind: "signed_in";
+      readonly token: string;
+      readonly user: { readonly id: string; readonly name: string; readonly email: string };
+    };
+export type MemberRegisterResult = MemberRefusal | { readonly kind: "registered" };
+export type MemberDeleteResult =
+  | MemberRefusal
+  /** No session, an expired one, one for another community, or no link left. */
+  | { readonly kind: "unauthenticated" }
+  | { readonly kind: "staff_account" }
+  | { readonly kind: "sole_guardian" }
+  | { readonly kind: "deleted" };
+
+export type MemberHandlers = {
+  start(input: { communityId: string; email: string } & MemberCaller): Promise<MemberStartResult>;
+  verify(
+    input: { communityId: string; email: string; code: string } & MemberCaller,
+  ): Promise<MemberVerifyResult>;
+  register(
+    input: {
+      communityId: string;
+      name: string;
+      email: string;
+      phone?: string | undefined;
+    } & MemberCaller,
+  ): Promise<MemberRegisterResult>;
+  remove(
+    input: { communityId: string; accessToken: string | undefined } & MemberCaller,
+  ): Promise<MemberDeleteResult>;
+};
+
 /**
- * The parishioner's sign-in, register and delete routes (ADR 0039, ADR 0040). All are POST on the
- * API hostname, take the community's id in the body, and share the public target steps in read
- * mode: an unknown, suspended or unentitled community answers the same bare 404. Every answer is
- * `no-store`. Logs carry the route pattern, the status and the request id, and never a value.
+ * The sign-in, register and delete rules (ADR 0039, ADR 0040), taking the community's id and typed
+ * input and answering a core result. The `/v1/member/*` routes and the compatibility router both
+ * call them, so the rules exist once: eligibility, limits, lockout, the deferred work, the block
+ * after a correct code, self-enrolment, the re-check and delete's refusals. The target steps
+ * (entitlement, suspension, billing mode) run in here, in read mode.
  */
-export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
+export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
   const targetDeps = {
     checkout: deps.checkout,
     now: deps.now,
@@ -163,39 +226,12 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
     }
   }
 
-  /** What every route does first: the hostname, the JSON body and the limiter's inputs. */
-  async function open<B>(
-    request: Request,
-    parse: (value: unknown) => B | null,
-    /** Runs after the body parses and before the limiter's inputs: a session route refuses here. */
-    authenticate?: (body: B) => Promise<Response | null>,
-  ): Promise<
-    | { readonly ok: false; readonly response: Response }
-    | {
-        readonly ok: true;
-        readonly body: B;
-        readonly key: Uint8Array;
-        readonly address: string;
-      }
-  > {
-    if (!onApiHostname(request, deps.apiHostname)) {
-      await request.body?.cancel().catch(() => undefined);
-      return { ok: false, response: bare(404) };
-    }
-    if (!isJsonRequest(request)) {
-      return { ok: false, response: bare(415) };
-    }
-    const read = await readJsonBody(request);
-    const body = read.ok ? parse(read.value) : null;
-    if (body === null) {
-      return { ok: false, response: bare(400) };
-    }
-    const refused = authenticate === undefined ? null : await authenticate(body);
-    if (refused !== null) {
-      return { ok: false, response: refused };
-    }
+  /** The limiter's inputs: the key and a usable client address, or nothing. */
+  function limiterInputs(
+    caller: MemberCaller,
+  ): { readonly key: Uint8Array; readonly address: string } | null {
     const key = deps.config.limiterKey;
-    const address = request.headers.get(CLIENT_IP_HEADER)?.trim();
+    const address = caller.address?.trim();
     if (
       key === undefined ||
       key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES ||
@@ -203,22 +239,10 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
       address.length === 0 ||
       address.length > 64
     ) {
-      return { ok: false, response: unavailable() };
+      return null;
     }
-    return { ok: true, body, key, address };
+    return { key, address };
   }
-
-  const finish =
-    (pattern: string) =>
-    (response: Response): Response => {
-      // The pattern, never the path or the body: no address, code, token or community id.
-      deps.log("request", {
-        path: pattern,
-        status: response.status,
-        requestId: getRequestContext().requestId,
-      });
-      return response;
-    };
 
   async function within(
     scope: FormScope,
@@ -234,24 +258,20 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
 
   // ---- start ---------------------------------------------------------------------------------
 
-  const start: GateRoute["handle"] = async (request) => {
-    const done = finish(MEMBER_AUTH_START);
+  const start: MemberHandlers["start"] = async (input) => {
     try {
-      const opened = await open(request, (value) => {
-        const parsed = memberStartBody.safeParse(value);
-        return parsed.success ? parsed.data : null;
-      });
-      if (!opened.ok) {
-        return done(opened.response);
+      const inputs = limiterInputs(input);
+      if (inputs === null) {
+        return { kind: "unavailable" };
       }
-      const { body, key, address } = opened;
+      const { key, address } = inputs;
       const target = await resolvePublicTarget(targetDeps, {
-        communityId: body.community,
+        communityId: input.communityId,
         origin: undefined,
         entitlement: MEMBER_ENTITLEMENT,
         mode: "read",
         find: async (tx, scope) => {
-          const emailBidx = await addressIndex(tx, body.email);
+          const emailBidx = await addressIndex(tx, input.email);
           const contact =
             emailBidx === null ? null : await findVisibleAdultByEmail(tx, { emailBidx });
           const facts = await readCommunityFacts(tx, scope);
@@ -259,23 +279,48 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
         },
       });
       if (target.scope !== null) {
-        if (!(await within(target.scope, MEMBER_AUTH_LIMIT, key, body.community, address))) {
-          return done(rateLimited());
+        if (!(await within(target.scope, MEMBER_AUTH_LIMIT, key, input.communityId, address))) {
+          return { kind: "rate_limited" };
         }
       }
       if (!target.ok) {
-        return done(notFound());
+        return { kind: "not_available" };
       }
       // Everything that depends on the address belongs to the account or the contact (the account
       // lookup, the link check, the code and the send) runs after the answer, so the time to
-      // answer does not tell a contact from anyone else. The answer is 204 for every address.
+      // answer does not tell a contact from anyone else. The answer is the same for every address.
       const scope = target.scope;
       const siteTitle = target.target.siteTitle;
       const isContact = target.target.contact;
+      const reviewAppKey = input.reviewAppKey;
       deps.deferred.run(async () => {
         try {
+          if (reviewAppKey !== undefined) {
+            // The review address of this app in this community: the fixed code, no email. It is
+            // in the same deferred step, so the answer's timing is the same for every address.
+            const fixed = await identity((sql) =>
+              isReviewAddress(sql, deps.kms(), deps.keyArn, {
+                appKey: reviewAppKey,
+                communityId: input.communityId,
+                email: input.email,
+              }),
+            );
+            if (fixed !== null) {
+              await inCommunity(scope, (tx) => ensureReviewContact(tx, scope, input.email));
+              await identity((sql) =>
+                startReviewSignIn(sql, deps.kms(), deps.keyArn, {
+                  email: input.email,
+                  communityId: input.communityId,
+                  siteTitle,
+                  now: deps.now(),
+                  fixedCodeHash: fixed,
+                }),
+              );
+              return;
+            }
+          }
           const user = await identity((sql) =>
-            findUserByEmail(sql, deps.kms(), deps.keyArn, { email: body.email }).catch(() => null),
+            findUserByEmail(sql, deps.kms(), deps.keyArn, { email: input.email }).catch(() => null),
           );
           const access = await inCommunity(scope, (tx) =>
             memberAccess(tx, user?.userId ?? NIL_UUID),
@@ -283,8 +328,8 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
           const eligible = isContact || access.kind !== "none";
           const started = await identity((sql) =>
             startMemberSignIn(sql, deps.kms(), deps.keyArn, deps.mail, {
-              email: body.email,
-              communityId: body.community,
+              email: input.email,
+              communityId: input.communityId,
               eligible,
               siteTitle,
               now: deps.now(),
@@ -302,52 +347,48 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
           deps.report("member_start_failed", { errorClass: errorClassOf(error) });
         }
       });
-      return done(bare(204));
+      return { kind: "started" };
     } catch {
-      return done(unavailable());
+      return { kind: "unavailable" };
     }
   };
 
   // ---- verify --------------------------------------------------------------------------------
 
-  const verify: GateRoute["handle"] = async (request) => {
-    const done = finish(MEMBER_AUTH_VERIFY);
+  const verify: MemberHandlers["verify"] = async (input) => {
     try {
-      const opened = await open(request, (value) => {
-        const parsed = memberVerifyBody.safeParse(value);
-        return parsed.success ? parsed.data : null;
-      });
-      if (!opened.ok) {
-        return done(opened.response);
+      const inputs = limiterInputs(input);
+      if (inputs === null) {
+        return { kind: "unavailable" };
       }
-      const { body, key, address } = opened;
+      const { key, address } = inputs;
       const target = await resolvePublicTarget(targetDeps, {
-        communityId: body.community,
+        communityId: input.communityId,
         origin: undefined,
         entitlement: MEMBER_ENTITLEMENT,
         mode: "read",
-        find: async (tx) => ({ emailBidx: await addressIndex(tx, body.email) }),
+        find: async (tx) => ({ emailBidx: await addressIndex(tx, input.email) }),
       });
       if (target.scope !== null) {
-        if (!(await within(target.scope, MEMBER_AUTH_LIMIT, key, body.community, address))) {
-          return done(rateLimited());
+        if (!(await within(target.scope, MEMBER_AUTH_LIMIT, key, input.communityId, address))) {
+          return { kind: "rate_limited" };
         }
       }
       if (!target.ok) {
-        return done(notFound());
+        return { kind: "not_available" };
       }
       const now = deps.now();
       // 1. The code. A wrong code never reaches the block check, so the block is not revealed.
       const verified = await identity((sql) =>
         verifyMemberSignIn(sql, deps.kms(), deps.keyArn, {
-          email: body.email,
-          code: body.code,
-          communityId: body.community,
+          email: input.email,
+          code: input.code,
+          communityId: input.communityId,
           now,
         }),
       );
       if (verified === null) {
-        return done(memberError(422, "code_invalid"));
+        return { kind: "code_invalid" };
       }
       // 2. Enrolment, in one transaction in the community.
       const enrolled = await inCommunity(target.scope, async (tx) => {
@@ -363,79 +404,123 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
         return contact === null ? ({ kind: "no_contact" } as const) : { ...result, contact };
       });
       if (enrolled.kind === "blocked") {
-        return done(memberError(403, "account_blocked"));
+        return { kind: "blocked" };
       }
       if (enrolled.kind === "no_contact") {
-        return done(memberError(422, "code_invalid"));
+        return { kind: "code_invalid" };
       }
       // 3. The session.
       const session = await identity((sql) =>
         createMemberSession(sql, deps.kms(), deps.keyArn, {
           userId: verified.userId,
           orgId: target.scope.orgId,
-          communityId: body.community,
+          communityId: input.communityId,
           now,
         }),
       );
-      return done(
-        jsonAnswer(200, {
-          token: session.accessToken,
-          expiresIn: MEMBER_TOKEN_SECONDS,
-          user: {
-            id: verified.userId,
-            name: `${enrolled.contact.givenName} ${enrolled.contact.familyName}`.trim(),
-            email: verified.email,
-          },
-        }),
-      );
+      return {
+        kind: "signed_in",
+        token: session.accessToken,
+        user: {
+          id: verified.userId,
+          name: `${enrolled.contact.givenName} ${enrolled.contact.familyName}`.trim(),
+          email: verified.email,
+        },
+      };
     } catch {
-      return done(unavailable());
+      return { kind: "unavailable" };
     }
   };
 
   // ---- register ------------------------------------------------------------------------------
 
-  const register: GateRoute["handle"] = async (request) => {
-    const done = finish(MEMBER_REGISTER);
+  const register: MemberHandlers["register"] = async (input) => {
     try {
-      const opened = await open(request, (value) => {
-        const parsed = memberRegisterBody.safeParse(value);
-        return parsed.success ? parsed.data : null;
-      });
-      if (!opened.ok) {
-        return done(opened.response);
+      const inputs = limiterInputs(input);
+      if (inputs === null) {
+        return { kind: "unavailable" };
       }
-      const { body, key, address } = opened;
+      const { key, address } = inputs;
       const target = await resolvePublicTarget(targetDeps, {
-        communityId: body.community,
+        communityId: input.communityId,
         origin: undefined,
         entitlement: MEMBER_ENTITLEMENT,
         mode: "read",
         find: () => Promise.resolve(true),
       });
       if (target.scope !== null) {
-        if (!(await within(target.scope, MEMBER_REGISTER_LIMIT, key, body.community, address))) {
-          return done(rateLimited());
+        if (!(await within(target.scope, MEMBER_REGISTER_LIMIT, key, input.communityId, address))) {
+          return { kind: "rate_limited" };
         }
       }
       if (!target.ok) {
-        return done(notFound());
+        return { kind: "not_available" };
       }
       // The save runs after the answer, so the time to answer does not tell a new address from one
       // a contact already holds.
       const scope = target.scope;
       deps.deferred.run(async () => {
         try {
-          await inCommunity(scope, (tx) => registerContact(tx, body));
+          await inCommunity(scope, (tx) => registerContact(tx, input));
         } catch (error) {
           deps.report("member_register_failed", { errorClass: errorClassOf(error) });
         }
       });
-      return done(bare(204));
+      return { kind: "registered" };
     } catch {
-      return done(unavailable());
+      return { kind: "unavailable" };
     }
   };
+
+  /**
+   * The review account's contact: a visible adult named "App Reviewer" holding the address. It is
+   * made again when a deletion removed it, so the review account comes back. It writes
+   * `identity.review_account.used` in the community's own log, with ids only.
+   */
+  async function ensureReviewContact(
+    tx: AppTransaction,
+    scope: FormScope,
+    email: string,
+  ): Promise<void> {
+    const keys = await openCommunityKeySession(tx, deps.kms(), deps.keyArn, { create: true });
+    const { emailBidx } = await keys.contactIndexes({ email, phone: null });
+    let personId: string | null = null;
+    if (emailBidx !== null) {
+      const found = await findVisibleAdultByEmail(tx, { emailBidx });
+      personId = found?.personId ?? null;
+      if (found === null && !(await adultAddressInUse(tx, { emailBidx }))) {
+        try {
+          const made = await tx.savepoint("review_contact", (inner) =>
+            createPerson(inner as unknown as AppTransaction, deps.kms(), deps.keyArn, {
+              now: deps.now(),
+              declaredAdult: true,
+              householdId: null,
+              dateOfBirth: null,
+              givenName: "App",
+              familyName: "Reviewer",
+              email,
+              phone: null,
+              address: null,
+              actorUserId: null,
+              source: "mobile_app",
+            }),
+          );
+          personId = made.personId;
+        } catch (error) {
+          if (!(error instanceof PeopleError)) {
+            throw error;
+          }
+        }
+      }
+    }
+    await appendAuditEvent(tx, {
+      actorKind: "system",
+      actorId: null,
+      action: "identity.review_account.used",
+      purpose: "identity.review_account.used",
+      targetIds: personId === null ? [scope.communityId] : [scope.communityId, personId],
+    });
+  }
 
   /**
    * Makes the contact when no contact, visible or hidden, holds the address. Matches the address
@@ -493,63 +578,52 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
 
   // ---- delete my account (ADR 0040) ----------------------------------------------------------
 
-  const remove: GateRoute["handle"] = async (request) => {
-    const done = finish(MEMBER_ACCOUNT_DELETE);
+  const remove: MemberHandlers["remove"] = async (input) => {
     try {
-      let userId = "";
-      const opened = await open(
-        request,
-        (value) => {
-          const parsed = memberDeleteBody.safeParse(value);
-          return parsed.success ? parsed.data : null;
-        },
-        async (body) => {
-          const token = bearer(request);
-          const session =
-            token === undefined
-              ? null
-              : await identity((sql) =>
-                  readSession(sql, deps.kms(), deps.keyArn, {
-                    accessToken: token,
-                    now: deps.now(),
-                    kinds: ["member"],
-                  }),
-                );
-          if (
-            session === null ||
-            session.member === undefined ||
-            session.member.communityId.toLowerCase() !== body.community.toLowerCase()
-          ) {
-            return bare(401);
-          }
-          userId = session.userId;
-          return null;
-        },
-      );
-      if (!opened.ok) {
-        return done(opened.response);
+      // The session first: a token for another community, or none, is refused before anything else.
+      const session =
+        input.accessToken === undefined
+          ? null
+          : await identity((sql) =>
+              readSession(sql, deps.kms(), deps.keyArn, {
+                accessToken: input.accessToken as string,
+                now: deps.now(),
+                kinds: ["member"],
+              }),
+            );
+      if (
+        session === null ||
+        session.member === undefined ||
+        session.member.communityId.toLowerCase() !== input.communityId.toLowerCase()
+      ) {
+        return { kind: "unauthenticated" };
       }
-      const { body, key, address } = opened;
+      const userId = session.userId;
+      const inputs = limiterInputs(input);
+      if (inputs === null) {
+        return { kind: "unavailable" };
+      }
+      const { key, address } = inputs;
       const target = await resolvePublicTarget(targetDeps, {
-        communityId: body.community,
+        communityId: input.communityId,
         origin: undefined,
         entitlement: MEMBER_ENTITLEMENT,
         mode: "read",
         find: () => Promise.resolve(true),
       });
       if (target.scope !== null) {
-        if (!(await within(target.scope, MEMBER_AUTH_LIMIT, key, body.community, address))) {
-          return done(rateLimited());
+        if (!(await within(target.scope, MEMBER_AUTH_LIMIT, key, input.communityId, address))) {
+          return { kind: "rate_limited" };
         }
       }
       if (!target.ok) {
-        return done(notFound());
+        return { kind: "not_available" };
       }
       const scope = target.scope;
       // 1. The per-call re-check, in the community.
       const access = await inCommunity(scope, (tx) => memberAccess(tx, userId));
       if (access.kind !== "ok") {
-        return done(bare(401));
+        return { kind: "unauthenticated" };
       }
       // 2. The address the account has now, for the confirmation. 3. An operator is refused.
       const held = await identity(async (sql) => ({
@@ -557,7 +631,7 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
         operator: await isLiveOperator(sql, { userId }),
       }));
       if (held.operator) {
-        return done(memberError(403, "staff_account"));
+        return { kind: "staff_account" };
       }
       // 4. The deletion, in the community's own transaction. A refusal rolls everything back.
       let siteTitle = "your parish";
@@ -572,13 +646,13 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
       } catch (error) {
         if (error instanceof AccessError) {
           if (error.code === "staff_account") {
-            return done(memberError(403, "staff_account"));
+            return { kind: "staff_account" };
           }
           if (error.code === "sole_guardian") {
-            return done(memberError(409, "sole_guardian"));
+            return { kind: "sole_guardian" };
           }
           if (error.code === "not_linked") {
-            return done(bare(401));
+            return { kind: "unauthenticated" };
           }
         }
         throw error;
@@ -588,7 +662,7 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
       try {
         if (outcome.stillUsed) {
           await identity((sql) =>
-            endMemberSessions(sql, { userId, communityId: body.community, now: deps.now() }),
+            endMemberSessions(sql, { userId, communityId: input.communityId, now: deps.now() }),
           );
         } else {
           await identity((sql) =>
@@ -604,15 +678,205 @@ export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
       // 6. The confirmation, after the answer. A failed email is logged by class only.
       const to = held.email;
       if (to !== undefined) {
+        const reviewAppKey = input.reviewAppKey;
         deps.deferred.run(async () => {
           try {
+            // The review account's address is the owner's, not a parishioner's: no confirmation.
+            if (
+              reviewAppKey !== undefined &&
+              (await identity((sql) =>
+                isReviewAddress(sql, deps.kms(), deps.keyArn, {
+                  appKey: reviewAppKey,
+                  communityId: input.communityId,
+                  email: to,
+                }),
+              )) !== null
+            ) {
+              return;
+            }
             await deps.accountMail.sendDeleted({ to, siteTitle });
           } catch (error) {
             deps.report("member_account_mail_failed", { errorClass: errorClassOf(error) });
           }
         });
       }
-      return done(jsonAnswer(200, { deleted: true }));
+      return { kind: "deleted" };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  return { start, verify, register, remove };
+}
+
+/** The refusals every route answers the same way. */
+function refusalAnswer(result: MemberRefusal): Response {
+  if (result.kind === "not_available") {
+    return notFound();
+  }
+  return result.kind === "rate_limited" ? rateLimited() : unavailable();
+}
+
+/**
+ * The parishioner's sign-in, register and delete routes (ADR 0039, ADR 0040). All are POST on the
+ * API hostname, take the community's id in the body, and share the public target steps in read
+ * mode: an unknown, suspended or unentitled community answers the same bare 404. Every answer is
+ * `no-store`. Logs carry the route pattern, the status and the request id, and never a value.
+ * The rules are in `memberHandlers`; this layer parses the request and shapes the answer.
+ */
+export function memberRoutes(deps: MemberRouteDeps): GateRoute[] {
+  const handlers = memberHandlers(deps);
+
+  /** What every route does first: the hostname and the JSON body. */
+  async function open<B>(
+    request: Request,
+    parse: (value: unknown) => B | null,
+  ): Promise<
+    { readonly ok: false; readonly response: Response } | { readonly ok: true; readonly body: B }
+  > {
+    if (!onApiHostname(request, deps.apiHostname)) {
+      await request.body?.cancel().catch(() => undefined);
+      return { ok: false, response: bare(404) };
+    }
+    if (!isJsonRequest(request)) {
+      return { ok: false, response: bare(415) };
+    }
+    const read = await readJsonBody(request);
+    const body = read.ok ? parse(read.value) : null;
+    if (body === null) {
+      return { ok: false, response: bare(400) };
+    }
+    return { ok: true, body };
+  }
+
+  const callerOf = (request: Request): MemberCaller => ({
+    address: request.headers.get(CLIENT_IP_HEADER)?.trim(),
+  });
+
+  const finish =
+    (pattern: string) =>
+    (response: Response): Response => {
+      // The pattern, never the path or the body: no address, code, token or community id.
+      deps.log("request", {
+        path: pattern,
+        status: response.status,
+        requestId: getRequestContext().requestId,
+      });
+      return response;
+    };
+
+  const start: GateRoute["handle"] = async (request) => {
+    const done = finish(MEMBER_AUTH_START);
+    try {
+      const opened = await open(request, (value) => {
+        const parsed = memberStartBody.safeParse(value);
+        return parsed.success ? parsed.data : null;
+      });
+      if (!opened.ok) {
+        return done(opened.response);
+      }
+      const { body } = opened;
+      const result = await handlers.start({
+        communityId: body.community,
+        email: body.email,
+        ...callerOf(request),
+      });
+      return done(result.kind === "started" ? bare(204) : refusalAnswer(result));
+    } catch {
+      return done(unavailable());
+    }
+  };
+
+  const verify: GateRoute["handle"] = async (request) => {
+    const done = finish(MEMBER_AUTH_VERIFY);
+    try {
+      const opened = await open(request, (value) => {
+        const parsed = memberVerifyBody.safeParse(value);
+        return parsed.success ? parsed.data : null;
+      });
+      if (!opened.ok) {
+        return done(opened.response);
+      }
+      const { body } = opened;
+      const result = await handlers.verify({
+        communityId: body.community,
+        email: body.email,
+        code: body.code,
+        ...callerOf(request),
+      });
+      switch (result.kind) {
+        case "signed_in":
+          return done(
+            jsonAnswer(200, {
+              token: result.token,
+              expiresIn: MEMBER_TOKEN_SECONDS,
+              user: result.user,
+            }),
+          );
+        case "code_invalid":
+          return done(memberError(422, "code_invalid"));
+        case "blocked":
+          return done(memberError(403, "account_blocked"));
+        default:
+          return done(refusalAnswer(result));
+      }
+    } catch {
+      return done(unavailable());
+    }
+  };
+
+  const register: GateRoute["handle"] = async (request) => {
+    const done = finish(MEMBER_REGISTER);
+    try {
+      const opened = await open(request, (value) => {
+        const parsed = memberRegisterBody.safeParse(value);
+        return parsed.success ? parsed.data : null;
+      });
+      if (!opened.ok) {
+        return done(opened.response);
+      }
+      const { body } = opened;
+      const result = await handlers.register({
+        communityId: body.community,
+        name: body.name,
+        email: body.email,
+        phone: body.phone,
+        ...callerOf(request),
+      });
+      return done(result.kind === "registered" ? bare(204) : refusalAnswer(result));
+    } catch {
+      return done(unavailable());
+    }
+  };
+
+  const remove: GateRoute["handle"] = async (request) => {
+    const done = finish(MEMBER_ACCOUNT_DELETE);
+    try {
+      const opened = await open(request, (value) => {
+        const parsed = memberDeleteBody.safeParse(value);
+        return parsed.success ? parsed.data : null;
+      });
+      if (!opened.ok) {
+        return done(opened.response);
+      }
+      const { body } = opened;
+      const result = await handlers.remove({
+        communityId: body.community,
+        accessToken: bearer(request),
+        ...callerOf(request),
+      });
+      switch (result.kind) {
+        case "deleted":
+          return done(jsonAnswer(200, { deleted: true }));
+        case "unauthenticated":
+          return done(bare(401));
+        case "staff_account":
+          return done(memberError(403, "staff_account"));
+        case "sole_guardian":
+          return done(memberError(409, "sole_guardian"));
+        default:
+          return done(refusalAnswer(result));
+      }
     } catch {
       return done(unavailable());
     }

@@ -3,7 +3,9 @@ export type LogReason =
   | "unknown_hostname"
   | "ops_route_on_other_hostname"
   | "other_route_on_ops_hostname"
-  | "api_only_route_on_other_hostname";
+  | "api_only_route_on_other_hostname"
+  | "compat_route_on_other_hostname"
+  | "other_route_on_community_hostname";
 
 export type LogOperation =
   | "generate_data_key"
@@ -88,6 +90,8 @@ const REASONS = new Set<LogReason>([
   "ops_route_on_other_hostname",
   "other_route_on_ops_hostname",
   "api_only_route_on_other_hostname",
+  "compat_route_on_other_hostname",
+  "other_route_on_community_hostname",
 ]);
 const OPERATIONS = new Set<LogOperation>([
   "generate_data_key",

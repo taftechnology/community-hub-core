@@ -372,6 +372,13 @@
       "when": 1797564466027,
       "tag": "0052_member_sign_in",
       "breakpoints": true
+    },
+    {
+      "idx": 53,
+      "version": "7",
+      "when": 1797659710224,
+      "tag": "0053_review_accounts",
+      "breakpoints": true
     }
   ]
 }

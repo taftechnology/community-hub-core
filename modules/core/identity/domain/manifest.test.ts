@@ -146,6 +146,12 @@ describe("core.identity manifest", () => {
         "email_changes.expires_at": "internal",
         "email_changes.consumed_at": "internal",
         "email_changes.created_at": "internal",
+        "review_accounts.app_key": "internal",
+        "review_accounts.community_id": "internal",
+        "review_accounts.email_bidx": "confidential-blind",
+        "review_accounts.code_hash": "internal",
+        "review_accounts.enabled": "internal",
+        "review_accounts.updated_at": "internal",
       },
     });
   });

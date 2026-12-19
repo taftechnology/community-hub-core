@@ -50,6 +50,7 @@ describe("implicitPair", () => {
     "static",
     "status",
     "support",
+    "webhooks",
     "www",
   ])("rejects %j for either slug", (slug) => {
     for (const input of [

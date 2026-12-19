@@ -10,6 +10,14 @@ defineAuditPurpose("support.session.started");
 defineAuditPurpose("support.session.ended");
 defineAuditPurpose("support.session.action");
 defineAuditPurpose("support.session.refused");
+// The App Store review account: the sign-in start that used it (written in the demo community's
+// own log, ids only), and the owner's one-off that set or disabled it.
+defineAuditAction("identity.review_account.used");
+defineAuditAction("identity.review_account.set");
+defineAuditAction("identity.review_account.disabled");
+defineAuditPurpose("identity.review_account.used");
+defineAuditPurpose("identity.review_account.set");
+defineAuditPurpose("identity.review_account.disabled");
 // The purpose of the support.session.action row each successful support write adds, one per write
 // route an admin session may call (apps/api support-actor.ts SUPPORT_WRITE_PURPOSES).
 defineAuditPurpose("support.action.entitlements_toggle");
@@ -80,6 +88,12 @@ export {
   type StartMemberSignInResult,
   type VerifyMemberSignInInput,
 } from "../infrastructure/member-sign-in.js";
+export {
+  disableReviewAccount,
+  isReviewAddress,
+  setReviewAccount,
+  startReviewSignIn,
+} from "../infrastructure/review-account.js";
 export { closeAccount, closedAccountAddress } from "../infrastructure/close-account.js";
 export { ensureIdentityKey } from "../infrastructure/identity-key.js";
 export {
