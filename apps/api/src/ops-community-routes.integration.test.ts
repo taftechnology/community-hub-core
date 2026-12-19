@@ -1248,7 +1248,17 @@ describe("the ops community routes (create, edit and the type list) against Post
   });
 
   it("the directory shows names and types for new and for older, unnamed communities", async () => {
+    // The directory lists the first 500 organisations by slug, and the shared test database holds
+    // more than that. Slugs that start with 0 sort before every other test's, so this test finds
+    // its own organisations however many other files create.
     const made = newOrgInput("dir", ownerAddress("dir"));
+    made.input.organisation = {
+      new: {
+        ...("new" in made.input.organisation ? made.input.organisation.new : {}),
+        slug: `00-${made.slugs.org}`,
+      },
+    } as typeof made.input.organisation;
+    made.slugs.org = `00-${made.slugs.org}`;
     const created = await create(admin, made.input);
     const body = JSON.parse(created.text) as { organisationId: string; communityId: string };
     const legacyOrg = newId();
@@ -1256,7 +1266,7 @@ describe("the ops community routes (create, edit and the type list) against Post
     orgIds.push(legacyOrg);
     await platform`
       insert into platform.organisations (id, slug, region, kind)
-      values (${legacyOrg}::uuid, ${`oc-legacy-${tag}`}, 'au', 'implicit')
+      values (${legacyOrg}::uuid, ${`00-oc-legacy-${tag}`}, 'au', 'implicit')
     `;
     await platform`
       insert into platform.communities (id, organisation_id, slug, region)

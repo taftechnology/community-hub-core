@@ -187,8 +187,8 @@ const personActivityDetail = z
     lifeEventId: uuid.optional(),
     status: personStatus.optional(),
     eventId: uuid.optional(),
-    action: z.enum(["added", "removed"]).optional(),
-    source: z.enum(["staff", "public"]).optional(),
+    action: z.enum(["added", "removed", "changed"]).optional(),
+    source: z.enum(["staff", "public", "member"]).optional(),
     // Response-only: joined live from the event, never stored in `detail`.
     eventTitle: z.string().min(1).optional(),
   })

@@ -52,6 +52,7 @@ import { compatAuthRoutes } from "./compat/auth-routes.js";
 import { compatFormRoutes } from "./compat/form-routes.js";
 import { compatContentRoutes } from "./compat/content-routes.js";
 import { compatHomeRoutes } from "./compat/home-routes.js";
+import { compatRsvpRoutes } from "./compat/rsvp-routes.js";
 import type { CompatDeps } from "./compat/router.js";
 import { memberHandlers, memberRoutes, type MemberRouteDeps } from "./member-routes.js";
 import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home-public-routes.js";
@@ -1420,6 +1421,7 @@ export function buildRoutes(
     ...compatHomeRoutes(bound.compat, bound.mobileHomePublic),
     ...compatContentRoutes(bound.compat, bound.mobileHomePublic),
     ...compatFormRoutes(bound.compat, bound.mobileHomePublic, bound.formsPublic),
+    ...compatRsvpRoutes(bound.compat, memberHandlers(bound.member)),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),

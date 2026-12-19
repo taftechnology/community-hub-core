@@ -133,7 +133,7 @@ export function createCompatHarness(libs: CompatLibs) {
 
   const handlers = memberHandlers(memberDeps);
 
-  async function world(label: string, entitled = true): Promise<CompatWorld> {
+  async function world(label: string, entitled = true, engagement = true): Promise<CompatWorld> {
     const orgId = newId();
     const communityId = newId();
     const slug = `cr-${label}-${sfx}`;
@@ -151,12 +151,15 @@ export function createCompatHarness(libs: CompatLibs) {
     const planKey = `synth_cr_${planCounter}_${sfx}`;
     await upsertPlan(platform, {
       key: planKey,
-      entitlements: entitled
-        ? [
-            { key: "mobile.listing", limit: null },
-            { key: "module.forms", limit: null },
-          ]
-        : [],
+      entitlements: [
+        ...(entitled
+          ? [
+              { key: "mobile.listing", limit: null },
+              { key: "module.forms", limit: null },
+            ]
+          : []),
+        ...(engagement ? [{ key: "module.engagement", limit: null }] : []),
+      ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now: CLOCK });
     await platform`

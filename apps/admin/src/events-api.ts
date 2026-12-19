@@ -262,8 +262,8 @@ export interface RsvpRow {
   readonly email: string | null;
   readonly phone: string | null;
   readonly status: RsvpStatus;
-  /** Where the RSVP came from: `public` is the website's RSVP form. */
-  readonly source: "staff" | "public";
+  /** Where the RSVP came from: `public` is the website's RSVP form, `member` the mobile app. */
+  readonly source: "staff" | "public" | "member";
   /** The day in the viewer's zone. */
   readonly appliedAt: string;
 }
@@ -440,7 +440,7 @@ function isRsvp(value: unknown): value is RsvpRow {
     isText(value.email) &&
     isText(value.phone) &&
     isOneOf(RSVP_STATUSES, value.status) &&
-    (value.source === "staff" || value.source === "public") &&
+    (value.source === "staff" || value.source === "public" || value.source === "member") &&
     typeof value.appliedAt === "string"
   );
 }
