@@ -59,6 +59,78 @@ export type MobileHomePublicDeps = {
   readonly tracer?: TargetTracer;
 };
 
+export type PublicReadResult<T> =
+  | { readonly kind: "ok"; readonly body: T }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "rate_limited" }
+  | { readonly kind: "unavailable" };
+
+/**
+ * The shared steps of every `mobile.listing` read, in read mode: the target, then the read limiter,
+ * then the work inside the community's own transaction. An unknown, suspended or unentitled
+ * community and a read that finds nothing are one `not_found`. The caller maps the result to the
+ * answer it makes (A10c's bare answers, or the compatibility router's Laravel shapes).
+ */
+export async function servePublicRead<T>(
+  deps: Pick<
+    MobileHomePublicDeps,
+    "checkout" | "now" | "guardLog" | "tracer" | "config" | "limiter"
+  >,
+  input: {
+    readonly communityId: string;
+    readonly address: string | undefined;
+    readonly work: (
+      tx: Parameters<typeof readPublicHomeIn>[0],
+      scope: FormScope,
+    ) => Promise<T | null>;
+  },
+): Promise<PublicReadResult<T>> {
+  const targetDeps = {
+    checkout: deps.checkout,
+    now: deps.now,
+    ...(deps.guardLog === undefined ? {} : { guardLog: deps.guardLog }),
+    ...(deps.tracer === undefined ? {} : { tracer: deps.tracer }),
+  };
+  const key = deps.config.limiterKey;
+  const address = input.address?.trim();
+  if (
+    key === undefined ||
+    key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES ||
+    address === undefined ||
+    address.length === 0 ||
+    address.length > 64
+  ) {
+    return { kind: "unavailable" };
+  }
+  try {
+    const target = await resolvePublicTarget<T>(targetDeps, {
+      communityId: input.communityId,
+      origin: undefined,
+      entitlement: MOBILE_ENTITLEMENT,
+      mode: "read",
+      find: (tx, scope) => input.work(tx, scope),
+    });
+    if (target.scope !== null) {
+      const within = await deps.checkout("app", (sql) =>
+        deps
+          .limiter(sql)
+          .hit(
+            target.scope as FormScope,
+            MOBILE_HOME_READ_LIMIT,
+            limiterHash(key, input.communityId, address),
+          ),
+      );
+      if (!within) {
+        return { kind: "rate_limited" };
+      }
+    }
+    return target.ok ? { kind: "ok", body: target.target } : { kind: "not_found" };
+  } catch {
+    // A failed read is never an empty home: the app keeps what it has and tries again.
+    return { kind: "unavailable" };
+  }
+}
+
 /**
  * The two reads the Parish Hub app makes: the home and one custom screen. Both are GET, need no
  * session, and answer for one community by its id. They share the target steps of the public form
@@ -67,13 +139,6 @@ export type MobileHomePublicDeps = {
  * a screen that is not served all answer the same bare 404.
  */
 export function mobileHomePublicRoutes(deps: MobileHomePublicDeps): GateRoute[] {
-  const targetDeps = {
-    checkout: deps.checkout,
-    now: deps.now,
-    ...(deps.guardLog === undefined ? {} : { guardLog: deps.guardLog }),
-    ...(deps.tracer === undefined ? {} : { tracer: deps.tracer }),
-  };
-
   function finish(pattern: string, response: Response): Response {
     // The pattern, never the path or the query: a community id and a screen key stay out of logs.
     deps.log("request", {
@@ -103,46 +168,20 @@ export function mobileHomePublicRoutes(deps: MobileHomePublicDeps): GateRoute[] 
     if (!deps.publicBaseUrl.startsWith("https://")) {
       return done(unavailable());
     }
-    const key = deps.config.limiterKey;
-    const address = request.headers.get(CLIENT_IP_HEADER)?.trim();
-    if (
-      key === undefined ||
-      key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES ||
-      address === undefined ||
-      address.length === 0 ||
-      address.length > 64
-    ) {
-      return done(unavailable());
-    }
-    try {
-      const target = await resolvePublicTarget<T>(targetDeps, {
-        communityId: parsed.communityId,
-        origin: undefined,
-        entitlement: MOBILE_ENTITLEMENT,
-        mode: "read",
-        find: (tx, scope) => work(tx, scope),
-      });
-      if (target.scope !== null) {
-        const within = await deps.checkout("app", (sql) =>
-          deps
-            .limiter(sql)
-            .hit(
-              target.scope as FormScope,
-              MOBILE_HOME_READ_LIMIT,
-              limiterHash(key, parsed.communityId, address),
-            ),
-        );
-        if (!within) {
-          return done(rateLimited());
-        }
-      }
-      if (!target.ok) {
+    const result = await servePublicRead<T>(deps, {
+      communityId: parsed.communityId,
+      address: request.headers.get(CLIENT_IP_HEADER)?.trim(),
+      work,
+    });
+    switch (result.kind) {
+      case "ok":
+        return done(jsonAnswer(200, result.body, { "cache-control": CACHE_CONTROL }));
+      case "not_found":
         return done(notFound());
-      }
-      return done(jsonAnswer(200, target.target, { "cache-control": CACHE_CONTROL }));
-    } catch {
-      // A failed read is never an empty home: the app keeps what it has and tries again.
-      return done(unavailable());
+      case "rate_limited":
+        return done(rateLimited());
+      default:
+        return done(unavailable());
     }
   }
 

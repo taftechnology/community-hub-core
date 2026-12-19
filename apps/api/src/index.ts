@@ -49,6 +49,8 @@ import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { communityInfoRoutes, type CommunityInfoRouteDeps } from "./community-info-routes.js";
 import { mobileHomeRoutes, type MobileHomeRouteDeps } from "./mobile-home-routes.js";
 import { compatAuthRoutes } from "./compat/auth-routes.js";
+import { compatFormRoutes } from "./compat/form-routes.js";
+import { compatHomeRoutes } from "./compat/home-routes.js";
 import type { CompatDeps } from "./compat/router.js";
 import { memberHandlers, memberRoutes, type MemberRouteDeps } from "./member-routes.js";
 import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home-public-routes.js";
@@ -1414,6 +1416,8 @@ export function buildRoutes(
     ...mobileHomePublicRoutes(bound.mobileHomePublic),
     ...memberRoutes(bound.member),
     ...compatAuthRoutes(bound.compat, memberHandlers(bound.member)),
+    ...compatHomeRoutes(bound.compat, bound.mobileHomePublic),
+    ...compatFormRoutes(bound.compat, bound.mobileHomePublic, bound.formsPublic),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),

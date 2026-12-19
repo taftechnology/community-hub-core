@@ -176,6 +176,16 @@ POST /api/mobile-app/register tenant exempt
 POST /api/v1/mobile-app/register tenant exempt
 DELETE /api/mobile/account tenant exempt
 DELETE /api/v1/mobile/account tenant exempt
+GET /api/mobile-app/settings tenant exempt
+GET /api/v1/mobile-app/settings tenant exempt
+GET /api/mobile-app/custom-card/{id} tenant exempt
+GET /api/v1/mobile-app/custom-card/{id} tenant exempt
+GET /api/community/info tenant exempt
+GET /api/v1/community/info tenant exempt
+GET /api/mobile-app/form/{id} tenant exempt
+GET /api/v1/mobile-app/form/{id} tenant exempt
+POST /api/forms/{slug}/submit tenant exempt
+POST /api/v1/forms/{slug}/submit tenant exempt
 POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt

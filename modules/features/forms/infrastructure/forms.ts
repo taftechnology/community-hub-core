@@ -353,6 +353,30 @@ export async function findActiveFormIn(
   };
 }
 
+const FORM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * An active form by its slug or, when the key is a form id, by its id. The installed app passes
+ * the id of a form its home screen named, and the slug on submit. Same rules as `findActiveFormIn`.
+ */
+export async function findActiveFormByKeyIn(
+  tx: AppTransaction,
+  key: string,
+): Promise<ActiveForm | null> {
+  const bySlug = await findActiveFormIn(tx, key);
+  if (bySlug !== null || !FORM_ID.test(key)) {
+    return bySlug;
+  }
+  const rows = await tx<{ slug: string }[]>`
+    select slug from app.forms
+    where org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and id = ${key}::uuid
+  `;
+  const row = rows[0];
+  return row === undefined ? null : findActiveFormIn(tx, row.slug);
+}
+
 export type SystemFormKey = "event_rsvp";
 
 /** The field keys of the Event RSVP system form. Fixed, so the RSVP route can build its answers. */

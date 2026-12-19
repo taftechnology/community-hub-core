@@ -208,7 +208,7 @@ export function createCompatHarness(libs: CompatLibs) {
     pathname: string,
     options: {
       json?: unknown;
-      raw?: string;
+      raw?: string | FormData;
       headers?: Record<string, string>;
     } = {},
   ): Promise<Answer> {
