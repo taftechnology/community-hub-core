@@ -108,6 +108,7 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   moveAdult: ["minor-refused", "a minor cannot be moved"],
   addMinor: ["writer", "returns ids only"],
   updateMinor: ["writer", "returns a version only; edits a child's own fields"],
+  moveMinor: ["writer", "returns a version, a household id and a link id only; moves a child"],
   addAdult: ["adult-only", "adds an adult; returns an id"],
   linkGuardian: ["writer", "returns a link id only"],
   unlinkGuardian: ["writer", "returns nothing"],
@@ -875,6 +876,17 @@ addForEachChild("updateMinor", false, (x, child) =>
     version: 1,
     fields: { familyName: "Sweepfamily" },
     clear: [],
+    actorUserId: x.actor,
+    now: NOW,
+  }),
+);
+addForEachChild("moveMinor", false, (x, child) =>
+  people.moveMinor(x.tx, x.kms, KEY_ARN, {
+    personId: child.id,
+    version: 1,
+    // A random household id: the call answers not found, and no value of the family comes back.
+    targetHouseholdId: newId(),
+    guardianId: x.t.adultId,
     actorUserId: x.actor,
     now: NOW,
   }),

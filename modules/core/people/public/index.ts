@@ -59,6 +59,8 @@ defineAuditAction("people.person.listed_deleted");
 defineAuditPurpose("people.person.listed_deleted");
 defineAuditAction("people.minor.updated");
 defineAuditPurpose("people.minor.updated");
+defineAuditAction("people.minor.moved");
+defineAuditPurpose("people.minor.moved");
 
 export { PeopleError } from "../domain/error.js";
 export type { ChildView } from "../domain/child-view.js";
@@ -96,6 +98,11 @@ export {
   type UpdateMinorInput,
   type UpdateMinorResult,
 } from "../infrastructure/minor-update.js";
+export {
+  moveMinor,
+  type MoveMinorInput,
+  type MoveMinorResult,
+} from "../infrastructure/minor-move.js";
 export {
   setPersonStatus,
   type SetPersonStatusInput,
