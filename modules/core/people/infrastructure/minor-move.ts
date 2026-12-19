@@ -279,7 +279,7 @@ export async function moveMinor(
   ) as Record<IndexColumn, Uint8Array | null>;
 
   // The child's row: the household and every sealed and index column in one UPDATE. The database
-  // refuses a move that leaves a column under the old key (migration 0053).
+  // refuses a move that leaves a column under the old key (migration 0054).
   let newVersion = 0;
   try {
     await tx.savepoint("minor_move", async (sp) => {

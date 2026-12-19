@@ -9,7 +9,13 @@ import {
 import { createLogger } from "@community-hub/observability";
 
 import type { DeferredTracker } from "./deferred.js";
-import { createGate, OPS_SUPPORT_ANSWER, type GateRoute } from "./gate.js";
+import {
+  createGate,
+  isCommunityHost,
+  matchRoute,
+  OPS_SUPPORT_ANSWER,
+  type GateRoute,
+} from "./gate.js";
 import type { ServiceEnv } from "./env.js";
 
 export const KEEP_ALIVE_TIMEOUT_MS = 65_000;
@@ -121,6 +127,9 @@ export function startServer(options: {
       ops: options.env.OPS_HOSTNAME,
     },
     routes: options.routes,
+    ...(options.env.COMMUNITY_HOST_ZONE === undefined
+      ? {}
+      : { communityHostZone: options.env.COMMUNITY_HOST_ZONE }),
     info: (message, fields) => {
       logger.info(message, fields);
     },
@@ -153,7 +162,18 @@ export function startServer(options: {
           let maxBytes = POST_BODY_MAX_BYTES;
           let isLargeBody = false;
 
-          if (matchingRoute?.largeBody === "webhooks" && isWebhookHost) {
+          // A compat route names its own limit, and only a community host gets it.
+          const compatRoute = matchRoute(options.routes, "POST", pathname);
+          if (
+            compatRoute?.compat === true &&
+            compatRoute.bodyMaxBytes !== undefined &&
+            options.env.COMMUNITY_HOST_ZONE !== undefined &&
+            presentedHost !== undefined &&
+            isCommunityHost(presentedHost, options.env.COMMUNITY_HOST_ZONE)
+          ) {
+            maxBytes = compatRoute.bodyMaxBytes;
+            isLargeBody = true;
+          } else if (matchingRoute?.largeBody === "webhooks" && isWebhookHost) {
             maxBytes = WEBHOOK_BODY_MAX_BYTES;
             isLargeBody = true;
           } else if (

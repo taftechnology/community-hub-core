@@ -77,7 +77,7 @@ Community Hub is an enterprise-grade, multi-tenant SaaS for communities — chur
 
 **Known issues that must not be carried over**
 
-- A reviewer login bypass is hard-coded in the mobile client (`dev@ch.com` / `800000`). Review accounts must be server-side, per app, and auditable. Core has no such bypass: the member sign-in on the API hostname ([ADR 0039](docs/adr/0039-member-sessions.md)) takes a code sent to the address and nothing else. A10d2 adds the server-side review account.
+- A reviewer login bypass is hard-coded in the mobile client (`dev@ch.com` / `800000`). Review accounts must be server-side, per app, and auditable. Core has no such bypass: the member sign-in on the API hostname ([ADR 0039](docs/adr/0039-member-sessions.md)) takes a code sent to the address and nothing else. A10d2 adds the server-side review account: a hash-only row in core, set by an owner one-off (§11.1, §13.6).
 - The RSVP lookup sends the user's email in the query string (`/api/mobile-app/rsvps?email=`). Personal data never goes in URLs; member data is resolved from the session.
 - The donation webhook finds a `Donation` by ID without checking which tenant it belongs to. Every lookup is tenant-scoped.
 - Session tokens are stored in AsyncStorage. Use `expo-secure-store`.
@@ -253,6 +253,8 @@ A community can leave an organisation (a parish changing diocese, a club leaving
 One ECS Fargate service, ARM, in `ap-southeast-2`, serves the API, sign-in, webhooks, background jobs, and the ops console. Clients call the Sydney hostname. Route 53 holds the public zones. There is no separate global tier.
 
 Ingress is a regional HTTP API. Its integration is a VPC link to Cloud Map, with `SRV` records and a `$default` stage. The VPC link is created on two private subnets from the first apply. There is no load balancer. The hop from API Gateway to the task is plain HTTP inside the VPC.
+
+Besides the four named hostnames, the zone has a wildcard custom domain `*.<zone>` and one for the apex on the same regional API Gateway, both Route 53 aliases with the names on the regional certificate. They are the community hosts and the directory host (§13.6, [ADR 0041](docs/adr/0041-community-hostnames.md)). TLS ends in `ap-southeast-2` and no CDN or proxy sits in front of them. Explicit records always win over the wildcard.
 
 Admin static files come from S3 through CloudFront and hold no personal data. Every data call goes to the Sydney hostname. Turnstile stays a bot check on public forms. It does not sit in front of traffic.
 
@@ -687,7 +689,7 @@ Hard usage limits (SMS credits and member caps) are open (Q15). Leaning: a count
 - **Core is an OIDC provider** for Jellycube and approved add-ons, issued from the Sydney hostname. There is **one issuer**; relying parties discover the issuer from the community they are bound to. Tokens carry `org`, `community` and role claims scoped to the relying party.
 - **Region discovery never involves an email address.** Region comes from context that is not personal data: the mobile app already knows the community and its API base from the App Registry, and admins arrive on the Sydney hostname. With a single region today, everything goes to `au`.
 - A user may hold memberships in several communities in the same region. **Which of those memberships a given store app can show is an App Registry question** ([§13.2](#132-listing-rules-enforced)), not an identity one.
-- **App store review accounts** are server-side, per mobile app, limited to a demo community, and audited.
+- **App store review accounts** are server-side, per mobile app, limited to a demo community, and audited. A row in `identity.review_accounts` holds the app key, the demo community's id, a blind index of the address, an HMAC of a fixed six-digit code (never a clear value) and an `enabled` flag. The identity role may select, insert and update it, never delete. An owner one-off sets or disables it and refuses unless the community's id and slug name the same community. A member sign-in start for that address in that community stores the fixed code's hash and sends no email; the tries, hourly cap and lockout are the normal ones. Each use writes `identity.review_account.used` in the demo community's log, with ids only. Deleting the review account sends no confirmation. In any other community the address is an ordinary address.
 
 ### 11.2 Person versus user
 
@@ -920,7 +922,7 @@ app_listings    id, app_id, community_id (unique per app), status ('draft' | 'li
 communities     id, org_id, slug, name, type_key, vertical_pack, suspended_at, suspended_reason, region
 ```
 
-A listing cannot be `live` without a suburb, a state and coordinates. `verified` is set per listing, so per app. Store accounts, branding and the review account are not stored in core (the stores hold them).
+A listing cannot be `live` without a suburb, a state and coordinates. `verified` is set per listing, so per app. Store accounts and branding are not stored in core (the stores hold them). The review account the stores use to sign in is a hash-only row in core, set by an owner one-off (§11.1).
 
 `communities.type_key` comes from `platform.community_types`. At launch the list holds only `church`. A `platform_admin` sets and changes it from the ops console, and adds types there. `name` (also on `platform.organisations`), `type_key`, `vertical_pack`, `suspended_at` and `suspended_reason` exist on `platform.communities` since migration `0031`. Changing the type does not change the pack. A suspended community is read-only for its staff ([ADR 0027](docs/adr/0027-ops-console-first-owner.md)). It drives app listing, the default vertical pack and the default website template (project owner, 2026-12-06; [`docs/ops-console.md`](docs/ops-console.md) §1).
 
@@ -996,11 +998,18 @@ App build contains APP_KEY (e.g. parish-hub-au)
 
 ### 13.6 Compatibility with existing app versions
 
-During migration the App Registry returns `site_url = https://{slug}.communityhub.one` to old Parish Hub builds. `apps/api` serves the legacy `/api/mobile-app/*` and `/api/v1/mobile-app/*` response shapes, plus `/api/(v1/)mobile/auth/*`, `DELETE /api/(v1/)mobile/account`, `/api/(v1/)community/info` and `/api/(v1/)forms/{slug}/submit` (which old builds also call), for that hostname through a compatibility router, fixed to use session identity instead of email parameters. The router is removed once `min_supported_version` excludes those builds. Old builds still only see communities listed on Parish Hub.
+During migration the App Registry returns `site_url = https://{slug}.communityhub.one` to old Parish Hub builds, and the installed app calls that address with Laravel's paths and shapes. The community is never in the request. It is the hostname ([ADR 0041](docs/adr/0041-community-hostnames.md)).
 
-The installed app's list is served now, ahead of A10d, at `GET /api/v1/communities` on the API hostname in the Control Panel's exact array shape, for `parish-hub-au` only: `id` (the community id as a string), `is_verified` as 0 or 1, `logo` null, coordinates as strings, and `address` and `city` never null, because the app lower-cases them and shows `{address}, {city}`. With a street address those are the street and the suburb; without one, the suburb and the state. A10d points `communityhub.one` at core and confirms the rest of the app's calls.
+- **Community hosts.** Every community has `{slug}.<zone>` through one wildcard custom domain on the regional API Gateway (§7.1). The gate has a third hostname class for them. A community host serves only the `compat` routes below, and the regional hostnames refuse those routes. No core `/v1` route is reachable on a community host. The apex of the zone is a directory host and serves only `GET /api/v1/communities`.
+- **The compatibility router** (`apps/api/src/compat`) resolves the slug to the community through the tenancy reader, then calls core's own handlers and readers with that community's id: the member sign-in, register and delete handlers (ADR 0039, ADR 0040), the home reads (A10c), the forms submit and the engagement projections (§15.5). It translates the answers to Laravel's shapes (`{success, message}` bodies, one 404 for an unknown, suspended or unentitled community). It adds no rule of its own.
+- **Paths served, each at `/api/...` and `/api/v1/...`:** `mobile/auth/send-otp`, `mobile/auth/verify-otp`, `DELETE mobile/account`, `mobile-app/register`, `mobile-app/settings`, `mobile-app/custom-card/{id}`, `mobile-app/form/{id}`, `forms/{slug}/submit`, `community/info`, `mobile-app/events`, `bulletins`, `notices`, `mass-timings`, `articles` (always empty) and `notifications` (always empty). Registration stays adult-only. A form submitted from the app has no Turnstile token, so it has an app limit of 6 a minute on top of the forms limit, and a date of birth under 18 still seals it as a child submission (ADR 0035). The public reads are the website collections' own public-column projections, so a child never appears.
+- **Not yet served** (still Laravel's until the owner's cutover): `campaigns`, `donation` and the member-only app calls (RSVPs, family, certificates), which A10d3, A3 and "Giving from the app" bring.
 
-The installed app's sign-in and delete calls (`/api/mobile/auth/*`, `DELETE /api/mobile/account`) are still answered by the Laravel server until A10d2 puts the compatibility router in front of the member routes ([ADR 0039](docs/adr/0039-member-sessions.md), [ADR 0040](docs/adr/0040-member-self-deletion.md)).
+The router is removed once `min_supported_version` excludes those builds. Old builds still only see communities listed on Parish Hub.
+
+The installed app's list is served at `GET /api/v1/communities`, on the API hostname and on the directory host, in the Control Panel's exact array shape, for `parish-hub-au` only: `id` (the community id as a string), `is_verified` as 0 or 1, `logo` null, coordinates as strings, and `address` and `city` never null, because the app lower-cases them and shows `{address}, {city}`. With a street address those are the street and the suburb; without one, the suburb and the state.
+
+The **App Store review account** replaces the reviewer login the old client hard-coded. It is one row per mobile app in `identity.review_accounts`, bound to one demo community and set or disabled by an owner one-off (`docs/runbooks/app-review-account.md`). A sign-in start for its address on the demo host stores a fixed code's hash and sends no email. See §11.1.
 
 ---
 

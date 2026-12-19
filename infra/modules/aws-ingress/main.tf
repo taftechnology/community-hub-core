@@ -125,11 +125,17 @@ locals {
   auth_hostname     = "auth.au.${var.zone_name}"
   webhooks_hostname = "webhooks.au.${var.zone_name}"
   ops_hostname      = "ops.au.${var.zone_name}"
-  public_zone_id    = var.create_public_zone ? aws_route53_zone.public[0].zone_id : var.public_zone_id
+  # Community hosts ({slug}.<zone>) and the directory host (the apex), ADR 0041. Both map to the
+  # tenant API, never to ops. Explicit records win over the wildcard.
+  community_hosts = "*.${var.zone_name}"
+  directory_host  = var.zone_name
+  public_zone_id  = var.create_public_zone ? aws_route53_zone.public[0].zone_id : var.public_zone_id
   hostname_to_api_id = var.attach_public_dns ? {
     (local.api_hostname)      = aws_apigatewayv2_api.tenant.id
     (local.auth_hostname)     = aws_apigatewayv2_api.tenant.id
     (local.webhooks_hostname) = aws_apigatewayv2_api.tenant.id
+    (local.community_hosts)   = aws_apigatewayv2_api.tenant.id
+    (local.directory_host)    = aws_apigatewayv2_api.tenant.id
     (local.ops_hostname)      = aws_apigatewayv2_api.ops.id
   } : {}
 
@@ -340,7 +346,15 @@ resource "aws_acm_certificate" "this" {
     local.auth_hostname,
     local.webhooks_hostname,
     local.ops_hostname,
+    local.community_hosts,
+    local.directory_host,
   ]
+
+  # Adding names replaces the certificate. The custom domains must move to the new one before the
+  # old one is deleted, or ACM refuses the delete.
+  lifecycle {
+    create_before_destroy = true
+  }
 
   tags = {
     environment = var.environment
@@ -354,7 +368,7 @@ resource "aws_route53_record" "validation" {
       name  = option.resource_record_name
       type  = option.resource_record_type
       value = option.resource_record_value
-    }
+    } if !startswith(option.domain_name, "*.") # the wildcard shares the apex's record
   } : {}
 
   zone_id = local.public_zone_id
@@ -489,6 +503,7 @@ resource "aws_ecs_task_definition" "this" {
           { name = "AUTH_HOSTNAME", value = local.auth_hostname },
           { name = "WEBHOOKS_HOSTNAME", value = local.webhooks_hostname },
           { name = "OPS_HOSTNAME", value = local.ops_hostname },
+          { name = "COMMUNITY_HOST_ZONE", value = var.zone_name },
           { name = "APP_SECRET_ARN", value = var.app_secret_arn },
           { name = "IDENTITY_SECRET_ARN", value = var.identity_secret_arn },
           { name = "PLATFORM_SECRET_ARN", value = var.platform_secret_arn },

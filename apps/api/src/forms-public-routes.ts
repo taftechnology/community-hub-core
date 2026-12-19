@@ -224,114 +224,33 @@ export function formsPublicRoutes(deps: FormsPublicDeps): GateRoute[] {
       if (refusal !== null) {
         return done(refusal);
       }
-      // 7: the target, with the same steps whatever is wrong.
-      const target = await resolvePublicTarget<ActiveForm>(targetDeps, {
+      // 7 to 13: the shared submit, which owns the target, the limiter, the answers and the save.
+      const result = await submitPublicForm(deps, {
         communityId: body.community,
+        formSlug: body.form,
         origin: originValue,
-        entitlement: FORMS_ENTITLEMENT,
-        find: (tx) => findActiveFormIn(tx, body.form),
+        limiterKey: config.key,
+        address: config.address,
+        version: body.version,
+        token: body.token,
+        under18,
+        answers: body.answers,
       });
-      // 8: the limiter, only when a community was found, whatever else was wrong.
-      if (target.scope !== null) {
-        const scope = target.scope;
-        const within = await deps.checkout("app", (sql) =>
-          deps
-            .ports(sql)
-            .limiter.hit(
-              scope,
-              FORMS_LIMITS.submit,
-              limiterHash(config.key, body.community, config.address),
-            ),
-        );
-        if (!within) {
-          return done(rateLimited());
-        }
-      }
-      if (!target.ok) {
-        return done(notFound());
-      }
       const cors = publicCors(originValue);
-      const { scope } = target;
-      const form = target.target;
-      // 9: the version the visitor saw.
-      if (body.version !== form.version.number) {
-        return done(jsonAnswer(409, { error: "form_changed" }, cors));
-      }
-      // 10: the answers, against that version.
-      let checked;
-      try {
-        checked = (deps.validate ?? validateSubmission)(
-          form.version.definition,
-          { under18, answers: body.answers },
-          deps.now(),
-        );
-      } catch (error) {
-        if (error instanceof FormsError && error.code === "invalid_answers") {
+      switch (result.kind) {
+        case "rate_limited":
+          return done(rateLimited());
+        case "not_found":
+          return done(notFound());
+        case "form_changed":
+          return done(jsonAnswer(409, { error: "form_changed" }, cors));
+        case "invalid_answers":
           return done(
-            jsonAnswer(422, { error: "invalid_answers", fields: [...error.fields] }, cors),
+            jsonAnswer(422, { error: "invalid_answers", fields: [...result.fields] }, cors),
           );
-        }
-        throw error;
+        default:
+          return done(jsonAnswer(201, { reference: result.reference }, cors));
       }
-      // 11: one transaction, one open of the community keys.
-      const phone =
-        checked.mapped.phone === undefined ? undefined : strippedPhone(checked.mapped.phone);
-      const stored = await deps.checkout("app", (sql) =>
-        withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, async (tx) => {
-          const session = await deps.sealer.openOrCreate(tx);
-          // The contact indexes are made for an adult only, from the same session: no extra KMS call.
-          const contactIndexes = checked.isChild
-            ? { emailBidx: null, phoneBidx: null }
-            : await session.contactIndexes({
-                email: checked.mapped.email ?? null,
-                phone: phone ?? null,
-              });
-          const inserted = await deps.ports(sql).submissions.insertIn(tx, session, {
-            formId: form.formId,
-            versionId: form.version.id,
-            token: body.token,
-            isChild: checked.isChild,
-            confidential: checked.confidential,
-            restricted: checked.restricted,
-            childAnswers: checked.childAnswers,
-            email: checked.mapped.email,
-            phone,
-          });
-          return { inserted, contactIndexes };
-        }),
-      );
-      // 12: the answer, with nothing after the commit awaited.
-      const answer = jsonAnswer(201, { reference: stored.inserted.reference }, cors);
-      // 13: contact saving, then mail, after the answer and only for a new submission.
-      if (!stored.inserted.replay) {
-        const job = {
-          scope,
-          submissionId: stored.inserted.id,
-          formId: form.formId,
-          formTitle: form.title,
-          isChild: checked.isChild,
-          confirmationTo: confirmationAddress(form, checked),
-        } satisfies FormMailJob;
-        deps.deferred.run(async () => {
-          if (!checked.isChild && form.version.settings.saveContacts) {
-            try {
-              await deps.contact.saveContact({
-                orgId: scope.orgId,
-                communityId: scope.communityId,
-                submissionId: stored.inserted.id,
-                mapped: { ...checked.mapped, ...(phone === undefined ? {} : { phone }) },
-                emailBidx: stored.contactIndexes.emailBidx,
-                phoneBidx: stored.contactIndexes.phoneBidx,
-              });
-            } catch (error) {
-              // A failed contact save changes neither the submission nor the mail that follows.
-              deps.log("forms_contact_failed", { errorClass: errorClassOf(error) });
-            }
-          }
-          await deps.mail(job);
-        });
-      }
-      return done(answer);
     } catch (error) {
       if (error instanceof FormsError && error.code === "unavailable") {
         return done(unavailable());
@@ -357,6 +276,172 @@ export function formsPublicRoutes(deps: FormsPublicDeps): GateRoute[] {
       handle: submit,
     },
   ];
+}
+
+/** What the shared submit decided. The web route and the compatibility router each answer in their own words. */
+export type PublicSubmitResult =
+  | { readonly kind: "created"; readonly reference: string }
+  | { readonly kind: "not_found" }
+  | { readonly kind: "rate_limited" }
+  | { readonly kind: "form_changed" }
+  | { readonly kind: "invalid_answers"; readonly fields: readonly string[] };
+
+export type PublicSubmitInput = {
+  readonly communityId: string;
+  readonly formSlug: string;
+  /** The page's origin, or undefined when the caller sent none (the app). */
+  readonly origin: string | undefined;
+  readonly limiterKey: Uint8Array;
+  readonly address: string;
+  readonly version: number;
+  readonly token: string;
+  /** What the caller says about `under_18`: a boolean, or anything else (judged by the answer check). */
+  readonly under18: unknown;
+  readonly answers: Record<string, unknown>;
+  /** A further limit, counted after the forms submission limit (the app's own). */
+  readonly extraLimit?: {
+    readonly name: string;
+    readonly windowSeconds: number;
+    readonly limit: number;
+  };
+};
+
+/**
+ * Steps 7 to 13 of the public submit, after the caller has done what only it can (the body, the
+ * secrets, the origin's syntax, and Turnstile for a web page). One function, so the web form and the
+ * app go through the same target check, limiter, version check, answer check, child branch (ADR
+ * 0035), sealing, contact save and mails. A failure that is not one of the results is thrown.
+ */
+export async function submitPublicForm(
+  deps: Pick<
+    FormsPublicDeps,
+    | "checkout"
+    | "now"
+    | "guardLog"
+    | "tracer"
+    | "ports"
+    | "sealer"
+    | "contact"
+    | "mail"
+    | "deferred"
+    | "log"
+    | "validate"
+  >,
+  input: PublicSubmitInput,
+): Promise<PublicSubmitResult> {
+  const targetDeps = {
+    checkout: deps.checkout,
+    now: deps.now,
+    ...(deps.guardLog === undefined ? {} : { guardLog: deps.guardLog }),
+    ...(deps.tracer === undefined ? {} : { tracer: deps.tracer }),
+  };
+  // 7: the target, with the same steps whatever is wrong.
+  const target = await resolvePublicTarget<ActiveForm>(targetDeps, {
+    communityId: input.communityId,
+    origin: input.origin,
+    entitlement: FORMS_ENTITLEMENT,
+    find: (tx) => findActiveFormIn(tx, input.formSlug),
+  });
+  // 8: the limiter, only when a community was found, whatever else was wrong.
+  if (target.scope !== null) {
+    const scope = target.scope;
+    const hash = limiterHash(input.limiterKey, input.communityId, input.address);
+    const within = await deps.checkout("app", (sql) =>
+      deps.ports(sql).limiter.hit(scope, FORMS_LIMITS.submit, hash),
+    );
+    if (!within) {
+      return { kind: "rate_limited" };
+    }
+    if (input.extraLimit !== undefined) {
+      const extra = input.extraLimit;
+      const withinExtra = await deps.checkout("app", (sql) =>
+        deps.ports(sql).limiter.hit(scope, extra, hash),
+      );
+      if (!withinExtra) {
+        return { kind: "rate_limited" };
+      }
+    }
+  }
+  if (!target.ok) {
+    return { kind: "not_found" };
+  }
+  const { scope } = target;
+  const form = target.target;
+  // 9: the version the visitor saw.
+  if (input.version !== form.version.number) {
+    return { kind: "form_changed" };
+  }
+  // 10: the answers, against that version.
+  let checked;
+  try {
+    checked = (deps.validate ?? validateSubmission)(
+      form.version.definition,
+      { under18: input.under18, answers: input.answers },
+      deps.now(),
+    );
+  } catch (error) {
+    if (error instanceof FormsError && error.code === "invalid_answers") {
+      return { kind: "invalid_answers", fields: error.fields };
+    }
+    throw error;
+  }
+  // 11: one transaction, one open of the community keys.
+  const phone =
+    checked.mapped.phone === undefined ? undefined : strippedPhone(checked.mapped.phone);
+  const stored = await deps.checkout("app", (sql) =>
+    withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, async (tx) => {
+      const session = await deps.sealer.openOrCreate(tx);
+      // The contact indexes are made for an adult only, from the same session: no extra KMS call.
+      const contactIndexes = checked.isChild
+        ? { emailBidx: null, phoneBidx: null }
+        : await session.contactIndexes({
+            email: checked.mapped.email ?? null,
+            phone: phone ?? null,
+          });
+      const inserted = await deps.ports(sql).submissions.insertIn(tx, session, {
+        formId: form.formId,
+        versionId: form.version.id,
+        token: input.token,
+        isChild: checked.isChild,
+        confidential: checked.confidential,
+        restricted: checked.restricted,
+        childAnswers: checked.childAnswers,
+        email: checked.mapped.email,
+        phone,
+      });
+      return { inserted, contactIndexes };
+    }),
+  );
+  // 12 and 13: contact saving, then mail, after the answer and only for a new submission.
+  if (!stored.inserted.replay) {
+    const job = {
+      scope,
+      submissionId: stored.inserted.id,
+      formId: form.formId,
+      formTitle: form.title,
+      isChild: checked.isChild,
+      confirmationTo: confirmationAddress(form, checked),
+    } satisfies FormMailJob;
+    deps.deferred.run(async () => {
+      if (!checked.isChild && form.version.settings.saveContacts) {
+        try {
+          await deps.contact.saveContact({
+            orgId: scope.orgId,
+            communityId: scope.communityId,
+            submissionId: stored.inserted.id,
+            mapped: { ...checked.mapped, ...(phone === undefined ? {} : { phone }) },
+            emailBidx: stored.contactIndexes.emailBidx,
+            phoneBidx: stored.contactIndexes.phoneBidx,
+          });
+        } catch (error) {
+          // A failed contact save changes neither the submission nor the mail that follows.
+          deps.log("forms_contact_failed", { errorClass: errorClassOf(error) });
+        }
+      }
+      await deps.mail(job);
+    });
+  }
+  return { kind: "created", reference: stored.inserted.reference };
 }
 
 /** The address typed in the form's chosen confirmation field, for an adult; otherwise nothing. */

@@ -1114,11 +1114,12 @@ run "prod_image_set" {
 
   assert {
     condition = (
-      length(module.ingress.service_environment) == 26 &&
+      length(module.ingress.service_environment) == 27 &&
+      contains(keys(module.ingress.service_environment), "COMMUNITY_HOST_ZONE") &&
       !contains(keys(module.ingress.service_environment), "MAIL_FROM_ADDRESS") &&
       !contains(keys(module.ingress.service_environment), "SES_CONFIGURATION_SET")
     )
-    error_message = "prod service environment has 26 entries and neither mail variable"
+    error_message = "prod service environment has 27 entries, including COMMUNITY_HOST_ZONE, and neither mail variable"
   }
 
   assert {

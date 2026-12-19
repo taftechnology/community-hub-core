@@ -486,6 +486,26 @@ export function identityTables(identity: PgSchema) {
     ],
   );
 
+  // The App Store review account (spec 2026-12-17-mobile-compat-router): one row per mobile
+  // app, bound to one demo community. It holds the address index and an HMAC of the fixed code,
+  // never a clear value. The identity role may not delete from it.
+  const reviewAccounts = identity.table(
+    "review_accounts",
+    {
+      appKey: text("app_key").primaryKey(),
+      communityId: uuid("community_id").notNull(),
+      emailBidx: bytea("email_bidx").notNull(),
+      codeHash: bytea("code_hash").notNull(),
+      enabled: boolean("enabled").notNull(),
+      updatedAt: tz("updated_at").notNull(),
+    },
+    (t) => [
+      check("review_accounts_app_key", sql`${t.appKey} ~ '^[a-z0-9-]{3,40}$'`),
+      check("review_accounts_email_bidx_len", sql`octet_length(${t.emailBidx}) = 32`),
+      check("review_accounts_code_hash_len", sql`octet_length(${t.codeHash}) = 32`),
+    ],
+  );
+
   return {
     users,
     identityKeys,
@@ -504,5 +524,6 @@ export function identityTables(identity: PgSchema) {
     supportHandoffs,
     sessionEvents,
     emailChanges,
+    reviewAccounts,
   };
 }

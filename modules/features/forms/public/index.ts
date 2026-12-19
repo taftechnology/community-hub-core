@@ -36,6 +36,7 @@ export {
   createFormsRepository,
   ensureSystemFormIn,
   findActiveFormIn,
+  findActiveFormByKeyIn,
   listPublishedFormsIn,
   remapKeys,
   EVENT_RSVP_DEFINITION,

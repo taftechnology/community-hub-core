@@ -42,6 +42,12 @@ export type StartMemberSignInInput = {
   eligible: boolean;
   siteTitle: string;
   now: Date;
+  /**
+   * The HMAC of a fixed code, for the App Store review account (review-account.ts). When it is
+   * given, the challenge stores it in place of a random code's hash and nothing is sent. The tries,
+   * the hourly cap and the lockout are the same.
+   */
+  fixedCodeHash?: Uint8Array;
 };
 
 export type StartMemberSignInResult = {
@@ -69,8 +75,9 @@ export async function startMemberSignIn(
   const { bidx } = await deriveIdentityEmailKeys(sql, kms, keyArn);
   const emailBidx = await emailBlindIndex(bidx, email);
   const windowStart = new Date(input.now.getTime() - HOUR_MS + TEN_MINUTES_MS).toISOString();
-  const code = sixDigits();
-  const codeHash = await hmac(bidx, "identity.otp", new TextEncoder().encode(code));
+  const code = input.fixedCodeHash === undefined ? sixDigits() : null;
+  const codeHash =
+    input.fixedCodeHash ?? (await hmac(bidx, "identity.otp", new TextEncoder().encode(code ?? "")));
   const challengeId = newId();
   const expiresAt = new Date(input.now.getTime() + TEN_MINUTES_MS).toISOString();
   const now = input.now.toISOString();
@@ -113,7 +120,7 @@ export async function startMemberSignIn(
     `;
     return true;
   });
-  if (!stored) {
+  if (!stored || code === null) {
     return { send: null };
   }
   return {

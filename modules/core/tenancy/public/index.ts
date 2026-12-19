@@ -13,6 +13,7 @@ defineAuditAction("tenancy.community.unsuspended");
 defineAuditPurpose("tenancy.community.unsuspended");
 
 export { ImplicitOrganisationError } from "../domain/error.js";
+export { isSlug } from "../domain/slug.js";
 export {
   createImplicitOrganisation,
   findCommunityById,
