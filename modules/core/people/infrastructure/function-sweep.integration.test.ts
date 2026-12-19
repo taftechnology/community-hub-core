@@ -193,7 +193,10 @@ const GROUPS_EXPORTS: Record<string, Entry> = {
   DEFAULT_GROUP_COLOUR: ["covered-by-GS", "a constant tone key; classified in the groups sweep"],
   activeGroupsForPersons: ["covered-by-GS", "takes childView; called under both views in GS"],
   addMember: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
-  addMembers: ["covered-by-GS", "adults only; a child's id is not found; called in GS"],
+  addMembers: [
+    "covered-by-GS",
+    "a child's id is added only for a Community Admin's batch; called in GS",
+  ],
   MAX_MEMBERS_PER_BATCH: ["covered-by-GS", "a constant number; classified in the groups sweep"],
   removeMember: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
   setMemberRole: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
