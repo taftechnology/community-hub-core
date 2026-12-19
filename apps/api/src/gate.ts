@@ -1,4 +1,5 @@
 import { createRequestHandler, type RequestLogFields } from "@community-hub/kernel";
+import { isSlug } from "@community-hub/tenancy";
 
 // The one ops route that takes a large body: a support answer of up to 5,000 characters.
 export const OPS_SUPPORT_ANSWER = "/v1/ops/support/requests/answer";
@@ -24,7 +25,16 @@ export type GateRoute = {
   // Only the App Registry's three public directory reads and the four member routes carry it
   // (`assertRoutes`).
   apiOnly?: true;
+  // A legacy path of the mobile compatibility router (ADR 0041). Served on a community host only,
+  // never on the four regional hostnames. It may carry single-segment `{name}` parameters, which no
+  // other route may.
+  compat?: true;
+  // The POST body limit of a compat route, in bytes. Without it a POST gets the 4,096 byte default.
+  bodyMaxBytes?: number;
 };
+
+/** The largest body a compat route may ask for: the public form submission's limit. */
+export const COMPAT_BODY_MAX_BYTES_CEILING = 65_536;
 
 // The App Registry's public directory (spec 2026-12-16-app-registry). Fixed GET paths with no
 // community in them; the legacy one is the path the installed Parish Hub app already calls.
@@ -119,11 +129,18 @@ export type GateLogFields = {
     | "unknown_hostname"
     | "ops_route_on_other_hostname"
     | "other_route_on_ops_hostname"
-    | "api_only_route_on_other_hostname";
+    | "api_only_route_on_other_hostname"
+    | "compat_route_on_other_hostname"
+    | "other_route_on_community_hostname";
   hostname?: string;
   errorClass?: string;
   errorCode?: string;
 };
+
+// A compat pattern: under /api/, with literal segments and whole-segment `{name}` parameters.
+const COMPAT_PATTERN = /^\/api(?:\/(?:[A-Za-z0-9._-]+|\{[a-z_]{1,20}\}))+$/;
+// What a path parameter may be: a card key or a form slug, never personal data.
+const PARAM_VALUE = /^[A-Za-z0-9._~-]{1,128}$/;
 
 const LOOPBACK = new Set(["127.0.0.1", "::1", "::ffff:127.0.0.1"]);
 const GATEWAY_REQUEST_ID = /^[A-Za-z0-9+/=_-]{1,128}$/;
@@ -196,9 +213,34 @@ export function assertRoutes(routes: readonly GateRoute[]): void {
     ) {
       throw new RoutesRejected();
     }
-    if (
+    if (route.compat !== undefined) {
+      if (
+        route.compat !== true ||
+        route.surface !== "tenant" ||
+        route.billing !== "exempt" ||
+        route.apiOnly !== undefined ||
+        route.largeBody !== undefined ||
+        route.static !== undefined ||
+        !(route.method === "GET" || route.method === "POST" || route.method === "DELETE") ||
+        !COMPAT_PATTERN.test(route.pattern)
+      ) {
+        throw new RoutesRejected();
+      }
+    } else if (
       route.pattern.includes("{") &&
       !(route.method === "GET" && route.pattern === PUBLIC_CHECKOUT_READ)
+    ) {
+      throw new RoutesRejected();
+    }
+    if (
+      route.bodyMaxBytes !== undefined &&
+      !(
+        route.compat === true &&
+        route.method === "POST" &&
+        Number.isInteger(route.bodyMaxBytes) &&
+        route.bodyMaxBytes > 0 &&
+        route.bodyMaxBytes <= COMPAT_BODY_MAX_BYTES_CEILING
+      )
     ) {
       throw new RoutesRejected();
     }
@@ -253,6 +295,62 @@ function wrapOpsResponse(response: Response): Response {
   });
 }
 
+/** Whether a route's pattern matches a path. Parameters are single segments, on compat routes only. */
+function patternMatches(route: GateRoute, pathname: string): boolean {
+  if (route.pattern === pathname) {
+    return true;
+  }
+  if (route.pattern === PUBLIC_CHECKOUT_READ) {
+    return (
+      pathname.startsWith(PUBLIC_CHECKOUT_READ.slice(0, PUBLIC_CHECKOUT_READ.indexOf("{"))) &&
+      !pathname.slice(PUBLIC_CHECKOUT_READ.indexOf("{")).includes("/") &&
+      pathname.length > PUBLIC_CHECKOUT_READ.indexOf("{")
+    );
+  }
+  if (route.compat !== true || !route.pattern.includes("{")) {
+    return false;
+  }
+  const want = route.pattern.split("/");
+  const have = pathname.split("/");
+  if (want.length !== have.length) {
+    return false;
+  }
+  return want.every((part, index) => {
+    const value = have[index] ?? "";
+    return part.startsWith("{") ? PARAM_VALUE.test(value) : part === value;
+  });
+}
+
+/** The route for a method and a path, or undefined. The gate and the server both use it. */
+export function matchRoute(
+  routes: readonly GateRoute[],
+  method: string,
+  pathname: string,
+): GateRoute | undefined {
+  return routes.find((route) => route.method === method && patternMatches(route, pathname));
+}
+
+type HostClass = "api" | "auth" | "webhooks" | "ops" | "community" | "directory";
+
+/**
+ * A community host is exactly one DNS label in front of the zone, and the label is a valid,
+ * unreserved community slug. Multi-label names such as `au.api.<zone>` are never community hosts.
+ */
+export function isCommunityHost(host: string, zone: string): boolean {
+  const suffix = `.${zone.toLowerCase()}`;
+  const lower = host.toLowerCase();
+  if (!lower.endsWith(suffix)) {
+    return false;
+  }
+  const label = lower.slice(0, lower.length - suffix.length);
+  return !label.includes(".") && isSlug(label);
+}
+
+/** The directory host is the zone's apex. */
+export function isDirectoryHost(host: string, zone: string): boolean {
+  return host.toLowerCase() === zone.toLowerCase();
+}
+
 function knownHostnames(hostnames: Hostnames): {
   api: string;
   auth: string;
@@ -301,23 +399,30 @@ function notFound(): Response {
 export function createGate(options: {
   hostnames: Hostnames;
   routes: readonly GateRoute[];
+  // The zone community hosts and the directory host sit under (`COMMUNITY_HOST_ZONE`). Unset, the
+  // gate has neither class.
+  communityHostZone?: string;
   info: (message: string, fields: GateLogFields) => void;
 }): (input: { request: Request; remoteAddress: string }) => Promise<Response> {
   assertRoutes(options.routes);
   const known = knownHostnames(options.hostnames);
-  const knownValues = new Set([known.api, known.auth, known.webhooks, known.ops]);
+
+  const zone = options.communityHostZone?.toLowerCase();
+
+  function hostClass(header: string): HostClass | undefined {
+    if (header === known.api) return "api";
+    if (header === known.auth) return "auth";
+    if (header === known.webhooks) return "webhooks";
+    if (header === known.ops) return "ops";
+    if (zone !== undefined) {
+      if (isDirectoryHost(header, zone)) return "directory";
+      if (isCommunityHost(header, zone)) return "community";
+    }
+    return undefined;
+  }
 
   function match(request: Request): GateRoute | undefined {
-    const pathname = new URL(request.url).pathname;
-    return options.routes.find(
-      (route) =>
-        route.method === request.method &&
-        (route.pattern === pathname ||
-          (route.pattern === PUBLIC_CHECKOUT_READ &&
-            pathname.startsWith(PUBLIC_CHECKOUT_READ.slice(0, PUBLIC_CHECKOUT_READ.indexOf("{"))) &&
-            !pathname.slice(PUBLIC_CHECKOUT_READ.indexOf("{")).includes("/") &&
-            pathname.length > PUBLIC_CHECKOUT_READ.indexOf("{"))),
-    );
+    return matchRoute(options.routes, request.method, new URL(request.url).pathname);
   }
 
   const kernel = createRequestHandler(
@@ -352,12 +457,30 @@ export function createGate(options: {
       if (!loopbackHealth) {
         reason = "missing_hostname_header";
       }
-    } else if (!knownValues.has(header)) {
+    } else if (hostClass(header) === undefined) {
       reason = "unknown_hostname";
+    } else if (hostClass(header) === "community" && matched?.compat !== true) {
+      // A community host serves the compat routes and nothing else.
+      reason = "other_route_on_community_hostname";
+      hostname = "community";
+    } else if (
+      hostClass(header) === "directory" &&
+      !(matched?.method === "GET" && matched.pattern === APP_DIRECTORY_LEGACY)
+    ) {
+      // The directory host serves the legacy directory path and nothing else.
+      reason = "other_route_on_community_hostname";
+      hostname = "directory";
+    } else if (matched?.compat === true && hostClass(header) !== "community") {
+      reason = "compat_route_on_other_hostname";
+      hostname = hostClass(header);
     } else if (matched?.surface === "ops" && header !== known.ops) {
       reason = "ops_route_on_other_hostname";
       hostname = header;
-    } else if (matched?.apiOnly === true && header !== known.api) {
+    } else if (
+      matched?.apiOnly === true &&
+      header !== known.api &&
+      hostClass(header) !== "directory"
+    ) {
       reason = "api_only_route_on_other_hostname";
       hostname = header;
     } else if (header === known.ops && matched?.surface === "tenant") {

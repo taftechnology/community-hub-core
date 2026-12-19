@@ -81,6 +81,40 @@ describe("readServiceEnv", () => {
     expect(readServiceEnv(shared, pem)).toEqual({ ok: false });
   });
 
+  describe("COMMUNITY_HOST_ZONE", () => {
+    it("is optional and left out when unset", () => {
+      const read = readServiceEnv(complete(), pem);
+      expect(read.ok).toBe(true);
+      if (read.ok) {
+        expect("COMMUNITY_HOST_ZONE" in read.env).toBe(false);
+      }
+    });
+
+    it("accepts a lowercase multi-label zone", () => {
+      const read = readServiceEnv({ ...complete(), COMMUNITY_HOST_ZONE: "example.test" }, pem);
+      expect(read.ok).toBe(true);
+      if (read.ok) {
+        expect(read.env.COMMUNITY_HOST_ZONE).toBe("example.test");
+      }
+    });
+
+    it.each([
+      "Example.test",
+      "localhost",
+      "-example.test",
+      "example.test.",
+      "https://example.test",
+      "exa mple.test",
+      "*.example.test",
+      "au.api.example.test",
+      "ops.au.example.test",
+    ])("refuses %s", (zone) => {
+      expect(readServiceEnv({ ...complete(), COMMUNITY_HOST_ZONE: zone }, pem)).toEqual({
+        ok: false,
+      });
+    });
+  });
+
   describe("mail variables (MAIL_FROM_ADDRESS and SES_CONFIGURATION_SET)", () => {
     it("accepts when neither mail variable is set, returning env without the keys", () => {
       const read = readServiceEnv(complete(), pem);

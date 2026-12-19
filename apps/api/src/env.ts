@@ -38,6 +38,12 @@ export type ServiceEnv = {
   AUTH_HOSTNAME: string;
   WEBHOOKS_HOSTNAME: string;
   OPS_HOSTNAME: string;
+  /**
+   * The zone the community hosts (`{slug}.<zone>`) and the directory host (the apex) sit under, such
+   * as `communityhub.one` (ADR 0041). Optional: without it the gate has neither host class, so a
+   * deploy that runs before the infrastructure change is safe.
+   */
+  COMMUNITY_HOST_ZONE?: string;
   PGHOST: string;
   PGDATABASE: string;
   PGUSER_APP: string;
@@ -157,6 +163,8 @@ function isValidPublicBaseUrl(value: string): boolean {
 }
 
 const HOSTNAME = /^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$/;
+// A zone has at least two labels, each a lowercase letter-digit-hyphen label.
+const ZONE = /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/;
 
 function isValidAdminOrigin(origin: string): boolean {
   if (!origin.startsWith("https://")) {
@@ -309,12 +317,18 @@ export function readServiceEnv(
     };
   }
 
+  const communityHostZone = text(source, "COMMUNITY_HOST_ZONE");
+  if (communityHostZone !== undefined && !ZONE.test(communityHostZone)) {
+    return { ok: false };
+  }
+
   const hostnames = [
     values.API_HOSTNAME,
     values.AUTH_HOSTNAME,
     values.WEBHOOKS_HOSTNAME,
     values.OPS_HOSTNAME,
     ...(adminOrigin !== undefined ? [new URL(adminOrigin).hostname] : []),
+    ...(communityHostZone !== undefined ? [communityHostZone] : []),
   ].map((hostname) => (hostname ?? "").toLowerCase());
   if (new Set(hostnames).size !== hostnames.length) {
     return { ok: false };
@@ -352,6 +366,10 @@ export function readServiceEnv(
     SUPPORT_REQUESTS_ENABLED: text(source, "SUPPORT_REQUESTS_ENABLED") === "true",
     FORM_MAIL_ENABLED: text(source, "FORM_MAIL_ENABLED") === "true",
   };
+
+  if (communityHostZone !== undefined) {
+    env.COMMUNITY_HOST_ZONE = communityHostZone;
+  }
 
   const publicRateLimitKey = decodePublicRateLimitKey(text(source, "PUBLIC_RATE_LIMIT_KEY"));
   if (publicRateLimitKey !== undefined) {
