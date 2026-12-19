@@ -230,7 +230,7 @@ export interface RsvpListRow {
   readonly source: RsvpSource;
 }
 
-export type RsvpSource = "staff" | "public";
+export type RsvpSource = "staff" | "public" | "member";
 
 export interface RsvpStats {
   readonly total: number;
@@ -902,7 +902,7 @@ interface NewRsvpRow {
   readonly personId: string;
   readonly status: RsvpStatus;
   readonly source: RsvpSource;
-  /** Null exactly when `source` is "public" (the pair CHECK on the table). */
+  /** Null exactly when `source` is "public" or "member" (the pair CHECK on the table). */
   readonly addedByUserId: string | null;
   readonly at: Date;
 }
@@ -999,6 +999,8 @@ export type PublicRsvpContact =
 export interface AddPublicRsvpInput {
   /** Read with `forUpdate: true` in this transaction, so the lock is held. */
   readonly event: OpenEvent;
+  /** Who the RSVP came from: the website, or a signed-in member of the app. */
+  readonly source: "public" | "member";
   readonly status: RsvpStatus;
   readonly rsvpLimit: number;
   readonly now: Date;
@@ -1043,7 +1045,7 @@ export async function publicRsvpHasRoomIn(
 
 /**
  * The public add, in the public order: capacity and the RSVP limit, then the contact callback,
- * then the duplicate check, then the insert (`source = 'public'`, no adding user). The staff add
+ * then the duplicate check, then the insert (`source` as given, no adding user). The staff add
  * answers a duplicate before capacity; this one does not, so a full event answers every visitor
  * the same. A declined status takes no seat. Only one writer holds the event lock at a time.
  *
@@ -1095,7 +1097,7 @@ export async function addPublicRsvpIn(
     eventId: event.id,
     personId,
     status: input.status,
-    source: "public",
+    source: input.source,
     addedByUserId: null,
     at: input.now,
   });
@@ -1106,11 +1108,198 @@ export async function addPublicRsvpIn(
     personId,
     eventId: event.id,
     action: "added",
-    source: "public",
+    source: input.source,
     actorUserId: null,
     now: input.now,
   });
   return { kind: "added", rsvpId: insertedId, personId };
+}
+
+export interface SetMemberRsvpInput {
+  /** Read with `forUpdate: true` in this transaction, so the lock is held. */
+  readonly event: OpenEvent;
+  /** The signed-in member's own contact, from the member session. */
+  readonly personId: string;
+  readonly status: RsvpStatus;
+  readonly rsvpLimit: number;
+  readonly now: Date;
+  readonly people: EventRsvpPeoplePort;
+  /** Returns the member's own `personId`; used when the member has no RSVP yet. */
+  readonly contact: (tx: AppTransaction) => Promise<PublicRsvpContact>;
+}
+
+export type SetMemberRsvpResult =
+  | { readonly kind: "added" }
+  | { readonly kind: "changed" }
+  | { readonly kind: "unchanged" }
+  | { readonly kind: "full" };
+
+/**
+ * Sets a signed-in member's RSVP status for an open event.
+ * - No RSVP yet: it is added through `addPublicRsvpIn` with source `member` (the RSVP limit and
+ *   capacity apply).
+ * - An RSVP in the same status: nothing is written.
+ * - Declined to a seat-taking status: capacity only (the limit counts rows, and a change adds none).
+ * - Any other move: only `status` changes. The source and adding user never change.
+ * A change writes a `changed` Activity Logs line with source `member`. The caller holds the event
+ * row lock (`event` read with `forUpdate: true` in this transaction), which serialises every
+ * writer that adds a row or takes a seat.
+ */
+export async function setMemberRsvpStatusIn(
+  tx: AppTransaction,
+  scope: EventScope,
+  input: SetMemberRsvpInput,
+): Promise<SetMemberRsvpResult> {
+  assertScope(scope);
+  if (!inList(RSVP_STATUSES, input.status)) {
+    throw new EventsError("invalid_input");
+  }
+  assertId(input.personId);
+  const personId = input.personId.toLowerCase();
+  const { event } = input;
+  const rows = await tx<{ id: string; status: RsvpStatus }[]>`
+    select id, status
+    from app.event_rsvps
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and event_id = ${event.id}::uuid
+      and person_id = ${personId}::uuid
+  `;
+  const existing = rows[0];
+  if (existing === undefined) {
+    const added = await addPublicRsvpIn(tx, scope, {
+      event,
+      source: "member",
+      status: input.status,
+      rsvpLimit: input.rsvpLimit,
+      now: input.now,
+      people: input.people,
+      contact: input.contact,
+    });
+    switch (added.kind) {
+      case "added":
+        return { kind: "added" };
+      case "full":
+        return { kind: "full" };
+      default:
+        // `repeat` cannot happen under the event lock; `none` cannot happen with a person.
+        return { kind: "unchanged" };
+    }
+  }
+  if (existing.status === input.status) {
+    return { kind: "unchanged" };
+  }
+  if (!(await input.people.isVisibleAdult(tx, personId))) {
+    throw new EventsError("not_found");
+  }
+  if (existing.status === "declined") {
+    const { seatsTaken } = await readEventRsvpStats(tx, scope, event.id, event.capacity);
+    if (wouldExceedCapacity(event.capacity, seatsTaken, input.status)) {
+      return { kind: "full" };
+    }
+  }
+  await tx`
+    update app.event_rsvps
+    set status = ${input.status}
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and id = ${existing.id}::uuid
+  `;
+  await input.people.recordRsvpActivity(tx, {
+    personId,
+    eventId: event.id,
+    action: "changed",
+    source: "member",
+    actorUserId: null,
+    now: input.now,
+  });
+  return { kind: "changed" };
+}
+
+export interface MemberRsvpListRow {
+  readonly id: string;
+  readonly eventId: string;
+  readonly eventTitle: string;
+  readonly status: RsvpStatus;
+  readonly createdAt: Date;
+}
+
+/**
+ * The member's own RSVPs to published events (`publish_at` reached), newest first. Only rows of
+ * `personId` are read, so no other person's RSVP (a minor's included) can appear.
+ */
+export async function listMemberRsvpsIn(
+  tx: AppTransaction,
+  scope: EventScope,
+  input: { readonly personId: string; readonly now: Date; readonly limit: number },
+): Promise<MemberRsvpListRow[]> {
+  assertScope(scope);
+  assertId(input.personId);
+  const rows = await tx<
+    { id: string; event_id: string; title: string; status: RsvpStatus; created_at: Date }[]
+  >`
+    select r.id, r.event_id, e.title, r.status, r.created_at
+    from app.event_rsvps r
+    join app.events e
+      on e.org_id = r.org_id and e.community_id = r.community_id and e.id = r.event_id
+    where r.org_id = ${scope.orgId}::uuid
+      and r.community_id = ${scope.communityId}::uuid
+      and r.person_id = ${input.personId}::uuid
+      and e.status = 'published'
+      and e.publish_at <= ${input.now}
+    order by r.created_at desc, r.id desc
+    limit ${input.limit}
+  `;
+  return rows.map((row) => ({
+    id: row.id,
+    eventId: row.event_id,
+    eventTitle: row.title,
+    status: row.status,
+    createdAt: row.created_at,
+  }));
+}
+
+/** The member's own RSVP to one event (any event state), or null. */
+export async function readMemberRsvpIn(
+  tx: AppTransaction,
+  scope: EventScope,
+  input: { readonly personId: string; readonly eventId: string },
+): Promise<{ readonly id: string; readonly status: RsvpStatus } | null> {
+  assertScope(scope);
+  assertId(input.personId);
+  assertId(input.eventId);
+  const rows = await tx<{ id: string; status: RsvpStatus }[]>`
+    select id, status
+    from app.event_rsvps
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and event_id = ${input.eventId}::uuid
+      and person_id = ${input.personId}::uuid
+  `;
+  return rows[0] ?? null;
+}
+
+/**
+ * The event's id when it is published and `publish_at` has been reached, else null. Its dates and
+ * `require_rsvp` do not matter, so an ended event still answers.
+ */
+export async function readPublishedEventIn(
+  tx: AppTransaction,
+  scope: EventScope,
+  input: { readonly eventId: string; readonly now: Date },
+): Promise<string | null> {
+  assertScope(scope);
+  assertId(input.eventId);
+  const rows = await tx<{ id: string }[]>`
+    select id
+    from app.events
+    where org_id = ${scope.orgId}::uuid
+      and community_id = ${scope.communityId}::uuid
+      and id = ${input.eventId}::uuid
+      and status = 'published'
+      and publish_at <= ${input.now}
+  `;
+  return rows[0]?.id ?? null;
 }
 
 /**

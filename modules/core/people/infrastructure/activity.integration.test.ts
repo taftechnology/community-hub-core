@@ -369,6 +369,45 @@ describe("recordPersonActivity", () => {
     });
   });
 
+  it("pin 37b: event_rsvp accepts the changed action and the member source", async () => {
+    const scope = await newScope();
+    await inScope(scope, async (tx) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: null,
+        actorUserId: null,
+      });
+      const adult = await adultIn(tx, household.householdId, null);
+      const eventId = newId();
+      const lines = [
+        { eventId, action: "added", source: "member" },
+        { eventId, action: "changed", source: "member" },
+        { eventId, action: "removed", source: "member" },
+      ] as const;
+      for (const [index, detail] of lines.entries()) {
+        const written = await recordPersonActivity(tx, {
+          personId: adult,
+          kind: "event_rsvp",
+          actorUserId: null,
+          now: new Date(NOW.getTime() + index * 1000),
+          detail,
+        });
+        expect(written).toBe(true);
+      }
+      expect((await rowsOf(tx, adult, "event_rsvp")).map((row) => row.detail)).toEqual([...lines]);
+      const refused = await refusal(() =>
+        recordPersonActivity(tx, {
+          personId: adult,
+          kind: "event_rsvp",
+          actorUserId: null,
+          now: NOW,
+          detail: { eventId, action: "changed", source: "app" } as never,
+        }),
+      );
+      expect(refused).toBe("invalid_input");
+    });
+  });
+
   it("pin 7: no row of a new kind is written for a minor", async () => {
     const scope = await newScope();
     await inScope(scope, async (tx) => {
