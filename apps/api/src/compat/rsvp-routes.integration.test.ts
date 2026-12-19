@@ -266,6 +266,9 @@ describe("compat RSVP routes, real database", { timeout: 180_000 }, () => {
       { status: "" },
       { status: 3 },
       { status: ["Attending"] },
+      { status: "constructor" },
+      { status: "__proto__" },
+      { status: "toString" },
     ];
     for (const body of bodies) {
       const answer = await rsvp(w, ev, body, m.auth);

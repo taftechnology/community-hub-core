@@ -26,12 +26,12 @@ export const RSVP_DONE_MESSAGE = "RSVP updated successfully";
 export const INVALID_STATUS_MESSAGE = "The selected status is invalid.";
 export const UNAUTHENTICATED_MESSAGE = "Unauthenticated.";
 
-const TITLE_TO_CORE: Readonly<Record<string, RsvpStatus>> = {
-  Attending: "attending",
-  Maybe: "maybe",
-  Pending: "pending",
-  Declined: "declined",
-};
+const TITLE_TO_CORE: ReadonlyMap<string, RsvpStatus> = new Map([
+  ["Attending", "attending"],
+  ["Maybe", "maybe"],
+  ["Pending", "pending"],
+  ["Declined", "declined"],
+]);
 const CORE_TO_TITLE: Readonly<Record<RsvpStatus, string>> = {
   attending: "Attending",
   maybe: "Maybe",
@@ -64,7 +64,7 @@ export function rsvpSpecs(handlers: MemberHandlers): CompatSpec[] {
     const given = body?.status;
     // Only the four Title-case words count. Anything else goes to the handler as a status it
     // refuses, after the session check, so a bad status never answers before a 401.
-    const status = typeof given === "string" ? (TITLE_TO_CORE[given] ?? "?") : "?";
+    const status = typeof given === "string" ? (TITLE_TO_CORE.get(given) ?? "?") : "?";
     const result = await handlers.rsvp({
       communityId: community.id,
       accessToken: bearer(request),
