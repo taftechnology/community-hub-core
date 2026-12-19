@@ -1129,7 +1129,7 @@ export interface SetMemberRsvpInput {
 }
 
 export type SetMemberRsvpResult =
-  | { readonly kind: "added" }
+  | { readonly kind: "added"; readonly rsvpId: string }
   | { readonly kind: "changed" }
   | { readonly kind: "unchanged" }
   | { readonly kind: "full" };
@@ -1178,7 +1178,7 @@ export async function setMemberRsvpStatusIn(
     });
     switch (added.kind) {
       case "added":
-        return { kind: "added" };
+        return { kind: "added", rsvpId: added.rsvpId };
       case "full":
         return { kind: "full" };
       default:

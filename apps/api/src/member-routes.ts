@@ -83,7 +83,8 @@ import {
 
 export const MEMBER_ENTITLEMENT = "mobile.listing" as const;
 /** RSVPs and My RSVPs also need the events module, as the website RSVP does. */
-export const MEMBER_RSVP_ENTITLEMENT = "module.engagement" as const;
+export const MEMBER_RSVP_ADDED = "engagement.event.rsvp_added";
+const MEMBER_RSVP_ENTITLEMENT = "module.engagement" as const;
 
 /** Start, verify and delete: per source address and community, a minute. */
 export const MEMBER_AUTH_LIMIT: RateLimitRule = {
@@ -894,6 +895,16 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
             return "unauthenticated" as const;
           }
           throw error;
+        }
+        if (set.kind === "added") {
+          // The same row the website RSVP writes: ids only, no personal data.
+          await appendAuditEvent(tx, {
+            actorKind: "system",
+            actorId: null,
+            action: MEMBER_RSVP_ADDED,
+            purpose: MEMBER_RSVP_ADDED,
+            targetIds: [event.id, set.rsvpId],
+          });
         }
         return set.kind === "full" ? ("full" as const) : ("done" as const);
       });

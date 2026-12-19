@@ -189,7 +189,7 @@ describe("member RSVPs", () => {
   it("adds the first RSVP with source member and an added activity line", async () => {
     const ev = await seedEvent();
     const p = await seedPerson();
-    expect(await setStatus(ev, p, "attending")).toEqual({ kind: "added" });
+    expect(await setStatus(ev, p, "attending")).toEqual({ kind: "added", rsvpId: expect.any(String) });
     expect(await rows(ev)).toEqual([
       { person_id: p, status: "attending", source: "member", added_by_user_id: null },
     ]);
@@ -258,10 +258,10 @@ describe("member RSVPs", () => {
     const ev = await seedEvent({ capacity: 1 });
     const a = await seedPerson();
     const b = await seedPerson();
-    expect(await setStatus(ev, a, "attending")).toEqual({ kind: "added" });
+    expect(await setStatus(ev, a, "attending")).toEqual({ kind: "added", rsvpId: expect.any(String) });
     expect(await setStatus(ev, b, "attending")).toEqual({ kind: "full" });
     expect(await setStatus(ev, a, "declined")).toEqual({ kind: "changed" });
-    expect(await setStatus(ev, b, "attending")).toEqual({ kind: "added" });
+    expect(await setStatus(ev, b, "attending")).toEqual({ kind: "added", rsvpId: expect.any(String) });
   });
 
   it("gives the last seat to exactly one of two racing members", async () => {

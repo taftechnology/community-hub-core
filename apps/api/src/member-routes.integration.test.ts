@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -1073,7 +1074,15 @@ describe("member start, verify and register routes, real database", { timeout: 1
 
   // ---- RSVPs through the handlers (A10d3a) ---------------------------------------------------
 
-  const rsvpHandlers = () => memberHandlers(memberDeps(deferred));
+  // The app route runs inside a request context, which the audit row needs for its request id.
+  const rsvpHandlers = () => {
+    const handlers = memberHandlers(memberDeps(deferred));
+    return {
+      ...handlers,
+      rsvp: (input: Parameters<typeof handlers.rsvp>[0]) =>
+        withRequest({ requestId: randomUUID() }, () => handlers.rsvp(input)),
+    };
+  };
   const day = (offset: number): string =>
     new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
 
@@ -1296,6 +1305,35 @@ describe("member start, verify and register routes, real database", { timeout: 1
       beforeAppCheckout = null;
     }
     expect((await rsvpRows(ev)).map((r) => r.status)).toEqual(["attending"]);
+  });
+
+  it("writes one audit row when an app RSVP adds a row, and none for a status change or a repeat", async () => {
+    const h = rsvpHandlers();
+    const w = await world("rs-audit");
+    const m = await member(w);
+    const ev = await seedOpenEvent(w);
+    const args = (status: string) => ({ ...call(w, m.token), eventId: ev, status });
+    const audit = () =>
+      direct<{ action: string; purpose: string; actor_kind: string; target_ids: string[] }[]>`
+        select action, purpose, actor_kind, target_ids::text[] as target_ids
+        from app.audit_events
+        where org_id = ${w.orgId}::uuid and action = 'engagement.event.rsvp_added'
+      `;
+    expect(await audit()).toEqual([]);
+    expect(await h.rsvp(args("maybe"))).toEqual({ kind: "done" });
+    const [row] = await rsvpRows(ev);
+    expect(await audit()).toEqual([
+      {
+        action: "engagement.event.rsvp_added",
+        purpose: "engagement.event.rsvp_added",
+        actor_kind: "system",
+        target_ids: [ev, expect.any(String)],
+      },
+    ]);
+    expect(row?.source).toBe("member");
+    expect(await h.rsvp(args("attending"))).toEqual({ kind: "done" });
+    expect(await h.rsvp(args("attending"))).toEqual({ kind: "done" });
+    expect(await audit()).toHaveLength(1);
   });
 
   it("counts the RSVP limit per account, so a second member at the same address is not limited", async () => {
