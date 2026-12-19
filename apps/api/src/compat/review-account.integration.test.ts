@@ -128,6 +128,30 @@ describe("review account through the compat router, real database", { timeout: 1
     expect(again.json).toMatchObject({ user: { name: "App Reviewer" } });
   });
 
+  it("never overwrites a visible adult contact that already holds the review address", async () => {
+    const w = await h.world("rvkeep");
+    const reviewer = h.address();
+    const personId = await h.contact(w, { email: reviewer, name: ["Maria", "Santos"] });
+    const snapshot = () =>
+      h.direct<{ id: string; row: string }[]>`
+        select id::text as id, to_jsonb(p)::text as row from app.persons p
+        where community_id = ${w.communityId}::uuid order by id
+      `;
+    const before = await snapshot();
+    expect(before.map((r) => r.id)).toEqual([personId]);
+    await bind(w, reviewer);
+    await sendOtp(w, reviewer);
+    await h.drain();
+    // No second contact, and the existing one is byte for byte as it was.
+    expect(await snapshot()).toEqual(before);
+    const signed = await verify(w, reviewer, FIXED);
+    expect(signed.status).toBe(200);
+    expect(signed.json).toMatchObject({ success: true, user: { name: "Maria Santos" } });
+    expect(await snapshot()).toEqual(before);
+    // The audit row names the existing contact, not a new one.
+    expect((await audits(w))[0]?.target_ids).toEqual([w.communityId, personId]);
+  });
+
   it("sends a normal deletion confirmation to any other address", async () => {
     const w = await h.world("rvo");
     const other = h.address();
