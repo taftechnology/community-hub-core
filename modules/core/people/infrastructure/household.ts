@@ -268,6 +268,9 @@ export async function createHousehold(
 export type HouseholdChildRef = {
   personId: string;
   label: string;
+  // Only on a family's own children list (minors.children): the child's version, which every
+  // child action sends back (spec Version). A guardian link's child reference does not carry it.
+  version?: number;
 };
 
 // How many children a family has, for everyone who may see the family. Under the "admin" view the
@@ -287,7 +290,11 @@ async function readChildren(
 ): Promise<HouseholdChildren> {
   if (childView === "admin") {
     const labelled = await childLabels(tx, [householdId]);
-    const children = labelled.map((child) => ({ personId: child.personId, label: child.label }));
+    const children = labelled.map((child) => ({
+      personId: child.personId,
+      label: child.label,
+      version: child.version,
+    }));
     return { childCount: children.length, children };
   }
   const rows = await tx<{ count: number }[]>`

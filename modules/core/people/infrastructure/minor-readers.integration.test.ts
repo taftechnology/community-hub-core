@@ -986,6 +986,7 @@ describe("child labels", () => {
         personId: corvin,
         householdId: ids.household,
         label: "Child 1",
+        version: 1,
       });
       const tied = [aldous, brisa].sort();
       expect(byPerson.get(tied[0]!)?.label).toBe("Child 2");
@@ -995,6 +996,7 @@ describe("child labels", () => {
         personId: evander,
         householdId: ids.other,
         label: "Child 1",
+        version: 1,
       });
       expect(labels).toHaveLength(4);
     });

@@ -676,7 +676,8 @@ describe("the family label check (O3)", () => {
     expect(await auditCount(scope)).toBe(before);
   });
 
-  it("counts the given name of a hidden child", async () => {
+  // Pin 58 (O2): a hidden child still counts, so a restore is always safe
+  it("pin 58: a hidden child's given name still counts for the label check (O2)", async () => {
     const scope = await newScope();
     const family = await seedFamily(scope, {
       label: null,

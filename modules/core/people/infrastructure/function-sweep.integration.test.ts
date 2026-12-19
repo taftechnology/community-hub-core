@@ -166,6 +166,9 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   hidePerson: ["minor-refused", "a minor is not found"],
   lockPersonForDelete: ["minor-refused", "a minor is not found"],
   restorePerson: ["minor-refused", "a minor is not found"],
+  hideMinor: ["writer", "returns a version and a purge date only; hides a child"],
+  restoreMinor: ["writer", "returns a version only; restores a hidden child"],
+  listDeletedChildren: ["checked", "ids, versions and dates only; never a name or a label"],
   hideHousehold: ["writer", "a household with children is refused; returns a version"],
   restoreHousehold: ["writer", "returns a version only"],
   setHouseholdStatus: ["writer", "returns a status and a version"],
@@ -623,6 +626,7 @@ add("listPersons", true, "minors", (x) =>
     actorUserId: x.actor,
   }),
 );
+add("listDeletedChildren", false, "", (x) => people.listDeletedChildren(x.tx, x.t.householdId));
 add("listDeletedPersons", false, "", (x) =>
   people.listDeletedPersons(x.tx, { actorUserId: x.actor }),
 );
@@ -780,6 +784,12 @@ addForEachChild("hidePerson", false, (x, child) =>
 );
 addForEachChild("lockPersonForDelete", false, (x, child) =>
   people.lockPersonForDelete(x.tx, { personId: child.id, version: 1 }),
+);
+addForEachChild("hideMinor", false, (x, child) =>
+  people.hideMinor(x.tx, { personId: child.id, version: 1, actorUserId: x.actor }),
+);
+addForEachChild("restoreMinor", false, (x, child) =>
+  people.restoreMinor(x.tx, { personId: child.id, version: 1, actorUserId: x.actor }),
 );
 addForEachChild("restorePerson", false, (x, child) =>
   people.restorePerson(x.tx, { personId: child.id, version: 1, actorUserId: x.actor }),
