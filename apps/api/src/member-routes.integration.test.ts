@@ -1269,6 +1269,21 @@ describe("member start, verify and register routes, real database", { timeout: 1
     }
   });
 
+  it("counts the RSVP limit per account, so a second member at the same address is not limited", async () => {
+    const h = rsvpHandlers();
+    const w = await world("rs-rl-two");
+    const first = await member(w);
+    const second = await member(w);
+    const ev = await seedOpenEvent(w);
+    const same = (token: string) => ({ ...call(w, token), eventId: ev, status: "attending" });
+    expect(same(first.token).address).toBe(same(second.token).address);
+    for (let n = 0; n < 20; n += 1) {
+      expect((await h.rsvp(same(first.token))).kind).toBe("done");
+    }
+    expect(await h.rsvp(same(first.token))).toEqual({ kind: "rate_limited" });
+    expect(await h.rsvp(same(second.token))).toEqual({ kind: "done" });
+  });
+
   it("answers not_found for a closed event, one without RSVPs, an unknown id and a non-UUID id", async () => {
     const w = await world("rs-close");
     const m = await member(w);
