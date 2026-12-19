@@ -48,7 +48,9 @@ import { engagementRoutes, type EngagementDeps } from "./engagement-routes.js";
 import { bulletinRoutes, type BulletinRouteDeps } from "./bulletin-routes.js";
 import { communityInfoRoutes, type CommunityInfoRouteDeps } from "./community-info-routes.js";
 import { mobileHomeRoutes, type MobileHomeRouteDeps } from "./mobile-home-routes.js";
-import { memberRoutes, type MemberRouteDeps } from "./member-routes.js";
+import { compatAuthRoutes } from "./compat/auth-routes.js";
+import type { CompatDeps } from "./compat/router.js";
+import { memberHandlers, memberRoutes, type MemberRouteDeps } from "./member-routes.js";
 import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home-public-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
@@ -319,6 +321,8 @@ export type BoundServices = {
   formsPublic: FormsPublicDeps;
   mobileHomePublic: MobileHomePublicDeps;
   member: MemberRouteDeps;
+  /** The mobile compatibility router (ADR 0041). */
+  compat: CompatDeps;
   appDirectory: AppDirectoryRouteDeps;
   eventsPublic: EventsPublicDeps;
   forms: FormsRouteDeps;
@@ -1168,6 +1172,11 @@ export function bindServices(
         }),
       deferred,
     },
+    compat: {
+      checkout: shared.checkout,
+      communityHostZone: env.COMMUNITY_HOST_ZONE,
+      log: shared.log,
+    },
     givingCheckout: {
       checkout: shared.checkout,
       now: shared.now,
@@ -1404,6 +1413,7 @@ export function buildRoutes(
     ...formsPublicRoutes(bound.formsPublic),
     ...mobileHomePublicRoutes(bound.mobileHomePublic),
     ...memberRoutes(bound.member),
+    ...compatAuthRoutes(bound.compat, memberHandlers(bound.member)),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),

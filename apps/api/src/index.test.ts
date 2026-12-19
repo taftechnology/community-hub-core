@@ -930,7 +930,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(297);
+    expect(routes).toHaveLength(305);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1130,6 +1130,14 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/member/auth/verify", "exempt"],
         ["POST /v1/member/register", "exempt"],
         ["POST /v1/member/account/delete", "exempt"],
+        ["POST /api/mobile/auth/send-otp", "exempt"],
+        ["POST /api/v1/mobile/auth/send-otp", "exempt"],
+        ["POST /api/mobile/auth/verify-otp", "exempt"],
+        ["POST /api/v1/mobile/auth/verify-otp", "exempt"],
+        ["POST /api/mobile-app/register", "exempt"],
+        ["POST /api/v1/mobile-app/register", "exempt"],
+        ["DELETE /api/mobile/account", "exempt"],
+        ["DELETE /api/v1/mobile/account", "exempt"],
         ["POST /v1/public/events/rsvps", "exempt"],
         ["GET /v1/apps/info", "exempt"],
         ["GET /v1/apps/communities", "exempt"],

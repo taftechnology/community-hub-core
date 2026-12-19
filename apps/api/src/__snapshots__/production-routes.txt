@@ -168,6 +168,14 @@ POST /v1/member/auth/start tenant exempt
 POST /v1/member/auth/verify tenant exempt
 POST /v1/member/register tenant exempt
 POST /v1/member/account/delete tenant exempt
+POST /api/mobile/auth/send-otp tenant exempt
+POST /api/v1/mobile/auth/send-otp tenant exempt
+POST /api/mobile/auth/verify-otp tenant exempt
+POST /api/v1/mobile/auth/verify-otp tenant exempt
+POST /api/mobile-app/register tenant exempt
+POST /api/v1/mobile-app/register tenant exempt
+DELETE /api/mobile/account tenant exempt
+DELETE /api/v1/mobile/account tenant exempt
 POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt
