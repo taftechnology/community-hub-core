@@ -807,6 +807,35 @@ describe("RSVP report", () => {
       expect(within(rowOf("Web Guest")).getByText("Pending").className).not.toBe(tag.className);
     });
 
+    it("an App tag shows on member rows only, and a member row does not break the list", async () => {
+      await loaded([
+        makeRsvp({ name: "App Guest", source: "member" }),
+        makeRsvp({ name: "Web Guest", source: "public" }),
+        makeRsvp({ name: "Staff Added", source: "staff" }),
+        makeRsvp({ name: "Quiet Guest", status: "declined" }),
+      ]);
+      expect(cell("App Guest", "RSVP status")).toBe("AttendingApp");
+      expect(cell("Web Guest", "RSVP status")).toBe("AttendingWebsite");
+      expect(cell("Staff Added", "RSVP status")).toBe("Attending");
+      expect(within(rowOf("App Guest")).queryByText("Website")).toBeNull();
+      expect(within(rowOf("Web Guest")).queryByText("App")).toBeNull();
+      expect(screen.getAllByText("App")).toHaveLength(1);
+      const tag = within(rowOf("App Guest")).getByText("App");
+      const neutral = within(rowOf("Quiet Guest")).getByText("Declined");
+      expect(tag.className).toBe(neutral.className);
+    });
+
+    it("pin 142: axe finds nothing on the report with an app row, in both themes", async () => {
+      const { container } = await loaded([
+        makeRsvp({ name: "App Guest", source: "member" }),
+        makeRsvp({ name: "Staff Added" }),
+      ]);
+      expect(screen.getByText("App")).toBeTruthy();
+      expect((await axe.run(container)).violations).toEqual([]);
+      document.documentElement.dataset.theme = "dark";
+      expect((await axe.run(container)).violations).toEqual([]);
+    });
+
     it("pin 142: axe finds nothing on the report with a public row, in both themes", async () => {
       const { container } = await loaded([
         makeRsvp({ name: "Web Guest", source: "public" }),
