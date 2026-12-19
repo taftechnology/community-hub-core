@@ -17,7 +17,6 @@ import {
 } from "react";
 
 import { post } from "./api";
-import { readErrorCode } from "./duplicate-deleted";
 
 export type FamilyStatus = "active" | "inactive";
 export type StatusFilter = "" | FamilyStatus | "deleted";
@@ -36,7 +35,10 @@ export type HouseholdItem = {
 export const MESSAGE_CHANGED = "Someone else changed this family. Reload and try again.";
 export const MESSAGE_FAILED = "Unable to save. Try again.";
 const MESSAGE_READ_ONLY = "Read-only until billing is settled";
-const MESSAGE_HAS_CHILDREN = "This family has a child in it, so it can't be deleted.";
+// A refused delete says whether the child it found was hidden; only a Community Admin is told so.
+const MESSAGE_HAS_CHILDREN = "This family has a child.";
+const MESSAGE_HAS_HIDDEN_CHILD =
+  "This family has a child, including a child deleted in the last 30 days.";
 const MESSAGE_NOT_RESTORABLE =
   "This family can't be restored. It may already be restored or deleted permanently.";
 
@@ -47,6 +49,24 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 // A missing or unknown status is read as active, so a newer admin works against an older API.
+// The code of a refused delete, and whether it names a hidden child (sent to a Community Admin only).
+async function readRefusal(
+  response: Response,
+): Promise<{ code: string | null; hiddenChild: boolean }> {
+  try {
+    const data: unknown = await response.json();
+    if (!isRecord(data)) {
+      return { code: null, hiddenChild: false };
+    }
+    return {
+      code: typeof data.code === "string" ? data.code : null,
+      hiddenChild: data.hiddenChild === true,
+    };
+  } catch {
+    return { code: null, hiddenChild: false };
+  }
+}
+
 export function readFamilyStatus(value: unknown): FamilyStatus {
   return value === "inactive" ? "inactive" : "active";
 }
@@ -508,11 +528,15 @@ export function useFamilyDelete(params: DeleteParams) {
         return;
       }
       if (response.status === 409) {
-        const code = await readErrorCode(response);
+        const refusal = await readRefusal(response);
         if (panel.current !== mine) {
           return;
         }
-        setError(code === "household_has_children" ? MESSAGE_HAS_CHILDREN : MESSAGE_CHANGED);
+        if (refusal.code !== "household_has_children") {
+          setError(MESSAGE_CHANGED);
+        } else {
+          setError(refusal.hiddenChild ? MESSAGE_HAS_HIDDEN_CHILD : MESSAGE_HAS_CHILDREN);
+        }
         return;
       }
       if (response.status !== 200) {

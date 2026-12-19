@@ -17,11 +17,20 @@ import {
   Skeleton,
   StatusBadge,
 } from "@community-hub/ui";
-import { type FormEvent, useCallback, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
 
 import { post } from "./api";
 import { useBillingStatus } from "./billing-status";
+import {
+  type ChildAction,
+  ChildActionDialog,
+  type ChildTarget,
+  type DeletedChildItem,
+  DeletedChildrenPanel,
+  LABEL_REFUSED,
+  parseDeletedChildren,
+} from "./child-dialogs";
 import { ChildValue, ChildViewProvider, type StaleReason } from "./child-view";
 import { useCommunity } from "./community";
 import { readAccessToken } from "./directory";
@@ -62,6 +71,8 @@ type AdultMember = {
 type ChildRef = {
   personId: string;
   label: string;
+  // The child's version, for the actions that send it. Absent from an answer that predates it.
+  version?: number | undefined;
 };
 
 // How many children a family has, for everyone who may see the family. A Community Admin also gets
@@ -98,6 +109,8 @@ export type HouseholdDetail = {
   adults: AdultMember[];
   minors?: HouseholdMinors | undefined;
   guardians: GuardianLink[];
+  // Present for a Community Admin only: the children hidden in the last 720 hours.
+  deletedChildren?: DeletedChildItem[] | undefined;
 };
 
 type ViewMode =
@@ -206,7 +219,15 @@ function parseChildRef(value: unknown): ChildRef | null {
   if (!isRecord(value) || typeof value.personId !== "string" || typeof value.label !== "string") {
     return null;
   }
-  return { personId: value.personId, label: value.label };
+  const version =
+    typeof value.version === "number" && Number.isInteger(value.version) && value.version > 0
+      ? value.version
+      : undefined;
+  return {
+    personId: value.personId,
+    label: value.label,
+    ...(version === undefined ? {} : { version }),
+  };
 }
 
 function parseMinors(value: unknown): HouseholdMinors | undefined {
@@ -299,6 +320,10 @@ function parseHouseholdDetail(value: unknown): HouseholdDetail | null {
   if (minors !== undefined) {
     detail.minors = minors;
   }
+  const deletedChildren = parseDeletedChildren(value.deletedChildren);
+  if (deletedChildren !== undefined) {
+    detail.deletedChildren = deletedChildren;
+  }
   return detail;
 }
 
@@ -316,7 +341,6 @@ const initialRights: GuardianRights = {
 // What the guidance under the household name says, on the create form and on the rename form. The
 // service refuses a name that holds a child's given name, and says nothing about which.
 const LABEL_GUIDANCE = "Use the family name. Don't include a child's name.";
-const LABEL_REFUSED = "The household name can't include a child's name. Use the family name.";
 const LABEL_REFUSED_FOR_NEW_CHILD =
   "The household name includes this child's name. Rename the household to the family name only, then add the child.";
 
@@ -347,7 +371,30 @@ export type MinorsSectionProps = {
   // Called when a View finds that the child or the caller's role has changed since the family was
   // read, so the family can be read again.
   onStale?: (reason: StaleReason) => void;
+  // The child actions (Edit, Move, Delete, Restore). They need the Community Admin role only, so
+  // `canManage` plays no part in them; the page passes `hideWrites` while billing or loading holds
+  // the writes back.
+  hideWrites?: boolean;
+  onChildAction?: (action: ChildAction) => void;
+  // Called after a child is restored, and so when the family should be read again.
+  onChildChanged?: () => void;
+  onPaymentRequired?: () => void;
+  // The child dialogs. They sit inside the children's View provider, so they share its scope.
+  childDialogs?: ReactNode;
 };
+
+function childTarget(child: ChildRef, detail: HouseholdDetail): ChildTarget | null {
+  if (child.version === undefined) {
+    return null;
+  }
+  return {
+    householdId: detail.householdId,
+    personId: child.personId,
+    label: child.label,
+    version: child.version,
+    guardianLinkCount: detail.guardians.filter((link) => link.childId === child.personId).length,
+  };
+}
 
 function getGuardianLinkDetails(link: GuardianLink, household: HouseholdDetail) {
   const guardian = household.adults.find((a) => a.personId === link.guardianId);
@@ -384,9 +431,17 @@ export function MinorsSection({
   setUnlinkingLinkId,
   setUnlinkNotice,
   onStale,
+  hideWrites = false,
+  onChildAction,
+  onChildChanged,
+  onPaymentRequired,
+  childDialogs,
 }: MinorsSectionProps) {
   const minors = detailHousehold.minors;
   const canManage = canManageProp ?? Boolean(access.permissions["people.manage"]);
+  const { slug } = useCommunity();
+  // The child actions need the Community Admin role and nothing else.
+  const canChildActions = !isReadOnly && !hideWrites && onChildAction !== undefined;
   if (minors === undefined) {
     return null;
   }
@@ -546,8 +601,55 @@ export function MinorsSection({
                         />
                       ),
                     },
+                    {
+                      term: "Gender",
+                      value: (
+                        <ChildValue
+                          target={{ personId: child.personId, field: "gender" }}
+                          fieldName="gender"
+                          subject={child.label}
+                        />
+                      ),
+                    },
+                    {
+                      term: "Address",
+                      value: (
+                        <ChildValue
+                          target={{ personId: child.personId, field: "address" }}
+                          fieldName="address"
+                          subject={child.label}
+                        />
+                      ),
+                    },
                   ]}
                 />
+                {canChildActions && childTarget(child, detailHousehold) !== null ? (
+                  <div className="flex flex-wrap gap-2">
+                    {(["edit", "move", "delete"] as const).map((kind) => {
+                      const target = childTarget(child, detailHousehold);
+                      if (target === null) {
+                        return null;
+                      }
+                      const names = {
+                        edit: "Edit child",
+                        move: "Move child",
+                        delete: "Delete child",
+                      };
+                      return (
+                        <Button
+                          key={kind}
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`${names[kind]} ${child.label}`}
+                          onClick={() => onChildAction?.({ kind, child: target })}
+                        >
+                          {names[kind]}
+                        </Button>
+                      );
+                    })}
+                  </div>
+                ) : null}
                 {canReadLifeEvents ? (
                   <LifeEventsPanel
                     personId={child.personId}
@@ -560,6 +662,7 @@ export function MinorsSection({
               </div>
             ))
           )}
+          {childDialogs}
         </ChildViewProvider>
       </Panel>
 
@@ -585,6 +688,17 @@ export function MinorsSection({
           />
         )}
       </Panel>
+
+      {detailHousehold.deletedChildren !== undefined &&
+      detailHousehold.deletedChildren.length > 0 ? (
+        <DeletedChildrenPanel
+          slug={slug}
+          items={detailHousehold.deletedChildren}
+          hideWrites={!canChildActions}
+          onRestored={() => onChildChanged?.()}
+          onPaymentRequired={() => onPaymentRequired?.()}
+        />
+      ) : null}
     </>
   );
 }
@@ -665,6 +779,9 @@ export function FamilyRecordsPage() {
   // Unlink guardian
   const [unlinkingLinkId, setUnlinkingLinkId] = useState<string | null>(null);
   const [unlinkNotice, setUnlinkNotice] = useState<string | null>(null);
+
+  // The one child action in progress (Edit, Move or Delete a child); cleared when the community changes.
+  const [childAction, setChildAction] = useState<ChildAction | null>(null);
 
   // Ref headings for accessibility focus management
   const listHeadingRef = useRef<HTMLHeadingElement>(null);
@@ -1070,6 +1187,7 @@ export function FamilyRecordsPage() {
     setLinkNotice(null);
     setUnlinkingLinkId(null);
     setUnlinkNotice(null);
+    setChildAction(null);
     setPaymentRequired(false);
   }, [slug]);
 
@@ -1114,6 +1232,12 @@ export function FamilyRecordsPage() {
         options?.quiet === true,
       );
     }
+  }
+
+  // A child was edited, moved, hidden or restored: the dialog closes and the family is read again.
+  function reloadAfterChild() {
+    setChildAction(null);
+    reloadDetail();
   }
 
   function backToList() {
@@ -2612,6 +2736,22 @@ export function FamilyRecordsPage() {
                   }
                   reloadDetail({ quiet: true });
                 }}
+                hideWrites={hideWrites}
+                onChildAction={(action) => setChildAction(action)}
+                onChildChanged={reloadAfterChild}
+                onPaymentRequired={onPaymentRequired}
+                // Inside the children's View provider, so a dialog can never be fed a View's value.
+                childDialogs={
+                  <ChildActionDialog
+                    slug={slug}
+                    action={childAction}
+                    households={items ?? []}
+                    paged={nextCursor !== null}
+                    onDone={reloadAfterChild}
+                    onClose={() => setChildAction(null)}
+                    onPaymentRequired={onPaymentRequired}
+                  />
+                }
               />
             ) : null}
 

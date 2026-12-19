@@ -41,6 +41,7 @@ type Caps = {
   groupsExport?: boolean;
   groupsBasic?: boolean;
   directory?: boolean;
+  communityAdmin?: boolean;
 };
 
 type Handler = (body: Record<string, unknown>) => Response | Promise<Response>;
@@ -76,7 +77,7 @@ function capabilities(caps: Caps): Response {
       "module.engagement": false,
       "groups.basic": caps.groupsBasic ?? true,
     },
-    roles: { communityAdmin: false, orgOwner: false, orgAdmin: false },
+    roles: { communityAdmin: caps.communityAdmin ?? false, orgOwner: false, orgAdmin: false },
   });
 }
 
@@ -1169,6 +1170,64 @@ describe("Add members dialog", () => {
     );
     expect(window.location.search).toBe("");
     expect(api.calls.every((call) => !call.path.includes("?"))).toBe(true);
+  });
+
+  // The children the Community Admin's list answers: a child's family, and no name.
+  const CHILD_IN_FAMILY = {
+    personId: P_CHILD,
+    label: "Child 1",
+    householdId: uuid(301),
+    householdLabel: "Clarke Family",
+  };
+  const CHILD_WITHOUT_NAME = {
+    personId: uuid(107),
+    label: "Child 1",
+    householdId: uuid(302),
+    householdLabel: null,
+  };
+  const peopleAndChildren = (body: Record<string, unknown>) =>
+    body.kind === "minors"
+      ? json({ items: [CHILD_IN_FAMILY, CHILD_WITHOUT_NAME], nextCursor: null })
+      : json({ items: PEOPLE, nextCursor: null });
+
+  it("pin 54: the picker shows no child to a caller who is not a Community Admin", async () => {
+    const api = mockApi({ communityAdmin: false }, { "/v1/people/list": peopleAndChildren });
+    await showGroups(`/groups/${ID_A}`);
+    await pageReady();
+    const form = await openAdd();
+
+    await within(form).findByRole("checkbox", { name: /Katherine Johnson/ });
+    expect(within(form).queryByRole("checkbox", { name: /Child \(/ })).toBeNull();
+    expect(document.body.textContent).not.toContain("Clarke Family");
+    expect(api.calls.some((call) => call.body.kind === "minors")).toBe(false);
+  });
+
+  it("a Community Admin sees each child as Child (family), and a child with no family name as such, and can add one", async () => {
+    const api = mockApi(
+      { communityAdmin: true },
+      {
+        "/v1/people/list": peopleAndChildren,
+        "/v1/groups/members/add": () => json({ personIds: [P_CHILD] }),
+      },
+    );
+    await showGroups(`/groups/${ID_A}`);
+    await pageReady();
+    const form = await openAdd();
+
+    await within(form).findByRole("checkbox", { name: "Child (Clarke Family)" });
+    expect(
+      within(form).getByRole("checkbox", { name: "Child (family with no name)" }),
+    ).toBeTruthy();
+    expect(api.bodies("/v1/people/list").at(-1)).toEqual({ communitySlug: SLUG, kind: "minors" });
+
+    fireEvent.click(within(form).getByRole("checkbox", { name: "Child (Clarke Family)" }));
+    fireEvent.click(within(form).getByRole("button", { name: "Add selected" }));
+    await waitFor(() => expect(api.count("/v1/groups/members/add")).toBe(1));
+    expect(api.bodies("/v1/groups/members/add")[0]).toEqual({
+      communitySlug: SLUG,
+      groupId: ID_A,
+      personIds: [P_CHILD],
+    });
   });
 
   it("refuses a selection of more than 50", async () => {

@@ -411,7 +411,39 @@ function failureMessage(failure: Failure): string {
 // Contact search for the member pickers (the existing /v1/people/list search)
 // ---------------------------------------------------------------------------------------------
 
-function usePeopleSearch(slug: string, excluded: ReadonlySet<string>, enabled = true) {
+// A Community Admin's picker also lists the children, each as "Child (<family>)". The children's list
+// cannot be searched by name, so a search term narrows it by the family's name. A failed answer adds
+// no child and leaves the adults as they are.
+async function loadChildPickerItems(slug: string, term: string): Promise<SearchableListItem[]> {
+  const response = await post("/v1/people/list", { communitySlug: slug, kind: "minors" });
+  if (response === "unavailable" || response.status !== 200) {
+    return [];
+  }
+  const data = await readJson(response);
+  if (!isRecord(data) || !Array.isArray(data.items)) {
+    return [];
+  }
+  const needle = term.toLocaleLowerCase("en-AU");
+  const items: SearchableListItem[] = [];
+  for (const entry of data.items) {
+    if (!isRecord(entry) || typeof entry.personId !== "string") {
+      continue;
+    }
+    const family = str(entry.householdLabel);
+    if (needle !== "" && !(family ?? "").toLocaleLowerCase("en-AU").includes(needle)) {
+      continue;
+    }
+    items.push({ id: entry.personId, label: `Child (${family ?? "family with no name"})` });
+  }
+  return items;
+}
+
+function usePeopleSearch(
+  slug: string,
+  excluded: ReadonlySet<string>,
+  enabled = true,
+  childrenVisible = false,
+) {
   const [found, setFound] = useState<SearchableListItem[]>([]);
   const [loading, setLoading] = useState(enabled);
   const [failed, setFailed] = useState(false);
@@ -453,9 +485,16 @@ function usePeopleSearch(slug: string, excluded: ReadonlySet<string>, enabled = 
         const email = str(entry.email);
         items.push({ id: entry.id, label, ...(email !== null ? { hint: email } : {}) });
       }
+      if (childrenVisible) {
+        const children = await loadChildPickerItems(slug, trimmed);
+        if (generation.current !== mine) {
+          return;
+        }
+        items.push(...children);
+      }
       setFound(items);
     },
-    [slug],
+    [slug, childrenVisible],
   );
 
   useEffect(() => {
@@ -898,6 +937,7 @@ function AddMembersModal({
   groupId,
   existing,
   canCreateContact,
+  childrenVisible,
   onClose,
   onAdded,
 }: {
@@ -905,13 +945,14 @@ function AddMembersModal({
   groupId: string;
   existing: ReadonlySet<string>;
   canCreateContact: boolean;
+  childrenVisible: boolean;
   onClose: () => void;
   onAdded: () => void;
 }) {
   const formId = useId();
   const bodyRef = useRef<HTMLDivElement>(null);
   const modeChanged = useRef(false);
-  const people = usePeopleSearch(slug, existing);
+  const people = usePeopleSearch(slug, existing, true, childrenVisible);
   const [picked, setPicked] = useState<string[]>([]);
   const [mode, setMode] = useState<"pick" | "create">("pick");
   const [notice, setNotice] = useState<string | null>(null);
@@ -1120,6 +1161,8 @@ function useGroupsAccess() {
     canManage: access.permissions["groups.manage"] === true,
     canExport: access.permissions["groups.export"] === true,
     canCreateContact: access.permissions["people.manage"] === true,
+    // Only a Community Admin's add-member picker lists children (pin 54).
+    canSeeChildren: access.roles.communityAdmin === true,
     // A group page links an adult row to All Contacts, which needs its own entitlement.
     canViewContacts: access.entitlements["people.directory"] === true,
   };
@@ -1559,8 +1602,17 @@ type RemoveTarget = { personId: string; label: string };
 
 export function GroupPage() {
   const { id } = useParams();
-  const { token, slug, version, allowed, canManage, canExport, canCreateContact, canViewContacts } =
-    useGroupsAccess();
+  const {
+    token,
+    slug,
+    version,
+    allowed,
+    canManage,
+    canExport,
+    canCreateContact,
+    canSeeChildren,
+    canViewContacts,
+  } = useGroupsAccess();
   const groupId = id !== undefined && UUID_PATTERN.test(id) ? id : null;
 
   const [pageLoad, setPageLoad] = useState<PageLoad>({ state: "loading" });
@@ -2011,6 +2063,7 @@ export function GroupPage() {
           groupId={groupId}
           existing={existingIds}
           canCreateContact={canCreateContact}
+          childrenVisible={canSeeChildren}
           onClose={() => setAdding(false)}
           onAdded={() => {
             setAdding(false);
