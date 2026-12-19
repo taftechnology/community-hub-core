@@ -79,6 +79,7 @@ export const setupCodes = identityRows.setupCodes;
 export const supportHandoffs = identityRows.supportHandoffs;
 export const sessionEvents = identityRows.sessionEvents;
 export const emailChanges = identityRows.emailChanges;
+export const reviewAccounts = identityRows.reviewAccounts;
 
 const peopleRows = peopleTables(appNamespace, { encryptedColumn, blindIndexColumn });
 
