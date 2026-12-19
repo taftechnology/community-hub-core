@@ -170,6 +170,8 @@ describe("compat content routes, real database", { timeout: 180_000 }, () => {
       is_free: true,
       external_ticketing_url: null,
       price: null,
+      startDate: "2026-12-20",
+      endDate: "2026-12-20",
     });
     expect(a.text).not.toContain("Elsewhere");
   });

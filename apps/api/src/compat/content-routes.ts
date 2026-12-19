@@ -106,6 +106,8 @@ export function mapEvent(event: PublicEvent, today: string) {
     is_free: true,
     external_ticketing_url: event.externalTicketingUrl ?? null,
     price: null,
+    startDate: event.startDate,
+    endDate: event.endDate,
   };
 }
 
