@@ -195,15 +195,41 @@ run "staging_unset" {
       length(aws_acm_certificate.this) == 1 &&
       length(aws_route53_record.caa) == 1 &&
       one(aws_route53_record.caa[0].records) == "0 issue \"amazon.com\"" &&
-      length(aws_route53_record.alias) == 4 &&
-      length(aws_apigatewayv2_domain_name.hostname) == 4 &&
+      length(aws_route53_record.alias) == 6 &&
+      length(aws_apigatewayv2_domain_name.hostname) == 6 &&
       length(aws_route53_zone.public) == 0 &&
       aws_apigatewayv2_api_mapping.hostname[output.ops_hostname].api_id == "api-ops" &&
       aws_apigatewayv2_api_mapping.hostname[output.api_hostname].api_id == "api-tenant" &&
       aws_apigatewayv2_api_mapping.hostname[output.auth_hostname].api_id == "api-tenant" &&
       aws_apigatewayv2_api_mapping.hostname[output.webhooks_hostname].api_id == "api-tenant"
     )
-    error_message = "staging attaches one certificate, the Amazon CAA record, and four aliases; ops.au maps to the ops API and the other three map to the tenant API"
+    error_message = "staging attaches one certificate, the Amazon CAA record, and six aliases; ops.au maps to the ops API and the other five map to the tenant API"
+  }
+
+  assert {
+    condition = (
+      aws_apigatewayv2_api_mapping.hostname["*.communityhub-staging.net"].api_id == "api-tenant" &&
+      aws_apigatewayv2_api_mapping.hostname["communityhub-staging.net"].api_id == "api-tenant" &&
+      aws_apigatewayv2_api_mapping.hostname["*.communityhub-staging.net"].stage == aws_apigatewayv2_stage.tenant.name &&
+      aws_apigatewayv2_api_mapping.hostname["communityhub-staging.net"].stage == aws_apigatewayv2_stage.tenant.name &&
+      toset(aws_acm_certificate.this[0].subject_alternative_names) == toset([
+        "auth.au.communityhub-staging.net",
+        "webhooks.au.communityhub-staging.net",
+        "ops.au.communityhub-staging.net",
+        "*.communityhub-staging.net",
+        "communityhub-staging.net",
+      ])
+    )
+    error_message = "the community wildcard and the directory apex map to the tenant API (never ops) and are on the certificate"
+  }
+
+  assert {
+    condition = (
+      alltrue([for key, domain in aws_apigatewayv2_domain_name.hostname : domain.domain_name_configuration[0].endpoint_type == "REGIONAL"]) &&
+      alltrue([for key, record in aws_route53_record.alias : record.type == "A" && length(record.alias) == 1]) &&
+      toset(keys(aws_route53_record.alias)) == toset(keys(aws_apigatewayv2_domain_name.hostname))
+    )
+    error_message = "every custom domain is regional and every alias is an A alias to its regional domain name"
   }
 
   assert {
@@ -417,6 +443,66 @@ run "access_log_retention_zero_fails" {
   expect_failures = [var.access_log_retention_days]
 }
 
+run "wildcard_shares_apex_validation" {
+  command = plan
+
+  variables {
+    aws_region             = "ap-southeast-2"
+    aws_account_id         = "123456789012"
+    name                   = "ch-staging"
+    environment            = "staging"
+    project                = "community-hub"
+    zone_name              = "communityhub-staging.net"
+    vpc_id                 = "vpc-example"
+    private_subnet_ids     = ["subnet-a", "subnet-b"]
+    task_security_group_id = "sg-task"
+    service_image          = null
+    attach_public_dns      = true
+    create_public_zone     = false
+    public_zone_id         = "ZSTAGING"
+  }
+
+  # ACM gives the wildcard and the apex one shared validation record, and one record for each
+  # other name. The wildcard is left out of the validation records, so the shared record exists
+  # once, keyed by the apex, and the existing keys do not move.
+  override_resource {
+    target          = aws_acm_certificate.this[0]
+    override_during = plan
+    values = {
+      arn = "arn:aws:acm:ap-southeast-2:123456789012:certificate/mock"
+      domain_validation_options = [
+        {
+          domain_name           = "au.api.communityhub-staging.net"
+          resource_record_name  = "_a.au.api.communityhub-staging.net."
+          resource_record_type  = "CNAME"
+          resource_record_value = "_a.acm-validations.aws."
+        },
+        {
+          domain_name           = "*.communityhub-staging.net"
+          resource_record_name  = "_shared.communityhub-staging.net."
+          resource_record_type  = "CNAME"
+          resource_record_value = "_shared.acm-validations.aws."
+        },
+        {
+          domain_name           = "communityhub-staging.net"
+          resource_record_name  = "_shared.communityhub-staging.net."
+          resource_record_type  = "CNAME"
+          resource_record_value = "_shared.acm-validations.aws."
+        },
+      ]
+    }
+  }
+
+  assert {
+    condition = (
+      length(aws_route53_record.validation) == 2 &&
+      toset(keys(aws_route53_record.validation)) == toset(["au.api.communityhub-staging.net", "communityhub-staging.net"]) &&
+      aws_route53_record.validation["communityhub-staging.net"].name == "_shared.communityhub-staging.net."
+    )
+    error_message = "the wildcard shares the apex's validation record: two records, keyed by the API name and the apex"
+  }
+}
+
 run "production_zone_only" {
   command = plan
 
@@ -593,6 +679,7 @@ run "staging_image_set" {
         { name = "AUTH_HOSTNAME", value = "auth.au.communityhub-staging.net" },
         { name = "WEBHOOKS_HOSTNAME", value = "webhooks.au.communityhub-staging.net" },
         { name = "OPS_HOSTNAME", value = "ops.au.communityhub-staging.net" },
+        { name = "COMMUNITY_HOST_ZONE", value = "communityhub-staging.net" },
         { name = "APP_SECRET_ARN", value = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:app" },
         { name = "IDENTITY_SECRET_ARN", value = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:identity" },
         { name = "PLATFORM_SECRET_ARN", value = "arn:aws:secretsmanager:ap-southeast-2:123456789012:secret:platform" },
