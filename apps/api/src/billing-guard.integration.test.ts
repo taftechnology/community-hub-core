@@ -43,6 +43,7 @@ import {
   createLifeEvent,
   createPerson,
   hideHousehold,
+  hideMinor,
   hidePerson,
   linkGuardian,
 } from "@community-hub/people";
@@ -1024,6 +1025,71 @@ describe("billing guard against a real database", () => {
     );
   }
 
+  // A family with a guardian and a child, and a second family with its own adult, for the four child
+  // routes (family records: children). The child is the only person the write changes.
+  async function seedChildFamily(setup: OrgSetup): Promise<{
+    childId: string;
+    targetHouseholdId: string;
+    targetGuardianId: string;
+  }> {
+    let out!: { childId: string; targetHouseholdId: string; targetGuardianId: string };
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(
+        app,
+        { orgId: setup.orgId, communityId: setup.communityId },
+        async (tx) => {
+          const home = await createHousehold(tx, kms, KEY_ARN, {
+            now: setup.now,
+            label: "Household Dependants",
+            actorUserId: setup.ownerUserId,
+          });
+          const other = await createHousehold(tx, kms, KEY_ARN, {
+            now: setup.now,
+            label: "Household Other",
+            actorUserId: setup.ownerUserId,
+          });
+          const guardian = await createPerson(tx, kms, KEY_ARN, {
+            now: setup.now,
+            declaredAdult: true,
+            householdId: home.householdId,
+            dateOfBirth: null,
+            givenName: "Guardian",
+            familyName: "Adult",
+            email: null,
+            phone: null,
+            actorUserId: setup.ownerUserId,
+          });
+          const targetGuardian = await createPerson(tx, kms, KEY_ARN, {
+            now: setup.now,
+            declaredAdult: true,
+            householdId: other.householdId,
+            dateOfBirth: null,
+            givenName: "Other",
+            familyName: "Adult",
+            email: null,
+            phone: null,
+            actorUserId: setup.ownerUserId,
+          });
+          const child = await addMinor(tx, kms, KEY_ARN, {
+            now: setup.now,
+            householdId: home.householdId,
+            givenName: "Minor",
+            familyName: "Child",
+            dateOfBirth: "2015-05-10",
+            guardianId: guardian.personId,
+            actorUserId: setup.ownerUserId,
+          });
+          out = {
+            childId: child.personId,
+            targetHouseholdId: other.householdId,
+            targetGuardianId: targetGuardian.personId,
+          };
+        },
+      ),
+    );
+    return out;
+  }
+
   const fixtureMap = new Map<string, Fixture>([
     [
       "POST /v1/enquiries/delete",
@@ -1967,6 +2033,79 @@ describe("billing guard against a real database", () => {
               rights: { consent: true, pickup: false, view: true, manage: false },
             },
             count: () => countPersons(setup),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/households/members/minor/update",
+      {
+        path: "/v1/households/members/minor/update",
+        prepare: async (setup) => {
+          const family = await seedChildFamily(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              personId: family.childId,
+              version: 1,
+              givenName: "Edited",
+            },
+            count: () => personVersion(setup, family.childId),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/households/members/minor/move",
+      {
+        path: "/v1/households/members/minor/move",
+        prepare: async (setup) => {
+          const family = await seedChildFamily(setup);
+          return {
+            body: {
+              communitySlug: setup.slug,
+              personId: family.childId,
+              version: 1,
+              targetHouseholdId: family.targetHouseholdId,
+              guardianId: family.targetGuardianId,
+            },
+            count: () => personVersion(setup, family.childId),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/households/members/minor/delete",
+      {
+        path: "/v1/households/members/minor/delete",
+        prepare: async (setup) => {
+          const family = await seedChildFamily(setup);
+          return {
+            body: { communitySlug: setup.slug, personId: family.childId, version: 1 },
+            count: () => personVersion(setup, family.childId),
+          };
+        },
+      },
+    ],
+    [
+      "POST /v1/households/members/minor/restore",
+      {
+        path: "/v1/households/members/minor/restore",
+        prepare: async (setup) => {
+          const family = await seedChildFamily(setup);
+          // The child starts hidden, so the restore has something to restore.
+          await withRequest({ requestId: REQUEST_ID }, () =>
+            withAppTransaction(app, { orgId: setup.orgId, communityId: setup.communityId }, (tx) =>
+              hideMinor(tx, {
+                personId: family.childId,
+                version: 1,
+                actorUserId: setup.ownerUserId,
+              }),
+            ),
+          );
+          return {
+            body: { communitySlug: setup.slug, personId: family.childId, version: 2 },
+            count: () => personVersion(setup, family.childId),
           };
         },
       },

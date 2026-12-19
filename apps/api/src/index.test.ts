@@ -813,6 +813,10 @@ describe("api boot wiring of the billing adapter and logger", () => {
         { method: "POST", pattern: "/v1/households/restore", billing: "write" },
         { method: "POST", pattern: "/v1/households/emergency-contacts/read", billing: "read" },
         { method: "POST", pattern: "/v1/households/emergency-contacts/save", billing: "write" },
+        { method: "POST", pattern: "/v1/households/members/minor/update", billing: "write" },
+        { method: "POST", pattern: "/v1/households/members/minor/move", billing: "write" },
+        { method: "POST", pattern: "/v1/households/members/minor/delete", billing: "write" },
+        { method: "POST", pattern: "/v1/households/members/minor/restore", billing: "write" },
       ];
 
       const expectedEngagementRoutes = [
@@ -930,7 +934,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(297);
+    expect(routes).toHaveLength(301);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1055,6 +1059,10 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /v1/households/delete", "write"],
         ["POST /v1/households/restore", "write"],
         ["POST /v1/households/emergency-contacts/save", "write"],
+        ["POST /v1/households/members/minor/update", "write"],
+        ["POST /v1/households/members/minor/move", "write"],
+        ["POST /v1/households/members/minor/delete", "write"],
+        ["POST /v1/households/members/minor/restore", "write"],
         ["POST /v1/engagement/service-times/save", "write"],
         ["POST /v1/community-info/save", "write"],
         ["POST /v1/mobile-home/save", "write"],

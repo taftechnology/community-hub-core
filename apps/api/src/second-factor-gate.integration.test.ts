@@ -638,6 +638,34 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     },
   ],
   [
+    "POST /v1/households/members/minor/update",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, personId: ZERO_UUID, version: 1, givenName: "Child" },
+    },
+  ],
+  [
+    "POST /v1/households/members/minor/move",
+    {
+      hostname: API_HOSTNAME,
+      body: {
+        communitySlug: slug,
+        personId: ZERO_UUID,
+        version: 1,
+        targetHouseholdId: ZERO_UUID,
+        guardianId: ZERO_UUID,
+      },
+    },
+  ],
+  [
+    "POST /v1/households/members/minor/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, personId: ZERO_UUID, version: 1 } },
+  ],
+  [
+    "POST /v1/households/members/minor/restore",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, personId: ZERO_UUID, version: 1 } },
+  ],
+  [
     "POST /v1/people/groups",
     {
       hostname: API_HOSTNAME,

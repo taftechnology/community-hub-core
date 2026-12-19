@@ -41,11 +41,15 @@ import {
   linkGuardianBody,
   listHouseholdsBody,
   moveAdultBody,
+  moveMinorBody,
+  deleteMinorBody,
   readEmergencyContactsBody,
   readHouseholdBody,
   renameHouseholdBody,
+  restoreMinorBody,
   saveEmergencyContactsBody,
   unlinkGuardianBody,
+  updateMinorBody,
 } from "@community-hub/contracts/households";
 import { personGroupsBody } from "@community-hub/contracts/groups";
 import {
@@ -878,6 +882,63 @@ const ROUTES: Record<string, RouteSpec> = {
     schema: saveEmergencyContactsBody,
     nonAdmin: ({ target }) => [
       call("no contacts", { householdId: target.householdId, version: NO_VERSION, contacts: [] }),
+    ],
+  },
+  // The four child routes (family records: children). A non-admin gets the empty 403 for a child, an
+  // adult and a missing person alike, and nothing of any child is changed.
+  "POST /v1/households/members/minor/update": {
+    file: HOUSEHOLD_FILE,
+    schema: updateMinorBody,
+    nonAdmin: ({ target }) => [
+      call("a child", {
+        personId: target.childIds[0],
+        version: NO_VERSION,
+        givenName: "SweepRenamed",
+      }),
+      call("an adult", {
+        personId: target.adultId,
+        version: NO_VERSION,
+        givenName: "SweepRenamed",
+      }),
+      call("a person that does not exist", {
+        personId: NO_SUCH_ID,
+        version: NO_VERSION,
+        givenName: "SweepRenamed",
+      }),
+    ],
+  },
+  "POST /v1/households/members/minor/move": {
+    file: HOUSEHOLD_FILE,
+    schema: moveMinorBody,
+    nonAdmin: ({ target }) => [
+      call("a child", {
+        personId: target.childIds[0],
+        version: NO_VERSION,
+        targetHouseholdId: target.householdId,
+        guardianId: target.adultId,
+      }),
+      call("a person that does not exist", {
+        personId: NO_SUCH_ID,
+        version: NO_VERSION,
+        targetHouseholdId: target.householdId,
+        guardianId: target.adultId,
+      }),
+    ],
+  },
+  "POST /v1/households/members/minor/delete": {
+    file: HOUSEHOLD_FILE,
+    schema: deleteMinorBody,
+    nonAdmin: ({ target }) => [
+      call("a child", { personId: target.childIds[0], version: NO_VERSION }),
+      call("a person that does not exist", { personId: NO_SUCH_ID, version: NO_VERSION }),
+    ],
+  },
+  "POST /v1/households/members/minor/restore": {
+    file: HOUSEHOLD_FILE,
+    schema: restoreMinorBody,
+    nonAdmin: ({ target }) => [
+      call("a child", { personId: target.childIds[0], version: NO_VERSION }),
+      call("a person that does not exist", { personId: NO_SUCH_ID, version: NO_VERSION }),
     ],
   },
 

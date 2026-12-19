@@ -2301,4 +2301,265 @@ describe("household routes real-database integration (finding 4)", () => {
       }
     }
   });
+
+  // ---- Edit, move, delete and restore a child (family records: children, Task 7) ----
+
+  async function childVersion(scope: { orgId: string; communityId: string }, personId: string) {
+    return withAppTransaction(secondApp, scope, async (tx) => {
+      const [row] = await tx<{ version: number }[]>`
+        select version from app.persons where id = ${personId}::uuid
+      `;
+      return row!.version;
+    });
+  }
+
+  // The audit sequence number now, so the rows written by one call can be read after it.
+  async function auditMark(scope: { orgId: string; communityId: string }): Promise<number> {
+    return withAppTransaction(secondApp, scope, async (tx) => {
+      const [row] = await tx<{ max: number }[]>`
+        select coalesce(max(seq), 0)::int as max from app.audit_events
+      `;
+      return row!.max;
+    });
+  }
+
+  async function auditAfter(scope: { orgId: string; communityId: string }, mark: number) {
+    return withAppTransaction(
+      secondApp,
+      scope,
+      (tx) =>
+        tx<{ action: string; purpose: string; target_ids: string[] }[]>`
+        select action, purpose, target_ids from app.audit_events where seq > ${mark} order by seq
+      `,
+    );
+  }
+
+  const UUID_ONLY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+  it("pin 39 (database): a non-admin child write answers 403 and changes no child, and the denial row names the community", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const other = await seedFamily(scope, { child: false });
+    const before = await childVersion(scope, family.childId!);
+
+    // orgAdminToken holds people.manage and people.restricted.read, and is not a Community Admin.
+    const res = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: family.childId,
+        version: before,
+        familyName: "Renamed",
+      },
+      orgAdminToken,
+    );
+    expect(res.status).toBe(403);
+    expect(await res.text()).toBe("");
+    expect(await childVersion(scope, family.childId!)).toBe(before);
+
+    const moved = await post(
+      "/v1/households/members/minor/move",
+      {
+        communitySlug: slugA1,
+        personId: family.childId,
+        version: before,
+        targetHouseholdId: other.householdId,
+        guardianId: other.firstAdultId,
+      },
+      orgAdminToken,
+    );
+    expect(moved.status).toBe(403);
+    expect(await childVersion(scope, family.childId!)).toBe(before);
+
+    const denial = await lastAudit(scope);
+    expect(denial.action).toBe("people.permission.denied");
+    expect(denial.target_ids).toEqual([orgIdA, communityIdA1]);
+  });
+
+  it("pin 40: every child route answers the same empty 404 for a child in the wrong state, a missing id, an adult and another organisation's child", async () => {
+    const scopeA1 = { orgId: orgIdA, communityId: communityIdA1 };
+    const scopeB1 = { orgId: orgIdB, communityId: communityIdB1 };
+    // A hidden child (wrong for update, move and delete), a live child (wrong for restore).
+    const hiddenFamily = await seedFamily(scopeA1, { child: true });
+    await setChildHidden(scopeA1, hiddenFamily.childId!, true);
+    const liveFamily = await seedFamily(scopeA1, { child: true });
+    const target = await seedFamily(scopeA1, { child: false });
+    const otherOrgFamily = await seedFamily(scopeB1, { child: true });
+
+    const bodyFor = (pathName: string, personId: string) => {
+      const base = { communitySlug: slugA1, personId, version: 1 };
+      if (pathName.endsWith("/update")) {
+        return { ...base, familyName: "Wexcombe" };
+      }
+      if (pathName.endsWith("/move")) {
+        return {
+          ...base,
+          targetHouseholdId: target.householdId,
+          guardianId: target.firstAdultId,
+        };
+      }
+      return base;
+    };
+
+    // A positive control first: each route answers 200 for a child in the right state, so the 404s
+    // below are real refusals and not a route that does not exist.
+    const control = await seedFamily(scopeA1, { child: true });
+    for (const pathName of [
+      "/v1/households/members/minor/update",
+      "/v1/households/members/minor/move",
+      "/v1/households/members/minor/delete",
+      "/v1/households/members/minor/restore",
+    ]) {
+      const version = await childVersion(scopeA1, control.childId!);
+      const res = await post(
+        pathName,
+        { ...bodyFor(pathName, control.childId!), version },
+        ownerA1Token,
+      );
+      expect(res.status, pathName).toBe(200);
+    }
+
+    const cases: Array<{ pathName: string; wrongState: string }> = [
+      { pathName: "/v1/households/members/minor/update", wrongState: hiddenFamily.childId! },
+      { pathName: "/v1/households/members/minor/move", wrongState: hiddenFamily.childId! },
+      { pathName: "/v1/households/members/minor/delete", wrongState: hiddenFamily.childId! },
+      { pathName: "/v1/households/members/minor/restore", wrongState: liveFamily.childId! },
+    ];
+    for (const { pathName, wrongState } of cases) {
+      const ids = [wrongState, newId(), hiddenFamily.firstAdultId, otherOrgFamily.childId!];
+      const answers = [];
+      for (const personId of ids) {
+        const res = await post(pathName, bodyFor(pathName, personId), ownerA1Token);
+        answers.push(await answer(res));
+      }
+      for (const found of answers) {
+        expect(found, pathName).toEqual(answers[0]);
+      }
+      expect(answers[0]!.status, pathName).toBe(404);
+      expect(answers[0]!.body, pathName).toBe("");
+    }
+  });
+
+  it("pin 44: every child action writes audit rows that carry ids only, and a refusal writes its denial row", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const target = await seedFamily(scope, { child: false });
+    const childId = family.childId!;
+    const forbidden = ["Zephyrine", "Wexcombe", "Zinnia", "Renamed"];
+
+    const actions: Array<{ pathName: string; body: unknown; expected: string }> = [
+      {
+        pathName: "/v1/households/members/minor/update",
+        body: { communitySlug: slugA1, personId: childId, version: 1, givenName: "Zinnia" },
+        expected: "people.minor.updated",
+      },
+      {
+        pathName: "/v1/households/members/minor/move",
+        body: {
+          communitySlug: slugA1,
+          personId: childId,
+          version: 2,
+          targetHouseholdId: target.householdId,
+          guardianId: target.firstAdultId,
+        },
+        expected: "people.minor.moved",
+      },
+      {
+        pathName: "/v1/households/members/minor/delete",
+        body: { communitySlug: slugA1, personId: childId, version: 3 },
+        expected: "people.minor.deleted",
+      },
+      {
+        pathName: "/v1/households/members/minor/restore",
+        body: { communitySlug: slugA1, personId: childId, version: 4 },
+        expected: "people.minor.restored",
+      },
+    ];
+
+    for (const action of actions) {
+      const mark = await auditMark(scope);
+      const res = await post(action.pathName, action.body, ownerA1Token);
+      expect(res.status, action.pathName).toBe(200);
+      const text = await res.text();
+      for (const word of forbidden) {
+        expect(text).not.toContain(word);
+      }
+      const rows = await auditAfter(scope, mark);
+      expect(
+        rows.map((row) => row.action),
+        action.pathName,
+      ).toContain(action.expected);
+      for (const row of rows) {
+        for (const id of row.target_ids) {
+          expect(id, action.pathName).toMatch(UUID_ONLY);
+        }
+        const dump = JSON.stringify(row);
+        for (const word of forbidden) {
+          expect(dump, action.pathName).not.toContain(word);
+        }
+      }
+    }
+
+    const mark = await auditMark(scope);
+    const refused = await post(
+      "/v1/households/members/minor/delete",
+      { communitySlug: slugA1, personId: childId, version: 1 },
+      orgAdminToken,
+    );
+    expect(refused.status).toBe(403);
+    const denials = await auditAfter(scope, mark);
+    expect(denials.length).toBe(1);
+    expect(denials[0]!.action).toBe("people.permission.denied");
+    expect(denials[0]!.target_ids).toEqual([orgIdA, communityIdA1]);
+  });
+
+  it("pin 59 (database): a child edit that clashes with a sibling's email answers {code} only, and a date of 18 or over answers {code}", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const second = await post(
+      "/v1/households/members/add-minor",
+      { ...addChildBody(family), communitySlug: slugA1, givenName: "Quillon" },
+      ownerA1Token,
+    );
+    expect(second.status).toBe(201);
+    const secondChild = ((await second.json()) as { personId: string }).personId;
+
+    const first = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: family.childId,
+        version: await childVersion(scope, family.childId!),
+        email: "sibling.clash@example.test",
+      },
+      ownerA1Token,
+    );
+    expect(first.status).toBe(200);
+
+    const clash = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: secondChild,
+        version: await childVersion(scope, secondChild),
+        email: "sibling.clash@example.test",
+      },
+      ownerA1Token,
+    );
+    expect(clash.status).toBe(409);
+    expect(await clash.text()).toBe('{"code":"duplicate_contact"}');
+
+    const adult = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: secondChild,
+        version: await childVersion(scope, secondChild),
+        dateOfBirth: "2000-01-01",
+      },
+      ownerA1Token,
+    );
+    expect(adult.status).toBe(422);
+    expect(await adult.text()).toBe('{"code":"invalid_date"}');
+  });
 });
