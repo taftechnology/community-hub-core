@@ -214,7 +214,7 @@ describe("purgeDeletedPersons", () => {
     expect(purged721).toBeUndefined();
   });
 
-  it("purge never deletes a minor even with deleted_at set", async () => {
+  it("purge takes a hidden child after 720 hours, under the same rule as an adult", async () => {
     const scope = await setupTenant("p16");
     const adult = await insertAdult(scope, "Eligible", "Adult");
     await agePerson(scope, adult, 721);
@@ -224,16 +224,126 @@ describe("purgeDeletedPersons", () => {
 
     await withRequest({ requestId: REQUEST_ID }, () =>
       withAppTransaction(app, scope, async (tx) => {
-        await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([adult]);
+        const purged = await purgeDeletedPersons(tx, 50);
+        expect(purged.slice().sort()).toEqual([adult, minorId].sort());
       }),
     );
 
-    const minorSurvivor = await getPerson(scope, minorId);
-    expect(minorSurvivor).toBeDefined();
-    expect(minorSurvivor?.deleted_at).not.toBeNull();
+    expect(await getPerson(scope, minorId)).toBeUndefined();
+    expect(await getPerson(scope, adult)).toBeUndefined();
+  });
 
-    const adultPurged = await getPerson(scope, adult);
-    expect(adultPurged).toBeUndefined();
+  it("pin 7: a hidden child is kept at 719 hours and purged at 720", async () => {
+    const scope = await setupTenant("p-child-hours");
+    const { minorId: kept } = await insertMinor(scope);
+    await agePerson(scope, kept, 719);
+
+    const { minorId: purged } = await insertMinor(scope);
+    await agePerson(scope, purged, 720);
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([purged]);
+      }),
+    );
+
+    expect(await getPerson(scope, kept)).toBeDefined();
+    expect(await getPerson(scope, purged)).toBeUndefined();
+  });
+
+  it("pin 38: a purged child's guardian links, life events and RSVPs are erased", async () => {
+    const scope = await setupTenant("p-child-erase");
+    const guardian = await insertAdult(scope, "Visible", "Guardian");
+    const { minorId, householdId } = await insertMinor(scope);
+    const linkId = newId();
+    const lifeEventId = newId();
+    const eventId = newId();
+    const rsvpId = newId();
+
+    await withAppTransaction(migrator, scope, async (tx) => {
+      await tx`
+        insert into app.guardian_links (id, org_id, community_id, household_id, guardian_person_id, child_person_id, consent, pickup, view, manage)
+        values (${linkId}, ${scope.orgId}, ${scope.communityId}, ${householdId}, ${guardian}, ${minorId}, true, true, true, true)
+      `;
+      await tx`
+        insert into app.life_events (id, org_id, community_id, person_id, version, event_type, event_date)
+        values (${lifeEventId}, ${scope.orgId}, ${scope.communityId}, ${minorId}, 1, ${FAKE_ENCRYPTED}, ${FAKE_ENCRYPTED})
+      `;
+      await tx`
+        insert into app.events (
+          org_id, community_id, id, title, description, categories,
+          start_date, end_date, location_type, status, publish_at,
+          author_user_id, created_at, updated_at
+        ) values
+          (${scope.orgId}, ${scope.communityId}, ${eventId}, 'Child Event', 'Desc', ${["General"]}, '2026-12-14', '2026-12-14', 'physical', 'published', now(), ${newId()}, now(), now())
+      `;
+      await tx`
+        insert into app.event_rsvps (org_id, community_id, id, event_id, person_id, status, added_by_user_id, created_at)
+        values (${scope.orgId}, ${scope.communityId}, ${rsvpId}, ${eventId}, ${minorId}, 'attending', ${newId()}, now())
+      `;
+    });
+
+    await agePerson(scope, minorId, 721);
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([minorId]);
+      }),
+    );
+
+    expect(await getPerson(scope, minorId)).toBeUndefined();
+    const remaining = await withAppTransaction(migrator, scope, async (tx) => {
+      const links = await tx<{ id: string }[]>`
+        select id::text as id from app.guardian_links where child_person_id = ${minorId}
+      `;
+      const events = await tx<{ id: string }[]>`
+        select id::text as id from app.life_events where person_id = ${minorId}
+      `;
+      const rsvps = await tx<{ id: string }[]>`
+        select id::text as id from app.event_rsvps where person_id = ${minorId}
+      `;
+      return { links, events, rsvps };
+    });
+    expect(remaining).toEqual({ links: [], events: [], rsvps: [] });
+  });
+
+  it("pin 55: a hidden adult guardian of a hidden child stays until the child is purged", async () => {
+    const scope = await setupTenant("p-child-guardian");
+    const guardian = await insertAdult(scope, "Hidden", "Guardian");
+    await agePerson(scope, guardian, 721);
+
+    const { minorId, householdId } = await insertMinor(scope);
+    await agePerson(scope, minorId, 1);
+    await withAppTransaction(migrator, scope, async (tx) => {
+      await tx`
+        insert into app.guardian_links (id, org_id, community_id, household_id, guardian_person_id, child_person_id, consent, pickup, view, manage)
+        values (${newId()}, ${scope.orgId}, ${scope.communityId}, ${householdId}, ${guardian}, ${minorId}, true, true, true, true)
+      `;
+    });
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([]);
+      }),
+    );
+    expect(await getPerson(scope, guardian)).toBeDefined();
+
+    // The child is old enough now. The guardian check reads the child before the child is
+    // removed, so the guardian waits for the next run.
+    await agePerson(scope, minorId, 721);
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([minorId]);
+      }),
+    );
+    expect(await getPerson(scope, guardian)).toBeDefined();
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        await expect(purgeDeletedPersons(tx, 50)).resolves.toEqual([guardian]);
+      }),
+    );
+    expect(await getPerson(scope, guardian)).toBeUndefined();
   });
 
   it("purge deletes only the scoped community's contacts", async () => {
