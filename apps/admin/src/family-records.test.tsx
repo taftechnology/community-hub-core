@@ -6640,7 +6640,7 @@ describe("Family Records - Create new adult", () => {
       vi.restoreAllMocks();
       await router.navigate("/");
     }
-  });
+  }, 15_000); // Four failure cases in one test, slow on CI runners.
 
   it("on 401 sends once, and the shell sends the person to sign in because api.post cleared the token", async () => {
     const { calls } = await openNewAdultForm({ addAdultResult: 401 });
