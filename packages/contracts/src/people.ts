@@ -49,8 +49,8 @@ export type PersonGender = (typeof PERSON_GENDERS)[number];
 
 const personSource = z.enum(PERSON_SOURCES);
 const personStatus = z.enum(PERSON_STATUSES);
-const personGender = z.enum(PERSON_GENDERS);
-const address = z.string().trim().max(500);
+export const personGender = z.enum(PERSON_GENDERS);
+export const address = z.string().trim().max(500);
 // "deleted" is a filter value on the list, never a stored status.
 const listStatus = z.enum([...PERSON_STATUSES, "deleted"]);
 const createUpdateSource = z.enum(["manual", "family_records"]);
