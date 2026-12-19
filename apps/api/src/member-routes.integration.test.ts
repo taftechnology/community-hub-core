@@ -72,6 +72,7 @@ describe("member start, verify and register routes, real database", { timeout: 1
   let identityCalls = 0;
   let failIdentityCall: number | null = null;
   let failAppCalls = false;
+  let beforeAppCheckout: (() => Promise<void>) | null = null;
   let handlers: Map<string, (request: Request) => Promise<Response> | Response>;
   let counter = 0;
 
@@ -221,6 +222,9 @@ describe("member start, verify and register routes, real database", { timeout: 1
     return {
       checkout: async (role, run) => {
         checkouts.push(role);
+        if (role === "app" && beforeAppCheckout !== null) {
+          await beforeAppCheckout();
+        }
         if (role === "app" && failAppCalls) {
           throw new RangeError("synthetic app failure");
         }
@@ -1267,6 +1271,31 @@ describe("member start, verify and register routes, real database", { timeout: 1
       }
       expect(await h.rsvp({ ...input, status: "attending" })).toEqual({ kind: "rate_limited" });
     }
+  });
+
+  it("answers unauthenticated, not unavailable, when the contact is hidden between the access check and the write", async () => {
+    const h = rsvpHandlers();
+    const w = await world("rs-gone");
+    const m = await member(w);
+    const ev = await seedOpenEvent(w);
+    const args = (status: string) => ({ ...call(w, m.token), eventId: ev, status });
+    expect(await h.rsvp(args("attending"))).toEqual({ kind: "done" });
+    // The next RSVP call makes app checkouts for the target, the limiter, the access check and the
+    // write. The contact is hidden just before the last one.
+    let seen = 0;
+    const APP_CHECKOUTS_BEFORE_WRITE = 3;
+    beforeAppCheckout = async () => {
+      seen += 1;
+      if (seen === APP_CHECKOUTS_BEFORE_WRITE + 1) {
+        await direct`update app.persons set deleted_at = now(), deleted_by = ${m.userId}::uuid where id = ${m.personId}::uuid`;
+      }
+    };
+    try {
+      expect(await h.rsvp(args("declined"))).toEqual({ kind: "unauthenticated" });
+    } finally {
+      beforeAppCheckout = null;
+    }
+    expect((await rsvpRows(ev)).map((r) => r.status)).toEqual(["attending"]);
   });
 
   it("counts the RSVP limit per account, so a second member at the same address is not limited", async () => {

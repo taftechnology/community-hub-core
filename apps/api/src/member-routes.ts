@@ -10,6 +10,7 @@ import {
 import type { KmsPort } from "@community-hub/crypto";
 import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
 import {
+  EventsError,
   RSVP_STATUSES,
   listMemberRsvpsIn,
   readMemberRsvpIn,
@@ -875,15 +876,25 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
         if (event === null) {
           return "not_found" as const;
         }
-        const set = await setMemberRsvpStatusIn(tx, scope, {
-          event,
-          personId: access.personId,
-          status,
-          rsvpLimit: MEMBER_RSVP_EVENT_LIMIT,
-          now: at,
-          people,
-          contact: async () => ({ kind: "person", personId: access.personId }),
-        });
+        let set;
+        try {
+          set = await setMemberRsvpStatusIn(tx, scope, {
+            event,
+            personId: access.personId,
+            status,
+            rsvpLimit: MEMBER_RSVP_EVENT_LIMIT,
+            now: at,
+            people,
+            contact: async () => ({ kind: "person", personId: access.personId }),
+          });
+        } catch (error) {
+          // The contact stopped being a visible adult after the access check above. Nothing has
+          // been written yet, so this answers as a signed-out caller, not as a fault.
+          if (error instanceof EventsError && error.code === "not_found") {
+            return "unauthenticated" as const;
+          }
+          throw error;
+        }
         return set.kind === "full" ? ("full" as const) : ("done" as const);
       });
       return { kind: outcome };
