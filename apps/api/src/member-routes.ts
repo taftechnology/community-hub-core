@@ -9,7 +9,22 @@ import {
 } from "@community-hub/contracts/member";
 import type { KmsPort } from "@community-hub/crypto";
 import { appendAuditEvent, withAppTransaction, type AppTransaction } from "@community-hub/db";
-import type { FormScope, FormsRateLimiter, RateLimitRule } from "@community-hub/forms";
+import {
+  RSVP_STATUSES,
+  listMemberRsvpsIn,
+  readMemberRsvpIn,
+  readOpenEventIn,
+  readPublishedEventIn,
+  setMemberRsvpStatusIn,
+  type MemberRsvpListRow,
+  type RsvpStatus,
+} from "@community-hub/engagement";
+import {
+  DEFAULT_TIME_ZONE,
+  type FormScope,
+  type FormsRateLimiter,
+  type RateLimitRule,
+} from "@community-hub/forms";
 import {
   closeAccount,
   createMemberSession,
@@ -36,6 +51,7 @@ import {
 } from "@community-hub/people";
 
 import { bearer } from "./auth-routes.js";
+import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import type { Checkout } from "./checkout.js";
 import type { DeferredTracker } from "./deferred.js";
 import { PUBLIC_RATE_LIMIT_KEY_MIN_BYTES } from "./env.js";
@@ -50,6 +66,7 @@ import {
 import {
   CLIENT_IP_HEADER,
   bare,
+  entitledIn,
   isJsonRequest,
   jsonAnswer,
   limiterHash,
@@ -64,6 +81,8 @@ import {
 } from "./public-submit-kit.js";
 
 export const MEMBER_ENTITLEMENT = "mobile.listing" as const;
+/** RSVPs and My RSVPs also need the events module, as the website RSVP does. */
+export const MEMBER_RSVP_ENTITLEMENT = "module.engagement" as const;
 
 /** Start, verify and delete: per source address and community, a minute. */
 export const MEMBER_AUTH_LIMIT: RateLimitRule = {
@@ -77,6 +96,18 @@ export const MEMBER_REGISTER_LIMIT: RateLimitRule = {
   windowSeconds: 60,
   limit: 6,
 };
+
+/** RSVP: per member account and community, a minute (never by client address). */
+export const MEMBER_RSVP_LIMIT: RateLimitRule = {
+  name: "member.rsvp",
+  windowSeconds: 60,
+  limit: 20,
+};
+/** The RSVP count the website RSVP also uses as its ceiling per event. */
+const MEMBER_RSVP_EVENT_LIMIT = 5_000;
+/** My RSVPs lists at most this many, newest first. */
+const MEMBER_RSVP_LIST_MAX = 200;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 /** An index that matches no address, for a community that holds no key yet. */
@@ -172,6 +203,33 @@ export type MemberDeleteResult =
   | { readonly kind: "sole_guardian" }
   | { readonly kind: "deleted" };
 
+/** A session that is not a live member session for this community, or a contact that is gone. */
+export type MemberUnauthenticated = { readonly kind: "unauthenticated" };
+export type MemberBlocked = { readonly kind: "blocked" };
+export type MemberRsvpResult =
+  | MemberRefusal
+  | MemberUnauthenticated
+  | MemberBlocked
+  | { readonly kind: "not_found" }
+  | { readonly kind: "invalid_status" }
+  | { readonly kind: "full" }
+  | { readonly kind: "done" };
+export type MemberRsvpListResult =
+  | MemberRefusal
+  | MemberUnauthenticated
+  | MemberBlocked
+  | {
+      readonly kind: "list";
+      readonly items: readonly MemberRsvpListRow[];
+      readonly timeZone: string;
+    };
+export type MemberRsvpStatusResult =
+  | MemberRefusal
+  | MemberUnauthenticated
+  | MemberBlocked
+  | { readonly kind: "not_found" }
+  | { readonly kind: "status"; readonly rsvp: RsvpStatus | null };
+
 export type MemberHandlers = {
   start(input: { communityId: string; email: string } & MemberCaller): Promise<MemberStartResult>;
   verify(
@@ -188,6 +246,23 @@ export type MemberHandlers = {
   remove(
     input: { communityId: string; accessToken: string | undefined } & MemberCaller,
   ): Promise<MemberDeleteResult>;
+  /** Sets the signed-in member's own RSVP (core's lowercase status) to an open event. */
+  rsvp(
+    input: {
+      communityId: string;
+      accessToken: string | undefined;
+      eventId: string;
+      status: string;
+    } & MemberCaller,
+  ): Promise<MemberRsvpResult>;
+  /** The member's own RSVPs to published events, newest first. */
+  myRsvps(
+    input: { communityId: string; accessToken: string | undefined } & MemberCaller,
+  ): Promise<MemberRsvpListResult>;
+  /** The member's own RSVP to one published event, or none. */
+  rsvpStatus(
+    input: { communityId: string; accessToken: string | undefined; eventId: string } & MemberCaller,
+  ): Promise<MemberRsvpStatusResult>;
 };
 
 /**
@@ -706,7 +781,190 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
     }
   };
 
-  return { start, verify, register, remove };
+  // ---- RSVPs (A10d3a) ------------------------------------------------------------------------
+
+  /** The account of a live member session bound to this community, or null. */
+  async function memberUserOf(
+    communityId: string,
+    accessToken: string | undefined,
+  ): Promise<string | null> {
+    if (accessToken === undefined) {
+      return null;
+    }
+    const session = await identity((sql) =>
+      readSession(sql, deps.kms(), deps.keyArn, {
+        accessToken,
+        now: deps.now(),
+        kinds: ["member"],
+      }),
+    );
+    if (
+      session === null ||
+      session.member === undefined ||
+      session.member.communityId.toLowerCase() !== communityId.toLowerCase()
+    ) {
+      return null;
+    }
+    return session.userId;
+  }
+
+  /** The community, entitled to mobile listing and the events module; its time zone. */
+  function rsvpTarget(communityId: string, mode: "read" | "write") {
+    return resolvePublicTarget(targetDeps, {
+      communityId,
+      origin: undefined,
+      entitlement: MEMBER_ENTITLEMENT,
+      mode,
+      find: async (tx, scope) => {
+        const at = deps.now();
+        if (!(await entitledIn(tx, scope, MEMBER_RSVP_ENTITLEMENT, at, deps.guardLog))) {
+          return null;
+        }
+        const facts = await readCommunityFacts(tx, scope);
+        return { timeZone: facts.timeZone ?? DEFAULT_TIME_ZONE };
+      },
+    });
+  }
+
+  const rsvp: MemberHandlers["rsvp"] = async (input) => {
+    try {
+      if (!UUID_PATTERN.test(input.eventId)) {
+        return { kind: "not_found" };
+      }
+      const userId = await memberUserOf(input.communityId, input.accessToken);
+      if (userId === null) {
+        return { kind: "unauthenticated" };
+      }
+      const key = deps.config.limiterKey;
+      if (key === undefined || key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES) {
+        return { kind: "unavailable" };
+      }
+      const target = await rsvpTarget(input.communityId, "write");
+      if (target.scope !== null) {
+        // Keyed by the account, not the client address, so it works with no address.
+        if (!(await within(target.scope, MEMBER_RSVP_LIMIT, key, input.communityId, userId))) {
+          return { kind: "rate_limited" };
+        }
+      }
+      if (!target.ok) {
+        return { kind: "not_available" };
+      }
+      const scope = target.scope;
+      const access = await inCommunity(scope, (tx) => memberAccess(tx, userId));
+      if (access.kind === "blocked") {
+        return { kind: "blocked" };
+      }
+      if (access.kind !== "ok") {
+        return { kind: "unauthenticated" };
+      }
+      if (!(RSVP_STATUSES as readonly string[]).includes(input.status)) {
+        return { kind: "invalid_status" };
+      }
+      const status = input.status as RsvpStatus;
+      const timeZone = target.target.timeZone;
+      const people = createEventRsvpPeoplePort({ kms: deps.kms(), keyArn: deps.keyArn });
+      // One transaction: the event row lock is held until the RSVP commits.
+      const outcome = await inCommunity(scope, async (tx) => {
+        const at = deps.now();
+        const event = await readOpenEventIn(tx, scope, {
+          eventId: input.eventId,
+          now: at,
+          timeZone,
+          forUpdate: true,
+        });
+        if (event === null) {
+          return "not_found" as const;
+        }
+        const set = await setMemberRsvpStatusIn(tx, scope, {
+          event,
+          personId: access.personId,
+          status,
+          rsvpLimit: MEMBER_RSVP_EVENT_LIMIT,
+          now: at,
+          people,
+          contact: async () => ({ kind: "person", personId: access.personId }),
+        });
+        return set.kind === "full" ? ("full" as const) : ("done" as const);
+      });
+      return { kind: outcome };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const myRsvps: MemberHandlers["myRsvps"] = async (input) => {
+    try {
+      const userId = await memberUserOf(input.communityId, input.accessToken);
+      if (userId === null) {
+        return { kind: "unauthenticated" };
+      }
+      const target = await rsvpTarget(input.communityId, "read");
+      if (!target.ok) {
+        return { kind: "not_available" };
+      }
+      const scope = target.scope;
+      const timeZone = target.target.timeZone;
+      return await inCommunity(scope, async (tx): Promise<MemberRsvpListResult> => {
+        const access = await memberAccess(tx, userId);
+        if (access.kind === "blocked") {
+          return { kind: "blocked" };
+        }
+        if (access.kind !== "ok") {
+          return { kind: "unauthenticated" };
+        }
+        const items = await listMemberRsvpsIn(tx, scope, {
+          personId: access.personId,
+          now: deps.now(),
+          limit: MEMBER_RSVP_LIST_MAX,
+        });
+        return { kind: "list", items, timeZone };
+      });
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const rsvpStatus: MemberHandlers["rsvpStatus"] = async (input) => {
+    try {
+      if (!UUID_PATTERN.test(input.eventId)) {
+        return { kind: "not_found" };
+      }
+      const userId = await memberUserOf(input.communityId, input.accessToken);
+      if (userId === null) {
+        return { kind: "unauthenticated" };
+      }
+      const target = await rsvpTarget(input.communityId, "read");
+      if (!target.ok) {
+        return { kind: "not_available" };
+      }
+      const scope = target.scope;
+      return await inCommunity(scope, async (tx): Promise<MemberRsvpStatusResult> => {
+        const access = await memberAccess(tx, userId);
+        if (access.kind === "blocked") {
+          return { kind: "blocked" };
+        }
+        if (access.kind !== "ok") {
+          return { kind: "unauthenticated" };
+        }
+        const published = await readPublishedEventIn(tx, scope, {
+          eventId: input.eventId,
+          now: deps.now(),
+        });
+        if (published === null) {
+          return { kind: "not_found" };
+        }
+        const held = await readMemberRsvpIn(tx, scope, {
+          personId: access.personId,
+          eventId: published,
+        });
+        return { kind: "status", rsvp: held?.status ?? null };
+      });
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  return { start, verify, register, remove, rsvp, myRsvps, rsvpStatus };
 }
 
 /** The refusals every route answers the same way. */
