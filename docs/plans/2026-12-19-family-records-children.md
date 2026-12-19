@@ -31,13 +31,13 @@ Rollback: revert the PR. The migration adds no column. Its rollback SQL is writt
 - Every new exported people or groups function gets its row in that module's `function-sweep.integration.test.ts`, in the same commit.
 - Each audit action and purpose is registered (`defineAuditAction`, `defineAuditPurpose` in `modules/core/people/public/index.ts`) in the task that first writes it. The audit writer throws on an unregistered one.
 
-## Task 1: Migration 0053, grants, triggers, purge, re-seal list, catalog tests
+## Task 1: Migration 0054, grants, triggers, purge, re-seal list, catalog tests
 
 Must not break: an adult's update, move, hide and purge behave exactly as before.
 
 Files:
 
-- `packages/db/drizzle/0053_*.sql` (generated name), plus `meta/0053_snapshot.json` and the journal entry.
+- `packages/db/drizzle/0054_*.sql` (generated name), plus `meta/0054_snapshot.json` and the journal entry.
 - `modules/core/people/infrastructure/minor-reseal.ts` (new). It holds one exported constant:
   - persons sealed columns: `given_name_restricted`, `family_name_restricted`, `date_of_birth`, `email`, `phone`, `gender`, `address`;
   - persons index columns: `email_bidx`, `phone_bidx`;

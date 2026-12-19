@@ -88,7 +88,7 @@ Group memberships, RSVPs and tags stay with the child. The activity feed writes 
 
 - No new columns. New `app` UPDATE grants on `persons.given_name_restricted` and `family_name_restricted` (and `gender` and `address` if they are not granted yet). Architecture §12.1's "UPDATE only on N columns" sentence and the manifest note are updated.
 - `deleted_at` and `deleted_by` (already `internal`) now apply to children.
-- One migration (next free number, 0053 today; renumbered at PR time if another lane takes it). Expand only. The plan records the previous function bodies for rollback.
+- One migration (next free number, 0054 today; renumbered at PR time if another lane takes it). Expand only. The plan records the previous function bodies for rollback.
   - `persons_before_update`: a child's `household_id` may change only if every non-NULL household-sealed column (`given_name_restricted`, `family_name_restricted`, `date_of_birth`, `email`, `phone`, `gender`, `address`) and every non-NULL `*_bidx` changes in the same UPDATE, and every new ciphertext's key-id header equals the new family's `household_keys.id`. A child's `deleted_at` follows the adult rules (`= now()`, `deleted_by` set).
   - A new trigger on UPDATE of a minor's `life_events` (type, date, place, notes) compares each non-NULL key-id header with the child's current household key. A move that forgets life events entirely is caught by the catalog test and the open-with-new-key test, not by the database.
   - `purge_deleted_persons` purges children after 720 hours. It deletes their group memberships, guardian links, tag links, activity, life events and RSVPs. Children have no user link, no invitation and no form-submission link (refused today), and a foreign-key catalog test (ADR 0021 pattern) fails if a new foreign key to `persons` is not handled.
@@ -100,7 +100,7 @@ Group memberships, RSVPs and tags stay with the child. The activity feed writes 
 ## Rules touched
 
 - §1 rule 4: children stay under a household key, readable only through View by a Community Admin. The re-seal and the label check open keys inside the service and return nothing (O1). Nothing new shows a child's name in a list, count, export or the deleted list.
-- The static allow-list test of files that may open the household key gains the move service. The label-check comment is updated.
+- Two static tests say who may touch a child's data. `household-key-imports.test.ts` lists the files that may import `householdFieldKeys` or `derivePersonFieldKeys`; the move service (`minor-move.ts`) is on it, and a file that is not on the list fails. `minor-column-readers.test.ts` lists the files that select a contact column without `is_minor = false` (`minor-field.ts`, `minor-move.ts` and `linked-contacts.ts`, each with its reason). The label-check comment is updated.
 - Audit, ids only, registered with `defineAuditAction` and `defineAuditPurpose`:
   - `people.minor.updated` (child);
   - `people.minor.moved` (child, old family, new family, new link; plus one `people.guardian.unlinked` per removed link);
