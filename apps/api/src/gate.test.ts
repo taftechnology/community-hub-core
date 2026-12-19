@@ -1753,6 +1753,30 @@ describe("community hosts and the compat routes (ADR 0041)", () => {
     expect(seen.lines.find((l) => l.reason !== undefined)?.reason).toBe("unknown_hostname");
   });
 
+  it("answers an OPTIONS preflight on a community host with 404 and no CORS headers", async () => {
+    const { gate, seen } = setup();
+    const response = await gate({
+      request: new Request("https://api.test/api/forms/contact-us/submit", {
+        method: "OPTIONS",
+        headers: {
+          "x-community-hub-hostname": COMMUNITY,
+          origin: "https://evil.example",
+          "access-control-request-method": "POST",
+          "access-control-request-headers": "content-type",
+        },
+      }),
+      remoteAddress: "10.0.0.8",
+    });
+    expect(response.status).toBe(404);
+    expect(await response.text()).toBe("");
+    expect(response.headers.get("access-control-allow-origin")).toBeNull();
+    expect(response.headers.get("access-control-allow-methods")).toBeNull();
+    expect(seen.handled).toEqual([]);
+    expect(seen.lines.find((l) => l.reason !== undefined)?.reason).toBe(
+      "other_route_on_community_hostname",
+    );
+  });
+
   it("matches the host case-insensitively, so an uppercase slug arrives as a lowercase one", async () => {
     const { gate, seen } = setup();
     const response = await call(
