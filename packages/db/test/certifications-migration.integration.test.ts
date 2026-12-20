@@ -360,6 +360,20 @@ describe("certifications migration 0055", () => {
       expect(failure.constraint_name).toBe("certificate_requests_contact_fk");
     });
 
+    it("refuses a second request holding the same file", async () => {
+      const scope = await community();
+      const own = await file(scope);
+      await insertRequest(scope, { status: "COMPLETED", fileId: own });
+      const failure = await failureOf(() =>
+        insertRequest(scope, { status: "COMPLETED", fileId: own }),
+      );
+      expect(failure.code).toBe("23505");
+      expect(failure.constraint_name).toBe("certificate_requests_file_unique");
+      // Requests with no file do not clash.
+      await insertRequest(scope);
+      await insertRequest(scope);
+    });
+
     it("refuses a file of another community, and restricts deleting a file a request uses", async () => {
       const scope = await community();
       // Same organisation, another community: only the community column of the key tells them apart.

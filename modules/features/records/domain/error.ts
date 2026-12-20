@@ -3,6 +3,7 @@ export const RECORDS_ERROR_CODES = [
   "not_found",
   "forbidden",
   "needs_pdf",
+  "file_in_use",
   "unavailable",
 ] as const;
 

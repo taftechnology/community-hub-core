@@ -540,6 +540,25 @@ describe("staff", () => {
     ).rejects.toMatchObject({ code: "not_found" });
   });
 
+  it("refuses a file another request already holds, and leaves both requests alone", async () => {
+    const f = await family();
+    const a = await create(f);
+    const b = await create(f, { person: "Quinn Nobody" });
+    const shared = await pdfFile(direct, f.scope, "checked");
+    const attach = (id: string, fileId: string) =>
+      inScope(app, f.scope, (tx) =>
+        attachPdfIn(tx, files, f.scope, { actorUserId: ACTOR, id, fileId, now: NOW }),
+      );
+    await attach(a.id, shared);
+    await expect(attach(b.id, shared)).rejects.toMatchObject({ code: "file_in_use" });
+    expect((await rowOf(b.id))["file_id"]).toBeNull();
+    expect((await rowOf(b.id))["status"]).toBe("PENDING");
+    expect((await rowOf(a.id))["file_id"]).toBe(shared);
+    expect(await fileStatus(direct, shared)).toBe("ready");
+    // The same file on the same request stays allowed.
+    await expect(attach(a.id, shared)).resolves.toBeUndefined();
+  });
+
   it("deletes a request, its key and its PDF, and answers false for a missing id", async () => {
     const f = await family();
     const made = await create(f, { person: "Quinn Nobody" });

@@ -33,6 +33,7 @@ CREATE TABLE "app"."certificate_requests" (
 	CONSTRAINT "certificate_requests_org_id_id_pk" PRIMARY KEY("org_id","id"),
 	CONSTRAINT "certificate_requests_org_community_id_unique" UNIQUE("org_id","community_id","id"),
 	CONSTRAINT "certificate_requests_reference_unique" UNIQUE("org_id","community_id","reference_no"),
+	CONSTRAINT "certificate_requests_file_unique" UNIQUE("org_id","community_id","file_id"),
 	CONSTRAINT "certificate_requests_reference_shape" CHECK ("app"."certificate_requests"."reference_no" ~ '^REQ-[A-Z0-9]{6}$'),
 	CONSTRAINT "certificate_requests_status" CHECK ("app"."certificate_requests"."status" in ('PENDING', 'PROCESSING', 'COMPLETED', 'CANCELLED', 'REJECTED')),
 	CONSTRAINT "certificate_requests_delivery" CHECK ("app"."certificate_requests"."delivery_method" in ('EMAIL', 'PICKUP')),

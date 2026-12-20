@@ -1425,6 +1425,15 @@
             "community_id",
             "reference_no"
           ]
+        },
+        "certificate_requests_file_unique": {
+          "name": "certificate_requests_file_unique",
+          "nullsNotDistinct": false,
+          "columns": [
+            "org_id",
+            "community_id",
+            "file_id"
+          ]
         }
       },
       "policies": {

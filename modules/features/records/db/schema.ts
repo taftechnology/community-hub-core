@@ -80,6 +80,8 @@ export function recordsTables(app: PgSchema, refs: RecordsSchemaRefs) {
         // The target of the key table's composite foreign key.
         unique("certificate_requests_org_community_id_unique").on(t.orgId, t.communityId, t.id),
         unique("certificate_requests_reference_unique").on(t.orgId, t.communityId, t.referenceNo),
+        // One PDF belongs to one request; NULLs do not clash.
+        unique("certificate_requests_file_unique").on(t.orgId, t.communityId, t.fileId),
         // RESTRICT: a delete path that forgets a contact's requests fails instead of leaving a
         // request with no requester.
         foreignKey({

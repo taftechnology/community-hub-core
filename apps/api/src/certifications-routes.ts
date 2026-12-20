@@ -102,6 +102,8 @@ export function certificationsRoutes(deps: CertificationsRouteDeps): GateRoute[]
           return finish(request, empty(403));
         case "needs_pdf":
           return finish(request, answer({ code: "needs_pdf" }, 409));
+        case "file_in_use":
+          return finish(request, answer({ code: "file_in_use" }, 409));
         default:
           return finish(request, empty(500));
       }

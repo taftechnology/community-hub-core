@@ -312,6 +312,16 @@ describe("the staff certification routes", { timeout: 300_000 }, () => {
     expect((await call("/attach", manager, { id: adult, fileId: newId() })).status).toBe(404);
   });
 
+  it("refuses a PDF another request holds with a 409 and leaves the file ready", async () => {
+    const shared = await readyUpload();
+    expect((await call("/attach", manager, { id: adult, fileId: shared })).status).toBe(200);
+    const refused = await call("/attach", manager, { id: child, fileId: shared });
+    expect(refused.status).toBe(409);
+    expect(JSON.parse(refused.text)).toEqual({ code: "file_in_use" });
+    expect((await row(child))?.file_id).toBeNull();
+    expect((await row(adult))?.file_id).toBe(shared);
+  });
+
   it("opens an adult's PDF for a manager, with one audit row", async () => {
     const answer = await call("/open", manager, { id: adult });
     expect(answer.status, answer.text).toBe(200);

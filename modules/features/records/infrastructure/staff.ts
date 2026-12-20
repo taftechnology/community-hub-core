@@ -305,6 +305,11 @@ export function prepareAttachPdf(
   return files.prepareAttach(scope, fileId, PURPOSE);
 }
 
+function isFileUniqueViolation(error: unknown): boolean {
+  const e = error as { code?: string; constraint_name?: string } | null;
+  return e?.code === "23505" && e.constraint_name === "certificate_requests_file_unique";
+}
+
 /**
  * Attaches an uploaded PDF in the save transaction: claims it, discards the earlier one, and marks
  * the request COMPLETED. The caller ran `prepareAttachPdf` first and runs `sweepStale` after commit.
@@ -324,17 +329,39 @@ export async function attachPdfIn(
   if (row === null) {
     throw new RecordsError("not_found");
   }
+  // One PDF belongs to one request: a file another request holds is refused before it is claimed.
+  const held = !isUuid(input.fileId)
+    ? []
+    : await tx`
+    select 1 from app.certificate_requests
+    where org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and file_id = ${input.fileId}::uuid
+      and id <> ${input.id}::uuid
+    limit 1
+  `;
+  if (held.length > 0) {
+    throw new RecordsError("file_in_use");
+  }
   await files.claimForAttach(tx, scope, input.fileId, PURPOSE);
   if (row.file_id !== null && row.file_id !== input.fileId) {
     await files.discard(tx, scope, row.file_id);
   }
-  await tx`
-    update app.certificate_requests
-    set file_id = ${input.fileId}::uuid, status = 'COMPLETED', updated_at = ${input.now}
-    where org_id = current_setting('app.org_id')::uuid
-      and community_id = current_setting('app.community_id')::uuid
-      and id = ${input.id}::uuid
-  `;
+  try {
+    await tx`
+      update app.certificate_requests
+      set file_id = ${input.fileId}::uuid, status = 'COMPLETED', updated_at = ${input.now}
+      where org_id = current_setting('app.org_id')::uuid
+        and community_id = current_setting('app.community_id')::uuid
+        and id = ${input.id}::uuid
+    `;
+  } catch (error) {
+    // A concurrent attach of the same file to another request loses on the unique constraint.
+    if (isFileUniqueViolation(error)) {
+      throw new RecordsError("file_in_use");
+    }
+    throw error;
+  }
   await appendAuditEvent(tx, {
     actorKind: "user",
     actorId: input.actorUserId,
