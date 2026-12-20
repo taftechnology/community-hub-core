@@ -1,0 +1,17 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "outDir": "./dist",
+    "rootDir": ".",
+    "tsBuildInfoFile": "./tsconfig.tsbuildinfo"
+  },
+  "include": [
+    "module.manifest.ts",
+    "domain/**/*.ts",
+    "public/**/*.ts",
+    "child-view/**/*.ts",
+    "db/**/*.ts",
+    "infrastructure/**/*.ts"
+  ],
+  "exclude": ["**/*.test.ts"]
+}

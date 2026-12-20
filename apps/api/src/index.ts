@@ -52,6 +52,7 @@ import { compatAuthRoutes } from "./compat/auth-routes.js";
 import { compatFormRoutes } from "./compat/form-routes.js";
 import { compatContentRoutes } from "./compat/content-routes.js";
 import { compatHomeRoutes } from "./compat/home-routes.js";
+import { compatCertificateRoutes } from "./compat/certificate-routes.js";
 import { compatRsvpRoutes } from "./compat/rsvp-routes.js";
 import type { CompatDeps } from "./compat/router.js";
 import { memberHandlers, memberRoutes, type MemberRouteDeps } from "./member-routes.js";
@@ -86,12 +87,18 @@ import type { PublicConfig } from "./public-submit-kit.js";
 import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createFormSealer } from "./forms-sealer.js";
+import { createRecordsSealer } from "./records-sealer.js";
 import { eventsPublicRoutes, type EventsPublicDeps } from "./events-public-routes.js";
 import { createDirectoryReader } from "./app-directory.js";
 import { appDirectoryRoutes, type AppDirectoryRouteDeps } from "./app-directory-routes.js";
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
 import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
+import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
+import {
+  certificationsChildViewRoutes,
+  type CertificationsChildViewRouteDeps,
+} from "./certifications-child-view-routes.js";
 import {
   enquiriesChildViewRoutes,
   type ChildViewRouteDeps,
@@ -332,6 +339,8 @@ export type BoundServices = {
   forms: FormsRouteDeps;
   enquiries: EnquiriesRouteDeps;
   enquiriesChildView: ChildViewRouteDeps;
+  certifications: CertificationsRouteDeps;
+  certificationsChildView: CertificationsChildViewRouteDeps;
 };
 
 export function bindServices(
@@ -768,6 +777,10 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
     },
     groups: {
       checkout: shared.checkout,
@@ -1024,6 +1037,42 @@ export function bindServices(
       },
       sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
     },
+    certifications: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      sealer: createRecordsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+    },
+    certificationsChildView: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      sealer: createRecordsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+    },
     eventsPublic: {
       checkout: shared.checkout as EventsPublicDeps["checkout"],
       now: shared.now,
@@ -1175,6 +1224,14 @@ export function bindServices(
           now: shared.now,
         }),
       deferred,
+      records:
+        buildFilesService === undefined
+          ? undefined
+          : {
+              sealer: createRecordsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+              files: (sql) =>
+                buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+            },
     },
     compat: {
       checkout: shared.checkout,
@@ -1422,11 +1479,14 @@ export function buildRoutes(
     ...compatContentRoutes(bound.compat, bound.mobileHomePublic),
     ...compatFormRoutes(bound.compat, bound.mobileHomePublic, bound.formsPublic),
     ...compatRsvpRoutes(bound.compat, memberHandlers(bound.member)),
+    ...compatCertificateRoutes(bound.compat, memberHandlers(bound.member)),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),
     ...enquiriesRoutes(bound.enquiries),
     ...enquiriesChildViewRoutes(bound.enquiriesChildView),
+    ...certificationsRoutes(bound.certifications),
+    ...certificationsChildViewRoutes(bound.certificationsChildView),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

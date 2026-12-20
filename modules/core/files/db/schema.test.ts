@@ -163,6 +163,10 @@ describe("core.files schema", () => {
       await expect(
         insert({ purpose: "mobile_home_picture", content_type: "application/pdf" }),
       ).rejects.toMatchObject({ code: "23514" });
+      await insert({ purpose: "certificate_pdf", content_type: "application/pdf" });
+      await expect(
+        insert({ purpose: "certificate_pdf", content_type: "image/png" }),
+      ).rejects.toMatchObject({ code: "23514" });
       await expect(insert({ size: 0 })).rejects.toMatchObject({ code: "23514" });
       await expect(insert({ size: 52428801 })).rejects.toMatchObject({ code: "23514" });
       await insert({ size: 52428800, status: "checked" });

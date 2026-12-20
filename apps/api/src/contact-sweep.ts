@@ -1,4 +1,5 @@
 import { withAppTransaction } from "@community-hub/db";
+import type { FilesService } from "@community-hub/files";
 import type { readSession } from "@community-hub/identity";
 import { purgeDeletedPersons } from "@community-hub/people";
 
@@ -19,6 +20,11 @@ export type SweepDeps = {
   readonly now: () => Date;
   readonly guardLog: (message: string, fields: BillingLogFields) => void;
   readonly log: (message: string, fields?: Record<string, unknown>) => void;
+  /**
+   * The files service for one connection. The purge discards a deleted contact's certificate PDFs
+   * (ADR 0042 point 6); the sweep after it deletes the objects. Absent when no bucket is set up.
+   */
+  readonly files?: ((sql: SweepSql) => Pick<FilesService, "sweepStale">) | undefined;
 };
 
 export function errorClassFor(error: unknown): string {
@@ -56,14 +62,41 @@ export async function sweepDeletedContacts(
     return;
   }
 
+  let purged = 0;
   try {
-    await deps.checkout("app", (sql) =>
-      withAppTransaction(sql, scope, (tx) => purgeDeletedPersons(tx, SWEEP_LIMIT)),
-    );
+    purged = await deps.checkout("app", async (sql) => {
+      const ids = await withAppTransaction(sql, scope, (tx) =>
+        purgeDeletedPersons(tx, SWEEP_LIMIT),
+      );
+      return ids.length;
+    });
   } catch (error) {
     deps.log("contact_sweep_failed", {
       errorClass: errorClassFor(error),
       path: context.pattern,
     });
+  }
+  if (purged > 0) {
+    await sweepFiles(deps, scope, context.pattern);
+  }
+}
+
+/**
+ * Deletes the objects of files a purge or a deletion marked discarded. Best effort: a failure is
+ * logged by class only, the files stay private, and the next sweep in the community removes them.
+ */
+export async function sweepFiles(
+  deps: Pick<SweepDeps, "checkout" | "log" | "files">,
+  scope: CommunityScope,
+  path: string,
+): Promise<void> {
+  const files = deps.files;
+  if (files === undefined) {
+    return;
+  }
+  try {
+    await deps.checkout("app", (sql) => files(sql).sweepStale(scope));
+  } catch (error) {
+    deps.log("files_sweep_failed", { errorClass: errorClassFor(error), path });
   }
 }

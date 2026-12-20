@@ -7,15 +7,17 @@ export const NOT_A_PDF = "Only PDF files can be uploaded";
 export const TOO_LARGE = "The file is larger than 50 MB";
 
 /** Checked in the browser first, so a wrong file never reaches the API. The server checks again. */
-export function validatePdf(file: File): string | null {
+export function validatePdf(file: File, maxBytes: number = PDF_MAX_BYTES): string | null {
   if (file.type !== "application/pdf") {
     return NOT_A_PDF;
   }
   if (file.size <= 0) {
     return "The file is empty";
   }
-  if (file.size > PDF_MAX_BYTES) {
-    return TOO_LARGE;
+  if (file.size > maxBytes) {
+    return maxBytes === PDF_MAX_BYTES
+      ? TOO_LARGE
+      : `The file is larger than ${String(Math.round(maxBytes / 1_048_576))} MB`;
   }
   return null;
 }

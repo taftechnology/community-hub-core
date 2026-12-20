@@ -11,6 +11,7 @@ const entitlementMap: Readonly<Record<string, string>> = {
   Engagement: "module.engagement",
   "Contacts & Members": "people.directory",
   "Family Records": "people.households",
+  Certifications: "people.households",
   Donations: "module.giving",
   Enquiries: "module.forms",
   Forms: "module.forms",
@@ -74,6 +75,14 @@ export function useSidebarItems(): {
     entitledKeys.push("people.directory");
   }
   if (access.entitlements["people.households"] && access.permissions["people.view"]) {
+    entitledKeys.push("people.households");
+  }
+  // Certifications need people.households and their own permission, not people.view: a custom role
+  // can hold certifications.manage alone.
+  const showCertifications =
+    access.entitlements["people.households"] &&
+    access.permissions["certifications.manage"] === true;
+  if (showCertifications && !entitledKeys.includes("people.households")) {
     entitledKeys.push("people.households");
   }
 
@@ -189,12 +198,18 @@ export function useSidebarItems(): {
         ],
       });
     } else if (label === "Family Records") {
-      items.push({
-        id: "family-records",
-        label: "Family Records",
-        heading: "People",
-        href: "/family-records",
-      });
+      if (access.entitlements["people.households"] && access.permissions["people.view"]) {
+        items.push({
+          id: "family-records",
+          label: "Family Records",
+          heading: "People",
+          href: "/family-records",
+        });
+      }
+    } else if (label === "Certifications") {
+      if (showCertifications) {
+        items.push({ id: "certifications", label: "Certifications", href: "/certifications" });
+      }
     }
   }
 

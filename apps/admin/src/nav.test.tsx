@@ -110,6 +110,40 @@ describe("AdminNav", () => {
     expect(el.getAttribute("href")).toBe("/family-records");
   });
 
+  it("renders Certifications after Family Records with people.households and certifications.manage", () => {
+    renderNav({
+      permissions: { "people.view": true, "certifications.manage": true },
+      entitlements: { "people.households": true },
+    });
+    const family = screen.getByRole("link", { name: "Family Records" });
+    const certs = screen.getByRole("link", { name: "Certifications" });
+    expect(certs.getAttribute("href")).toBe("/certifications");
+    expect(family.compareDocumentPosition(certs) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("shows Certifications to a custom role holding certifications.manage alone", () => {
+    renderNav({
+      permissions: { "certifications.manage": true },
+      entitlements: { "people.households": true },
+    });
+    expect(screen.getByRole("link", { name: "Certifications" })).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Family Records" })).toBeNull();
+  });
+
+  it("hides Certifications without the permission or without people.households", () => {
+    const first = renderNav({
+      permissions: { "people.view": true },
+      entitlements: { "people.households": true },
+    });
+    expect(screen.queryByRole("link", { name: "Certifications" })).toBeNull();
+    first.unmount();
+    renderNav({
+      permissions: { "certifications.manage": true },
+      entitlements: { "people.households": false },
+    });
+    expect(screen.queryByRole("link", { name: "Certifications" })).toBeNull();
+  });
+
   it("hides Family Records when caller has people.restricted.read but lacks people.view (Pin 21)", () => {
     renderNav({
       permissions: {

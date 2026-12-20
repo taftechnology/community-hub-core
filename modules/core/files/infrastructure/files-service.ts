@@ -12,7 +12,7 @@ import {
   uploadKey,
   type KeyScope,
 } from "../domain/keys.js";
-import { purposeRule, type FilePurpose } from "../domain/purposes.js";
+import { allowsPublicCopy, purposeRule, type FilePurpose } from "../domain/purposes.js";
 import { SIGNATURE_WINDOW_BYTES, checkSignature } from "../domain/signature.js";
 import type {
   FilesLogEvent,
@@ -32,7 +32,11 @@ export const DOWNLOAD_FILENAME = "bulletin.pdf";
 export const PUBLIC_CACHE_CONTROL = "public, max-age=3600";
 
 /** The name a browser saves a file under: fixed, and never the uploader's. */
-function downloadName(contentType: string): string {
+function downloadName(purpose: string, contentType: string): string {
+  const fixed = purposeRule(purpose)?.downloadName;
+  if (fixed !== undefined) {
+    return fixed;
+  }
   const extension = extensionFor(contentType);
   return extension === null || extension === "pdf" ? DOWNLOAD_FILENAME : `logo.${extension}`;
 }
@@ -523,17 +527,22 @@ export function createFilesService(deps: FilesServiceDeps) {
     return row;
   }
 
-  /** A short-lived link, shown in the browser or saved. The filename is always fixed. */
+  /**
+   * A short-lived link, shown in the browser or saved. The filename is always fixed. The link lasts
+   * five minutes unless the caller names a different lifetime (the parishioner's certificate link
+   * lasts fifteen).
+   */
   async function openUrl(
     scope: Scope,
     fileId: string,
     disposition: "inline" | "attachment",
+    options: { readonly expiresSeconds?: number } = {},
   ): Promise<string> {
     const row = await readyRow(scope, fileId);
     return store.presignGet({
       key: fileKey(scope, row.id),
-      expiresSeconds: OPEN_EXPIRES_SECONDS,
-      filename: downloadName(row.content_type),
+      expiresSeconds: options.expiresSeconds ?? OPEN_EXPIRES_SECONDS,
+      filename: downloadName(row.purpose, row.content_type),
       contentType: row.content_type,
       disposition,
     });
@@ -549,6 +558,11 @@ export function createFilesService(deps: FilesServiceDeps) {
     const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, fileId, false));
     if (row === null) {
       throw new FilesError("not_found");
+    }
+    // A purpose with no public copy (a certificate) is refused before anything else, and before any
+    // call to the store, whatever the file's status.
+    if (!allowsPublicCopy(row.purpose)) {
+      throw new FilesError("invalid_input");
     }
     if (row.status !== "checked" && row.status !== "ready") {
       throw new FilesError("not_ready");

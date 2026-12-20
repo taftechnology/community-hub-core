@@ -254,6 +254,12 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /api/v1/mobile-app/rsvps",
   "GET /api/mobile-app/events/{id}/my-status",
   "GET /api/v1/mobile-app/events/{id}/my-status",
+  "POST /api/mobile-app/certificate-request",
+  "POST /api/v1/mobile-app/certificate-request",
+  "GET /api/mobile-app/certificate-history",
+  "GET /api/v1/mobile-app/certificate-history",
+  "DELETE /api/mobile-app/certificate-requests/{id}",
+  "DELETE /api/v1/mobile-app/certificate-requests/{id}",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([
@@ -1239,6 +1245,40 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     {
       hostname: API_HOSTNAME,
       body: { communitySlug: slug, submissionId: ZERO_UUID, fieldKey: ZERO_UUID },
+    },
+  ],
+  ["POST /v1/certifications/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/certifications/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/certifications/status",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, status: "PROCESSING", estimatedDays: 5 },
+    },
+  ],
+  [
+    "POST /v1/certifications/attach",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, fileId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/certifications/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/certifications/open",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/certifications/child-field/view",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, field: "person" },
     },
   ],
   [

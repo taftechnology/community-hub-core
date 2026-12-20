@@ -27,6 +27,7 @@
     { "path": "../../modules/features/forms" },
     { "path": "../../modules/features/community-info" },
     { "path": "../../modules/features/mobile-home" },
+    { "path": "../../modules/features/records" },
     { "path": "../../packages/payments" }
   ]
 }
