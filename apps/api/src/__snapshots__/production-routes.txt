@@ -202,6 +202,12 @@ GET /api/mobile-app/form/{id} tenant exempt
 GET /api/v1/mobile-app/form/{id} tenant exempt
 POST /api/forms/{slug}/submit tenant exempt
 POST /api/v1/forms/{slug}/submit tenant exempt
+POST /api/mobile-app/events/{id}/rsvp tenant exempt
+POST /api/v1/mobile-app/events/{id}/rsvp tenant exempt
+GET /api/mobile-app/rsvps tenant exempt
+GET /api/v1/mobile-app/rsvps tenant exempt
+GET /api/mobile-app/events/{id}/my-status tenant exempt
+GET /api/v1/mobile-app/events/{id}/my-status tenant exempt
 POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt

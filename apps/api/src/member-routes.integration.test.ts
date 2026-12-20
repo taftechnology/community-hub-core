@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +26,13 @@ import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { createDeferredTracker, type DeferredJob, type DeferredTracker } from "./deferred.js";
-import { memberRoutes, splitAtLastSpace } from "./member-routes.js";
+import { createSessionWithoutRecord } from "../../../modules/core/identity/infrastructure/session.js";
+import {
+  memberHandlers,
+  memberRoutes,
+  splitAtLastSpace,
+  type MemberRouteDeps,
+} from "./member-routes.js";
 import { API_HOSTNAME, CLOCK, IP_SENTINEL } from "./test-support/forms-public-harness.js";
 
 // Task 4 of the member sign-in plan: start, verify and register through the real routes, over a real
@@ -66,10 +73,11 @@ describe("member start, verify and register routes, real database", { timeout: 1
   let identityCalls = 0;
   let failIdentityCall: number | null = null;
   let failAppCalls = false;
+  let beforeAppCheckout: (() => Promise<void>) | null = null;
   let handlers: Map<string, (request: Request) => Promise<Response> | Response>;
   let counter = 0;
 
-  async function world(label: string, entitled = true): Promise<World> {
+  async function world(label: string, entitled = true, engagement = true): Promise<World> {
     const orgId = newId();
     const communityId = newId();
     const tag = `${label}-${sfx}`;
@@ -86,7 +94,10 @@ describe("member start, verify and register routes, real database", { timeout: 1
     const planKey = `synth_mr_plan_${tag.replace(/-/g, "_")}`;
     await upsertPlan(platform, {
       key: planKey,
-      entitlements: entitled ? [{ key: "mobile.listing", limit: null }] : [],
+      entitlements: [
+        ...(entitled ? [{ key: "mobile.listing", limit: null }] : []),
+        ...(engagement ? [{ key: "module.engagement", limit: null }] : []),
+      ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now: CLOCK });
     await platform`
@@ -208,12 +219,13 @@ describe("member start, verify and register routes, real database", { timeout: 1
     );
   }
 
-  function buildHandlers(
-    tracker: DeferredTracker,
-  ): Map<string, (request: Request) => Promise<Response> | Response> {
-    const routes = memberRoutes({
+  function memberDeps(tracker: DeferredTracker): MemberRouteDeps {
+    return {
       checkout: async (role, run) => {
         checkouts.push(role);
+        if (role === "app" && beforeAppCheckout !== null) {
+          await beforeAppCheckout();
+        }
         if (role === "app" && failAppCalls) {
           throw new RangeError("synthetic app failure");
         }
@@ -272,7 +284,13 @@ describe("member start, verify and register routes, real database", { timeout: 1
           now: () => new Date(),
         }),
       deferred: tracker,
-    });
+    };
+  }
+
+  function buildHandlers(
+    tracker: DeferredTracker,
+  ): Map<string, (request: Request) => Promise<Response> | Response> {
+    const routes = memberRoutes(memberDeps(tracker));
     return new Map(routes.map((r) => [r.pattern, r.handle as never]));
   }
 
@@ -1052,5 +1070,356 @@ describe("member start, verify and register routes, real database", { timeout: 1
     expect(failed?.fields).toEqual({ accountId: userId, errorClass: "RangeError" });
     expect(await countPersons(w, email)).toBe(0);
     expect((await remove(w, token)).status).toBe(401);
+  });
+
+  // ---- RSVPs through the handlers (A10d3a) ---------------------------------------------------
+
+  // The app route runs inside a request context, which the audit row needs for its request id.
+  const rsvpHandlers = () => {
+    const handlers = memberHandlers(memberDeps(deferred));
+    return {
+      ...handlers,
+      rsvp: (input: Parameters<typeof handlers.rsvp>[0]) =>
+        withRequest({ requestId: randomUUID() }, () => handlers.rsvp(input)),
+    };
+  };
+  const day = (offset: number): string =>
+    new Date(Date.now() + offset * 86_400_000).toISOString().slice(0, 10);
+
+  async function seedOpenEvent(
+    w: World,
+    over: {
+      capacity?: number | null;
+      status?: "draft" | "published";
+      publishAt?: Date | null;
+      requireRsvp?: boolean;
+      startOffset?: number;
+      title?: string;
+    } = {},
+  ): Promise<string> {
+    const id = newId();
+    const status = over.status ?? "published";
+    const publishAt =
+      status === "published" ? (over.publishAt ?? new Date(Date.now() - 3_600_000)) : null;
+    const offset = over.startOffset ?? 3;
+    await withAppTransaction(direct, w, async (tx) => {
+      await tx`
+        insert into app.events (
+          org_id, community_id, id, title, description, categories, tags,
+          start_date, start_time, end_date, end_time, location_type,
+          address, city, state, postcode, capacity, require_rsvp,
+          status, publish_at, views, author_user_id, created_at, updated_at
+        ) values (
+          ${w.orgId}::uuid, ${w.communityId}::uuid, ${id}::uuid,
+          ${over.title ?? "Synthetic Event"}, 'Seeded event.', ${["Community"]}::text[], ${[]}::text[],
+          ${day(offset)}::date, '11:30'::time, ${day(offset)}::date, '14:30'::time,
+          'physical', '10 Main Rd', 'Sydney', 'NSW', '2000',
+          ${over.capacity ?? null}, ${over.requireRsvp ?? true},
+          ${status}, ${publishAt?.toISOString() ?? null}::timestamptz, 0, ${newId()}::uuid, now(), now()
+        )
+      `;
+    });
+    return id;
+  }
+
+  async function member(w: World): Promise<{ token: string; userId: string; personId: string }> {
+    const email = address();
+    const personId = await contact(w, { email });
+    const { token, userId } = await signIn(w, email);
+    return { token, userId, personId };
+  }
+
+  const call = (w: World, token: string | undefined) => ({
+    communityId: w.communityId,
+    accessToken: token,
+    address: IP_SENTINEL as string | undefined,
+  });
+
+  async function rsvpRows(eventId: string) {
+    return direct<{ person_id: string; status: string; source: string }[]>`
+      select person_id::text, status, source from app.event_rsvps
+      where event_id = ${eventId}::uuid order by created_at, id
+    `;
+  }
+
+  it("rsvp, my RSVPs and status: each member sees and changes only their own RSVP", async () => {
+    const w = await world("rsvp-own");
+    const a = await member(w);
+    const b = await member(w);
+    const ev = await seedOpenEvent(w, { title: "Parish Fete" });
+    const h = rsvpHandlers();
+    // A caller-supplied person id, naming the other member, is never read.
+    const first = await h.rsvp({
+      ...call(w, a.token),
+      eventId: ev,
+      status: "attending",
+      personId: b.personId,
+    } as never);
+    expect(first).toEqual({ kind: "done" });
+    expect(await h.rsvp({ ...call(w, b.token), eventId: ev, status: "declined" })).toEqual({
+      kind: "done",
+    });
+    expect(await rsvpRows(ev)).toEqual([
+      { person_id: a.personId, status: "attending", source: "member" },
+      { person_id: b.personId, status: "declined", source: "member" },
+    ]);
+    const mineA = await h.myRsvps(call(w, a.token));
+    const mineB = await h.myRsvps(call(w, b.token));
+    expect(mineA).toMatchObject({ kind: "list", items: [{ eventId: ev, status: "attending" }] });
+    expect(mineB).toMatchObject({ kind: "list", items: [{ eventId: ev, status: "declined" }] });
+    expect(await h.rsvpStatus({ ...call(w, a.token), eventId: ev })).toEqual({
+      kind: "status",
+      rsvp: "attending",
+    });
+    // A changes the status; B's RSVP is untouched.
+    expect(await h.rsvp({ ...call(w, a.token), eventId: ev, status: "maybe" })).toEqual({
+      kind: "done",
+    });
+    expect(await h.rsvpStatus({ ...call(w, b.token), eventId: ev })).toEqual({
+      kind: "status",
+      rsvp: "declined",
+    });
+    expect(await h.rsvpStatus({ ...call(w, a.token), eventId: ev })).toEqual({
+      kind: "status",
+      rsvp: "maybe",
+    });
+  });
+
+  it("refuses a token for another community with unauthenticated, for all three", async () => {
+    const a = await world("rs-two-a");
+    const b = await world("rs-two-b");
+    const email = address();
+    await contact(a, { email });
+    await contact(b, { email });
+    const inA = await signIn(a, email);
+    // The same account is also linked and active in B, so only the token's own binding stops it.
+    const inB = await signIn(b, email);
+    expect(inB.userId).toBe(inA.userId);
+    const ev = await seedOpenEvent(b);
+    const h = rsvpHandlers();
+    expect(await h.rsvp({ ...call(b, inA.token), eventId: ev, status: "attending" })).toEqual({
+      kind: "unauthenticated",
+    });
+    expect(await h.myRsvps(call(b, inA.token))).toEqual({ kind: "unauthenticated" });
+    expect(await h.rsvpStatus({ ...call(b, inA.token), eventId: ev })).toEqual({
+      kind: "unauthenticated",
+    });
+    expect(await rsvpRows(ev)).toEqual([]);
+  });
+
+  it("refuses no token, a dead token and a staff token with unauthenticated", async () => {
+    const w = await world("rsvp-auth");
+    const ev = await seedOpenEvent(w);
+    const { userId } = await member(w);
+    const hour = 3_600_000;
+    const tenant = (
+      await createSessionWithoutRecord(identity, kms, KEY_ARN, {
+        userId,
+        now: new Date(),
+        kind: "tenant",
+        factor: "otp_totp",
+      } as never)
+    ).accessToken;
+    const h = rsvpHandlers();
+    void hour;
+    for (const token of [undefined, "not-a-token", tenant]) {
+      expect(await h.rsvp({ ...call(w, token), eventId: ev, status: "attending" })).toEqual({
+        kind: "unauthenticated",
+      });
+      expect(await h.myRsvps(call(w, token))).toEqual({ kind: "unauthenticated" });
+      expect(await h.rsvpStatus({ ...call(w, token), eventId: ev })).toEqual({
+        kind: "unauthenticated",
+      });
+    }
+  });
+
+  it("answers blocked for a deactivated member", async () => {
+    const w = await world("rs-block");
+    const m = await member(w);
+    const ev = await seedOpenEvent(w);
+    await direct`
+      update app.organisation_members set status = 'deactivated'
+      where org_id = ${w.orgId}::uuid and user_id = ${m.userId}::uuid
+    `;
+    const h = rsvpHandlers();
+    expect(await h.rsvp({ ...call(w, m.token), eventId: ev, status: "attending" })).toEqual({
+      kind: "blocked",
+    });
+    expect(await h.myRsvps(call(w, m.token))).toEqual({ kind: "blocked" });
+    expect(await h.rsvpStatus({ ...call(w, m.token), eventId: ev })).toEqual({ kind: "blocked" });
+    expect(await rsvpRows(ev)).toEqual([]);
+  });
+
+  it("answers not_available for a community without module.engagement", async () => {
+    const w = await world("rs-noeng", true, false);
+    const m = await member(w);
+    const ev = await seedOpenEvent(w);
+    const h = rsvpHandlers();
+    expect(await h.rsvp({ ...call(w, m.token), eventId: ev, status: "attending" })).toEqual({
+      kind: "not_available",
+    });
+    expect(await h.myRsvps(call(w, m.token))).toEqual({ kind: "not_available" });
+    expect(await h.rsvpStatus({ ...call(w, m.token), eventId: ev })).toEqual({
+      kind: "not_available",
+    });
+  });
+
+  it("answers rate_limited for the 21st RSVP in a minute, with and without a client address", async () => {
+    const h = rsvpHandlers();
+    for (const withAddress of [true, false]) {
+      const w = await world(withAddress ? "rsvp-rl-a" : "rsvp-rl-b");
+      const m = await member(w);
+      const ev = await seedOpenEvent(w);
+      const input = {
+        ...call(w, m.token),
+        address: withAddress ? IP_SENTINEL : undefined,
+        eventId: ev,
+      };
+      for (let n = 0; n < 20; n += 1) {
+        expect((await h.rsvp({ ...input, status: "attending" })).kind).toBe("done");
+      }
+      expect(await h.rsvp({ ...input, status: "attending" })).toEqual({ kind: "rate_limited" });
+    }
+  });
+
+  it("answers unauthenticated, not unavailable, when the contact is hidden between the access check and the write", async () => {
+    const h = rsvpHandlers();
+    const w = await world("rs-gone");
+    const m = await member(w);
+    const ev = await seedOpenEvent(w);
+    const args = (status: string) => ({ ...call(w, m.token), eventId: ev, status });
+    expect(await h.rsvp(args("attending"))).toEqual({ kind: "done" });
+    // The next RSVP call makes app checkouts for the target, the limiter, the access check and the
+    // write. The contact is hidden just before the last one.
+    let seen = 0;
+    const APP_CHECKOUTS_BEFORE_WRITE = 3;
+    beforeAppCheckout = async () => {
+      seen += 1;
+      if (seen === APP_CHECKOUTS_BEFORE_WRITE + 1) {
+        await direct`update app.persons set deleted_at = now(), deleted_by = ${m.userId}::uuid where id = ${m.personId}::uuid`;
+      }
+    };
+    try {
+      expect(await h.rsvp(args("declined"))).toEqual({ kind: "unauthenticated" });
+    } finally {
+      beforeAppCheckout = null;
+    }
+    expect((await rsvpRows(ev)).map((r) => r.status)).toEqual(["attending"]);
+  });
+
+  it("writes one audit row when an app RSVP adds a row, and none for a status change or a repeat", async () => {
+    const h = rsvpHandlers();
+    const w = await world("rs-audit");
+    const m = await member(w);
+    const ev = await seedOpenEvent(w);
+    const args = (status: string) => ({ ...call(w, m.token), eventId: ev, status });
+    const audit = () =>
+      direct<{ action: string; purpose: string; actor_kind: string; target_ids: string[] }[]>`
+        select action, purpose, actor_kind, target_ids::text[] as target_ids
+        from app.audit_events
+        where org_id = ${w.orgId}::uuid and action = 'engagement.event.rsvp_added'
+      `;
+    expect(await audit()).toEqual([]);
+    expect(await h.rsvp(args("maybe"))).toEqual({ kind: "done" });
+    const [row] = await rsvpRows(ev);
+    expect(await audit()).toEqual([
+      {
+        action: "engagement.event.rsvp_added",
+        purpose: "engagement.event.rsvp_added",
+        actor_kind: "system",
+        target_ids: [ev, expect.any(String)],
+      },
+    ]);
+    expect(row?.source).toBe("member");
+    expect(await h.rsvp(args("attending"))).toEqual({ kind: "done" });
+    expect(await h.rsvp(args("attending"))).toEqual({ kind: "done" });
+    expect(await audit()).toHaveLength(1);
+  });
+
+  it("counts the RSVP limit per account, so a second member at the same address is not limited", async () => {
+    const h = rsvpHandlers();
+    const w = await world("rs-rl-two");
+    const first = await member(w);
+    const second = await member(w);
+    const ev = await seedOpenEvent(w);
+    const same = (token: string) => ({ ...call(w, token), eventId: ev, status: "attending" });
+    expect(same(first.token).address).toBe(same(second.token).address);
+    for (let n = 0; n < 20; n += 1) {
+      expect((await h.rsvp(same(first.token))).kind).toBe("done");
+    }
+    expect(await h.rsvp(same(first.token))).toEqual({ kind: "rate_limited" });
+    expect(await h.rsvp(same(second.token))).toEqual({ kind: "done" });
+  });
+
+  it("answers not_found for a closed event, one without RSVPs, an unknown id and a non-UUID id", async () => {
+    const w = await world("rs-close");
+    const m = await member(w);
+    const ended = await seedOpenEvent(w, { startOffset: -3 });
+    const noRsvp = await seedOpenEvent(w, { requireRsvp: false });
+    const draft = await seedOpenEvent(w, { status: "draft" });
+    const h = rsvpHandlers();
+    for (const eventId of [ended, noRsvp, draft, newId(), "not-a-uuid", "../x"]) {
+      expect(await h.rsvp({ ...call(w, m.token), eventId, status: "attending" })).toEqual({
+        kind: "not_found",
+      });
+    }
+    expect(await rsvpRows(ended)).toEqual([]);
+  });
+
+  it("answers invalid_status for a status core does not know, and full for a full event", async () => {
+    const w = await world("rs-stat");
+    const a = await member(w);
+    const b = await member(w);
+    const ev = await seedOpenEvent(w, { capacity: 1 });
+    const h = rsvpHandlers();
+    for (const status of ["Going", "Attending", "not going", ""]) {
+      expect(await h.rsvp({ ...call(w, a.token), eventId: ev, status })).toEqual({
+        kind: "invalid_status",
+      });
+    }
+    expect(await h.rsvp({ ...call(w, a.token), eventId: ev, status: "attending" })).toEqual({
+      kind: "done",
+    });
+    expect(await h.rsvp({ ...call(w, b.token), eventId: ev, status: "attending" })).toEqual({
+      kind: "full",
+    });
+    expect(await rsvpRows(ev)).toHaveLength(1);
+  });
+
+  it("my-status: a draft or not-yet-published event is not_found, an ended event answers", async () => {
+    const w = await world("rs-mystat");
+    const m = await member(w);
+    const draft = await seedOpenEvent(w, { status: "draft" });
+    const future = await seedOpenEvent(w, { publishAt: new Date(Date.now() + 3_600_000) });
+    const ended = await seedOpenEvent(w, { startOffset: -3 });
+    await withAppTransaction(direct, w, async (tx) => {
+      await tx`
+        insert into app.event_rsvps (org_id, community_id, id, event_id, person_id, status, source, added_by_user_id, created_at)
+        values (${w.orgId}::uuid, ${w.communityId}::uuid, ${newId()}::uuid, ${ended}::uuid,
+          ${m.personId}::uuid, 'maybe', 'member', null, now())
+      `;
+    });
+    const h = rsvpHandlers();
+    expect(await h.rsvpStatus({ ...call(w, m.token), eventId: draft })).toEqual({
+      kind: "not_found",
+    });
+    expect(await h.rsvpStatus({ ...call(w, m.token), eventId: future })).toEqual({
+      kind: "not_found",
+    });
+    expect(await h.rsvpStatus({ ...call(w, m.token), eventId: "nope" })).toEqual({
+      kind: "not_found",
+    });
+    expect(await h.rsvpStatus({ ...call(w, m.token), eventId: ended })).toEqual({
+      kind: "status",
+      rsvp: "maybe",
+    });
+    expect(await h.rsvpStatus({ ...call(w, m.token), eventId: newId() })).toEqual({
+      kind: "not_found",
+    });
+    const plain = await seedOpenEvent(w);
+    expect(await h.rsvpStatus({ ...call(w, m.token), eventId: plain })).toEqual({
+      kind: "status",
+      rsvp: null,
+    });
   });
 });

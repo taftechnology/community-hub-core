@@ -1,5 +1,5 @@
 {
-  "id": "b49a94ba-a3f5-4144-a16b-f1b0cc947d4e",
+  "id": "1ac28dba-8abb-4fb6-a940-cbb584711c45",
   "prevId": "1d392443-9189-43c7-8415-67734da0920f",
   "version": "7",
   "dialect": "postgresql",
@@ -2802,7 +2802,7 @@
         },
         "event_rsvps_source": {
           "name": "event_rsvps_source",
-          "value": "\"app\".\"event_rsvps\".\"source\" in ('staff', 'public')"
+          "value": "\"app\".\"event_rsvps\".\"source\" in ('staff', 'public', 'member')"
         },
         "event_rsvps_source_actor": {
           "name": "event_rsvps_source_actor",

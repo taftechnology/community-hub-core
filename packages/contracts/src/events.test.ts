@@ -712,6 +712,8 @@ describe("event responses", () => {
   it("parses strict RSVP rows, stats and report responses", () => {
     expect(rsvpRow.safeParse(sampleRsvp).success).toBe(true);
     expect(rsvpRow.safeParse({ ...sampleRsvp, source: "public" }).success).toBe(true);
+    expect(rsvpRow.safeParse({ ...sampleRsvp, source: "member" }).success).toBe(true);
+    expect(rsvpRow.safeParse({ ...sampleRsvp, source: "app" }).success).toBe(false);
     expect(rsvpRow.safeParse({ ...sampleRsvp, source: "other" }).success).toBe(false);
     expect(rsvpRow.safeParse({ ...sampleRsvp, source: undefined }).success).toBe(false);
     expect(

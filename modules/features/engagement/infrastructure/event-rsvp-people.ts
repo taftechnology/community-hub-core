@@ -18,9 +18,9 @@ export interface EventRsvpPeopleInput {
 export interface EventRsvpActivityInput {
   readonly personId: string;
   readonly eventId: string;
-  readonly action: "added" | "removed";
-  readonly source: "staff" | "public";
-  /** The staff user, or null for a public RSVP. */
+  readonly action: "added" | "removed" | "changed";
+  readonly source: "staff" | "public" | "member";
+  /** The staff user, or null for a public or member RSVP. */
   readonly actorUserId: string | null;
   readonly now: Date;
 }

@@ -3048,6 +3048,7 @@ describe("public RSVP: the open-event read, the public add, RSVP activity and ti
       }
       return addPublicRsvpIn(tx, scope, {
         event,
+        source: "public",
         status,
         rsvpLimit: over.rsvpLimit ?? RSVP_LIMIT,
         now: clock,

@@ -393,6 +393,7 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
         };
         const added = await addPublicRsvpIn(sp, scope, {
           event,
+          source: "public",
           status: body.status,
           rsvpLimit,
           now: at,
