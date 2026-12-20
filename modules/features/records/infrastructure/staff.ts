@@ -112,11 +112,14 @@ export async function listRequestsIn(
   const truncated = rows.length > STAFF_LIST_LIMIT;
   const shown = rows.slice(0, STAFF_LIST_LIMIT);
 
-  const needsKey = shown.some((r) => r.document_type !== null || r.email !== null);
+  const needsKey = shown.some(
+    (r) => r.document_type !== null || (r.email !== null && r.is_minor !== true),
+  );
   const session = needsKey ? await deps.sealer.openExisting(tx) : null;
   const out: StaffRequestRow[] = [];
   for (const row of shown) {
     const deleted = row.deleted_at !== null || row.is_minor === null;
+    const minorContact = row.is_minor === true;
     let documentType: string | null = null;
     if (!row.is_child && row.document_type !== null && session !== null) {
       documentType = await session.open({
@@ -126,7 +129,7 @@ export async function listRequestsIn(
       });
     }
     let email: string | null = null;
-    if (!deleted && row.email !== null && session !== null) {
+    if (!deleted && !minorContact && row.email !== null && session !== null) {
       email = await session.open({
         label: "people.email",
         rowId: row.contact_id,
@@ -134,7 +137,7 @@ export async function listRequestsIn(
       });
     }
     const name =
-      deleted || row.given_name === null || row.family_name === null
+      deleted || minorContact || row.given_name === null || row.family_name === null
         ? null
         : `${row.given_name} ${row.family_name}`;
     out.push({

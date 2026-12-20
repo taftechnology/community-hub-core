@@ -421,6 +421,30 @@ describe("staff", () => {
     expect(hidden.rows.find((r) => r.id === b.id)?.hasPdf).toBe(true);
   });
 
+  it("must-fail: a requester who is later found to be a minor shows no name or email, and the list does not throw", async () => {
+    const f = await family();
+    const sealed = sealer.sealEmail(f.requester, "casey@example.test");
+    await direct`update app.persons set email = ${Buffer.from(sealed)}, email_bidx = ${Buffer.alloc(32, 9)} where id = ${f.requester}::uuid`;
+    const made = await create(f);
+    await direct.begin(async (tx) => {
+      await tx.unsafe("ALTER TABLE app.persons DISABLE TRIGGER USER");
+      await tx`
+        update app.persons
+        set is_minor = true, age_basis = 'unknown', given_name = null, family_name = null,
+          given_name_restricted = ${Buffer.alloc(32, 1)}, family_name_restricted = ${Buffer.alloc(32, 2)}
+        where id = ${f.requester}::uuid
+      `;
+      await tx.unsafe("ALTER TABLE app.persons ENABLE TRIGGER USER");
+    });
+    const result = await list(f);
+    const row = result.rows.find((r) => r.id === made.id);
+    expect(row?.requester.name).toBeNull();
+    expect(row?.requester.email).toBeNull();
+    const text = JSON.stringify(result);
+    expect(leaks(text, "Casey")).toBe(false);
+    expect(leaks(text, "casey@example.test")).toBe(false);
+  });
+
   it("caps the list at the newest 500 and says so", async () => {
     const f = await family();
     await create(f, { person: "Quinn Nobody" });
