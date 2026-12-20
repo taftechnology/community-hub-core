@@ -32,6 +32,7 @@ A certificate request belongs to no household in the way a person does: the name
 - A child's name and the reason for the request are no longer seen by every staff member. A parish whose certificate clerk is not a Community Admin needs one to read a child's request, or asks the parent.
 - An adult whose name is outside the family, whose name differs from the one on the contact, or whose family has a child, is treated as a child. A parent's own marriage certificate then needs a Community Admin to read the details; staff still see the request and work it. The Community Admin reads it; nothing else is lost.
 - Family members in the app (A10d3b) will let parents pick a family member; the decision then matches more names, and it stays fail-closed.
+- Accepted residuals (project owner, 2026-12-20). The purpose an adult types on their own request is the adult's data, even when it mentions a child, as free text an adult writes is elsewhere (forms, enquiries); staff holding `certifications.manage` read it on the request sheet, audited. A name is typed text, so a child outside the family who has exactly the requester's name, or an adult family member's, is treated as that adult. The family is read in the request's transaction, so a child added to the family at the same moment may be missed; the decision stands on the family as it was recorded when the request was made.
 - No new vendor, AWS service or billed resource.
 
 ## Alternatives considered
