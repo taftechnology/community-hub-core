@@ -218,7 +218,7 @@ All POST, no personal data in paths or query strings (rule 5), `no-store`, and e
 - **A personal value in a log or audit row.** A canary test submits a recognisable synthetic name and purpose and asserts neither appears in captured logs or audit rows.
 - **Tenancy.** RLS and FORCE RLS on both tables; the tenant-isolation suite gains both tables.
 - **Reference clash.** 36^6 per community; retried up to five times, then 503.
-- **Accepted:** the history route has no rate limit (as A10d3a's reads); the child decision trusts the family as staff recorded it, so a child recorded as an adult would be treated as an adult (the same trust Family Records places in its own data).
+- **Accepted:** the history route has no rate limit (as A10d3a's reads); the child decision trusts the family as staff recorded it, so a child recorded as an adult would be treated as an adult (the same trust Family Records places in its own data); and a name is typed text, so a child outside the family who has exactly the name of the requester or of an adult in the family is treated as that adult (the server has no other fact to tell them apart; checking only the requester's own name leaves the same gap).
 
 ## Laravel parity
 
