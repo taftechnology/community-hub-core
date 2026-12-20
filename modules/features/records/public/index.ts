@@ -4,3 +4,55 @@ export {
   recordsTables,
   type RecordsSchemaRefs,
 } from "../db/schema.js";
+export {
+  DEFAULT_ESTIMATED_DAYS,
+  DOCUMENT_TYPES,
+  HISTORY_LIMIT,
+  MAX_ESTIMATED_DAYS,
+  MAX_PERSON,
+  MAX_PURPOSE,
+  MIN_ESTIMATED_DAYS,
+  STAFF_LIST_LIMIT,
+  isStatus,
+  newReference,
+  parseCertificateBody,
+  type CertificateInput,
+  type CertificateStatus,
+  type DeliveryMethod,
+  type DocumentType,
+  type FieldErrors,
+  type ParsedRequest,
+} from "../domain/request.js";
+export { isAdultsRequest, normaliseName, type FamilyFacts } from "../domain/decision.js";
+export { RECORDS_ERROR_CODES, RecordsError, type RecordsErrorCode } from "../domain/error.js";
+export { AUDIT as CERTIFICATE_AUDIT } from "../infrastructure/audit.js";
+export {
+  cancelRequestIn,
+  createRequestIn,
+  listMemberRequestsIn,
+  readMemberRequestForUpdateIn,
+  type CancelOutcome,
+  type CreatedRequest,
+  type MemberDeps,
+  type MemberRequest,
+} from "../infrastructure/member.js";
+export {
+  attachPdfIn,
+  deleteRequestIn,
+  listRequestsIn,
+  prepareAttachPdf,
+  readAdultDetailsIn,
+  setStatusIn,
+  type AdultDetails,
+  type StaffDeps,
+  type StaffList,
+  type StaffRequestRow,
+} from "../infrastructure/staff.js";
+export { isUuid } from "../infrastructure/ids.js";
+export type {
+  RecordsClock,
+  RecordsScope,
+  RecordsSealer,
+  RecordsSealSession,
+  RequestSeal,
+} from "../infrastructure/ports.js";

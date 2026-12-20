@@ -136,6 +136,10 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
     "minor-refused",
     "matches adults only, by index bytes; returns an id and a deleted flag",
   ],
+  readRequesterFamilyIn: [
+    "adult-only",
+    "clear columns only: the requester's and other live adults' names and a count flag for any minor; no key, no minor name",
+  ],
   findVisibleAdultByEmail: [
     "minor-refused",
     "matches a visible adult by the address index only; a minor is never found; returns an id and two clear names",
@@ -725,6 +729,7 @@ add("findAdultByContact", false, "", async (x) => {
   const idx = await session.contactIndexes({ email: "sweep.contact@example.test", phone: null });
   return people.findAdultByContact(x.tx, idx);
 });
+add("readRequesterFamilyIn", false, "", (x) => people.readRequesterFamilyIn(x.tx, x.t.adultId));
 add("findVisibleAdultByEmail", false, "", async (x) => {
   const session = await people.openCommunityKeySession(x.tx, x.kms, KEY_ARN, { create: true });
   const idx = await session.contactIndexes({ email: "sweep.contact@example.test", phone: null });

@@ -169,6 +169,7 @@ export {
   type SubmissionSeal,
 } from "../infrastructure/community-key-session.js";
 export { findAdultByContact, type FoundAdult } from "../infrastructure/find-adult.js";
+export { readRequesterFamilyIn, type RequesterFamily } from "../infrastructure/requester-family.js";
 // A parishioner's sign-in reads a contact by its address index only (ADR 0039): a visible adult,
 // never a hidden contact, a minor or a phone match. adultAddressInUse also sees hidden contacts.
 export {
