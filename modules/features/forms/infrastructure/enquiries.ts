@@ -3,7 +3,7 @@ import type { Sql } from "postgres";
 import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 
 import { FormsError } from "../domain/error.js";
-import { listCells, previewAnswers } from "../domain/enquiry-view.js";
+import { listCells, previewAnswers, shownAnswers } from "../domain/enquiry-view.js";
 import { phoneIndexDigits, type FormDefinition } from "../domain/field-types.js";
 import { DEFAULT_TIME_ZONE, EXPORT_MAX_ROWS } from "../domain/limits.js";
 import { periodBounds } from "../domain/periods.js";
@@ -484,7 +484,11 @@ export function createEnquiriesRepository(deps: {
             formTitle: row.form_title,
             submittedAt: row.submitted_at,
             definition: row.definition,
-            confidential: await openAnswers(key, row.id, SEAL_LABELS.answers, row.answers),
+            // A hidden field's answer is left out of the export (CSV cell and contact cells alike).
+            confidential: shownAnswers(
+              row.definition,
+              await openAnswers(key, row.id, SEAL_LABELS.answers, row.answers),
+            ),
           });
         }
         let versions: FormDefinition[] = [];

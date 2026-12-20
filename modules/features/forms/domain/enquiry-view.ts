@@ -5,6 +5,10 @@ import {
   type FormField,
   type RepeaterColumn,
 } from "./field-types.js";
+import { visibleKeys } from "./visibility.js";
+
+/** What a viewer reads in place of a file answer. Never the name, the size, a key or a link. */
+export const ATTACHMENT_PLACEHOLDER = "Attachment (open in Community Hub)";
 
 export interface Viewer {
   /** Holds `people.restricted.read`. */
@@ -51,6 +55,8 @@ export function answerText(
       return value === true ? "Yes" : "No";
     case "consent":
       return value === true ? "Yes" : "No";
+    case "file":
+      return ATTACHMENT_PLACEHOLDER;
     case "repeater": {
       const rows = Array.isArray(value) ? value : [];
       return rows
@@ -80,7 +86,8 @@ export type ViewItem =
       readonly key: string;
       readonly type: FormField["type"];
       readonly label: string;
-      readonly state: "answered" | "empty" | "restricted";
+      /** `not_asked`: hidden under the answers by a rule (spec B, "What staff see"). */
+      readonly state: "answered" | "empty" | "restricted" | "not_asked";
       readonly text?: string;
       /** The raw cleaned value, for a repeater table or a checkbox list. Absent unless answered. */
       readonly value?: unknown;
@@ -103,8 +110,12 @@ function shapeField(
   confidential: Record<string, unknown>,
   restricted: Record<string, unknown>,
   viewer: Viewer,
+  shown: ReadonlySet<string>,
 ): ViewItem {
   const base = { kind: "answer" as const, key: field.key, type: field.type, label: field.label };
+  if (!shown.has(field.key)) {
+    return { ...base, state: "not_asked" };
+  }
   if (classOf(field) === "restricted") {
     if (!viewer.canReadRestricted) {
       return { ...base, state: "restricted" };
@@ -121,6 +132,10 @@ function answerItem(
 ): ViewItem {
   if (value === undefined) {
     return { ...base, state: "empty" };
+  }
+  if (field.type === "file") {
+    // A file answer holds no value for the view: the placeholder is the whole of what is shown.
+    return { ...base, state: "answered", text: answerText(field, value) };
   }
   return { ...base, state: "answered", text: answerText(field, value), value };
 }
@@ -150,6 +165,9 @@ export function shapeEnquiry(input: {
         : [],
     };
   }
+  // The rules are evaluated over the adult's confidential answers only: a rule's source is never
+  // restricted (spec B), so no answer the viewer may not read is needed.
+  const shown = visibleKeys(input.definition, input.confidential);
   const items: ViewItem[] = [];
   for (const field of input.definition.fields) {
     if (field.type === "title") {
@@ -162,11 +180,11 @@ export function shapeEnquiry(input: {
         items: (field.fields ?? []).map((inner) =>
           inner.type === "title"
             ? { kind: "heading" as const, key: inner.key, text: inner.label }
-            : shapeField(inner, input.confidential, input.restricted, input.viewer),
+            : shapeField(inner, input.confidential, input.restricted, input.viewer, shown),
         ),
       });
     } else {
-      items.push(shapeField(field, input.confidential, input.restricted, input.viewer));
+      items.push(shapeField(field, input.confidential, input.restricted, input.viewer, shown));
     }
   }
   return { kind: "adult", items };
@@ -208,18 +226,45 @@ export function listCells(
   return { name: name ?? fullName, email, phone };
 }
 
-/** The first `count` non-restricted answers by label, for the Dashboard's recent card. */
+/**
+ * The confidential answers whose field is visible under them. A hidden field's answer is dropped,
+ * so it reaches no export cell and no contact cell.
+ */
+export function shownAnswers(
+  definition: FormDefinition,
+  confidential: Record<string, unknown>,
+): Record<string, unknown> {
+  const shown = visibleKeys(definition, confidential);
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(confidential)) {
+    if (shown.has(key)) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
+
+/**
+ * The first `count` answers by label, for the Dashboard's recent card. A restricted answer, a file
+ * (its name is never on the card) and a field hidden under the answers are left out.
+ */
 export function previewAnswers(
   definition: FormDefinition,
   confidential: Record<string, unknown>,
   count: number,
 ): { label: string; text: string }[] {
+  const shown = visibleKeys(definition, confidential);
   const out: { label: string; text: string }[] = [];
   for (const field of answerableFields(definition)) {
     if (out.length >= count) {
       break;
     }
-    if (classOf(field) === "restricted" || confidential[field.key] === undefined) {
+    if (
+      field.type === "file" ||
+      classOf(field) === "restricted" ||
+      !shown.has(field.key) ||
+      confidential[field.key] === undefined
+    ) {
       continue;
     }
     out.push({ label: field.label, text: answerText(field, confidential[field.key]) });

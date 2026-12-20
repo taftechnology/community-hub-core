@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { definition, field, column, key, SENTINELS } from "./fixtures.js";
+import { FILE_EXTENSIONS, FILE_MAX_BYTES } from "./limits.js";
 import { projectPublicSchema } from "./projection.js";
 
 const options = [{ value: "a", label: "A" }];
@@ -86,7 +87,14 @@ describe("projectPublicSchema", () => {
 
   it("pin 12: emits exactly the allow-listed keys at the top and on every field", () => {
     expect(Object.keys(schema).sort()).toEqual(
-      ["asks_under_18", "confirmation_message", "fields", "form", "version"].sort(),
+      [
+        "asks_under_18",
+        "confirmation_message",
+        "fields",
+        "form",
+        "schema_version",
+        "version",
+      ].sort(),
     );
     expect(Object.keys(schema.form).sort()).toEqual(["description", "slug", "title"]);
     for (const k of collectFieldKeys(schema.fields as never)) {
@@ -169,5 +177,71 @@ describe("projectPublicSchema", () => {
     expect(JSON.stringify(projectPublicSchema(stored.form, poisoned))).not.toContain(
       SENTINELS.text,
     );
+  });
+
+  it("FU-18 emits schema_version 2 and visible_when, and nothing outside the allow-list for a restricted field and a minor fixture", () => {
+    const def = definition([
+      field("radio", 30, { options, classification: "confidential" }),
+      field("email", 31, {
+        mapping: "email",
+        classification: "restricted",
+        visibleWhen: { field: key(30), operator: "equals", values: ["a"] },
+      }),
+      field("date", 32, {
+        dateKind: "date_of_birth",
+        visibleWhen: { field: key(30), operator: "equals", values: ["a"] },
+      }),
+    ]);
+    const shaped = projectPublicSchema(stored.form, { number: 4, definition: def });
+    expect(shaped.schema_version).toBe(2);
+    expect(shaped.fields.find((f) => f.key === key(31))).toEqual({
+      key: key(31),
+      type: "email",
+      label: "Question 31",
+      required: false,
+      width: "full",
+      visible_when: { field: key(30), operator: "equals", values: ["a"] },
+    });
+    const text = JSON.stringify(shaped);
+    for (const forbidden of [
+      "classification",
+      "restricted",
+      "confidential",
+      "mapping",
+      "dateKind",
+      "date_of_birth",
+    ]) {
+      expect(text).not.toContain(forbidden);
+    }
+  });
+
+  it("FU-79 the public file item has exactly the allowed keys: accept and max_bytes extra, and nothing else", () => {
+    const def = definition([
+      field("file", 40, {
+        label: "Invoice",
+        help: "A PDF or a photo",
+        required: true,
+        width: "half",
+        placeholder: "Pick a file",
+        maxLength: 50,
+        options,
+        classification: "restricted",
+      }),
+    ]);
+    const item = projectPublicSchema(stored.form, { number: 5, definition: def }).fields[0];
+    expect(Object.keys(item ?? {}).sort()).toEqual(
+      ["accept", "help", "key", "label", "max_bytes", "required", "type", "width"].sort(),
+    );
+    expect(item).toEqual({
+      key: key(40),
+      type: "file",
+      label: "Invoice",
+      help: "A PDF or a photo",
+      required: true,
+      width: "half",
+      accept: [...FILE_EXTENSIONS],
+      max_bytes: FILE_MAX_BYTES,
+    });
+    expect(FILE_MAX_BYTES).toBe(10_485_760);
   });
 });

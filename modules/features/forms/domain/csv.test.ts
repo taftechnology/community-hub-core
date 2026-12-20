@@ -144,3 +144,39 @@ describe("allFormsCsv", () => {
     expect(result.csv).toContain(`"'=HYPERLINK(1)"`);
   });
 });
+
+describe("formCsv with a file field (Task 4)", () => {
+  const attachmentForm = definition([
+    field("text", 1, { label: "Name" }),
+    field("file", 40, { label: "Invoice" }),
+  ]);
+  const attachment = { name: "SentinelInvoice.pdf", type: "application/pdf", size: 1200 };
+  const PLACEHOLDER = "Attachment (open in Community Hub)";
+
+  it("FU-78 a file cell is the placeholder when a file was attached, and empty otherwise, never a name, key or link", () => {
+    const result = formCsv(
+      [attachmentForm],
+      [
+        row(1, { confidential: { [key(1)]: "Sentinel", [key(40)]: attachment } }),
+        row(2, { confidential: { [key(1)]: "Sentinel" } }),
+      ],
+    );
+    const lines = result.csv.trimEnd().split("\n");
+    expect(lines[0]).toBe('"Reference","Submitted","Name","Invoice"');
+    expect(lines[1]).toBe(`"20261215-REF1","2026-12-15 20:15","Sentinel","${PLACEHOLDER}"`);
+    expect(lines[2]).toBe('"20261215-REF2","2026-12-15 20:15","Sentinel",""');
+    expect(result.csv).not.toContain("SentinelInvoice");
+    expect(result.csv).not.toContain(key(40));
+    expect(result.csv).not.toContain("http");
+  });
+
+  it("FU-78 a child's file never reaches the CSV, not even as the placeholder", () => {
+    const result = formCsv(
+      [attachmentForm],
+      [row(3, { isMinor: true, confidential: { [key(40)]: attachment } })],
+    );
+    expect(result.leftOut).toBe(1);
+    expect(result.csv).not.toContain("SentinelInvoice");
+    expect(result.csv).not.toContain(PLACEHOLDER);
+  });
+});

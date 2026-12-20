@@ -86,6 +86,7 @@ describe("publicFormSchema", () => {
   const schema = {
     form: { slug: "contact", title: "Contact Us", description: null },
     version: 1,
+    schema_version: 2,
     asks_under_18: true,
     confirmation_message: "Thanks.",
     fields: [
@@ -113,6 +114,33 @@ describe("publicFormSchema", () => {
       { dateKind: "date_of_birth" },
     ]) {
       expect(publicFormField.safeParse({ ...item, ...extra }).success).toBe(false);
+    }
+  });
+
+  it("FU-18 needs schema_version 2 and takes visible_when on any element", () => {
+    expect(publicFormSchema.safeParse({ ...schema, schema_version: 1 }).success).toBe(false);
+    expect(publicFormSchema.safeParse({ ...schema, schema_version: undefined }).success).toBe(
+      false,
+    );
+    expect(
+      publicFormField.safeParse({
+        ...item,
+        visible_when: { field: fieldKey, operator: "equals", values: ["a"] },
+      }).success,
+    ).toBe(true);
+    expect(
+      publicFormField.safeParse({
+        ...item,
+        visible_when: { field: fieldKey, operator: "equals", values: ["a"], mapping: "email" },
+      }).success,
+    ).toBe(false);
+  });
+
+  it("FU-79 the file item takes accept and max_bytes, and refuses any other extra key", () => {
+    const file = { ...item, type: "file", accept: [".pdf"], max_bytes: 10_485_760 };
+    expect(publicFormField.safeParse(file).success).toBe(true);
+    for (const extra of [{ bucket: "uploads" }, { object_key: "k" }, { policy: "p" }]) {
+      expect(publicFormField.safeParse({ ...file, ...extra }).success).toBe(false);
     }
   });
 

@@ -86,6 +86,9 @@ export interface PublicFormField {
   columns?: z.infer<typeof publicColumn>[] | undefined;
   layout?: z.infer<typeof publicLayout> | undefined;
   fields?: PublicFormField[] | undefined;
+  accept?: string[] | undefined;
+  max_bytes?: number | undefined;
+  visible_when?: FormVisibleWhen | undefined;
 }
 
 /**
@@ -108,6 +111,11 @@ export const publicFormField: z.ZodType<PublicFormField> = z.lazy(() =>
       columns: z.array(publicColumn).optional(),
       layout: publicLayout.optional(),
       fields: z.array(publicFormField).optional(),
+      /** A file item only: the accepted extensions and the byte limit. Never a bucket, key or policy. */
+      accept: z.array(z.string()).optional(),
+      max_bytes: z.number().int().positive().optional(),
+      /** The rule that shows this element, on any element (spec B). */
+      visible_when: formVisibleWhen.optional(),
     })
     .strict(),
 );
@@ -116,6 +124,7 @@ export const publicFormSchema = z
   .object({
     form: z.object({ slug, title: z.string(), description: z.string().nullable() }).strict(),
     version: z.number().int().positive(),
+    schema_version: z.literal(2),
     asks_under_18: z.literal(true),
     confirmation_message: z.string(),
     fields: z.array(publicFormField),
@@ -426,7 +435,7 @@ export type EnquiryViewItemJson =
       readonly key: string;
       readonly type: FormFieldType;
       readonly label: string;
-      readonly state: "answered" | "empty" | "restricted";
+      readonly state: "answered" | "empty" | "restricted" | "not_asked";
       readonly text?: string | undefined;
       readonly value?: unknown;
     };
@@ -448,7 +457,7 @@ const enquiryViewItem: z.ZodType<EnquiryViewItemJson> = z.lazy(() =>
         key: z.string(),
         type: z.enum(FORM_FIELD_TYPES),
         label: z.string(),
-        state: z.enum(["answered", "empty", "restricted"]),
+        state: z.enum(["answered", "empty", "restricted", "not_asked"]),
         text: z.string().optional(),
         value: z.unknown().optional(),
       })

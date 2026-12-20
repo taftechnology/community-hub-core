@@ -4,7 +4,9 @@ import type {
   FormDefinition,
   FormField,
   RepeaterColumn,
+  VisibleWhen,
 } from "./field-types.js";
+import { FILE_EXTENSIONS, FILE_MAX_BYTES } from "./limits.js";
 
 export interface PublicColumn {
   key: string;
@@ -28,11 +30,18 @@ export interface PublicField {
   columns?: PublicColumn[];
   layout?: FieldLayout;
   fields?: PublicField[];
+  /** A file item only: the accepted extensions and the byte limit (fixed rules). */
+  accept?: string[];
+  max_bytes?: number;
+  /** The rule that shows this element (snake_case, same shape as the stored rule). */
+  visible_when?: { field: string; operator: "equals" | "includes"; values: string[] } | undefined;
 }
 
 export interface PublicSchema {
   form: { slug: string; title: string; description: string | null };
   version: number;
+  /** 2 since the conditional logic and file fields: a lower version cannot hide what it does not know. */
+  schema_version: 2;
   asks_under_18: true;
   confirmation_message: string;
   fields: PublicField[];
@@ -71,7 +80,30 @@ function projectColumn(column: RepeaterColumn): PublicColumn {
   return out;
 }
 
+function visibleWhen(rule: VisibleWhen): PublicField["visible_when"] {
+  return { field: rule.field, operator: rule.operator, values: [...rule.values] };
+}
+
+/** A file item: exactly the public facts and the fixed rules, never a bucket, key or policy. */
+function projectFile(field: FormField): PublicField {
+  const out: PublicField = {
+    key: field.key,
+    type: "file",
+    label: field.label,
+    required: field.required === true,
+    width: field.width ?? "full",
+    accept: [...FILE_EXTENSIONS],
+    max_bytes: FILE_MAX_BYTES,
+  };
+  if (field.help !== undefined) out.help = field.help;
+  if (field.visibleWhen !== undefined) out.visible_when = visibleWhen(field.visibleWhen);
+  return out;
+}
+
 function projectField(field: FormField): PublicField {
+  if (field.type === "file") {
+    return projectFile(field);
+  }
   const out: PublicField = {
     key: field.key,
     type: field.type,
@@ -81,6 +113,7 @@ function projectField(field: FormField): PublicField {
   };
   if (field.help !== undefined) out.help = field.help;
   if (field.placeholder !== undefined) out.placeholder = field.placeholder;
+  if (field.visibleWhen !== undefined) out.visible_when = visibleWhen(field.visibleWhen);
   const opts = options(field.options);
   if (opts !== undefined) out.options = opts;
   if (field.maxLength !== undefined) out.max_length = field.maxLength;
@@ -103,6 +136,7 @@ export function projectPublicSchema(
   return {
     form: { slug: form.slug, title: form.title, description: form.description },
     version: version.number,
+    schema_version: 2,
     asks_under_18: true,
     confirmation_message: version.definition.confirmationMessage,
     fields: version.definition.fields.map(projectField),

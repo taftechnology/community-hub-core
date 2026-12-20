@@ -136,6 +136,7 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
       "confirmation_message",
       "fields",
       "form",
+      "schema_version",
       "version",
     ]);
     for (const banned of [
