@@ -1219,6 +1219,40 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
       body: { communitySlug: slug, submissionId: ZERO_UUID, fieldKey: ZERO_UUID },
     },
   ],
+  ["POST /v1/certifications/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
+  [
+    "POST /v1/certifications/read",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/certifications/status",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, status: "PROCESSING", estimatedDays: 5 },
+    },
+  ],
+  [
+    "POST /v1/certifications/attach",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, fileId: ZERO_UUID },
+    },
+  ],
+  [
+    "POST /v1/certifications/delete",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/certifications/open",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, id: ZERO_UUID } },
+  ],
+  [
+    "POST /v1/certifications/child-field/view",
+    {
+      hostname: API_HOSTNAME,
+      body: { communitySlug: slug, id: ZERO_UUID, field: "person" },
+    },
+  ],
   [
     "POST /v1/engagement/events/rsvps/list",
     {

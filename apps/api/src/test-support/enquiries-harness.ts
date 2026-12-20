@@ -25,6 +25,7 @@ import {
 import { withRequest } from "@community-hub/kernel";
 
 import type { Role } from "../checkout.js";
+import type { GateRoute } from "../gate.js";
 import { enquiriesChildViewRoutes } from "../enquiries-child-view-routes.js";
 import { enquiriesRoutes } from "../enquiries-routes.js";
 import { formsPublicRoutes } from "../forms-public-routes.js";
@@ -75,7 +76,22 @@ type Runtime = {
   passwords: { app: string; identity: string; platform: string };
 };
 
-export async function createEnquiriesHarness(port: number, lib: EnquiriesLib) {
+export async function createEnquiriesHarness(
+  port: number,
+  lib: EnquiriesLib,
+  /** Further routes served on the same server, built from the shared staff deps. */
+  extra?: (context: {
+    staffDeps: {
+      checkout: <T>(role: Role, run: (sql: never) => Promise<T>) => Promise<T>;
+      kms: KmsPort;
+      keyArn: string;
+      now: () => Date;
+      apiHostname: string;
+      log: (message: string, fields?: Record<string, unknown>) => void;
+      guardLog: (message: string, fields: Record<string, unknown>) => void;
+    };
+  }) => GateRoute[],
+) {
   const runtimePath = path.resolve(
     path.dirname(fileURLToPath(import.meta.url)),
     "../../../../packages/db/test/.runtime.json",
@@ -153,6 +169,7 @@ export async function createEnquiriesHarness(port: number, lib: EnquiriesLib) {
         }),
         ...enquiriesRoutes({ ...staffDeps, ports: enquiriesPorts }),
         ...enquiriesChildViewRoutes({ ...staffDeps, sealer: h.sealer }),
+        ...(extra === undefined ? [] : extra({ staffDeps })),
       ],
     });
     const listening = server;

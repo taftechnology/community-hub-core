@@ -94,6 +94,11 @@ import { appDirectoryRoutes, type AppDirectoryRouteDeps } from "./app-directory-
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
 import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
+import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
+import {
+  certificationsChildViewRoutes,
+  type CertificationsChildViewRouteDeps,
+} from "./certifications-child-view-routes.js";
 import {
   enquiriesChildViewRoutes,
   type ChildViewRouteDeps,
@@ -334,6 +339,8 @@ export type BoundServices = {
   forms: FormsRouteDeps;
   enquiries: EnquiriesRouteDeps;
   enquiriesChildView: ChildViewRouteDeps;
+  certifications: CertificationsRouteDeps;
+  certificationsChildView: CertificationsChildViewRouteDeps;
 };
 
 export function bindServices(
@@ -1030,6 +1037,42 @@ export function bindServices(
       },
       sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
     },
+    certifications: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      sealer: createRecordsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+    },
+    certificationsChildView: {
+      checkout: shared.checkout,
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: BillingLogFields) => {
+        logger.info(message, fields);
+      },
+      sealer: createRecordsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+    },
     eventsPublic: {
       checkout: shared.checkout as EventsPublicDeps["checkout"],
       now: shared.now,
@@ -1442,6 +1485,8 @@ export function buildRoutes(
     ...formsRoutes(bound.forms),
     ...enquiriesRoutes(bound.enquiries),
     ...enquiriesChildViewRoutes(bound.enquiriesChildView),
+    ...certificationsRoutes(bound.certifications),
+    ...certificationsChildViewRoutes(bound.certificationsChildView),
     ...supportRoutes(bound.support),
     ...entitlementRoutes(bound.entitlements),
     ...billingWebhookRoutes(bound.billing),

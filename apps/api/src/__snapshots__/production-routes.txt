@@ -233,6 +233,13 @@ POST /v1/enquiries/get tenant read
 POST /v1/enquiries/export tenant read
 POST /v1/enquiries/delete tenant write
 POST /v1/enquiries/child-field/view tenant read
+POST /v1/certifications/list tenant read
+POST /v1/certifications/read tenant read
+POST /v1/certifications/status tenant write
+POST /v1/certifications/attach tenant write
+POST /v1/certifications/delete tenant write
+POST /v1/certifications/child-field/view tenant read
+POST /v1/certifications/open tenant read
 POST /v1/support/requests/create tenant write
 POST /v1/support/requests/list tenant read
 POST /v1/support/requests/get tenant read
