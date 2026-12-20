@@ -15,12 +15,29 @@ export const AUDIT = {
   childViewPurpose: "certifications.child_view.field",
 } as const;
 
-for (const name of Object.values(AUDIT)) {
-  if (name !== AUDIT.childViewPurpose) {
-    defineAuditAction(name);
-  }
-  defineAuditPurpose(name);
-}
+defineAuditAction("certifications.request.created");
+defineAuditPurpose("certifications.request.created");
+defineAuditAction("certifications.request.cancelled");
+defineAuditPurpose("certifications.request.cancelled");
+defineAuditAction("certifications.request.listed");
+defineAuditPurpose("certifications.request.listed");
+defineAuditAction("certifications.request.read");
+defineAuditPurpose("certifications.request.read");
+defineAuditAction("certifications.request.status_changed");
+defineAuditPurpose("certifications.request.status_changed");
+defineAuditAction("certifications.request.pdf_attached");
+defineAuditPurpose("certifications.request.pdf_attached");
+defineAuditAction("certifications.request.pdf_opened");
+defineAuditPurpose("certifications.request.pdf_opened");
+defineAuditAction("certifications.request.deleted");
+defineAuditPurpose("certifications.request.deleted");
+defineAuditAction("certifications.request.child_field_viewed");
+defineAuditPurpose("certifications.request.child_field_viewed");
+defineAuditAction("certifications.request.child_pdf_opened");
+defineAuditPurpose("certifications.request.child_pdf_opened");
+defineAuditAction("certifications.permission.denied");
+defineAuditPurpose("certifications.permission.denied");
+defineAuditPurpose("certifications.child_view.field");
 
 /**
  * Audit target ids are UUIDs, so a View names its field by a fixed id. These ids mean nothing else and
