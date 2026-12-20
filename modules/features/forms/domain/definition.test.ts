@@ -410,6 +410,47 @@ describe("conditional logic refusals", () => {
     );
   });
 
+  it("FU-16 report order: rule_invalid is reported before rule_unknown_field", () => {
+    const malformedAndUnknown = [
+      shown(1, { visibleWhen: raw({ field: key(2), operator: "bad", values: ["red"] }) }),
+      shown(2, { visibleWhen: rule(9) }),
+    ];
+    for (const options of SAVE_AND_PUBLISH) {
+      const error = refusal(() => validateDefinition(definition(malformedAndUnknown), options));
+      expect(error.code).toBe("rule_invalid");
+      expect(error.fields).toEqual([key(1)]);
+    }
+  });
+
+  it("FU-16 rule_invalid: a rule whose values repeat one is refused at save and at publish", () => {
+    const repeated = [choice(1), shown(2, { visibleWhen: rule(1, ["red", "red"]) })];
+    for (const options of SAVE_AND_PUBLISH) {
+      const error = refusal(() => validateDefinition(definition(repeated), options));
+      expect(error.code).toBe("rule_invalid");
+      expect(error.fields).toEqual([key(2)]);
+    }
+  });
+
+  it("FU-16 rule_invalid: 20 distinct values are accepted and 21 are refused", () => {
+    // Literal 20 and 21, not the RULE_VALUES_MAX constant: a changed cap must fail these tests.
+    const values = Array.from({ length: 21 }, (_v, i) => `v${i}`);
+    const source = field("checkbox", 1, {
+      options: values.map((value) => ({ value, label: `Label ${value}` })),
+    });
+    const withValues = (count: number) => [
+      source,
+      shown(2, {
+        visibleWhen: { field: key(1), operator: "includes", values: values.slice(0, count) },
+      }),
+    ];
+    for (const options of SAVE_AND_PUBLISH) {
+      expect(() => validateDefinition(definition(withValues(20)), options)).not.toThrow();
+      const error = refusal(() => validateDefinition(definition(withValues(21)), options));
+      expect(error.code).toBe("rule_invalid");
+      expect(error.fields).toEqual([key(2)]);
+    }
+  });
+
   it("FU-16 a refusal names element keys and never a rule value", () => {
     const error = refusal(() =>
       validateDefinition(

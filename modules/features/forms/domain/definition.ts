@@ -535,8 +535,10 @@ function cleanField(raw: unknown, context: Context, insideSection: boolean): For
 /**
  * The rules that need the whole tree. A source must be an element of this version, come strictly
  * before the element that carries the rule, and be a choice, checkbox or consent that is not
- * restricted and not a repeater column. Each value and the operator must fit the source. The first
- * failing check decides the code for a rule. Only the element key is reported, never a value.
+ * restricted and not a repeater column. Each value and the operator must fit the source. The earlier
+ * checks stop the rule at their first failure (`continue`). The value check and the operator check
+ * both run, so one rule may record both `rule_unknown_option` and `rule_operator_mismatch`; PRIORITY
+ * picks the one reported. Only the element key is reported, never a value.
  */
 function checkRules(
   fields: readonly FormField[],

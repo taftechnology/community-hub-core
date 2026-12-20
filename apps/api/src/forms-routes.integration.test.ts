@@ -829,6 +829,155 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
     expect(await formCount(scope)).toBe(before + 1);
   });
 
+  it("FU-16 route: every new definition code is a 422 with that code, the element keys and no value or label", async () => {
+    const { a } = world;
+    const created = await createForm(a.owner.accessToken, a.slug);
+    const option = { value: "sentinel-option-alpha", label: "Sentinel Option Alpha" };
+    const source = (k: string, extra: Record<string, unknown> = {}) => ({
+      key: k,
+      type: "dropdown",
+      label: "Sentinel Source",
+      options: [option],
+      ...extra,
+    });
+    const dependant = (k: string, visibleWhen: unknown) => ({
+      key: k,
+      type: "text",
+      label: "Sentinel Dependant",
+      visibleWhen,
+    });
+    const ruleOn = (field: string, operator = "equals", values = ["sentinel-option-alpha"]) => ({
+      field,
+      operator,
+      values,
+    });
+    // One save per code. Fresh keys each time. Every case is refused, so the draft row never changes.
+    // Task 11 adds uploads_unavailable: it is raised by the publish check, so it has no case here yet.
+    const cases = (): { code: string; fields: unknown[]; want: string[] }[] => {
+      const s = newId();
+      const d = newId();
+      const fileKeys = [newId(), newId(), newId(), newId()];
+      const repeaterKey = newId();
+      const columnKey = newId();
+      return [
+        {
+          code: "rule_invalid",
+          fields: [source(s), dependant(d, { ...ruleOn(s), operator: "bad" })],
+          want: [d],
+        },
+        {
+          code: "rule_unknown_field",
+          fields: [source(s), dependant(d, ruleOn(newId()))],
+          want: [d],
+        },
+        { code: "rule_self_reference", fields: [source(s, { visibleWhen: ruleOn(s) })], want: [s] },
+        {
+          code: "rule_forward_reference",
+          fields: [dependant(d, ruleOn(s)), source(s)],
+          want: [d],
+        },
+        {
+          code: "rule_source_type",
+          fields: [{ key: s, type: "text", label: "Sentinel Source" }, dependant(d, ruleOn(s))],
+          want: [d],
+        },
+        {
+          code: "rule_source_restricted",
+          fields: [source(s, { classification: "restricted" }), dependant(d, ruleOn(s))],
+          want: [d],
+        },
+        {
+          code: "rule_source_in_repeater",
+          fields: [
+            {
+              key: repeaterKey,
+              type: "repeater",
+              label: "Sentinel Repeater",
+              columns: [
+                { key: columnKey, type: "dropdown", label: "Sentinel Column", options: [option] },
+              ],
+            },
+            dependant(d, ruleOn(columnKey)),
+          ],
+          want: [d],
+        },
+        {
+          code: "rule_on_repeater_column",
+          fields: [
+            {
+              key: repeaterKey,
+              type: "repeater",
+              label: "Sentinel Repeater",
+              columns: [
+                {
+                  key: columnKey,
+                  type: "text",
+                  label: "Sentinel Column",
+                  visibleWhen: ruleOn(s),
+                },
+              ],
+            },
+          ],
+          want: [columnKey],
+        },
+        {
+          code: "rule_unknown_option",
+          fields: [source(s), dependant(d, ruleOn(s, "equals", ["sentinel-option-beta"]))],
+          want: [d],
+        },
+        {
+          code: "rule_operator_mismatch",
+          fields: [source(s), dependant(d, ruleOn(s, "includes"))],
+          want: [d],
+        },
+        {
+          code: "file_field_invalid",
+          fields: [{ key: fileKeys[0], type: "file", label: "Sentinel Upload", options: [option] }],
+          want: [fileKeys[0]!],
+        },
+        {
+          code: "form_limit",
+          fields: fileKeys.map((fileKey, i) => ({
+            key: fileKey,
+            type: "file",
+            label: `Sentinel Upload ${i + 1}`,
+          })),
+          want: [fileKeys[3]!],
+        },
+      ];
+    };
+    const secrets = [
+      "sentinel-option-alpha",
+      "sentinel-option-beta",
+      "Sentinel Option Alpha",
+      "Sentinel Source",
+      "Sentinel Dependant",
+      "Sentinel Column",
+      "Sentinel Upload",
+    ];
+    for (const { code, fields, want } of cases()) {
+      const answer = await post(
+        `${BASE}/save-draft`,
+        {
+          communitySlug: a.slug,
+          formId: created.id,
+          expectedRowVersion: created.rowVersion,
+          title: created.title,
+          definition: definitionOf(fields),
+        },
+        a.owner.accessToken,
+      );
+      expect(answer.status, `${code}: ${answer.text}`).toBe(422);
+      expect(json<{ error: string; fields?: string[] }>(answer), code).toEqual({
+        error: code,
+        fields: want,
+      });
+      for (const secret of secrets) {
+        expect(answer.text, `${code} must not echo ${secret}`).not.toContain(secret);
+      }
+    }
+  });
+
   // ---- behaviour ------------------------------------------------------------------------------
 
   it("publish makes the form active and retires the previous version; a stale row version is 409", async () => {
