@@ -34,6 +34,7 @@
     "@community-hub/files": "workspace:*",
     "@community-hub/community-info": "workspace:*",
     "@community-hub/mobile-home": "workspace:*",
+    "@community-hub/records": "workspace:*",
     "@community-hub/forms": "workspace:*",
     "@community-hub/giving": "workspace:*",
     "@community-hub/groups": "workspace:*",

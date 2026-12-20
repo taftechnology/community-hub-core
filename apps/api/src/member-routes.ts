@@ -41,7 +41,17 @@ import {
   type MemberAccountMail,
   type OtpMail,
 } from "@community-hub/identity";
+import type { FilesService } from "@community-hub/files";
 import { getRequestContext } from "@community-hub/kernel";
+import {
+  cancelRequestIn,
+  createRequestIn,
+  listMemberRequestsIn,
+  parseCertificateBody,
+  type CertificateStatus,
+  type FieldErrors,
+  type RecordsSealer,
+} from "@community-hub/records";
 import {
   PeopleError,
   adultAddressInUse,
@@ -85,6 +95,8 @@ export const MEMBER_ENTITLEMENT = "mobile.listing" as const;
 /** RSVPs and My RSVPs also need the events module, as the website RSVP does. */
 export const MEMBER_RSVP_ADDED = "engagement.event.rsvp_added";
 const MEMBER_RSVP_ENTITLEMENT = "module.engagement" as const;
+/** Certificate requests also need the household records, as the staff screen does. */
+const MEMBER_CERTIFICATE_ENTITLEMENT = "people.households" as const;
 
 /** Start, verify and delete: per source address and community, a minute. */
 export const MEMBER_AUTH_LIMIT: RateLimitRule = {
@@ -105,6 +117,14 @@ export const MEMBER_RSVP_LIMIT: RateLimitRule = {
   windowSeconds: 60,
   limit: 20,
 };
+/** Certificate requests and cancels: per member account and community, a minute. */
+export const MEMBER_CERTIFICATE_LIMIT: RateLimitRule = {
+  name: "member.certificate",
+  windowSeconds: 60,
+  limit: 10,
+};
+/** The link to a certificate PDF lasts fifteen minutes. */
+const CERTIFICATE_LINK_SECONDS = 900;
 /** The RSVP count the website RSVP also uses as its ceiling per event. */
 const MEMBER_RSVP_EVENT_LIMIT = 5_000;
 /** My RSVPs lists at most this many, newest first. */
@@ -137,6 +157,16 @@ export type MemberRouteDeps = {
   readonly limiter: (sql: unknown) => FormsRateLimiter;
   readonly deferred: DeferredTracker;
   readonly tracer?: TargetTracer;
+  /**
+   * The certificate requests (A10d3c): the community key sealer and the files service for one
+   * connection. Absent when no bucket is set up, and the calls answer unavailable.
+   */
+  readonly records?:
+    | {
+        readonly sealer: RecordsSealer;
+        readonly files: (sql: unknown) => Pick<FilesService, "discard" | "sweepStale" | "openUrl">;
+      }
+    | undefined;
 };
 
 function errorClassOf(error: unknown): string {
@@ -232,6 +262,46 @@ export type MemberRsvpStatusResult =
   | { readonly kind: "not_found" }
   | { readonly kind: "status"; readonly rsvp: RsvpStatus | null };
 
+/** A live session whose contact is blocked or gone: Laravel's `Unauthorized`. */
+export type MemberUnauthorized = { readonly kind: "unauthorized" };
+export type CertificateCreateResult =
+  | MemberRefusal
+  | MemberUnauthenticated
+  | MemberUnauthorized
+  | { readonly kind: "invalid"; readonly errors: FieldErrors }
+  | {
+      readonly kind: "created";
+      readonly id: string;
+      readonly referenceNo: string;
+      readonly estimatedDays: number;
+    };
+export type CertificateHistoryItem = {
+  readonly id: string;
+  readonly type: string;
+  readonly status: CertificateStatus;
+  readonly person: string;
+  readonly createdAt: Date;
+  readonly referenceNo: string;
+  readonly estimatedDays: number;
+  readonly downloadUrl: string | null;
+};
+export type CertificateHistoryResult =
+  | MemberRefusal
+  | MemberUnauthenticated
+  | MemberUnauthorized
+  | {
+      readonly kind: "list";
+      readonly items: readonly CertificateHistoryItem[];
+      readonly timeZone: string;
+    };
+export type CertificateCancelResult =
+  | MemberRefusal
+  | MemberUnauthenticated
+  | MemberUnauthorized
+  | { readonly kind: "not_found" }
+  | { readonly kind: "not_cancellable" }
+  | { readonly kind: "cancelled" };
+
 export type MemberHandlers = {
   start(input: { communityId: string; email: string } & MemberCaller): Promise<MemberStartResult>;
   verify(
@@ -265,6 +335,26 @@ export type MemberHandlers = {
   rsvpStatus(
     input: { communityId: string; accessToken: string | undefined; eventId: string } & MemberCaller,
   ): Promise<MemberRsvpStatusResult>;
+  /** The member's own certificate request (A10d3c). `body` is the parsed JSON, or undefined. */
+  certificateRequest(
+    input: {
+      communityId: string;
+      accessToken: string | undefined;
+      body: unknown;
+    } & MemberCaller,
+  ): Promise<CertificateCreateResult>;
+  /** The member's own certificate requests, newest first, each with a 15-minute PDF link. */
+  certificateHistory(
+    input: { communityId: string; accessToken: string | undefined } & MemberCaller,
+  ): Promise<CertificateHistoryResult>;
+  /** Cancels one of the member's own PENDING or PROCESSING requests. */
+  certificateCancel(
+    input: {
+      communityId: string;
+      accessToken: string | undefined;
+      requestId: string;
+    } & MemberCaller,
+  ): Promise<CertificateCancelResult>;
 };
 
 /**
@@ -734,6 +824,9 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
         }
         throw error;
       }
+      // The deleted contact's certificate PDFs were marked discarded in that transaction; the sweep
+      // deletes the objects. A failure is logged and the next sweep in the community retries.
+      await sweepCertificateFiles(scope);
       // 5. After the commit: close an account nothing else uses, or end this community's sessions.
       // A failure is logged with the account id and never undoes the deletion.
       try {
@@ -986,7 +1079,221 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
     }
   };
 
-  return { start, verify, register, remove, rsvp, myRsvps, rsvpStatus };
+  // ---- Certificate requests (A10d3c) ---------------------------------------------------------
+
+  /** The community, entitled to mobile listing and the household records; its time zone. */
+  function certificateTarget(communityId: string, mode: "read" | "write") {
+    return resolvePublicTarget(targetDeps, {
+      communityId,
+      origin: undefined,
+      entitlement: MEMBER_ENTITLEMENT,
+      mode,
+      find: async (tx, scope) => {
+        const at = deps.now();
+        if (!(await entitledIn(tx, scope, MEMBER_CERTIFICATE_ENTITLEMENT, at, deps.guardLog))) {
+          return null;
+        }
+        const facts = await readCommunityFacts(tx, scope);
+        return { timeZone: facts.timeZone ?? DEFAULT_TIME_ZONE };
+      },
+    });
+  }
+
+  /** Deletes the objects of files a cancel marked discarded. Best effort; the next sweep retries. */
+  async function sweepCertificateFiles(scope: FormScope): Promise<void> {
+    const records = deps.records;
+    if (records === undefined) {
+      return;
+    }
+    try {
+      await deps.checkout("app", (sql) => records.files(sql).sweepStale(scope));
+    } catch (error) {
+      deps.guardLog?.("certificate_files_sweep_failed", { errorClass: errorClassOf(error) });
+    }
+  }
+
+  const certificateRequest: MemberHandlers["certificateRequest"] = async (input) => {
+    try {
+      const records = deps.records;
+      if (records === undefined) {
+        return { kind: "unavailable" };
+      }
+      const userId = await memberUserOf(input.communityId, input.accessToken);
+      if (userId === null) {
+        return { kind: "unauthenticated" };
+      }
+      const key = deps.config.limiterKey;
+      if (key === undefined || key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES) {
+        return { kind: "unavailable" };
+      }
+      const target = await certificateTarget(input.communityId, "write");
+      if (target.scope !== null) {
+        if (
+          !(await within(target.scope, MEMBER_CERTIFICATE_LIMIT, key, input.communityId, userId))
+        ) {
+          return { kind: "rate_limited" };
+        }
+      }
+      if (!target.ok) {
+        return { kind: "not_available" };
+      }
+      const scope = target.scope;
+      const parsed = parseCertificateBody(input.body);
+      if (!parsed.ok) {
+        return { kind: "invalid", errors: parsed.errors };
+      }
+      const outcome = await inCommunity(scope, async (tx) => {
+        const access = await memberAccess(tx, userId);
+        if (access.kind !== "ok") {
+          return { kind: "unauthorized" } as const;
+        }
+        const made = await createRequestIn(
+          tx,
+          { sealer: records.sealer, now: deps.now },
+          { ...parsed.value, contactId: access.personId, userId },
+        );
+        return { kind: "created", made } as const;
+      });
+      if (outcome.kind === "unauthorized") {
+        return outcome;
+      }
+      return {
+        kind: "created",
+        id: outcome.made.id,
+        referenceNo: outcome.made.referenceNo,
+        estimatedDays: outcome.made.estimatedDays,
+      };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const certificateHistory: MemberHandlers["certificateHistory"] = async (input) => {
+    try {
+      const records = deps.records;
+      if (records === undefined) {
+        return { kind: "unavailable" };
+      }
+      const userId = await memberUserOf(input.communityId, input.accessToken);
+      if (userId === null) {
+        return { kind: "unauthenticated" };
+      }
+      const target = await certificateTarget(input.communityId, "read");
+      if (!target.ok) {
+        return { kind: "not_available" };
+      }
+      const scope = target.scope;
+      const timeZone = target.target.timeZone;
+      const held = await inCommunity(scope, async (tx) => {
+        const access = await memberAccess(tx, userId);
+        if (access.kind !== "ok") {
+          return null;
+        }
+        return listMemberRequestsIn(tx, { sealer: records.sealer }, access.personId);
+      });
+      if (held === null) {
+        return { kind: "unauthorized" };
+      }
+      const items: CertificateHistoryItem[] = [];
+      for (const row of held) {
+        let downloadUrl: string | null = null;
+        if (row.fileId !== null) {
+          const fileId = row.fileId;
+          try {
+            downloadUrl = await deps.checkout("app", (sql) =>
+              records.files(sql).openUrl(scope, fileId, "attachment", {
+                expiresSeconds: CERTIFICATE_LINK_SECONDS,
+              }),
+            );
+          } catch (error) {
+            // A file that is not ready yet answers as having no link.
+            deps.guardLog?.("certificate_link_failed", { errorClass: errorClassOf(error) });
+          }
+        }
+        items.push({
+          id: row.id,
+          type: row.documentType,
+          status: row.status,
+          person: row.person,
+          createdAt: row.createdAt,
+          referenceNo: row.referenceNo,
+          estimatedDays: row.estimatedDays,
+          downloadUrl,
+        });
+      }
+      return { kind: "list", items, timeZone };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const certificateCancel: MemberHandlers["certificateCancel"] = async (input) => {
+    try {
+      // A malformed id answers before anything is read, the session included.
+      if (!UUID_PATTERN.test(input.requestId)) {
+        return { kind: "not_found" };
+      }
+      const records = deps.records;
+      if (records === undefined) {
+        return { kind: "unavailable" };
+      }
+      const userId = await memberUserOf(input.communityId, input.accessToken);
+      if (userId === null) {
+        return { kind: "unauthenticated" };
+      }
+      const key = deps.config.limiterKey;
+      if (key === undefined || key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES) {
+        return { kind: "unavailable" };
+      }
+      const target = await certificateTarget(input.communityId, "write");
+      if (target.scope !== null) {
+        if (
+          !(await within(target.scope, MEMBER_CERTIFICATE_LIMIT, key, input.communityId, userId))
+        ) {
+          return { kind: "rate_limited" };
+        }
+      }
+      if (!target.ok) {
+        return { kind: "not_available" };
+      }
+      const scope = target.scope;
+      const outcome = await deps.checkout("app", (sql) =>
+        withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, async (tx) => {
+          const access = await memberAccess(tx, userId);
+          if (access.kind !== "ok") {
+            return "unauthorized" as const;
+          }
+          return cancelRequestIn(tx, records.files(sql), scope, {
+            contactId: access.personId,
+            userId,
+            requestId: input.requestId.toLowerCase(),
+          });
+        }),
+      );
+      if (outcome === "unauthorized") {
+        return { kind: "unauthorized" };
+      }
+      if (outcome === "cancelled") {
+        await sweepCertificateFiles(scope);
+      }
+      return { kind: outcome };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  return {
+    start,
+    verify,
+    register,
+    remove,
+    rsvp,
+    myRsvps,
+    rsvpStatus,
+    certificateRequest,
+    certificateHistory,
+    certificateCancel,
+  };
 }
 
 /** The refusals every route answers the same way. */

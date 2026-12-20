@@ -75,7 +75,14 @@ describe("the forms child View import boundary", () => {
     const names = /\b(openChildField|prepareChildView|finishChildView)\b/;
     const offenders = SOURCES.filter((file) => names.test(file.text)).map((file) => file.path);
     expect(offenders.sort()).toEqual(
-      [ROUTE_FILE, CHILD_VIEW, "modules/features/forms/child-view/index.ts"].sort(),
+      [
+        ROUTE_FILE,
+        CHILD_VIEW,
+        "modules/features/forms/child-view/index.ts",
+        // The certificate requests' own View (ADR 0042), pinned by its own boundary test.
+        "modules/features/records/child-view/index.ts",
+        "modules/features/records/infrastructure/child-view.ts",
+      ].sort(),
     );
   });
 
@@ -88,6 +95,10 @@ describe("the forms child View import boundary", () => {
         "modules/core/people/infrastructure/community-key-session.ts",
         "modules/features/forms/infrastructure/ports.ts",
         CHILD_VIEW,
+        // The certificate requests keep their own key the same way (ADR 0042): the port, the one
+        // file that opens it, and nothing else, pinned by the records boundary test.
+        "modules/features/records/infrastructure/child-details.ts",
+        "modules/features/records/infrastructure/ports.ts",
       ].sort(),
     );
   });

@@ -204,6 +204,12 @@ GET /api/mobile-app/rsvps tenant exempt
 GET /api/v1/mobile-app/rsvps tenant exempt
 GET /api/mobile-app/events/{id}/my-status tenant exempt
 GET /api/v1/mobile-app/events/{id}/my-status tenant exempt
+POST /api/mobile-app/certificate-request tenant exempt
+POST /api/v1/mobile-app/certificate-request tenant exempt
+GET /api/mobile-app/certificate-history tenant exempt
+GET /api/v1/mobile-app/certificate-history tenant exempt
+DELETE /api/mobile-app/certificate-requests/{id} tenant exempt
+DELETE /api/v1/mobile-app/certificate-requests/{id} tenant exempt
 POST /v1/public/events/rsvps tenant exempt
 GET /v1/apps/info tenant exempt
 GET /v1/apps/communities tenant exempt

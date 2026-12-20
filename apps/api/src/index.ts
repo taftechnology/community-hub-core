@@ -52,6 +52,7 @@ import { compatAuthRoutes } from "./compat/auth-routes.js";
 import { compatFormRoutes } from "./compat/form-routes.js";
 import { compatContentRoutes } from "./compat/content-routes.js";
 import { compatHomeRoutes } from "./compat/home-routes.js";
+import { compatCertificateRoutes } from "./compat/certificate-routes.js";
 import { compatRsvpRoutes } from "./compat/rsvp-routes.js";
 import type { CompatDeps } from "./compat/router.js";
 import { memberHandlers, memberRoutes, type MemberRouteDeps } from "./member-routes.js";
@@ -86,6 +87,7 @@ import type { PublicConfig } from "./public-submit-kit.js";
 import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js";
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createFormSealer } from "./forms-sealer.js";
+import { createRecordsSealer } from "./records-sealer.js";
 import { eventsPublicRoutes, type EventsPublicDeps } from "./events-public-routes.js";
 import { createDirectoryReader } from "./app-directory.js";
 import { appDirectoryRoutes, type AppDirectoryRouteDeps } from "./app-directory-routes.js";
@@ -768,6 +770,10 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
     },
     groups: {
       checkout: shared.checkout,
@@ -1175,6 +1181,14 @@ export function bindServices(
           now: shared.now,
         }),
       deferred,
+      records:
+        buildFilesService === undefined
+          ? undefined
+          : {
+              sealer: createRecordsSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+              files: (sql) =>
+                buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+            },
     },
     compat: {
       checkout: shared.checkout,
@@ -1422,6 +1436,7 @@ export function buildRoutes(
     ...compatContentRoutes(bound.compat, bound.mobileHomePublic),
     ...compatFormRoutes(bound.compat, bound.mobileHomePublic, bound.formsPublic),
     ...compatRsvpRoutes(bound.compat, memberHandlers(bound.member)),
+    ...compatCertificateRoutes(bound.compat, memberHandlers(bound.member)),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),

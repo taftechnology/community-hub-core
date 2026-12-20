@@ -54,7 +54,7 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
-import { sweepDeletedContacts } from "./contact-sweep.js";
+import { sweepDeletedContacts, type SweepDeps } from "./contact-sweep.js";
 import { checkEntitlement, guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
@@ -83,6 +83,8 @@ export type PeopleDeps = {
   apiHostname: string;
   log: PeopleLog;
   guardLog: (message: string, fields: BillingLogFields) => void;
+  /** The files service, for the sweep after a contact purge. Absent when no bucket is set up. */
+  files?: SweepDeps["files"];
 };
 
 export function empty(status: number): Response {

@@ -254,6 +254,12 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /api/v1/mobile-app/rsvps",
   "GET /api/mobile-app/events/{id}/my-status",
   "GET /api/v1/mobile-app/events/{id}/my-status",
+  "POST /api/mobile-app/certificate-request",
+  "POST /api/v1/mobile-app/certificate-request",
+  "GET /api/mobile-app/certificate-history",
+  "GET /api/v1/mobile-app/certificate-history",
+  "DELETE /api/mobile-app/certificate-requests/{id}",
+  "DELETE /api/v1/mobile-app/certificate-requests/{id}",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([
