@@ -748,6 +748,87 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
     expect(formDetailJson.parse(json(after)).status).toBe("draft");
   });
 
+  it("FU-16 route: a draft save with a forward-reference rule and a publish with four file fields are 422 with the code and element keys, and no option value or label", async () => {
+    const { a } = world;
+    const scope = a.scopes[0] as Scope;
+    const before = await formCount(scope);
+    const created = await createForm(a.owner.accessToken, a.slug);
+
+    const sourceKey = newId();
+    const dependantKey = newId();
+    const forward = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+        title: created.title,
+        definition: definitionOf([
+          {
+            key: dependantKey,
+            type: "text",
+            label: "Sentinel Dependant",
+            visibleWhen: {
+              field: sourceKey,
+              operator: "equals",
+              values: ["sentinel-option-alpha"],
+            },
+          },
+          {
+            key: sourceKey,
+            type: "dropdown",
+            label: "Sentinel Source",
+            options: [{ value: "sentinel-option-alpha", label: "Sentinel Option Alpha" }],
+          },
+        ]),
+      },
+      a.owner.accessToken,
+    );
+    expect(forward.status).toBe(422);
+    expect(json<{ error: string; fields?: string[] }>(forward)).toEqual({
+      error: "rule_forward_reference",
+      fields: [dependantKey],
+    });
+    for (const secret of [
+      "sentinel-option-alpha",
+      "Sentinel Option Alpha",
+      "Sentinel Source",
+      "Sentinel Dependant",
+    ]) {
+      expect(forward.text).not.toContain(secret);
+    }
+
+    // Four file fields reached the draft row (an older save): publish refuses the fourth by key.
+    const fileKeys = [newId(), newId(), newId(), newId()];
+    const files = fileKeys.map((fileKey, i) => ({
+      key: fileKey,
+      type: "file",
+      label: `Sentinel Upload ${i + 1}`,
+    }));
+    await inScope(
+      scope,
+      (tx) => tx`
+        update app.form_versions
+        set definition = ${JSON.stringify(definitionOf(files))}::text::jsonb
+        where org_id = current_setting('app.org_id')::uuid
+          and community_id = current_setting('app.community_id')::uuid
+          and form_id = ${created.id}::uuid and state = 'draft'
+      `,
+    );
+    const publish = await post(
+      `${BASE}/publish`,
+      { communitySlug: a.slug, formId: created.id, expectedRowVersion: created.rowVersion },
+      a.owner.accessToken,
+    );
+    expect(publish.status).toBe(422);
+    expect(json<{ error: string; fields?: string[] }>(publish)).toEqual({
+      error: "form_limit",
+      fields: [fileKeys[3]],
+    });
+    expect(publish.text).not.toContain("Sentinel Upload");
+    expect(await formCount(scope)).toBe(before + 1);
+  });
+
   // ---- behaviour ------------------------------------------------------------------------------
 
   it("publish makes the form active and retires the previous version; a stale row version is 409", async () => {

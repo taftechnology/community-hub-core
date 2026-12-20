@@ -201,6 +201,18 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
         case "date_kind_required":
         case "mapping_restricted":
         case "form_limit":
+        case "rule_invalid":
+        case "rule_unknown_field":
+        case "rule_self_reference":
+        case "rule_forward_reference":
+        case "rule_source_type":
+        case "rule_source_restricted":
+        case "rule_source_in_repeater":
+        case "rule_on_repeater_column":
+        case "rule_unknown_option":
+        case "rule_operator_mismatch":
+        case "file_field_invalid":
+        case "uploads_unavailable":
           return finish(request, refusal(422, error.code, error.fields));
         default:
           return finish(request, empty(500));
