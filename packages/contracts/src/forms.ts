@@ -23,10 +23,22 @@ export const FORM_FIELD_TYPES = [
   "checkbox",
   "consent",
   "repeater",
+  "file",
 ] as const;
 export type FormFieldType = (typeof FORM_FIELD_TYPES)[number];
 
 export const FORM_COLUMN_TYPES = ["text", "number", "dropdown", "date"] as const;
+
+/** The "Show this only when" rule of spec B: the shape the builder stores on an element (not on a repeater column). */
+export const FORM_VISIBLE_WHEN_OPERATORS = ["equals", "includes"] as const;
+export const formVisibleWhen = z
+  .object({
+    field: uuid,
+    operator: z.enum(FORM_VISIBLE_WHEN_OPERATORS),
+    values: z.array(z.string().min(1).max(100)).min(1).max(20),
+  })
+  .strict();
+export type FormVisibleWhen = z.infer<typeof formVisibleWhen>;
 
 export const FORM_TURNSTILE_TOKEN_MAX = 2_048;
 export const FORM_ANSWERS_MAX_BYTES = 48 * 1024;

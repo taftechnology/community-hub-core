@@ -1,0 +1,1051 @@
+{
+  "note": "Shared evaluator vectors for visibleKeys (forms spec B, pins 8, 9, 10). Read by the forms domain tests by relative path; never shipped in dist. The admin tests and the island's tests reuse them. Keys are server-shaped UUIDs.",
+  "cases": [
+    {
+      "name": "FU-8 equals: a single answer that is one of the values shows the dependant",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "dropdown",
+          "label": "Choice 1",
+          "options": [
+            {
+              "value": "red",
+              "label": "Red"
+            },
+            {
+              "value": "blue",
+              "label": "Blue"
+            },
+            {
+              "value": "green",
+              "label": "Green"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["red", "blue"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": "blue"
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "name": "FU-8 equals: a single answer outside the values hides the dependant",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "dropdown",
+          "label": "Choice 1",
+          "options": [
+            {
+              "value": "red",
+              "label": "Red"
+            },
+            {
+              "value": "blue",
+              "label": "Blue"
+            },
+            {
+              "value": "green",
+              "label": "Green"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["red", "blue"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": "green"
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 equals: an unanswered dropdown matches nothing",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "dropdown",
+          "label": "Choice 1",
+          "options": [
+            {
+              "value": "red",
+              "label": "Red"
+            },
+            {
+              "value": "blue",
+              "label": "Blue"
+            },
+            {
+              "value": "green",
+              "label": "Green"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["red", "blue"]
+          }
+        }
+      ],
+      "answers": {},
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 equals: a list where a single answer belongs matches nothing",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "dropdown",
+          "label": "Choice 1",
+          "options": [
+            {
+              "value": "red",
+              "label": "Red"
+            },
+            {
+              "value": "blue",
+              "label": "Blue"
+            },
+            {
+              "value": "green",
+              "label": "Green"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["red"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": ["red"]
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 equals: a radio answer matches the way a dropdown does",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "radio",
+          "label": "Choice 1",
+          "options": [
+            {
+              "value": "small",
+              "label": "Small"
+            },
+            {
+              "value": "large",
+              "label": "Large"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["large"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": "large"
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "name": "FU-8 equals: a radio answer that is not the value hides the dependant",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "radio",
+          "label": "Choice 1",
+          "options": [
+            {
+              "value": "small",
+              "label": "Small"
+            },
+            {
+              "value": "large",
+              "label": "Large"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["large"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": "small"
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 includes: one chosen value among the answers is enough",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "checkbox",
+          "label": "Tick 1",
+          "options": [
+            {
+              "value": "music",
+              "label": "Music"
+            },
+            {
+              "value": "sport",
+              "label": "Sport"
+            },
+            {
+              "value": "art",
+              "label": "Art"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "includes",
+            "values": ["music", "sport"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": ["art", "sport"]
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "name": "FU-8 includes: no chosen value hides the dependant",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "checkbox",
+          "label": "Tick 1",
+          "options": [
+            {
+              "value": "music",
+              "label": "Music"
+            },
+            {
+              "value": "sport",
+              "label": "Sport"
+            },
+            {
+              "value": "art",
+              "label": "Art"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "includes",
+            "values": ["music", "sport"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": ["art"]
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 includes: an empty list matches nothing",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "checkbox",
+          "label": "Tick 1",
+          "options": [
+            {
+              "value": "music",
+              "label": "Music"
+            },
+            {
+              "value": "sport",
+              "label": "Sport"
+            },
+            {
+              "value": "art",
+              "label": "Art"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "includes",
+            "values": ["music"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": []
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 includes: a single string where a list belongs matches nothing",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "checkbox",
+          "label": "Tick 1",
+          "options": [
+            {
+              "value": "music",
+              "label": "Music"
+            },
+            {
+              "value": "sport",
+              "label": "Sport"
+            },
+            {
+              "value": "art",
+              "label": "Art"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "includes",
+            "values": ["music"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": "music"
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 includes: a non-string item and a value that is not an option match nothing",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "checkbox",
+          "label": "Tick 1",
+          "options": [
+            {
+              "value": "music",
+              "label": "Music"
+            },
+            {
+              "value": "sport",
+              "label": "Sport"
+            },
+            {
+              "value": "art",
+              "label": "Art"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "includes",
+            "values": ["music"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": ["zzz", 3, null]
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 yes/no: a consent answer of true is yes",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": true
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "name": "FU-8 yes/no: a consent answer of false is no and hides a yes dependant",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": false
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 yes/no: an unanswered consent counts as no",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["no"]
+          }
+        }
+      ],
+      "answers": {},
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "name": "FU-8 yes/no: an unanswered consent does not count as yes",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        }
+      ],
+      "answers": {},
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 yes/no: an option-less checkbox answer of true is yes",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "checkbox",
+          "label": "Tick 1"
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": true
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "name": "FU-8 yes/no: an unanswered option-less checkbox counts as no",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "checkbox",
+          "label": "Tick 1"
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["no"]
+          }
+        }
+      ],
+      "answers": {},
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "name": "FU-8 yes/no: a string where a boolean belongs matches nothing, even when it reads yes",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": "yes"
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-8 a field with no rule is visible whatever the answers are",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "dropdown",
+          "label": "Choice 1",
+          "options": [
+            {
+              "value": "red",
+              "label": "Red"
+            },
+            {
+              "value": "blue",
+              "label": "Blue"
+            }
+          ]
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "text",
+          "label": "Question 2"
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": 42,
+        "00000000-0000-4000-8000-000000000002": {
+          "nested": true
+        }
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "name": "FU-9 propagation: a hidden source hides its dependant even when the dependant's own answer matches",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "dropdown",
+          "label": "Choice 2",
+          "options": [
+            {
+              "value": "red",
+              "label": "Red"
+            },
+            {
+              "value": "blue",
+              "label": "Blue"
+            }
+          ],
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000003",
+          "type": "text",
+          "label": "Question 3",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000002",
+            "operator": "equals",
+            "values": ["red"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": false,
+        "00000000-0000-4000-8000-000000000002": "red"
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-9 propagation: the same chain shows every level when the source is visible and matches",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "dropdown",
+          "label": "Choice 2",
+          "options": [
+            {
+              "value": "red",
+              "label": "Red"
+            },
+            {
+              "value": "blue",
+              "label": "Blue"
+            }
+          ],
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000003",
+          "type": "text",
+          "label": "Question 3",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000002",
+            "operator": "equals",
+            "values": ["red"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": true,
+        "00000000-0000-4000-8000-000000000002": "red"
+      },
+      "visible": [
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002",
+        "00000000-0000-4000-8000-000000000003"
+      ]
+    },
+    {
+      "name": "FU-9 propagation: a visible source whose answer does not match hides its dependant only",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "dropdown",
+          "label": "Choice 2",
+          "options": [
+            {
+              "value": "red",
+              "label": "Red"
+            },
+            {
+              "value": "blue",
+              "label": "Blue"
+            }
+          ],
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000003",
+          "type": "text",
+          "label": "Question 3",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000002",
+            "operator": "equals",
+            "values": ["red"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": true,
+        "00000000-0000-4000-8000-000000000002": "blue"
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "name": "FU-9 propagation: a field inside a hidden section is a hidden source for a field after the section",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "section",
+          "label": "Part 2",
+          "fields": [
+            {
+              "key": "00000000-0000-4000-8000-000000000003",
+              "type": "dropdown",
+              "label": "Choice 3",
+              "options": [
+                {
+                  "value": "red",
+                  "label": "Red"
+                },
+                {
+                  "value": "blue",
+                  "label": "Blue"
+                }
+              ]
+            }
+          ],
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000004",
+          "type": "text",
+          "label": "Question 4",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000003",
+            "operator": "equals",
+            "values": ["red"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": false,
+        "00000000-0000-4000-8000-000000000003": "red"
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-10 a section's rule hides everything inside it, required fields included",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "section",
+          "label": "Part 2",
+          "fields": [
+            {
+              "key": "00000000-0000-4000-8000-000000000003",
+              "type": "text",
+              "label": "Question 3",
+              "required": true
+            },
+            {
+              "key": "00000000-0000-4000-8000-000000000004",
+              "type": "text",
+              "label": "Question 4"
+            }
+          ],
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": false
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-10 a section that shows reveals its children, and each child's own rule still applies",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "section",
+          "label": "Part 2",
+          "fields": [
+            {
+              "key": "00000000-0000-4000-8000-000000000003",
+              "type": "dropdown",
+              "label": "Choice 3",
+              "options": [
+                {
+                  "value": "red",
+                  "label": "Red"
+                },
+                {
+                  "value": "blue",
+                  "label": "Blue"
+                }
+              ]
+            },
+            {
+              "key": "00000000-0000-4000-8000-000000000004",
+              "type": "text",
+              "label": "Question 4",
+              "visibleWhen": {
+                "field": "00000000-0000-4000-8000-000000000003",
+                "operator": "equals",
+                "values": ["red"]
+              }
+            }
+          ],
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": true,
+        "00000000-0000-4000-8000-000000000003": "blue"
+      },
+      "visible": [
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002",
+        "00000000-0000-4000-8000-000000000003"
+      ]
+    },
+    {
+      "name": "FU-10 a shown section with a matching child shows the child",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "section",
+          "label": "Part 2",
+          "fields": [
+            {
+              "key": "00000000-0000-4000-8000-000000000003",
+              "type": "dropdown",
+              "label": "Choice 3",
+              "options": [
+                {
+                  "value": "red",
+                  "label": "Red"
+                },
+                {
+                  "value": "blue",
+                  "label": "Blue"
+                }
+              ]
+            },
+            {
+              "key": "00000000-0000-4000-8000-000000000004",
+              "type": "text",
+              "label": "Question 4",
+              "visibleWhen": {
+                "field": "00000000-0000-4000-8000-000000000003",
+                "operator": "equals",
+                "values": ["red"]
+              }
+            }
+          ],
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": true,
+        "00000000-0000-4000-8000-000000000003": "red"
+      },
+      "visible": [
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002",
+        "00000000-0000-4000-8000-000000000003",
+        "00000000-0000-4000-8000-000000000004"
+      ]
+    },
+    {
+      "name": "FU-10 a section with no rule shows its children by their own rules",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "section",
+          "label": "Part 1",
+          "fields": [
+            {
+              "key": "00000000-0000-4000-8000-000000000002",
+              "type": "dropdown",
+              "label": "Choice 2",
+              "options": [
+                {
+                  "value": "red",
+                  "label": "Red"
+                },
+                {
+                  "value": "blue",
+                  "label": "Blue"
+                }
+              ]
+            },
+            {
+              "key": "00000000-0000-4000-8000-000000000003",
+              "type": "text",
+              "label": "Question 3",
+              "visibleWhen": {
+                "field": "00000000-0000-4000-8000-000000000002",
+                "operator": "equals",
+                "values": ["blue"]
+              }
+            }
+          ]
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000002": "red"
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    },
+    {
+      "name": "FU-10 a rule on a title hides the title when the rule does not match",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "title",
+          "label": "Heading 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": false
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001"]
+    },
+    {
+      "name": "FU-10 a rule on a title shows the title when the rule matches",
+      "fields": [
+        {
+          "key": "00000000-0000-4000-8000-000000000001",
+          "type": "consent",
+          "label": "Agree 1",
+          "required": true
+        },
+        {
+          "key": "00000000-0000-4000-8000-000000000002",
+          "type": "title",
+          "label": "Heading 2",
+          "visibleWhen": {
+            "field": "00000000-0000-4000-8000-000000000001",
+            "operator": "equals",
+            "values": ["yes"]
+          }
+        }
+      ],
+      "answers": {
+        "00000000-0000-4000-8000-000000000001": true
+      },
+      "visible": ["00000000-0000-4000-8000-000000000001", "00000000-0000-4000-8000-000000000002"]
+    }
+  ]
+}

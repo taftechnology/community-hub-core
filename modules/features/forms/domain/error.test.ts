@@ -26,4 +26,23 @@ describe("FormsError", () => {
     expect(new Set(FORMS_ERROR_CODES).size).toBe(FORMS_ERROR_CODES.length);
     expect(FORMS_ERROR_CODES).toContain("date_kind_required");
   });
+
+  it("FU-16 lists the ten rule codes, the file field code and uploads_unavailable", () => {
+    for (const code of [
+      "rule_invalid",
+      "rule_unknown_field",
+      "rule_self_reference",
+      "rule_forward_reference",
+      "rule_source_type",
+      "rule_source_restricted",
+      "rule_source_in_repeater",
+      "rule_on_repeater_column",
+      "rule_unknown_option",
+      "rule_operator_mismatch",
+      "file_field_invalid",
+      "uploads_unavailable",
+    ] as const) {
+      expect(FORMS_ERROR_CODES, code).toContain(code);
+    }
+  });
 });

@@ -132,6 +132,7 @@ export {
 export { allFormsCsv, formCsv, type CsvResult } from "../domain/csv.js";
 export { civilDayBounds } from "../domain/periods.js";
 export { DEFAULT_TIME_ZONE } from "../domain/limits.js";
+export { visibleKeys } from "../domain/visibility.js";
 export {
   FIELD_TYPES,
   strippedPhone,

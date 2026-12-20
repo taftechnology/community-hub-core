@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
 import { validateDefinition, validateSettings } from "./definition.js";
-import { FormsError } from "./error.js";
-import { column, definition, field, key } from "./fixtures.js";
+import { FormsError, type FormsErrorCode } from "./error.js";
+import type { FormField, RepeaterColumn, VisibleWhen } from "./field-types.js";
+import { SENTINELS, column, definition, field, key } from "./fixtures.js";
 import { MAX_ANSWERABLE_FIELDS, MAX_OPTIONS } from "./limits.js";
 
 function refusal(run: () => unknown): FormsError {
@@ -280,6 +281,222 @@ describe("validateSettings", () => {
       { saveContacts: "yes" },
     ]) {
       expect(refusal(() => validateSettings(bad, def)).code).toBe("invalid_definition");
+    }
+  });
+});
+
+// ---- Conditional logic and the file field (spec B and C, pins 16, 17, 21 and 49) -------------
+
+const choices = [
+  { value: "red", label: "Red" },
+  { value: "blue", label: "Blue" },
+];
+
+function rule(
+  source: number,
+  values: string[] = ["red"],
+  operator: VisibleWhen["operator"] = "equals",
+): VisibleWhen {
+  return { field: key(source), operator, values };
+}
+
+/** A rule as a client could send it: any shape, checked by the domain. */
+function raw(value: unknown): VisibleWhen {
+  return value as VisibleWhen;
+}
+
+function shown(n: number, over: Partial<FormField> = {}): FormField {
+  return field("text", n, over);
+}
+
+function choice(n: number, over: Partial<FormField> = {}): FormField {
+  return field("dropdown", n, { options: choices, ...over });
+}
+
+/** A repeater column that is not a column type (a file, for pin 49). */
+function fileColumn(n: number): RepeaterColumn {
+  return { key: key(n), type: "file", label: `Upload ${n}` } as unknown as RepeaterColumn;
+}
+
+const SAVE_AND_PUBLISH = [undefined, { forPublish: true }] as const;
+
+describe("conditional logic refusals", () => {
+  const cases: { code: FormsErrorCode; build: () => FormField[] }[] = [
+    {
+      code: "rule_invalid",
+      build: () => [
+        choice(1),
+        shown(2, {
+          visibleWhen: raw({ field: key(1), operator: "equals", values: ["red"], extra: true }),
+        }),
+      ],
+    },
+    { code: "rule_unknown_field", build: () => [choice(1), shown(2, { visibleWhen: rule(9) })] },
+    { code: "rule_self_reference", build: () => [choice(1, { visibleWhen: rule(1) })] },
+    {
+      code: "rule_forward_reference",
+      build: () => [shown(2, { visibleWhen: rule(3) }), choice(3)],
+    },
+    { code: "rule_source_type", build: () => [shown(1), shown(2, { visibleWhen: rule(1) })] },
+    {
+      code: "rule_source_restricted",
+      build: () => [
+        choice(1, { classification: "restricted" }),
+        shown(2, { visibleWhen: rule(1) }),
+      ],
+    },
+    {
+      code: "rule_source_in_repeater",
+      build: () => [
+        field("repeater", 1, { columns: [column("dropdown", 3, { options: choices })] }),
+        shown(2, { visibleWhen: rule(3) }),
+      ],
+    },
+    {
+      code: "rule_on_repeater_column",
+      build: () => [
+        field("repeater", 1, {
+          columns: [Object.assign(column("text", 2), { visibleWhen: rule(9) })],
+        }),
+      ],
+    },
+    {
+      code: "rule_unknown_option",
+      build: () => [choice(1), shown(2, { visibleWhen: rule(1, ["green"]) })],
+    },
+    {
+      code: "rule_operator_mismatch",
+      build: () => [choice(1), shown(2, { visibleWhen: rule(1, ["red"], "includes") })],
+    },
+    {
+      code: "file_field_invalid",
+      build: () => [shown(2), field("file", 1, { options: choices })],
+    },
+    { code: "form_limit", build: () => [1, 2, 3, 4].map((n) => field("file", n)) },
+  ];
+
+  it.each(cases)("FU-16 $code", ({ code, build }) => {
+    for (const options of SAVE_AND_PUBLISH) {
+      const error = refusal(() => validateDefinition(definition(build()), options));
+      expect(error.code).toBe(code);
+      expect(error.fields.length).toBeGreaterThan(0);
+    }
+  });
+
+  it("FU-16 rule_self_reference also names a section's own child", () => {
+    const fields = [field("section", 1, { fields: [choice(2)], visibleWhen: rule(2) })];
+    for (const options of SAVE_AND_PUBLISH) {
+      const error = refusal(() => validateDefinition(definition(fields), options));
+      expect(error.code).toBe("rule_self_reference");
+      expect(error.fields).toEqual([key(1)]);
+    }
+  });
+
+  it("FU-16 report order: the first code in the PRIORITY order is the one reported", () => {
+    const formLimitAndBadRule = [
+      ...[1, 2, 3, 4].map((n) => field("file", n)),
+      shown(5, { visibleWhen: raw({ field: key(1), operator: "bad", values: ["red"] }) }),
+    ];
+    expect(refusal(() => validateDefinition(definition(formLimitAndBadRule))).code).toBe(
+      "form_limit",
+    );
+
+    const unknownAndFile = [
+      field("file", 1, { options: choices }),
+      shown(2, { visibleWhen: rule(9) }),
+    ];
+    expect(refusal(() => validateDefinition(definition(unknownAndFile))).code).toBe(
+      "rule_unknown_field",
+    );
+  });
+
+  it("FU-16 a refusal names element keys and never a rule value", () => {
+    const error = refusal(() =>
+      validateDefinition(
+        definition([choice(1), shown(2, { visibleWhen: rule(1, [SENTINELS.text]) })]),
+      ),
+    );
+    expect(error.code).toBe("rule_unknown_option");
+    expect(error.fields).toEqual([key(2)]);
+    expect(JSON.stringify(error)).not.toContain(SENTINELS.text);
+  });
+
+  it("accepts a valid conditional form and stores each rule as given", () => {
+    const result = validateDefinition(
+      definition([
+        choice(1),
+        shown(2, { visibleWhen: rule(1) }),
+        field("section", 3, { fields: [shown(4, { visibleWhen: rule(1) })], visibleWhen: rule(1) }),
+        field("title", 5, { visibleWhen: rule(1) }),
+      ]),
+    );
+    expect(result.fields[1]).toMatchObject({ visibleWhen: rule(1) });
+    expect(result.fields[2]!.fields![0]).toMatchObject({ visibleWhen: rule(1) });
+    expect(result.fields[2]).toMatchObject({ visibleWhen: rule(1) });
+    expect(result.fields[3]).toMatchObject({ visibleWhen: rule(1) });
+  });
+});
+
+describe("FU-17 an old definition with no rules", () => {
+  it("FU-17 validates as before and stores no rule", () => {
+    const result = validateDefinition(
+      definition([
+        choice(1),
+        shown(2, { mapping: "full_name" }),
+        field("section", 3, { fields: [field("checkbox", 4, { options: choices })] }),
+        field("repeater", 5, { columns: [column("text", 6)] }),
+      ]),
+    );
+    expect(result.fields).toHaveLength(4);
+    for (const item of [...result.fields, ...(result.fields[2]?.fields ?? [])]) {
+      expect("visibleWhen" in item, item.key).toBe(false);
+    }
+  });
+});
+
+describe("FU-21 a restricted field is never a rule source", () => {
+  it("FU-21 refuses a rule on a restricted source at save and at publish, naming the dependant", () => {
+    const restricted = [
+      choice(1, { classification: "restricted" }),
+      shown(2, { visibleWhen: rule(1) }),
+    ];
+    for (const options of SAVE_AND_PUBLISH) {
+      const error = refusal(() => validateDefinition(definition(restricted), options));
+      expect(error.code).toBe("rule_source_restricted");
+      expect(error.fields).toEqual([key(2)]);
+    }
+  });
+
+  it("FU-21 control: the same rule on a confidential source is accepted", () => {
+    expect(() =>
+      validateDefinition(definition([choice(1), shown(2, { visibleWhen: rule(1) })])),
+    ).not.toThrow();
+  });
+});
+
+describe("FU-49 the file field limits", () => {
+  it("FU-49 refuses a fourth file field as form_limit at save and at publish, naming it, and accepts three", () => {
+    const four = [1, 2, 3, 4].map((n) => field("file", n));
+    for (const options of SAVE_AND_PUBLISH) {
+      const error = refusal(() => validateDefinition(definition(four), options));
+      expect(error.code).toBe("form_limit");
+      expect(error.fields).toEqual([key(4)]);
+    }
+    expect(() =>
+      validateDefinition(
+        definition(
+          [1, 2, 3].map((n) => field("file", n, { required: true, classification: "restricted" })),
+        ),
+      ),
+    ).not.toThrow();
+  });
+
+  it("FU-49 refuses a file column in a repeater as file_field_invalid at save and at publish", () => {
+    const repeater = [field("repeater", 1, { columns: [column("text", 2), fileColumn(3)] })];
+    for (const options of SAVE_AND_PUBLISH) {
+      const error = refusal(() => validateDefinition(definition(repeater), options));
+      expect(error.code).toBe("file_field_invalid");
+      expect(error.fields).toEqual([key(3)]);
     }
   });
 });

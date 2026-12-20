@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   FORM_FIELD_TYPES,
   formSubmitBody,
+  formVisibleWhen,
   formSubmitResponse,
   publicFormField,
   publicFormSchema,
@@ -120,7 +121,29 @@ describe("publicFormSchema", () => {
     expect(publicFormSchema.safeParse({ ...schema, asks_under_18: false }).success).toBe(false);
   });
 
-  it("lists the thirteen field types", () => {
-    expect(FORM_FIELD_TYPES).toHaveLength(13);
+  it("lists the fourteen field types, the file field among them", () => {
+    expect(FORM_FIELD_TYPES).toHaveLength(14);
+    expect(FORM_FIELD_TYPES).toContain("file");
+  });
+});
+
+describe("formVisibleWhen", () => {
+  const good = { field: fieldKey, operator: "equals", values: ["red"] };
+
+  it("accepts the rule shape of spec B", () => {
+    expect(formVisibleWhen.parse(good)).toEqual(good);
+    expect(
+      formVisibleWhen.safeParse({ ...good, operator: "includes", values: ["a", "b"] }).success,
+    ).toBe(true);
+  });
+
+  it.each([
+    ["an extra key", { extra: 1 }],
+    ["a bad operator", { operator: "contains" }],
+    ["no values", { values: [] }],
+    ["21 values", { values: Array.from({ length: 21 }, (_v, i) => `v${i}`) }],
+    ["a field that is not a key", { field: "not-a-uuid" }],
+  ])("refuses %s", (_name, over) => {
+    expect(formVisibleWhen.safeParse({ ...good, ...over }).success).toBe(false);
   });
 });
