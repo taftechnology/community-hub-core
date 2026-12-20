@@ -770,7 +770,7 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
         user: none,
         code: "fresh_required",
         purpose: "people.minor_view.life_event_place",
-        targets: [family.childOneId],
+        targets: [family.childOneId, family.eventOneId],
         run: () => viewEvent(none.accessToken, family.childOneId, family.eventOneId, "place"),
       },
       {

@@ -131,8 +131,9 @@ export function enquiriesChildViewRoutes(deps: ChildViewRouteDeps): GateRoute[] 
         }),
       );
       if (consumed.outcome !== "consumed") {
-        // ADR 0017: a refused View is audited. One ids-only denial row, in its own transaction;
-        // the answer is unchanged.
+        // ADR 0017: a refused View is audited. One ids-only denial row, in its own transaction.
+        // The answer is unchanged unless that write itself fails: then the route answers 500
+        // (fail-closed; nothing is spent).
         await deps.checkout("app", (sql) =>
           withAppTransaction(sql, scope, (tx) => recordChildViewFactorRefusal(tx, input)),
         );
