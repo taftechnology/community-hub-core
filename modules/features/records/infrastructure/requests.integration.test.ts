@@ -559,6 +559,53 @@ describe("staff", () => {
     await expect(attach(a.id, shared)).resolves.toBeUndefined();
   });
 
+  it("answers file_in_use, not a raw 23505, when two attaches of one file race", async () => {
+    const f = await family();
+    const a = await create(f);
+    const b = await create(f, { person: "Quinn Nobody" });
+    const shared = await pdfFile(direct, f.scope, "checked");
+    const attach = (tx: Parameters<typeof attachPdfIn>[0], id: string) =>
+      attachPdfIn(tx, files, f.scope, { actorUserId: ACTOR, id, fileId: shared, now: NOW });
+    let attached!: () => void;
+    const aAttached = new Promise<void>((resolve) => {
+      attached = resolve;
+    });
+    let release!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    // A attaches the file and holds its transaction open, so B's pre-check cannot see it.
+    const first = inScope(app, f.scope, async (tx) => {
+      await attach(tx, a.id);
+      attached();
+      await gate;
+    });
+    await aAttached;
+    const second = inScope(app, f.scope, (tx) => attach(tx, b.id)).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    // B passes the pre-check and then waits on the file row A holds.
+    for (let i = 0; i < 200; i += 1) {
+      const waiting = await direct`
+        select 1 from pg_stat_activity
+        where wait_event_type = 'Lock' and query like '%update app.files%'
+      `;
+      if (waiting.length > 0) {
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    release();
+    await first;
+    const failure = await second;
+    expect(failure).toBeInstanceOf(RecordsError);
+    expect(failure).toMatchObject({ code: "file_in_use" });
+    expect((await rowOf(b.id))["file_id"]).toBeNull();
+    expect((await rowOf(b.id))["status"]).toBe("PENDING");
+    expect((await rowOf(a.id))["file_id"]).toBe(shared);
+  });
+
   it("deletes a request, its key and its PDF, and answers false for a missing id", async () => {
     const f = await family();
     const made = await create(f, { person: "Quinn Nobody" });
