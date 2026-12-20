@@ -9,9 +9,9 @@ const SCAN_ROOTS = ["modules", "apps", "packages"] as const;
 const SKIP_DIRS = new Set(["dist", "node_modules"]);
 const TARGET_SYMBOL = "self_delete_member";
 
-// Migration 0055 re-creates the function with the certificate-request step (ADR 0042 point 6), as
+// Migration 0056 re-creates the function with the certificate-request step (ADR 0042 point 6), as
 // ADR 0040 said the deletion would be extended.
-const MIGRATION_PATTERN = /^packages\/db\/drizzle\/(0052|0055)_[^/]+\.sql$/;
+const MIGRATION_PATTERN = /^packages\/db\/drizzle\/(0052|0056)_[^/]+\.sql$/;
 const MIGRATION_TESTS = new Set([
   "packages/db/test/member-sign-in-migration.integration.test.ts",
   "packages/db/test/certifications-migration.integration.test.ts",

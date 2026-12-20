@@ -67,7 +67,7 @@ async function failureOf(work: () => Promise<unknown>) {
   return found ?? {};
 }
 
-describe("certifications migration 0055", () => {
+describe("certifications migration 0056", () => {
   let database: FreshDatabase;
   let sql: Sql;
 
