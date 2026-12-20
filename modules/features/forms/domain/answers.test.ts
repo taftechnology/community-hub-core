@@ -393,6 +393,35 @@ describe("validateSubmission: file answers (Task 3)", () => {
         ?.name,
     ).toHaveLength(100);
   });
+
+  it("FU-84 an optional visible file field left empty is accepted and gives no upload", () => {
+    const def = definition([field("file", 71)]);
+    const empty = run({}, false, def);
+    expect(empty.uploads).toEqual([]);
+    expect(empty.confidential).toEqual({});
+    const nulled = run({ [key(71)]: null }, false, def);
+    expect(nulled.uploads).toEqual([]);
+    expect(nulled.confidential).toEqual({});
+  });
+
+  it("FU-84 a file name is NFKC-normalised before the separator cut", () => {
+    const def = definition([field("file", 72)]);
+    expect(
+      run({ [key(72)]: { upload: TOKEN, name: "folder\uFF0Finvoice.pdf" } }, false, def).uploads[0]
+        ?.name,
+    ).toBe("invoice.pdf");
+  });
+
+  it("FU-84 the 100-character limit counts code points", () => {
+    const def = definition([field("file", 73)]);
+    const emoji = "\u{1F600}".repeat(100);
+    expect(run({ [key(73)]: { upload: TOKEN, name: emoji } }, false, def).uploads[0]?.name).toBe(
+      emoji,
+    );
+    expect(
+      failure({ [key(73)]: { upload: TOKEN, name: "\u{1F600}".repeat(101) } }, false, def).fields,
+    ).toEqual([key(73)]);
+  });
 });
 
 describe("splitFullName", () => {
