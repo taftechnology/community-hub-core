@@ -24,6 +24,8 @@ const CONTACT_READ_ALLOW_LIST: Record<string, string> = {
     "the move re-seals a child's sealed fields under the new family's key, inside one transaction (spec O1)",
   "modules/core/people/infrastructure/linked-contacts.ts":
     "reads a child's phone column but opens it only for an adult, and answers a child as { minor: true } or not at all (pin 29, minor-readers.integration.test.ts)",
+  "modules/features/records/infrastructure/staff.ts":
+    "the staff Certifications list joins the requester and selects the email with is_minor, and opens the email only for a non-deleted adult (a minor requester's email is never opened; certifications spec, staff list tests)",
 };
 
 const CONTACT_COLUMN = /\b(email|phone|gender|address)\b/;
