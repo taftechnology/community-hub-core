@@ -39,6 +39,7 @@ export const PERMISSION_DESCRIPTIONS: Record<string, string> = {
   "enquiries.view": "Read and delete enquiries",
   "enquiries.export": "Download enquiries as a file",
   "settings.manage": "View and edit the community information",
+  "certifications.manage": "Work certificate requests: update, upload and delete",
 };
 
 export function roleDescription(key: string): string | undefined {

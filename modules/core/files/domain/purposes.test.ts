@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { PURPOSES, isPurpose, purposeRule } from "./purposes.js";
+import { PURPOSES, allowsPublicCopy, isPurpose, purposeRule } from "./purposes.js";
 
 describe("purposes", () => {
   it("pins the bulletin PDF rule", () => {
@@ -27,6 +27,25 @@ describe("purposes", () => {
       permission: "settings.manage",
     });
     expect(isPurpose("mobile_home_picture")).toBe(true);
+  });
+
+  it("pins the certificate PDF rule: PDF only, 10 MB, certifications.manage, no public copy, a fixed name", () => {
+    expect(PURPOSES.certificate_pdf).toEqual({
+      contentTypes: ["application/pdf"],
+      maxBytes: 10_485_760,
+      permission: "certifications.manage",
+      publicCopy: false,
+      downloadName: "certificate.pdf",
+    });
+    expect(isPurpose("certificate_pdf")).toBe(true);
+  });
+
+  it("allows a public copy for every purpose except a certificate", () => {
+    expect(allowsPublicCopy("bulletin_pdf")).toBe(true);
+    expect(allowsPublicCopy("community_logo")).toBe(true);
+    expect(allowsPublicCopy("mobile_home_picture")).toBe(true);
+    expect(allowsPublicCopy("certificate_pdf")).toBe(false);
+    expect(allowsPublicCopy("avatar")).toBe(false);
   });
 
   it("refuses an unknown purpose, including inherited names", () => {

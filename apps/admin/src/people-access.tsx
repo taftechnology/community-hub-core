@@ -40,6 +40,8 @@ export type PeopleAccess = {
     "enquiries.export"?: boolean;
     // The Community Info key: absent means not granted.
     "settings.manage"?: boolean;
+    // The Certifications key: absent means not granted.
+    "certifications.manage"?: boolean;
   };
   entitlements: {
     "people.directory": boolean;
@@ -96,6 +98,7 @@ export const defaultAccess: PeopleAccess = {
     "enquiries.view": false,
     "enquiries.export": false,
     "settings.manage": false,
+    "certifications.manage": false,
   },
   entitlements: {
     "people.directory": false,
@@ -166,6 +169,7 @@ export function parseAccess(value: unknown): PeopleAccess {
       "enquiries.view": perms["enquiries.view"] === true,
       "enquiries.export": perms["enquiries.export"] === true,
       "settings.manage": perms["settings.manage"] === true,
+      "certifications.manage": perms["certifications.manage"] === true,
     },
     entitlements: {
       "people.directory": ents["people.directory"] === true,

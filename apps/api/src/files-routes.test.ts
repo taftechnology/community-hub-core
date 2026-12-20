@@ -287,9 +287,17 @@ describe("files routes", () => {
         USER,
         "settings.manage",
       );
+      expect(access.holdsPermission).toHaveBeenCalledWith(
+        expect.anything(),
+        USER,
+        "certifications.manage",
+      );
       expect(service.createUpload).toHaveBeenCalledWith(
         { orgId: ORG, communityId: COMMUNITY },
-        { userId: USER, permissions: ["bulletins.manage", "settings.manage"] },
+        {
+          userId: USER,
+          permissions: ["bulletins.manage", "settings.manage", "certifications.manage"],
+        },
         { purpose: "bulletin_pdf", contentType: "application/pdf", size: 2048 },
       );
     });
@@ -314,7 +322,10 @@ describe("files routes", () => {
       expect(await response.json()).toEqual({ fileId: "00000000-0000-4000-8000-000000000040" });
       expect(service.completeUpload).toHaveBeenCalledWith(
         { orgId: ORG, communityId: COMMUNITY },
-        { userId: USER, permissions: ["bulletins.manage", "settings.manage"] },
+        {
+          userId: USER,
+          permissions: ["bulletins.manage", "settings.manage", "certifications.manage"],
+        },
         UPLOAD,
       );
     });
