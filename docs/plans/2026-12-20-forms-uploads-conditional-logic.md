@@ -7,6 +7,12 @@ Branch: feat/2026-12-20-forms-uploads-conditional-logic (worktree `wt-forms-uplo
 Base: `main` at `fe77bc2a`. Next migration: the next free number on `origin/main` at Task 6 (see "Migration number rule").
 Sensitive: **yes** (AGENTS.md §2: tenancy through a signed-out public write and upload, children's data, files, a new personal-data path in object storage). Full spec, full plan. The second review runs when the pull request opens, on a model that differs from the implementer's and the reviewer's.
 
+## Amendments
+
+- A1 (2026-12-20, Task 2): `apps/api/src/forms-routes.ts` `mapError` answers the new definition codes with 422 (it was not in Task 2's file list).
+- A2 (2026-12-20, Task 2): tests for every definition code at the route, duplicate rule values, the 20-value cap and the report order (review found them uncaught).
+- A3 (2026-12-20, Task 4): `child_files: z.literal(false)` removed from the public file item in the spec and this plan. It was left over from O5 option (C); the project owner chose (A), where a child's attachment is kept, so the flag would be false.
+
 ## Shape
 
 Twenty-three tasks (1 to 23), **one commit each**, test first, each leaving `pnpm gate` green. That is above AGENTS.md §3's 3 to 10 guide on purpose: the tasks are small so a Haiku implementer can finish each one and a reviewer can check it against this plan; it is still one spec and one pull request. Between Task 22 and Task 23 there is a **browser check** (Gate B). It is run by the orchestrator, is not a task, and commits only if it finds a fix. This plan is committed on its own, after approval and before Task 1, in a commit that holds only this file (and the spec if it is not yet committed).
@@ -125,7 +131,7 @@ Each task below gives its files, the tests first, the rule it must not break and
 
 ## Task 4: public schema v2, Enquiries "Not asked", CSV, print and recent card
 
-**Files.** `modules/features/forms/domain/projection.ts`, `projection.test.ts`, `enquiry-view.ts`, `enquiry-view.test.ts`, `csv.ts`, `csv.test.ts`, `infrastructure/enquiries.ts` (the Dashboard recent-enquiries projection that skips file answers; confirm the path by grep), `packages/contracts/src/forms.ts` (`publicFormSchema`: `schema_version: z.literal(2)`, the `file` item with `accept`, `max_bytes`, `child_files: z.literal(false)`, and `visible_when` on any element, all `.strict()`), contract test.
+**Files.** `modules/features/forms/domain/projection.ts`, `projection.test.ts`, `enquiry-view.ts`, `enquiry-view.test.ts`, `csv.ts`, `csv.test.ts`, `infrastructure/enquiries.ts` (the Dashboard recent-enquiries projection that skips file answers; confirm the path by grep), `packages/contracts/src/forms.ts` (`publicFormSchema`: `schema_version: z.literal(2)`, the `file` item with `accept`, `max_bytes`, and `visible_when` on any element, all `.strict()`), contract test.
 
 **Behaviour.**
 

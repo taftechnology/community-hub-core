@@ -309,7 +309,7 @@ Retention: an attachment lives and dies with its submission (24 months, deleted 
 
 `packages/contracts/src/forms.ts` (strict Zod for everything):
 
-- `publicFormSchema` gains `schema_version: z.literal(2)`. `publicFormField` gains `type: "file"` with `accept` (string array), `max_bytes` and `child_files: z.literal(false)`, and `visible_when` (`{ field, operator, values }`) on any element. Both stay `.strict()`. Why a version: the C5 island does not exist yet, so nobody reads version 1 in the wild. The literal lets an island that only knows a lower version refuse to render instead of showing fields it cannot hide. Old published versions are served as `schema_version: 2` with no rules.
+- `publicFormSchema` gains `schema_version: z.literal(2)`. `publicFormField` gains `type: "file"` with `accept` (string array), and `max_bytes`, and `visible_when` (`{ field, operator, values }`) on any element. Both stay `.strict()`. Why a version: the C5 island does not exist yet, so nobody reads version 1 in the wild. The literal lets an island that only knows a lower version refuse to render instead of showing fields it cannot hide. Old published versions are served as `schema_version: 2` with no rules.
 - `publicFormUploadRequest`, `publicFormUploadResponse` (200, 400, 403, 404, 409, 415, 429, 503 shapes).
 - `publicFormSubmitBody`: the file answer shape is validated by the server against the version (the schema does not inspect `answers`, as today).
 - Staff: `enquiriesAttachmentOpenRequest/Response`, `enquiriesChildAttachmentOpenRequest/Response`.
