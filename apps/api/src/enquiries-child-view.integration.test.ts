@@ -177,6 +177,36 @@ describe("the Community Admin's View of a child's form field", { timeout: 300_00
     expect(await t.freshAt(admin.userId)).toBeNull();
   });
 
+  it("ADR 0017: a View refused for want of a fresh factor writes one ids-only denial row and no value", async () => {
+    const recovering = await t.withRole(w.scope, admin, "norecover", {
+      builtIn: "community_admin",
+    });
+    await t.setFresh(recovering.userId, null);
+    const viewedBefore = (await rowsOf("forms.child_field.viewed")).length;
+    const before = (await rowsOf("forms.permission.denied")).length;
+    const notFresh = await view(recovering, { submissionId: child.id, fieldKey: w.keys.note });
+    expect(notFresh.status).toBe(403);
+    expect(JSON.parse(notFresh.text)).toEqual({ code: "fresh_required" });
+    await fresh(recovering.userId);
+    await t.setRecovery(recovering.userId);
+    const recovery = await view(recovering, { submissionId: child.id, fieldKey: w.keys.note });
+    expect(recovery.status).toBe(403);
+    expect(JSON.parse(recovery.text)).toEqual({ code: "recovery_session" });
+    const denied = await rowsOf("forms.permission.denied");
+    expect(denied.length).toBe(before + 2);
+    for (const row of denied.slice(-2)) {
+      expect(row).toMatchObject({
+        actor_id: recovering.userId,
+        purpose: "forms.child_view.field",
+        target_ids: [child.id],
+      });
+      for (const value of [CHILD_NOTE, CHILD_SECRET, CHILD_NAME.first, w.keys.note]) {
+        expect(row.text).not.toContain(value);
+      }
+    }
+    expect((await rowsOf("forms.child_field.viewed")).length).toBe(viewedBefore);
+  });
+
   it("pin 21: a recovery session is refused with its own code and opens nothing", async () => {
     const recovering = await t.withRole(w.scope, admin, "recovery", { builtIn: "community_admin" });
     await fresh(recovering.userId);
@@ -329,7 +359,8 @@ describe("the Community Admin's View of a child's form field", { timeout: 300_00
     await fresh(viewer.userId);
     await view(viewer, { submissionId: child.id, fieldKey: w.keys.note });
     await view(viewer, { submissionId: child.id, fieldKey: w.keys.name });
-    expect((await rowsOf("forms.permission.denied")).length).toBe(denied + 2);
+    // The viewer's two role refusals and the admin's refusal at the check: one row each.
+    expect((await rowsOf("forms.permission.denied")).length).toBe(denied + 3);
   });
 
   it("is 403 when the community has no module.forms, and writes no denial row", async () => {

@@ -780,7 +780,7 @@ describe("Events list", () => {
           expectedUpdatedAt: rows[0]!.updatedAt,
         },
       ]);
-      expect(api.count(LIST)).toBe(2);
+      await waitFor(() => expect(api.count(LIST)).toBe(2));
     });
 
     it("pin 118: a 409 stale on Move to drafts shows the stale message and reloads", async () => {

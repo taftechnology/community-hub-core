@@ -753,6 +753,107 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
     ).toEqual([]);
   });
 
+  it("ADR 0017: a View refused for want of a fresh factor writes one ids-only denial row and no value", async () => {
+    const none = await newAdmin();
+    await setFresh(none.userId, null);
+    const recovering = await newAdmin();
+    await setRecovery(recovering.userId);
+    const attempts = [
+      {
+        user: none,
+        code: "fresh_required",
+        purpose: "people.minor_view.name",
+        targets: [family.childOneId],
+        run: () => viewPerson(none.accessToken, family.childOneId, "name"),
+      },
+      {
+        user: none,
+        code: "fresh_required",
+        purpose: "people.minor_view.life_event_place",
+        targets: [family.childOneId, family.eventOneId],
+        run: () => viewEvent(none.accessToken, family.childOneId, family.eventOneId, "place"),
+      },
+      {
+        user: recovering,
+        code: "recovery_session",
+        purpose: "people.minor_view.date_of_birth",
+        targets: [family.childOneId],
+        run: () => viewPerson(recovering.accessToken, family.childOneId, "dateOfBirth"),
+      },
+    ];
+    for (const attempt of attempts) {
+      const response = await attempt.run();
+      expect(response.status).toBe(403);
+      expect(minorViewErrorBody.parse(await response.json())).toEqual({ code: attempt.code });
+    }
+    for (const user of [none, recovering]) {
+      const denied = (await auditRows(scopeA1, DENIED)).filter(
+        (row) => row.actor_id === user.userId,
+      );
+      const expected = attempts.filter((attempt) => attempt.user === user);
+      expect(denied).toEqual(
+        expected.map((attempt) => ({
+          action: DENIED,
+          purpose: attempt.purpose,
+          actor_id: user.userId,
+          target_ids: attempt.targets,
+        })),
+      );
+      expect(JSON.stringify(denied)).not.toContain(CHILD_ONE.dateOfBirth);
+      expect(
+        (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === user.userId),
+      ).toEqual([]);
+    }
+  });
+
+  it("ADR 0017: a View refused as not found writes one ids-only denial row of one shape", async () => {
+    const admin = await newAdmin();
+    const unknownPerson = newId();
+    const unknownEvent = newId();
+    const attempts = [
+      {
+        purpose: "people.minor_view.name",
+        targets: [family.adultId],
+        run: () => viewPerson(admin.accessToken, family.adultId, "name"),
+      },
+      {
+        purpose: "people.minor_view.name",
+        targets: [unknownPerson],
+        run: () => viewPerson(admin.accessToken, unknownPerson, "name"),
+      },
+      {
+        purpose: "people.minor_view.life_event_place",
+        targets: [family.childOneId, family.eventTwoId],
+        run: () => viewEvent(admin.accessToken, family.childOneId, family.eventTwoId, "place"),
+      },
+      {
+        purpose: "people.minor_view.life_event_place",
+        targets: [family.childOneId, unknownEvent],
+        run: () => viewEvent(admin.accessToken, family.childOneId, unknownEvent, "place"),
+      },
+    ];
+    for (const attempt of attempts) {
+      const response = await attempt.run();
+      expect(response.status).toBe(404);
+      expect(await response.text()).toBe("");
+    }
+    const denied = (await auditRows(scopeA1, DENIED)).filter(
+      (row) => row.actor_id === admin.userId,
+    );
+    expect(denied).toEqual(
+      attempts.map((attempt) => ({
+        action: DENIED,
+        purpose: attempt.purpose,
+        actor_id: admin.userId,
+        target_ids: attempt.targets,
+      })),
+    );
+    expect(JSON.stringify(denied)).not.toContain(CHILD_ONE.dateOfBirth);
+    expect(
+      (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === admin.userId),
+    ).toEqual([]);
+  });
+
   it("pin 68: every View answer, 200, 400, 401, 403 and 404, carries no-store", async () => {
     const admin = await newAdmin();
     const noStore = (response: Response): string | null => response.headers.get("cache-control");

@@ -8,6 +8,7 @@ import { withAppTransaction } from "@community-hub/db";
 import {
   openChildField,
   prepareChildView,
+  recordChildViewFactorRefusal,
   type ChildViewAccess,
   type ChildViewRefusal,
 } from "@community-hub/forms/child-view";
@@ -129,11 +130,15 @@ export function enquiriesChildViewRoutes(deps: ChildViewRouteDeps): GateRoute[] 
           now: deps.now(),
         }),
       );
-      if (consumed.outcome === "recovery") {
-        return respond(request, Response.json({ code: "recovery_session" }, { status: 403 }));
-      }
-      if (consumed.outcome === "not_fresh") {
-        return respond(request, Response.json({ code: "fresh_required" }, { status: 403 }));
+      if (consumed.outcome !== "consumed") {
+        // ADR 0017: a refused View is audited. One ids-only denial row, in its own transaction.
+        // The answer is unchanged unless that write itself fails: then the route answers 500
+        // (fail-closed; nothing is spent).
+        await deps.checkout("app", (sql) =>
+          withAppTransaction(sql, scope, (tx) => recordChildViewFactorRefusal(tx, input)),
+        );
+        const code = consumed.outcome === "recovery" ? "recovery_session" : "fresh_required";
+        return respond(request, Response.json({ code }, { status: 403 }));
       }
 
       // The check is used up from here. A role revoked since transaction A, a submission deleted,

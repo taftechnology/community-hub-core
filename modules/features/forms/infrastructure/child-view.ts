@@ -57,6 +57,18 @@ export async function finishChildView(
   });
 }
 
+/**
+ * The denial row for a View the fresh-check consume refused (no fresh second factor, or a recovery
+ * session). ADR 0017: a refused View is audited. The route calls this in its own transaction after
+ * the consume and answers as before; ids only, the submission, never a field key or a value.
+ */
+export async function recordChildViewFactorRefusal(
+  tx: AppTransaction,
+  input: ChildViewInput,
+): Promise<void> {
+  await finishChildView(tx, input, "denied");
+}
+
 async function refuseUnlessAllowed(
   tx: AppTransaction,
   access: ChildViewAccess,
