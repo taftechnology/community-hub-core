@@ -11,7 +11,11 @@ import {
   createPlaintextDirectSql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
-import { createEnquiriesRepository, createFormsRepository } from "@community-hub/forms";
+import {
+  createEnquiriesRepository,
+  createFormsRepository,
+  type FormDefinition,
+} from "@community-hub/forms";
 import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -753,5 +757,194 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect(repeated).toEqual(first);
     expect(failing).toEqual(first);
     await h.settle();
+  });
+
+  // ---- Conditional logic at submit (Task 3). Each test uses two organisations, each with its own
+  // community and the same ruled form, and shows the other community is untouched.
+
+  type Ruled = { slug: string; formId: string; version: number; keys: RuledKeys };
+  type RuledKeys = { choose: string; detail: string; dob: string; mail: string };
+
+  /** A ruled form: a radio, then a text, a date of birth and an email that show only for "a". */
+  async function ruledForm(w: World): Promise<Ruled> {
+    const keys: RuledKeys = { choose: newId(), detail: newId(), dob: newId(), mail: newId() };
+    const showWhenA = { field: keys.choose, operator: "equals" as const, values: ["a"] };
+    const definition: FormDefinition = {
+      confirmationMessage: "Thank you. We have received your message.",
+      fields: [
+        {
+          key: keys.choose,
+          type: "radio",
+          label: "Choose",
+          required: false,
+          width: "full",
+          options: [
+            { value: "a", label: "A" },
+            { value: "b", label: "B" },
+          ],
+        },
+        {
+          key: keys.detail,
+          type: "text",
+          label: "Detail",
+          required: false,
+          width: "full",
+          visibleWhen: showWhenA,
+        },
+        {
+          key: keys.dob,
+          type: "date",
+          label: "Date of birth",
+          required: false,
+          width: "half",
+          dateKind: "date_of_birth",
+          visibleWhen: showWhenA,
+        },
+        {
+          key: keys.mail,
+          type: "email",
+          label: "Email",
+          required: false,
+          width: "full",
+          mapping: "email",
+          visibleWhen: showWhenA,
+        },
+      ],
+    };
+    const forms = createFormsRepository({ sql: app as never, clock: h.clock });
+    const created = await forms.createForm(w.scope, {
+      actorUserId: newId(),
+      title: "Ruled form",
+      definition,
+      settings: { saveContacts: true, confirmationFieldKey: null },
+    });
+    const published = await forms.publish(w.scope, {
+      formId: created.id,
+      expectedRowVersion: created.rowVersion,
+    });
+    return {
+      slug: created.slug,
+      formId: created.id,
+      version: published.published?.number ?? 1,
+      keys,
+    };
+  }
+
+  function ruledBody(
+    w: World,
+    r: Ruled,
+    answers: Record<string, unknown>,
+    over: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    return {
+      community: w.scope.communityId,
+      form: r.slug,
+      version: r.version,
+      token: newId(),
+      turnstile_token: "synthetic-token",
+      under_18: false,
+      answers,
+      ...over,
+    };
+  }
+
+  it("FU-12 an answer sent for a hidden field gets 201 and is absent from the opened answers (pin 12)", async () => {
+    reset();
+    const w = await aWorld("hidden-answer");
+    const other = await aWorld("hidden-answer-other");
+    const r = await ruledForm(w);
+    await ruledForm(other);
+    const hidden = await h.post(
+      ruledBody(w, r, { [r.keys.choose]: "b", [r.keys.detail]: "HiddenDetailSentinel" }),
+    );
+    expect(hidden.status).toBe(201);
+    expect(hidden.text).not.toContain("HiddenDetailSentinel");
+    const nested = await h.post(
+      ruledBody(w, r, { [r.keys.choose]: "b", [r.keys.detail]: { nested: "x" } }),
+    );
+    expect(nested.status).toBe(201);
+    const shown = await h.post(
+      ruledBody(w, r, { [r.keys.choose]: "a", [r.keys.detail]: "ShownDetail" }),
+    );
+    expect(shown.status).toBe(201);
+    const rows = await h.submissionRows(w.scope);
+    const enquiries = createEnquiriesRepository({
+      sql: app as never,
+      clock: h.clock,
+      sealer: h.sealer,
+    });
+    const opened = async (reference: string) => {
+      const row = rows.find((x) => x.reference === reference);
+      return (await enquiries.get(w.scope, row?.id ?? "")).confidential;
+    };
+    expect(await opened(json<{ reference: string }>(hidden).reference)).toEqual({
+      [r.keys.choose]: "b",
+    });
+    expect(await opened(json<{ reference: string }>(nested).reference)).toEqual({
+      [r.keys.choose]: "b",
+    });
+    expect(await opened(json<{ reference: string }>(shown).reference)).toEqual({
+      [r.keys.choose]: "a",
+      [r.keys.detail]: "ShownDetail",
+    });
+    expect((await rowsOf(other)).submissions).toBe(0);
+  });
+
+  it("FU-13 a hidden date of birth under 18 does not make a child's submission (pin 13)", async () => {
+    reset();
+    const w = await aWorld("hidden-dob");
+    const other = await aWorld("hidden-dob-other");
+    const r = await ruledForm(w);
+    await ruledForm(other);
+    const hidden = await h.post(
+      ruledBody(w, r, { [r.keys.choose]: "b", [r.keys.dob]: yearsBefore(TODAY, 12) }),
+    );
+    expect(hidden.status).toBe(201);
+    const reference = json<{ reference: string }>(hidden).reference;
+    const row = (await h.submissionRows(w.scope)).find((x) => x.reference === reference);
+    expect(row?.is_minor).toBe(false);
+    expect(row?.child_answers).toBeNull();
+    expect((await rowsOf(other)).submissions).toBe(0);
+  });
+
+  it("FU-14 a hidden email neither calls the contact indexes with a value nor maps a contact (pin 14)", async () => {
+    reset();
+    const w = await aWorld("hidden-email");
+    const other = await aWorld("hidden-email-other");
+    const r = await ruledForm(w);
+    await ruledForm(other);
+    const email = `sentinel.${newId().slice(-8)}@example.org`;
+    const shown = await h.post(ruledBody(w, r, { [r.keys.choose]: "a", [r.keys.mail]: email }));
+    expect(shown.status).toBe(201);
+    await h.settle();
+    expect(h.calls.contactIndexes).toEqual([{ email, phone: null }]);
+    h.resetCounters();
+    const hidden = await h.post(ruledBody(w, r, { [r.keys.choose]: "b", [r.keys.mail]: email }));
+    expect(hidden.status).toBe(201);
+    await h.settle();
+    expect(h.calls.contactIndexes).toEqual([{ email: null, phone: null }]);
+    expect(h.calls.contact).toHaveLength(1);
+    expect(h.calls.contact[0]?.mapped).toEqual({});
+    const reference = json<{ reference: string }>(hidden).reference;
+    const row = (await h.submissionRows(w.scope)).find((x) => x.reference === reference);
+    expect(row?.submitter_email_bidx).toBeNull();
+    expect(row?.submitter_phone_bidx).toBeNull();
+    expect((await rowsOf(other)).submissions).toBe(0);
+  });
+
+  it("FU-22 under_18 true with every date of birth hidden is still a child's submission (pin 22, flag half)", async () => {
+    reset();
+    const w = await aWorld("flag-hidden");
+    const other = await aWorld("flag-hidden-other");
+    const r = await ruledForm(w);
+    await ruledForm(other);
+    const flagged = await h.post(ruledBody(w, r, { [r.keys.choose]: "b" }, { under_18: true }));
+    expect(flagged.status).toBe(201);
+    const reference = json<{ reference: string }>(flagged).reference;
+    const row = (await h.submissionRows(w.scope)).find((x) => x.reference === reference);
+    expect(row?.is_minor).toBe(true);
+    expect(row?.child_answers).not.toBeNull();
+    expect(row?.answers).toBeNull();
+    expect((await rowsOf(other)).submissions).toBe(0);
   });
 });

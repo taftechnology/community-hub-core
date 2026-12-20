@@ -239,6 +239,162 @@ describe("validateSubmission", () => {
   });
 });
 
+const choice = [
+  { value: "a", label: "A" },
+  { value: "b", label: "B" },
+];
+const showWhenA = { field: key(40), operator: "equals" as const, values: ["a"] };
+const TOKEN = key(901);
+const OTHER_TOKEN = key(902);
+
+describe("validateSubmission: conditional logic (Task 3)", () => {
+  it("FU-10 a section's rule hides everything inside it, required children included", () => {
+    const def = definition([
+      field("radio", 40, { options: choice }),
+      field("section", 41, {
+        visibleWhen: showWhenA,
+        fields: [field("text", 42, { required: true, mapping: "full_name" })],
+      }),
+    ]);
+    const hidden = run({ [key(40)]: "b" }, false, def);
+    expect(hidden.confidential).toEqual({ [key(40)]: "b" });
+    expect(failure({ [key(40)]: "a" }, false, def).fields).toEqual([key(42)]);
+    expect(run({ [key(40)]: "a", [key(42)]: "Shown" }, false, def).confidential).toEqual({
+      [key(40)]: "a",
+      [key(42)]: "Shown",
+    });
+  });
+
+  it("FU-11 a hidden required field is not required, and is required once shown", () => {
+    const def = definition([
+      field("radio", 40, { options: choice }),
+      field("text", 51, { required: true, visibleWhen: showWhenA }),
+    ]);
+    expect(() => run({ [key(40)]: "b" }, false, def)).not.toThrow();
+    expect(failure({ [key(40)]: "a" }, false, def).fields).toEqual([key(51)]);
+  });
+
+  it("FU-15 an unknown key is still refused beside a hidden element, and names only itself", () => {
+    const def = definition([
+      field("radio", 40, { options: choice }),
+      field("text", 61, { visibleWhen: showWhenA }),
+    ]);
+    const error = failure({ [key(40)]: "b", [key(99)]: "x" }, false, def);
+    expect(error.code).toBe("invalid_answers");
+    expect(error.fields).toEqual([key(99)]);
+  });
+
+  it("drops a hidden answer before it is validated: a bad value for a hidden field is not refused", () => {
+    const def = definition([
+      field("radio", 40, { options: choice }),
+      field("radio", 62, { options: choice, visibleWhen: showWhenA }),
+    ]);
+    const result = run({ [key(40)]: "b", [key(62)]: "not an option" }, false, def);
+    expect(result.confidential).toEqual({ [key(40)]: "b" });
+    expect(result.uploads).toEqual([]);
+  });
+
+  it("FU-14 a hidden email is not mapped to a contact", () => {
+    const def = definition([
+      field("radio", 40, { options: choice }),
+      field("email", 63, { mapping: "email", visibleWhen: showWhenA }),
+    ]);
+    const result = run({ [key(40)]: "b", [key(63)]: SENTINELS.email }, false, def);
+    expect(result.mapped).toEqual({});
+  });
+
+  it("FU-13 a hidden date of birth under 18 does not make a child's submission", () => {
+    const def = definition([
+      field("radio", 40, { options: choice }),
+      field("date", 64, { dateKind: "date_of_birth", visibleWhen: showWhenA }),
+    ]);
+    const result = run(
+      { [key(40)]: "b", [key(64)]: addDays(yearsBefore(TODAY, 18), 1) },
+      false,
+      def,
+    );
+    expect(result.isChild).toBe(false);
+  });
+
+  it("FU-49 a second file for one field is refused, naming the field key", () => {
+    const def = definition([field("file", 70)]);
+    const one = { upload: TOKEN, name: "form.pdf" };
+    expect(run({ [key(70)]: one }, false, def).uploads).toEqual([
+      { fieldKey: key(70), token: TOKEN, name: "form.pdf" },
+    ]);
+    const error = failure({ [key(70)]: [one, { upload: OTHER_TOKEN, name: "b.pdf" }] }, false, def);
+    expect(error.code).toBe("invalid_answers");
+    expect(error.fields).toEqual([key(70)]);
+  });
+
+  it("FU-84 refuses a file name with a format character (U+202E) or a control character", () => {
+    const def = definition([field("file", 70)]);
+    expect(
+      run({ [key(70)]: { upload: TOKEN, name: "invoice.pdf" } }, false, def).uploads,
+    ).toHaveLength(1);
+    for (const name of ["invoice\u202Efdp.exe", "scan\u0007.pdf", "tab\there.pdf", "a\u0000.pdf"]) {
+      expect(failure({ [key(70)]: { upload: TOKEN, name } }, false, def).fields).toEqual([key(70)]);
+    }
+  });
+});
+
+describe("validateSubmission: file answers (Task 3)", () => {
+  const fileForm = definition([
+    field("file", 70, { required: true, classification: "restricted" }),
+  ]);
+
+  it("returns a file answer as an upload with its trimmed name, and seals nothing for it yet", () => {
+    const result = run({ [key(70)]: { upload: TOKEN, name: "  form.pdf  " } }, false, fileForm);
+    expect(result.uploads).toEqual([{ fieldKey: key(70), token: TOKEN, name: "form.pdf" }]);
+    expect(result.restricted).toEqual({});
+    expect(result.confidential).toEqual({});
+    expect(result.childAnswers).toBeNull();
+    const child = run({ [key(70)]: { upload: TOKEN, name: "form.pdf" } }, true, fileForm);
+    expect(child.childAnswers).toEqual({});
+    expect(child.uploads).toHaveLength(1);
+  });
+
+  it("refuses a required visible file field with no answer, naming its key", () => {
+    const error = failure({}, false, fileForm);
+    expect(error.code).toBe("invalid_answers");
+    expect(error.fields).toEqual([key(70)]);
+  });
+
+  it("refuses a file answer that is not exactly { upload, name } with a token-shaped upload", () => {
+    const bad: unknown[] = [
+      "form.pdf",
+      { upload: TOKEN },
+      { name: "form.pdf" },
+      { upload: "not-a-token", name: "form.pdf" },
+      { upload: TOKEN, name: "form.pdf", size: 1 },
+      { upload: 5, name: "form.pdf" },
+    ];
+    for (const answer of bad) {
+      expect(failure({ [key(70)]: answer }, false, fileForm).fields).toEqual([key(70)]);
+    }
+  });
+
+  it("reads a file's name by its last part and refuses a name that has no part left", () => {
+    expect(
+      run({ [key(70)]: { upload: TOKEN, name: "C:\\Users\\Sentinel\\form.pdf" } }, false, fileForm)
+        .uploads[0]?.name,
+    ).toBe("form.pdf");
+    expect(
+      run({ [key(70)]: { upload: TOKEN, name: "folder/invoice.pdf" } }, false, fileForm).uploads[0]
+        ?.name,
+    ).toBe("invoice.pdf");
+    for (const name of ["", "   ", "folder/", "x".repeat(101)]) {
+      expect(failure({ [key(70)]: { upload: TOKEN, name } }, false, fileForm).fields).toEqual([
+        key(70),
+      ]);
+    }
+    expect(
+      run({ [key(70)]: { upload: TOKEN, name: "x".repeat(100) } }, false, fileForm).uploads[0]
+        ?.name,
+    ).toHaveLength(100);
+  });
+});
+
 describe("splitFullName", () => {
   it("splits at the first space", () => {
     expect(splitFullName("Sentinel Alpha Beta")).toEqual({ first: "Sentinel", last: "Alpha Beta" });

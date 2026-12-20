@@ -3,6 +3,7 @@ import type { Sql } from "postgres";
 
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
+import type { ValidatedUpload } from "../domain/answers.js";
 import { FormsError } from "../domain/error.js";
 import { phoneIndexDigits } from "../domain/field-types.js";
 import { MAX_SUBMISSIONS_PER_FORM } from "../domain/limits.js";
@@ -38,6 +39,11 @@ export interface InsertSubmissionInput {
   readonly restricted: Record<string, unknown>;
   /** Every answer of a child's submission. Null for an adult. */
   readonly childAnswers: Record<string, unknown> | null;
+  /**
+   * The visible file answers, carried to the writer. Not written yet: the link rows and the sealed
+   * file entries come with the files steps (Tasks 15 and 17). Tokens never enter a sealed answer.
+   */
+  readonly uploads?: readonly ValidatedUpload[];
   /** The mapped email and phone, for the two search indexes. Adults only; ignored for a child. */
   readonly email?: string | undefined;
   readonly phone?: string | undefined;

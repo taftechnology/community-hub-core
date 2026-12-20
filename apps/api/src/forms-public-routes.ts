@@ -406,6 +406,7 @@ export async function submitPublicForm(
         confidential: checked.confidential,
         restricted: checked.restricted,
         childAnswers: checked.childAnswers,
+        uploads: checked.uploads,
         email: checked.mapped.email,
         phone,
       });
