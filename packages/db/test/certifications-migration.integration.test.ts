@@ -455,34 +455,41 @@ describe("certifications migration 0055", () => {
       expect(failure.code).toBe("42501");
     });
 
-    it("refuses the owner role changing is_child, child_details, the contact, the account or the community-key columns", async () => {
-      const scope = await community();
-      const childId = await insertRequest(scope, { isChild: true });
-      const adultId = await insertRequest(scope);
-      const other = await adult(scope);
-      const attempts: [string, string, string][] = [
-        [
-          "is_child",
-          childId,
-          "is_child = false, document_type = '\\x01'::bytea, details = '\\x01'::bytea, child_details = null",
-        ],
-        ["child_details", childId, "child_details = '\\x02'::bytea"],
-        ["document_type", adultId, "document_type = '\\x03'::bytea"],
-        ["details", adultId, "details = '\\x04'::bytea"],
-        ["contact_id", adultId, `contact_id = '${other}'`],
-        ["user_id", adultId, "user_id = gen_random_uuid()"],
-      ];
-      for (const [label, id, assignment] of attempts) {
+    // A BEFORE UPDATE trigger runs before CHECK constraints are evaluated, so each sealed column
+    // changed alone is refused by the trigger's own message, even where the child_shape CHECK
+    // would also refuse the row (is_child, and child_details on a child). The message and the
+    // absence of a constraint name tell the trigger from the CHECK.
+    it.each([
+      ["is_child", false, "is_child = true"],
+      ["is_child", true, "is_child = false"],
+      ["contact_id", false, "contact_id = '__OTHER__'"],
+      ["user_id", false, "user_id = gen_random_uuid()"],
+      ["document_type", false, "document_type = '\\x03'::bytea"],
+      ["details", false, "details = '\\x04'::bytea"],
+      ["child_details", true, "child_details = '\\x02'::bytea"],
+    ])(
+      "refuses the owner role changing %s alone (child: %s)",
+      async (_column, onChild, assignment) => {
+        const scope = await community();
+        const id = await insertRequest(scope, { isChild: onChild });
+        const other = await adult(scope);
         const failure = await failureOf(() =>
           asRole(sql, "migrator", scope, async (tx) => {
-            await tx.unsafe(`update app.certificate_requests set ${assignment} where id = $1`, [
-              id,
-            ]);
+            await tx.unsafe(
+              `update app.certificate_requests set ${assignment.replace("__OTHER__", other)} where id = $1`,
+              [id],
+            );
           }),
         );
-        expect(failure.code, label).toBe("23514");
-      }
-      // The columns staff may change are not blocked for the owner either.
+        expect(failure.code).toBe("23514");
+        expect(failure.message).toContain("keeps its requester, its flag and its sealed fields");
+        expect(failure.constraint_name).toBeUndefined();
+      },
+    );
+
+    it("lets the owner role change the columns staff may change", async () => {
+      const scope = await community();
+      const adultId = await insertRequest(scope);
       await asRole(sql, "migrator", scope, async (tx) => {
         await tx`update app.certificate_requests set status = 'PROCESSING' where id = ${adultId}`;
       });
