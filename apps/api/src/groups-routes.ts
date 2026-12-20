@@ -389,12 +389,15 @@ export function groupsRoutes(deps: GroupsDeps): GateRoute[] {
         // The members go in through the batch, in the same transaction, so each adult gets a
         // group_added activity row and one bad id (a child, a hidden or foreign contact) fails the
         // create and writes nothing.
+        // Group create takes adults only, whatever the caller: a child's id is refused as a person
+        // who does not exist, even for a Community Admin (pin 49).
         if (body.memberIds !== undefined) {
           await addMembers(tx, {
             groupId: created.id,
             personIds: body.memberIds,
             now,
             actorUserId: userId,
+            childView: "presence",
           });
         }
         const answer: GroupWriteResponse = { group: summaryOf(created) };
@@ -464,8 +467,8 @@ export function groupsRoutes(deps: GroupsDeps): GateRoute[] {
     );
   }
 
-  // No route adds a child to a group: the batch takes adults only, and a child's id answers as a
-  // person who does not exist.
+  // A child's id is added only for a Community Admin. For anyone else the whole batch answers as it
+  // does for a person who does not exist, so the answer never says who is a child (pin 46).
   function membersAdd(request: Request, context: RouteContext): Promise<Response> {
     return guarded(
       request,
@@ -473,11 +476,13 @@ export function groupsRoutes(deps: GroupsDeps): GateRoute[] {
       addGroupMembersBody,
       [GROUPS_MANAGE, VIEW],
       async ({ tx, body, userId }) => {
+        const isAdmin = await isCommunityAdmin(tx, userId);
         const added = await addMembers(tx, {
           groupId: body.groupId,
           personIds: body.personIds,
           now: deps.now(),
           actorUserId: userId,
+          childView: isAdmin ? "admin" : "presence",
         });
         const answer: AddGroupMembersResponse = {
           personIds: added.map((member) => member.personId),

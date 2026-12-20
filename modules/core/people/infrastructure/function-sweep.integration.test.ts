@@ -107,6 +107,8 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   lifeEventPersonIsMinor: ["checked", "a fact about a life event; no field"],
   moveAdult: ["minor-refused", "a minor cannot be moved"],
   addMinor: ["writer", "returns ids only"],
+  updateMinor: ["writer", "returns a version only; edits a child's own fields"],
+  moveMinor: ["writer", "returns a version, a household id and a link id only; moves a child"],
   addAdult: ["adult-only", "adds an adult; returns an id"],
   linkGuardian: ["writer", "returns a link id only"],
   unlinkGuardian: ["writer", "returns nothing"],
@@ -164,6 +166,9 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   hidePerson: ["minor-refused", "a minor is not found"],
   lockPersonForDelete: ["minor-refused", "a minor is not found"],
   restorePerson: ["minor-refused", "a minor is not found"],
+  hideMinor: ["writer", "returns a version and a purge date only; hides a child"],
+  restoreMinor: ["writer", "returns a version only; restores a hidden child"],
+  listDeletedChildren: ["checked", "ids, versions and dates only; never a name or a label"],
   hideHousehold: ["writer", "a household with children is refused; returns a version"],
   restoreHousehold: ["writer", "returns a version only"],
   setHouseholdStatus: ["writer", "returns a status and a version"],
@@ -188,7 +193,10 @@ const GROUPS_EXPORTS: Record<string, Entry> = {
   DEFAULT_GROUP_COLOUR: ["covered-by-GS", "a constant tone key; classified in the groups sweep"],
   activeGroupsForPersons: ["covered-by-GS", "takes childView; called under both views in GS"],
   addMember: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
-  addMembers: ["covered-by-GS", "adults only; a child's id is not found; called in GS"],
+  addMembers: [
+    "covered-by-GS",
+    "a child's id is added only for a Community Admin's batch; called in GS",
+  ],
   MAX_MEMBERS_PER_BATCH: ["covered-by-GS", "a constant number; classified in the groups sweep"],
   removeMember: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
   setMemberRole: ["covered-by-GS", "takes childView; a minor is a Community Admin's, called in GS"],
@@ -336,6 +344,8 @@ type ChildSeed = {
   birthdayMd: number;
   place: string;
   notes: string;
+  gender: "female" | "other";
+  address: string;
 };
 
 // Unusual on purpose, and distinct for every child, so a substring hit is never a coincidence.
@@ -392,6 +402,10 @@ function childSeed(n: number): ChildSeed {
     birthdayMd: (month ?? 0) * 100 + (day ?? 0),
     place: PLACES[n] ?? `Place${n}`,
     notes: `${FAMILY[n] ?? "f"} godparents`,
+    // Set by updateMinor after the child is added (createPerson refuses both for a minor). The
+    // gender is one of three words, so the leak check looks for it as a JSON field, not a word.
+    gender: n % 2 === 0 ? "female" : "other",
+    address: `${FAMILY[n] ?? "f"} Causeway ${n}, Sweeptown`,
   };
 }
 
@@ -404,6 +418,8 @@ type Seeded = {
   eventIds: [string, string];
   adultEventId: string;
   linkIds: [string, string];
+  // The child's version after updateMinor set its gender and address (2, not 1).
+  childVersions: [number, number];
   children: [ChildSeed, ChildSeed];
 };
 
@@ -468,7 +484,7 @@ async function seedScope(index: number, scope: Scope): Promise<Seeded> {
       phone: `+6140055500${index}`,
       actorUserId: null,
     });
-    const created: { personId: string; eventId: string; linkId: string }[] = [];
+    const created: { personId: string; eventId: string; linkId: string; version: number }[] = [];
     for (const [offset, seed] of [first, second].entries()) {
       const child = await people.createPerson(tx, kms, KEY_ARN, {
         now: new Date(NOW.getTime() + offset * 3_600_000),
@@ -501,7 +517,22 @@ async function seedScope(index: number, scope: Scope): Promise<Seeded> {
         manage: false,
         actorUserId: null,
       });
-      created.push({ personId: child.personId, eventId: event.eventId, linkId: link.linkId });
+      // All four contact values are now set on the child (spec D6): email and phone from
+      // createPerson, gender and address here.
+      const edited = await people.updateMinor(tx, kms, KEY_ARN, {
+        personId: child.personId,
+        version: 1,
+        fields: { gender: seed.gender, address: seed.address },
+        clear: [],
+        actorUserId: null,
+        now: NOW,
+      });
+      created.push({
+        personId: child.personId,
+        eventId: event.eventId,
+        linkId: link.linkId,
+        version: edited.version,
+      });
     }
     const adultEvent = await people.createLifeEvent(tx, kms, KEY_ARN, {
       personId: adult.personId,
@@ -524,6 +555,7 @@ async function seedScope(index: number, scope: Scope): Promise<Seeded> {
       eventIds: [one.eventId, two.eventId],
       adultEventId: adultEvent.eventId,
       linkIds: [one.linkId, two.linkId],
+      childVersions: [one.version, two.version],
       children: [first, second],
     };
   });
@@ -562,13 +594,14 @@ function add(
 function addForEachChild(
   name: keyof typeof people,
   takesView: boolean,
-  run: (ctx: Ctx, child: { id: string; eventId: string }) => Promise<unknown>,
+  run: (ctx: Ctx, child: { id: string; eventId: string; version: number }) => Promise<unknown>,
 ): void {
   for (const slot of [0, 1] as const) {
     add(name, takesView, `child ${slot + 1}`, (ctx) =>
       run(ctx, {
         id: ctx.t.childIds[slot] as string,
         eventId: ctx.t.eventIds[slot] as string,
+        version: ctx.t.childVersions[slot] as number,
       }),
     );
   }
@@ -621,6 +654,7 @@ add("listPersons", true, "minors", (x) =>
     actorUserId: x.actor,
   }),
 );
+add("listDeletedChildren", false, "", (x) => people.listDeletedChildren(x.tx, x.t.householdId));
 add("listDeletedPersons", false, "", (x) =>
   people.listDeletedPersons(x.tx, { actorUserId: x.actor }),
 );
@@ -751,7 +785,7 @@ addForEachChild("setPersonStatus", false, (x, child) =>
   people.setPersonStatus(x.tx, {
     now: NOW,
     personId: child.id,
-    version: 1,
+    version: child.version,
     status: "inactive",
     actorUserId: x.actor,
   }),
@@ -759,7 +793,7 @@ addForEachChild("setPersonStatus", false, (x, child) =>
 addForEachChild("updatePerson", false, (x, child) =>
   people.updatePerson(x.tx, x.kms, KEY_ARN, {
     personId: child.id,
-    version: 1,
+    version: child.version,
     changes: { givenName: "Changed" },
     actorUserId: x.actor,
     now: NOW,
@@ -768,7 +802,7 @@ addForEachChild("updatePerson", false, (x, child) =>
 addForEachChild("moveAdult", false, (x, child) =>
   people.moveAdult(x.tx, {
     personId: child.id,
-    version: 1,
+    version: child.version,
     householdId: null,
     actorUserId: x.actor,
   }),
@@ -777,10 +811,16 @@ addForEachChild("hidePerson", false, (x, child) =>
   people.hidePerson(x.tx, { personId: child.id, actorUserId: x.actor }),
 );
 addForEachChild("lockPersonForDelete", false, (x, child) =>
-  people.lockPersonForDelete(x.tx, { personId: child.id, version: 1 }),
+  people.lockPersonForDelete(x.tx, { personId: child.id, version: child.version }),
+);
+addForEachChild("hideMinor", false, (x, child) =>
+  people.hideMinor(x.tx, { personId: child.id, version: child.version, actorUserId: x.actor }),
+);
+addForEachChild("restoreMinor", false, (x, child) =>
+  people.restoreMinor(x.tx, { personId: child.id, version: child.version, actorUserId: x.actor }),
 );
 addForEachChild("restorePerson", false, (x, child) =>
-  people.restorePerson(x.tx, { personId: child.id, version: 1, actorUserId: x.actor }),
+  people.restorePerson(x.tx, { personId: child.id, version: child.version, actorUserId: x.actor }),
 );
 addForEachChild("attachTag", false, async (x, child) => {
   const tag = await people.createTag(x.tx, { label: "sweep-attach" });
@@ -866,6 +906,27 @@ add("addMinor", false, "", (x) =>
     dateOfBirth: "2019-02-02",
     guardianId: x.t.adultId,
     actorUserId: x.actor,
+  }),
+);
+addForEachChild("updateMinor", false, (x, child) =>
+  people.updateMinor(x.tx, x.kms, KEY_ARN, {
+    personId: child.id,
+    version: child.version,
+    fields: { familyName: "Sweepfamily" },
+    clear: [],
+    actorUserId: x.actor,
+    now: NOW,
+  }),
+);
+addForEachChild("moveMinor", false, (x, child) =>
+  people.moveMinor(x.tx, x.kms, KEY_ARN, {
+    personId: child.id,
+    version: child.version,
+    // A random household id: the call answers not found, and no value of the family comes back.
+    targetHouseholdId: newId(),
+    guardianId: x.t.adultId,
+    actorUserId: x.actor,
+    now: NOW,
   }),
 );
 addForEachChild("linkGuardian", false, (x, child) =>
@@ -1005,6 +1066,9 @@ function leaks(text: string, everyChild: ChildSeed[]): string[] {
       ["date of birth", child.dateOfBirth],
       ["place", child.place],
       ["notes", child.notes],
+      ["address", child.address],
+      // A JSON field, not the bare word: "female" is a word that a field name or message could carry.
+      ["gender", `"gender":"${child.gender}"`],
     ];
     for (const [what, value] of checks) {
       if (text.includes(value)) {

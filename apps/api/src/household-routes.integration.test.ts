@@ -22,6 +22,7 @@ import {
   createPerson,
   linkGuardian,
   moveAdult,
+  openMinorField,
 } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -703,8 +704,10 @@ describe("household routes real-database integration (finding 4)", () => {
       [minorCharlieId, minorDaisyId].sort(),
     );
     expect(children.map((child) => child.label).sort()).toEqual(["Child 1", "Child 2"]);
+    // A Community Admin's child is an id, a label and the version a child action sends back (spec
+    // Version, added by family-records-children task 5). Nothing else.
     for (const child of children) {
-      expect(Object.keys(child).sort()).toEqual(["label", "personId"]);
+      expect(Object.keys(child).sort()).toEqual(["label", "personId", "version"]);
     }
     // Each guardian link names its child as the same id and label (the three links of the fixture).
     expect(owner.guardians).toHaveLength(3);
@@ -1244,7 +1247,9 @@ describe("household routes real-database integration (finding 4)", () => {
     expect(minorIdsA2).not.toContain(minorDaisyId);
     expect(minorIdsA2).toHaveLength(1);
     // The numbering restarts in each household: George is Child 1 of his own.
-    expect(adminA2.minors.children).toEqual([{ personId: minorGeorgeId, label: "Child 1" }]);
+    expect(adminA2.minors.children).toEqual([
+      { personId: minorGeorgeId, label: "Child 1", version: 1 },
+    ]);
 
     // Guardian links: only George's links; Charlie and Daisy's links must NOT appear
     const linkIdsA2 = adminA2.guardians.map((g) => g.linkId);
@@ -2296,5 +2301,414 @@ describe("household routes real-database integration (finding 4)", () => {
         expect(parsed.data?.guardians.length).toBeGreaterThan(0);
       }
     }
+  });
+
+  // ---- Edit, move, delete and restore a child (family records: children, Task 7) ----
+
+  async function childVersion(scope: { orgId: string; communityId: string }, personId: string) {
+    return withAppTransaction(secondApp, scope, async (tx) => {
+      const [row] = await tx<{ version: number }[]>`
+        select version from app.persons where id = ${personId}::uuid
+      `;
+      return row!.version;
+    });
+  }
+
+  // The audit sequence number now, so the rows written by one call can be read after it.
+  async function auditMark(scope: { orgId: string; communityId: string }): Promise<number> {
+    return withAppTransaction(secondApp, scope, async (tx) => {
+      const [row] = await tx<{ max: number }[]>`
+        select coalesce(max(seq), 0)::int as max from app.audit_events
+      `;
+      return row!.max;
+    });
+  }
+
+  async function auditAfter(scope: { orgId: string; communityId: string }, mark: number) {
+    return withAppTransaction(
+      secondApp,
+      scope,
+      (tx) =>
+        tx<{ action: string; purpose: string; target_ids: string[] }[]>`
+        select action, purpose, target_ids from app.audit_events where seq > ${mark} order by seq
+      `,
+    );
+  }
+
+  const UUID_ONLY = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+  it("pin 39 (database): a non-admin child write answers 403 and changes no child, and the denial row names the community", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const other = await seedFamily(scope, { child: false });
+    const before = await childVersion(scope, family.childId!);
+
+    // orgAdminToken holds people.manage and people.restricted.read, and is not a Community Admin.
+    const res = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: family.childId,
+        version: before,
+        familyName: "Renamed",
+      },
+      orgAdminToken,
+    );
+    expect(res.status).toBe(403);
+    expect(await res.text()).toBe("");
+    expect(await childVersion(scope, family.childId!)).toBe(before);
+
+    const moved = await post(
+      "/v1/households/members/minor/move",
+      {
+        communitySlug: slugA1,
+        personId: family.childId,
+        version: before,
+        targetHouseholdId: other.householdId,
+        guardianId: other.firstAdultId,
+      },
+      orgAdminToken,
+    );
+    expect(moved.status).toBe(403);
+    expect(await childVersion(scope, family.childId!)).toBe(before);
+
+    const denial = await lastAudit(scope);
+    expect(denial.action).toBe("people.permission.denied");
+    expect(denial.target_ids).toEqual([orgIdA, communityIdA1]);
+  });
+
+  it("pin 40: every child route answers the same empty 404 for a child in the wrong state, a missing id, an adult and another organisation's child", async () => {
+    const scopeA1 = { orgId: orgIdA, communityId: communityIdA1 };
+    const scopeB1 = { orgId: orgIdB, communityId: communityIdB1 };
+    // A hidden child (wrong for update, move and delete), a live child (wrong for restore).
+    const hiddenFamily = await seedFamily(scopeA1, { child: true });
+    await setChildHidden(scopeA1, hiddenFamily.childId!, true);
+    const liveFamily = await seedFamily(scopeA1, { child: true });
+    const target = await seedFamily(scopeA1, { child: false });
+    const otherOrgFamily = await seedFamily(scopeB1, { child: true });
+
+    const bodyFor = (pathName: string, personId: string) => {
+      const base = { communitySlug: slugA1, personId, version: 1 };
+      if (pathName.endsWith("/update")) {
+        return { ...base, familyName: "Wexcombe" };
+      }
+      if (pathName.endsWith("/move")) {
+        return {
+          ...base,
+          targetHouseholdId: target.householdId,
+          guardianId: target.firstAdultId,
+        };
+      }
+      return base;
+    };
+
+    // A positive control first: each route answers 200 for a child in the right state, so the 404s
+    // below are real refusals and not a route that does not exist.
+    const control = await seedFamily(scopeA1, { child: true });
+    for (const pathName of [
+      "/v1/households/members/minor/update",
+      "/v1/households/members/minor/move",
+      "/v1/households/members/minor/delete",
+      "/v1/households/members/minor/restore",
+    ]) {
+      const version = await childVersion(scopeA1, control.childId!);
+      const res = await post(
+        pathName,
+        { ...bodyFor(pathName, control.childId!), version },
+        ownerA1Token,
+      );
+      expect(res.status, pathName).toBe(200);
+    }
+
+    const cases: Array<{ pathName: string; wrongState: string }> = [
+      { pathName: "/v1/households/members/minor/update", wrongState: hiddenFamily.childId! },
+      { pathName: "/v1/households/members/minor/move", wrongState: hiddenFamily.childId! },
+      { pathName: "/v1/households/members/minor/delete", wrongState: hiddenFamily.childId! },
+      { pathName: "/v1/households/members/minor/restore", wrongState: liveFamily.childId! },
+    ];
+    for (const { pathName, wrongState } of cases) {
+      const ids = [wrongState, newId(), hiddenFamily.firstAdultId, otherOrgFamily.childId!];
+      const answers = [];
+      for (const personId of ids) {
+        const res = await post(pathName, bodyFor(pathName, personId), ownerA1Token);
+        answers.push(await answer(res));
+      }
+      for (const found of answers) {
+        expect(found, pathName).toEqual(answers[0]);
+      }
+      expect(answers[0]!.status, pathName).toBe(404);
+      expect(answers[0]!.body, pathName).toBe("");
+    }
+  });
+
+  it("pin 44: every child action writes audit rows that carry ids only, and a refusal writes its denial row", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const target = await seedFamily(scope, { child: false });
+    const childId = family.childId!;
+    const forbidden = ["Zephyrine", "Wexcombe", "Zinnia", "Renamed"];
+
+    const actions: Array<{ pathName: string; body: unknown; expected: string }> = [
+      {
+        pathName: "/v1/households/members/minor/update",
+        body: { communitySlug: slugA1, personId: childId, version: 1, givenName: "Zinnia" },
+        expected: "people.minor.updated",
+      },
+      {
+        pathName: "/v1/households/members/minor/move",
+        body: {
+          communitySlug: slugA1,
+          personId: childId,
+          version: 2,
+          targetHouseholdId: target.householdId,
+          guardianId: target.firstAdultId,
+        },
+        expected: "people.minor.moved",
+      },
+      {
+        pathName: "/v1/households/members/minor/delete",
+        body: { communitySlug: slugA1, personId: childId, version: 3 },
+        expected: "people.minor.deleted",
+      },
+      {
+        pathName: "/v1/households/members/minor/restore",
+        body: { communitySlug: slugA1, personId: childId, version: 4 },
+        expected: "people.minor.restored",
+      },
+    ];
+
+    for (const action of actions) {
+      const mark = await auditMark(scope);
+      const res = await post(action.pathName, action.body, ownerA1Token);
+      expect(res.status, action.pathName).toBe(200);
+      const text = await res.text();
+      for (const word of forbidden) {
+        expect(text).not.toContain(word);
+      }
+      const rows = await auditAfter(scope, mark);
+      expect(
+        rows.map((row) => row.action),
+        action.pathName,
+      ).toContain(action.expected);
+      for (const row of rows) {
+        for (const id of row.target_ids) {
+          expect(id, action.pathName).toMatch(UUID_ONLY);
+        }
+        const dump = JSON.stringify(row);
+        for (const word of forbidden) {
+          expect(dump, action.pathName).not.toContain(word);
+        }
+      }
+    }
+
+    const mark = await auditMark(scope);
+    const refused = await post(
+      "/v1/households/members/minor/delete",
+      { communitySlug: slugA1, personId: childId, version: 1 },
+      orgAdminToken,
+    );
+    expect(refused.status).toBe(403);
+    const denials = await auditAfter(scope, mark);
+    expect(denials.length).toBe(1);
+    expect(denials[0]!.action).toBe("people.permission.denied");
+    expect(denials[0]!.target_ids).toEqual([orgIdA, communityIdA1]);
+  });
+
+  it("pin C1-M1b: a move from a stale version answers version_conflict, and the child stays in its family", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const other = await seedFamily(scope, { child: false });
+    const childId = family.childId!;
+    const edited = await post(
+      "/v1/households/members/minor/update",
+      { communitySlug: slugA1, personId: childId, version: 1, email: "c1.m1.child@example.test" },
+      ownerA1Token,
+    );
+    expect(edited.status).toBe(200);
+    expect(await childVersion(scope, childId)).toBe(2);
+
+    // Version 1 is stale: the child is at version 2.
+    const moved = await post(
+      "/v1/households/members/minor/move",
+      {
+        communitySlug: slugA1,
+        personId: childId,
+        version: 1,
+        targetHouseholdId: other.householdId,
+        guardianId: other.firstAdultId,
+      },
+      ownerA1Token,
+    );
+    expect(moved.status).toBe(409);
+    expect(await moved.text()).toBe('{"code":"version_conflict"}');
+    expect(await childVersion(scope, childId)).toBe(2);
+    const [home] = await withAppTransaction(
+      secondApp,
+      scope,
+      (tx) =>
+        tx<{ household_id: string }[]>`
+          select household_id::text as household_id from app.persons where id = ${childId}::uuid
+        `,
+    );
+    expect(home?.household_id).toBe(family.householdId);
+  });
+
+  it("pin C1-M3: a child's version in the family read is the one an action needs: after one edit it is 2, and an action sent with it succeeds", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const childId = family.childId!;
+    expect(await childVersion(scope, childId)).toBe(1);
+    const edited = await post(
+      "/v1/households/members/minor/update",
+      { communitySlug: slugA1, personId: childId, version: 1, email: "c1.m3.child@example.test" },
+      ownerA1Token,
+    );
+    expect(edited.status).toBe(200);
+
+    const read = await post(
+      "/v1/households/read",
+      { communitySlug: slugA1, householdId: family.householdId },
+      ownerA1Token,
+    );
+    expect(read.status).toBe(200);
+    const parsed = readHouseholdResponse.parse(await read.json());
+    const child = parsed.minors.children?.find((entry) => entry.personId === childId);
+    expect(child?.version).toBe(2);
+
+    const second = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: childId,
+        version: child!.version!,
+        phone: "+61400555311",
+      },
+      ownerA1Token,
+    );
+    expect(second.status).toBe(200);
+    expect(await childVersion(scope, childId)).toBe(3);
+  });
+
+  it("pin C1-M4: an edit sets gender, address, phone and email, and a second edit clears them, each field as sent", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const childId = family.childId!;
+    const openAll = () =>
+      withAppTransaction(secondApp, scope, async (tx) => ({
+        email: await openMinorField(tx, kms, KEY_ARN, { personId: childId, field: "email" }),
+        phone: await openMinorField(tx, kms, KEY_ARN, { personId: childId, field: "phone" }),
+        gender: await openMinorField(tx, kms, KEY_ARN, { personId: childId, field: "gender" }),
+        address: await openMinorField(tx, kms, KEY_ARN, { personId: childId, field: "address" }),
+      }));
+
+    const set = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: childId,
+        version: 1,
+        gender: "female",
+        address: "12 Zephyr Lane",
+        phone: "+61400555310",
+        email: "c1.m4.child@example.test",
+      },
+      ownerA1Token,
+    );
+    expect(set.status).toBe(200);
+    expect(await childVersion(scope, childId)).toBe(2);
+    expect(await openAll()).toEqual({
+      email: "c1.m4.child@example.test",
+      phone: "61400555310",
+      gender: "female",
+      address: "12 Zephyr Lane",
+    });
+
+    const cleared = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: childId,
+        version: 2,
+        clear: ["email", "phone", "gender", "address"],
+      },
+      ownerA1Token,
+    );
+    expect(cleared.status).toBe(200);
+    expect(await childVersion(scope, childId)).toBe(3);
+    expect(await openAll()).toEqual({ email: null, phone: null, gender: null, address: null });
+  });
+
+  it("pin C1-L2: a refused child write is audited with the restricted purpose for a caller with people.manage, and with the manage purpose for one without it", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const body = {
+      communitySlug: slugA1,
+      personId: family.childId,
+      version: await childVersion(scope, family.childId!),
+      familyName: "Renamed",
+    };
+    const url = "/v1/households/members/minor/update";
+
+    // orgAdminToken holds people.manage, so the denial's purpose is the restricted read.
+    const withManage = await post(url, body, orgAdminToken);
+    expect(withManage.status).toBe(403);
+    expect((await lastAudit(scope)).action).toBe("people.permission.denied");
+    expect((await lastAudit(scope)).purpose).toBe("people.restricted.read");
+
+    // viewOnlyToken holds people.view only, so the denial's purpose is the manage permission.
+    const withoutManage = await post(url, body, viewOnlyToken);
+    expect(withoutManage.status).toBe(403);
+    expect((await lastAudit(scope)).action).toBe("people.permission.denied");
+    expect((await lastAudit(scope)).purpose).toBe("people.person.manage");
+  });
+
+  it("pin 59 (database): a child edit that clashes with a sibling's email answers {code} only, and a date of 18 or over answers {code}", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const second = await post(
+      "/v1/households/members/add-minor",
+      { ...addChildBody(family), communitySlug: slugA1, givenName: "Quillon" },
+      ownerA1Token,
+    );
+    expect(second.status).toBe(201);
+    const secondChild = ((await second.json()) as { personId: string }).personId;
+
+    const first = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: family.childId,
+        version: await childVersion(scope, family.childId!),
+        email: "sibling.clash@example.test",
+      },
+      ownerA1Token,
+    );
+    expect(first.status).toBe(200);
+
+    const clash = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: secondChild,
+        version: await childVersion(scope, secondChild),
+        email: "sibling.clash@example.test",
+      },
+      ownerA1Token,
+    );
+    expect(clash.status).toBe(409);
+    expect(await clash.text()).toBe('{"code":"duplicate_contact"}');
+
+    const adult = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: secondChild,
+        version: await childVersion(scope, secondChild),
+        dateOfBirth: "2000-01-01",
+      },
+      ownerA1Token,
+    );
+    expect(adult.status).toBe(422);
+    expect(await adult.text()).toBe('{"code":"invalid_date"}');
   });
 });

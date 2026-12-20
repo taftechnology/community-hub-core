@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { email, phone } from "./people.js";
+import { address, email, personGender, phone } from "./people.js";
 
 const slug = z.string().min(1);
 const uuid = z.string().regex(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i);
@@ -154,6 +154,101 @@ export type AddMinorBody = z.infer<typeof addMinorBody>;
 export type AddAdultBody = z.infer<typeof addAdultBody>;
 export type LinkGuardianBody = z.infer<typeof linkGuardianBody>;
 export type UnlinkGuardianBody = z.infer<typeof unlinkGuardianBody>;
+
+// Edit, move, delete and restore a child (family records, children). Every body takes the child's
+// id and version in the body, never in the URL. A stale version answers version_conflict.
+
+// The fields an edit may set. A blank field keeps its value (spec, Edit).
+export const MINOR_EDIT_FIELDS = [
+  "givenName",
+  "familyName",
+  "dateOfBirth",
+  "gender",
+  "address",
+  "email",
+  "phone",
+] as const;
+
+// Only these four can be cleared on purpose. A name and a date of birth cannot.
+export const MINOR_CLEARABLE_FIELDS = ["email", "phone", "gender", "address"] as const;
+export type MinorClearableField = (typeof MINOR_CLEARABLE_FIELDS)[number];
+
+export const updateMinorBody = z
+  .object({
+    communitySlug: slug,
+    personId: uuid,
+    version: z.number().int().positive(),
+    givenName: name.optional(),
+    familyName: name.optional(),
+    dateOfBirth: dateOfBirth.optional(),
+    gender: personGender.optional(),
+    address: address.optional(),
+    email: email.optional(),
+    phone: phone.optional(),
+    clear: z.array(z.enum(MINOR_CLEARABLE_FIELDS)).optional(),
+  })
+  .strict()
+  .refine(
+    (body) =>
+      MINOR_EDIT_FIELDS.some((field) => body[field] !== undefined) ||
+      (body.clear !== undefined && body.clear.length > 0),
+    { message: "An edit needs at least one field or a clear" },
+  )
+  .refine((body) => new Set(body.clear ?? []).size === (body.clear ?? []).length, {
+    message: "Each field may be cleared once",
+  })
+  .refine((body) => (body.clear ?? []).every((field) => body[field] === undefined), {
+    message: "A field cannot be set and cleared in the same save",
+  });
+export type UpdateMinorBody = z.infer<typeof updateMinorBody>;
+
+export const moveMinorBody = z
+  .object({
+    communitySlug: slug,
+    personId: uuid,
+    version: z.number().int().positive(),
+    targetHouseholdId: uuid,
+    guardianId: uuid,
+  })
+  .strict();
+export type MoveMinorBody = z.infer<typeof moveMinorBody>;
+
+export const deleteMinorBody = z
+  .object({
+    communitySlug: slug,
+    personId: uuid,
+    version: z.number().int().positive(),
+  })
+  .strict();
+export type DeleteMinorBody = z.infer<typeof deleteMinorBody>;
+
+export const restoreMinorBody = z
+  .object({
+    communitySlug: slug,
+    personId: uuid,
+    version: z.number().int().positive(),
+  })
+  .strict();
+export type RestoreMinorBody = z.infer<typeof restoreMinorBody>;
+
+// The four child routes answer these codes as a JSON body. The add-minor and link routes keep their
+// empty-body mapping, and householdErrorBody is unchanged.
+export const MINOR_WRITE_ERROR_CODES = [
+  "same_household",
+  "invalid_guardian",
+  "invalid_date",
+  "label_contains_child_name",
+  "duplicate_contact",
+  "version_conflict",
+] as const;
+export type MinorWriteErrorCode = (typeof MINOR_WRITE_ERROR_CODES)[number];
+
+export const minorWriteErrorBody = z
+  .object({
+    code: z.enum(MINOR_WRITE_ERROR_CODES),
+  })
+  .strict();
+export type MinorWriteErrorBody = z.infer<typeof minorWriteErrorBody>;
 
 export const householdStatusBody = z
   .object({
@@ -313,10 +408,13 @@ export type HouseholdAdultMember = z.infer<typeof householdAdultMember>;
 // A child as the household read shows one: an id and the display label "Child n", and nothing
 // else. A child's name, date of birth, email and phone are read one field at a time through the
 // Community Admin's View (ADR 0017).
+// `version` is optional here so that a read answer without it still parses; the household read
+// adds it per child, and a child's name is never one of these fields.
 export const householdChildRef = z
   .object({
     personId: uuid,
     label: z.string().min(1).max(40),
+    version: z.number().int().positive().optional(),
   })
   .strict();
 export type HouseholdChildRef = z.infer<typeof householdChildRef>;
@@ -359,6 +457,18 @@ export const householdGuardianLink = z
   .strict();
 export type HouseholdGuardianLink = z.infer<typeof householdGuardianLink>;
 
+// A child who is hidden (deleted, inside the 720 hours before the purge). Only a Community Admin is
+// sent this list. It carries ids, a version and two dates: never a name, a label or any other field.
+export const deletedChildListItem = z
+  .object({
+    personId: uuid,
+    version: z.number().int().positive(),
+    deletedAt: z.string().datetime({ offset: true }),
+    purgeAfter: z.string().datetime({ offset: true }),
+  })
+  .strict();
+export type DeletedChildListItem = z.infer<typeof deletedChildListItem>;
+
 export const readHouseholdResponse = z
   .object({
     householdId: uuid,
@@ -368,6 +478,7 @@ export const readHouseholdResponse = z
     adults: z.array(householdAdultMember),
     minors: householdChildren,
     guardians: z.array(householdGuardianLink),
+    deletedChildren: z.array(deletedChildListItem).optional(),
   })
   .strict();
 export type ReadHouseholdResponse = z.infer<typeof readHouseholdResponse>;

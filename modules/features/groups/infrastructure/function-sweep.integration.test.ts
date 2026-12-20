@@ -17,7 +17,7 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
-import { createHousehold, createPerson } from "@community-hub/people";
+import { createHousehold, createPerson, updateMinor } from "@community-hub/people";
 
 import * as groups from "../public/index.js";
 import { cleanScope, loadRuntime, roleUrl } from "../test/fixtures/real-scope.js";
@@ -79,7 +79,10 @@ const GROUPS_EXPORTS: Record<string, Entry> = {
   DEFAULT_GROUP_COLOUR: ["type-or-constant", "a constant tone key"],
   activeGroupsForPersons: ["checked", "group ids and names for people the view may show"],
   addMember: ["writer", "a minor member is a Community Admin's; the answer is ids and a role"],
-  addMembers: ["writer", "a batch adds adults only; a child's id is not found; the answer is ids"],
+  addMembers: [
+    "writer",
+    "a child's id is added only under admin, and is not found under presence; the answer is ids",
+  ],
   MAX_MEMBERS_PER_BATCH: ["type-or-constant", "a constant number"],
   removeMember: ["writer", "a minor member is a Community Admin's; the answer is a boolean"],
   setMemberRole: ["writer", "a minor member is a Community Admin's; the answer is nothing"],
@@ -213,6 +216,9 @@ type ChildSeed = {
   phone: string;
   dateOfBirth: string;
   birthdayMd: number;
+  // Set by updateMinor after the child is added (createPerson refuses both for a minor).
+  gender: "female" | "other";
+  address: string;
 };
 
 // Unusual on purpose, and distinct for every child, so a substring hit is never a coincidence.
@@ -257,6 +263,8 @@ function childSeed(n: number): ChildSeed {
     phone: `+6140066${6100 + n}`,
     dateOfBirth,
     birthdayMd: (month ?? 0) * 100 + (day ?? 0),
+    gender: n % 2 === 0 ? "female" : "other",
+    address: `${FAMILY[n] ?? "f"} Causeway ${n}, Gsweep`,
   };
 }
 
@@ -392,6 +400,15 @@ async function seedScope(index: number, scope: Scope): Promise<Seeded> {
         email: seed.email,
         phone: seed.phone,
         actorUserId,
+      });
+      // All four contact values are set on the child (spec D6); no version is held in this sweep.
+      await updateMinor(tx, kms, KEY_ARN, {
+        personId: child.personId,
+        version: 1,
+        fields: { gender: seed.gender, address: seed.address },
+        clear: [],
+        actorUserId,
+        now: NOW,
       });
       childIds.push(child.personId);
       await groups.addMember(tx, kms, KEY_ARN, {
@@ -565,20 +582,22 @@ addForEachChild("addMember", true, (x, childId) =>
     childView: x.view,
   }),
 );
-add("addMembers", false, "adult", (x) =>
+add("addMembers", true, "adult", (x) =>
   groups.addMembers(x.tx, {
     groupId: x.t.otherGroupId,
     personIds: [x.t.adultId],
     now: NOW,
     actorUserId: x.actor,
+    childView: x.view,
   }),
 );
-addForEachChild("addMembers", false, (x, childId) =>
+addForEachChild("addMembers", true, (x, childId) =>
   groups.addMembers(x.tx, {
     groupId: x.t.groupId,
     personIds: [x.t.adultId, childId],
     now: NOW,
     actorUserId: x.actor,
+    childView: x.view,
   }),
 );
 addForEachChild("removeMember", true, (x, childId) =>
@@ -693,6 +712,9 @@ function leaks(
       ["phone", child.phone],
       ["phone digits", child.phone.slice(1)],
       ["date of birth", child.dateOfBirth],
+      ["address", child.address],
+      // A JSON field, not the bare word: "female" is a word that a field name or message could carry.
+      ["gender", `"gender":"${child.gender}"`],
     ];
     for (const [what, value] of checks) {
       if (text.includes(value)) {

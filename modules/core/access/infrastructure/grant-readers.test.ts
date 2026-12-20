@@ -111,6 +111,11 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
     classification: "display or data",
     reason: "Checks guardian_links for sole-guardian constraints before hiding a person.",
   },
+  "modules/core/people/infrastructure/minor-move.ts": {
+    classification: "writer",
+    reason:
+      "moveMinor (spec O1) reads the child's old guardian_links in the same transaction, links the child to the new family's guardian and removes the old links.",
+  },
   "modules/core/people/infrastructure/access-facts.ts": {
     classification: "display or data",
     reason: "hasGuardianView has no caller; the first caller adds the status rule.",

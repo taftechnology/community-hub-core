@@ -40,6 +40,14 @@ Family Records and Life events on `main` let any caller with `people.restricted.
 - **Writes about a child.** Add minor, guardian link and unlink, life-event create and update, and the rename of a family with a child need `community_admin`. A child's id answers as a missing person to a caller who guesses it, on every route.
 - **The admin.** The capabilities answer carries `roles.communityAdmin`, and the admin uses it to show the Minors tab, Add minor, the rename control and the child rows.
 
+## Status note (2026-12-19): child edit, move, delete and restore
+
+Recorded for `Family Records: children` (spec `docs/specs/2026-12-19-family-records-children.md`). Both points were approved: O1 by Abdus (§12 privacy) and O2 by the project owner, on 2026-12-19.
+
+- **Move (O1).** Moving a child to another family in the same community opens the child's sealed fields and life events inside the service, so they can be re-sealed under the new family's key. It also opens the child's given name for the family-label check. No fresh second factor is asked beyond the `community_admin` role. The email and phone blind indexes are recomputed under the new family's key, and the whole move is one transaction. Nothing is shown, logged or returned, and only ids are audited. Architecture §12.3 point 6 names these openers.
+- **Edit (O2).** The edit form is never prefilled. A field left blank keeps its value, and only the explicit Clear checkbox removes email, phone, gender or address. Names and date of birth cannot be cleared. Edit needs no fresh second factor, because a write shows nothing.
+- **Hidden child (O2).** A child deleted in the last 720 hours is visible, and restorable, only to a `community_admin` in that community. Until the purge, a hidden child still counts for the family-delete guard, the sole-guardian rule and the family-label check (`label_contains_child_name`), so a restore is always safe.
+
 ## Consequences
 
 - Family Records and Life events must change: they cannot treat `people.restricted.read` as sufficient to show minors to non-guardian staff.

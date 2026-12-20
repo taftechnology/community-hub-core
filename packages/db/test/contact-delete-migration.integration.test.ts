@@ -128,7 +128,9 @@ describe("contact delete migration 0022", () => {
     ).rejects.toThrow(/deleted_at must be set to now/);
   });
 
-  it("migration 0022: refuses deleted_at on a minor", async () => {
+  // Migration 0055 (family records: children) removed the 0022 refusal for a minor: a child is
+  // hidden with the adult rule, deleted_at = now() and deleted_by set (spec Data).
+  it("migration 0055: a child may be hidden with deleted_at = now() and deleted_by", async () => {
     await expect(
       sql.begin(async (tx) => {
         await tx.unsafe("set role app");
@@ -141,7 +143,7 @@ describe("contact delete migration 0022", () => {
           where id = ${minorId}
         `;
       }),
-    ).rejects.toThrow(/cannot set deleted_at on a minor/);
+    ).resolves.toBeUndefined();
   });
 
   it("migration 0022: refuses deleted_at without deleted_by", async () => {

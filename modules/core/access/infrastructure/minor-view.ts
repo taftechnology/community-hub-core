@@ -36,6 +36,8 @@ const PERSON_PURPOSE: Readonly<Record<MinorPersonField, string>> = {
   dateOfBirth: "people.minor_view.date_of_birth",
   email: "people.minor_view.email",
   phone: "people.minor_view.phone",
+  gender: "people.minor_view.gender",
+  address: "people.minor_view.address",
 };
 
 const LIFE_EVENT_PURPOSE: Readonly<Record<MinorLifeEventField, string>> = {

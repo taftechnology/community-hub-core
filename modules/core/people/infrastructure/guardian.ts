@@ -161,6 +161,52 @@ export async function linkGuardian(
   return { linkId };
 }
 
+export type RemoveGuardianLinkForMoveInput = {
+  now: Date;
+  householdId: string;
+  linkId: string;
+  childPersonId: string;
+  actorUserId: string | null;
+};
+
+// Removes one of a child's links from the family the child is moving out of (minor-move.ts only).
+// It skips the last-guardian rule of unlinkGuardian: the move has just linked the child to the new
+// family's guardian in the same transaction, so the child keeps a guardian. It is not reachable
+// from any route.
+export async function removeGuardianLinkForMove(
+  tx: AppTransaction,
+  input: RemoveGuardianLinkForMoveInput,
+): Promise<void> {
+  const deleted = await tx<{ id: string }[]>`
+    delete from app.guardian_links
+    where id = ${input.linkId}::uuid
+      and household_id = ${input.householdId}::uuid
+      and child_person_id = ${input.childPersonId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+    returning id::text as id
+  `;
+  if (deleted.length === 0) {
+    throw new PeopleError("not_found");
+  }
+
+  await recordPersonActivity(tx, {
+    personId: input.childPersonId,
+    kind: "guardian_unlinked",
+    actorUserId: input.actorUserId,
+    now: input.now,
+  });
+
+  const recorded = actor(input.actorUserId);
+  await appendAuditEvent(tx, {
+    actorKind: recorded.actorKind,
+    actorId: recorded.actorId,
+    action: GUARDIAN_UNLINKED,
+    purpose: GUARDIAN_UNLINKED,
+    targetIds: [input.linkId, input.childPersonId],
+  });
+}
+
 export async function unlinkGuardian(
   tx: AppTransaction,
   input: UnlinkGuardianInput,
@@ -208,13 +254,15 @@ export async function unlinkGuardian(
     throw new PeopleError("not_found");
   }
 
-  // Pin 3: Lock the child person row for update
+  // Pin 3: Lock the child person row for update. A hidden child's links answer not found for every
+  // caller (pin 33), so the child must be live here as the guardian is.
   const lockedChild = await tx<{ id: string }[]>`
     select id::text as id
     from app.persons
     where id = ${link.child_person_id}::uuid
       and org_id = current_setting('app.org_id')::uuid
       and community_id = current_setting('app.community_id')::uuid
+      and deleted_at is null
     for update
   `;
   if (lockedChild[0] === undefined) {

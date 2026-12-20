@@ -29,7 +29,7 @@ import {
   type OtpMail,
 } from "@community-hub/identity";
 import { withRequest } from "@community-hub/kernel";
-import { createHousehold, createLifeEvent, createPerson } from "@community-hub/people";
+import { createHousehold, createLifeEvent, createPerson, updateMinor } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import type { Role } from "./checkout.js";
@@ -622,6 +622,48 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
     expect(minorViewErrorBody.parse(await refused.json())).toEqual({ code: "fresh_required" });
     const rows = (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === admin.userId);
     expect(rows).toHaveLength(1);
+  });
+
+  it("pin 19: a View of gender or address needs a fresh check each time, and writes one row each", async () => {
+    // createPerson refuses gender and address for a child; the edit sets them (Task 3).
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scopeA1, (tx) =>
+        updateMinor(tx, kms, KEY_ARN, {
+          personId: family.childOneId,
+          version: 1,
+          fields: { gender: "female", address: "5 Zephyr Road" },
+          clear: [],
+          actorUserId: ownerA1,
+          now,
+        }),
+      ),
+    );
+    const admin = await newAdmin();
+
+    const gender = await viewPerson(admin.accessToken, family.childOneId, "gender");
+    expect(gender.status).toBe(200);
+    expect(gender.headers.get("cache-control")).toBe("no-store");
+    expect(minorViewValueResponse.parse(await gender.json())).toEqual({ value: "female" });
+
+    // The check was used up by the first View, so the address needs a new one.
+    const second = await viewPerson(admin.accessToken, family.childOneId, "address");
+    expect(second.status).toBe(403);
+    const secondText = await second.text();
+    expect(minorViewErrorBody.parse(JSON.parse(secondText))).toEqual({ code: "fresh_required" });
+    expect(secondText).not.toContain("5 Zephyr Road");
+
+    await setFresh(admin.userId, now);
+    const address = await viewPerson(admin.accessToken, family.childOneId, "address");
+    expect(address.status).toBe(200);
+    expect(minorViewValueResponse.parse(await address.json())).toEqual({
+      value: "5 Zephyr Road",
+    });
+
+    const rows = (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === admin.userId);
+    expect(rows.map((row) => [row.purpose, row.target_ids])).toEqual([
+      ["people.minor_view.gender", [family.childOneId]],
+      ["people.minor_view.address", [family.childOneId]],
+    ]);
   });
 
   it("a missing field value is null", async () => {

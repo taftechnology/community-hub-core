@@ -11,7 +11,13 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 
-import { hideHousehold, moveAdult, restoreHousehold, setHouseholdStatus } from "../public/index.js";
+import {
+  hideHousehold,
+  hideMinor,
+  moveAdult,
+  restoreHousehold,
+  setHouseholdStatus,
+} from "../public/index.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -477,6 +483,36 @@ describe("household-delete and household-status", () => {
     const afterH2 = await getHousehold(scope, h2);
     expect(afterH2?.deleted_at).toBeNull();
     expect(afterH2?.version).toBe(1);
+  });
+
+  // Pin 30: a family with only a hidden child refuses delete with household_has_children
+  it("pin 30: a family with only a hidden child refuses delete with household_has_children", async () => {
+    const scope = await setupTenant("p30");
+    const h1 = await insertHousehold(scope);
+    const child = await insertMinor(scope, h1);
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        await hideMinor(tx, { personId: child, version: 1, actorUserId: ACTOR });
+      }),
+    );
+    expect((await getPerson(scope, child))?.deleted_at).not.toBeNull();
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        await expect(
+          hideHousehold(tx, {
+            householdId: h1,
+            version: 1,
+            actorUserId: ACTOR,
+          }),
+        ).rejects.toMatchObject({ code: "household_has_children" });
+      }),
+    );
+
+    const afterH1 = await getHousehold(scope, h1);
+    expect(afterH1?.deleted_at).toBeNull();
+    expect(afterH1?.version).toBe(1);
   });
 
   // Pin 34: Version compare on delete

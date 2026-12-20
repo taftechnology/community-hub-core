@@ -49,8 +49,8 @@ export type PersonGender = (typeof PERSON_GENDERS)[number];
 
 const personSource = z.enum(PERSON_SOURCES);
 const personStatus = z.enum(PERSON_STATUSES);
-const personGender = z.enum(PERSON_GENDERS);
-const address = z.string().trim().max(500);
+export const personGender = z.enum(PERSON_GENDERS);
+export const address = z.string().trim().max(500);
 // "deleted" is a filter value on the list, never a stored status.
 const listStatus = z.enum([...PERSON_STATUSES, "deleted"]);
 const createUpdateSource = z.enum(["manual", "family_records"]);
@@ -306,7 +306,14 @@ export const peopleSummaryResponse = z
 // The Community Admin's View of a child (ADR 0017). Every field of a child is hidden until it is
 // asked for, one field at a time, after a fresh second-factor check that the View uses up. The ids
 // travel in the body, never in the URL.
-export const MINOR_VIEW_FIELDS = ["name", "dateOfBirth", "email", "phone"] as const;
+export const MINOR_VIEW_FIELDS = [
+  "name",
+  "dateOfBirth",
+  "email",
+  "phone",
+  "gender",
+  "address",
+] as const;
 export type MinorViewField = (typeof MINOR_VIEW_FIELDS)[number];
 
 export const MINOR_LIFE_EVENT_VIEW_FIELDS = ["type", "date", "place", "notes"] as const;

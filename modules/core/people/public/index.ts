@@ -57,6 +57,14 @@ defineAuditAction("people.person.restored");
 defineAuditPurpose("people.person.restored");
 defineAuditAction("people.person.listed_deleted");
 defineAuditPurpose("people.person.listed_deleted");
+defineAuditAction("people.minor.updated");
+defineAuditPurpose("people.minor.updated");
+defineAuditAction("people.minor.moved");
+defineAuditPurpose("people.minor.moved");
+defineAuditAction("people.minor.deleted");
+defineAuditPurpose("people.minor.deleted");
+defineAuditAction("people.minor.restored");
+defineAuditPurpose("people.minor.restored");
 
 export { PeopleError } from "../domain/error.js";
 export type { ChildView } from "../domain/child-view.js";
@@ -87,6 +95,28 @@ export {
   type ListHouseholdsResult,
 } from "../infrastructure/household-list.js";
 export { createPerson, readPerson } from "../infrastructure/person.js";
+export {
+  updateMinor,
+  type MinorClearableField,
+  type MinorEditFields,
+  type UpdateMinorInput,
+  type UpdateMinorResult,
+} from "../infrastructure/minor-update.js";
+export {
+  moveMinor,
+  type MoveMinorInput,
+  type MoveMinorResult,
+} from "../infrastructure/minor-move.js";
+export {
+  hideMinor,
+  listDeletedChildren,
+  restoreMinor,
+  type DeletedChildItem,
+  type HideMinorInput,
+  type HideMinorResult,
+  type RestoreMinorInput,
+  type RestoreMinorResult,
+} from "../infrastructure/minor-delete.js";
 export {
   setPersonStatus,
   type SetPersonStatusInput,

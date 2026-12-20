@@ -39,6 +39,7 @@ import {
   readLinkedContacts,
   readPerson,
   readRosterNames,
+  updateMinor,
   visiblePersonIds,
 } from "../public/index.js";
 import { childLabels } from "./child-labels.js";
@@ -451,6 +452,44 @@ describe("people readers carry no minor fields", () => {
       expect(ids).not.toContain(family.childOneId);
       expect(ids).not.toContain(family.childTwoId);
       expectNoChildValue(deleted);
+    });
+  });
+
+  it("pin 36: readPerson answers null for a child with all four new values, and opens no key", async () => {
+    const scope = await newScope();
+    const actorUserId = newId();
+    const counting = countingKms(baseKms);
+    const family = await inScope(scope, (tx) => seedFamily(tx, actorUserId, "Okonkwo"));
+
+    // Edit sets gender, address, email and phone on the child (spec D6), version 1 to version 2.
+    await inScope(scope, (tx) =>
+      updateMinor(tx, baseKms, KEY_ARN, {
+        personId: family.childOneId,
+        version: 1,
+        fields: {
+          gender: "female",
+          address: "2 Synthetic Lane, Testville",
+          email: "wren.synthetic@zephyr.example.test",
+          phone: "+61400555199",
+        },
+        clear: [],
+        actorUserId,
+        now: NOW,
+      }),
+    );
+
+    await inScope(scope, async (tx) => {
+      counting.reset();
+      // A weakened read may throw rather than answer; either way it must not return the child.
+      const asActor = await readPerson(tx, counting.kms, KEY_ARN, {
+        personId: family.childOneId,
+        actorUserId,
+      }).then(
+        (value) => value,
+        (error: unknown) => `threw: ${error instanceof Error ? error.message : String(error)}`,
+      );
+      expect(asActor).toBeNull();
+      expect(counting.calls()).toBe(0);
     });
   });
 
@@ -986,6 +1025,7 @@ describe("child labels", () => {
         personId: corvin,
         householdId: ids.household,
         label: "Child 1",
+        version: 1,
       });
       const tied = [aldous, brisa].sort();
       expect(byPerson.get(tied[0]!)?.label).toBe("Child 2");
@@ -995,6 +1035,7 @@ describe("child labels", () => {
         personId: evander,
         householdId: ids.other,
         label: "Child 1",
+        version: 1,
       });
       expect(labels).toHaveLength(4);
     });

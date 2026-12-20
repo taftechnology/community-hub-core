@@ -150,7 +150,7 @@ export async function seal(
   return bytes;
 }
 
-async function indexOf(
+export async function indexOf(
   bidx: webcrypto.CryptoKey,
   purpose: "people.email" | "people.phone",
   value: string | null,

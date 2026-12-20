@@ -450,6 +450,20 @@ describe("member sign-in migration 0052", () => {
       expect(await count(scope, "guardian_links", "child_person_id", child)).toBe(2);
     });
 
+    it("pin 34: a sole guardian of a hidden child cannot delete the account", async () => {
+      const scope = await community();
+      const householdId = await household(scope);
+      const guardian = await adult(scope, householdId);
+      const child = await minor(scope, householdId);
+      await guardianLink(scope, householdId, guardian, child);
+      await hide(scope, child);
+      const userId = newId();
+      await link(scope, userId, guardian);
+
+      expect(await messageOf(() => selfDelete(scope, userId))).toContain("sole_guardian");
+      expect(await count(scope, "persons", "id", guardian)).toBe(1);
+    });
+
     it("removes the contact, every dependent, the link and the membership, and says nothing else uses the account", async () => {
       const scope = await community();
       const userId = newId();

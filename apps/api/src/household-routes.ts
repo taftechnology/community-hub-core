@@ -4,19 +4,23 @@ import {
   addAdultBody,
   addMinorBody,
   createHouseholdBody,
+  deleteMinorBody,
   householdDeleteBody,
   householdRestoreBody,
   householdStatusBody,
   linkGuardianBody,
   listHouseholdsBody,
   moveAdultBody,
+  moveMinorBody,
   readEmergencyContactsBody,
   readHouseholdBody,
   renameHouseholdBody,
+  restoreMinorBody,
   saveEmergencyContactsBody,
   unlinkGuardianBody,
+  updateMinorBody,
 } from "@community-hub/contracts/households";
-import { appendAuditEvent, withAppTransaction } from "@community-hub/db";
+import { appendAuditEvent, type AppTransaction, withAppTransaction } from "@community-hub/db";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import {
@@ -25,25 +29,31 @@ import {
   createHousehold,
   guardianLinkChildIsMinor,
   hideHousehold,
+  hideMinor,
   householdHasMinor,
   linkGuardian,
+  listDeletedChildren,
   listDeletedHouseholds,
   listHouseholds,
   moveAdult,
+  moveMinor,
   PeopleError,
   personIsMinor,
   readEmergencyContacts,
   readHouseholdDetail,
   renameHousehold,
   restoreHousehold,
+  restoreMinor,
   saveEmergencyContacts,
   setHouseholdStatus,
   unlinkGuardian,
+  updateMinor,
 } from "@community-hub/people";
 import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
+import { sweepDeletedContacts } from "./contact-sweep.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import { sweepDeletedHouseholds } from "./family-sweep.js";
 import type { GateRoute, RouteContext } from "./gate.js";
@@ -117,6 +127,27 @@ export function statusForHouseholds(error: PeopleError): Response | undefined {
     return empty(400);
   }
   return undefined;
+}
+
+// The mapper for the four child routes only (family records: children). It answers the six codes as a
+// JSON body {code}, and a missing child as the empty 404; every other answer is statusForHouseholds'.
+// Add-minor and link keep statusForHouseholds, whose invalid_date stays an empty 400 (pin 59).
+export function statusForMinorWrites(error: PeopleError): Response | undefined {
+  if (
+    error.code === "same_household" ||
+    error.code === "invalid_guardian" ||
+    error.code === "invalid_date" ||
+    error.code === "label_contains_child_name"
+  ) {
+    return Response.json({ code: error.code }, { status: 422 });
+  }
+  if (error.code === "duplicate_contact" || error.code === "version_conflict") {
+    return Response.json({ code: error.code }, { status: 409 });
+  }
+  if (error.code === "not_found") {
+    return empty(404);
+  }
+  return statusForHouseholds(error);
 }
 
 function presentedHostname(request: Request): string | undefined {
@@ -296,6 +327,17 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
     };
   }
 
+  // The sweeps after a child's delete or restore and after a household read (spec Purge): the family
+  // sweep, then the person purge, which now takes children at 720 hours as well.
+  async function sweepAfterChildWrite(
+    scope: Scope,
+    userId: string,
+    context: RouteContext,
+  ): Promise<void> {
+    await sweepDeletedHouseholds(deps, scope, userId, context);
+    await sweepDeletedContacts(deps, scope, userId, context);
+  }
+
   async function list(request: Request, context: RouteContext): Promise<Response> {
     const prep = await prepare(request, context, listHouseholdsBody);
     if (!prep.ok) {
@@ -382,8 +424,9 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
     }
     const { body, actor, scope } = prep;
 
+    let response: Response;
     try {
-      return await deps.checkout("app", (sql) =>
+      response = await deps.checkout("app", (sql) =>
         withAppTransaction(sql, scope, async (tx) => {
           const [canView, canRestricted] = await Promise.all([
             holdsPermission(tx, actor.userId, VIEW),
@@ -413,6 +456,12 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
           if (result === null) {
             return finish(request, empty(404));
           }
+          // The hidden children of this family, ids and dates only, for a Community Admin (spec
+          // Behaviour, Delete). Everyone else gets no deletedChildren key at all.
+          if (isAdmin) {
+            const deletedChildren = await listDeletedChildren(tx, body.householdId);
+            return finish(request, Response.json({ ...result, deletedChildren }));
+          }
           return finish(request, Response.json(result));
         }),
       );
@@ -425,6 +474,10 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
       }
       return finish(request, empty(500));
     }
+    if (response.status === 200) {
+      await sweepAfterChildWrite(scope, actor.userId, context);
+    }
+    return response;
   }
 
   async function create(request: Request, context: RouteContext): Promise<Response> {
@@ -620,6 +673,180 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
       }
       return finish(request, empty(500));
     }
+  }
+
+  // The gate the four child routes share with add-minor (ADR 0017, spec Behaviour, Who): a Community
+  // Admin of this community passes; anyone else gets the denial row and the empty 403, before any
+  // lookup of the child. The purpose is add-minor's.
+  async function childGate(
+    tx: AppTransaction,
+    request: Request,
+    actor: { userId: string },
+    scope: Scope,
+  ): Promise<Response | null> {
+    const isAdmin = await isCommunityAdmin(tx, actor.userId);
+    if (isAdmin) {
+      return null;
+    }
+    const canManage = await holdsPermission(tx, actor.userId, MANAGE);
+    await appendAuditEvent(tx, {
+      actorKind: "user",
+      actorId: actor.userId,
+      action: DENIED,
+      purpose: !canManage ? MANAGE_DENIAL_PURPOSE : RESTRICTED,
+      targetIds: [scope.orgId, scope.communityId],
+    });
+    return finish(request, empty(403));
+  }
+
+  function childWriteFailure(request: Request, error: unknown): Response {
+    if (error instanceof PeopleError) {
+      const mapped = statusForMinorWrites(error);
+      if (mapped !== undefined) {
+        return finish(request, mapped);
+      }
+    }
+    return finish(request, empty(500));
+  }
+
+  async function updateMinorHandler(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, updateMinorBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    try {
+      return await deps.checkout("app", (sql) =>
+        withAppTransaction(sql, scope, async (tx) => {
+          const denied = await childGate(tx, request, actor, scope);
+          if (denied !== null) {
+            return denied;
+          }
+          // A field left out keeps its value; only clear removes one (spec O2).
+          const fields = {
+            ...(body.givenName !== undefined ? { givenName: body.givenName } : {}),
+            ...(body.familyName !== undefined ? { familyName: body.familyName } : {}),
+            ...(body.dateOfBirth !== undefined ? { dateOfBirth: body.dateOfBirth } : {}),
+            ...(body.gender !== undefined ? { gender: body.gender } : {}),
+            ...(body.address !== undefined ? { address: body.address } : {}),
+            ...(body.email !== undefined ? { email: body.email } : {}),
+            ...(body.phone !== undefined ? { phone: body.phone } : {}),
+          };
+          const result = await updateMinor(tx, deps.kms, deps.keyArn, {
+            personId: body.personId,
+            version: body.version,
+            fields,
+            clear: body.clear ?? [],
+            actorUserId: actor.userId,
+            now: deps.now(),
+          });
+          return finish(request, Response.json(result));
+        }),
+      );
+    } catch (error) {
+      return childWriteFailure(request, error);
+    }
+  }
+
+  async function moveMinorHandler(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, moveMinorBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    try {
+      return await deps.checkout("app", (sql) =>
+        withAppTransaction(sql, scope, async (tx) => {
+          const denied = await childGate(tx, request, actor, scope);
+          if (denied !== null) {
+            return denied;
+          }
+          const result = await moveMinor(tx, deps.kms, deps.keyArn, {
+            personId: body.personId,
+            version: body.version,
+            targetHouseholdId: body.targetHouseholdId,
+            guardianId: body.guardianId,
+            actorUserId: actor.userId,
+            now: deps.now(),
+          });
+          return finish(request, Response.json(result));
+        }),
+      );
+    } catch (error) {
+      return childWriteFailure(request, error);
+    }
+  }
+
+  async function deleteMinorHandler(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, deleteMinorBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    let response: Response;
+    try {
+      response = await deps.checkout("app", (sql) =>
+        withAppTransaction(sql, scope, async (tx) => {
+          const denied = await childGate(tx, request, actor, scope);
+          if (denied !== null) {
+            return denied;
+          }
+          const hidden = await hideMinor(tx, {
+            personId: body.personId,
+            version: body.version,
+            actorUserId: actor.userId,
+          });
+          return finish(
+            request,
+            Response.json({
+              version: hidden.version,
+              purgeAfter: hidden.purgeAfter.toISOString(),
+            }),
+          );
+        }),
+      );
+    } catch (error) {
+      return childWriteFailure(request, error);
+    }
+    if (response.status === 200) {
+      await sweepAfterChildWrite(scope, actor.userId, context);
+    }
+    return response;
+  }
+
+  async function restoreMinorHandler(request: Request, context: RouteContext): Promise<Response> {
+    const prep = await prepare(request, context, restoreMinorBody);
+    if (!prep.ok) {
+      return prep.response;
+    }
+    const { body, actor, scope } = prep;
+
+    let response: Response;
+    try {
+      response = await deps.checkout("app", (sql) =>
+        withAppTransaction(sql, scope, async (tx) => {
+          const denied = await childGate(tx, request, actor, scope);
+          if (denied !== null) {
+            return denied;
+          }
+          const restored = await restoreMinor(tx, {
+            personId: body.personId,
+            version: body.version,
+            actorUserId: actor.userId,
+          });
+          return finish(request, Response.json({ version: restored.version }));
+        }),
+      );
+    } catch (error) {
+      return childWriteFailure(request, error);
+    }
+    if (response.status === 200) {
+      await sweepAfterChildWrite(scope, actor.userId, context);
+    }
+    return response;
   }
 
   async function addAdultMember(request: Request, context: RouteContext): Promise<Response> {
@@ -909,11 +1136,31 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
             return finish(request, empty(403));
           }
 
-          const hidden = await hideHousehold(tx, {
-            householdId: body.householdId,
-            version: body.version,
-            actorUserId: actor.userId,
-          });
+          let hidden: Awaited<ReturnType<typeof hideHousehold>>;
+          try {
+            hidden = await hideHousehold(tx, {
+              householdId: body.householdId,
+              version: body.version,
+              actorUserId: actor.userId,
+            });
+          } catch (error) {
+            // A family with a child answers the same code for everyone. Only a Community Admin with a
+            // hidden child in this family is told so, by hiddenChild (spec Delete family, D4). Nothing
+            // was written before the refusal, so the rollback changes nothing.
+            if (error instanceof PeopleError && error.code === "household_has_children") {
+              const isAdmin = await isCommunityAdmin(tx, actor.userId);
+              if (isAdmin && (await listDeletedChildren(tx, body.householdId)).length > 0) {
+                return finish(
+                  request,
+                  Response.json(
+                    { code: "household_has_children", hiddenChild: true },
+                    { status: 409 },
+                  ),
+                );
+              }
+            }
+            throw error;
+          }
           return finish(
             request,
             Response.json({
@@ -1216,6 +1463,34 @@ export function householdRoutes(deps: HouseholdDeps): GateRoute[] {
       surface: "tenant",
       billing: "write",
       handle: withNoStore((request, context) => saveEmergencyContactsHandler(request, context)),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/households/members/minor/update",
+      surface: "tenant",
+      billing: "write",
+      handle: withNoStore((request, context) => updateMinorHandler(request, context)),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/households/members/minor/move",
+      surface: "tenant",
+      billing: "write",
+      handle: withNoStore((request, context) => moveMinorHandler(request, context)),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/households/members/minor/delete",
+      surface: "tenant",
+      billing: "write",
+      handle: withNoStore((request, context) => deleteMinorHandler(request, context)),
+    },
+    {
+      method: "POST",
+      pattern: "/v1/households/members/minor/restore",
+      surface: "tenant",
+      billing: "write",
+      handle: withNoStore((request, context) => restoreMinorHandler(request, context)),
     },
   ];
 }
