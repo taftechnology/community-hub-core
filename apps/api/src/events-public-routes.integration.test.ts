@@ -41,6 +41,7 @@ import {
   type EventsPublicDeps,
   type EventsPublicHooks,
 } from "./events-public-routes.js";
+import { resolveContactIn } from "./forms-contact-port.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { KmsUnavailable } from "./kms/aws-kms-adapter.js";
 import { PUBLIC_EVENT_RSVP } from "./gate.js";
@@ -1172,6 +1173,38 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
     expect(answer.text).toBe(JSON.stringify({ ok: true }));
     await noLinkRow(world, 1);
     expect((await personsOf(world.scope)).map((p) => p.id)).toEqual([known]);
+  });
+
+  it("FU-6 resolveContactIn keeps its old input shape: a phone-only match links a visible adult and a hidden one gives none (pin 6)", async () => {
+    reset();
+    const world = await newWorld("fu6");
+    const visible = await addAdult(world.scope, { phone: "0491 570 161" });
+    const gone = await addAdult(world.scope, { phone: "0491 570 162" });
+    await hide(world.scope, gone);
+    const sealer = createFormSealer({ kms: () => kms, keyArn: arn() });
+    const phoneIndex = (phone: string) =>
+      inScope(world.scope, async (tx) =>
+        (await sealer.openOrCreate(tx)).contactIndexes({ email: null, phone }),
+      ).then((indexes) => indexes.phoneBidx);
+    const deps = { kms: () => kms, keyArn: arn(), now: () => CLOCK };
+    const resolve = async (phone: string) => {
+      const phoneBidx = await phoneIndex(phone);
+      return inScope(world.scope, (tx) =>
+        resolveContactIn(deps, tx, {
+          names: { given: "Sentinel", family: "Quill" },
+          email: null,
+          phone,
+          address: null,
+          emailBidx: null,
+          phoneBidx,
+          source: "event_rsvp",
+          submissionId: newId(),
+        }),
+      );
+    };
+    expect(await resolve("0491 570 161")).toEqual({ kind: "person", personId: visible });
+    expect(await resolve("0491 570 162")).toEqual({ kind: "none" });
+    expect(await count("persons", world.scope)).toBe(2);
   });
 
   it("pin 58: a key service failure at the first call is the fixed 503 for an adult and a child, and leaves nothing", async () => {
