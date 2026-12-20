@@ -859,6 +859,77 @@ describe("moveMinor moves one child to another family", () => {
     expect((await rowOf(scope, family.child)).household_id).toBe(family.h1);
   });
 
+  it("pin C1-M1: a move from a stale version is refused, and the child and its links stay where they were", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+    // seedFamily's edit took the child to version 2, so version 1 is stale.
+    expect(family.childVersion).toBe(2);
+    const rowBefore = await rowOf(scope, family.child);
+    const linksOf = () =>
+      directSql<{ id: string; household_id: string; guardian_person_id: string }[]>`
+        select id::text as id, household_id::text as household_id,
+          guardian_person_id::text as guardian_person_id
+        from app.guardian_links where child_person_id = ${family.child}::uuid order by id
+      `;
+    const linksBefore = await linksOf();
+
+    const outcome = await attemptMove(scope, {
+      personId: family.child,
+      version: 1,
+      targetHouseholdId: family.h2,
+      guardianId: family.guardian2,
+    });
+
+    expect(outcome.error?.code).toBe("version_conflict");
+    expect(outcome.result).toBeNull();
+    const rowAfter = await rowOf(scope, family.child);
+    expect(rowAfter.household_id).toBe(family.h1);
+    expect(rowAfter.version).toBe(rowBefore.version);
+    expect(await linksOf()).toEqual(linksBefore);
+    expect(linksBefore.map((link) => link.household_id)).toEqual([family.h1]);
+    expect(await auditRows(scope, "people.minor.moved")).toEqual([]);
+  });
+
+  it("pin C1-L3c: a move in one community answers not_found for a child of another community of the same organisation, even on a connection bypassing RLS", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+    const elsewhere = await newCommunity(scope.orgId);
+    const elsewhereChild = await inScope(elsewhere, async (tx) => {
+      const household = await createHousehold(tx, kms, KEY_ARN, {
+        now: NOW,
+        label: "Elsewhere",
+        actorUserId: null,
+      });
+      const child = await createPerson(tx, kms, KEY_ARN, {
+        now: NOW,
+        declaredAdult: false,
+        householdId: household.householdId,
+        givenName: "Quillon",
+        familyName: "Zephyrwick",
+        dateOfBirth: "2019-06-07",
+        email: null,
+        phone: null,
+        actorUserId: null,
+      });
+      return child.personId;
+    });
+
+    await expect(
+      withRequest({ requestId: REQUEST_ID }, () =>
+        withAppTransaction(directSql, scope, (tx) =>
+          moveMinor(tx, kms, KEY_ARN, {
+            now: NOW,
+            actorUserId: null,
+            personId: elsewhereChild,
+            version: 1,
+            targetHouseholdId: family.h2,
+            guardianId: family.guardian2,
+          }),
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "not_found" });
+  });
+
   it("refuses a move to the same family as same_household", async () => {
     const scope = await newScope();
     const family = await seedFamily(scope);

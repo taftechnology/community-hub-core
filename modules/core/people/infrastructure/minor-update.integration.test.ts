@@ -25,6 +25,8 @@ import {
   renameHousehold,
   updateMinor,
 } from "../public/index.js";
+import { derivePersonFieldKeys } from "./person-keys.js";
+import { indexOf } from "./person.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -112,6 +114,44 @@ async function newScope(): Promise<Scope> {
 
 function inScope<T>(scope: Scope, run: (tx: AppTransaction) => Promise<T>): Promise<T> {
   return withRequest({ requestId: REQUEST_ID }, () => withAppTransaction(app, scope, run));
+}
+
+// The same call on the RLS-bypassing connection, so that only the service's own filter can refuse.
+function onBypassingConnection<T>(
+  scope: Scope,
+  run: (tx: AppTransaction) => Promise<T>,
+): Promise<T> {
+  return withRequest({ requestId: REQUEST_ID }, () => withAppTransaction(directSql, scope, run));
+}
+
+// A second community in the same organisation, with one child in it.
+async function otherCommunityWithChild(scope: Scope): Promise<{ scope: Scope; childId: string }> {
+  const communityId = newId();
+  await platform.begin(async (tx) => {
+    await tx`
+      insert into platform.communities (id, organisation_id, slug, region)
+      values (${communityId}, ${scope.orgId}, ${`minor-update-comm-${communityId}`}, 'au')
+    `;
+  });
+  const other: Scope = { orgId: scope.orgId, communityId };
+  const childId = await inScope(other, async (tx) => {
+    const household = await createHousehold(tx, kms, KEY_ARN, {
+      now: NOW,
+      label: "Elsewhere",
+      actorUserId: null,
+    });
+    const child = await createPerson(tx, kms, KEY_ARN, {
+      now: NOW,
+      declaredAdult: false,
+      householdId: household.householdId,
+      ...CHILD_TWO,
+      email: null,
+      phone: null,
+      actorUserId: null,
+    });
+    return child.personId;
+  });
+  return { scope: other, childId };
 }
 
 type Family = {
@@ -214,6 +254,7 @@ type Row = {
   birthday_md: number | null;
   age_basis: string;
   email_bidx: Uint8Array | null;
+  phone_bidx: Uint8Array | null;
   deleted_at: Date | null;
 };
 
@@ -226,6 +267,7 @@ async function rowOf(scope: Scope, personId: string): Promise<Row> {
       birthday_md,
       age_basis,
       email_bidx,
+      phone_bidx,
       deleted_at
     from app.persons
     where id = ${personId}::uuid and org_id = ${scope.orgId}::uuid
@@ -252,6 +294,18 @@ async function auditRows(
 
 function openValue(scope: Scope, personId: string, field: "email" | "phone" | "dateOfBirth") {
   return inScope(scope, (tx) => openMinorField(tx, kms, KEY_ARN, { personId, field }));
+}
+
+function requireIndex(bytes: Uint8Array | null): Uint8Array {
+  if (bytes === null) {
+    throw new Error("the phone index is missing");
+  }
+  return bytes;
+}
+
+// Compares index bytes as hex: the driver returns Buffer and indexOf returns Uint8Array.
+function hexOf(bytes: Uint8Array | null): string | null {
+  return bytes === null ? null : Buffer.from(bytes).toString("hex");
 }
 
 describe("updateMinor edits one child's details", () => {
@@ -419,6 +473,76 @@ describe("updateMinor edits one child's details", () => {
       fields: { email: "quillon.zephyrwick@zephyr.example.test" },
     });
     expect((await rowOf(scope, family.childTwoId)).email_bidx).toBeInstanceOf(Uint8Array);
+  });
+
+  it("pin C1-M2: a phone sets the family's phone index, a sibling's phone is a duplicate, and a clear empties the index", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+    const keys = await inScope(scope, (tx) =>
+      derivePersonFieldKeys(tx, kms, KEY_ARN, { isMinor: true, householdId: family.householdId }),
+    );
+    const phoneIndex = (digits: string) =>
+      inScope(scope, () => indexOf(keys.bidx, "people.phone", digits));
+    const holdersOf = (index: Uint8Array) =>
+      inScope(
+        scope,
+        (tx) => tx<{ id: string }[]>`
+          select id::text as id from app.persons where phone_bidx = ${index} and is_minor = true
+        `,
+      );
+
+    // The phone is stored as digits, so the index is over the normalised number.
+    expect(
+      await edit(scope, {
+        personId: family.childTwoId,
+        version: 1,
+        fields: { phone: "+61400555302" },
+      }),
+    ).toEqual({ version: 2 });
+    const ownIndex = requireIndex(await phoneIndex("61400555302"));
+    expect(hexOf((await rowOf(scope, family.childTwoId)).phone_bidx)).toBe(hexOf(ownIndex));
+    expect((await holdersOf(ownIndex)).map((row) => row.id)).toEqual([family.childTwoId]);
+
+    // Child one holds its phone under the family's key, so child two may not take it.
+    await expect(
+      edit(scope, {
+        personId: family.childTwoId,
+        version: 2,
+        fields: { phone: CHILD_ONE.phone },
+      }),
+    ).rejects.toMatchObject({ code: "duplicate_contact" });
+    expect((await rowOf(scope, family.childTwoId)).version).toBe(2);
+    expect(hexOf((await rowOf(scope, family.childTwoId)).phone_bidx)).toBe(hexOf(ownIndex));
+
+    expect(
+      await edit(scope, { personId: family.childTwoId, version: 2, clear: ["phone"] }),
+    ).toEqual({ version: 3 });
+    expect(await openValue(scope, family.childTwoId, "phone")).toBeNull();
+    expect((await rowOf(scope, family.childTwoId)).phone_bidx).toBeNull();
+    expect(await holdersOf(ownIndex)).toEqual([]);
+  });
+
+  it("pin C1-L3b: an edit in one community answers not_found for a child of another community of the same organisation, even on a connection bypassing RLS", async () => {
+    const scope = await newScope();
+    await seedFamily(scope);
+    const elsewhere = await otherCommunityWithChild(scope);
+
+    await expect(
+      onBypassingConnection(scope, (tx) =>
+        updateMinor(tx, kms, KEY_ARN, {
+          now: NOW,
+          personId: elsewhere.childId,
+          version: 1,
+          fields: { email: "c1.l3.child@example.test" },
+          clear: [],
+          actorUserId: null,
+        }),
+      ),
+    ).rejects.toMatchObject({ code: "not_found" });
+
+    const row = await rowOf(elsewhere.scope, elsewhere.childId);
+    expect(row.version).toBe(1);
+    expect(row.email_bidx).toBeNull();
   });
 
   it("pin 17: a stale version is refused as version_conflict, and nothing changes", async () => {

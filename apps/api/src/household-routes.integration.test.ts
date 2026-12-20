@@ -22,6 +22,7 @@ import {
   createPerson,
   linkGuardian,
   moveAdult,
+  openMinorField,
 } from "@community-hub/people";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -2511,6 +2512,154 @@ describe("household routes real-database integration (finding 4)", () => {
     expect(denials.length).toBe(1);
     expect(denials[0]!.action).toBe("people.permission.denied");
     expect(denials[0]!.target_ids).toEqual([orgIdA, communityIdA1]);
+  });
+
+  it("pin C1-M1b: a move from a stale version answers version_conflict, and the child stays in its family", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const other = await seedFamily(scope, { child: false });
+    const childId = family.childId!;
+    const edited = await post(
+      "/v1/households/members/minor/update",
+      { communitySlug: slugA1, personId: childId, version: 1, email: "c1.m1.child@example.test" },
+      ownerA1Token,
+    );
+    expect(edited.status).toBe(200);
+    expect(await childVersion(scope, childId)).toBe(2);
+
+    // Version 1 is stale: the child is at version 2.
+    const moved = await post(
+      "/v1/households/members/minor/move",
+      {
+        communitySlug: slugA1,
+        personId: childId,
+        version: 1,
+        targetHouseholdId: other.householdId,
+        guardianId: other.firstAdultId,
+      },
+      ownerA1Token,
+    );
+    expect(moved.status).toBe(409);
+    expect(await moved.text()).toBe('{"code":"version_conflict"}');
+    expect(await childVersion(scope, childId)).toBe(2);
+    const [home] = await withAppTransaction(
+      secondApp,
+      scope,
+      (tx) =>
+        tx<{ household_id: string }[]>`
+          select household_id::text as household_id from app.persons where id = ${childId}::uuid
+        `,
+    );
+    expect(home?.household_id).toBe(family.householdId);
+  });
+
+  it("pin C1-M3: a child's version in the family read is the one an action needs: after one edit it is 2, and an action sent with it succeeds", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const childId = family.childId!;
+    expect(await childVersion(scope, childId)).toBe(1);
+    const edited = await post(
+      "/v1/households/members/minor/update",
+      { communitySlug: slugA1, personId: childId, version: 1, email: "c1.m3.child@example.test" },
+      ownerA1Token,
+    );
+    expect(edited.status).toBe(200);
+
+    const read = await post(
+      "/v1/households/read",
+      { communitySlug: slugA1, householdId: family.householdId },
+      ownerA1Token,
+    );
+    expect(read.status).toBe(200);
+    const parsed = readHouseholdResponse.parse(await read.json());
+    const child = parsed.minors.children?.find((entry) => entry.personId === childId);
+    expect(child?.version).toBe(2);
+
+    const second = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: childId,
+        version: child!.version!,
+        phone: "+61400555311",
+      },
+      ownerA1Token,
+    );
+    expect(second.status).toBe(200);
+    expect(await childVersion(scope, childId)).toBe(3);
+  });
+
+  it("pin C1-M4: an edit sets gender, address, phone and email, and a second edit clears them, each field as sent", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const childId = family.childId!;
+    const openAll = () =>
+      withAppTransaction(secondApp, scope, async (tx) => ({
+        email: await openMinorField(tx, kms, KEY_ARN, { personId: childId, field: "email" }),
+        phone: await openMinorField(tx, kms, KEY_ARN, { personId: childId, field: "phone" }),
+        gender: await openMinorField(tx, kms, KEY_ARN, { personId: childId, field: "gender" }),
+        address: await openMinorField(tx, kms, KEY_ARN, { personId: childId, field: "address" }),
+      }));
+
+    const set = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: childId,
+        version: 1,
+        gender: "female",
+        address: "12 Zephyr Lane",
+        phone: "+61400555310",
+        email: "c1.m4.child@example.test",
+      },
+      ownerA1Token,
+    );
+    expect(set.status).toBe(200);
+    expect(await childVersion(scope, childId)).toBe(2);
+    expect(await openAll()).toEqual({
+      email: "c1.m4.child@example.test",
+      phone: "61400555310",
+      gender: "female",
+      address: "12 Zephyr Lane",
+    });
+
+    const cleared = await post(
+      "/v1/households/members/minor/update",
+      {
+        communitySlug: slugA1,
+        personId: childId,
+        version: 2,
+        clear: ["email", "phone", "gender", "address"],
+      },
+      ownerA1Token,
+    );
+    expect(cleared.status).toBe(200);
+    expect(await childVersion(scope, childId)).toBe(3);
+    expect(await openAll()).toEqual({ email: null, phone: null, gender: null, address: null });
+  });
+
+  it("pin C1-L2: a refused child write is audited with the restricted purpose for a caller with people.manage, and with the manage purpose for one without it", async () => {
+    const scope = { orgId: orgIdA, communityId: communityIdA1 };
+    const family = await seedFamily(scope, { child: true });
+    const body = {
+      communitySlug: slugA1,
+      personId: family.childId,
+      version: await childVersion(scope, family.childId!),
+      familyName: "Renamed",
+    };
+    const url = "/v1/households/members/minor/update";
+
+    // orgAdminToken holds people.manage, so the denial's purpose is the restricted read.
+    const withManage = await post(url, body, orgAdminToken);
+    expect(withManage.status).toBe(403);
+    expect((await lastAudit(scope)).action).toBe("people.permission.denied");
+    expect((await lastAudit(scope)).purpose).toBe("people.restricted.read");
+
+    // viewOnlyToken holds people.view only, so the denial's purpose is the manage permission.
+    const withoutManage = await post(url, body, viewOnlyToken);
+    expect(withoutManage.status).toBe(403);
+    expect((await lastAudit(scope)).action).toBe("people.permission.denied");
+    expect((await lastAudit(scope)).purpose).toBe("people.person.manage");
   });
 
   it("pin 59 (database): a child edit that clashes with a sibling's email answers {code} only, and a date of 18 or over answers {code}", async () => {

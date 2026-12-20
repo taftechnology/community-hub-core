@@ -337,6 +337,24 @@ describe("hideMinor and restoreMinor hide and restore one child for 720 hours", 
     expect(text).not.toContain("Child 1");
   });
 
+  it("pin C1-L3a: listDeletedChildren in one community lists nothing of a family in another community, even on a connection bypassing RLS", async () => {
+    const scope = await newScope();
+    const elsewhere = await newCommunityIn(scope);
+    const family = await seedFamily(elsewhere);
+    await inScope(elsewhere, (tx) =>
+      hideMinor(tx, { personId: family.childId, version: 1, actorUserId: ACTOR }),
+    );
+
+    // Positive control: the other community lists its own hidden child.
+    const own = await inScope(elsewhere, (tx) => listDeletedChildren(tx, family.householdId));
+    expect(own.map((item) => item.personId)).toEqual([family.childId]);
+
+    const bypassing = await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(directSql, scope, (tx) => listDeletedChildren(tx, family.householdId)),
+    );
+    expect(bypassing).toEqual([]);
+  });
+
   // Pin 32: restore with every guardian hidden succeeds
   it("pin 32: restore with every guardian hidden succeeds", async () => {
     const scope = await newScope();

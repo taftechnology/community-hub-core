@@ -796,4 +796,72 @@ describe("child triggers on persons and life events", () => {
       ),
     ).resolves.toBeDefined();
   });
+
+  it("pin C1-L1a: a move that leaves gender under the old household key is refused as a wrong key", async () => {
+    const f = await childFixture();
+    await expect(
+      updateChild(f, {
+        ...resealedFor(f.keyB, 80),
+        household_id: f.householdBId,
+        gender: sealedUnder(f.keyA, 81),
+      }),
+    ).rejects.toThrow(/minor move: wrong household key/);
+    expect((await readChild(f)).household_id).toBe(f.householdAId);
+  });
+
+  it("pin C1-L1b: a move that leaves date_of_birth under the old household key is refused as a wrong key", async () => {
+    const f = await childFixture();
+    await expect(
+      updateChild(f, {
+        ...resealedFor(f.keyB, 90),
+        household_id: f.householdBId,
+        date_of_birth: sealedUnder(f.keyA, 91),
+      }),
+    ).rejects.toThrow(/minor move: wrong household key/);
+    expect((await readChild(f)).household_id).toBe(f.householdAId);
+  });
+
+  it("pin C1-L1c: a life event update that leaves notes under the old household key is refused as a wrong key", async () => {
+    const f = await childFixture();
+    const scope = { orgId: f.orgId, communityId: f.communityId };
+    const eventId = newId();
+    await withAppTransaction(app, scope, async (tx) => {
+      await tx`
+        insert into app.life_events (id, org_id, community_id, person_id, version, event_type, event_date, notes)
+        values (${eventId}, ${f.orgId}, ${f.communityId}, ${f.minorId}, 1,
+                ${sealedUnder(f.keyA, 100)}, ${sealedUnder(f.keyA, 101)}, ${sealedUnder(f.keyA, 102)})
+      `;
+    });
+
+    // The child moves to the other family first, with every sealed column under its key. The
+    // life event trigger checks against the child's current family, so only then can the event's
+    // own columns move to the new key while the notes stay under the old one.
+    await updateChild(f, { ...resealedFor(f.keyB, 105), household_id: f.householdBId });
+    await expect(
+      withAppTransaction(
+        app,
+        scope,
+        (tx) =>
+          tx`update app.life_events set event_type = ${sealedUnder(f.keyB, 103)}, event_date = ${sealedUnder(f.keyB, 104)} where id = ${eventId}::uuid`,
+      ),
+    ).rejects.toThrow(/minor life event: wrong household key/);
+  });
+
+  it("pin C1-L1d: a move that keeps the old phone index is refused as not re-sealed", async () => {
+    const f = await childFixture();
+    // Give the child a phone under the old family's key and its index, in the same family.
+    await updateChild(f, { phone: sealedUnder(f.keyA, 110), phone_bidx: indexValue(111) });
+    const before = await readChild(f);
+    expect(before.household_id).toBe(f.householdAId);
+
+    await expect(
+      updateChild(f, {
+        ...resealedFor(f.keyB, 120),
+        household_id: f.householdBId,
+        phone: sealedUnder(f.keyB, 121),
+        phone_bidx: indexValue(111),
+      }),
+    ).rejects.toThrow(/minor move: column not re-sealed/);
+    expect((await readChild(f)).household_id).toBe(f.householdAId);
+  });
 });
