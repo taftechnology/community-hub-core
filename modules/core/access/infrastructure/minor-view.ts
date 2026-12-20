@@ -162,6 +162,24 @@ export async function prepareMinorView(tx: AppTransaction, input: MinorViewInput
   }
 }
 
+// The denial row for a View the fresh-check consume refused (no fresh second factor, or a recovery
+// session). ADR 0017: a refused View is audited. The route calls this in its own transaction after
+// the consume and answers as before. One row, the person id the caller sent, no value. It checks the
+// shape of the input only, so a malformed id throws as it does in the other two functions.
+export async function recordMinorViewFactorRefusal(
+  tx: AppTransaction,
+  input: MinorViewInput,
+): Promise<void> {
+  const target = checked(input);
+  await appendAuditEvent(tx, {
+    actorKind: "user",
+    actorId: target.actorUserId,
+    action: DENIED,
+    purpose: target.purpose,
+    targetIds: [target.personId],
+  });
+}
+
 export async function finishMinorView(
   tx: AppTransaction,
   kms: Parameters<OpenMinorField>[1],

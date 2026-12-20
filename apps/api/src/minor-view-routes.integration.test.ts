@@ -753,6 +753,59 @@ describe("the Community Admin's View routes (pins 64, 67b, 68, 69, 70, 71)", () 
     ).toEqual([]);
   });
 
+  it("ADR 0017: a View refused for want of a fresh factor writes one ids-only denial row and no value", async () => {
+    const none = await newAdmin();
+    await setFresh(none.userId, null);
+    const recovering = await newAdmin();
+    await setRecovery(recovering.userId);
+    const attempts = [
+      {
+        user: none,
+        code: "fresh_required",
+        purpose: "people.minor_view.name",
+        targets: [family.childOneId],
+        run: () => viewPerson(none.accessToken, family.childOneId, "name"),
+      },
+      {
+        user: none,
+        code: "fresh_required",
+        purpose: "people.minor_view.life_event_place",
+        targets: [family.childOneId],
+        run: () => viewEvent(none.accessToken, family.childOneId, family.eventOneId, "place"),
+      },
+      {
+        user: recovering,
+        code: "recovery_session",
+        purpose: "people.minor_view.date_of_birth",
+        targets: [family.childOneId],
+        run: () => viewPerson(recovering.accessToken, family.childOneId, "dateOfBirth"),
+      },
+    ];
+    for (const attempt of attempts) {
+      const response = await attempt.run();
+      expect(response.status).toBe(403);
+      expect(minorViewErrorBody.parse(await response.json())).toEqual({ code: attempt.code });
+    }
+    for (const user of [none, recovering]) {
+      const denied = (await auditRows(scopeA1, DENIED)).filter(
+        (row) => row.actor_id === user.userId,
+      );
+      const expected = attempts.filter((attempt) => attempt.user === user);
+      expect(denied).toEqual(
+        expected.map((attempt) => ({
+          action: DENIED,
+          purpose: attempt.purpose,
+          actor_id: user.userId,
+          target_ids: attempt.targets,
+        })),
+      );
+      expect(JSON.stringify(denied)).not.toContain(CHILD_ONE.dateOfBirth);
+      expect(
+        (await auditRows(scopeA1, VIEWED)).filter((row) => row.actor_id === user.userId),
+      ).toEqual([]);
+    }
+  });
+
   it("pin 68: every View answer, 200, 400, 401, 403 and 404, carries no-store", async () => {
     const admin = await newAdmin();
     const noStore = (response: Response): string | null => response.headers.get("cache-control");
