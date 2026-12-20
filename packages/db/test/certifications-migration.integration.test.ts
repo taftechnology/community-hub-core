@@ -601,7 +601,7 @@ describe("certifications migration 0055", () => {
     });
 
     it("leaves purge_deleted_households alone", async () => {
-      const text = readFileSync(path.join(DRIZZLE, "0055_certifications.sql"), "utf8");
+      const text = readFileSync(path.join(DRIZZLE, "0056_certifications.sql"), "utf8");
       expect(text).not.toContain("purge_deleted_households");
     });
 
@@ -637,7 +637,7 @@ describe("certifications migration 0055", () => {
   });
 
   it("is expand only and ends with a recovery note", () => {
-    const text = readFileSync(path.join(DRIZZLE, "0055_certifications.sql"), "utf8");
+    const text = readFileSync(path.join(DRIZZLE, "0056_certifications.sql"), "utf8");
     expect(text).not.toMatch(/DROP TABLE|DROP COLUMN/);
     expect(text.trimEnd().split("\n").at(-1)).toMatch(/^-- Recovery note: expand only\./);
   });

@@ -101,7 +101,7 @@ CREATE TRIGGER certificate_requests_sealed_guard
 BEFORE UPDATE ON app.certificate_requests
 FOR EACH ROW EXECUTE FUNCTION app.certificate_requests_sealed_guard();
 --> statement-breakpoint
--- A contact's certificate requests go with the contact (ADR 0042 point 6). Both bodies are copied from their latest versions (0052 and 0045) with one added step before the contact is deleted. Owner, search path and grants are unchanged.
+-- A contact's certificate requests go with the contact (ADR 0042 point 6). The two bodies are copied from their latest versions (app.self_delete_member from 0052_member_sign_in.sql, app.purge_deleted_persons from 0055_family_records_children.sql, which also purges hidden children) with one added step before the contact is deleted. Owner, search path and grants are unchanged.
 CREATE OR REPLACE FUNCTION app.self_delete_member(p_user uuid)
 RETURNS boolean
 LANGUAGE plpgsql
@@ -338,7 +338,6 @@ BEGIN
     FROM app.persons p
     WHERE p.org_id = v_org_uuid
       AND p.community_id = v_community_uuid
-      AND p.is_minor = false
       AND p.deleted_at <= now() - interval '720 hours'
       AND NOT EXISTS (
         SELECT 1
@@ -470,4 +469,4 @@ BEGIN
 END;
 $$;
 --> statement-breakpoint
--- Recovery note: expand only. The two tables are new and unused by the code deployed before this change; a later migration drops them once the code that uses them is gone and their rows are deleted (they hold personal data, so dropping without an export loses them; restore is from backup). Re-create custom_role_permissions_permission without 'certifications.manage' only after deleting custom_role_permissions rows that hold it. Re-create files_purpose and files_purpose_content_type without 'certificate_pdf' only after no files row has that purpose. To restore the old bodies of app.self_delete_member and app.purge_deleted_persons, CREATE OR REPLACE them from 0052_member_sign_in.sql and 0045_forms.sql, only once app.certificate_requests rows for contacts are gone or the table is dropped, because the old bodies would fail on a contact that still has a request (RESTRICT). Drop the trigger certificate_requests_sealed_guard and its function with the table.
+-- Recovery note: expand only. The two tables are new and unused by the code deployed before this change; a later migration drops them once the code that uses them is gone and their rows are deleted (they hold personal data, so dropping without an export loses them; restore is from backup). Re-create custom_role_permissions_permission without 'certifications.manage' only after deleting custom_role_permissions rows that hold it. Re-create files_purpose and files_purpose_content_type without 'certificate_pdf' only after no files row has that purpose. To restore the old bodies of app.self_delete_member and app.purge_deleted_persons, CREATE OR REPLACE them from 0052_member_sign_in.sql and 0055_family_records_children.sql (not 0045_forms.sql, which would stop purging hidden children), only once app.certificate_requests rows for contacts are gone or the table is dropped, because the old bodies would fail on a contact that still has a request (RESTRICT). Drop the trigger certificate_requests_sealed_guard and its function with the table.

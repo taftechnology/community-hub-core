@@ -46,6 +46,8 @@ defineAuditPurpose("people.minor_view.name");
 defineAuditPurpose("people.minor_view.date_of_birth");
 defineAuditPurpose("people.minor_view.email");
 defineAuditPurpose("people.minor_view.phone");
+defineAuditPurpose("people.minor_view.gender");
+defineAuditPurpose("people.minor_view.address");
 defineAuditPurpose("people.minor_view.life_event_type");
 defineAuditPurpose("people.minor_view.life_event_date");
 defineAuditPurpose("people.minor_view.life_event_place");

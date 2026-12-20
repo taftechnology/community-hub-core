@@ -10,7 +10,7 @@ Migration wave: expand only (task 1). No migrate or contract step. If lane B's `
 ## Task 1: tables, permission, file purpose and the delete paths
 
 - **Files:**
-  - `packages/db/drizzle/0055_certifications.sql`, snapshot and journal;
+  - `packages/db/drizzle/0056_certifications.sql`, snapshot and journal;
   - `modules/features/records/` (new module, as the architecture's module tree names it: `package.json`, `module.manifest.ts`, `db/schema.ts`, `tsconfig*`, `vitest.config.ts`), registered where the other feature modules are;
   - the permission everywhere the catalogue is listed: `modules/core/access/domain/role.ts`, `packages/policy/src/decide.ts`, `packages/contracts/src/access.ts` (the permissions object), `modules/core/access/db/schema.ts` (`custom_role_permissions_permission`), and the admin mirrors `apps/admin/src/role-labels.ts` and `apps/admin/src/people-access.tsx` (and any other hit of `grep -rn '"enquiries.export"' apps packages modules --include=*.ts --include=*.tsx`);
   - `modules/core/files/domain/purposes.ts` (`certificate_pdf`: `application/pdf`, 10_485_760 bytes, `certifications.manage`), `modules/core/files/db/schema.ts` (`files_purpose`, `files_purpose_content_type`), and `infrastructure/files-service.ts` (a purpose with no public copy: `publishCopy` refuses it);
@@ -18,7 +18,7 @@ Migration wave: expand only (task 1). No migrate or contract step. If lane B's `
 - **Change:**
   - The two tables of the spec's Data section, with RLS, FORCE RLS, the checks (status, delivery, estimated days, `is_child` against `details`/`child_details`, `file_id` not null when COMPLETED, reference format), the unique `(org_id, community_id, reference_no)`, the FK to `app.persons` `ON DELETE RESTRICT`, the composite FK `(org_id, community_id, file_id)` to `app.files`, the key FK `ON DELETE CASCADE`, a BEFORE UPDATE trigger refusing a change to `is_child`, `contact_id`, `user_id`, `document_type`, `details` or `child_details` (the column grants already refuse them; the trigger is the second wall), and the grants of the spec.
   - `custom_role_permissions_permission` re-created with `certifications.manage` added; `files_purpose` and `files_purpose_content_type` re-created with `certificate_pdf` paired with `application/pdf`, as 0051 did.
-  - `CREATE OR REPLACE` of `app.self_delete_member` (latest body 0052) and `app.purge_deleted_persons` (latest body 0045), each adding before it deletes a contact: `update app.files set status = 'discarded'` for the file ids of that contact's certificate requests, then `delete from app.certificate_requests` for that contact. Owner, search path and grants unchanged.
+  - `CREATE OR REPLACE` of `app.self_delete_member` (latest body 0052) and `app.purge_deleted_persons` (latest body 0055_family_records_children), each adding before it deletes a contact: `update app.files set status = 'discarded'` for the file ids of that contact's certificate requests, then `delete from app.certificate_requests` for that contact. Owner, search path and grants unchanged.
   - The recovery note of the spec.
 - **Tests first:**
   - RLS: a row in community A is invisible in community B; FORCE RLS on both tables.
@@ -104,4 +104,4 @@ Run each once, see the named test fail, restore the source, report. Never commit
 
 ## Rollback
 
-Revert the merge commit. The tables are unused by the code before this chunk; the recovery note in 0055 restores the two function bodies, the permission check and the files checks, after the rows are deleted (they hold personal data; restore is from backup).
+Revert the merge commit. The tables are unused by the code before this chunk; the recovery note in 0056 restores the two function bodies, the permission check and the files checks, after the rows are deleted (they hold personal data; restore is from backup).

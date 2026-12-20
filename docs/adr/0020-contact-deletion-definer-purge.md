@@ -25,6 +25,14 @@ The owner decided that deleting a contact hides it first, that staff with the de
 - Purged rows remain in backups until backup retention ends. `identity.invitation_emails` may hold the address of a closed or expired contact invitation until the invitation sweep erases it.
 - Unlike Laravel, contacts that are linked to a user, invited, or a child's only guardian cannot be deleted until that is resolved.
 
+## Status note (2026-12-19): children enter the hide and purge path
+
+Approved by the project owner (O2) for `Family Records: children` (spec `docs/specs/2026-12-19-family-records-children.md`), on 2026-12-19. Point 1's "never on a minor" and point 4's "deferred to Family Records parity" no longer apply to children:
+
+- A child is hidden for 720 hours by a Community Admin (`/v1/households/members/minor/delete`). A Community Admin can restore them in that time (`/v1/households/members/minor/restore`), and no one else can see the hidden child.
+- After 720 hours, `app.purge_deleted_persons` erases the child with the same dependants as an adult (group memberships, guardian links, tags, activity, life events and event RSVPs). Migration `0055` redefines the function to take children as well.
+- Until the child is purged, a hidden child still blocks Delete family (`household_has_children`), keeps the child's last guardian from being deleted or self-deleting (`sole_guardian`), and still counts for the family-label check (`label_contains_child_name`), so a restore is always safe.
+
 ## Alternatives considered
 
 - **`DELETE` grants to the `app` role.** Simpler, but any code path could hard-delete any contact of the tenant, visible or not. Rejected.

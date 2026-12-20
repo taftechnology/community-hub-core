@@ -11,7 +11,13 @@ import {
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
 
-import { hidePerson, lockPersonForDelete, personIsMinor, restorePerson } from "../public/index.js";
+import {
+  hideMinor,
+  hidePerson,
+  lockPersonForDelete,
+  personIsMinor,
+  restorePerson,
+} from "../public/index.js";
 
 type Runtime = {
   productOnlyUrl: string;
@@ -821,6 +827,42 @@ describe("person-delete", () => {
           (${newId()}, ${scope.orgId}, ${scope.communityId}, ${householdId}, ${soleG}, ${minorId}, true, true, true, true)
       `;
     });
+
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      expect(
+        withAppTransaction(app, scope, async (tx) => {
+          await lockPersonForDelete(tx, { personId: soleG, version: 1 });
+          await hidePerson(tx, { personId: soleG, actorUserId: newId() });
+        }),
+      ).rejects.toMatchObject({ code: "sole_guardian" }),
+    );
+
+    const survivor = await getPerson(scope, soleG);
+    expect(survivor?.deleted_at).toBeNull();
+    expect(survivor?.version).toBe(1);
+  });
+
+  it("pin 34: hidePerson refuses the sole unhidden guardian of a hidden child", async () => {
+    const scope = await setupTenant("sole-hidden-child");
+    const { minorId, householdId } = await insertMinor(scope);
+    const soleG = await insertAdult(scope, "Sole", "Hidden");
+
+    await withAppTransaction(migrator, scope, async (tx) => {
+      await tx`
+        insert into app.guardian_links (
+          id, org_id, community_id, household_id, guardian_person_id, child_person_id,
+          consent, pickup, view, manage
+        ) values
+          (${newId()}, ${scope.orgId}, ${scope.communityId}, ${householdId}, ${soleG}, ${minorId}, true, true, true, true)
+      `;
+    });
+
+    // The child is hidden at version 1, so the guardian's own hide must still see the child.
+    await withRequest({ requestId: REQUEST_ID }, () =>
+      withAppTransaction(app, scope, async (tx) => {
+        await hideMinor(tx, { personId: minorId, version: 1, actorUserId: newId() });
+      }),
+    );
 
     await withRequest({ requestId: REQUEST_ID }, () =>
       expect(

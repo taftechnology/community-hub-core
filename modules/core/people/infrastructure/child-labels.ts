@@ -8,6 +8,7 @@ export type ChildLabel = {
   personId: string;
   householdId: string;
   label: string;
+  version: number;
 };
 
 // The display label of each child in the given households: "Child n", numbered inside the child's
@@ -29,10 +30,13 @@ export async function childLabels(
   if (ids.length === 0) {
     return [];
   }
-  const rows = await tx<{ person_id: string; household_id: string; position: number }[]>`
+  const rows = await tx<
+    { person_id: string; household_id: string; position: number; version: number }[]
+  >`
     select
       id::text as person_id,
       household_id::text as household_id,
+      version,
       (row_number() over (partition by household_id order by created_at asc, id asc))::int as position
     from app.persons
     where household_id = any(${ids}::uuid[])
@@ -46,5 +50,6 @@ export async function childLabels(
     personId: row.person_id,
     householdId: row.household_id,
     label: `Child ${row.position}`,
+    version: row.version,
   }));
 }

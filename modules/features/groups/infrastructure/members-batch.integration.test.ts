@@ -1,8 +1,14 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 
 import type { KmsPort } from "@community-hub/crypto";
 import { newId, type AppTransaction } from "@community-hub/db";
-import { createPerson, hidePerson } from "@community-hub/people";
+import { createPerson, hideMinor, hidePerson, recordPersonActivity } from "@community-hub/people";
+
+vi.mock("@community-hub/people", async (importOriginal) => {
+  // A spy that calls the real writer, so a call made for a child can be counted (pin 47).
+  const actual = await importOriginal<typeof import("@community-hub/people")>();
+  return { ...actual, recordPersonActivity: vi.fn(actual.recordPersonActivity) };
+});
 
 import {
   addMember,
@@ -470,6 +476,120 @@ describe("a child member", () => {
       `;
       expect(roles).toEqual([{ role: "member" }]);
       expect(await groupActivity(tx, [child])).toEqual([]);
+    });
+  });
+});
+
+// A child in a batch (plan Task 8, pins 46 to 49). Under "presence" the whole batch answers as it
+// always did, with a child's id the same as a missing one. Under "admin" a live child of this
+// community is added, with its real isMinor, and writes no activity row. A hidden child and a child
+// of another community stay not found for the Community Admin too.
+describe("a child in an add batch", () => {
+  it("pin 46: a batch under presence with a child id answers person_not_found for the whole batch and adds nobody", async () => {
+    const scope = await h.newScope();
+    const actorUserId = newId();
+    await h.inScope(scope, async (tx) => {
+      const group = await createGroup(tx, { name: "NoKids", kind: "group", now: T0, actorUserId });
+      const own = await adult(tx, kms, "Pallas");
+      const household = await seedHousehold(tx, kms, actorUserId, "Presence family");
+      const child = await seedChild(tx, kms, actorUserId, household, {
+        givenName: "Pip",
+        familyName: "Presence",
+      });
+
+      for (const ids of [[own, child], [child, own], [child]]) {
+        expect(
+          await codeOf(() =>
+            addMembers(tx, {
+              childView: "presence",
+              groupId: group.id,
+              personIds: ids,
+              now: T1,
+              actorUserId,
+            }),
+          ),
+        ).toBe("person_not_found");
+      }
+      expect(await memberIds(tx, group.id)).toEqual([]);
+      expect(await groupActivity(tx, [own])).toEqual([]);
+    });
+  });
+
+  it("pin 47: an admin adds a child with its real isMinor, and no activity row is written for it", async () => {
+    const scope = await h.newScope();
+    const actorUserId = newId();
+    await h.inScope(scope, async (tx) => {
+      const group = await createGroup(tx, { name: "Kids", kind: "group", now: T0, actorUserId });
+      const own = await adult(tx, kms, "Quill");
+      const household = await seedHousehold(tx, kms, actorUserId, "Admin family");
+      const child = await seedChild(tx, kms, actorUserId, household, {
+        givenName: "Ottilie",
+        familyName: "Admin",
+      });
+
+      vi.mocked(recordPersonActivity).mockClear();
+      const added = await addMembers(tx, {
+        childView: "admin",
+        groupId: group.id,
+        personIds: [own, child],
+        now: T1,
+        actorUserId,
+      });
+      expect(added).toEqual([
+        { personId: own, role: "member", isMinor: false, addedAt: T1 },
+        { personId: child, role: "member", isMinor: true, addedAt: T1 },
+      ]);
+      expect(await memberIds(tx, group.id)).toEqual([own, child].sort());
+
+      expect(await groupActivity(tx, [child])).toEqual([]);
+      const activity = await groupActivity(tx, [own]);
+      expect(activity.map((row) => row.kind)).toEqual(["group_added"]);
+      // The writer is not even called for the child (pin 47b).
+      const calls = vi.mocked(recordPersonActivity).mock.calls;
+      expect(calls.filter(([, input]) => input.personId === child)).toEqual([]);
+      expect(calls.filter(([, input]) => input.personId === own)).toHaveLength(1);
+    });
+  });
+
+  it("pin 48: a hidden child, and a child of another community, answer person_not_found in an admin batch and nobody is added", async () => {
+    const scope = await h.newScope();
+    const sibling = await h.newCommunityIn(scope.orgId);
+    const actorUserId = newId();
+    const siblingChild = await h.inScope(sibling, async (tx) => {
+      const household = await seedHousehold(tx, kms, actorUserId, "Sibling family");
+      return seedChild(tx, kms, actorUserId, household, { givenName: "Far", familyName: "Away" });
+    });
+
+    await h.inScope(scope, async (tx) => {
+      const group = await createGroup(tx, { name: "Hidden", kind: "group", now: T0, actorUserId });
+      const own = await adult(tx, kms, "Rhoda");
+      const household = await seedHousehold(tx, kms, actorUserId, "Hidden family");
+      const child = await seedChild(tx, kms, actorUserId, household, {
+        givenName: "Gone",
+        familyName: "Hidden",
+      });
+      await hideMinor(tx, { personId: child, version: 1, actorUserId });
+
+      // The good id comes first, so a check that looks only at the first id passes it.
+      for (const [label, bad] of [
+        ["a hidden child", child],
+        ["a child of another community", siblingChild],
+      ] as const) {
+        expect(
+          await codeOf(() =>
+            addMembers(tx, {
+              childView: "admin",
+              groupId: group.id,
+              personIds: [own, bad],
+              now: T1,
+              actorUserId,
+            }),
+          ),
+          label,
+        ).toBe("person_not_found");
+        expect(await memberIds(tx, group.id), label).toEqual([]);
+        expect(await groupActivity(tx, [own]), label).toEqual([]);
+      }
     });
   });
 });

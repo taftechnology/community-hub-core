@@ -1261,6 +1261,28 @@ describe("group routes real-database integration", () => {
     expect(await activityKinds(w.scopeA, adult)).toContain("group_role_changed");
   }, 180_000);
 
+  it("pin 49: a group create with a child id answers 404 even for a Community Admin, and writes no group", async () => {
+    const w = world;
+    const adult = await makeAdult(w.scopeA, w.owner.userId, "Zelda");
+    const child = await makeChild(w.scopeA, w.owner.userId);
+    const before = await writeCounts(w.scopeA);
+
+    // The owner is a Community Admin here, so only the create's own "presence" view refuses it.
+    const refused = await post(
+      "/v1/groups/create",
+      {
+        communitySlug: w.slugA,
+        name: unique("Child Create"),
+        kind: "group",
+        memberIds: [adult, child],
+      },
+      w.owner.accessToken,
+    );
+    expect(refused.status).toBe(404);
+    expect(await writeCounts(w.scopeA)).toEqual(before);
+    expect(await activityKinds(w.scopeA, adult)).not.toContain("group_added");
+  });
+
   it("creates, edits, archives and restores a group, with the members of one add written as activity", async () => {
     const w = world;
     const slug = w.slugA;
@@ -1370,7 +1392,7 @@ describe("group routes real-database integration", () => {
     ).group;
     expect(reread).toMatchObject({ description: "Sings often", location: null });
 
-    // Adding a member who is already in the group is a 409; a child is a missing person.
+    // Adding a member who is already in the group is a 409.
     const again = await post(
       "/v1/groups/members/add",
       { communitySlug: slug, groupId: group.id, personIds: [adultOne] },
@@ -1378,14 +1400,25 @@ describe("group routes real-database integration", () => {
     );
     expect(again.status).toBe(409);
     expect(json(again)).toEqual({ code: "already_member" });
+
+    // A child is a missing person for the manager (not a Community Admin): 404, and nobody is added.
+    const childAsManager = await post(
+      "/v1/groups/members/add",
+      { communitySlug: slug, groupId: group.id, personIds: [child] },
+      w.manager.accessToken,
+    );
+    expect(childAsManager.status).toBe(404);
+    expect(childAsManager.text).toBe("");
+    expect((await memberRows(w.scopeA, group.id)).map((row) => row.person_id)).not.toContain(child);
+
+    // The Community Admin (the owner) adds the child, and the child is then a member.
     const childAdd = await post(
       "/v1/groups/members/add",
       { communitySlug: slug, groupId: group.id, personIds: [child] },
       w.owner.accessToken,
     );
-    expect(childAdd.status).toBe(404);
-    expect(childAdd.text).toBe("");
-    expect((await memberRows(w.scopeA, group.id)).map((row) => row.person_id)).not.toContain(child);
+    expect(childAdd.status).toBe(200);
+    expect((await memberRows(w.scopeA, group.id)).map((row) => row.person_id)).toContain(child);
 
     const archived = await post(
       "/v1/groups/archive",

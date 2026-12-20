@@ -9,7 +9,7 @@ import recordsModule from "../module.manifest.js";
 import { CERTIFICATE_DELIVERY_METHODS, CERTIFICATE_STATUSES, recordsTables } from "./schema.js";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const MIGRATION = path.resolve(HERE, "../../../../packages/db/drizzle/0055_certifications.sql");
+const MIGRATION = path.resolve(HERE, "../../../../packages/db/drizzle/0056_certifications.sql");
 
 function tables() {
   const app = pgSchema("app");

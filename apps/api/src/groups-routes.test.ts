@@ -379,6 +379,23 @@ describe("group routes", () => {
     expect(groups.removeMember.mock.calls[1]?.[1]).toMatchObject({ childView: "admin" });
   });
 
+  it("adds members with the child view of the caller's role, and group create always with presence", async () => {
+    access.isCommunityAdmin.mockResolvedValue(false);
+    await call("/v1/groups/members/add", { groupId: GROUP_ID, personIds: [PERSON_ID] });
+    expect(groups.addMembers.mock.calls[0]?.[1]).toMatchObject({ childView: "presence" });
+    access.isCommunityAdmin.mockResolvedValue(true);
+    await call("/v1/groups/members/add", { groupId: GROUP_ID, personIds: [PERSON_ID] });
+    expect(groups.addMembers.mock.calls[1]?.[1]).toMatchObject({ childView: "admin" });
+
+    // Pin 49 at the route: a Community Admin's create still adds its members with presence.
+    await call("/v1/groups/create", {
+      name: "Parish Choir",
+      kind: "group",
+      memberIds: [PERSON_ID],
+    });
+    expect(groups.addMembers.mock.calls[2]?.[1]).toMatchObject({ childView: "presence" });
+  });
+
   it("answers each module refusal by its code, with a body only on a 409", async () => {
     const cases: Array<[GroupsError["code"], number, string | null]> = [
       ["duplicate_name", 409, "duplicate_name"],

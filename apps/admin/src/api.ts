@@ -144,7 +144,7 @@ export async function updateLifeEvent(body: {
 // The Community Admin's View of one field of one child (ADR 0017). Each View is a POST with the ids
 // in the body, never in the address, and is asked for as it is needed: it is not a query, and the
 // answer is not kept anywhere but in the component that shows it.
-export type PersonViewField = "name" | "dateOfBirth" | "email" | "phone";
+export type PersonViewField = "name" | "dateOfBirth" | "email" | "phone" | "gender" | "address";
 export type LifeEventViewField = "type" | "date" | "place" | "notes";
 
 export type ChildViewTarget =

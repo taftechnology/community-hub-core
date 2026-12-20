@@ -6771,7 +6771,9 @@ describe("Family Records status, delete and restore (Task 8)", () => {
 
   const MSG_CHANGED = "Someone else changed this family. Reload and try again.";
   const MSG_FAILED = "Unable to save. Try again.";
-  const MSG_CHILD = "This family has a child in it, so it can't be deleted.";
+  const MSG_CHILD = "This family has a child.";
+  const MSG_HIDDEN_CHILD =
+    "This family has a child, including a child deleted in the last 30 days.";
   const MSG_NOT_RESTORABLE =
     "This family can't be restored. It may already be restored or deleted permanently.";
   const MSG_DUPLICATE = "A deleted contact has this email (or phone).";
@@ -7586,6 +7588,16 @@ describe("Family Records status, delete and restore (Task 8)", () => {
       });
       await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
       expect(callsTo(calls, DELETE)).toHaveLength(1);
+    });
+
+    it("a Community Admin is told the refusal covers a child deleted in the last 30 days", async () => {
+      await openScreen({
+        del: () => json(409, { code: "household_has_children", hiddenChild: true }),
+      });
+      const { dialog } = await openDeleteDialog("Clarke Family");
+      fireEvent.click(confirmButton(dialog));
+
+      expect((await within(dialog).findByRole("alert")).textContent).toBe(MSG_HIDDEN_CHILD);
     });
 
     it("a family with a child shows its refusal in the dialog", async () => {
@@ -8527,6 +8539,11 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
       renameResult?: Response;
       createResult?: Response;
       addMinorResult?: Response;
+      // The answer to an edit, move, delete or restore of a child. Every call is recorded in `calls`.
+      childWrite?: (path: string, body: Record<string, unknown>) => Response;
+      // The household list, and the read of any other family (the Move dialog reads the target).
+      listItems?: unknown[];
+      otherFamily?: unknown;
     } = {},
   ) {
     const calls: Call[] = [];
@@ -8554,10 +8571,17 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
           });
         case "/v1/households/list":
           return json(200, {
-            items: [{ householdId: FAMILY_ID, version: 1, label: "Clarke Family", adultCount: 1 }],
+            items: options.listItems ?? [
+              { householdId: FAMILY_ID, version: 1, label: "Clarke Family", adultCount: 1 },
+            ],
             nextCursor: null,
           });
         case "/v1/households/read": {
+          if (body.householdId !== FAMILY_ID) {
+            return options.otherFamily === undefined
+              ? new Response(null, { status: 404 })
+              : json(200, options.otherFamily);
+          }
           const detail = details[Math.min(reads, details.length - 1)];
           reads += 1;
           return json(200, detail);
@@ -8568,6 +8592,11 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
           return options.createResult ?? json(201, { householdId: FAMILY_ID, version: 1 });
         case "/v1/households/members/add-minor":
           return options.addMinorResult ?? json(201, { personId: CHILD_1, linkId: CHILD_2 });
+        case "/v1/households/members/minor/update":
+        case "/v1/households/members/minor/move":
+        case "/v1/households/members/minor/delete":
+        case "/v1/households/members/minor/restore":
+          return options.childWrite?.(path, body) ?? json(200, { version: 2 });
         case "/v1/people/life-events/list":
           return json(200, { items: body.personId === CHILD_1 ? (options.childEvents ?? []) : [] });
         case "/v1/people/minors/view":
@@ -8635,8 +8664,8 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
 
     expect(await screen.findByRole("heading", { name: "Child 1" })).toBeTruthy();
     expect(screen.getByRole("heading", { name: "Child 2" })).toBeTruthy();
-    // Four fields for each of two children, all hidden.
-    expect(screen.getAllByText("Hidden")).toHaveLength(8);
+    // Six fields for each of two children (the View rows gained gender and address), all hidden.
+    expect(screen.getAllByText("Hidden")).toHaveLength(12);
     await act(async () => {});
     for (const secret of SECRETS) {
       expect(document.body.textContent).not.toContain(secret);
@@ -9175,5 +9204,243 @@ describe("Children are hidden until a View, which needs a fresh check (ADR 0017)
     expect(screen.queryByText(/Life events: Child 1/)).toBeNull();
     await act(async () => {});
     expect(calls.filter((url) => url.includes("life-events"))).toHaveLength(0);
+  });
+
+  // The child actions and the Deleted children panel (Task 9). The family reads here carry each
+  // child's version, which an action needs.
+  const CHILD_1_VERSIONED = { personId: CHILD_1, label: "Child 1", version: 1 };
+  const CHILD_2_VERSIONED = { personId: CHILD_2, label: "Child 2", version: 1 };
+  const versionedDetail = (over: Record<string, unknown> = {}) =>
+    adminDetail({
+      minors: { childCount: 2, children: [CHILD_1_VERSIONED, CHILD_2_VERSIONED] },
+      ...over,
+    });
+
+  function accessFor(input: { communityAdmin: boolean; manage: boolean }) {
+    return {
+      permissions: {
+        "people.view": true,
+        "people.manage": input.manage,
+        "people.restricted.read": true,
+        "people.delete": false,
+        "service_times.manage": false,
+        "bulletins.manage": false,
+      },
+      entitlements: {
+        "people.directory": true,
+        "people.households": true,
+        "module.engagement": false,
+      },
+      userId: null,
+      roles: { communityAdmin: input.communityAdmin, orgOwner: false, orgAdmin: false },
+    };
+  }
+
+  it("pin 50: child actions are hidden for a caller who is not a Community Admin, even with people.manage", () => {
+    const onChildAction = vi.fn();
+    // A family read that somehow carries the children to a caller who is not a Community Admin.
+    render(
+      <MinorsSection
+        detailHousehold={versionedDetail() as never}
+        access={accessFor({ communityAdmin: false, manage: true }) as never}
+        isReadOnly={false}
+        onChildAction={onChildAction}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: /^Edit child/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Move child/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Delete child/ })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Child 1" })).toBeNull();
+    expect(screen.getByText("2 children in this family")).toBeTruthy();
+  });
+
+  it("shows the child actions to a Community Admin without people.manage, and hides them when read-only", () => {
+    const { rerender } = render(
+      <MinorsSection
+        detailHousehold={versionedDetail() as never}
+        access={accessFor({ communityAdmin: true, manage: false }) as never}
+        isReadOnly={false}
+        onChildAction={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("button", { name: "Edit child Child 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Move child Child 2" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Delete child Child 2" })).toBeTruthy();
+
+    rerender(
+      <MinorsSection
+        detailHousehold={versionedDetail() as never}
+        access={accessFor({ communityAdmin: true, manage: true }) as never}
+        isReadOnly={true}
+        onChildAction={vi.fn()}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Edit child Child 1" })).toBeNull();
+  });
+
+  it("pin 51: the edit dialog is never prefilled, even when a View has put a value on screen", async () => {
+    install({ details: [versionedDetail()], views: [NAME_VALUE()] });
+    await openFamily();
+    await view("View name for Child 1");
+    expect(await screen.findByText(FULL_NAME)).toBeTruthy();
+
+    fireEvent.click(screen.getByRole("button", { name: "Edit child Child 1" }));
+    const dialog = await screen.findByRole("dialog", { name: "Edit child" });
+    expect(dialog).toBeTruthy();
+    expect((screen.getByLabelText("Given name") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Family name") as HTMLInputElement).value).toBe("");
+    expect((screen.getByLabelText("Email") as HTMLInputElement).value).toBe("");
+  });
+
+  it("View rows gain gender and address, each behind its own View", async () => {
+    install({ details: [versionedDetail()] });
+    await openFamily();
+    // One row of each for each of the two children.
+    expect(await screen.findAllByText("Gender")).toHaveLength(2);
+    expect(screen.getAllByText("Address")).toHaveLength(2);
+    expect(screen.getByRole("button", { name: "View gender for Child 1" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "View address for Child 2" })).toBeTruthy();
+  });
+
+  it("deleting a child asks first, sends the version read, and reads the family again", async () => {
+    const harness = install({
+      details: [
+        versionedDetail(),
+        versionedDetail({
+          minors: { childCount: 1, children: [CHILD_2_VERSIONED] },
+          guardians: [],
+        }),
+      ],
+      childWrite: () => json(200, { version: 2 }),
+    });
+    await openFamily();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete child Child 1" }));
+    expect(
+      await screen.findByText(
+        "This child is hidden now and erased after 30 days. A Community Admin can restore them until then.",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Delete child" }));
+
+    await waitFor(() => expect(screen.queryByRole("heading", { name: "Child 1" })).toBeNull());
+    expect(screen.getByRole("heading", { name: "Child 2" })).toBeTruthy();
+    const deletes = harness.calls.filter(
+      (call) => call.path === "/v1/households/members/minor/delete",
+    );
+    expect(deletes).toHaveLength(1);
+    expect(deletes[0]?.body).toEqual({ communitySlug: SLUG, personId: CHILD_1, version: 1 });
+    expect(harness.reads().length).toBeGreaterThanOrEqual(2);
+  });
+
+  it("a Community Admin sees the Deleted children panel with a date and no name", async () => {
+    install({
+      details: [
+        versionedDetail({
+          deletedChildren: [
+            {
+              personId: "00000000-0000-4000-8000-000000000029",
+              version: 2,
+              deletedAt: "2026-12-01T03:00:00.000Z",
+              purgeAfter: "2027-01-01T03:00:00.000Z",
+            },
+          ],
+        }),
+      ],
+    });
+    await openFamily();
+
+    expect(await screen.findByRole("heading", { name: "Deleted children" })).toBeTruthy();
+    expect(screen.getByText(/^Child \(deleted .+, erased on .+\)$/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: /^Restore child/ })).toBeTruthy();
+  });
+
+  // B1: after a successful child action, focus lands on a target that still exists after the
+  // family is read again: the same child's Edit button, or the Minors heading.
+  const OTHER_FAMILY = "00000000-0000-4000-8000-000000000099";
+  const OTHER_ADULT = "00000000-0000-4000-8000-000000000098";
+  const minorsHeading = () => screen.getByRole("heading", { name: "Minors" });
+
+  it("pin B1a: after a successful Edit, focus returns to that child's Edit button, not the body", async () => {
+    install({ details: [versionedDetail(), versionedDetail()] });
+    await openFamily();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Edit child Child 1" }));
+    await screen.findByRole("dialog", { name: "Edit child" });
+    fireEvent.change(screen.getByLabelText("Given name"), { target: { value: "Mira" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save child" }));
+
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Edit child" })).toBeNull());
+    await waitFor(() =>
+      expect(document.activeElement).toBe(
+        screen.getByRole("button", { name: "Edit child Child 1" }),
+      ),
+    );
+  });
+
+  it("pin B1b: after a successful Move, focus goes to the Minors heading, not the body", async () => {
+    install({
+      listItems: [
+        { householdId: FAMILY_ID, version: 1, label: "Clarke Family", adultCount: 1 },
+        { householdId: OTHER_FAMILY, version: 1, label: "Harbourne Family", adultCount: 1 },
+      ],
+      details: [
+        versionedDetail(),
+        versionedDetail({ minors: { childCount: 1, children: [CHILD_2_VERSIONED] } }),
+      ],
+      otherFamily: {
+        householdId: OTHER_FAMILY,
+        version: 1,
+        adults: [{ personId: OTHER_ADULT, givenName: "Bea", familyName: "Harbourne", version: 1 }],
+      },
+    });
+    await openFamily();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Move child Child 1" }));
+    await screen.findByRole("dialog", { name: "Move child" });
+    fireEvent.change(screen.getByLabelText("Family to move to"), {
+      target: { value: OTHER_FAMILY },
+    });
+    await screen.findByLabelText("Guardian in that family");
+    fireEvent.click(screen.getByRole("button", { name: "Review move" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm move" }));
+
+    await waitFor(() => expect(document.activeElement).toBe(minorsHeading()));
+  });
+
+  it("pin B1c: after a successful Delete, focus goes to the Minors heading, not the body", async () => {
+    install({
+      details: [
+        versionedDetail(),
+        versionedDetail({
+          minors: { childCount: 1, children: [CHILD_2_VERSIONED] },
+          guardians: [],
+        }),
+      ],
+    });
+    await openFamily();
+
+    fireEvent.click(await screen.findByRole("button", { name: "Delete child Child 1" }));
+    await screen.findByRole("dialog", { name: "Delete child?" });
+    fireEvent.click(screen.getByRole("button", { name: "Delete child" }));
+
+    await waitFor(() => expect(document.activeElement).toBe(minorsHeading()));
+  });
+
+  it("pin B1d: after a successful Restore, focus goes to the Minors heading, not the body", async () => {
+    const deleted = {
+      personId: "00000000-0000-4000-8000-000000000029",
+      version: 2,
+      deletedAt: "2026-12-01T03:00:00.000Z",
+      purgeAfter: "2027-01-01T03:00:00.000Z",
+    };
+    install({
+      details: [versionedDetail({ deletedChildren: [deleted] }), versionedDetail()],
+    });
+    await openFamily();
+
+    fireEvent.click(await screen.findByRole("button", { name: /^Restore child/ }));
+
+    await waitFor(() => expect(document.activeElement).toBe(minorsHeading()));
   });
 });

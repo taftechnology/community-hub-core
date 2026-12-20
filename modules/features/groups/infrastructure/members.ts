@@ -38,14 +38,16 @@ export interface AddMemberInput {
 // The most people one batch adds.
 export const MAX_MEMBERS_PER_BATCH = 50;
 
-// A batch adds adults only: no route adds a child to a group, so a child's id is answered as a
-// person that does not exist, whatever the caller is. It therefore takes no childView.
+// A batch takes a child's id only under childView "admin" (the Community Admin's route). Under
+// "presence", or when no view is given, a child's id is answered as a person that does not exist for
+// the whole batch. Group create passes "presence" whatever the caller (pin 49).
 export interface AddMembersInput {
   groupId: string;
   personIds: string[];
   role?: GroupMemberRole;
   now: Date;
   actorUserId: string;
+  childView?: ChildView;
 }
 
 export interface RemoveMemberInput {
@@ -203,11 +205,13 @@ export async function addMember(
   };
 }
 
-// Adds 1 to MAX_MEMBERS_PER_BATCH adults to a group in one transaction, with the checks of
-// addMember. Every id must be a visible adult of this community: one id that is hidden, a child,
-// or in another community or organisation fails the whole batch with person_not_found and adds
-// nobody. A person who is already a member fails it with already_member. Each added adult gets one
-// group_added activity row; the audit rows are the ones addMember writes.
+// Adds 1 to MAX_MEMBERS_PER_BATCH people to a group in one transaction, with the checks of addMember.
+// Every id must be visible in this community under the batch's childView: one id that is hidden, in
+// another community or organisation, or a child under "presence" fails the whole batch with
+// person_not_found and adds nobody. A child is added only under "admin", with its real isMinor, and
+// gets no activity row (recordPersonActivity is not called for it). A person who is already a
+// member fails the batch with already_member. Each added adult gets one group_added activity row;
+// the audit rows are the ones addMember writes.
 export async function addMembers(
   tx: AppTransaction,
   input: AddMembersInput,
@@ -222,7 +226,8 @@ export async function addMembers(
     new Set(input.personIds.map((id) => id.toLowerCase())).size !== input.personIds.length ||
     typeof input.actorUserId !== "string" ||
     !UUID_RE.test(input.actorUserId) ||
-    !(input.now instanceof Date)
+    !(input.now instanceof Date) ||
+    (input.childView !== undefined && !isChildView(input.childView))
   ) {
     throw new GroupsError("invalid_input");
   }
@@ -247,12 +252,25 @@ export async function addMembers(
     throw new GroupsError("group_archived");
   }
 
-  // One locked read answers existence, hidden and minor for every id: a contact being deleted
+  // One locked read answers existence, hidden and child for every id: a contact being deleted
   // waits here. "presence" leaves a child out, so a child is as missing as a hidden contact.
   const personIds = input.personIds.map((id) => id.toLowerCase());
-  const visible = await visiblePersonIds(tx, personIds, { childView: "presence", lock: "share" });
+  // The view is the caller's (the route sets it from isCommunityAdmin); no view means "presence".
+  const visible = await visiblePersonIds(tx, personIds, {
+    childView: input.childView === undefined ? "presence" : input.childView,
+    lock: "share",
+  });
   if (visible.length !== personIds.length) {
     throw new GroupsError("person_not_found");
+  }
+  // The rows are locked by the read above, so each minor flag is the one the batch sees.
+  const minors = new Map<string, boolean>();
+  for (const personId of personIds) {
+    const isMinor = await personIsMinor(tx, personId);
+    if (isMinor === null) {
+      throw new GroupsError("person_not_found");
+    }
+    minors.set(personId, isMinor);
   }
 
   try {
@@ -293,19 +311,22 @@ export async function addMembers(
       purpose: "groups.member.added",
       targetIds: [input.groupId, personId],
     });
-    await recordPersonActivity(tx, {
-      personId,
-      kind: "group_added",
-      actorUserId: input.actorUserId,
-      now: input.now,
-      detail: { groupId: input.groupId },
-    });
+    // Activity is for adults only: a child gets no group_added row, so the writer is not called.
+    if (minors.get(personId) !== true) {
+      await recordPersonActivity(tx, {
+        personId,
+        kind: "group_added",
+        actorUserId: input.actorUserId,
+        now: input.now,
+        detail: { groupId: input.groupId },
+      });
+    }
   }
 
   return personIds.map((personId) => ({
     personId,
     role,
-    isMinor: false,
+    isMinor: minors.get(personId) === true,
     addedAt: input.now,
   }));
 }

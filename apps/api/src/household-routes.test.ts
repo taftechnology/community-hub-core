@@ -36,6 +36,18 @@ const people = vi.hoisted(() => ({
   personIsMinor: vi.fn(),
   guardianLinkChildIsMinor: vi.fn(),
   householdHasMinor: vi.fn(),
+  hideHousehold: vi.fn(),
+  restoreHousehold: vi.fn(),
+  updateMinor: vi.fn(),
+  moveMinor: vi.fn(),
+  hideMinor: vi.fn(),
+  restoreMinor: vi.fn(),
+  listDeletedChildren: vi.fn(),
+}));
+
+const sweeps = vi.hoisted(() => ({
+  households: vi.fn(async () => undefined),
+  contacts: vi.fn(async () => undefined),
 }));
 
 const entitlements = vi.hoisted(() => ({
@@ -92,7 +104,23 @@ vi.mock("@community-hub/people", async () => {
     personIsMinor: people.personIsMinor,
     guardianLinkChildIsMinor: people.guardianLinkChildIsMinor,
     householdHasMinor: people.householdHasMinor,
+    hideHousehold: people.hideHousehold,
+    restoreHousehold: people.restoreHousehold,
+    updateMinor: people.updateMinor,
+    moveMinor: people.moveMinor,
+    hideMinor: people.hideMinor,
+    restoreMinor: people.restoreMinor,
+    listDeletedChildren: people.listDeletedChildren,
   };
+});
+
+vi.mock("./family-sweep.js", () => ({
+  sweepDeletedHouseholds: sweeps.households,
+}));
+
+vi.mock("./contact-sweep.js", async () => {
+  const actual = await vi.importActual<typeof import("./contact-sweep.js")>("./contact-sweep.js");
+  return { ...actual, sweepDeletedContacts: sweeps.contacts };
 });
 
 vi.mock("@community-hub/entitlements", () => ({
@@ -108,7 +136,12 @@ vi.mock("@community-hub/db", async () => {
   };
 });
 
-import { householdRoutes, statusForHouseholds, type HouseholdDeps } from "./household-routes.js";
+import {
+  householdRoutes,
+  statusForHouseholds,
+  statusForMinorWrites,
+  type HouseholdDeps,
+} from "./household-routes.js";
 import type { RouteContext } from "./gate.js";
 
 const API_HOSTNAME = "au.api.example.test";
@@ -131,6 +164,8 @@ const HOUSEHOLD_ID = "00000000-0000-4000-8000-000000000099";
 const PERSON_ID = "00000000-0000-4000-8000-000000000005";
 const GUARDIAN_ID = "00000000-0000-4000-8000-000000000006";
 const LINK_ID = "00000000-0000-4000-8000-000000000007";
+const TARGET_HOUSEHOLD_ID = "00000000-0000-4000-8000-000000000098";
+const DELETED_CHILD_AT = new Date("2026-10-30T12:00:00.000Z");
 
 function createSnapshot(overrides: Partial<EntitlementSnapshot> = {}): EntitlementSnapshot {
   return {
@@ -282,6 +317,26 @@ describe("household read routes (Task 9: list and read)", () => {
     people.personIsMinor.mockResolvedValue(false);
     people.guardianLinkChildIsMinor.mockResolvedValue(false);
     people.householdHasMinor.mockResolvedValue(false);
+    people.hideHousehold.mockResolvedValue({
+      householdId: HOUSEHOLD_ID,
+      version: 2,
+      purgeAfter: new Date("2027-01-01T00:00:00Z"),
+    });
+    people.restoreHousehold.mockResolvedValue({ householdId: HOUSEHOLD_ID, version: 3 });
+    people.updateMinor.mockResolvedValue({ version: 2 });
+    people.moveMinor.mockResolvedValue({
+      version: 2,
+      householdId: TARGET_HOUSEHOLD_ID,
+      guardianLinkId: LINK_ID,
+    });
+    people.hideMinor.mockResolvedValue({
+      version: 2,
+      purgeAfter: new Date("2027-01-01T00:00:00Z"),
+    });
+    people.restoreMinor.mockResolvedValue({ version: 3 });
+    people.listDeletedChildren.mockResolvedValue([]);
+    sweeps.households.mockClear();
+    sweeps.contacts.mockClear();
   });
 
   describe("Route registration and properties", () => {
@@ -2309,6 +2364,231 @@ describe("household read routes (Task 9: list and read)", () => {
           expect(logLine).not.toContain("1990-01-01");
         }
       });
+    });
+  });
+
+  describe("child write routes and the child read (family records: children, Task 7)", () => {
+    const CHILD_ROUTES = [
+      "/v1/households/members/minor/update",
+      "/v1/households/members/minor/move",
+      "/v1/households/members/minor/delete",
+      "/v1/households/members/minor/restore",
+    ] as const;
+
+    function childBody(pathName: string): Record<string, unknown> {
+      const base = { communitySlug: SLUG, personId: PERSON_ID, version: 1 };
+      if (pathName.endsWith("/update")) {
+        return { ...base, familyName: "Wexcombe" };
+      }
+      if (pathName.endsWith("/move")) {
+        return { ...base, targetHouseholdId: TARGET_HOUSEHOLD_ID, guardianId: GUARDIAN_ID };
+      }
+      return base;
+    }
+
+    function repositoryCalls(): number {
+      return [people.updateMinor, people.moveMinor, people.hideMinor, people.restoreMinor].reduce(
+        (total, fn) => total + fn.mock.calls.length,
+        0,
+      );
+    }
+
+    it("registers the four child routes as tenant writes on billing write", () => {
+      const routes = householdRoutes(makeDeps());
+      for (const pathName of CHILD_ROUTES) {
+        const found = routes.find((r) => r.pattern === pathName);
+        expect(found?.method, pathName).toBe("POST");
+        expect(found?.surface, pathName).toBe("tenant");
+        expect(found?.billing, pathName).toBe("write");
+      }
+    });
+
+    it("pin 39: a non-admin gets 403 and a people.permission.denied row naming the community, before any lookup", async () => {
+      access.isCommunityAdmin.mockResolvedValue(false);
+      for (const pathName of CHILD_ROUTES) {
+        const res = await call(pathName, childBody(pathName));
+        expect(res.status, pathName).toBe(403);
+        expect(await res.text(), pathName).toBe("");
+        expect(db.appendAuditEvent).toHaveBeenLastCalledWith(
+          expect.anything(),
+          expect.objectContaining({
+            action: "people.permission.denied",
+            targetIds: [ORG, COMMUNITY],
+          }),
+        );
+      }
+      expect(repositoryCalls()).toBe(0);
+    });
+
+    it("pin 41a: the child routes refuse 403 when people.households is not in the plan, and reach no repository", async () => {
+      entitlements.readSnapshot.mockResolvedValue(
+        createSnapshot({
+          planEntitlements: [{ key: "people.directory", limit: null }],
+          allocations: ["people.directory"],
+        }),
+      );
+      access.isCommunityAdmin.mockResolvedValue(true);
+      for (const pathName of CHILD_ROUTES) {
+        const res = await call(pathName, childBody(pathName));
+        expect(res.status, pathName).toBe(403);
+        expect(await res.text(), pathName).toBe("");
+      }
+      expect(repositoryCalls()).toBe(0);
+    });
+
+    it("pin 41b: each child write answers 402 on billing read-only, and reaches no repository", async () => {
+      access.isCommunityAdmin.mockResolvedValue(true);
+      billing.assertWritable.mockRejectedValue(new BillingReadOnly("read_only"));
+      for (const pathName of CHILD_ROUTES) {
+        const res = await call(pathName, childBody(pathName));
+        expect(res.status, pathName).toBe(402);
+      }
+      expect(repositoryCalls()).toBe(0);
+    });
+
+    it("pin 42: every child route answers no-store, on a success and on a refusal", async () => {
+      access.isCommunityAdmin.mockResolvedValue(true);
+      for (const pathName of CHILD_ROUTES) {
+        const ok = await call(pathName, childBody(pathName));
+        expect(ok.status, pathName).toBe(200);
+        expect(ok.headers.get("cache-control"), pathName).toBe("no-store");
+
+        access.isCommunityAdmin.mockResolvedValueOnce(false);
+        const refused = await call(pathName, childBody(pathName));
+        expect(refused.status, pathName).toBe(403);
+        expect(refused.headers.get("cache-control"), pathName).toBe("no-store");
+      }
+    });
+
+    it("pin 43: deletedChildren rides on the household read for a Community Admin only, and the hidden-child wording on delete", async () => {
+      const deleted = [
+        {
+          personId: PERSON_ID,
+          version: 4,
+          deletedAt: DELETED_CHILD_AT,
+          purgeAfter: new Date(DELETED_CHILD_AT.getTime() + 720 * 60 * 60 * 1000),
+        },
+      ];
+      people.listDeletedChildren.mockResolvedValue(deleted);
+      const readBody = { communitySlug: SLUG, householdId: HOUSEHOLD_ID };
+
+      access.isCommunityAdmin.mockResolvedValue(true);
+      const admin = await call("/v1/households/read", readBody);
+      expect(admin.status).toBe(200);
+      expect(((await admin.json()) as { deletedChildren?: unknown }).deletedChildren).toEqual([
+        {
+          personId: PERSON_ID,
+          version: 4,
+          deletedAt: "2026-10-30T12:00:00.000Z",
+          purgeAfter: "2026-11-29T12:00:00.000Z",
+        },
+      ]);
+
+      access.isCommunityAdmin.mockResolvedValue(false);
+      const other = await call("/v1/households/read", readBody);
+      expect(other.status).toBe(200);
+      expect(Object.keys((await other.json()) as object)).not.toContain("deletedChildren");
+
+      const deleteBody = { communitySlug: SLUG, householdId: HOUSEHOLD_ID, version: 1 };
+      people.hideHousehold.mockRejectedValue(new PeopleError("household_has_children"));
+
+      access.isCommunityAdmin.mockResolvedValue(true);
+      const adminDelete = await call("/v1/households/delete", deleteBody);
+      expect(adminDelete.status).toBe(409);
+      expect(await adminDelete.json()).toEqual({
+        code: "household_has_children",
+        hiddenChild: true,
+      });
+
+      people.listDeletedChildren.mockResolvedValue([]);
+      const adminNoHidden = await call("/v1/households/delete", deleteBody);
+      expect(await adminNoHidden.json()).toEqual({ code: "household_has_children" });
+
+      people.listDeletedChildren.mockResolvedValue(deleted);
+      access.isCommunityAdmin.mockResolvedValue(false);
+      const nonAdminDelete = await call("/v1/households/delete", deleteBody);
+      expect(nonAdminDelete.status).toBe(409);
+      expect(await nonAdminDelete.json()).toEqual({ code: "household_has_children" });
+    });
+
+    it("pin 45: the sweeps run after a child delete, a child restore and a household read that answers 200, and not after a refusal", async () => {
+      access.isCommunityAdmin.mockResolvedValue(true);
+      const sweptBy = [
+        "/v1/households/members/minor/delete",
+        "/v1/households/members/minor/restore",
+        "/v1/households/read",
+      ] as const;
+      for (const pathName of sweptBy) {
+        sweeps.households.mockClear();
+        sweeps.contacts.mockClear();
+        const body =
+          pathName === "/v1/households/read"
+            ? { communitySlug: SLUG, householdId: HOUSEHOLD_ID }
+            : childBody(pathName);
+        const res = await call(pathName, body);
+        expect(res.status, pathName).toBe(200);
+        expect(sweeps.households, pathName).toHaveBeenCalledTimes(1);
+        expect(sweeps.contacts, pathName).toHaveBeenCalledTimes(1);
+      }
+
+      access.isCommunityAdmin.mockResolvedValue(false);
+      sweeps.households.mockClear();
+      sweeps.contacts.mockClear();
+      const refused = await call(
+        "/v1/households/members/minor/delete",
+        childBody("/v1/households/members/minor/delete"),
+      );
+      expect(refused.status).toBe(403);
+      expect(sweeps.households).not.toHaveBeenCalled();
+      expect(sweeps.contacts).not.toHaveBeenCalled();
+    });
+
+    it("pin 59: statusForMinorWrites answers the six codes as JSON, not_found as an empty 404, and every other code as statusForHouseholds does", async () => {
+      const coded = [
+        ["same_household", 422],
+        ["invalid_guardian", 422],
+        ["invalid_date", 422],
+        ["label_contains_child_name", 422],
+        ["duplicate_contact", 409],
+        ["version_conflict", 409],
+      ] as const;
+      for (const [code, status] of coded) {
+        const res = statusForMinorWrites(new PeopleError(code));
+        expect(res?.status, code).toBe(status);
+        expect(await res?.json(), code).toEqual({ code });
+      }
+
+      const missing = statusForMinorWrites(new PeopleError("not_found"));
+      expect(missing?.status).toBe(404);
+      expect(await missing?.text()).toBe("");
+
+      for (const code of [
+        "invalid_input",
+        "household_has_children",
+        "conflict",
+        "minor_not_movable",
+        "duplicate_email",
+      ] as const) {
+        const mine = statusForMinorWrites(new PeopleError(code));
+        const theirs = statusForHouseholds(new PeopleError(code));
+        expect(mine?.status, code).toBe(theirs?.status);
+        expect(await mine?.text(), code).toBe(await theirs?.text());
+      }
+    });
+
+    it("pin 59: add-minor still answers an invalid_date with an empty 400", async () => {
+      access.isCommunityAdmin.mockResolvedValue(true);
+      people.addMinor.mockRejectedValueOnce(new PeopleError("invalid_date"));
+      const res = await call("/v1/households/members/add-minor", {
+        communitySlug: SLUG,
+        householdId: HOUSEHOLD_ID,
+        givenName: "Ada",
+        familyName: "Smith",
+        dateOfBirth: "2019-05-05",
+        guardianId: GUARDIAN_ID,
+      });
+      expect(res.status).toBe(400);
+      expect(await res.text()).toBe("");
     });
   });
 

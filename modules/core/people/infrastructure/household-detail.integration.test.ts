@@ -320,8 +320,8 @@ describe("household detail read", () => {
           const children = detail!.minors?.children ?? [];
           // Ids are time-prefixed and the children were created in order, so Bobby is Child 1.
           expect(children).toEqual([
-            { personId: minor1Id, label: "Child 1" },
-            { personId: minor2Id, label: "Child 2" },
+            { personId: minor1Id, label: "Child 1", version: 1 },
+            { personId: minor2Id, label: "Child 2", version: 1 },
           ]);
 
           expect(detail!.guardians).toHaveLength(2);
@@ -891,7 +891,7 @@ describe("household detail: a child is a count, or an id and a label (Task 4)", 
     });
   });
 
-  it("pin 31: admin answers each child as personId and label only, and opens no key", async () => {
+  it("pin 31: admin answers each child as personId, label and version only, and opens no key", async () => {
     await withFixture(async (fixture) => {
       const family = await seedFamily(fixture);
       const counting = countingKms(fixture.kms);
@@ -907,7 +907,7 @@ describe("household detail: a child is a count, or an id and a label (Task 4)", 
       const children = detail?.minors?.children ?? [];
       expect(children).toHaveLength(2);
       for (const child of children) {
-        expect(Object.keys(child).sort()).toEqual(["label", "personId"]);
+        expect(Object.keys(child).sort()).toEqual(["label", "personId", "version"]);
       }
       expect(children.map((child) => child.personId)).toEqual([family.childAId, family.childBId]);
       expect(children.map((child) => child.label)).toEqual(["Child 1", "Child 2"]);
@@ -947,8 +947,8 @@ describe("household detail: a child is a count, or an id and a label (Task 4)", 
       const admin = await detailOf(fixture, family.householdId, "admin");
       expect(admin?.minors?.childCount).toBe(2);
       expect(admin?.minors?.children).toEqual([
-        { personId: family.childBId, label: "Child 1" },
-        { personId: childC.personId, label: "Child 2" },
+        { personId: family.childBId, label: "Child 1", version: 1 },
+        { personId: childC.personId, label: "Child 2", version: 1 },
       ]);
       // The link to the hidden child is not listed either.
       expect(admin?.guardians.map((link) => link.linkId)).toEqual([family.linkBId]);
@@ -984,8 +984,8 @@ describe("household detail: a child is a count, or an id and a label (Task 4)", 
       });
       const detail = await detailOf(fixture, family.householdId, "admin");
       expect(detail?.minors?.children).toEqual([
-        { personId: larger, label: "Child 1" },
-        { personId: smaller, label: "Child 2" },
+        { personId: larger, label: "Child 1", version: 1 },
+        { personId: smaller, label: "Child 2", version: 1 },
       ]);
 
       // With the same created_at the id breaks the tie, smaller first.
@@ -997,8 +997,8 @@ describe("household detail: a child is a count, or an id and a label (Task 4)", 
       });
       const tied = await detailOf(fixture, family.householdId, "admin");
       expect(tied?.minors?.children).toEqual([
-        { personId: smaller, label: "Child 1" },
-        { personId: larger, label: "Child 2" },
+        { personId: smaller, label: "Child 1", version: 1 },
+        { personId: larger, label: "Child 2", version: 1 },
       ]);
 
       // The numbering is per household: the other family's children start again at 1.
@@ -1233,8 +1233,8 @@ describe("household detail: a child is a count, or an id and a label (Task 4)", 
       expect(admin?.minors).toEqual({
         childCount: 2,
         children: [
-          { personId: family.childAId, label: "Child 1" },
-          { personId: family.childBId, label: "Child 2" },
+          { personId: family.childAId, label: "Child 1", version: 1 },
+          { personId: family.childBId, label: "Child 2", version: 1 },
         ],
       });
       expectNoChildValue(admin);

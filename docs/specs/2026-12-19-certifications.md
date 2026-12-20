@@ -131,14 +131,14 @@ Nav item **Certifications**, after Family Records, shown with `people.households
 ### Account and contact deletion
 
 - **Self-deletion** (ADR 0040): `app.self_delete_member` (latest body in 0052) deletes the contact's certificate requests, keys included, and marks their PDFs discarded, before it deletes the contact. ADR 0040 named this extension. After commit, the self-delete route runs the files sweep for that community.
-- **Staff contact delete** (ADR 0020's 720-hour purge, `app.purge_deleted_persons`, latest body in 0045): the purge does the same before it deletes the contact, and `apps/api/src/contact-sweep.ts` runs the files sweep for the community after each purge batch.
+- **Staff contact delete** (ADR 0020's 720-hour purge, `app.purge_deleted_persons`, latest body in 0055_family_records_children, which also purges hidden children): the purge does the same before it deletes the contact, and `apps/api/src/contact-sweep.ts` runs the files sweep for the community after each purge batch.
 - **Family delete** (ADR 0021) deletes no contact, so it does not touch requests.
 - A failed files sweep is logged with ids only; the PDF stays private and the next sweep in that community removes it.
 - `app.certificate_requests.contact_id` references `app.persons` with `ON DELETE RESTRICT`, so a delete path that forgets the requests fails rather than leaving a request with no requester.
 
 ## Data
 
-Migration `0055_certifications`. Both tables have `org_id`, `community_id`, RLS and `FORCE ROW LEVEL SECURITY`, scoped per transaction (rule 2).
+Migration `0056_certifications`. Both tables have `org_id`, `community_id`, RLS and `FORCE ROW LEVEL SECURITY`, scoped per transaction (rule 2).
 
 `app.certificate_requests`:
 
@@ -171,7 +171,7 @@ Classification: sacramental certificates and requests for them are religious rec
 
 Grants: `app` gets `SELECT, INSERT, DELETE` on both tables and `UPDATE (status, estimated_days, file_id, updated_at)` on requests. No other column is updatable.
 
-`custom_role_permissions_permission` gains `certifications.manage`. Recovery note in the migration: drop both tables once their rows are deleted (they hold personal data: restore is from backup), restore `app.self_delete_member` from 0052 and `app.purge_deleted_persons` from 0045, re-create the two `app.files` checks without `certificate_pdf` once no such file row remains, and re-create the permission check without `certifications.manage` after deleting custom-role rows that hold it.
+`custom_role_permissions_permission` gains `certifications.manage`. Recovery note in the migration: drop both tables once their rows are deleted (they hold personal data: restore is from backup), restore `app.self_delete_member` from 0052 and `app.purge_deleted_persons` from 0055_family_records_children, re-create the two `app.files` checks without `certificate_pdf` once no such file row remains, and re-create the permission check without `certifications.manage` after deleting custom-role rows that hold it.
 
 ## Rules touched
 

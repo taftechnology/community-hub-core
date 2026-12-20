@@ -7,7 +7,7 @@ import { openField } from "./person.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-export type MinorPersonField = "name" | "dateOfBirth" | "email" | "phone";
+export type MinorPersonField = "name" | "dateOfBirth" | "email" | "phone" | "gender" | "address";
 export type MinorLifeEventField = "type" | "date" | "place" | "notes";
 
 // A child's name is two parts. Either can be null: this reader answers an empty part as null and
@@ -35,6 +35,8 @@ const PERSON_FIELDS: ReadonlySet<string> = new Set<MinorPersonField>([
   "dateOfBirth",
   "email",
   "phone",
+  "gender",
+  "address",
 ]);
 const LIFE_EVENT_FIELDS: ReadonlySet<string> = new Set<MinorLifeEventField>([
   "type",
@@ -49,6 +51,8 @@ const LABEL_FAMILY = "people.family_name";
 const LABEL_DATE_OF_BIRTH = "people.date_of_birth";
 const LABEL_EMAIL = "people.email";
 const LABEL_PHONE = "people.phone";
+const LABEL_GENDER = "people.person_gender";
+const LABEL_ADDRESS = "people.person_address";
 const LABEL_EVENT_TYPE = "people.life_event_type";
 const LABEL_EVENT_DATE = "people.life_event_date";
 const LABEL_EVENT_PLACE = "people.life_event_place";
@@ -72,7 +76,7 @@ export async function openMinorField(
   tx: AppTransaction,
   kms: KmsPort,
   keyArn: string,
-  input: { personId: string; field: "dateOfBirth" | "email" | "phone" },
+  input: { personId: string; field: "dateOfBirth" | "email" | "phone" | "gender" | "address" },
 ): Promise<string | null>;
 export async function openMinorField(
   tx: AppTransaction,
@@ -130,6 +134,8 @@ async function openPersonField(
       date_of_birth: Uint8Array | null;
       email: Uint8Array | null;
       phone: Uint8Array | null;
+      gender: Uint8Array | null;
+      address: Uint8Array | null;
     }[]
   >`
     select
@@ -140,7 +146,9 @@ async function openPersonField(
       family_name_restricted,
       date_of_birth,
       email,
-      phone
+      phone,
+      gender,
+      address
     from app.persons
     where id = ${input.personId}::uuid
       and org_id = current_setting('app.org_id')::uuid
@@ -180,6 +188,10 @@ async function openPersonField(
       return openField(row.email, enc, row.id, row.community_id, LABEL_EMAIL);
     case "phone":
       return openField(row.phone, enc, row.id, row.community_id, LABEL_PHONE);
+    case "gender":
+      return openField(row.gender, enc, row.id, row.community_id, LABEL_GENDER);
+    case "address":
+      return openField(row.address, enc, row.id, row.community_id, LABEL_ADDRESS);
   }
 }
 

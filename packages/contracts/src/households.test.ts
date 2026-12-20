@@ -4,6 +4,8 @@ import {
   addAdultBody,
   addMinorBody,
   createHouseholdBody,
+  deleteMinorBody,
+  deletedChildListItem,
   deletedHouseholdListItem,
   deletedHouseholdsListResponse,
   emergencyContactInput,
@@ -21,19 +23,24 @@ import {
   linkGuardianBody,
   listHouseholdsBody,
   listHouseholdsResponse,
+  minorWriteErrorBody,
   moveAdultBody,
+  moveMinorBody,
   readEmergencyContactsBody,
   readEmergencyContactsResponse,
   readHouseholdBody,
   readHouseholdResponse,
   renameHouseholdBody,
+  restoreMinorBody,
   saveEmergencyContactsBody,
   saveEmergencyContactsResponse,
   unlinkGuardianBody,
+  updateMinorBody,
 } from "./households.js";
 
 const VALID_UUID = "00000000-0000-4000-8000-000000000001";
 const OTHER_UUID = "00000000-0000-4000-8000-000000000002";
+const THIRD_UUID = "00000000-0000-4000-8000-000000000003";
 
 describe("household contract schemas (pin 10)", () => {
   it("parses valid household request bodies", () => {
@@ -857,7 +864,8 @@ describe("household contract schemas (pin 10)", () => {
     expect(householdChildren.safeParse({ childCount: 1.5 }).success).toBe(false);
 
     // The old shape (a list of children with their fields) is refused, and so is any field of a
-    // child: a name, a date of birth, an email, a phone, an age, a version.
+    // child: a name, a date of birth, an email, a phone, an age. A child's version is a field the
+    // read now gives (family records, children), so it is accepted and tested below.
     expect(readHouseholdResponse.safeParse({ ...base, minors: children }).success).toBe(false);
     for (const extra of [
       { givenName: "Zephyrine" },
@@ -868,7 +876,6 @@ describe("household contract schemas (pin 10)", () => {
       { age: 7 },
       { ageBasis: "date_of_birth" },
       { birthdayMd: 505 },
-      { version: 1 },
     ]) {
       expect(
         householdChildren.safeParse({
@@ -1056,6 +1063,213 @@ describe("household contract schemas (pin 10)", () => {
       emergencyContactInput.safeParse({
         name: "Valid Name",
         phone: "",
+      }).success,
+    ).toBe(false);
+  });
+});
+
+describe("child edit, move, delete and restore bodies", () => {
+  const ids = { communitySlug: "parish-au", personId: VALID_UUID, version: 1 };
+  const fullEdit = {
+    ...ids,
+    givenName: "Zephyrine",
+    familyName: "Quillonwick",
+    dateOfBirth: "2018-05-05",
+    gender: "female",
+    address: "1 Quill Lane",
+    email: "a@zephyr.example.test",
+    phone: "61400555301",
+  };
+
+  it("pin 10: the update body is strict, takes one or more fields, and refuses a field that is also cleared", () => {
+    // One field is enough, and so is a clear on its own.
+    expect(updateMinorBody.safeParse({ ...ids, familyName: "Quillonwick" }).success).toBe(true);
+    expect(updateMinorBody.safeParse(fullEdit).success).toBe(true);
+    expect(updateMinorBody.safeParse({ ...ids, clear: ["email", "phone"] }).success).toBe(true);
+    // A field and a clear of a different field together is fine.
+    expect(
+      updateMinorBody.safeParse({ ...ids, email: "a@zephyr.example.test", clear: ["phone"] })
+        .success,
+    ).toBe(true);
+
+    // No field and no clear, or an empty clear, is refused.
+    expect(updateMinorBody.safeParse(ids).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, clear: [] }).success).toBe(false);
+
+    // A field that is also in clear is refused, for each clearable field.
+    expect(
+      updateMinorBody.safeParse({ ...ids, email: "a@zephyr.example.test", clear: ["email"] })
+        .success,
+    ).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, gender: "male", clear: ["gender"] }).success).toBe(
+      false,
+    );
+    expect(
+      updateMinorBody.safeParse({ ...ids, address: "1 Quill Lane", clear: ["address"] }).success,
+    ).toBe(false);
+
+    // Only email, phone, gender and address can be cleared; names and a date of birth cannot.
+    for (const field of ["givenName", "familyName", "dateOfBirth", "birthdayMd", "", "all"]) {
+      expect(updateMinorBody.safeParse({ ...ids, clear: [field] }).success, field).toBe(false);
+    }
+    expect(updateMinorBody.safeParse({ ...ids, clear: ["email", "email"] }).success).toBe(false);
+
+    // The body is strict: a key the server sets itself, or any other key, is refused.
+    for (const extra of [
+      { isMinor: true },
+      { householdId: VALID_UUID },
+      { orgId: VALID_UUID },
+      { communityId: VALID_UUID },
+      { birthdayMd: 505 },
+      { ageBasis: "date_of_birth" },
+      { label: "Quillonwick" },
+    ]) {
+      expect(
+        updateMinorBody.safeParse({ ...fullEdit, ...extra }).success,
+        JSON.stringify(extra),
+      ).toBe(false);
+    }
+  });
+
+  it("pin 10: the update body keeps the add-minor and add-adult limits and the id and version checks", () => {
+    expect(updateMinorBody.safeParse({ ...ids, givenName: "" }).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, familyName: "x".repeat(101) }).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, dateOfBirth: "2018-5-5" }).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, gender: "unknown" }).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, address: "x".repeat(501) }).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, address: "x".repeat(500) }).success).toBe(true);
+    expect(updateMinorBody.safeParse({ ...ids, email: "not-an-email" }).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, phone: "" }).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, personId: "child-1" }).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, version: 0 }).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...ids, version: 1.5 }).success).toBe(false);
+    expect(updateMinorBody.safeParse({ ...fullEdit, version: undefined }).success).toBe(false);
+  });
+
+  it("pin 10: the move body is strict and takes the target family and the guardian", () => {
+    const move = { ...ids, targetHouseholdId: OTHER_UUID, guardianId: THIRD_UUID };
+    expect(moveMinorBody.safeParse(move).success).toBe(true);
+    expect(moveMinorBody.safeParse({ ...move, guardianId: undefined }).success).toBe(false);
+    expect(moveMinorBody.safeParse({ ...move, targetHouseholdId: undefined }).success).toBe(false);
+    expect(moveMinorBody.safeParse({ ...move, targetHouseholdId: "family-2" }).success).toBe(false);
+    expect(moveMinorBody.safeParse({ ...move, householdId: OTHER_UUID }).success).toBe(false);
+    expect(moveMinorBody.safeParse({ ...move, isMinor: true }).success).toBe(false);
+  });
+
+  it("pin 10: the delete and restore bodies take the child and the version, and nothing else", () => {
+    for (const body of [deleteMinorBody, restoreMinorBody]) {
+      expect(body.safeParse(ids).success).toBe(true);
+      expect(body.safeParse({ communitySlug: "parish-au", personId: VALID_UUID }).success).toBe(
+        false,
+      );
+      expect(body.safeParse({ ...ids, version: undefined }).success).toBe(false);
+      expect(body.safeParse({ ...ids, householdId: OTHER_UUID }).success).toBe(false);
+      expect(body.safeParse({ ...ids, label: "Child 1" }).success).toBe(false);
+    }
+  });
+
+  it("the child write error body carries the six codes and nothing else", () => {
+    for (const code of [
+      "same_household",
+      "invalid_guardian",
+      "invalid_date",
+      "label_contains_child_name",
+      "duplicate_contact",
+      "version_conflict",
+    ]) {
+      expect(minorWriteErrorBody.safeParse({ code }).success, code).toBe(true);
+    }
+    expect(minorWriteErrorBody.safeParse({ code: "household_has_children" }).success).toBe(false);
+    expect(minorWriteErrorBody.safeParse({ code: "invalid_input" }).success).toBe(false);
+    expect(minorWriteErrorBody.safeParse({ code: "same_household", message: "x" }).success).toBe(
+      false,
+    );
+  });
+
+  it("pin 11: a deleted child is listed by id, version and dates, and never by a name", () => {
+    const item = {
+      personId: VALID_UUID,
+      version: 3,
+      deletedAt: "2026-12-01T00:00:00Z",
+      purgeAfter: "2026-12-31T00:00:00Z",
+    };
+    expect(deletedChildListItem.safeParse(item).success).toBe(true);
+    for (const extra of [
+      { label: "Child 1" },
+      { givenName: "Zephyrine" },
+      { familyName: "Quillonwick" },
+      { name: "Zephyrine Quillonwick" },
+      { dateOfBirth: "2018-05-05" },
+      { email: "a@zephyr.example.test" },
+      { phone: "61400555301" },
+      { gender: "female" },
+      { address: "1 Quill Lane" },
+    ]) {
+      expect(
+        deletedChildListItem.safeParse({ ...item, ...extra }).success,
+        JSON.stringify(extra),
+      ).toBe(false);
+    }
+    expect(deletedChildListItem.safeParse({ ...item, version: undefined }).success).toBe(false);
+    expect(deletedChildListItem.safeParse({ ...item, purgeAfter: undefined }).success).toBe(false);
+  });
+
+  it("pin 11: the household read lists deleted children by the same fields, and only for an admin", () => {
+    const base = {
+      householdId: VALID_UUID,
+      version: 1,
+      status: "active",
+      label: "Quillonwick",
+      adults: [],
+      minors: { childCount: 0 },
+      guardians: [],
+    };
+    const deleted = {
+      personId: OTHER_UUID,
+      version: 2,
+      deletedAt: "2026-12-01T00:00:00Z",
+      purgeAfter: "2026-12-31T00:00:00Z",
+    };
+    expect(readHouseholdResponse.safeParse(base).success).toBe(true);
+    expect(readHouseholdResponse.safeParse({ ...base, deletedChildren: [] }).success).toBe(true);
+    expect(readHouseholdResponse.safeParse({ ...base, deletedChildren: [deleted] }).success).toBe(
+      true,
+    );
+    expect(
+      readHouseholdResponse.safeParse({
+        ...base,
+        deletedChildren: [{ ...deleted, label: "Child 1" }],
+      }).success,
+    ).toBe(false);
+  });
+
+  it("the household read child entries carry a version, and a child's name is still refused", () => {
+    const base = {
+      householdId: VALID_UUID,
+      version: 1,
+      status: "active",
+      label: "Quillonwick",
+      adults: [],
+      guardians: [],
+    };
+    expect(
+      readHouseholdResponse.safeParse({
+        ...base,
+        minors: {
+          childCount: 1,
+          children: [{ personId: VALID_UUID, label: "Child 1", version: 4 }],
+        },
+      }).success,
+    ).toBe(true);
+    expect(
+      readHouseholdResponse.safeParse({
+        ...base,
+        minors: {
+          childCount: 1,
+          children: [
+            { personId: VALID_UUID, label: "Child 1", version: 4, givenName: "Zephyrine" },
+          ],
+        },
       }).success,
     ).toBe(false);
   });

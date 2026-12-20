@@ -934,7 +934,7 @@ describe("the View contracts for a child's fields", () => {
   const OTHER_UUID = "00000000-0000-4000-8000-000000000002";
   const person = { communitySlug: "parish-au", personId: VALID_UUID };
   const lifeEvent = { ...person, lifeEventId: OTHER_UUID };
-  const PERSON_FIELDS = ["name", "dateOfBirth", "email", "phone"];
+  const PERSON_FIELDS = ["name", "dateOfBirth", "email", "phone", "gender", "address"];
   const EVENT_FIELDS = ["type", "date", "place", "notes"];
 
   it("pin 72: each View body takes only its own fields; the person route refuses notes", () => {

@@ -25,7 +25,10 @@ export type PeopleErrorCode =
   | "sole_guardian"
   | "duplicate_deleted"
   | "household_has_children"
-  | "label_contains_child_name";
+  | "label_contains_child_name"
+  | "same_household"
+  | "duplicate_contact"
+  | "version_conflict";
 
 export class PeopleError extends Error {
   readonly code: PeopleErrorCode;
