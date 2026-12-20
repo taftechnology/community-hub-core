@@ -20,7 +20,7 @@ A request is very often about a child: a parent asks for their child's baptismal
 
 In:
 
-- The `records` feature module named in the architecture's module tree (`modules/features/records`, "records, certificates, certificate requests"), holding for now only two tables, `app.certificate_requests` and `app.certificate_request_keys` (migration 0055).
+- The `records` feature module named in the architecture's module tree (`modules/features/records`, "records, certificates, certificate requests"), holding for now only two tables, `app.certificate_requests` and `app.certificate_request_keys` (migration 0056).
 - The three app calls above on community hosts, at `/api` and `/api/v1`, for a member token bound to that community (ADR 0039, ADR 0041).
 - The staff Certifications screen in the admin app, and its API under `/v1/certifications/`.
 - A new permission, `certifications.manage`, in the custom-role catalogue, and so in the `community_admin`, `org_owner` and `org_admin` bundles, which hold the whole catalogue.
