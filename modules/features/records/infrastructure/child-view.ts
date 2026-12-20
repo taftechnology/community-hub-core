@@ -185,16 +185,23 @@ export async function openPdfIn(
     : [];
   const row = found[0];
   const viewInput = { ...input, field: "documentType" } satisfies ChildViewInput;
-  if (row !== undefined && row.is_child) {
-    // The role first, so a refusal uses up no factor.
+  if (row === undefined) {
+    return { ok: false, refusal: "not_found" };
+  }
+  if (row.is_child) {
+    // The role first, so a refusal uses up no factor. Then a request with no PDF, so that
+    // answer uses up none either.
     if (await refuseUnlessAllowed(tx, deps.access, viewInput)) {
       return { ok: false, refusal: "forbidden" };
+    }
+    if (row.file_id === null) {
+      return { ok: false, refusal: "not_found" };
     }
     if (!(await deps.consumeFreshFactor(tx))) {
       return { ok: false, refusal: "fresh_required" };
     }
   }
-  if (row === undefined || row.file_id === null) {
+  if (row.file_id === null) {
     return { ok: false, refusal: "not_found" };
   }
   const url = await deps.files.openUrl(scope, row.file_id, "inline");

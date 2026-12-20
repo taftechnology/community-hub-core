@@ -228,6 +228,17 @@ describe("opening a request's PDF", () => {
     expect(await auditRows(direct, scope, AUDIT.denied)).toHaveLength(1);
   });
 
+  it("keeps the fresh factor when a child's request has no PDF, and still refuses a non-admin first", async () => {
+    const { scope, childId } = await seed();
+    const noPdf = open(scope, childId);
+    expect(await noPdf.result).toEqual({ ok: false, refusal: "not_found" });
+    expect(noPdf.consumed.count).toBe(0);
+
+    const forbidden = open(scope, childId, { access: deny });
+    expect(await forbidden.result).toEqual({ ok: false, refusal: "forbidden" });
+    expect(forbidden.consumed.count).toBe(0);
+  });
+
   it("answers not found with no PDF, no request, and a bad id", async () => {
     const { scope, adultId } = await seed();
     for (const id of [adultId, randomUUID(), "not-a-uuid"]) {
