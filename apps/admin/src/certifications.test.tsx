@@ -306,6 +306,45 @@ describe("Certifications screen", () => {
       expect(api.count(LIST)).toBe(2);
     });
 
+    it("says when the PDF is already attached to another request", async () => {
+      const row = makeRow();
+      installApi({
+        [LIST]: () => json(200, listBody([row])),
+        [READ]: () => json(200, { id: row.id, documentType: "x", person: "P", purpose: null }),
+        "/v1/files/uploads": () =>
+          json(200, { uploadId: "u1", url: "https://store.example.test/up", fields: {} }),
+        "/v1/files/uploads/complete": () =>
+          json(200, { fileId: "00000000-0000-4000-8000-0000000000f1" }),
+        [ATTACH]: () => json(409, { code: "file_in_use" }),
+      });
+      class FakeXhr {
+        upload: { onprogress: unknown } = { onprogress: null };
+        status = 204;
+        onload: (() => void) | null = null;
+        onerror: (() => void) | null = null;
+        onabort: (() => void) | null = null;
+        open(): void {}
+        send(): void {
+          this.onload?.();
+        }
+        abort(): void {}
+      }
+      vi.stubGlobal("XMLHttpRequest", FakeXhr);
+      renderCertifications();
+      fireEvent.click(await screen.findByRole("button", { name: row.referenceNo }));
+      const sheet = await screen.findByRole("dialog");
+      const file = new File(["%PDF-1.7"], "cert.pdf", { type: "application/pdf" });
+      fireEvent.change(within(sheet).getByLabelText("Certificate PDF"), {
+        target: { files: [file] },
+      });
+      fireEvent.click(within(sheet).getByRole("button", { name: "Upload & Mark Completed" }));
+      await within(sheet).findByText(
+        "This PDF is already attached to another request. Upload the file again for this request.",
+      );
+      const result = await axe.run(sheet, { rules: { "color-contrast": { enabled: false } } });
+      expect(result.violations).toEqual([]);
+    });
+
     it("refuses a file that is not a PDF or is over 10 MB before any request", async () => {
       const row = makeRow();
       const api = installApi({

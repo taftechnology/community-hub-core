@@ -37,6 +37,8 @@ export const CERTIFICATION_MESSAGES = {
   forbidden: "You do not have permission to do that.",
   gone: "This request no longer exists.",
   needsPdf: "Upload the certificate before marking the request Completed.",
+  fileInUse:
+    "This PDF is already attached to another request. Upload the file again for this request.",
 } as const;
 
 /** The words for an answer that was not a success; `fallback` is for any other failure. */
@@ -52,6 +54,9 @@ export function failureText(outcome: Failure, fallback: string): string {
   }
   if (outcome.status === 409 && outcome.error === "needs_pdf") {
     return CERTIFICATION_MESSAGES.needsPdf;
+  }
+  if (outcome.status === 409 && outcome.error === "file_in_use") {
+    return CERTIFICATION_MESSAGES.fileInUse;
   }
   return fallback;
 }
