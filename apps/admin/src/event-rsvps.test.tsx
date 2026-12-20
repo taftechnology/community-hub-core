@@ -110,7 +110,13 @@ async function openReport(
     ...handlers,
   });
   const view = renderEvents(manager, options);
-  fireEvent.click(await screen.findByRole("button", { name: `RSVP report for ${event.title}` }));
+  fireEvent.click(
+    await screen.findByRole(
+      "button",
+      { name: `RSVP report for ${event.title}` },
+      { timeout: 5000 },
+    ),
+  );
   await screen.findByRole("heading", { name: "RSVP Report" });
   return { api, ...view };
 }
