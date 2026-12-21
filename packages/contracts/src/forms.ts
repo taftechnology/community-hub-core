@@ -157,6 +157,58 @@ export const formSubmitResponse = z
   .strict();
 export type FormSubmitResponse = z.infer<typeof formSubmitResponse>;
 
+// ---- Public upload: POST /v1/public/forms/uploads --------------------------------------------
+
+/** The eleven content types a visitor's file may declare. The server checks the bytes, never the name. */
+export const FORM_UPLOAD_CONTENT_TYPES = [
+  "application/pdf",
+  "image/jpeg",
+  "image/png",
+  "image/gif",
+  "image/webp",
+  "application/msword",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+  "application/vnd.ms-excel",
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "text/plain",
+  "text/csv",
+] as const;
+export const FORM_UPLOAD_MAX_BYTES = 10_485_760;
+
+/** No file name is sent at this step: the request names the field and declares a type and a size. */
+export const publicFormUploadRequest = z
+  .object({
+    community: uuid,
+    form: slug,
+    version: z.number().int().positive(),
+    field: uuid,
+    content_type: z.enum(FORM_UPLOAD_CONTENT_TYPES),
+    size: z.number().int().min(1).max(FORM_UPLOAD_MAX_BYTES),
+    turnstile_token: z.string().min(1).max(FORM_TURNSTILE_TOKEN_MAX),
+  })
+  .strict();
+export type PublicFormUploadRequest = z.infer<typeof publicFormUploadRequest>;
+
+/** 200: the single-use token, its expiry, and the presigned POST the browser sends the file to. */
+export const publicFormUploadAnswer = z
+  .object({
+    upload: uuid,
+    expires_at: z.string().datetime(),
+    post: z.object({ url: z.string().url(), fields: z.record(z.string(), z.string()) }).strict(),
+  })
+  .strict();
+
+/** The refusals that carry a body. 404 and 415 are bare and have none. */
+export const publicFormUploadRefusal = z
+  .object({
+    error: z.enum(["invalid", "turnstile_failed", "form_changed", "rate_limited", "unavailable"]),
+    fields: z.array(z.string()).optional(),
+  })
+  .strict();
+
+export const publicFormUploadResponse = z.union([publicFormUploadAnswer, publicFormUploadRefusal]);
+export type PublicFormUploadResponse = z.infer<typeof publicFormUploadResponse>;
+
 // ---- Staff Forms routes: POST /v1/forms/... --------------------------------------------------
 // Camel-case bodies with the community slug (the Events convention). The definition and the
 // settings are objects the forms domain validates in full; this layer only fixes their outer shape,

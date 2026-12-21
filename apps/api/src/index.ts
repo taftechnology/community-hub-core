@@ -92,6 +92,7 @@ import { eventsPublicRoutes, type EventsPublicDeps } from "./events-public-route
 import { createDirectoryReader } from "./app-directory.js";
 import { appDirectoryRoutes, type AppDirectoryRouteDeps } from "./app-directory-routes.js";
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
+import { formsUploadRoutes, type FormsUploadDeps } from "./forms-upload-routes.js";
 import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
 import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
@@ -330,6 +331,7 @@ export type BoundServices = {
   /** What every public write route needs: the secrets, read once, and Cloudflare's check. */
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
   formsPublic: FormsPublicDeps;
+  formsUpload: FormsUploadDeps;
   mobileHomePublic: MobileHomePublicDeps;
   member: MemberRouteDeps;
   /** The mobile compatibility router (ADR 0041). */
@@ -1184,6 +1186,34 @@ export function bindServices(
         },
       }),
     },
+    formsUpload: {
+      checkout: shared.checkout as FormsUploadDeps["checkout"],
+      now: shared.now,
+      apiHostname: env.API_HOSTNAME,
+      log: shared.log,
+      guardLog: (message: string, fields: { errorClass: string }) => {
+        logger.info(message, fields);
+      },
+      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+      verifyTurnstile,
+      // Ships off: with FORM_UPLOADS_ENABLED unset the route answers 503 (spec O1).
+      uploadsEnabled: env.FORM_UPLOADS_ENABLED,
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql: unknown) =>
+              buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+      ports: (sql) => ({
+        submissions: createSubmissionsRepository({
+          sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
+          clock: { now: shared.now },
+        }),
+        limiter: createFormsRateLimiter({
+          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+          now: shared.now,
+        }),
+      }),
+    },
     mobileHomePublic: {
       checkout: shared.checkout as MobileHomePublicDeps["checkout"],
       now: shared.now,
@@ -1473,6 +1503,7 @@ export function buildRoutes(
     ...givingCheckoutRoutes(bound.givingCheckout),
     ...givingWebhookRoutes(bound.givingWebhook),
     ...formsPublicRoutes(bound.formsPublic),
+    ...formsUploadRoutes(bound.formsUpload),
     ...mobileHomePublicRoutes(bound.mobileHomePublic),
     ...memberRoutes(bound.member),
     ...compatAuthRoutes(bound.compat, memberHandlers(bound.member)),

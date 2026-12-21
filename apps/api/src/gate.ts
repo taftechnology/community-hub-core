@@ -51,6 +51,7 @@ const APP_DIRECTORY_PATHS: ReadonlySet<string> = new Set([
 // origins, so they are the only paths whose preflight the gate answers with CORS headers.
 export const PUBLIC_FORMS_SCHEMA = "/v1/public/forms/schema";
 export const PUBLIC_FORMS_SUBMIT = "/v1/public/forms/submissions";
+export const PUBLIC_FORMS_UPLOAD = "/v1/public/forms/uploads";
 export const PUBLIC_EVENT_RSVP = "/v1/public/events/rsvps";
 
 // The Parish Hub app's two reads of a community's home (spec 2026-12-17-mobile-home). Fixed GET
@@ -74,6 +75,7 @@ const MEMBER_PATHS: ReadonlySet<string> = new Set([
 const PUBLIC_SUBMIT_PATHS: ReadonlySet<string> = new Set([
   PUBLIC_FORMS_SCHEMA,
   PUBLIC_FORMS_SUBMIT,
+  PUBLIC_FORMS_UPLOAD,
   PUBLIC_EVENT_RSVP,
 ]);
 

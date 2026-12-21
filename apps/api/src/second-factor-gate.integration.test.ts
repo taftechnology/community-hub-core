@@ -203,6 +203,7 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /v1/public/giving/checkouts/{session_id}",
   "GET /v1/public/forms/schema",
   "POST /v1/public/forms/submissions",
+  "POST /v1/public/forms/uploads",
   "POST /v1/public/events/rsvps",
   // The App Registry's public directory: no sign-in, no personal data (spec 2026-12-16-app-registry).
   "GET /v1/apps/info",

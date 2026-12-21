@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import {
   FORM_FIELD_TYPES,
+  FORM_UPLOAD_CONTENT_TYPES,
+  FORM_UPLOAD_MAX_BYTES,
   formDetailJson,
   formSubmitBody,
   formVisibleWhen,
@@ -9,6 +11,8 @@ import {
   publicFormField,
   publicFormSchema,
   publicFormSchemaQuery,
+  publicFormUploadRequest,
+  publicFormUploadResponse,
 } from "./forms.js";
 
 const community = "00000000-0000-4000-8000-0000000000aa";
@@ -198,5 +202,89 @@ describe("formDetailJson", () => {
     expect(formDetailJson.safeParse({ ...detail, uploads_available: true }).success).toBe(true);
     expect(formDetailJson.safeParse(detail).success).toBe(false);
     expect(formDetailJson.safeParse({ ...detail, uploads_available: "true" }).success).toBe(false);
+  });
+});
+
+// ---- Public upload: POST /v1/public/forms/uploads (FU-30, FU-41 at the schema) ----------------
+
+const uploadBody = {
+  community,
+  form: "contact",
+  version: 3,
+  field: fieldKey,
+  content_type: "application/pdf",
+  size: 1024,
+  turnstile_token: "synthetic-token",
+};
+
+describe("publicFormUploadRequest", () => {
+  it("accepts a well-formed body", () => {
+    expect(publicFormUploadRequest.parse(uploadBody)).toEqual(uploadBody);
+  });
+
+  it("accepts each of the eleven content types and no other", () => {
+    expect(FORM_UPLOAD_CONTENT_TYPES).toHaveLength(11);
+    for (const contentType of FORM_UPLOAD_CONTENT_TYPES) {
+      expect(
+        publicFormUploadRequest.safeParse({ ...uploadBody, content_type: contentType }).success,
+      ).toBe(true);
+    }
+    for (const contentType of [
+      "image/svg+xml",
+      "application/zip",
+      "application/x-rar-compressed",
+      "audio/mpeg",
+      "video/mp4",
+      "",
+    ]) {
+      expect(
+        publicFormUploadRequest.safeParse({ ...uploadBody, content_type: contentType }).success,
+        contentType,
+      ).toBe(false);
+    }
+  });
+
+  it("takes a size from 1 byte to 10 MiB inclusive and refuses 0 and one byte more", () => {
+    expect(publicFormUploadRequest.safeParse({ ...uploadBody, size: 1 }).success).toBe(true);
+    expect(
+      publicFormUploadRequest.safeParse({ ...uploadBody, size: FORM_UPLOAD_MAX_BYTES }).success,
+    ).toBe(true);
+    expect(FORM_UPLOAD_MAX_BYTES).toBe(10_485_760);
+    expect(publicFormUploadRequest.safeParse({ ...uploadBody, size: 0 }).success).toBe(false);
+    expect(
+      publicFormUploadRequest.safeParse({ ...uploadBody, size: FORM_UPLOAD_MAX_BYTES + 1 }).success,
+    ).toBe(false);
+  });
+
+  it("refuses a file name and any other unknown key, and a missing field", () => {
+    expect(publicFormUploadRequest.safeParse({ ...uploadBody, name: "tax.pdf" }).success).toBe(
+      false,
+    );
+    expect(publicFormUploadRequest.safeParse({ ...uploadBody, extra: 1 }).success).toBe(false);
+    const withoutField: Record<string, unknown> = { ...uploadBody };
+    delete withoutField["field"];
+    expect(publicFormUploadRequest.safeParse(withoutField).success).toBe(false);
+  });
+});
+
+describe("publicFormUploadResponse", () => {
+  it("is the answer, or one of the refusals with its code", () => {
+    const answer = {
+      upload: token,
+      expires_at: "2026-12-14T03:00:00.000Z",
+      post: { url: "https://files.example.org/", fields: { key: "k" } },
+    };
+    expect(publicFormUploadResponse.parse(answer)).toEqual(answer);
+    for (const error of [
+      "invalid",
+      "turnstile_failed",
+      "form_changed",
+      "rate_limited",
+      "unavailable",
+    ]) {
+      expect(publicFormUploadResponse.safeParse({ error }).success, error).toBe(true);
+    }
+    expect(publicFormUploadResponse.safeParse({ error: "other" }).success).toBe(false);
+    expect(publicFormUploadResponse.safeParse({ ...answer, extra: 1 }).success).toBe(false);
   });
 });

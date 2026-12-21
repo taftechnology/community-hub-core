@@ -1,5 +1,10 @@
 import type { FilesService } from "@community-hub/files";
-import type { FormFilesPort } from "@community-hub/forms";
+import {
+  createFormFiles,
+  type FormClock,
+  type FormFiles,
+  type FormFilesPort,
+} from "@community-hub/forms";
 
 /**
  * The forms module's view of core/files, over the files service. The forms module imports nothing
@@ -20,4 +25,16 @@ export function createFormFilesPort(files: FilesService): FormFilesPort {
     purgeDiscarded: (scope, fileIds) =>
       files.purgeDiscarded({ orgId: scope.orgId, communityId: scope.communityId }, fileIds),
   };
+}
+
+/**
+ * The forms file work over one connection, with its port built here. The upload route calls this
+ * rather than building the port itself, so the one builder stays in this file.
+ */
+export function createFormFilesFor(
+  sql: Parameters<typeof createFormFiles>[0]["sql"],
+  files: FilesService,
+  clock: FormClock,
+): FormFiles {
+  return createFormFiles({ sql, port: createFormFilesPort(files), clock });
 }
