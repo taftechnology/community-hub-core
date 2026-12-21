@@ -500,7 +500,20 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
             ? {}
             : { expectedRowVersion: body.expectedRowVersion }),
         },
-        { onCommitting: (tx, made) => record(tx, userId, STATUS_CHANGED, [made.id]) },
+        {
+          onCommitting: async (tx, made) => {
+            // A form cannot be switched on with a file field that cannot be uploaded to (A14). Inside the
+            // status transaction: a throw here rolls the status change back, so the form stays as it was.
+            if (
+              made.status === "active" &&
+              deps.uploadsEnabled !== true &&
+              holdsFileField(made.published?.definition.fields)
+            ) {
+              throw new FormsError("uploads_unavailable");
+            }
+            await record(tx, userId, STATUS_CHANGED, [made.id]);
+          },
+        },
       );
       return answer(detailBody(detail, await ports.recipients.read(scope, detail.id)));
     });

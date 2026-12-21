@@ -1520,3 +1520,30 @@ describe("api boot wiring of ADMIN_ORIGIN without billing secret", () => {
     expect(await checkoutRes.text()).toBe("");
   });
 });
+
+describe("api boot wiring of the form uploads flag", () => {
+  const keyArn = `arn:aws:kms:ap-southeast-2:123456789012:key/mrk-${"ab".repeat(16)}`;
+
+  it("FU-23 production wiring passes the uploads flag to the forms routes", () => {
+    const unset = readServiceEnv({ ...source(), ENVELOPE_KEY_ARN: keyArn }, pem);
+    expect(unset.ok).toBe(true);
+    if (!unset.ok) {
+      throw new Error("expected readServiceEnv to accept env without FORM_UPLOADS_ENABLED");
+    }
+    expect(bindServices(unset.env, pem).forms.uploadsEnabled).toBe(false);
+    const formRead = productionRoutes(unset.env, pem).find(
+      (r) => r.method === "POST" && r.pattern === "/v1/forms/get",
+    );
+    expect(formRead).toBeDefined();
+
+    const set = readServiceEnv(
+      { ...source(), ENVELOPE_KEY_ARN: keyArn, FORM_UPLOADS_ENABLED: "true" },
+      pem,
+    );
+    expect(set.ok).toBe(true);
+    if (!set.ok) {
+      throw new Error("expected readServiceEnv to accept FORM_UPLOADS_ENABLED=true");
+    }
+    expect(bindServices(set.env, pem).forms.uploadsEnabled).toBe(true);
+  });
+});

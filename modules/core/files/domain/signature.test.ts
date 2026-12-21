@@ -330,7 +330,7 @@ describe("FU-42 Office packages: the central directory and macro indicators", ()
   });
 
   it("FU-42 an entry name with a NUL or control character anywhere is refused", () => {
-    const names = ["word/vbaProject.bin\0x", "word/a\tb.xml", "word/a\x7Fb.xml"];
+    const names = ["word/vbaProject.bin\0x", "word/a\tb.xml", "word/a\x1Fb.xml", "word/a\x7Fb.xml"];
     for (const name of names) {
       const docx = buildZip(ENTRIES([{ name }]));
       const xlsx = buildZip([

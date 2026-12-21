@@ -1067,6 +1067,145 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
     }
   });
 
+  it("FU-16 publish refuses a file field inside a section while uploads are off", async () => {
+    const { a } = world;
+    const created = await createForm(a.owner.accessToken, a.slug);
+    const field = { key: newId(), type: "file", label: "Sentinel Upload" };
+    const section = { key: newId(), type: "section", label: "Sentinel Section", fields: [field] };
+    const saved = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+        title: created.title,
+        definition: definitionOf([section]),
+      },
+      a.owner.accessToken,
+    );
+    expect(saved.status, saved.text).toBe(200);
+    const draft = formDetailJson.parse(json(saved));
+    const publish = await post(
+      `${BASE}/publish`,
+      { communitySlug: a.slug, formId: created.id, expectedRowVersion: draft.rowVersion },
+      a.owner.accessToken,
+    );
+    expect(publish.status, publish.text).toBe(422);
+    expect(json<{ error: string }>(publish)).toEqual({ error: "uploads_unavailable" });
+    expect(publish.text).not.toContain("Sentinel Upload");
+    const after = await post(
+      `${BASE}/get`,
+      { communitySlug: a.slug, formId: created.id },
+      a.owner.accessToken,
+    );
+    expect(formDetailJson.parse(json(after)).status).toBe("draft");
+  });
+
+  it("FU-16 setting a form with a file field active while uploads are off is 422 uploads_unavailable", async () => {
+    const { a } = world;
+    const created = await createForm(a.owner.accessToken, a.slug);
+    const field = { key: newId(), type: "file", label: "Sentinel Upload" };
+    const saved = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+        title: created.title,
+        definition: definitionOf([field]),
+      },
+      a.owner.accessToken,
+    );
+    expect(saved.status, saved.text).toBe(200);
+    const draft = formDetailJson.parse(json(saved));
+    const move = (action: string): Promise<Answer> =>
+      post(
+        `${BASE}/set-status`,
+        { communitySlug: a.slug, formId: created.id, action },
+        a.owner.accessToken,
+      );
+
+    uploadsOn = true;
+    try {
+      await publishForm(a.owner.accessToken, a.slug, draft);
+    } finally {
+      uploadsOn = false;
+    }
+    expect(formDetailJson.parse(json(await move("deactivate"))).status).toBe("inactive");
+
+    const refused = await move("activate");
+    expect(refused.status, refused.text).toBe(422);
+    expect(json<{ error: string }>(refused)).toEqual({ error: "uploads_unavailable" });
+    expect(refused.text).not.toContain("Sentinel Upload");
+    const after = await post(
+      `${BASE}/get`,
+      { communitySlug: a.slug, formId: created.id },
+      a.owner.accessToken,
+    );
+    expect(formDetailJson.parse(json(after)).status).toBe("inactive");
+  });
+
+  it("FU-16 a form with a file field can be set active once the flag is on, and a form with no file field always can", async () => {
+    const { a } = world;
+    const withFile = await createForm(a.owner.accessToken, a.slug);
+    const field = { key: newId(), type: "file", label: "Sentinel Upload" };
+    const saved = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: withFile.id,
+        expectedRowVersion: withFile.rowVersion,
+        title: withFile.title,
+        definition: definitionOf([field]),
+      },
+      a.owner.accessToken,
+    );
+    expect(saved.status, saved.text).toBe(200);
+    uploadsOn = true;
+    try {
+      const live = await publishForm(
+        a.owner.accessToken,
+        a.slug,
+        formDetailJson.parse(json(saved)),
+      );
+      expect(live.status).toBe("active");
+      const off = await post(
+        `${BASE}/set-status`,
+        { communitySlug: a.slug, formId: withFile.id, action: "deactivate" },
+        a.owner.accessToken,
+      );
+      expect(formDetailJson.parse(json(off)).status).toBe("inactive");
+      const on = await post(
+        `${BASE}/set-status`,
+        { communitySlug: a.slug, formId: withFile.id, action: "activate" },
+        a.owner.accessToken,
+      );
+      expect(on.status, on.text).toBe(200);
+      expect(formDetailJson.parse(json(on)).status).toBe("active");
+    } finally {
+      uploadsOn = false;
+    }
+
+    const plain = await publishForm(
+      a.owner.accessToken,
+      a.slug,
+      await createForm(a.owner.accessToken, a.slug),
+    );
+    const stopped = await post(
+      `${BASE}/set-status`,
+      { communitySlug: a.slug, formId: plain.id, action: "deactivate" },
+      a.owner.accessToken,
+    );
+    expect(formDetailJson.parse(json(stopped)).status).toBe("inactive");
+    const restarted = await post(
+      `${BASE}/set-status`,
+      { communitySlug: a.slug, formId: plain.id, action: "activate" },
+      a.owner.accessToken,
+    );
+    expect(restarted.status, restarted.text).toBe(200);
+    expect(formDetailJson.parse(json(restarted)).status).toBe("active");
+  });
+
   // ---- behaviour ------------------------------------------------------------------------------
 
   it("publish makes the form active and retires the previous version; a stale row version is 409", async () => {
