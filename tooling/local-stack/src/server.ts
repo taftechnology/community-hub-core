@@ -21,7 +21,7 @@ import {
   type ServiceEnv,
 } from "@community-hub/api/local-seams";
 
-import { startBucketStandIn } from "./bucket-stand-in.js";
+import { startBucketStandIn, type BucketStandIn } from "./bucket-stand-in.js";
 import type { RehearsalCerts } from "./certs.js";
 import { assertPortFree, type LocalPostgres } from "./compose.js";
 import { LocalStackError } from "./errors.js";
@@ -152,7 +152,15 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     TURNSTILE_SECRET: `local-${randomBytes(16).toString("hex")}`,
     PUBLIC_RATE_LIMIT_KEY: new Uint8Array(randomBytes(32)),
     FORM_MAIL_ENABLED: false,
-    FORM_UPLOADS_ENABLED: false,
+    // Uploads are on locally so that the stand-in is reached (Gate B). The bucket names and the
+    // distribution id are synthetic and never resolve; the object store is the stand-in, not S3.
+    FORM_UPLOADS_ENABLED: true,
+    FILES: {
+      bucket: "local-private-files",
+      publicBucket: "local-public-files",
+      publicBaseUrl: "https://files.invalid",
+      distributionId: "ELOCALSTANDIN01",
+    },
   };
   return { env, hostnames };
 }
@@ -184,6 +192,8 @@ export type LocalStack = {
   openSql<R extends Role>(role: R): RoleSql[R];
   api: { host: string; port: number };
   proxy: RunningProxy;
+  /** The loopback bucket stand-in: the object store the API's files service writes to. Closed by `stop`. */
+  bucket: BucketStandIn;
   /** Stops the proxy, the API, the fake Stripe and the pools. Safe to call twice. */
   stop(): Promise<void>;
 };
@@ -360,6 +370,7 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
       openSql,
       api: { host: address.address, port: address.port },
       proxy,
+      bucket,
       stop,
     };
   } catch (error) {

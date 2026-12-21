@@ -72,6 +72,17 @@ describe("the stack refuses names that are not .localhost", () => {
     expect(env.BILLING_SECRET_ARN).toMatch(/:000000000000:secret:.+-billing-[A-Za-z0-9]{6}$/);
   });
 
+  it("turns on the files service and uploads, with synthetic bucket names, so the stand-in is reached", () => {
+    const { env } = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
+    expect(env.FORM_UPLOADS_ENABLED).toBe(true);
+    expect(env.FILES).toEqual({
+      bucket: "local-private-files",
+      publicBucket: "local-public-files",
+      publicBaseUrl: "https://files.invalid",
+      distributionId: "ELOCALSTANDIN01",
+    });
+  });
+
   it("gives the public routes a limiter key of 32 bytes, a secret and the mail switch off", () => {
     const { env } = buildLocalEnv({ postgresPort: POSTGRES_PORT, database: "hub", passwords });
     expect(env.PUBLIC_RATE_LIMIT_KEY).toHaveLength(32);
@@ -195,6 +206,21 @@ describe.skipIf(!docker || !hasOpenssl())("the local stack (docker)", () => {
     expect(stack.api.host).toBe("127.0.0.1");
     expect(stack.proxy.host).toBe("127.0.0.1");
     expect(stack.env.COMMUNITY_HUB_ENVIRONMENT).toBe("staging");
+  });
+
+  it("gives the running stack's files service a presigned POST on the loopback stand-in", async () => {
+    expect(stack.env.FORM_UPLOADS_ENABLED).toBe(true);
+    expect(stack.env.FILES?.bucket).toBe("local-private-files");
+    const key = "uploads/fu-local-stand-in-check";
+    const post = await stack.bucket.store.presignPost({
+      key,
+      contentType: "application/pdf",
+      minBytes: 1,
+      maxBytes: 1024,
+      expiresSeconds: 300,
+    });
+    expect(new URL(post.url).origin).toBe(stack.bucket.origin);
+    expect(new URL(post.url).hostname).toBe("127.0.0.1");
   });
 
   it("serves nothing at the ops hostname's root when no ops build is given", async () => {

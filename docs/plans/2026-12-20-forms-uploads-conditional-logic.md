@@ -26,6 +26,7 @@ Sensitive: **yes** (AGENTS.md §2: tenancy through a signed-out public write and
 - A15 (2026-12-21, Task 12): the mobile-home migration test expects files_purpose_content_type for a gif mobile_home_picture after 0057 widened files_content_type, and checks an unlisted type against files_content_type.
 - A16 (2026-12-21, Tasks 12-13 review): tests for the release bound (exactly 50 a request), the upload route's createUpload sweep: false, a file field inside a section at the upload step, the expires_at <= now cutoff, skip locked on the release select, CORS on the 409 answer, the missing-files check, and a privileged-connection test that the release and cap statements carry their own organisation and community predicates.
 - A17 (2026-12-21, Task 14): the stand-in reuses the files module's FakeObjectStore through one re-export in apps/api/src/local-seams.ts (the local composition root), so tooling/local-stack gains no dependency; it is started inside startLocalStack.
+- A17b (2026-12-21, Task 14): the local stack's env sets the files variables and FORM_UPLOADS_ENABLED so the stand-in is reached in a local run (Gate B).
 
 ## Shape
 
