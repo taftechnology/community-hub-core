@@ -46,6 +46,13 @@ describe("forms boundaries", () => {
     expect(hits).toEqual([]);
   });
 
+  it("FU-80 imports no core.files internal: files are reached through the forms port only", () => {
+    const hits = typescriptFiles(MODULE).filter((file) =>
+      importsOf(file).some((name) => name.startsWith("@community-hub/" + "files")),
+    );
+    expect(hits).toEqual([]);
+  });
+
   it("reaches no other module's internals by a relative path", () => {
     const hits = typescriptFiles(MODULE).filter((file) =>
       importsOf(file).some((name) => name.startsWith("../../") && name.includes("modules")),

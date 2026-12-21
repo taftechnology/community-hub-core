@@ -461,3 +461,172 @@ describe("forms tables", () => {
     await limit(Buffer.alloc(32, 1), 1);
   });
 });
+
+async function insertAttachment(scope: Scope): Promise<string> {
+  const id = newId();
+  await withAppTransaction(appSql, scope, async (tx) => {
+    await tx`
+      insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, object_key, created_by, created_at, updated_at)
+      values (${scope.orgId}, ${scope.communityId}, ${id}, 'form_attachment', 'application/pdf', 10, 'pending', ${`k-${id}`}, null, now(), now())
+    `;
+  });
+  return id;
+}
+
+type LinkOpts = {
+  fieldKey?: string;
+  submissionId?: string | null;
+  claimed?: boolean;
+};
+
+async function insertLink(
+  scope: Scope,
+  formId: string,
+  versionId: string,
+  fileId: string,
+  opts: LinkOpts = {},
+): Promise<string> {
+  const id = newId();
+  const claimedAt = opts.claimed === true ? new Date() : null;
+  await withAppTransaction(appSql, scope, async (tx) => {
+    await tx`
+      insert into app.form_submission_files
+        (org_id, community_id, id, form_id, version_id, field_key, file_id, submission_id,
+         created_at, expires_at, claimed_at)
+      values
+        (${scope.orgId}, ${scope.communityId}, ${id}, ${formId}, ${versionId},
+         ${opts.fieldKey ?? newId()}, ${fileId}, ${opts.submissionId ?? null},
+         now(), now() + interval '1 hour', ${claimedAt})
+    `;
+  });
+  return id;
+}
+
+describe("form_submission_files (the upload token and link table)", () => {
+  it("FU-59 has RLS and FORCE RLS on the link table", async () => {
+    const rows = await direct<
+      { relname: string; relrowsecurity: boolean; relforcerowsecurity: boolean }[]
+    >`
+      select c.relname, c.relrowsecurity, c.relforcerowsecurity
+      from pg_class c join pg_namespace n on n.oid = c.relnamespace
+      where n.nspname = 'app' and c.relname = 'form_submission_files'
+    `;
+    expect(rows).toEqual([
+      { relname: "form_submission_files", relrowsecurity: true, relforcerowsecurity: true },
+    ]);
+  });
+
+  it("FU-82 the set-null foreign key names exactly submission_id in its column list", async () => {
+    const rows = await direct<{ confdeltype: string; cols: string[] }[]>`
+      select c.confdeltype, array_agg(a.attname::text order by a.attname) as cols
+      from pg_constraint c
+      cross join lateral unnest(c.confdelsetcols) as k(attnum)
+      join pg_attribute a on a.attrelid = c.conrelid and a.attnum = k.attnum
+      where c.conname = 'form_submission_files_submission_fk'
+      group by c.confdeltype
+    `;
+    expect(rows).toEqual([{ confdeltype: "n", cols: ["submission_id"] }]);
+  });
+
+  it("FU-82 deleting a submission keeps its claimed link row and nulls only submission_id", async () => {
+    const scope = await makeScope();
+    const { formId, versionId } = await seedForm(scope);
+    const submissionId = await insertSubmission(scope, formId, versionId);
+    const fileId = await insertAttachment(scope);
+    const linkId = await insertLink(scope, formId, versionId, fileId, {
+      submissionId,
+      claimed: true,
+    });
+    await withAppTransaction(appSql, scope, async (tx) => {
+      await tx`delete from app.form_submissions where id = ${submissionId}`;
+    });
+    const rows = await withAppTransaction(
+      appSql,
+      scope,
+      (tx) =>
+        tx<
+          {
+            org_id: string;
+            community_id: string;
+            submission_id: string | null;
+            claimed_at: Date | null;
+          }[]
+        >`select org_id, community_id, submission_id, claimed_at from app.form_submission_files where id = ${linkId}`,
+    );
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({
+      org_id: scope.orgId,
+      community_id: scope.communityId,
+      submission_id: null,
+    });
+    expect(rows[0]!.claimed_at).toBeInstanceOf(Date);
+  });
+
+  it("removes a link row when its file is deleted (cascade)", async () => {
+    const scope = await makeScope();
+    const { formId, versionId } = await seedForm(scope);
+    const fileId = await insertAttachment(scope);
+    const linkId = await insertLink(scope, formId, versionId, fileId);
+    const linkRows = () =>
+      withAppTransaction(
+        appSql,
+        scope,
+        (tx) => tx`select 1 from app.form_submission_files where id = ${linkId}`,
+      );
+    expect(await linkRows()).toHaveLength(1);
+    await withAppTransaction(appSql, scope, async (tx) => {
+      await tx`delete from app.files where id = ${fileId}`;
+    });
+    expect(await linkRows()).toHaveLength(0);
+  });
+
+  it("refuses a second link for one file, and a second claimed link for one field of one submission", async () => {
+    const scope = await makeScope();
+    const { formId, versionId } = await seedForm(scope);
+    const submissionId = await insertSubmission(scope, formId, versionId);
+    const fileA = await insertAttachment(scope);
+    const fileB = await insertAttachment(scope);
+    const field = newId();
+    await insertLink(scope, formId, versionId, fileA, {
+      submissionId,
+      fieldKey: field,
+      claimed: true,
+    });
+    await expect(
+      insertLink(scope, formId, versionId, fileA, { fieldKey: newId() }),
+    ).rejects.toMatchObject({ code: "23505" });
+    await expect(
+      insertLink(scope, formId, versionId, fileB, {
+        submissionId,
+        fieldKey: field,
+        claimed: true,
+      }),
+    ).rejects.toMatchObject({ code: "23505" });
+  });
+
+  it("allows unclaimed rows to share a field key, and refuses a submission without a claim time", async () => {
+    const scope = await makeScope();
+    const { formId, versionId } = await seedForm(scope);
+    const submissionId = await insertSubmission(scope, formId, versionId);
+    const field = newId();
+    await insertLink(scope, formId, versionId, await insertAttachment(scope), { fieldKey: field });
+    await insertLink(scope, formId, versionId, await insertAttachment(scope), { fieldKey: field });
+    await expect(
+      insertLink(scope, formId, versionId, await insertAttachment(scope), {
+        submissionId,
+        fieldKey: newId(),
+        claimed: false,
+      }),
+    ).rejects.toMatchObject({ code: "23514" });
+  });
+
+  it("refuses a link that names another community's file", async () => {
+    const first = await makeScope();
+    const sibling = await makeCommunity(first.orgId);
+    const { formId, versionId } = await seedForm(sibling);
+    const foreignFile = await insertAttachment(first);
+    await expect(insertLink(sibling, formId, versionId, foreignFile)).rejects.toMatchObject({
+      code: "23503",
+    });
+  });
+});

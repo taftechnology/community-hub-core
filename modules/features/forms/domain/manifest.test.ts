@@ -81,13 +81,31 @@ const CLASSES: Record<string, Record<string, string>> = {
     window_start: "internal",
     count: "internal",
   },
+  form_submission_files: {
+    org_id: "internal",
+    community_id: "internal",
+    id: "internal",
+    form_id: "internal",
+    version_id: "internal",
+    field_key: "internal",
+    file_id: "internal",
+    submission_id: "internal",
+    created_at: "internal",
+    expires_at: "internal",
+    claimed_at: "internal",
+  },
 };
 
 describe("forms manifest", () => {
   it("declares the module, its permissions and the module.forms feature", () => {
     expect(formsModule.key).toBe("forms");
     expect(formsModule.version).toBe(1);
-    expect(formsModule.requires).toEqual(["core.usage", "core.people", "core.access"]);
+    expect(formsModule.requires).toEqual([
+      "core.usage",
+      "core.people",
+      "core.access",
+      "core.files",
+    ]);
     expect(formsModule.features).toEqual(["module.forms"]);
     expect(formsModule.permissions).toEqual(["forms.manage", "enquiries.view", "enquiries.export"]);
     expect(formsModule.publishes).toEqual([]);
@@ -103,6 +121,19 @@ describe("forms manifest", () => {
       }
     }
     expect(formsModule.dataClasses).toEqual(expected);
+  });
+
+  it("FU-81 lists every new link-table column, eleven in all, each internal", () => {
+    const link = Object.entries(formsModule.dataClasses ?? {})
+      .filter(([key]) => key.startsWith("form_submission_files."))
+      .map(([key, value]) => [key.slice("form_submission_files.".length), value]);
+    expect(link).toHaveLength(11);
+    expect(link.every(([, value]) => value === "internal")).toBe(true);
+  });
+
+  it("FU-80 requires core.files as a manifest declaration only", () => {
+    expect(formsModule.requires).toContain("core.files");
+    expect(formsModule.ports).toEqual([]);
   });
 
   it("keeps sealed answers and blind indexes as the only sensitive columns", () => {

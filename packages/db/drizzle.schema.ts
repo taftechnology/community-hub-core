@@ -145,12 +145,13 @@ export const givingReceipts = givingRows.givingReceipts;
 export const givingSettings = givingRows.givingSettings;
 export const givingRateLimits = givingRows.givingRateLimits;
 
-const formsRows = formsTables(appNamespace, { persons });
+const formsRows = formsTables(appNamespace, { persons, files });
 
 export const forms = formsRows.forms;
 export const formVersions = formsRows.formVersions;
 export const formSubmissions = formsRows.formSubmissions;
 export const formSubmissionKeys = formsRows.formSubmissionKeys;
+export const formSubmissionFiles = formsRows.formSubmissionFiles;
 export const formRecipients = formsRows.formRecipients;
 export const publicSiteOrigins = formsRows.publicSiteOrigins;
 export const publicRateLimits = formsRows.publicRateLimits;

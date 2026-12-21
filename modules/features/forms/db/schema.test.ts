@@ -28,7 +28,12 @@ function tables() {
     orgId: uuid("org_id"),
     id: uuid("id"),
   });
-  return formsTables(app, { persons });
+  const files = app.table("files", {
+    orgId: uuid("org_id"),
+    communityId: uuid("community_id"),
+    id: uuid("id"),
+  });
+  return formsTables(app, { persons, files });
 }
 
 describe("forms schema", () => {
@@ -42,8 +47,11 @@ describe("forms schema", () => {
       form_recipients: Object.values(getTableColumns(t.formRecipients)).map((c) => c.name),
       public_site_origins: Object.values(getTableColumns(t.publicSiteOrigins)).map((c) => c.name),
       public_rate_limits: Object.values(getTableColumns(t.publicRateLimits)).map((c) => c.name),
+      form_submission_files: Object.values(getTableColumns(t.formSubmissionFiles)).map(
+        (c) => c.name,
+      ),
     };
-    expect(Object.keys(byName).sort()).toEqual([...APP_TABLES].sort());
+    expect(Object.keys(byName).sort()).toEqual([...APP_TABLES, "form_submission_files"].sort());
     for (const [table, columns] of Object.entries(byName)) {
       expect(columns, table).toContain("org_id");
       expect(columns, table).toContain("community_id");
@@ -60,11 +68,30 @@ describe("forms schema", () => {
       ["form_recipients", t.formRecipients],
       ["public_site_origins", t.publicSiteOrigins],
       ["public_rate_limits", t.publicRateLimits],
+      ["form_submission_files", t.formSubmissionFiles],
     ] as const;
     const declared = all.flatMap(([name, table]) =>
       Object.values(getTableColumns(table)).map((c) => `${name}.${c.name}`),
     );
     expect(Object.keys(formsModule.dataClasses ?? {}).sort()).toEqual(declared.sort());
+  });
+
+  it("declares the link table's eleven columns in the spec's order", () => {
+    expect(Object.values(getTableColumns(tables().formSubmissionFiles)).map((c) => c.name)).toEqual(
+      [
+        "org_id",
+        "community_id",
+        "id",
+        "form_id",
+        "version_id",
+        "field_key",
+        "file_id",
+        "submission_id",
+        "created_at",
+        "expires_at",
+        "claimed_at",
+      ],
+    );
   });
 
   it("has no db value import in the schema source", () => {
