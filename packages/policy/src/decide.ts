@@ -25,6 +25,7 @@ const CATALOGUE = [
   "enquiries.view",
   "enquiries.export",
   "settings.manage",
+  "certifications.manage",
 ] as const;
 
 const BILLING = ["billing.view", "billing.manage"] as const;

@@ -607,6 +607,21 @@ describe("the Community Admin's View of one child field", () => {
         ).rejects.toMatchObject({ code: "not_found" });
       }
       expect(await auditRows(tx, VIEWED)).toEqual([]);
+      // ADR 0017: each refusal, finish included, left one ids-only denial row of the same shape.
+      const row = (purpose: string, targetIds: string[]) => ({
+        action: DENIED,
+        purpose,
+        actor_kind: "user",
+        actor_id: admin,
+        target_ids: targetIds,
+      });
+      expect(await auditRows(tx, DENIED)).toEqual(
+        [sameOrganisation, otherOrganisation].flatMap((stranger) => [
+          row("people.minor_view.name", [stranger.childOneId]),
+          row("people.minor_view.life_event_place", [stranger.childOneId, stranger.eventOneId]),
+          row("people.minor_view.name", [stranger.childOneId]),
+        ]),
+      );
     });
   });
 
@@ -637,6 +652,16 @@ describe("the Community Admin's View of one child field", () => {
         }),
       ).rejects.toMatchObject({ code: "not_found" });
       expect(await auditRows(tx, VIEWED)).toEqual([]);
+      // ADR 0017: the refusal left one ids-only denial row, with no flag that the child is hidden.
+      expect(await auditRows(tx, DENIED)).toEqual([
+        {
+          action: DENIED,
+          purpose: "people.minor_view.name",
+          actor_kind: "user",
+          actor_id: parish.owner,
+          target_ids: [parish.childOneId],
+        },
+      ]);
     });
   });
 

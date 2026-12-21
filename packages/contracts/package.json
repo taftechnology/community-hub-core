@@ -75,6 +75,10 @@
       "types": "./dist/giving.d.ts",
       "import": "./dist/giving.js"
     },
+    "./certifications": {
+      "types": "./dist/certifications.d.ts",
+      "import": "./dist/certifications.js"
+    },
     "./forms": {
       "types": "./dist/forms.d.ts",
       "import": "./dist/forms.js"

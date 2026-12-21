@@ -75,7 +75,15 @@ describe("the forms child View import boundary", () => {
     const names = /\b(openChildField|prepareChildView|finishChildView)\b/;
     const offenders = SOURCES.filter((file) => names.test(file.text)).map((file) => file.path);
     expect(offenders.sort()).toEqual(
-      [ROUTE_FILE, CHILD_VIEW, "modules/features/forms/child-view/index.ts"].sort(),
+      [
+        ROUTE_FILE,
+        CHILD_VIEW,
+        "modules/features/forms/child-view/index.ts",
+        // The certificate requests' own View (ADR 0042), pinned by its own boundary test.
+        "apps/api/src/certifications-child-view-routes.ts",
+        "modules/features/records/child-view/index.ts",
+        "modules/features/records/infrastructure/child-view.ts",
+      ].sort(),
     );
   });
 
@@ -88,6 +96,10 @@ describe("the forms child View import boundary", () => {
         "modules/core/people/infrastructure/community-key-session.ts",
         "modules/features/forms/infrastructure/ports.ts",
         CHILD_VIEW,
+        // The certificate requests keep their own key the same way (ADR 0042): the port, the one
+        // file that opens it, and nothing else, pinned by the records boundary test.
+        "modules/features/records/infrastructure/child-details.ts",
+        "modules/features/records/infrastructure/ports.ts",
       ].sort(),
     );
   });
@@ -105,5 +117,20 @@ describe("the forms child View import boundary", () => {
         (file.text.includes("child_answers") || file.text.includes("form_submission_keys")),
     ).map((file) => file.path);
     expect(touching).toEqual([]);
+  });
+
+  it("pin: only the certificate View route file imports @community-hub/records/child-view", () => {
+    const importers = SOURCES.filter((file) =>
+      file.text.includes("@community-hub/records/child-view"),
+    );
+    expect(importers.map((file) => file.path)).toEqual([
+      "apps/api/src/certifications-child-view-routes.ts",
+    ]);
+  });
+
+  it("pin: the records public entry exports none of the View functions", () => {
+    const entry = SOURCES.find((file) => file.path === "modules/features/records/public/index.ts")!;
+    expect(entry.text).not.toMatch(/child-view|openChildField|prepareChildView|openPdfIn/);
+    expect(entry.text).not.toContain("openUnderSubmissionKey");
   });
 });

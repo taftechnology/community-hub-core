@@ -71,6 +71,8 @@ import { givingCampaignRoutes } from "./giving-campaign-routes.js";
 import { givingDonationRoutes } from "./giving-donation-routes.js";
 import { givingSettingsRoutes } from "./giving-settings-routes.js";
 import { bulletinRoutes } from "./bulletin-routes.js";
+import { certificationsRoutes } from "./certifications-routes.js";
+import { createRecordsSealer } from "./records-sealer.js";
 import { communityInfoRoutes } from "./community-info-routes.js";
 import { mobileHomeRoutes } from "./mobile-home-routes.js";
 import { filesRoutes } from "./files-routes.js";
@@ -141,6 +143,14 @@ const BULLETIN_WRITE_ROUTE_KEYS = [
   "POST /v1/engagement/bulletins/set-status",
   "POST /v1/engagement/bulletins/duplicate",
   "POST /v1/engagement/bulletins/delete",
+];
+
+// The certification write routes sweep the file store after the guard, so they are exercised up to
+// the guard here and end to end in certifications-routes.integration.test.ts.
+const CERTIFICATION_WRITE_ROUTE_KEYS = [
+  "POST /v1/certifications/status",
+  "POST /v1/certifications/attach",
+  "POST /v1/certifications/delete",
 ];
 
 // The two settings routes below call GivingJar after the guard, and no test here may reach it.
@@ -2959,6 +2969,19 @@ describe("billing guard against a real database", () => {
           throw new Error("no S3 in this test");
         },
       }),
+      ...certificationsRoutes({
+        checkout,
+        kms,
+        keyArn: KEY_ARN,
+        now: () => now,
+        apiHostname: API_HOSTNAME,
+        log: () => undefined,
+        guardLog: () => undefined,
+        sealer: createRecordsSealer({ kms: () => kms, keyArn: KEY_ARN }),
+        files: () => {
+          throw new Error("no S3 in this test");
+        },
+      }),
       ...communityInfoRoutes({
         checkout,
         kms,
@@ -3168,6 +3191,7 @@ describe("billing guard against a real database", () => {
         .map((r) => `${r.method} ${r.pattern}`)
         .filter((key) => !FILES_ROUTE_KEYS.includes(key))
         .filter((key) => !BULLETIN_WRITE_ROUTE_KEYS.includes(key))
+        .filter((key) => !CERTIFICATION_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !COMMUNITY_INFO_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !MOBILE_HOME_WRITE_ROUTE_KEYS.includes(key))
         .filter((key) => !GIVING_PROVIDER_WRITE_ROUTE_KEYS.includes(key))
@@ -3394,6 +3418,33 @@ describe("billing guard against a real database", () => {
       },
       "/v1/engagement/bulletins/duplicate": { communitySlug: setup.slug, id },
       "/v1/engagement/bulletins/delete": { communitySlug: setup.slug, ids: [id] },
+    };
+    for (const [route, body] of Object.entries(bodies)) {
+      const response = await post(route, body, setup.token);
+      expect(response.status, route).toBe(402);
+      expect(await response.text()).toBe("");
+    }
+  }, 30_000);
+
+  it("refuses the three certification write routes with 402 and an empty body in the read_only state", async () => {
+    const routes = productionRoutes(envFor(PORT), pem);
+    const present = routes
+      .filter((r) => (r as { billing?: string }).billing === "write")
+      .map((r) => `${r.method} ${r.pattern}`);
+    for (const key of CERTIFICATION_WRITE_ROUTE_KEYS) {
+      expect(present).toContain(key);
+    }
+    const setup = await createFreshSetup("read_only");
+    const id = newId();
+    const bodies: Record<string, unknown> = {
+      "/v1/certifications/status": {
+        communitySlug: setup.slug,
+        id,
+        status: "PROCESSING",
+        estimatedDays: 3,
+      },
+      "/v1/certifications/attach": { communitySlug: setup.slug, id, fileId: newId() },
+      "/v1/certifications/delete": { communitySlug: setup.slug, id },
     };
     for (const [route, body] of Object.entries(bodies)) {
       const response = await post(route, body, setup.token);

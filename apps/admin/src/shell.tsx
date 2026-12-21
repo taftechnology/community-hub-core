@@ -19,6 +19,7 @@ import { type ShellPath, SHELL_PATHS } from "./routes";
 import { SecurityPage } from "./security";
 import { ShellLayout } from "./shell-layout";
 import { AllContactsPage } from "./all-contacts";
+import { CertificationsPage } from "./certifications";
 import { FamilyRecordsPage } from "./family-records";
 import { GroupPage, GroupsPage } from "./groups";
 import { CampaignsPage } from "./giving/campaigns";
@@ -117,6 +118,7 @@ const SHELL_ELEMENTS: Record<ShellPath, ReactNode> = {
   "/groups": <GroupsPage />,
   "/groups/:id": <GroupPage />,
   "/family-records": <FamilyRecordsPage />,
+  "/certifications": <CertificationsPage />,
   "/enquiries": <EnquiriesPage />,
   "/forms": <FormsScreen />,
   "/engagement/service-times": <ServiceTimesPage />,

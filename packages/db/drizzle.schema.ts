@@ -15,6 +15,7 @@ import { formsTables } from "../../modules/features/forms/db/schema.js";
 import { givingTables } from "../../modules/features/giving/db/schema.js";
 import { groupsTables } from "../../modules/features/groups/db/schema.js";
 import { mobileHomeTables } from "../../modules/features/mobile-home/db/schema.js";
+import { recordsTables } from "../../modules/features/records/db/schema.js";
 import { supportTables } from "../../modules/features/support/db/schema.js";
 import { blindIndexColumn, encryptedColumn } from "./src/columns.js";
 import { app as appNamespace, identity, platform } from "./src/namespaces.js";
@@ -162,3 +163,8 @@ const mobileHomeRows = mobileHomeTables(appNamespace, { files });
 
 export const mobileHome = mobileHomeRows.mobileHome;
 export const mobileHomePosts = mobileHomeRows.mobileHomePosts;
+
+const recordsRows = recordsTables(appNamespace, { persons, files });
+
+export const certificateRequests = recordsRows.certificateRequests;
+export const certificateRequestKeys = recordsRows.certificateRequestKeys;

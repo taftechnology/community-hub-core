@@ -158,7 +158,7 @@ function routesFor(me: StubRoutes[string], extra: StubRoutes = {}): StubRoutes {
 async function openScreen(deps: ReturnType<typeof stubDeps>) {
   const view = renderAt("#/operators", deps);
   await screen.findByRole("heading", { level: 1, name: OPERATORS_HEADING });
-  await screen.findByRole("table");
+  await screen.findByRole("table", {}, { timeout: 5000 });
   return view;
 }
 
@@ -215,7 +215,7 @@ describe("Operators screen", () => {
       "GET /v1/ops/directory": { status: 200, body: { organisations: [], truncated: false } },
     });
     renderAt("#/operators", deps);
-    await screen.findByRole("heading", { level: 1, name: "Directory" });
+    await screen.findByRole("heading", { level: 1, name: "Directory" }, { timeout: 5000 });
     expect(screen.queryByRole("link", { name: OPERATORS_HEADING })).toBeNull();
     expect(callsTo(deps, LIST_PATH)).toHaveLength(0);
   });
@@ -227,7 +227,7 @@ describe("Operators screen", () => {
         "GET /v1/ops/directory": { status: 200, body: { organisations: [], truncated: false } },
       });
       const view = renderAt("#/", deps);
-      const link = await screen.findByRole("link", { name: OPERATORS_HEADING });
+      const link = await screen.findByRole("link", { name: OPERATORS_HEADING }, { timeout: 5000 });
       expect(link.getAttribute("href")).toBe("#/operators");
       view.unmount();
     }

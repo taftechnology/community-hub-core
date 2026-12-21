@@ -3,6 +3,7 @@
 export {
   openChildField,
   prepareChildView,
+  recordChildViewFactorRefusal,
   type ChildViewAccess,
   type ChildViewInput,
   type ChildViewRefusal,

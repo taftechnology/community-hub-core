@@ -102,6 +102,7 @@ export {
 export {
   finishMinorView,
   prepareMinorView,
+  recordMinorViewFactorRefusal,
   type MinorViewInput,
   type MinorViewValue,
 } from "../infrastructure/minor-view.js";

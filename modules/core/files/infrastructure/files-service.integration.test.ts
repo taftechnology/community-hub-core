@@ -509,6 +509,90 @@ describe("public copies", () => {
     ]);
   });
 
+  describe("a certificate PDF (ADR 0042 point 4)", () => {
+    const clerk: FileActor = { userId: randomUUID(), permissions: ["certifications.manage"] };
+
+    async function readyCertificate(): Promise<string> {
+      const created = await service.createUpload(scope, clerk, {
+        purpose: "certificate_pdf",
+        contentType: "application/pdf",
+        size: 4096,
+      });
+      store.put(uploadKey(scope, created.uploadId), pdfBytes());
+      await service.completeUpload(scope, clerk, created.uploadId);
+      await service.prepareAttach(scope, created.uploadId, "certificate_pdf");
+      await inRequest(() =>
+        withAppTransaction(app, scope, (tx) =>
+          service.claimForAttach(tx, scope, created.uploadId, "certificate_pdf"),
+        ),
+      );
+      return created.uploadId;
+    }
+
+    it("is uploaded only by someone holding certifications.manage, and at most 10 MB", async () => {
+      await expect(
+        service.createUpload(scope, manager, {
+          purpose: "certificate_pdf",
+          contentType: "application/pdf",
+          size: 4096,
+        }),
+      ).rejects.toMatchObject({ code: "forbidden" });
+      await expect(
+        service.createUpload(scope, clerk, {
+          purpose: "certificate_pdf",
+          contentType: "application/pdf",
+          size: 10_485_761,
+        }),
+      ).rejects.toMatchObject({ code: "invalid_input" });
+      await expect(
+        service.createUpload(scope, clerk, {
+          purpose: "certificate_pdf",
+          contentType: "image/png",
+          size: 100,
+        }),
+      ).rejects.toMatchObject({ code: "invalid_input" });
+    });
+
+    it("publishCopy refuses it, ready or not, and makes no store call", async () => {
+      const id = await readyCertificate();
+      const before = store.calls.length;
+      await expect(service.publishCopy(scope, id)).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+      expect(store.calls.length).toBe(before);
+      expect(store.callsOf("putPublicCopy")).toEqual([]);
+      expect(store.publicObjects.size).toBe(0);
+
+      const created = await service.createUpload(scope, clerk, {
+        purpose: "certificate_pdf",
+        contentType: "application/pdf",
+        size: 4096,
+      });
+      store.put(uploadKey(scope, created.uploadId), pdfBytes());
+      await service.completeUpload(scope, clerk, created.uploadId);
+      const mid = store.calls.length;
+      await expect(service.publishCopy(scope, created.uploadId)).rejects.toMatchObject({
+        code: "invalid_input",
+      });
+      expect(store.calls.length).toBe(mid);
+    });
+
+    it("opens by a presigned link that names it certificate.pdf, for 5 minutes or the lifetime the caller asks", async () => {
+      const id = await readyCertificate();
+      await service.openUrl(scope, id, "inline");
+      await service.openUrl(scope, id, "attachment", { expiresSeconds: 900 });
+      const base = {
+        key: fileKey(scope, id),
+        filename: "certificate.pdf",
+        contentType: "application/pdf",
+      };
+      expect(store.callsOf("presignGet")).toEqual([
+        { op: "presignGet", args: { ...base, expiresSeconds: 300, disposition: "inline" } },
+        { op: "presignGet", args: { ...base, expiresSeconds: 900, disposition: "attachment" } },
+      ]);
+    });
+  });
+
   it("copyFile makes a new checked file that can be attached on its own", async () => {
     const id = await ready();
     const copy = await service.copyFile(scope, id);

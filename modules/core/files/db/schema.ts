@@ -41,7 +41,7 @@ export function filesTables(app: PgSchema) {
         unique("files_org_id_community_id_id_unique").on(t.orgId, t.communityId, t.id),
         check(
           "files_purpose",
-          sql`${t.purpose} in ('bulletin_pdf', 'community_logo', 'mobile_home_picture')`,
+          sql`${t.purpose} in ('bulletin_pdf', 'community_logo', 'mobile_home_picture', 'certificate_pdf')`,
         ),
         check(
           "files_content_type",
@@ -49,7 +49,7 @@ export function filesTables(app: PgSchema) {
         ),
         check(
           "files_purpose_content_type",
-          sql`(${t.purpose} = 'bulletin_pdf' and ${t.contentType} = 'application/pdf') or (${t.purpose} in ('community_logo', 'mobile_home_picture') and ${t.contentType} in ('image/png', 'image/jpeg', 'image/webp'))`,
+          sql`(${t.purpose} in ('bulletin_pdf', 'certificate_pdf') and ${t.contentType} = 'application/pdf') or (${t.purpose} in ('community_logo', 'mobile_home_picture') and ${t.contentType} in ('image/png', 'image/jpeg', 'image/webp'))`,
         ),
         check("files_size_bytes", sql`${t.sizeBytes} between 1 and 52428800`),
         check("files_status", sql`${t.status} in ('pending', 'checked', 'ready', 'discarded')`),

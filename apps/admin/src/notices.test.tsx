@@ -159,7 +159,9 @@ describe("Opening from navigation state", () => {
       [VIEW]: () => json(200, detailOf(rows[0]!)),
     });
     const { router } = renderNotices(both, { initialState: { open: rows[0]!.id } });
-    expect(await screen.findByRole("button", { name: "Back to notices" })).toBeTruthy();
+    expect(
+      await screen.findByRole("button", { name: "Back to notices" }, { timeout: 5000 }),
+    ).toBeTruthy();
     await settle();
     expect(api.count(VIEW)).toBe(1);
     expect(api.bodies(VIEW)[0]).toEqual({

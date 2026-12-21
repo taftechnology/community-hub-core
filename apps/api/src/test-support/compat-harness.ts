@@ -9,11 +9,14 @@ type Sql = ReturnType<typeof import("@community-hub/db").createAppSql>;
 import { applyProductMigrations, newId, withAppTransaction } from "@community-hub/db";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import { createFormsRateLimiter } from "@community-hub/forms";
+import { createFilesService } from "@community-hub/files";
+import { FakeObjectStore, FakePublicFileCdn } from "@community-hub/files/test-support";
 import { withRequest } from "@community-hub/kernel";
 import { createPerson, hidePerson } from "@community-hub/people";
 
 import { createDeferredTracker } from "../deferred.js";
 import { matchRoute, type GateRoute } from "../gate.js";
+import { createRecordsSealer } from "../records-sealer.js";
 import { memberHandlers, type MemberRouteDeps } from "../member-routes.js";
 import type { CompatDeps } from "../compat/router.js";
 import { CLOCK, IP_SENTINEL } from "./forms-public-harness.js";
@@ -73,6 +76,10 @@ export function createCompatHarness(libs: CompatLibs) {
   const logs: { message: string; fields: unknown }[] = [];
   const deleted: { to: string; siteTitle: string }[] = [];
   const deferred = createDeferredTracker();
+  // The files service over an in-memory object store, for the certificate PDFs.
+  const store = new FakeObjectStore();
+  const cdn = new FakePublicFileCdn();
+  const filesFor = (sql: unknown) => createFilesService({ sql: sql as Sql, store, cdn });
   let counter = 0;
   let planCounter = 0;
   let routes: readonly GateRoute[] = [];
@@ -121,6 +128,10 @@ export function createCompatHarness(libs: CompatLibs) {
         now: () => new Date(),
       }),
     deferred,
+    records: {
+      sealer: createRecordsSealer({ kms: () => kms, keyArn: KEY_ARN }),
+      files: filesFor,
+    },
   };
 
   const compatDeps: CompatDeps = {
@@ -133,7 +144,12 @@ export function createCompatHarness(libs: CompatLibs) {
 
   const handlers = memberHandlers(memberDeps);
 
-  async function world(label: string, entitled = true, engagement = true): Promise<CompatWorld> {
+  async function world(
+    label: string,
+    entitled = true,
+    engagement = true,
+    households = true,
+  ): Promise<CompatWorld> {
     const orgId = newId();
     const communityId = newId();
     const slug = `cr-${label}-${sfx}`;
@@ -159,6 +175,7 @@ export function createCompatHarness(libs: CompatLibs) {
             ]
           : []),
         ...(engagement ? [{ key: "module.engagement", limit: null }] : []),
+        ...(households ? [{ key: "people.households", limit: null }] : []),
       ],
     });
     await assignPlan(platform, { organisationId: orgId, planKey, now: CLOCK });
@@ -290,6 +307,8 @@ export function createCompatHarness(libs: CompatLibs) {
     logs,
     deleted,
     deferred,
+    store,
+    filesFor,
     checkout,
     memberDeps,
     compatDeps,

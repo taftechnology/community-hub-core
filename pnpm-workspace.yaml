@@ -19,4 +19,5 @@ packages:
   - "modules/features/forms"
   - "modules/features/community-info"
   - "modules/features/mobile-home"
+  - "modules/features/records"
   - "modules/verticals/faith-church"

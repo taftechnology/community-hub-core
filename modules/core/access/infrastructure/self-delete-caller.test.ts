@@ -9,8 +9,13 @@ const SCAN_ROOTS = ["modules", "apps", "packages"] as const;
 const SKIP_DIRS = new Set(["dist", "node_modules"]);
 const TARGET_SYMBOL = "self_delete_member";
 
-const MIGRATION_PATTERN = /^packages\/db\/drizzle\/0052_[^/]+\.sql$/;
-const MIGRATION_TEST = "packages/db/test/member-sign-in-migration.integration.test.ts";
+// Migration 0056 re-creates the function with the certificate-request step (ADR 0042 point 6), as
+// ADR 0040 said the deletion would be extended.
+const MIGRATION_PATTERN = /^packages\/db\/drizzle\/(0052|0056)_[^/]+\.sql$/;
+const MIGRATION_TESTS = new Set([
+  "packages/db/test/member-sign-in-migration.integration.test.ts",
+  "packages/db/test/certifications-migration.integration.test.ts",
+]);
 const CALLER = "modules/core/access/infrastructure/self-delete.ts";
 
 function toRel(fullPath: string): string {
@@ -40,12 +45,12 @@ describe("self_delete_member single-caller scan", () => {
       .sort();
 
     const unexpected = hits.filter(
-      (rel) => !MIGRATION_PATTERN.test(rel) && rel !== MIGRATION_TEST && rel !== CALLER,
+      (rel) => !MIGRATION_PATTERN.test(rel) && !MIGRATION_TESTS.has(rel) && rel !== CALLER,
     );
     expect(unexpected).toEqual([]);
 
     expect(hits.some((rel) => MIGRATION_PATTERN.test(rel))).toBe(true);
-    expect(hits).toContain(MIGRATION_TEST);
+    expect(hits).toContain("packages/db/test/member-sign-in-migration.integration.test.ts");
     expect(existsSync(path.join(REPO_ROOT, CALLER))).toBe(true);
     expect(hits).toContain(CALLER);
   });
@@ -58,11 +63,11 @@ describe("self_delete_member single-caller scan", () => {
       .sort();
 
     const unexpected = hits.filter(
-      (rel) => !MIGRATION_PATTERN.test(rel) && rel !== MIGRATION_TEST && rel !== runbookClose,
+      (rel) => !MIGRATION_PATTERN.test(rel) && !MIGRATION_TESTS.has(rel) && rel !== runbookClose,
     );
     expect(unexpected).toEqual([]);
     expect(hits).toContain(runbookClose);
-    expect(hits).toContain(MIGRATION_TEST);
+    expect(hits).toContain("packages/db/test/member-sign-in-migration.integration.test.ts");
     expect(hits.some((rel) => MIGRATION_PATTERN.test(rel))).toBe(true);
   });
 });

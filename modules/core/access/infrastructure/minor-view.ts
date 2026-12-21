@@ -112,6 +112,20 @@ function checked(input: MinorViewInput): Checked {
 // The role comes before every lookup, so a caller who is not a Community Admin gets this one
 // answer for a missing id, an adult and a child alike. The denial is one audit row: the person id
 // the caller sent, and no value.
+// A refusal as not found is audited too (ADR 0017), in the caller's transaction so the row commits
+// with the answer. One shape for an adult, a missing id and another child's event: the ids the
+// caller sent, the field's purpose, no flag and no value. Throws the refusal.
+async function refuseNotFound(tx: AppTransaction, target: Checked): Promise<never> {
+  await appendAuditEvent(tx, {
+    actorKind: "user",
+    actorId: target.actorUserId,
+    action: DENIED,
+    purpose: target.purpose,
+    targetIds: target.kind === "person" ? [target.personId] : [target.personId, target.lifeEventId],
+  });
+  throw new AccessError("not_found");
+}
+
 async function requireCommunityAdmin(tx: AppTransaction, target: Checked): Promise<void> {
   if (await isCommunityAdmin(tx, target.actorUserId)) {
     return;
@@ -143,7 +157,7 @@ export async function prepareMinorView(tx: AppTransaction, input: MinorViewInput
       and deleted_at is null
   `;
   if (children[0] === undefined) {
-    throw new AccessError("not_found");
+    return refuseNotFound(tx, target);
   }
   if (target.kind === "person") {
     return;
@@ -158,8 +172,26 @@ export async function prepareMinorView(tx: AppTransaction, input: MinorViewInput
       and community_id = current_setting('app.community_id')::uuid
   `;
   if (events[0] === undefined) {
-    throw new AccessError("not_found");
+    return refuseNotFound(tx, target);
   }
+}
+
+// The denial row for a View the fresh-check consume refused (no fresh second factor, or a recovery
+// session). ADR 0017: a refused View is audited. The route calls this in its own transaction after
+// the consume and answers as before. One row, the ids the caller sent (the person, and the life
+// event on that route, as the viewed and not-found rows do), no value. It checks the shape of the input only, so a malformed id throws as it does in the other two functions.
+export async function recordMinorViewFactorRefusal(
+  tx: AppTransaction,
+  input: MinorViewInput,
+): Promise<void> {
+  const target = checked(input);
+  await appendAuditEvent(tx, {
+    actorKind: "user",
+    actorId: target.actorUserId,
+    action: DENIED,
+    purpose: target.purpose,
+    targetIds: target.kind === "person" ? [target.personId] : [target.personId, target.lifeEventId],
+  });
 }
 
 export async function finishMinorView(
@@ -186,7 +218,7 @@ export async function finishMinorView(
     // The child was hidden, moved or deleted since the first call: the same answer as a child that
     // was never there.
     if (error instanceof PeopleError && error.code === "not_found") {
-      throw new AccessError("not_found");
+      return refuseNotFound(tx, target);
     }
     throw error;
   }
