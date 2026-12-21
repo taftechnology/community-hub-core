@@ -21,6 +21,7 @@ import {
   type ServiceEnv,
 } from "@community-hub/api/local-seams";
 
+import { startBucketStandIn } from "./bucket-stand-in.js";
 import type { RehearsalCerts } from "./certs.js";
 import { assertPortFree, type LocalPostgres } from "./compose.js";
 import { LocalStackError } from "./errors.js";
@@ -259,8 +260,12 @@ export async function startLocalStack(options: LocalStackOptions): Promise<Local
     await prepareDatabase(options, env, passwords);
 
     const kms = createInMemoryKms();
+    // The browser's presigned POST and GET for uploads go to this loopback stand-in, not to a bucket.
+    const bucket = await startBucketStandIn(0);
+    closers.push(() => bucket.close());
     const bound = bindServices(env, options.certs.caCertPem, undefined, {
       kms,
+      objectStore: bucket.store,
       otpMail: sink.otp,
       secondFactorNotice: sink.notices,
       invitationMail: sink.invitations,
