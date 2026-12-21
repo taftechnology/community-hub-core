@@ -3,6 +3,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { applyProductMigrations } from "@community-hub/db";
 
+import { shapeEnquiry } from "../domain/enquiry-view.js";
 import { FormsError } from "../domain/error.js";
 import { definition, field } from "../domain/fixtures.js";
 import {
@@ -270,6 +271,69 @@ describe("enquiries repository", () => {
     expect(kid.confidential).toEqual({});
     expect(kid.restricted).toEqual({});
     await expect(enquiries().get(scope, randomUUID())).rejects.toBeInstanceOf(FormsError);
+  });
+
+  it("FU-78 a stored answer for a field hidden under the adult's answers is shown as Not asked in the detail read", async () => {
+    const { scope, repos } = await setup();
+    const source = field("radio", 60, {
+      options: [
+        { value: "yes", label: "Yes" },
+        { value: "no", label: "No" },
+      ],
+    });
+    const hidden = field("text", 61, {
+      visibleWhen: { field: source.key, operator: "equals", values: ["yes"] },
+    });
+    const radio = source.key;
+    const gated = hidden.key;
+    const email = field("email", 62, { mapping: "email" });
+    const created = await repos.forms.createForm(scope, {
+      actorUserId: ACTOR,
+      title: "Gated",
+      definition: definition([source, hidden, email]),
+      settings: { saveContacts: true, confirmationFieldKey: email.key },
+    });
+    const published = await repos.forms.publish(scope, {
+      formId: created.id,
+      expectedRowVersion: created.rowVersion,
+    });
+    const form = {
+      formId: published.id,
+      versionId: published.published?.id ?? "",
+      slug: published.slug,
+    };
+    // The stored answer is written directly: the submit path would refuse a hidden field's answer.
+    clock.set(at(1));
+    const adult = await submit(
+      app,
+      sealer,
+      repos.subs,
+      scope,
+      adultInput(form, randomUUID(), {
+        confidential: { [radio]: "no", [gated]: "SentinelHidden stored line" },
+        restricted: {},
+      }),
+    );
+    const record = await enquiries().get(scope, adult.id);
+    const view = shapeEnquiry({
+      definition: record.definition,
+      isMinor: record.isMinor,
+      confidential: record.confidential,
+      restricted: record.restricted,
+      viewer: { canReadRestricted: false, isCommunityAdmin: false },
+    });
+    expect(view.kind).toBe("adult");
+    if (view.kind !== "adult") {
+      return;
+    }
+    expect(view.items.find((item) => item.kind === "answer" && item.key === gated)).toEqual({
+      kind: "answer",
+      key: gated,
+      type: "text",
+      label: "Question 61",
+      state: "not_asked",
+    });
+    expect(JSON.stringify(view)).not.toContain("SentinelHidden");
   });
 
   it("export holds adult rows only, counts the child rows left out and returns the form's versions", async () => {

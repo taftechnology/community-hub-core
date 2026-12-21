@@ -244,4 +244,24 @@ describe("projectPublicSchema", () => {
     });
     expect(FILE_MAX_BYTES).toBe(10_485_760);
   });
+
+  it("FU-79 a file field's visible_when is projected", () => {
+    const def = definition([
+      field("radio", 41, { options }),
+      field("file", 42, {
+        visibleWhen: { field: key(41), operator: "includes", values: ["a"] },
+      }),
+    ]);
+    const item = projectPublicSchema(stored.form, { number: 5, definition: def }).fields[1];
+    expect(item).toEqual({
+      key: key(42),
+      type: "file",
+      label: "Question 42",
+      required: false,
+      width: "full",
+      accept: [...FILE_EXTENSIONS],
+      max_bytes: FILE_MAX_BYTES,
+      visible_when: { field: key(41), operator: "includes", values: ["a"] },
+    });
+  });
 });
