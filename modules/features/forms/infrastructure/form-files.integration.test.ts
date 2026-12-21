@@ -203,6 +203,22 @@ describe("forms file port: release, token and cap, through a fake port", () => {
     expect(port.discarded()).not.toContain(seeded.submitted);
   });
 
+  it("FU-74 a token expiring exactly now is released", async () => {
+    const base = await fresh();
+    const atNow = await seedLink(base, "checked", {
+      claimedAt: null,
+      submissionId: null,
+      createdAt: new Date(NOW.getTime() - HOUR),
+      expiresAt: NOW,
+    });
+    port.reset();
+
+    const released = await filesFor().releaseFiles(base.scope, { limit: 50 });
+
+    expect(released).toBe(1);
+    expect(port.discarded()).toEqual([atNow]);
+  });
+
   it("FU-74 at most limit files are released per call, and the sweep gets the same limit", async () => {
     const base = await fresh();
     for (let i = 0; i < 3; i += 1) {
@@ -252,6 +268,94 @@ describe("forms file port: release, token and cap, through a fake port", () => {
     expect(port.calls.filter((c) => c.op === "sweepStale")).toEqual([
       { op: "sweepStale", scope: mine.scope, limit: 50, now: NOW },
     ]);
+  });
+
+  it("FU-74 the release select skips locked rows, and the call does not wait for them", async () => {
+    const base = await fresh();
+    const expired = {
+      claimedAt: null,
+      submissionId: null,
+      createdAt: new Date(NOW.getTime() - 2 * HOUR),
+      expiresAt: new Date(NOW.getTime() - HOUR),
+    };
+    // The locked row is the older one, so the release's order would reach it first.
+    const locked = await seedLink(base, "checked", expired);
+    const free = await seedLink(base, "checked", {
+      ...expired,
+      createdAt: new Date(NOW.getTime() - HOUR),
+    });
+    let lockHeld: () => void = () => undefined;
+    const held = new Promise<void>((resolve) => {
+      lockHeld = resolve;
+    });
+    let letGo: () => void = () => undefined;
+    const release = new Promise<void>((resolve) => {
+      letGo = resolve;
+    });
+    // A second connection holds the locked row's lock until the test lets go.
+    const holder = withAppTransaction(app, base.scope, async (tx) => {
+      await tx`select file_id from app.form_submission_files where file_id = ${locked} for update`;
+      lockHeld();
+      await release;
+    });
+    await Promise.race([held, holder]);
+    port.reset();
+
+    const outcome = filesFor().releaseFiles(base.scope, { limit: 50 });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timedOut = new Promise<"timeout">((resolve) => {
+      timer = setTimeout(() => resolve("timeout"), 2_000);
+    });
+    const first = await Promise.race([outcome.then(() => "done" as const), timedOut]);
+    clearTimeout(timer);
+    letGo();
+    await holder;
+    const released = await outcome;
+
+    expect(first).toBe("done");
+    expect(released).toBe(1);
+    expect(port.discarded()).toEqual([free]);
+    expect(port.discarded()).not.toContain(locked);
+  });
+
+  it("FU-74 the release and cap statements filter by organisation and community themselves, through the privileged connection", async () => {
+    const mine = await fresh();
+    const sameOrg = await sisterCommunity(mine.scope.orgId);
+    const otherOrg = await fresh();
+    const expired = {
+      claimedAt: null,
+      submissionId: null,
+      createdAt: new Date(NOW.getTime() - 2 * HOUR),
+      expiresAt: new Date(NOW.getTime() - HOUR),
+    };
+    const live = {
+      claimedAt: null,
+      submissionId: null,
+      createdAt: NOW,
+      expiresAt: new Date(NOW.getTime() + HOUR),
+    };
+    const mineFile = await seedLink(mine, "checked", expired);
+    await seedLink(sameOrg, "checked", expired);
+    await seedLink(otherOrg, "checked", expired);
+    await seedLink(mine, "pending", live);
+    await seedLink(sameOrg, "pending", live);
+    await seedLink(otherOrg, "pending", live);
+
+    // The privileged connection bypasses row security, so only the statements' own predicates scope it.
+    const released = await direct.unsafe<{ file_id: string }[]>(RELEASE_SELECT, [
+      mine.scope.orgId,
+      mine.scope.communityId,
+      NOW.toISOString(),
+      50,
+    ]);
+    expect.soft(released.map((row) => row.file_id)).toEqual([mineFile]);
+
+    const counted = await direct.unsafe<{ n: number }[]>(LIVE_UNCLAIMED_COUNT, [
+      mine.scope.orgId,
+      mine.scope.communityId,
+      NOW.toISOString(),
+    ]);
+    expect.soft(counted[0]?.n).toBe(1);
   });
 
   it("FU-74 the live unclaimed count leaves out expired rows, claimed rows and other communities", async () => {

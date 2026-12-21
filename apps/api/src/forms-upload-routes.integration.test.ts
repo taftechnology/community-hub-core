@@ -46,6 +46,7 @@ const SUBMIT_PORT = 18661;
 const UPLOAD_PORT = 18662;
 const HOUR_MS = 60 * 60 * 1000;
 const UUID = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/;
+const ALL_UUIDS = new RegExp(UUID.source, "g");
 const ACTOR = newId();
 const CONTENT_TYPES = [
   "application/pdf",
@@ -127,7 +128,9 @@ describe("public form upload route", { timeout: 300_000 }, () => {
   let store: SpyStore;
   const cdn = new FakePublicFileCdn();
   const logger = new CapturingLogger();
-  const uploads = { enabled: true };
+  const uploads = { enabled: true, filesAvailable: true };
+  /** The input of each createUpload call the route makes, as the files service receives it. */
+  const createInputs: unknown[] = [];
   const steps: UploadStep[] = [];
   const uploadLogs: { message: string; fields: unknown }[] = [];
   const limiterHits: { scope: string; rule: string }[] = [];
@@ -160,14 +163,27 @@ describe("public form upload route", { timeout: 300_000 }, () => {
       get uploadsEnabled() {
         return uploads.enabled;
       },
-      files: (sql) =>
-        createFilesService({
-          sql: sql as never,
-          store,
-          cdn,
-          logger,
-          now: () => h.now(),
-        }),
+      get files() {
+        if (!uploads.filesAvailable) {
+          return undefined;
+        }
+        return (sql: unknown) => {
+          const service = createFilesService({
+            sql: sql as never,
+            store,
+            cdn,
+            logger,
+            now: () => h.now(),
+          });
+          return {
+            ...service,
+            createUpload(...args: Parameters<typeof service.createUpload>) {
+              createInputs.push(args[2]);
+              return service.createUpload(...args);
+            },
+          };
+        };
+      },
       ports: (sql) => {
         const real = submitDeps.ports(sql);
         return {
@@ -228,6 +244,46 @@ describe("public form upload route", { timeout: 300_000 }, () => {
       fields: [
         { key: textKey, type: "text", label: "Subject", required: false, width: "full" },
         { key: fileKey, type: "file", label: "Attachment", required: false, width: "full" },
+      ] as never,
+    };
+    const created = await forms.createForm(scope, {
+      actorUserId: ACTOR,
+      title,
+      definition,
+      settings: { saveContacts: false, confirmationFieldKey: null },
+    });
+    const published = await forms.publish(scope, {
+      formId: created.id,
+      expectedRowVersion: created.rowVersion,
+    });
+    return {
+      slug: created.slug,
+      formId: published.id,
+      versionId: published.published?.id ?? "",
+      version: published.published?.number ?? 1,
+      fileKey,
+      textKey,
+    };
+  }
+
+  /** A published form whose file field and text field both sit inside one section. */
+  async function sectionForm(scope: Scope, title: string): Promise<typeof upload> {
+    const forms = createFormsRepository({ sql: runtimes.app as never, clock: h.clock });
+    const sectionKey = newId();
+    const fileKey = newId();
+    const textKey = newId();
+    const definition: FormDefinition = {
+      confirmationMessage: "Thank you.",
+      fields: [
+        {
+          key: sectionKey,
+          type: "section",
+          label: "Documents",
+          fields: [
+            { key: textKey, type: "text", label: "Note", required: false, width: "full" },
+            { key: fileKey, type: "file", label: "Scan", required: false, width: "full" },
+          ],
+        },
       ] as never,
     };
     const created = await forms.createForm(scope, {
@@ -334,8 +390,10 @@ describe("public form upload route", { timeout: 300_000 }, () => {
     steps.length = 0;
     uploadLogs.length = 0;
     limiterHits.length = 0;
+    createInputs.length = 0;
     hook = undefined;
     uploads.enabled = true;
+    uploads.filesAvailable = true;
     h.state.turnstile = "passed";
     h.state.turnstileSecret = "synthetic-secret-value";
     h.state.limiterKey = new Uint8Array(32).fill(9);
@@ -620,6 +678,19 @@ describe("public form upload route", { timeout: 300_000 }, () => {
     expect(limiterHits.filter((hit) => hit.rule === "forms.upload").length).toBe(0);
   });
 
+  it("FU-25 with the flag on and no files service, the answer is 503 before anything is counted", async () => {
+    uploads.filesAvailable = false;
+    try {
+      const answer = await post(bodyFor({ scope: good.scope }, upload), freshAddress());
+      expect(answer.status).toBe(503);
+      expect(JSON.parse(answer.text)).toEqual({ error: "unavailable" });
+    } finally {
+      uploads.filesAvailable = true;
+    }
+    expect(limiterHits).toEqual([]);
+    expect(steps).toEqual([]);
+  });
+
   // ---- Step 6: the version, the field and the declared type (pin 30) ----------------------
 
   it("FU-30 a version that is not the published one is 409 form_changed and writes nothing", async () => {
@@ -647,6 +718,32 @@ describe("public form upload route", { timeout: 300_000 }, () => {
     expect(unknown.status).toBe(400);
     expect(JSON.parse(unknown.text)).toEqual({ error: "invalid", fields: ["field"] });
     expect(steps).toEqual([]);
+  });
+
+  it("FU-30 a file field inside a section is accepted at the upload step, and a non-file field inside a section is 400", async () => {
+    const nested = await sectionForm(good.scope, "Nested form");
+    const file = await post(
+      bodyFor({ scope: good.scope }, nested, { field: nested.fileKey }),
+      freshAddress(),
+    );
+    expect(file.status, file.text).toBe(200);
+    const text = await post(
+      bodyFor({ scope: good.scope }, nested, { field: nested.textKey }),
+      freshAddress(),
+    );
+    expect(text.status).toBe(400);
+    expect(JSON.parse(text.text)).toEqual({ error: "invalid", fields: ["field"] });
+  });
+
+  it("FU-30 the 409 form_changed answer carries the CORS headers of an allowed origin", async () => {
+    const answer = await post(
+      bodyFor({ scope: good.scope }, upload, { version: upload.version + 1 }),
+      { origin: ORIGIN, ...freshAddress() },
+    );
+    expect(answer.status).toBe(409);
+    expect(JSON.parse(answer.text)).toEqual({ error: "form_changed" });
+    expect(answer.headers.get("access-control-allow-origin")).toBe(ORIGIN);
+    expect(answer.headers.get("vary")).toBe("origin");
   });
 
   it("FU-30 a size of 0 or over 10 MiB is a 400 naming the size", async () => {
@@ -721,19 +818,30 @@ describe("public form upload route", { timeout: 300_000 }, () => {
     });
     const answer = await post(bodyFor({ scope: stale.scope }, staleForm), freshAddress());
     expect(answer.status).toBe(200);
-    // Each file is removed by two store deletes (its files/ and uploads/ keys), so count files.
+    // A file's object key ends in its file id (uploads/<org>/<community>/<id>), so the last UUID in
+    // each key names the file. Several deletes can name one file: count the distinct ids.
     const filesDeleted = () =>
       new Set(
-        store
-          .callsOf("delete")
-          .map((call) => String((call.args as { key: string }).key).match(UUID)?.[0]),
+        store.callsOf("delete").map((call) => {
+          const ids = String((call.args as { key: string }).key).match(ALL_UUIDS);
+          return ids?.at(-1);
+        }),
       ).size;
-    expect(filesDeleted()).toBeGreaterThan(0);
-    expect(filesDeleted()).toBeLessThanOrEqual(50);
+    expect(filesDeleted()).toBe(50);
     expect(store.deletesInTransaction.every((open) => open === 0)).toBe(true);
     const second = await post(bodyFor({ scope: stale.scope }, staleForm), freshAddress());
     expect(second.status).toBe(200);
-    expect(filesDeleted()).toBeLessThanOrEqual(100);
+    expect(filesDeleted()).toBe(100);
+  });
+
+  it("FU-33 the upload route creates with sweep: false", async () => {
+    const swept = await h.newWorld("swept");
+    const sweptForm = await uploadForm(swept.scope, "Swept form");
+    const answer = await post(bodyFor({ scope: swept.scope }, sweptForm), freshAddress());
+    expect(answer.status).toBe(200);
+    expect(createInputs).toEqual([
+      { purpose: "form_attachment", contentType: "application/pdf", size: 2048, sweep: false },
+    ]);
   });
 
   it("FU-33 a failed second transaction answers 503 and leaves the pending file row for the sweep, with no link", async () => {
