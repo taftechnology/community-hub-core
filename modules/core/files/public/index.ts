@@ -14,7 +14,18 @@ export {
   type PurposeRule,
 } from "../domain/purposes.js";
 export { checkSignature } from "../domain/signature.js";
-export { fileKey, isPublicKey, publicKey, uploadKey, type KeyScope } from "../domain/keys.js";
+export {
+  DOWNLOAD_EXTENSIONS,
+  INLINE_CONTENT_TYPES,
+  dispositionFor,
+  downloadExtensionFor,
+  fileKey,
+  isPublicKey,
+  publicKey,
+  uploadKey,
+  type DownloadExtension,
+  type KeyScope,
+} from "../domain/keys.js";
 export {
   DOWNLOAD_FILENAME,
   PUBLIC_CACHE_CONTROL,
@@ -23,6 +34,7 @@ export {
   type CreatedUpload,
   type FileActor,
   type FilesService,
+  type OpenOptions,
   type UserFileActor,
   type VisitorFileActor,
   type FilesServiceDeps,

@@ -228,6 +228,40 @@ describe("presignGet", () => {
       expect(url.searchParams.get("response-content-type")).toBe("application/pdf");
     },
   );
+
+  // The presigner does not expose the command, so the signed query is what S3 receives.
+  it("FU-66 a form attachment's link signs Response-Cache-Control no-store beside the type and disposition", async () => {
+    const { store } = setup();
+    const url = new URL(
+      await store.presignGet({
+        key: "files/a",
+        expiresSeconds: 300,
+        filename: "REF-1.jpg",
+        contentType: "image/jpeg",
+        disposition: "inline",
+        cacheControl: "no-store",
+      }),
+    );
+    expect(url.searchParams.get("response-cache-control")).toBe("no-store");
+    expect(url.searchParams.get("response-content-type")).toBe("image/jpeg");
+    expect(url.searchParams.get("response-content-disposition")).toBe(
+      'inline; filename="REF-1.jpg"',
+    );
+  });
+
+  it("FU-66 a link given no cache header signs none", async () => {
+    const { store } = setup();
+    const url = new URL(
+      await store.presignGet({
+        key: "files/a",
+        expiresSeconds: 300,
+        filename: "bulletin.pdf",
+        contentType: "application/pdf",
+        disposition: "attachment",
+      }),
+    );
+    expect(url.searchParams.has("response-cache-control")).toBe(false);
+  });
 });
 
 describe("failures", () => {

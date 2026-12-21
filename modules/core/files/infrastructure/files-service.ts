@@ -5,6 +5,8 @@ import { newId, withAppTransaction, type AppTransaction } from "@community-hub/d
 
 import { FileRejected, FilesError, type FileRejectedReason } from "../domain/error.js";
 import {
+  dispositionFor,
+  downloadExtensionFor,
   extensionFor,
   fileKey,
   isPublicKey,
@@ -81,6 +83,50 @@ export interface CreatedUpload {
 }
 
 export type Scope = KeyScope;
+
+/**
+ * The options of `openUrl`. `purpose` must equal the row's purpose when given, and is required for
+ * a form attachment. `filename` and `cacheControl` apply to a form attachment only: its name is
+ * the caller's fixed name, which must end in the verified type's extension, and its cache header
+ * is always `no-store`.
+ */
+export interface OpenOptions {
+  readonly purpose?: FilePurpose;
+  readonly expiresSeconds?: number;
+  readonly filename?: string;
+  readonly cacheControl?: string;
+}
+
+const FORM_ATTACHMENT = "form_attachment";
+const FIXED_NAME_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+
+/**
+ * The download name of a form attachment: the caller's fixed name, which must be a plain name that
+ * ends in the extension of the verified content type. The visitor's own name is never used.
+ */
+function fixedFormName(name: string | undefined, contentType: string): string {
+  const extension = downloadExtensionFor(contentType);
+  if (
+    name === undefined ||
+    extension === null ||
+    !FIXED_NAME_RE.test(name) ||
+    !name.endsWith(`.${extension}`)
+  ) {
+    throw new FilesError("invalid_input");
+  }
+  return name;
+}
+
+/** A form attachment is never cached; any other purpose's link takes the caller's header, if any. */
+function cacheHeader(
+  restricted: boolean,
+  cacheControl: string | undefined,
+): { cacheControl?: string } {
+  if (restricted) {
+    return { cacheControl: "no-store" };
+  }
+  return cacheControl === undefined ? {} : { cacheControl };
+}
 
 interface FileRow {
   id: string;
@@ -562,20 +608,36 @@ export function createFilesService(deps: FilesServiceDeps) {
    * A short-lived link, shown in the browser or saved. The filename is always fixed. The link lasts
    * five minutes unless the caller names a different lifetime (the parishioner's certificate link
    * lasts fifteen).
+   *
+   * A form attachment (a visitor's file, restricted) is opened only when the caller names its
+   * purpose. Its link is always `no-store`, its name is the caller's fixed name with the extension
+   * of the verified type, and it is inline only for the inline list (`dispositionFor`).
    */
   async function openUrl(
     scope: Scope,
     fileId: string,
     disposition: "inline" | "attachment",
-    options: { readonly expiresSeconds?: number } = {},
+    options: OpenOptions = {},
   ): Promise<string> {
     const row = await readyRow(scope, fileId);
+    if (options.purpose !== undefined && options.purpose !== row.purpose) {
+      throw new FilesError("invalid_input");
+    }
+    const restricted = row.purpose === FORM_ATTACHMENT;
+    if (restricted && options.purpose !== FORM_ATTACHMENT) {
+      throw new FilesError("invalid_input");
+    }
+    let filename = downloadName(row.purpose, row.content_type);
+    if (restricted) {
+      filename = fixedFormName(options.filename, row.content_type);
+    }
     return store.presignGet({
       key: fileKey(scope, row.id),
       expiresSeconds: options.expiresSeconds ?? OPEN_EXPIRES_SECONDS,
-      filename: downloadName(row.purpose, row.content_type),
+      filename,
       contentType: row.content_type,
-      disposition,
+      disposition: dispositionFor(row.content_type, disposition),
+      ...cacheHeader(restricted, options.cacheControl),
     });
   }
 

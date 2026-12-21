@@ -1034,3 +1034,209 @@ describe("form attachments: the visitor actor (Task 7)", () => {
     });
   });
 });
+
+describe("form attachments: openUrl, presign and the cache header (Task 8)", () => {
+  const visitor: FileActor = { kind: "visitor" };
+  const MAX_BYTES = 10_485_760;
+  const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, ...new Array(2048).fill(0)]);
+
+  /** A form attachment that is ready: created, completed, attached and claimed. */
+  async function readyForm(contentType = "application/pdf", bytes = pdfBytes()): Promise<string> {
+    const created = await service.createUpload(scope, visitor, {
+      purpose: "form_attachment",
+      contentType,
+      size: bytes.length,
+    });
+    store.put(uploadKey(scope, created.uploadId), bytes);
+    await service.completeUpload(scope, visitor, created.uploadId);
+    await service.prepareAttach(scope, created.uploadId, "form_attachment");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) =>
+        service.claimForAttach(tx, scope, created.uploadId, "form_attachment"),
+      ),
+    );
+    return created.uploadId;
+  }
+
+  /** A staff bulletin PDF that is ready, for the cross-purpose refusals. */
+  async function readyBulletin(): Promise<string> {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.claimForAttach(tx, scope, id, "bulletin_pdf")),
+    );
+    return id;
+  }
+
+  it("FU-57 the visitor's upload policy is pinned to its key, type, 1 to 10,485,760 bytes and 10 minutes", async () => {
+    const created = await service.createUpload(scope, visitor, {
+      purpose: "form_attachment",
+      contentType: "application/pdf",
+      size: 4096,
+    });
+    expect(store.callsOf("presignPost")).toEqual([
+      {
+        op: "presignPost",
+        args: {
+          key: uploadKey(scope, created.uploadId),
+          contentType: "application/pdf",
+          minBytes: 1,
+          maxBytes: MAX_BYTES,
+          expiresSeconds: 600,
+        },
+      },
+    ]);
+  });
+
+  it("FU-53 openUrl refuses a form_attachment row unless the caller names its purpose, and makes no presign call", async () => {
+    const id = await readyForm();
+    await expect(service.openUrl(scope, id, "inline")).rejects.toMatchObject({
+      code: "invalid_input",
+    });
+    await expect(
+      service.openUrl(scope, id, "inline", { expiresSeconds: 300 }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(store.callsOf("presignGet")).toHaveLength(0);
+  });
+
+  it("FU-53 openUrl refuses a mismatched purpose on a staff row, and makes no presign call", async () => {
+    const id = await readyBulletin();
+    await expect(
+      service.openUrl(scope, id, "inline", { purpose: "form_attachment", filename: "REF-1.pdf" }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    expect(store.callsOf("presignGet")).toHaveLength(0);
+  });
+
+  it("FU-77 openUrl refuses a pending, checked or discarded form_attachment row", async () => {
+    const created = await service.createUpload(scope, visitor, {
+      purpose: "form_attachment",
+      contentType: "application/pdf",
+      size: 4096,
+    });
+    const options = { purpose: "form_attachment" as const, filename: "REF-1.pdf" };
+    await expect(
+      service.openUrl(scope, created.uploadId, "inline", options),
+      "pending",
+    ).rejects.toMatchObject({ code: "not_ready" });
+
+    store.put(uploadKey(scope, created.uploadId), pdfBytes());
+    await service.completeUpload(scope, visitor, created.uploadId);
+    await expect(
+      service.openUrl(scope, created.uploadId, "inline", options),
+      "checked",
+    ).rejects.toMatchObject({ code: "not_ready" });
+
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.discard(tx, scope, created.uploadId)),
+    );
+    await expect(
+      service.openUrl(scope, created.uploadId, "inline", options),
+      "discarded",
+    ).rejects.toMatchObject({ code: "not_ready" });
+    expect(store.callsOf("presignGet")).toHaveLength(0);
+  });
+
+  it("FU-66 every GET of a form attachment carries no-store, the verified type, the disposition and the fixed name", async () => {
+    const id = await readyForm();
+    const base = {
+      key: fileKey(scope, id),
+      contentType: "application/pdf",
+      filename: "REF-1.pdf",
+      cacheControl: "no-store",
+    };
+    // A caller's own cache header cannot weaken the purpose's.
+    await service.openUrl(scope, id, "inline", {
+      purpose: "form_attachment",
+      filename: "REF-1.pdf",
+      expiresSeconds: 300,
+      cacheControl: "public, max-age=3600",
+    });
+    await service.openUrl(scope, id, "attachment", {
+      purpose: "form_attachment",
+      filename: "REF-1.pdf",
+      expiresSeconds: 60,
+    });
+    expect(store.callsOf("presignGet")).toEqual([
+      { op: "presignGet", args: { ...base, expiresSeconds: 300, disposition: "inline" } },
+      { op: "presignGet", args: { ...base, expiresSeconds: 60, disposition: "attachment" } },
+    ]);
+  });
+
+  it("FU-66 a jpeg attachment is inline with the jpg extension, and a name with another extension is refused", async () => {
+    const id = await readyForm("image/jpeg", JPEG);
+    const url = await service.openUrl(scope, id, "inline", {
+      purpose: "form_attachment",
+      filename: "REF-2.jpg",
+      expiresSeconds: 300,
+    });
+    expect(url).toBe("https://download.invalid/signed");
+    expect(store.callsOf("presignGet")).toEqual([
+      {
+        op: "presignGet",
+        args: {
+          key: fileKey(scope, id),
+          expiresSeconds: 300,
+          filename: "REF-2.jpg",
+          contentType: "image/jpeg",
+          disposition: "inline",
+          cacheControl: "no-store",
+        },
+      },
+    ]);
+    for (const filename of ["REF-2.pdf", "REF-2", 'REF-2".jpg', "../REF-2.jpg"]) {
+      await expect(
+        service.openUrl(scope, id, "inline", { purpose: "form_attachment", filename }),
+        filename,
+      ).rejects.toMatchObject({ code: "invalid_input" });
+    }
+    expect(store.callsOf("presignGet")).toHaveLength(1);
+  });
+
+  it("FU-66 a Word attachment is saved, not shown, even when the caller asks for inline", async () => {
+    // Task 10 adds the content check for Word files; until then the row is seeded as ready, which
+    // is the state the link needs. The inline list is the only thing under test here.
+    const id = newId();
+    const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    await direct`
+      insert into app.files (
+        org_id, community_id, id, purpose, content_type, size_bytes,
+        status, etag, object_key, created_by, created_at, updated_at
+      ) values (
+        ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid, 'form_attachment', ${docx},
+        2048, 'ready', ${'"synthetic-etag"'}, ${fileKey(scope, id)}, null, ${clock}, ${clock}
+      )
+    `;
+    await service.openUrl(scope, id, "inline", {
+      purpose: "form_attachment",
+      filename: "REF-3.docx",
+    });
+    expect(store.callsOf("presignGet")).toEqual([
+      {
+        op: "presignGet",
+        args: {
+          key: fileKey(scope, id),
+          expiresSeconds: 300,
+          filename: "REF-3.docx",
+          contentType: docx,
+          disposition: "attachment",
+          cacheControl: "no-store",
+        },
+      },
+    ]);
+  });
+
+  it("FU-66 a staff link keeps its own lifetime and name, and gets no cache header unless it asks for one", async () => {
+    const id = await readyBulletin();
+    await service.openUrl(scope, id, "inline");
+    const [call] = store.callsOf("presignGet");
+    expect(call?.args).toEqual({
+      key: fileKey(scope, id),
+      expiresSeconds: 300,
+      filename: "bulletin.pdf",
+      contentType: "application/pdf",
+      disposition: "inline",
+    });
+    expect(call?.args).not.toHaveProperty("cacheControl");
+  });
+});

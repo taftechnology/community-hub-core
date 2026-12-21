@@ -40,6 +40,8 @@ export interface PresignGetInput {
   readonly contentType: string;
   /** "inline" opens the PDF in the browser; "attachment" saves it. */
   readonly disposition: "inline" | "attachment";
+  /** The Cache-Control the response carries. Absent leaves S3's default. */
+  readonly cacheControl?: string;
 }
 
 /** The first bytes of an object, or "changed" when its ETag is no longer the one given. */

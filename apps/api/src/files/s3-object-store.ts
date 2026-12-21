@@ -215,6 +215,10 @@ export function createS3ObjectStore(options: S3ObjectStoreOptions): ObjectStore 
             Key: input.key,
             ResponseContentDisposition: `${input.disposition}; filename="${input.filename}"`,
             ResponseContentType: input.contentType,
+            // Only the purposes that ask for it: an absent header is left to S3's default.
+            ...(input.cacheControl === undefined
+              ? {}
+              : { ResponseCacheControl: input.cacheControl }),
           }),
           { expiresIn: input.expiresSeconds },
         ),
