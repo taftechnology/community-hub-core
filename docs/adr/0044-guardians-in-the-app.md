@@ -31,6 +31,9 @@ ADR 0040 refuses to delete the account of a child's only guardian. With parents 
 
 - A Community Admin is no longer the only person who can put a child on the parish's records. A Community Admin sees such a child as "Child n" in Family Records. Other staff see only the number of children.
 - A parent who adds a child in the installed app does not see them afterwards, and may add the child twice. A Community Admin sees both in Family Records.
+- An adult who is a child's guardian cannot be removed in the app, and the answer is a refusal (409) that names no child. Because other adults can be removed, another adult in the family can work out from it that this person is a guardian, and so that a child exists, but nothing else about the child. The project owner accepted on 2026-12-21 that the refusal can suggest a guardian. ADR 0017 point 7 accepts the same for staff. Point 2 above is read with this exception.
+- Delete my account erases at once everything held on the family members it deletes, records staff entered included, such as a child's baptism. There is no 720-hour wait. A person staff have hidden is erased too, a child or an adult.
+- An adult the parishioner added and later removed from the family is not deleted with the account. Their contact stays with the parish.
 - Once the removal ships, a parent can hide a child's record that staff created, sacramental history included. The parish has 30 days to restore it.
 - The other parent will see the child only after a Community Admin links them as guardian. The app has no way to invite them.
 - Core still has no step that turns a child into an adult at 18, for a date or a year.
