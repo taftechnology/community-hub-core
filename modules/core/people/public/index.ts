@@ -67,6 +67,8 @@ defineAuditAction("people.minor.restored");
 defineAuditPurpose("people.minor.restored");
 defineAuditAction("people.family.member_added");
 defineAuditPurpose("people.family.member_added");
+defineAuditAction("people.family.member_removed");
+defineAuditPurpose("people.family.member_removed");
 
 export { PeopleError } from "../domain/error.js";
 export type { ChildView } from "../domain/child-view.js";
@@ -161,10 +163,18 @@ export {
 } from "../infrastructure/access-facts.js";
 export {
   addFamilyMemberIn,
+  listFamilyIn,
   lockCallerFamilyIn,
+  removeFamilyMemberIn,
   type AddFamilyMemberInput,
   type AddFamilyMemberResult,
   type CallerFamily,
+  type FamilyListInput,
+  type FamilyListMember,
+  type FamilyListResult,
+  type FamilyRemovalRefusal,
+  type RemoveFamilyMemberInput,
+  type RemoveFamilyMemberResult,
 } from "../infrastructure/member-family.js";
 export {
   decideFamilyMember,

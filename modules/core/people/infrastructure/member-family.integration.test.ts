@@ -23,8 +23,11 @@ import {
   createPerson,
   hideHousehold,
   hidePerson,
+  linkGuardian,
+  listFamilyIn,
   lockCallerFamilyIn,
   moveAdult,
+  removeFamilyMemberIn,
   updateMinor,
   type AddFamilyMemberInput,
 } from "../public/index.js";
@@ -922,6 +925,557 @@ describe("edit a child known by year", () => {
       expect(child.birth_year).toBeNull();
       expect(child.date_of_birth).not.toBeNull();
       expect(child.birthday_md).toBe(607);
+    });
+  });
+});
+
+type Who = { callerId: string; accountId: string };
+
+function list(tx: AppTransaction, kms: Kms, who: Who) {
+  return listFamilyIn(tx, kms, KEY_ARN, { callerPersonId: who.callerId });
+}
+
+function remove(tx: AppTransaction, who: Who, targetPersonId: string) {
+  return removeFamilyMemberIn(tx, {
+    now: NOW,
+    actorUserId: who.accountId,
+    callerPersonId: who.callerId,
+    targetPersonId,
+  });
+}
+
+// An adult the caller added in the app, who is then a caller in their own right.
+async function addedAdult(
+  tx: AppTransaction,
+  kms: Kms,
+  who: Who,
+  fields: Partial<AddFamilyMemberInput> & { relationship: string },
+): Promise<Who & { personId: string }> {
+  const result = await add(tx, kms, who, fields);
+  return { callerId: result.personId, accountId: newId(), personId: result.personId };
+}
+
+async function denials(tx: AppTransaction) {
+  return tx<{ purpose: string; actor_id: string; target_ids: string[] }[]>`
+    select purpose, actor_id::text as actor_id, target_ids::text[] as target_ids
+    from app.audit_events where action = 'people.permission.denied'
+    order by occurred_at, id
+  `;
+}
+
+async function auditCount(tx: AppTransaction): Promise<number> {
+  return (await tx<{ count: number }[]>`select count(*)::int as count from app.audit_events`)[0]!
+    .count;
+}
+
+describe("list a family", () => {
+  it("never lists a child, to the guardian who added them or to a second adult", async () => {
+    await withTenant("fam-list-child", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      const tom = await addedAdult(tx, kms, mary, { relationship: "Spouse", givenName: "Tom" });
+      const child = await add(tx, kms, mary, {
+        relationship: "Son",
+        givenName: "Pip",
+        birthYear: 2015,
+      });
+      const hiddenChild = await add(tx, kms, mary, {
+        relationship: "Daughter",
+        givenName: "Posy",
+        birthYear: 2016,
+      });
+      await tx`update app.persons set deleted_at = now(), deleted_by = ${newId()}::uuid where id = ${hiddenChild.personId}::uuid`;
+
+      for (const who of [mary, tom]) {
+        const listed = await list(tx, kms, who);
+        expect(listed.members.map((m) => m.personId).sort()).toEqual(
+          [mary.callerId, tom.personId].sort(),
+        );
+        const text = JSON.stringify(listed);
+        expect(text).not.toContain(child.personId);
+        expect(text).not.toContain(hiddenChild.personId);
+        expect(text).not.toContain("Pip");
+        expect(text).not.toContain("Posy");
+      }
+    });
+  });
+
+  it("answers the caller's own fields in full and another adult's name and relationship only", async () => {
+    await withTenant("fam-list-fields", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      const tom = await addedAdult(tx, kms, mary, {
+        relationship: "Spouse",
+        givenName: "Tom",
+        email: "tom.quill@example.test",
+        phone: "+61 400 111 222",
+        gender: "female",
+        address: "1 Sample Lane",
+        dateOfBirth: "1980-02-03",
+      });
+      const listed = await list(tx, kms, mary);
+      expect(listed.familyId).toBe(mary.householdId);
+      expect(listed.familyName).toBe("Quillfeather Family");
+      expect(listed.members).toHaveLength(2);
+      const [first, second] = listed.members;
+      // The caller first, with their own fields and always Head of Household.
+      expect(first).toMatchObject({
+        personId: mary.callerId,
+        givenName: "Mary",
+        familyName: "Quillfeather",
+        relationship: "Head of Household",
+        phone: null,
+        gender: null,
+        dateOfBirth: null,
+        address: null,
+      });
+      expect(first!.email).toMatch(/^caller\..+@example\.test$/);
+      // The other adult: name and relationship, and nothing else.
+      expect(second).toEqual({
+        personId: tom.personId,
+        givenName: "Tom",
+        familyName: "Quillfeather",
+        relationship: "Spouse",
+        email: null,
+        phone: null,
+        gender: null,
+        dateOfBirth: null,
+        address: null,
+      });
+      const text = JSON.stringify(second);
+      for (const value of ["tom.quill", "400", "Sample", "1980"]) {
+        expect(text).not.toContain(value);
+      }
+
+      // Tom reads his own fields in full, and Mary's as hidden.
+      const his = await list(tx, kms, tom);
+      expect(his.members[0]).toMatchObject({
+        personId: tom.personId,
+        relationship: "Head of Household",
+        email: "tom.quill@example.test",
+        phone: "61400111222",
+        gender: "female",
+        dateOfBirth: "1980-02-03",
+        address: "1 Sample Lane",
+      });
+      expect(his.members[1]).toMatchObject({ personId: mary.callerId, email: null });
+    });
+  });
+
+  it("gives the caller's own date, gender and address when the caller holds them", async () => {
+    await withTenant("fam-list-own", async (tx, kms) => {
+      const home = (
+        await createHousehold(tx, kms, KEY_ARN, {
+          now: NOW,
+          label: "Ashgrove Family",
+          actorUserId: null,
+        })
+      ).householdId;
+      const own = await createPerson(tx, kms, KEY_ARN, {
+        now: NOW,
+        declaredAdult: false,
+        householdId: home,
+        dateOfBirth: "1975-06-07",
+        givenName: "Ada",
+        familyName: "Ashgrove",
+        email: "ada.ash@example.test",
+        phone: "+61 411 222 333",
+        gender: "other",
+        address: "2 Sample Road",
+        actorUserId: null,
+        source: "mobile_app",
+      });
+      const listed = await list(tx, kms, { callerId: own.personId, accountId: newId() });
+      expect(listed.members).toEqual([
+        {
+          personId: own.personId,
+          givenName: "Ada",
+          familyName: "Ashgrove",
+          relationship: "Head of Household",
+          email: "ada.ash@example.test",
+          phone: "61411222333",
+          gender: "other",
+          dateOfBirth: "1975-06-07",
+          address: "2 Sample Road",
+        },
+      ]);
+    });
+  });
+
+  it("shows Member when the person who added them has left the family", async () => {
+    await withTenant("fam-list-member", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      const tom = await addedAdult(tx, kms, mary, { relationship: "Spouse", givenName: "Tom" });
+      const ann = await add(tx, kms, tom, { relationship: "Parent", givenName: "Ann" });
+      const before = await list(tx, kms, mary);
+      expect(before.members.map((m) => [m.givenName, m.relationship])).toEqual([
+        ["Mary", "Head of Household"],
+        ["Tom", "Spouse"],
+        ["Ann", "Parent"],
+      ]);
+      expect(await remove(tx, mary, tom.personId)).toMatchObject({ kind: "removed" });
+      const after = await list(tx, kms, mary);
+      expect(after.members.map((m) => [m.givenName, m.relationship])).toEqual([
+        ["Mary", "Head of Household"],
+        ["Ann", "Member"],
+      ]);
+      // Tom is in no family now: only himself.
+      const his = await list(tx, kms, tom);
+      expect(his.familyId).toBeNull();
+      expect(his.members.map((m) => m.personId)).toEqual([tom.personId]);
+      expect(ann.personId).toBeDefined();
+    });
+  });
+
+  it("leaves out a removed adult and a contact staff deleted", async () => {
+    await withTenant("fam-list-gone", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      const removed = await addedAdult(tx, kms, mary, {
+        relationship: "Grandparent",
+        givenName: "Rob",
+      });
+      const deleted = await addedAdult(tx, kms, mary, { relationship: "Parent", givenName: "Dee" });
+      const kept = await addedAdult(tx, kms, mary, { relationship: "Spouse", givenName: "Tom" });
+      await remove(tx, mary, removed.personId);
+      await hidePerson(tx, { personId: deleted.personId, actorUserId: newId() });
+      const listed = await list(tx, kms, mary);
+      expect(listed.members.map((m) => m.personId)).toEqual([mary.callerId, kept.personId]);
+    });
+  });
+
+  it("lists the caller first, then the oldest record first, at most 100 people", async () => {
+    await withTenant("fam-list-100", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      const ids: string[] = [];
+      for (let i = 0; i < 101; i += 1) {
+        const made = await createPerson(tx, kms, KEY_ARN, {
+          now: NOW,
+          declaredAdult: true,
+          householdId: mary.householdId,
+          dateOfBirth: null,
+          givenName: `Member${i}`,
+          familyName: "Quillfeather",
+          email: null,
+          phone: null,
+          actorUserId: null,
+          source: "family_records",
+        });
+        ids.push(made.personId);
+      }
+      const listed = await list(tx, kms, mary);
+      expect(listed.members).toHaveLength(100);
+      expect(listed.members[0]!.personId).toBe(mary.callerId);
+      expect(listed.members.slice(1).map((m) => m.personId)).toEqual(ids.slice(0, 99));
+      expect(listed.members.slice(1).every((m) => m.relationship === "Member")).toBe(true);
+    });
+  });
+
+  it("answers My Family with only the caller for a caller with no family or a deleted one", async () => {
+    await withTenant("fam-list-none", async (tx, kms) => {
+      const none = await makeCaller(tx, kms);
+      const alone = await list(tx, kms, none);
+      expect(alone.familyId).toBeNull();
+      expect(alone.familyName).toBe("My Family");
+      expect(alone.members.map((m) => m.personId)).toEqual([none.callerId]);
+
+      const mary = await makeCaller(tx, kms, { family: true });
+      await addedAdult(tx, kms, mary, { relationship: "Spouse", givenName: "Tom" });
+      const home = await tx<
+        { version: number }[]
+      >`select version from app.households where id = ${mary.householdId}::uuid`;
+      await hideHousehold(tx, {
+        householdId: mary.householdId!,
+        version: home[0]!.version,
+        actorUserId: newId(),
+      });
+      const gone = await list(tx, kms, mary);
+      expect(gone.familyId).toBeNull();
+      expect(gone.familyName).toBe("My Family");
+      expect(gone.members.map((m) => m.personId)).toEqual([mary.callerId]);
+    });
+  });
+
+  it("writes no audit row", async () => {
+    await withTenant("fam-list-audit", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      await addedAdult(tx, kms, mary, { relationship: "Spouse", givenName: "Tom" });
+      await add(tx, kms, mary, { relationship: "Son", givenName: "Pip", birthYear: 2015 });
+      const before = await auditCount(tx);
+      await list(tx, kms, mary);
+      expect(await auditCount(tx)).toBe(before);
+    });
+  });
+});
+
+describe("remove a family member", () => {
+  it("takes an adult out of the family and leaves their contact, with one audit row", async () => {
+    await withTenant("fam-remove", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      const tom = await addedAdult(tx, kms, mary, {
+        relationship: "Spouse",
+        givenName: "Tom",
+        email: "tom.quill@example.test",
+      });
+      const before = await row(tx, tom.personId);
+      const result = await remove(tx, mary, tom.personId);
+      expect(result).toEqual({ kind: "removed", personId: tom.personId });
+      const after = await row(tx, tom.personId);
+      expect(after.household_id).toBeNull();
+      expect(after.version).toBe(before.version + 1);
+      expect(after.email).toEqual(before.email);
+      expect(after.given_name).toBe("Tom");
+      const deletedAt = await tx<{ deleted_at: Date | null }[]>`
+        select deleted_at from app.persons where id = ${tom.personId}::uuid
+      `;
+      expect(deletedAt[0]!.deleted_at).toBeNull();
+      // Their own Activity tab shows the join and the leave.
+      const kinds = await tx<{ kind: string }[]>`
+        select kind from app.person_activity
+        where person_id = ${tom.personId}::uuid and kind like 'household_%'
+        order by occurred_at, id
+      `;
+      expect(kinds.map((k) => k.kind)).toEqual(["household_joined", "household_left"]);
+
+      const rows = await tx<
+        { purpose: string; actor_kind: string; actor_id: string; target_ids: string[] }[]
+      >`
+        select purpose, actor_kind, actor_id::text as actor_id, target_ids::text[] as target_ids
+        from app.audit_events where action = 'people.family.member_removed'
+      `;
+      expect(rows).toEqual([
+        {
+          purpose: "people.family.member_removed",
+          actor_kind: "user",
+          actor_id: mary.accountId,
+          target_ids: [mary.householdId, tom.personId],
+        },
+      ]);
+      expect(await denials(tx)).toEqual([]);
+      const written = await everythingWritten(tx);
+      expect(written).not.toContain("tom.quill");
+      expect(written).not.toContain("Tom");
+    });
+  });
+
+  it("refuses yourself, and an adult who is a guardian, which stays in the family", async () => {
+    await withTenant("fam-remove-refuse", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      const tom = await addedAdult(tx, kms, mary, { relationship: "Spouse", givenName: "Tom" });
+      const child = await add(tx, kms, mary, {
+        relationship: "Son",
+        givenName: "Pip",
+        birthYear: 2015,
+      });
+      await linkGuardian(tx, {
+        now: NOW,
+        householdId: mary.householdId!,
+        guardianPersonId: tom.personId,
+        childPersonId: child.personId,
+        consent: true,
+        pickup: false,
+        view: true,
+        manage: false,
+        actorUserId: null,
+      });
+      expect(await remove(tx, mary, mary.callerId)).toEqual({ kind: "refused", code: "self" });
+      expect(await remove(tx, mary, tom.personId)).toEqual({ kind: "refused", code: "guardian" });
+      expect((await row(tx, tom.personId)).household_id).toBe(mary.householdId);
+      expect((await row(tx, mary.callerId)).household_id).toBe(mary.householdId);
+      // One ids-only denial row for each, with the id that was sent, and no removal row.
+      expect(await denials(tx)).toEqual([
+        {
+          purpose: "people.family.member_removed",
+          actor_id: mary.accountId,
+          target_ids: [mary.callerId],
+        },
+        {
+          purpose: "people.family.member_removed",
+          actor_id: mary.accountId,
+          target_ids: [tom.personId],
+        },
+      ]);
+      const removals = await tx<{ count: number }[]>`
+        select count(*)::int as count from app.audit_events
+        where action = 'people.family.member_removed'
+      `;
+      expect(removals[0]!.count).toBe(0);
+    });
+  });
+
+  it("answers an unknown id, another family, another community, a hidden person and every child alike", async () => {
+    // A person in another community, made first so its id can be sent from this one.
+    let elsewhere = "";
+    await withTenant("fam-remove-other", async (tx, kms) => {
+      const other = await makeCaller(tx, kms, { family: true });
+      elsewhere = other.callerId;
+    });
+    await withTenant("fam-remove-alike", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      const strangerFamily = await makeCaller(tx, kms, { family: true, familyName: "Other" });
+      const noFamily = await makeCaller(tx, kms);
+      const hidden = await addedAdult(tx, kms, mary, { relationship: "Parent", givenName: "Dee" });
+      await hidePerson(tx, { personId: hidden.personId, actorUserId: newId() });
+      const own = await add(tx, kms, mary, {
+        relationship: "Son",
+        givenName: "Pip",
+        birthYear: 2015,
+      });
+      const staffChild = await createPerson(tx, kms, KEY_ARN, {
+        now: NOW,
+        declaredAdult: false,
+        householdId: mary.householdId,
+        dateOfBirth: "2014-03-04",
+        givenName: "Jo",
+        familyName: "Quillfeather",
+        email: null,
+        phone: null,
+        actorUserId: null,
+        source: "family_records",
+      });
+      const hiddenChild = await add(tx, kms, mary, {
+        relationship: "Daughter",
+        givenName: "Posy",
+        birthYear: 2016,
+      });
+      await tx`update app.persons set deleted_at = now(), deleted_by = ${newId()}::uuid where id = ${hiddenChild.personId}::uuid`;
+      const childBefore = await row(tx, own.personId);
+
+      const targets = [
+        newId(),
+        strangerFamily.callerId,
+        noFamily.callerId,
+        elsewhere,
+        hidden.personId,
+        own.personId,
+        staffChild.personId,
+        hiddenChild.personId,
+      ];
+      for (const target of targets) {
+        expect(await remove(tx, mary, target)).toEqual({ kind: "refused", code: "not_found" });
+      }
+      const rows = await denials(tx);
+      expect(rows).toHaveLength(targets.length);
+      expect(rows.map((r) => r.target_ids)).toEqual(targets.map((t) => [t]));
+      expect(new Set(rows.map((r) => `${r.purpose}|${r.actor_id}`)).size).toBe(1);
+      // The child is unchanged.
+      expect(await row(tx, own.personId)).toEqual(childBefore);
+      expect((await row(tx, strangerFamily.callerId)).household_id).toBe(
+        strangerFamily.householdId,
+      );
+    });
+  });
+
+  it("answers family not found for a caller with no family or a deleted one", async () => {
+    await withTenant("fam-remove-nofamily", async (tx, kms) => {
+      const none = await makeCaller(tx, kms);
+      const target = newId();
+      expect(await remove(tx, none, target)).toEqual({ kind: "refused", code: "family_not_found" });
+
+      const mary = await makeCaller(tx, kms, { family: true });
+      const tom = await addedAdult(tx, kms, mary, { relationship: "Spouse", givenName: "Tom" });
+      const home = await tx<
+        { version: number }[]
+      >`select version from app.households where id = ${mary.householdId}::uuid`;
+      await hideHousehold(tx, {
+        householdId: mary.householdId!,
+        version: home[0]!.version,
+        actorUserId: newId(),
+      });
+      expect(await remove(tx, mary, tom.personId)).toEqual({
+        kind: "refused",
+        code: "family_not_found",
+      });
+      expect((await row(tx, tom.personId)).household_id).toBe(mary.householdId);
+      expect(await denials(tx)).toHaveLength(2);
+    });
+  });
+
+  it("throws invalid_input for an id that is not an id, and not_found for a caller who is not an adult contact", async () => {
+    await withTenant("fam-remove-shape", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      await expect(remove(tx, mary, "not-an-id")).rejects.toMatchObject({ code: "invalid_input" });
+      await expect(
+        remove(tx, { callerId: newId(), accountId: mary.accountId }, newId()),
+      ).rejects.toMatchObject({ code: "not_found" });
+    });
+  });
+
+  it("lets two removals of the same person at once succeed once and answer not found once", async () => {
+    await withTenantScope("fam-remove-race", async ({ kms, inTx }) => {
+      const { mary, tom, ann } = await inTx(async (tx) => {
+        const maryWho = await makeCaller(tx, kms, { family: true });
+        const tomWho = await addedAdult(tx, kms, maryWho, {
+          relationship: "Spouse",
+          givenName: "Tom",
+        });
+        const annWho = await addedAdult(tx, kms, maryWho, {
+          relationship: "Parent",
+          givenName: "Ann",
+        });
+        return { mary: maryWho, tom: tomWho, ann: annWho };
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let firstRemoved!: () => void;
+      const removed = new Promise<void>((resolve) => {
+        firstRemoved = resolve;
+      });
+      let first: unknown;
+      let second: unknown;
+      const one = inTx(async (tx) => {
+        first = await remove(tx, mary, ann.personId);
+        firstRemoved();
+        await gate;
+      });
+      await removed;
+      let secondDone = false;
+      const two = inTx(async (tx) => {
+        second = await remove(tx, tom, ann.personId);
+        secondDone = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(secondDone).toBe(false);
+      release();
+      await Promise.all([one, two]);
+      expect(first).toEqual({ kind: "removed", personId: ann.personId });
+      expect(second).toEqual({ kind: "refused", code: "not_found" });
+    });
+  });
+
+  it("reads the target's version under its lock, so a staff edit made meanwhile is no conflict", async () => {
+    await withTenantScope("fam-remove-version", async ({ kms, inTx }) => {
+      const { mary, tom } = await inTx(async (tx) => {
+        const maryWho = await makeCaller(tx, kms, { family: true });
+        const tomWho = await addedAdult(tx, kms, maryWho, {
+          relationship: "Spouse",
+          givenName: "Tom",
+        });
+        return { mary: maryWho, tom: tomWho };
+      });
+      let release!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      let held!: () => void;
+      const holding = new Promise<void>((resolve) => {
+        held = resolve;
+      });
+      // Staff edit: the target is locked and its version moves on.
+      const edit = inTx(async (tx) => {
+        await tx`update app.persons set version = version + 1 where id = ${tom.personId}::uuid`;
+        held();
+        await gate;
+      });
+      await holding;
+      let outcome: unknown;
+      const removal = inTx(async (tx) => {
+        outcome = await remove(tx, mary, tom.personId);
+      });
+      await new Promise((resolve) => setTimeout(resolve, 500));
+      expect(outcome).toBeUndefined();
+      release();
+      await Promise.all([edit, removal]);
+      expect(outcome).toEqual({ kind: "removed", personId: tom.personId });
     });
   });
 });

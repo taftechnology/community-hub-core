@@ -114,6 +114,14 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
     "writer",
     "adds one person for a signed-in parishioner; returns the id and the names and relationship that parishioner sent",
   ],
+  listFamilyIn: [
+    "adult-only",
+    "the caller's own fields and other adults' name and relationship; the queries name is_minor = false, so no child is read",
+  ],
+  removeFamilyMemberIn: [
+    "minor-refused",
+    "takes a person id; a child, the caller's own included, gets the same not_found as an unknown id",
+  ],
   lockCallerFamilyIn: [
     "adult-only",
     "locks the caller's family and reads the caller's own adult row; no child field",
@@ -931,6 +939,17 @@ add("addFamilyMemberIn", false, "child", (x) =>
     givenName: "Sweepson",
     familyName: "Tester",
     birthYear: 2017,
+  }),
+);
+add("listFamilyIn", false, "", (x) =>
+  people.listFamilyIn(x.tx, x.kms, KEY_ARN, { callerPersonId: x.t.adultId }),
+);
+addForEachChild("removeFamilyMemberIn", false, (x, child) =>
+  people.removeFamilyMemberIn(x.tx, {
+    now: NOW,
+    actorUserId: x.actor,
+    callerPersonId: x.t.adultId,
+    targetPersonId: child.id,
   }),
 );
 add("lockCallerFamilyIn", false, "", (x) => people.lockCallerFamilyIn(x.tx, x.t.adultId, "share"));

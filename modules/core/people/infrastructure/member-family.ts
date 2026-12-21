@@ -14,13 +14,15 @@ import {
 import { recordPersonActivity } from "./activity.js";
 import { findDuplicateHolder } from "./duplicate-holder.js";
 import { linkGuardian } from "./guardian.js";
-import { createHousehold } from "./household.js";
+import { createHousehold, openHouseholdLabel } from "./household.js";
 import { moveAdult } from "./household-members.js";
 import { communityFieldKeys } from "./person-keys.js";
-import { createFamilyMemberPerson, indexOf } from "./person.js";
+import { createFamilyMemberPerson, indexOf, openField } from "./person.js";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const FAMILY_MEMBER_ADDED = "people.family.member_added";
+const FAMILY_MEMBER_REMOVED = "people.family.member_removed";
+const PERMISSION_DENIED = "people.permission.denied";
 
 // One parishioner may add this many people in 24 hours, removed ones included.
 const ADD_LIMIT = 20;
@@ -400,4 +402,278 @@ export async function addFamilyMemberIn(
     targetIds: [householdId, personId],
   });
   return { personId, givenName, familyName, relationship: input.relationship, isChild };
+}
+
+// ---------------------------------------------------------------------------------------------
+// The list and the remove (ADR 0044). Both read adults only: every query below names
+// `is_minor = false`, so a child's row, name and key are never loaded for either of them.
+// ---------------------------------------------------------------------------------------------
+
+const LIST_LIMIT = 100;
+const NO_FAMILY_NAME = "My Family";
+const HEAD_OF_HOUSEHOLD = "Head of Household";
+const MEMBER = "Member";
+
+export type FamilyListInput = {
+  /** The signed-in account's linked contact. */
+  callerPersonId: string;
+};
+
+// One person of the list. Only the caller's own row carries email, phone, gender, date of birth and
+// address; for every other adult they are null, and the query that reads that adult never selects
+// them.
+export type FamilyListMember = {
+  personId: string;
+  givenName: string;
+  familyName: string;
+  relationship: string;
+  email: string | null;
+  phone: string | null;
+  gender: PersonGender | null;
+  /** YYYY-MM-DD, as stored. */
+  dateOfBirth: string | null;
+  address: string | null;
+};
+
+export type FamilyListResult = {
+  /** Null when the caller is in no family, or staff have deleted theirs. */
+  familyId: string | null;
+  /** The family's label, or "My Family" when there is no family or it has no label. */
+  familyName: string;
+  /** The caller first, then the other visible adults, oldest record first; at most 100 in all. */
+  members: FamilyListMember[];
+};
+
+// The caller and the family's other visible adults. A child is never listed, not even to their own
+// guardian, and nothing says one exists. It opens no child's field and no other person's restricted
+// field, so it writes no audit row and takes no row lock.
+export async function listFamilyIn(
+  tx: AppTransaction,
+  kms: KmsPort,
+  keyArn: string,
+  input: FamilyListInput,
+): Promise<FamilyListResult> {
+  if (typeof input.callerPersonId !== "string" || !UUID_RE.test(input.callerPersonId)) {
+    throw new PeopleError("invalid_input");
+  }
+  const own = await tx<
+    {
+      id: string;
+      household_id: string | null;
+      given_name: string | null;
+      family_name: string | null;
+      email: Uint8Array | null;
+      phone: Uint8Array | null;
+      gender: Uint8Array | null;
+      date_of_birth: Uint8Array | null;
+      address: Uint8Array | null;
+    }[]
+  >`
+    select id::text as id, household_id::text as household_id, given_name, family_name,
+      email, phone, gender, date_of_birth, address
+    from app.persons
+    where id = ${input.callerPersonId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and is_minor = false
+      and deleted_at is null
+  `;
+  const caller = own[0];
+  if (caller === undefined) {
+    throw new PeopleError("not_found");
+  }
+  const communityId = (
+    await tx<{ id: string }[]>`select current_setting('app.community_id') as id`
+  )[0]!.id;
+  const keys = await communityFieldKeys(tx, kms, keyArn);
+
+  const gender = await openField(
+    caller.gender,
+    keys.enc,
+    caller.id,
+    communityId,
+    "people.person_gender",
+  );
+  const self: FamilyListMember = {
+    personId: caller.id,
+    givenName: caller.given_name ?? "",
+    familyName: caller.family_name ?? "",
+    relationship: HEAD_OF_HOUSEHOLD,
+    email: await openField(caller.email, keys.enc, caller.id, communityId, "people.email"),
+    phone: await openField(caller.phone, keys.enc, caller.id, communityId, "people.phone"),
+    gender: gender === null ? null : normaliseGender(gender),
+    dateOfBirth: await openField(
+      caller.date_of_birth,
+      keys.enc,
+      caller.id,
+      communityId,
+      "people.date_of_birth",
+    ),
+    address: await openField(
+      caller.address,
+      keys.enc,
+      caller.id,
+      communityId,
+      "people.person_address",
+    ),
+  };
+
+  // A family staff have deleted is the same answer as no family.
+  const family =
+    caller.household_id === null
+      ? null
+      : await openHouseholdLabel(tx, kms, keyArn, caller.household_id);
+  if (family === null) {
+    return { familyId: null, familyName: NO_FAMILY_NAME, members: [self] };
+  }
+
+  // Name, relationship and who added them: nothing else of another adult is selected. The person
+  // who added them counts only while they are a visible adult of this same family.
+  const others = await tx<
+    {
+      id: string;
+      given_name: string | null;
+      family_name: string | null;
+      relationship: Uint8Array | null;
+      adder_in_family: boolean;
+    }[]
+  >`
+    select p.id::text as id, p.given_name, p.family_name, p.relationship,
+      exists (
+        select 1 from app.persons a
+        where a.id = p.added_by_person_id
+          and a.org_id = p.org_id
+          and a.community_id = p.community_id
+          and a.household_id = p.household_id
+          and a.is_minor = false
+          and a.deleted_at is null
+      ) as adder_in_family
+    from app.persons p
+    where p.household_id = ${family.householdId}::uuid
+      and p.id <> ${caller.id}::uuid
+      and p.org_id = current_setting('app.org_id')::uuid
+      and p.community_id = current_setting('app.community_id')::uuid
+      and p.is_minor = false
+      and p.deleted_at is null
+    order by p.created_at asc, p.id asc
+    limit ${LIST_LIMIT - 1}
+  `;
+  const members: FamilyListMember[] = [self];
+  for (const other of others) {
+    const chosen = other.adder_in_family
+      ? await openField(other.relationship, keys.enc, other.id, communityId, "people.relationship")
+      : null;
+    members.push({
+      personId: other.id,
+      givenName: other.given_name ?? "",
+      familyName: other.family_name ?? "",
+      relationship: chosen === null || chosen.length === 0 ? MEMBER : chosen,
+      email: null,
+      phone: null,
+      gender: null,
+      dateOfBirth: null,
+      address: null,
+    });
+  }
+  return {
+    familyId: family.householdId,
+    familyName: family.label ?? NO_FAMILY_NAME,
+    members,
+  };
+}
+
+export type RemoveFamilyMemberInput = {
+  now: Date;
+  /** The signed-in account. It is the actor of every row this writes. */
+  actorUserId: string;
+  /** The account's linked contact: the parishioner removing. */
+  callerPersonId: string;
+  /** The id that was sent. */
+  targetPersonId: string;
+};
+
+// A refusal that reached the family check. `not_found` is the one answer for an unknown id, another
+// family or community, a hidden person and any child, the caller's own included.
+export type FamilyRemovalRefusal = "self" | "guardian" | "not_found" | "family_not_found";
+
+export type RemoveFamilyMemberResult =
+  { kind: "removed"; personId: string } | { kind: "refused"; code: FamilyRemovalRefusal };
+
+// Takes an adult out of the caller's family (ADR 0044). Contact and sign-in stay. A refusal is a
+// returned value, never a throw, so its ids-only denial row commits with the route's transaction.
+// A caller who is not an adult contact is not_found (thrown, before any denial can name them), and
+// a malformed id is invalid_input; the route checks the id's shape first.
+export async function removeFamilyMemberIn(
+  tx: AppTransaction,
+  input: RemoveFamilyMemberInput,
+): Promise<RemoveFamilyMemberResult> {
+  if (
+    typeof input.actorUserId !== "string" ||
+    !UUID_RE.test(input.actorUserId) ||
+    typeof input.callerPersonId !== "string" ||
+    !UUID_RE.test(input.callerPersonId) ||
+    typeof input.targetPersonId !== "string" ||
+    !UUID_RE.test(input.targetPersonId)
+  ) {
+    throw new PeopleError("invalid_input");
+  }
+  const refuse = async (code: FamilyRemovalRefusal): Promise<RemoveFamilyMemberResult> => {
+    await appendAuditEvent(tx, {
+      actorKind: "user",
+      actorId: input.actorUserId,
+      action: PERMISSION_DENIED,
+      purpose: FAMILY_MEMBER_REMOVED,
+      targetIds: [input.targetPersonId],
+    });
+    return { kind: "refused", code };
+  };
+
+  const caller = await lockCallerFamilyIn(tx, input.callerPersonId, "share");
+  if (caller.personId.toLowerCase() === input.targetPersonId.toLowerCase()) {
+    return refuse("self");
+  }
+  if (caller.householdId === null || caller.familyDeleted) {
+    return refuse("family_not_found");
+  }
+
+  // The target is locked and its version read in the same statement, so a staff edit made while this
+  // waited is read, not a conflict. is_minor = false keeps every child out, the caller's own too.
+  const targets = await tx<{ id: string; version: number }[]>`
+    select id::text as id, version
+    from app.persons
+    where id = ${input.targetPersonId}::uuid
+      and household_id = ${caller.householdId}::uuid
+      and org_id = current_setting('app.org_id')::uuid
+      and community_id = current_setting('app.community_id')::uuid
+      and is_minor = false
+      and deleted_at is null
+    for update
+  `;
+  const target = targets[0];
+  if (target === undefined) {
+    return refuse("not_found");
+  }
+  try {
+    await moveAdult(tx, {
+      personId: target.id,
+      version: target.version,
+      householdId: null,
+      actorUserId: input.actorUserId,
+      now: input.now,
+    });
+  } catch (error) {
+    // moveAdult refuses before it writes anything, so the transaction is still sound.
+    if (error instanceof PeopleError && error.code === "adult_cannot_move_with_links") {
+      return refuse("guardian");
+    }
+    throw error;
+  }
+  await appendAuditEvent(tx, {
+    actorKind: "user",
+    actorId: input.actorUserId,
+    action: FAMILY_MEMBER_REMOVED,
+    purpose: FAMILY_MEMBER_REMOVED,
+    targetIds: [caller.householdId, target.id],
+  });
+  return { kind: "removed", personId: target.id };
 }
