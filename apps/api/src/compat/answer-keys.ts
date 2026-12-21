@@ -165,6 +165,9 @@ export function mapAppAnswers(
         }
         break;
       }
+      case "file":
+        // The app cannot upload: a file field is never projected from the app's data.
+        break;
       default: {
         const value = text(data[name]);
         if (value !== undefined) {
