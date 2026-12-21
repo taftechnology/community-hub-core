@@ -1091,11 +1091,12 @@ describe("form attachments: openUrl, presign and the cache header (Task 8)", () 
 
   it("FU-53 openUrl refuses a form_attachment row unless the caller names its purpose, and makes no presign call", async () => {
     const id = await readyForm();
-    await expect(service.openUrl(scope, id, "inline")).rejects.toMatchObject({
-      code: "invalid_input",
-    });
+    // A valid fixed name, so only the missing purpose can be the reason for the refusal.
     await expect(
-      service.openUrl(scope, id, "inline", { expiresSeconds: 300 }),
+      service.openUrl(scope, id, "inline", { filename: "REF-1.pdf" }),
+    ).rejects.toMatchObject({ code: "invalid_input" });
+    await expect(
+      service.openUrl(scope, id, "inline", { filename: "REF-1.pdf", expiresSeconds: 300 }),
     ).rejects.toMatchObject({ code: "invalid_input" });
     expect(store.callsOf("presignGet")).toHaveLength(0);
   });
@@ -1163,7 +1164,7 @@ describe("form attachments: openUrl, presign and the cache header (Task 8)", () 
     ]);
   });
 
-  it("FU-66 a jpeg attachment is inline with the jpg extension, and a name with another extension is refused", async () => {
+  it("FU-66 a jpeg attachment is inline with the jpg extension, and a name that is not plain or has another extension is refused", async () => {
     const id = await readyForm("image/jpeg", JPEG);
     const url = await service.openUrl(scope, id, "inline", {
       purpose: "form_attachment",
@@ -1184,7 +1185,18 @@ describe("form attachments: openUrl, presign and the cache header (Task 8)", () 
         },
       },
     ]);
-    for (const filename of ["REF-2.pdf", "REF-2", 'REF-2".jpg', "../REF-2.jpg"]) {
+    for (const filename of [
+      "REF-2.pdf",
+      "REF-2",
+      'REF-2".jpg',
+      "../REF-2.jpg",
+      "REF-2\r\n.jpg",
+      "REF-2.jpg\n",
+      "R\u00c9F-2.jpg",
+      "REF 2.jpg",
+      "REF-2.jpg\\",
+      "",
+    ]) {
       await expect(
         service.openUrl(scope, id, "inline", { purpose: "form_attachment", filename }),
         filename,
