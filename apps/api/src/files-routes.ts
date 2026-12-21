@@ -13,6 +13,7 @@ import {
   FileRejected,
   FilesError,
   PURPOSES,
+  purposeRule,
   type FileActor,
   type FileRejectedReason,
   type FilesService,
@@ -86,6 +87,13 @@ function jsonMediaType(request: Request): boolean {
 
 function failure(status: number, error: string): Response {
   return Response.json({ error }, { status });
+}
+
+/** Throws the service's own refusal for a purpose only a visitor may upload, so it is audited. */
+function refuseVisitorOnly(purpose: string): void {
+  if (purposeRule(purpose)?.visitorUpload === true) {
+    throw new FilesError("forbidden");
+  }
 }
 
 export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
@@ -186,9 +194,18 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     return { ok: true, body: parsed.data, caller: actor, scope, build };
   }
 
-  /** The permissions the files service checks, read inside the caller's own tenant scope. */
+  /**
+   * The permissions the files service checks, read inside the caller's own tenant scope. A purpose
+   * with a null permission (a visitor's form attachment) has none to hold, so it is skipped.
+   */
   async function actorFor(sql: FilesSql, scope: Scope, caller: Caller): Promise<FileActor> {
-    const needed = [...new Set(Object.values(PURPOSES).map((rule) => rule.permission))];
+    const needed = [
+      ...new Set(
+        Object.values(PURPOSES).flatMap((rule) =>
+          rule.permission === null ? [] : [rule.permission],
+        ),
+      ),
+    ];
     const held = await withAppTransaction(sql, scope, async (tx) => {
       const out: string[] = [];
       for (const permission of needed) {
@@ -298,15 +315,17 @@ export function filesRoutes(deps: FilesRouteDeps): GateRoute[] {
     try {
       const result = await deps.checkout("app", async (sql) => {
         const actor = await actorFor(sql, scope, caller);
-        return auditingDenial(sql, scope, caller, () =>
-          withSupportAction(sql, scope, caller, context.pattern, build, (service) =>
+        return auditingDenial(sql, scope, caller, () => {
+          // A visitor-only purpose is never created by a staff route, whatever the caller holds.
+          refuseVisitorOnly(body.purpose);
+          return withSupportAction(sql, scope, caller, context.pattern, build, (service) =>
             service.createUpload(scope, actor, {
               purpose: body.purpose,
               contentType: body.contentType,
               size: body.size,
             }),
-          ),
-        );
+          );
+        });
       });
       const response: FilesUploadResponse = {
         uploadId: result.uploadId,

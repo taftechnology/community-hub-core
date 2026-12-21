@@ -16,6 +16,7 @@ import {
   fileKey,
   uploadKey,
   type FileActor,
+  type UserFileActor,
 } from "../public/index.js";
 import { CapturingLogger, FakeObjectStore, FakePublicFileCdn } from "../test-support/fakes.js";
 import { cleanScope, createScope, loadRuntime, roleUrl } from "../test/fixtures/real-scope.js";
@@ -843,6 +844,163 @@ describe("community logo images", () => {
     expect(store.callsOf("presignGet").at(-1)?.args).toMatchObject({
       filename: "logo.png",
       contentType: "image/png",
+    });
+  });
+});
+
+describe("form attachments: the visitor actor (Task 7)", () => {
+  const visitor: FileActor = { kind: "visitor" };
+
+  async function visitorUpload(): Promise<string> {
+    const created = await service.createUpload(scope, visitor, {
+      purpose: "form_attachment",
+      contentType: "application/pdf",
+      size: 4096,
+    });
+    store.put(uploadKey(scope, created.uploadId), pdfBytes());
+    return created.uploadId;
+  }
+
+  async function createdByOf(id: string): Promise<string | null | undefined> {
+    const rows = await direct<{ created_by: string | null }[]>`
+      select created_by from app.files where id = ${id}::uuid
+    `;
+    return rows[0]?.created_by;
+  }
+
+  it("FU-52 a visitor creates and completes form_attachment only", async () => {
+    const id = await visitorUpload();
+    expect(await rowOf(id)).toMatchObject({ status: "pending" });
+    await expect(service.completeUpload(scope, visitor, id)).resolves.toBe(id);
+    expect(await rowOf(id)).toMatchObject({ status: "checked" });
+
+    const before = await count();
+    for (const purpose of ["bulletin_pdf", "community_logo", "mobile_home_picture"] as const) {
+      const contentType = purpose === "bulletin_pdf" ? "application/pdf" : "image/png";
+      await expect(
+        service.createUpload(scope, visitor, { purpose, contentType, size: 100 }),
+        purpose,
+      ).rejects.toMatchObject({ code: "forbidden" });
+    }
+    await expect(
+      service.createUpload(scope, visitor, {
+        purpose: "certificate_pdf",
+        contentType: "application/pdf",
+        size: 100,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    expect(await count()).toBe(before);
+  });
+
+  it("FU-52 a visitor cannot complete a staff file", async () => {
+    const staff = await upload();
+    await expect(service.completeUpload(scope, visitor, staff)).rejects.toMatchObject({
+      code: "forbidden",
+    });
+  });
+
+  it("FU-55 no user actor creates or completes form_attachment: the purpose has no permission", async () => {
+    await expect(
+      service.createUpload(scope, manager, {
+        purpose: "form_attachment",
+        contentType: "application/pdf",
+        size: 4096,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    await expect(
+      service.createUpload(scope, nobody, {
+        purpose: "form_attachment",
+        contentType: "application/pdf",
+        size: 4096,
+      }),
+    ).rejects.toMatchObject({ code: "forbidden" });
+    const id = await visitorUpload();
+    await expect(service.completeUpload(scope, manager, id)).rejects.toMatchObject({
+      code: "forbidden",
+    });
+    expect(await rowOf(id)).toMatchObject({ status: "pending" });
+  });
+
+  it("FU-87 created_by is null for a visitor's upload and the user's id for a staff upload", async () => {
+    const visitorId = await visitorUpload();
+    expect(await createdByOf(visitorId)).toBeNull();
+    const staffId = await upload();
+    expect(await createdByOf(staffId)).toBe((manager as UserFileActor).userId);
+  });
+
+  it("FU-53 publishCopy refuses a ready form_attachment and makes no store or CDN call", async () => {
+    const id = await visitorUpload();
+    await service.completeUpload(scope, visitor, id);
+    await service.prepareAttach(scope, id, "form_attachment");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) =>
+        service.claimForAttach(tx, scope, id, "form_attachment"),
+      ),
+    );
+    expect(await rowOf(id)).toMatchObject({ status: "ready" });
+    const before = store.calls.length;
+    await expect(service.publishCopy(scope, id)).rejects.toMatchObject({ code: "invalid_input" });
+    expect(store.calls.length).toBe(before);
+    // Residency (ADR 0025, spec Residency): nothing reaches the public bucket or the CDN list.
+    expect(store.callsOf("putPublicCopy")).toEqual([]);
+    expect(store.publicObjects.size).toBe(0);
+    expect(cdn.invalidations).toEqual([]);
+  });
+
+  it("FU-56 a form attachment never reaches the public bucket or the CDN list", async () => {
+    const id = await visitorUpload();
+    await service.completeUpload(scope, visitor, id);
+    await service.prepareAttach(scope, id, "form_attachment");
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) =>
+        service.claimForAttach(tx, scope, id, "form_attachment"),
+      ),
+    );
+    await expect(service.publishCopy(scope, id)).rejects.toMatchObject({ code: "invalid_input" });
+    // The CDN list is the set of queued public copies: a refused publish queues nothing.
+    await expect(inRequest(() => service.drainRemovals(scope))).resolves.toBe(0);
+    expect(store.callsOf("putPublicCopy")).toEqual([]);
+    expect(store.publicObjects.size).toBe(0);
+    expect(cdn.invalidations).toEqual([]);
+    const queued = await direct<{ n: string }[]>`
+      select count(*)::text as n from app.public_file_removals where org_id = ${scope.orgId}::uuid
+    `;
+    expect(Number(queued[0]?.n)).toBe(0);
+  });
+
+  it("FU-53 publishCopy refuses a checked form_attachment before any store call", async () => {
+    const id = await visitorUpload();
+    await service.completeUpload(scope, visitor, id);
+    const before = store.calls.length;
+    await expect(service.publishCopy(scope, id)).rejects.toMatchObject({ code: "invalid_input" });
+    expect(store.calls.length).toBe(before);
+    expect(store.publicObjects.size).toBe(0);
+  });
+
+  it("FU-53 copyFile refuses a checked form_attachment: no new row, no store call", async () => {
+    const id = await visitorUpload();
+    await service.completeUpload(scope, visitor, id);
+    const before = store.calls.length;
+    const rowsBefore = await count();
+    await expect(service.copyFile(scope, id)).rejects.toMatchObject({ code: "invalid_input" });
+    expect(store.calls.length).toBe(before);
+    expect(await count()).toBe(rowsBefore);
+  });
+
+  it("FU-7c prepareAttach throws not_ready for a pending or discarded row and passes a checked one", async () => {
+    const pending = await visitorUpload();
+    await expect(service.prepareAttach(scope, pending, "form_attachment")).rejects.toMatchObject({
+      code: "not_ready",
+    });
+    await service.completeUpload(scope, visitor, pending);
+    await expect(service.prepareAttach(scope, pending, "form_attachment")).resolves.toEqual({
+      fileId: pending,
+    });
+    const discarded = await visitorUpload();
+    await service.completeUpload(scope, visitor, discarded);
+    await withAppTransaction(app, scope, (tx) => service.discard(tx, scope, discarded));
+    await expect(service.prepareAttach(scope, discarded, "form_attachment")).rejects.toMatchObject({
+      code: "not_ready",
     });
   });
 });

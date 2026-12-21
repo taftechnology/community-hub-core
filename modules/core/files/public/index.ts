@@ -23,6 +23,8 @@ export {
   type CreatedUpload,
   type FileActor,
   type FilesService,
+  type UserFileActor,
+  type VisitorFileActor,
   type FilesServiceDeps,
 } from "../infrastructure/files-service.js";
 export type {

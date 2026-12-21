@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 
-import { PURPOSES, allowsPublicCopy, isPurpose, purposeRule } from "./purposes.js";
+import {
+  PURPOSES,
+  allowsPublicCopy,
+  isPurpose,
+  purposeRule,
+  type PurposeRule,
+} from "./purposes.js";
 
 describe("purposes", () => {
   it("pins the bulletin PDF rule", () => {
@@ -54,5 +60,42 @@ describe("purposes", () => {
       expect(purposeRule(bad), bad).toBeNull();
     }
     expect(isPurpose("bulletin_pdf")).toBe(true);
+  });
+});
+
+describe("form attachment purpose (Task 7)", () => {
+  it("FU-55 pins the form attachment rule: visitor upload only, no permission, restricted, no public copy, 10 MB, eleven types", () => {
+    expect(PURPOSES.form_attachment).toEqual({
+      contentTypes: [
+        "application/pdf",
+        "image/jpeg",
+        "image/png",
+        "image/gif",
+        "image/webp",
+        "application/msword",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "application/vnd.ms-excel",
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "text/plain",
+        "text/csv",
+      ],
+      maxBytes: 10_485_760,
+      permission: null,
+      publicCopy: false,
+      visitorUpload: true,
+      restricted: true,
+    });
+    expect(isPurpose("form_attachment")).toBe(true);
+    expect(allowsPublicCopy("form_attachment")).toBe(false);
+  });
+
+  it("FU-55 only the form attachment purpose has a null permission", () => {
+    for (const [purpose, rule] of Object.entries(PURPOSES)) {
+      if (purpose === "form_attachment") {
+        continue;
+      }
+      expect(rule.permission, purpose).not.toBeNull();
+      expect((rule as PurposeRule).visitorUpload, purpose).toBeUndefined();
+    }
   });
 });

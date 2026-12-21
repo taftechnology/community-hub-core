@@ -264,13 +264,10 @@ describe("core.files schema", () => {
       insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, object_key, created_by, created_at, updated_at)
       values (${org}, ${community}, gen_random_uuid(), ${purpose}, ${contentType}, 10, 'pending', 'k', ${createdBy}, now(), now())
     `;
-    const purposes: [string, string][] = [
-      ...Object.entries(PURPOSES).map(([purpose, rule]): [string, string] => [
-        purpose,
-        rule.contentTypes[0],
-      ]),
-      ["form_attachment", "application/pdf"],
-    ];
+    // Every PURPOSES entry, form_attachment included (its first type is the PDF).
+    const purposes: [string, string][] = Object.entries(PURPOSES).map(
+      ([purpose, rule]): [string, string] => [purpose, rule.contentTypes[0]],
+    );
     try {
       for (const [purpose, contentType] of purposes) {
         await insert(purpose, contentType, user);
@@ -285,7 +282,11 @@ describe("core.files schema", () => {
       for (const contentType of FORM_TYPES) {
         await insert("form_attachment", contentType, null);
       }
+      // The seven new types are for form_attachment only; every other purpose refuses them.
       for (const [purpose] of Object.entries(PURPOSES)) {
+        if (purpose === "form_attachment") {
+          continue;
+        }
         for (const contentType of NEW_TYPES) {
           await expect(
             insert(purpose, contentType, user),

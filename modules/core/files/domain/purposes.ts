@@ -1,7 +1,11 @@
 export interface PurposeRule {
   readonly contentTypes: readonly string[];
   readonly maxBytes: number;
-  readonly permission: string;
+  /**
+   * The permission a staff user must hold. Null for a purpose no staff user may create, complete or
+   * open (a visitor's form attachment): every user actor is refused for it.
+   */
+  readonly permission: string | null;
   /**
    * False for a purpose whose file is never copied to the public bucket. `publishCopy` refuses it
    * before any store call. Absent means a public copy is allowed.
@@ -9,6 +13,10 @@ export interface PurposeRule {
   readonly publicCopy?: false;
   /** The name a browser saves the file under, when the purpose fixes one. Never the uploader's. */
   readonly downloadName?: string;
+  /** True for a purpose a signed-out visitor may create and complete (the visitor actor). */
+  readonly visitorUpload?: true;
+  /** True for a purpose whose files are private: never a public copy, never on the CDN list. */
+  readonly restricted?: true;
 }
 
 export const PURPOSES = {
@@ -35,6 +43,28 @@ export const PURPOSES = {
     permission: "certifications.manage",
     publicCopy: false,
     downloadName: "certificate.pdf",
+  },
+  // A file a visitor attaches to a public form (spec, C. Uploads). No staff permission: only the
+  // visitor actor creates it, and only the forms port attaches it. Restricted, so no public copy.
+  form_attachment: {
+    contentTypes: [
+      "application/pdf",
+      "image/jpeg",
+      "image/png",
+      "image/gif",
+      "image/webp",
+      "application/msword",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+      "application/vnd.ms-excel",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      "text/plain",
+      "text/csv",
+    ],
+    maxBytes: 10_485_760,
+    permission: null,
+    publicCopy: false,
+    visitorUpload: true,
+    restricted: true,
   },
 } as const satisfies Record<string, PurposeRule>;
 

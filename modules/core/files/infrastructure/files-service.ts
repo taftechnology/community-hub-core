@@ -41,9 +41,21 @@ function downloadName(purpose: string, contentType: string): string {
   return extension === null || extension === "pdf" ? DOWNLOAD_FILENAME : `logo.${extension}`;
 }
 
-export interface FileActor {
+/** A signed-in staff user, with the permissions the route resolved for that user. */
+export interface UserFileActor {
   readonly userId: string;
   readonly permissions: readonly string[];
+}
+
+/** A signed-out visitor (the public form upload). It holds no user id and no permission. */
+export interface VisitorFileActor {
+  readonly kind: "visitor";
+}
+
+export type FileActor = UserFileActor | VisitorFileActor;
+
+function isVisitor(actor: FileActor): actor is VisitorFileActor {
+  return "kind" in actor && actor.kind === "visitor";
 }
 
 export interface FilesServiceDeps {
@@ -77,7 +89,7 @@ interface FileRow {
   size_bytes: string | number;
   status: "pending" | "checked" | "ready" | "discarded";
   etag: string | null;
-  created_by: string;
+  created_by: string | null;
 }
 
 function isUuid(value: unknown): value is string {
@@ -108,12 +120,25 @@ export function createFilesService(deps: FilesServiceDeps) {
     }
   }
 
+  /**
+   * The visitor actor may create and complete a purpose that allows a visitor upload, and nothing
+   * else. A user actor needs the purpose's permission, and holds none for a null permission.
+   */
   function requirePermission(actor: FileActor, purpose: string): void {
     const rule = purposeRule(purpose);
     if (rule === null) {
       throw new FilesError("invalid_input");
     }
-    if (!isUuid(actor.userId) || !actor.permissions.includes(rule.permission)) {
+    if (isVisitor(actor)) {
+      if (rule.visitorUpload === true) {
+        return;
+      }
+      throw new FilesError("forbidden");
+    }
+    if (!isUuid(actor.userId) || rule.permission === null) {
+      throw new FilesError("forbidden");
+    }
+    if (!actor.permissions.includes(rule.permission)) {
       throw new FilesError("forbidden");
     }
   }
@@ -208,6 +233,8 @@ export function createFilesService(deps: FilesServiceDeps) {
     const uploadId = makeId();
     const key = uploadKey(scope, uploadId);
     const at = now();
+    // A visitor's upload has no user, so created_by is null.
+    const createdBy = isVisitor(actor) ? null : actor.userId;
     await withAppTransaction(sql, scope, async (tx) => {
       await tx`
         insert into app.files (
@@ -216,7 +243,7 @@ export function createFilesService(deps: FilesServiceDeps) {
         ) values (
           ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${uploadId}::uuid,
           ${input.purpose}, ${input.contentType}, ${input.size},
-          'pending', null, ${key}, ${actor.userId}::uuid, ${at}, ${at}
+          'pending', null, ${key}, ${createdBy}::uuid, ${at}, ${at}
         )
       `;
     });
@@ -473,6 +500,10 @@ export function createFilesService(deps: FilesServiceDeps) {
     const row = await withAppTransaction(sql, scope, (tx) => loadRow(tx, scope, fileId, false));
     if (row === null) {
       throw new FilesError("not_found");
+    }
+    // A visitor's upload is never duplicated: the copy would be a file with no link row.
+    if (purposeRule(row.purpose)?.visitorUpload === true) {
+      throw new FilesError("invalid_input");
     }
     if (row.status !== "checked" && row.status !== "ready") {
       throw new FilesError("not_ready");
