@@ -628,7 +628,11 @@ export async function removeFamilyMemberIn(
     return { kind: "refused", code };
   };
 
-  const caller = await lockCallerFamilyIn(tx, input.callerPersonId, "share");
+  // "update", not "share": two adults of one family who remove each other at once would each hold
+  // their own row and wait for the other's, and Postgres would abort one with a deadlock. An
+  // exclusive family lock makes removals in one family run one after the other; the second then
+  // finds it is no longer in the family.
+  const caller = await lockCallerFamilyIn(tx, input.callerPersonId, "update");
   if (caller.personId.toLowerCase() === input.targetPersonId.toLowerCase()) {
     return refuse("self");
   }

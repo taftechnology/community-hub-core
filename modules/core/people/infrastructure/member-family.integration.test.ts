@@ -1442,6 +1442,81 @@ describe("remove a family member", () => {
     });
   });
 
+  it("leaves a removed adult's sign-in link as it was", async () => {
+    await withTenant("fam-remove-link", async (tx, kms) => {
+      const mary = await makeCaller(tx, kms, { family: true });
+      const tom = await addedAdult(tx, kms, mary, { relationship: "Spouse", givenName: "Tom" });
+      const userId = newId();
+      const orgId = (await tx<{ id: string }[]>`select current_setting('app.org_id') as id`)[0]!.id;
+      const community = await communityId(tx);
+      await tx`
+        insert into app.organisation_members (org_id, user_id, source, created_at)
+        values (${orgId}::uuid, ${userId}::uuid, 'provision', now())
+      `;
+      await tx`
+        insert into app.user_links (id, org_id, community_id, user_id, person_id)
+        values (${newId()}::uuid, ${orgId}::uuid, ${community}::uuid, ${userId}::uuid, ${tom.personId}::uuid)
+      `;
+      const links = () => tx`
+        select id::text as id, user_id::text as user_id, person_id::text as person_id
+        from app.user_links where person_id = ${tom.personId}::uuid
+      `;
+      const before = await links();
+      expect(before).toHaveLength(1);
+      expect(await remove(tx, mary, tom.personId)).toEqual({
+        kind: "removed",
+        personId: tom.personId,
+      });
+      expect(await links()).toEqual(before);
+    });
+  });
+
+  it("lets two adults who remove each other at once finish: one succeeds, the other is not in the family", async () => {
+    await withTenantScope("fam-remove-cross", async ({ kms, inTx }) => {
+      // Each round holds the family's row so that both removals wake at the same moment, which is
+      // when two removals that lock their own rows first would wait on each other.
+      for (let round = 0; round < 6; round += 1) {
+        const { mary, tom } = await inTx(async (tx) => {
+          const maryWho = await makeCaller(tx, kms, { family: true });
+          const tomWho = await addedAdult(tx, kms, maryWho, {
+            relationship: "Spouse",
+            givenName: "Tom",
+          });
+          return { mary: maryWho, tom: tomWho };
+        });
+        let release!: () => void;
+        const gate = new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        let held!: () => void;
+        const holding = new Promise<void>((resolve) => {
+          held = resolve;
+        });
+        const holder = inTx(async (tx) => {
+          await tx`select 1 from app.households where id = ${mary.householdId}::uuid for update`;
+          held();
+          await gate;
+        });
+        await holding;
+        const one = inTx((tx) => remove(tx, mary, tom.personId));
+        const two = inTx((tx) => remove(tx, tom, mary.callerId));
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        release();
+        // Neither transaction fails with a deadlock.
+        const [, first, second] = await Promise.all([holder, one, two]);
+        const answers = [first, second].map((answer) => JSON.stringify(answer)).sort();
+        const removedAnswer = (personId: string) => JSON.stringify({ kind: "removed", personId });
+        const refusedAnswer = JSON.stringify({ kind: "refused", code: "family_not_found" });
+        expect(answers).toHaveLength(2);
+        expect(answers).toContain(refusedAnswer);
+        expect(
+          answers.includes(removedAnswer(tom.personId)) ||
+            answers.includes(removedAnswer(mary.callerId)),
+        ).toBe(true);
+      }
+    });
+  });
+
   it("reads the target's version under its lock, so a staff edit made meanwhile is no conflict", async () => {
     await withTenantScope("fam-remove-version", async ({ kms, inTx }) => {
       const { mary, tom } = await inTx(async (tx) => {
