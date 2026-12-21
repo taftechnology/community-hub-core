@@ -27,6 +27,58 @@ export const INDEX_PURPOSES = {
 
 const REFERENCE_ATTEMPTS = 8;
 
+/** The statement timeout of step 11's transaction, in milliseconds (spec: 5 seconds). */
+export const STEP11_STATEMENT_TIMEOUT_MS = "5000";
+
+/**
+ * The first statement of step 11's own code. Bound and transaction-local: `set_config(..., true)`.
+ * Never `SET LOCAL` and never `set_config(..., false)` (tooling/checks/sql-session-ban).
+ */
+export const STEP11_TIMEOUT_SQL = `select set_config('statement_timeout', '${STEP11_STATEMENT_TIMEOUT_MS}', true)`;
+
+/**
+ * The single-use claim of one file token (spec, step 11): one conditional update, never a read then a
+ * write. Zero rows means the token is no longer this submission's to take, and the whole transaction
+ * rolls back. `now` is a bound parameter (`deps.now()`), never SQL `now()`.
+ * Parameters: $1 submission id, $2 now, $3 token, $4 form, $5 version, $6 field key.
+ */
+export const CLAIM_SQL = `
+  update app.form_submission_files
+  set submission_id = $1::uuid, claimed_at = $2
+  where org_id = current_setting('app.org_id')::uuid
+    and community_id = current_setting('app.community_id')::uuid
+    and form_id = $4::uuid
+    and version_id = $5::uuid
+    and field_key = $6::uuid
+    and id = $3::uuid
+    and submission_id is null
+    and claimed_at is null
+    and expires_at > $2
+  returning file_id::text as file_id`;
+
+/** Claims one token for a submission in the caller's transaction. Returns its file id, or null. */
+export async function claimTokenIn(
+  tx: AppTransaction,
+  input: {
+    readonly submissionId: string;
+    readonly now: Date;
+    readonly token: string;
+    readonly formId: string;
+    readonly versionId: string;
+    readonly fieldKey: string;
+  },
+): Promise<string | null> {
+  const rows = await tx.unsafe<{ file_id: string }[]>(CLAIM_SQL, [
+    requireUuid(input.submissionId),
+    input.now,
+    requireUuid(input.token),
+    requireUuid(input.formId),
+    requireUuid(input.versionId),
+    requireUuid(input.fieldKey),
+  ]);
+  return rows[0]?.file_id ?? null;
+}
+
 export interface InsertSubmissionInput {
   readonly formId: string;
   readonly versionId: string;

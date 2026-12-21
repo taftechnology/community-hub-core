@@ -11,11 +11,13 @@ import {
   createPlaintextDirectSql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
-import { FilesError } from "@community-hub/files";
+import { FilesError, type FilesService } from "@community-hub/files";
 import {
+  CLAIM_SQL,
   createEnquiriesRepository,
   createFormsRepository,
   type FormDefinition,
+  STEP11_TIMEOUT_SQL,
 } from "@community-hub/forms";
 import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -1166,7 +1168,13 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
   async function setLink(
     scope: Scope,
     token: string,
-    change: { claimedAt?: Date; submissionId?: string },
+    change: {
+      claimedAt?: Date;
+      submissionId?: string;
+      fieldKey?: string;
+      formId?: string;
+      versionId?: string;
+    },
   ): Promise<void> {
     await withAppTransaction(app as never, scope, async (tx) => {
       if (change.claimedAt !== undefined) {
@@ -1175,6 +1183,87 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
       if (change.submissionId !== undefined) {
         await tx`update app.form_submission_files set submission_id = ${change.submissionId}::uuid where id = ${token}::uuid`;
       }
+      if (change.fieldKey !== undefined) {
+        await tx`update app.form_submission_files set field_key = ${change.fieldKey}::uuid where id = ${token}::uuid`;
+      }
+      if (change.formId !== undefined && change.versionId !== undefined) {
+        await tx`
+          update app.form_submission_files
+          set form_id = ${change.formId}::uuid, version_id = ${change.versionId}::uuid
+          where id = ${token}::uuid`;
+      }
+    });
+  }
+
+  /** A barrier: each caller waits until `parties` callers have arrived. No timer and no sleep. */
+  function barrier(parties: number): () => Promise<void> {
+    let arrived = 0;
+    let open: () => void = () => undefined;
+    const gate = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return async () => {
+      arrived += 1;
+      if (arrived === parties) {
+        open();
+      }
+      await gate;
+    };
+  }
+
+  /** Runs every transaction of the requests through a session that records each statement's text. */
+  function recordStatements(into: string[]): () => void {
+    const original = h.deps.checkout;
+    Object.assign(h.deps, {
+      checkout: (role: "app" | "platform", run: (sql: unknown) => Promise<unknown>) =>
+        original(role, (sql) => run(recordingSql(sql as object, into))),
+    });
+    return () => Object.assign(h.deps, { checkout: original });
+  }
+
+  /** Swaps the files service the route builds, for one test; the returned function puts it back. */
+  function wrapFiles(wrap: (service: FilesService) => FilesService): () => void {
+    const original = h.deps.files;
+    if (original === undefined) {
+      throw new Error("the harness builds a files service");
+    }
+    Object.assign(h.deps, { files: (sql: unknown) => wrap(original(sql)) });
+    return () => Object.assign(h.deps, { files: original });
+  }
+
+  /** Wraps a session or a transaction: each tagged statement and each `unsafe` text lands in `into`. */
+  function recordingSql(target: object, into: string[]): object {
+    const call = (self: object, name: PropertyKey, args: unknown[]): unknown => {
+      const method = Reflect.get(self, name, self) as (...a: unknown[]) => unknown;
+      return Reflect.apply(method, self, args);
+    };
+    return new Proxy(target, {
+      apply(fn, self, args: unknown[]) {
+        const [first] = args;
+        into.push(Array.isArray(first) ? first.join("?") : String(first));
+        return Reflect.apply(fn as (...a: unknown[]) => unknown, self, args) as unknown;
+      },
+      get(obj, property) {
+        if (property === "begin") {
+          return (...args: unknown[]) => {
+            const body = args[args.length - 1] as (tx: object) => unknown;
+            return call(obj, "begin", [
+              ...args.slice(0, -1),
+              (tx: object) => body(recordingSql(tx, into)),
+            ]);
+          };
+        }
+        if (property === "unsafe") {
+          return (text: string, ...rest: unknown[]) => {
+            into.push(text);
+            return call(obj, "unsafe", [text, ...rest]);
+          };
+        }
+        const value = Reflect.get(obj, property, obj) as unknown;
+        return typeof value === "function"
+          ? (value as (...a: unknown[]) => unknown).bind(obj)
+          : value;
+      },
     });
   }
 
@@ -1237,20 +1326,18 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect(taken.status).toBe(422);
     expect(json(taken)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
     expect(h.store.callsOf("head")).toHaveLength(heads);
-    // A token that names a saved submission (the table holds a submission only with a claim): the
-    // first token saves a submission, and the second token is set to name it, claimed.
-    const first = await h.uploadFile(w.scope, form, pdfBytes());
-    const saved = await h.post(h.fileBody(w.scope, form, first.token));
+    // A token that has a submission: its own first submit claims it, then a new client token
+    // (not a replay) meets the same upload token at 10a.
+    const used = await h.uploadFile(w.scope, form, pdfBytes());
+    const saved = await h.post(h.fileBody(w.scope, form, used.token));
     expect(saved.status).toBe(201);
-    const other = await h.uploadFile(w.scope, form, pdfBytes());
-    await setLink(w.scope, other.token, {
-      claimedAt: CLOCK,
-      submissionId: await onlySubmissionId(w.scope),
-    });
+    expect((await linkOf(w.scope, used.token))?.submission_id).toBe(
+      await onlySubmissionId(w.scope),
+    );
     const headsAgain = h.store.callsOf("head").length;
-    const used = await h.post(h.fileBody(w.scope, form, other.token));
-    expect(used.status).toBe(422);
-    expect(json(used)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    const again = await h.post(h.fileBody(w.scope, form, used.token));
+    expect(again.status).toBe(422);
+    expect(json(again)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
     expect(h.store.callsOf("head")).toHaveLength(headsAgain);
     expect((await rowsOf(w)).submissions).toBe(1);
   });
@@ -1286,5 +1373,227 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect(text).not.toContain(up.key);
     expect(text).not.toContain("tax.pdf");
     expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  // Step 11 (Task 16): the claim is one conditional update, bound to the token's community, form,
+  // version, field and clock; a replay claims nothing; the statement timeout is the first statement.
+  it("FU-34 the claim is bound to the community, the bound clock and no SQL now()", () => {
+    expect(CLAIM_SQL).toContain("org_id = current_setting('app.org_id')::uuid");
+    expect(CLAIM_SQL).toContain("community_id = current_setting('app.community_id')::uuid");
+    expect(CLAIM_SQL).toContain("expires_at > $2");
+    expect(CLAIM_SQL).not.toMatch(/\bnow\(\)/);
+  });
+
+  it("FU-35 a token moved to another form and version is refused at step 11, and nothing is saved", async () => {
+    reset();
+    const { w, form } = await fileWorld("form-version");
+    const other = await h.addFileForm(w.scope, "Another form, same community");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    h.state.afterFilesChecked = () =>
+      setLink(w.scope, up.token, { formId: other.formId, versionId: other.versionId });
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    h.state.afterFilesChecked = undefined;
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect((await linkOf(w.scope, up.token))?.submission_id ?? null).toBeNull();
+  });
+
+  it("FU-35 the claim statement is bound to the form and the version", () => {
+    expect(CLAIM_SQL).toContain("form_id = $4::uuid");
+    expect(CLAIM_SQL).toContain("version_id = $5::uuid");
+  });
+
+  it("FU-36 a token whose field key differs at step 11 is refused there, and nothing is saved", async () => {
+    reset();
+    const { w, form } = await fileWorld("field");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    h.state.afterFilesChecked = () => setLink(w.scope, up.token, { fieldKey: newId() });
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    h.state.afterFilesChecked = undefined;
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-36 the claim statement is bound to the field key", () => {
+    expect(CLAIM_SQL).toContain("field_key = $6::uuid");
+  });
+
+  it("FU-37 two submits with different client tokens and one upload token: exactly one 201, the other 422", async () => {
+    reset();
+    const { w, form } = await fileWorld("race");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    h.state.afterFilesChecked = barrier(2);
+    let answers: Answer[] = [];
+    try {
+      answers = await Promise.all([
+        h.post(h.fileBody(w.scope, form, up.token)),
+        h.post(h.fileBody(w.scope, form, up.token)),
+      ]);
+    } finally {
+      h.state.afterFilesChecked = undefined;
+    }
+    expect(answers.map((answer) => answer.status).sort()).toEqual([201, 422]);
+    const refused = answers.find((answer) => answer.status === 422);
+    expect(refused === undefined ? null : json(refused)).toEqual({
+      error: "invalid_answers",
+      fields: [form.fileKey],
+    });
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-37 the claim is one conditional update: one statement on the link table, and a used token is refused", async () => {
+    reset();
+    const { w, form } = await fileWorld("one-statement");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const seen: string[] = [];
+    const restore = recordStatements(seen);
+    h.state.afterFilesChecked = () => {
+      seen.length = 0;
+    };
+    let first: Answer;
+    try {
+      first = await h.post(h.fileBody(w.scope, form, up.token));
+    } finally {
+      restore();
+      h.state.afterFilesChecked = undefined;
+    }
+    expect(first.status).toBe(201);
+    expect(seen.filter((text) => text.includes("form_submission_files"))).toEqual([CLAIM_SQL]);
+    const again = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(again.status).toBe(422);
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-38 a token that expires before step 11 is refused there, at the literal 3,600 second boundary", async () => {
+    reset();
+    const { w, form } = await fileWorld("expiry-step11");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    // 10a sees the token unexpired; step 11's bound clock is exactly the expiry instant.
+    h.state.afterFilesChecked = () => {
+      h.state.offsetMs = 3_600_000;
+    };
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    h.state.afterFilesChecked = undefined;
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-40 a FilesError from claimForAttach is a 422 with the field key, not a 500", async () => {
+    reset();
+    const { w, form } = await fileWorld("claim-error");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const restore = wrapFiles((service) => ({
+      ...service,
+      claimForAttach: () => Promise.reject(new FilesError("not_ready")),
+    }));
+    let answer: Answer;
+    try {
+      answer = await h.post(h.fileBody(w.scope, form, up.token));
+    } finally {
+      restore();
+    }
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-45 a fault after the claim saves nothing, and the claim rolls back with it", async () => {
+    reset();
+    const { w, form } = await fileWorld("rollback");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const fileId = (await linkOf(w.scope, up.token))?.file_id ?? "";
+    // The file's state as step 10a left it, read just before step 11 begins.
+    let statusBefore: string | undefined;
+    h.state.afterFilesChecked = async () => {
+      statusBefore = await fileStatusOf(w.scope, fileId);
+    };
+    Object.assign(h.deps, {
+      afterClaimed: () => {
+        throw new Error("fault_after_claim");
+      },
+    });
+    let answer: Answer;
+    try {
+      answer = await h.post(h.fileBody(w.scope, form, up.token));
+    } finally {
+      h.state.afterFilesChecked = undefined;
+      Object.assign(h.deps, { afterClaimed: undefined });
+    }
+    expect(answer.status).toBe(500);
+    expect(answer.text).not.toContain("fault_after_claim");
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect(await fileStatusOf(w.scope, fileId)).toBe(statusBefore);
+    const link = await linkOf(w.scope, up.token);
+    expect(link?.claimed_at ?? null).toBeNull();
+    expect(link?.submission_id ?? null).toBeNull();
+    // The token was not used up: a later submit with it saves.
+    const retry = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(retry.status).toBe(201);
+  });
+
+  it("FU-47 two concurrent identical submits both get 201, one reference, one submission and one claim", async () => {
+    reset();
+    const { w, form } = await fileWorld("replay-race");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(w.scope, form, up.token);
+    h.state.afterFilesChecked = barrier(2);
+    let answers: Answer[] = [];
+    try {
+      answers = await Promise.all([h.post(body), h.post(body)]);
+    } finally {
+      h.state.afterFilesChecked = undefined;
+    }
+    expect(answers.map((answer) => answer.status)).toEqual([201, 201]);
+    const references = answers.map((answer) => json<{ reference: string }>(answer).reference);
+    expect(references[1]).toBe(references[0]);
+    expect((await rowsOf(w)).submissions).toBe(1);
+    const submission = await onlySubmissionId(w.scope);
+    expect((await linkOf(w.scope, up.token))?.submission_id).toBe(submission);
+  });
+
+  it("FU-75 a released token cannot be claimed again at step 11; the link and the file are unchanged", async () => {
+    reset();
+    const { w, form } = await fileWorld("released");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const fileId = (await linkOf(w.scope, up.token))?.file_id ?? "";
+    // Released after 10a: the link row is claimed with no submission. The file row is as 10a left it.
+    let statusBefore: string | undefined;
+    h.state.afterFilesChecked = async () => {
+      await setLink(w.scope, up.token, { claimedAt: CLOCK });
+      statusBefore = await fileStatusOf(w.scope, fileId);
+    };
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    h.state.afterFilesChecked = undefined;
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect(await fileStatusOf(w.scope, fileId)).toBe(statusBefore);
+    expect((await linkOf(w.scope, up.token))?.submission_id ?? null).toBeNull();
+  });
+
+  it("FU-86 the first statement of step 11 sets a 5 second statement timeout, transaction-local", async () => {
+    reset();
+    const { w, form } = await fileWorld("timeout");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    expect(STEP11_TIMEOUT_SQL).toBe("select set_config('statement_timeout', '5000', true)");
+    const seen: string[] = [];
+    const restore = recordStatements(seen);
+    h.state.afterFilesChecked = () => {
+      seen.length = 0;
+    };
+    let answer: Answer;
+    try {
+      answer = await h.post(h.fileBody(w.scope, form, up.token));
+    } finally {
+      restore();
+      h.state.afterFilesChecked = undefined;
+    }
+    expect(answer.status).toBe(201);
+    // The two statements withAppTransaction runs for the scope come first; then the step's own.
+    expect(seen.slice(0, 2).every((text) => text.includes("'app."))).toBe(true);
+    expect(seen[2]).toBe(STEP11_TIMEOUT_SQL);
   });
 });

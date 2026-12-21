@@ -1,10 +1,12 @@
 import { publicFormSchemaQuery, formSubmitBody } from "@community-hub/contracts/forms";
-import { withAppTransaction } from "@community-hub/db";
+import { withAppTransaction, type AppTransaction } from "@community-hub/db";
 import {
+  claimTokenIn,
   findActiveFormIn,
   FormsError,
   FORMS_LIMITS,
   projectPublicSchema,
+  STEP11_TIMEOUT_SQL,
   strippedPhone,
   validateSubmission,
   type ActiveForm,
@@ -94,7 +96,20 @@ export type FormsPublicDeps = {
   /** Named hooks for the tests: told after the replay check, and after step 10a, before step 11. */
   readonly afterReplayCheck?: (() => void | Promise<void>) | undefined;
   readonly afterFilesChecked?: (() => void | Promise<void>) | undefined;
+  /** Told inside step 11's transaction, after every claim and before the commit. */
+  readonly afterClaimed?: (() => void | Promise<void>) | undefined;
 };
+
+/** A file that step 11 could not claim: the whole submission is refused with its field key. */
+class FileClaimRefused extends Error {
+  readonly fieldKey: string;
+
+  constructor(fieldKey: string) {
+    super("file_claim_refused");
+    this.name = "FileClaimRefused";
+    this.fieldKey = fieldKey;
+  }
+}
 
 /** The time budget of step 10a (spec: the 20 seconds apply to 10a only). Step 11 has 5 seconds of its own. */
 export const FILES_BUDGET_MS = 20_000;
@@ -355,6 +370,7 @@ export async function submitPublicForm(
     | "withDeadline"
     | "afterReplayCheck"
     | "afterFilesChecked"
+    | "afterClaimed"
   >,
   input: PublicSubmitInput,
 ): Promise<PublicSubmitResult> {
@@ -415,6 +431,7 @@ export async function submitPublicForm(
     throw error;
   }
   // 10a: the files, before any connection is held for the save. A replay is answered first.
+  let claims: readonly FileClaim[] = [];
   if (checked.uploads.length > 0) {
     const files = await checkSubmissionFiles(deps, {
       scope,
@@ -428,13 +445,16 @@ export async function submitPublicForm(
     if (files.kind === "refused") {
       return { kind: "invalid_answers", fields: files.fields };
     }
+    claims = files.claims;
     await deps.afterFilesChecked?.();
   }
   // 11: one transaction, one open of the community keys.
   const phone =
     checked.mapped.phone === undefined ? undefined : strippedPhone(checked.mapped.phone);
-  const stored = await deps.checkout("app", (sql) =>
+  const outcome = await deps.checkout("app", (sql) =>
     withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, async (tx) => {
+      // The first statement of step 11's own code: the bound statement timeout (5 seconds).
+      await tx.unsafe(STEP11_TIMEOUT_SQL);
       const session = await deps.sealer.openOrCreate(tx);
       // The contact indexes are made for an adult only, from the same session: no extra KMS call.
       const contactIndexes = checked.isChild
@@ -455,9 +475,34 @@ export async function submitPublicForm(
         email: checked.mapped.email,
         phone,
       });
+      // A replay wrote nothing and holds no claims: its first reference is the answer.
+      if (!inserted.replay && claims.length > 0) {
+        await claimFilesIn(deps, tx, sql, {
+          scope,
+          form,
+          submissionId: inserted.id,
+          claims,
+        });
+      }
+      if (!inserted.replay) {
+        await deps.afterClaimed?.();
+      }
       return { inserted, contactIndexes };
-    }),
+    }).then(
+      (value) => ({ refused: false as const, value }),
+      (error: unknown) => {
+        // A file that could not be claimed rolls the whole transaction back: nothing is saved.
+        if (error instanceof FileClaimRefused) {
+          return { refused: true as const, fieldKey: error.fieldKey };
+        }
+        throw error;
+      },
+    ),
   );
+  if (outcome.refused) {
+    return { kind: "invalid_answers", fields: [outcome.fieldKey] };
+  }
+  const stored = outcome.value;
   // 12 and 13: contact saving, then mail, after the answer and only for a new submission.
   if (!stored.inserted.replay) {
     const job = {
@@ -490,10 +535,61 @@ export async function submitPublicForm(
   return { kind: "created", reference: stored.inserted.reference };
 }
 
+/** One checked file of a submission: its token, its field and the files row it names. */
+type FileClaim = {
+  readonly token: string;
+  readonly fieldKey: string;
+  readonly fileId: string;
+};
+
 type FilesStep =
-  | { readonly kind: "ok" }
+  | { readonly kind: "ok"; readonly claims: readonly FileClaim[] }
   | { readonly kind: "replay"; readonly reference: string }
   | { readonly kind: "refused"; readonly fields: readonly string[] };
+
+/**
+ * Step 11's claims, inside the submission's transaction and after its row exists. Each file is marked
+ * ready by the files service, then its token is taken by one conditional update. Files are taken in
+ * id order, so two submits never lock the same files in opposite orders. No S3 call runs here.
+ */
+async function claimFilesIn(
+  deps: Pick<FormsPublicDeps, "files" | "now">,
+  tx: AppTransaction,
+  sql: unknown,
+  input: {
+    readonly scope: FormScope;
+    readonly form: ActiveForm;
+    readonly submissionId: string;
+    readonly claims: readonly FileClaim[];
+  },
+): Promise<void> {
+  const files = deps.files;
+  const ordered = [...input.claims].sort((a, b) => a.fileId.localeCompare(b.fileId));
+  for (const claim of ordered) {
+    if (files === undefined) {
+      throw new FormsError("unavailable");
+    }
+    try {
+      await files(sql).claimForAttach(tx, input.scope, claim.fileId, "form_attachment");
+    } catch (error) {
+      if (error instanceof FilesError) {
+        throw new FileClaimRefused(claim.fieldKey);
+      }
+      throw error;
+    }
+    const claimed = await claimTokenIn(tx, {
+      submissionId: input.submissionId,
+      now: deps.now(),
+      token: claim.token,
+      formId: input.form.formId,
+      versionId: input.form.version.id,
+      fieldKey: claim.fieldKey,
+    });
+    if (claimed === null) {
+      throw new FileClaimRefused(claim.fieldKey);
+    }
+  }
+}
 
 /**
  * Whether a token row is one this submit may use: this form, this version, this field, not claimed,
@@ -629,7 +725,14 @@ async function checkSubmissionFiles(
         throw outcome.reason;
       }
     }
-    return { kind: "ok" };
+    return {
+      kind: "ok",
+      claims: checked.map(({ upload, row }) => ({
+        token: upload.token,
+        fieldKey: upload.fieldKey,
+        fileId: row.fileId,
+      })),
+    };
   };
   try {
     return await budget(FILES_BUDGET_MS, run);
