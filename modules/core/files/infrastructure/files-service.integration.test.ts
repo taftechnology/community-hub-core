@@ -446,6 +446,293 @@ describe("sweepStale", () => {
   });
 });
 
+/** Counts the app transactions open at any moment, so a store call can tell whether it is inside one. */
+function trackTransactions(sql: App): { open: { count: number }; sql: App } {
+  const open = { count: 0 };
+  const tracked = new Proxy(sql, {
+    get(target, prop, receiver) {
+      if (prop !== "begin") {
+        return Reflect.get(target, prop, receiver);
+      }
+      const begin = Reflect.get(target, prop, target) as (...args: unknown[]) => Promise<unknown>;
+      return (...args: unknown[]) => {
+        open.count += 1;
+        return begin.apply(target, args).finally(() => {
+          open.count -= 1;
+        });
+      };
+    },
+  });
+  return { open, sql: tracked };
+}
+
+/** A store whose deletes can be watched: each delete records whether a transaction was open. */
+class SpyStore extends FakeObjectStore {
+  readonly deletesInTransaction: boolean[] = [];
+  /** Awaited before the nth delete (1-based) goes ahead. */
+  onDelete: (key: string, nth: number) => Promise<void> = async () => {};
+  private readonly isOpen: () => boolean;
+
+  constructor(isOpen: () => boolean) {
+    super();
+    this.isOpen = isOpen;
+  }
+
+  override async delete(key: string): Promise<void> {
+    this.deletesInTransaction.push(this.isOpen());
+    await this.onDelete(key, this.deletesInTransaction.length);
+    await super.delete(key);
+  }
+}
+
+describe("sweepStale bounds, transactions and races, and purgeDiscarded", () => {
+  const OWNER = randomUUID();
+  let txOpen: { count: number };
+  let spy: SpyStore;
+
+  beforeEach(() => {
+    const tracked = trackTransactions(app);
+    txOpen = tracked.open;
+    spy = new SpyStore(() => tracked.open.count > 0);
+    store = spy;
+    service = createFilesService({ sql: tracked.sql, store: spy, cdn, logger, now: () => clock });
+  });
+
+  /** Rows that are stale at T0 (48 hours or more old), oldest first. */
+  function staleRows(
+    count: number,
+    status: "pending" | "checked" | "discarded" = "checked",
+  ): { id: string; status: string; createdAt: Date }[] {
+    return Array.from({ length: count }, (_, i) => ({
+      id: newId(),
+      status,
+      createdAt: new Date(T0.getTime() - 48 * HOUR + i * 1000),
+    }));
+  }
+
+  /** Inserts rows straight into app.files, so a test can have 200 without 200 uploads. */
+  async function seed(rows: { id: string; status: string; createdAt: Date }[]): Promise<void> {
+    await direct`
+      insert into app.files (
+        org_id, community_id, id, purpose, content_type, size_bytes,
+        status, etag, object_key, created_by, created_at, updated_at
+      )
+      select ${scope.orgId}::uuid, ${scope.communityId}::uuid, r.id, 'bulletin_pdf',
+        'application/pdf', 4096,
+        r.status, case when r.status = 'pending' then null else '"synthetic-etag"' end,
+        r.object_key, ${OWNER}::uuid, r.created_at, r.created_at
+      from unnest(
+        ${rows.map((row) => row.id)}::uuid[],
+        ${rows.map((row) => row.status)}::text[],
+        ${rows.map((row) => uploadKey(scope, row.id))}::text[],
+        ${rows.map((row) => row.createdAt.toISOString())}::timestamptz[]
+      ) as r(id, status, object_key, created_at)
+    `;
+  }
+
+  async function remainingIds(): Promise<string[]> {
+    const rows = await direct<{ id: string }[]>`
+      select id::text as id from app.files
+      where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid
+    `;
+    return rows.map((row) => row.id);
+  }
+
+  /** A checked upload: created, completed and attached (its files/ copy exists). */
+  async function attached(): Promise<string> {
+    const id = await upload();
+    await service.completeUpload(scope, manager, id);
+    await service.prepareAttach(scope, id, "bulletin_pdf");
+    return id;
+  }
+
+  async function readyUpload(): Promise<string> {
+    const id = await attached();
+    await inRequest(() =>
+      withAppTransaction(app, scope, (tx) => service.claimForAttach(tx, scope, id, "bulletin_pdf")),
+    );
+    return id;
+  }
+
+  async function discardIn(id: string): Promise<void> {
+    await inRequest(() => withAppTransaction(app, scope, (tx) => service.discard(tx, scope, id)));
+  }
+
+  function deletedKeys(): string[] {
+    return spy.callsOf("delete").map((call) => (call.args as { key: string }).key);
+  }
+
+  it("FU-33 sweepStale with a limit of 50 handles at most 50 of 200 stale rows, oldest first", async () => {
+    const rows = staleRows(200);
+    await seed(rows);
+    expect(await service.sweepStale(scope, { limit: 50 })).toBe(50);
+    const removed = rows.slice(0, 50).map((row) => row.id);
+    expect(new Set(await remainingIds())).toEqual(new Set(rows.slice(50).map((row) => row.id)));
+    // Both keys of each removed row, and nothing else.
+    const expected = removed.flatMap((id) => [uploadKey(scope, id), fileKey(scope, id)]);
+    expect(new Set(deletedKeys())).toEqual(new Set(expected));
+    expect(deletedKeys()).toHaveLength(100);
+  });
+
+  it("FU-33 a staff caller's sweepStale is unbounded and removes all 200 stale rows", async () => {
+    await seed(staleRows(200));
+    expect(await service.sweepStale(scope)).toBe(200);
+    expect(await remainingIds()).toEqual([]);
+  });
+
+  it("FU-33 sweepStale makes no store delete while a transaction is open", async () => {
+    await seed([...staleRows(3, "discarded"), ...staleRows(3, "checked")]);
+    await service.sweepStale(scope);
+    // Two keys per row: three discarded rows and three checked rows.
+    expect(spy.deletesInTransaction).toHaveLength(12);
+    expect(spy.deletesInTransaction.some((open) => open)).toBe(false);
+  });
+
+  it("FU-33 createUpload with sweep false runs no sweep; with a limit it sweeps at most that many", async () => {
+    const seeded = staleRows(2, "discarded");
+    await seed(seeded);
+    await service.createUpload(scope, manager, {
+      purpose: "bulletin_pdf",
+      contentType: "application/pdf",
+      size: 10,
+      sweep: false,
+    });
+    // The two discarded rows and the new pending row are all still there.
+    expect(await remainingIds()).toHaveLength(3);
+    expect(spy.callsOf("delete")).toHaveLength(0);
+
+    await service.createUpload(scope, manager, {
+      purpose: "bulletin_pdf",
+      contentType: "application/pdf",
+      size: 10,
+      sweep: { limit: 1 },
+    });
+    const remaining = new Set(await remainingIds());
+    expect(seeded.filter((row) => remaining.has(row.id))).toHaveLength(1);
+  });
+
+  it("FU-33 a claim between the sweep's two phases is refused, and the row is then removed", async () => {
+    const id = await attached();
+    clock = new Date(T0.getTime() + 25 * HOUR);
+    let statusAtFirstDelete: string | undefined;
+    let claim: unknown = "not run";
+    spy.onDelete = async (_key, nth) => {
+      if (nth !== 1) {
+        return;
+      }
+      statusAtFirstDelete = (await rowOf(id))?.status;
+      // A claim inside the sweep's own transaction would wait for the sweep's lock, so it runs
+      // only when no transaction is open. Phase one has committed by now either way.
+      if (txOpen.count > 0) {
+        return;
+      }
+      claim = await inRequest(() =>
+        withAppTransaction(app, scope, (tx) =>
+          service.claimForAttach(tx, scope, id, "bulletin_pdf"),
+        ),
+      ).then(
+        () => "claimed",
+        (error: unknown) => error,
+      );
+    };
+    await service.sweepStale(scope);
+    expect(statusAtFirstDelete).toBe("discarded");
+    expect(claim).toMatchObject({ code: "not_ready" });
+    expect(await rowOf(id)).toBeUndefined();
+    expect(store.objects.has(fileKey(scope, id))).toBe(false);
+  });
+
+  it("FU-73 sweepStale deletes both the files/ and the uploads/ key of a removed row, and no files/ key of a pending one", async () => {
+    const id = await attached();
+    const pending = (
+      await service.createUpload(scope, manager, {
+        purpose: "bulletin_pdf",
+        contentType: "application/pdf",
+        size: 10,
+      })
+    ).uploadId;
+    clock = new Date(T0.getTime() + 25 * HOUR);
+    await service.sweepStale(scope);
+    const keys = deletedKeys();
+    expect(keys).toEqual(
+      expect.arrayContaining([fileKey(scope, id), uploadKey(scope, id), uploadKey(scope, pending)]),
+    );
+    expect(keys).not.toContain(fileKey(scope, pending));
+    expect(store.objects.has(uploadKey(scope, id))).toBe(false);
+    expect(store.objects.has(fileKey(scope, id))).toBe(false);
+  });
+
+  it("FU-74 a ready row is never swept, and its files/ and uploads/ objects stay", async () => {
+    const id = await readyUpload();
+    clock = new Date(T0.getTime() + 25 * HOUR);
+    await service.sweepStale(scope);
+    expect(await rowOf(id)).toMatchObject({ status: "ready" });
+    expect(store.objects.has(fileKey(scope, id))).toBe(true);
+    expect(store.objects.has(uploadKey(scope, id))).toBe(true);
+  });
+
+  it("FU-74 an unused pending or checked row is swept after 24 hours, and not before", async () => {
+    const pending = (
+      await service.createUpload(scope, manager, {
+        purpose: "bulletin_pdf",
+        contentType: "application/pdf",
+        size: 10,
+      })
+    ).uploadId;
+    const checkedId = await attached();
+    // Older than 24 hours means strictly older: at exactly 24 hours the rows stay.
+    for (const hours of [23, 24]) {
+      clock = new Date(T0.getTime() + hours * HOUR);
+      await service.sweepStale(scope);
+      expect(await rowOf(pending)).toMatchObject({ status: "pending" });
+      expect(await rowOf(checkedId)).toMatchObject({ status: "checked" });
+    }
+    clock = new Date(T0.getTime() + 24 * HOUR + 1);
+    await service.sweepStale(scope);
+    expect(await rowOf(pending)).toBeUndefined();
+    expect(await rowOf(checkedId)).toBeUndefined();
+  });
+
+  it("FU-74 a discarded row is swept at once, at the instant it is discarded", async () => {
+    const id = await attached();
+    await discardIn(id);
+    await service.sweepStale(scope);
+    expect(await rowOf(id)).toBeUndefined();
+    expect(store.objects.has(fileKey(scope, id))).toBe(false);
+  });
+
+  it("FU-74 purgeDiscarded removes exactly the given ids, objects first, then rows", async () => {
+    const a = await attached();
+    const b = await attached();
+    const c = await attached();
+    await discardIn(a);
+    await discardIn(b);
+    // Each object delete sees the row still there, so the objects go before the rows.
+    const statusAtDelete: (string | undefined)[] = [];
+    spy.onDelete = async () => {
+      statusAtDelete.push((await rowOf(a))?.status);
+    };
+    expect(await service.purgeDiscarded(scope, [a])).toBe(1);
+    expect(statusAtDelete).toEqual(["discarded", "discarded"]);
+    expect(await rowOf(a)).toBeUndefined();
+    expect(await rowOf(b)).toMatchObject({ status: "discarded" });
+    expect(await rowOf(c)).toMatchObject({ status: "checked" });
+    expect(store.objects.has(fileKey(scope, a))).toBe(false);
+    expect(store.objects.has(fileKey(scope, b))).toBe(true);
+    expect(store.objects.has(fileKey(scope, c))).toBe(true);
+  });
+
+  it("FU-74 purgeDiscarded is unbounded, and leaves a ready row alone", async () => {
+    // The ready upload first: its createUpload sweeps, and would remove the discarded rows.
+    const kept = await readyUpload();
+    const rows = staleRows(200, "discarded");
+    await seed(rows);
+    expect(await service.purgeDiscarded(scope, [...rows.map((row) => row.id), kept])).toBe(200);
+    expect(await rowOf(kept)).toMatchObject({ status: "ready" });
+    expect(await remainingIds()).toEqual([kept]);
+  });
+});
+
 describe("public copies", () => {
   async function ready(): Promise<string> {
     const id = await upload();

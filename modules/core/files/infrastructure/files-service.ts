@@ -75,6 +75,23 @@ export interface CreateUploadInput {
   readonly purpose: string;
   readonly contentType: string;
   readonly size: number;
+  /**
+   * `false` runs no sweep first, for a caller that runs its own bounded release. `{ limit }` sweeps
+   * at most that many rows. Left out, the sweep is unbounded, as it always was.
+   */
+  readonly sweep?: false | { readonly limit: number };
+}
+
+/** The options of `sweepStale`: a limit (left out, unbounded) and the instant (left out, the clock). */
+export interface SweepOptions {
+  readonly limit?: number;
+  readonly now?: Date;
+}
+
+interface Removal {
+  readonly id: string;
+  /** The status before the removal marked the row. */
+  readonly status: string;
 }
 
 export interface CreatedUpload {
@@ -270,10 +287,12 @@ export function createFilesService(deps: FilesServiceDeps) {
       throw new FilesError("invalid_input");
     }
 
-    try {
-      await sweepStale(scope);
-    } catch (error) {
-      log({ event: "files.sweep.failed", outcome: "error", errorClass: errorClass(error) });
+    if (input.sweep !== false) {
+      try {
+        await sweepStale(scope, input.sweep === undefined ? {} : { limit: input.sweep.limit });
+      } catch (error) {
+        log({ event: "files.sweep.failed", outcome: "error", errorClass: errorClass(error) });
+      }
     }
 
     const uploadId = makeId();
@@ -489,55 +508,121 @@ export function createFilesService(deps: FilesServiceDeps) {
   }
 
   /**
-   * Removes discarded files, checked files older than 24 hours and pending rows older than 24
-   * hours. Locks the rows it handles, so a concurrent claim waits and then finds them gone.
+   * Removes the files that `select` returns, in three steps. No store call is made inside a
+   * transaction, and no claim can take a file once its row is marked.
+   *
+   * 1. In a transaction: lock the selected rows and mark them `discarded`, then commit. A claim
+   *    and a prepare refuse a discarded row, so from here nothing can take the file.
+   * 2. Outside any transaction: delete the object under `uploads/`, and under `files/` unless the
+   *    file was never copied (status `pending`). A failed delete keeps the row `discarded`, and the
+   *    next call tries again.
+   * 3. In a second transaction: delete the rows that are still `discarded` and whose objects went.
    */
-  async function sweepStale(scope: Scope): Promise<number> {
-    assertScope(scope);
-    const cutoff = new Date(now().getTime() - STALE_AFTER_MS);
-    const removed = await withAppTransaction(sql, scope, async (tx) => {
-      const rows = await tx<{ id: string; status: string }[]>`
-        select id, status
-        from app.files
-        where org_id = ${scope.orgId}::uuid
-          and community_id = ${scope.communityId}::uuid
-          and (
-            status = 'discarded'
-            or (status in ('checked', 'pending') and created_at < ${cutoff})
-          )
-        for update skip locked
-      `;
-      const deletable: string[] = [];
-      for (const row of rows) {
-        if (row.status !== "pending") {
-          try {
-            await store.delete(fileKey(scope, row.id));
-          } catch (error) {
-            log({
-              event: "files.sweep.object_failed",
-              fileId: row.id,
-              outcome: "kept",
-              errorClass: errorClass(error),
-            });
-            continue;
-          }
-        }
-        deletable.push(row.id);
-      }
-      if (deletable.length > 0) {
+  async function removeFiles(
+    scope: Scope,
+    select: (tx: AppTransaction) => Promise<Removal[]>,
+  ): Promise<number> {
+    const marked = await withAppTransaction(sql, scope, async (tx) => {
+      const rows = await select(tx);
+      if (rows.length > 0) {
         await tx`
-          delete from app.files
+          update app.files
+          set status = 'discarded', updated_at = ${now()}
           where org_id = ${scope.orgId}::uuid
             and community_id = ${scope.communityId}::uuid
-            and id = any(${deletable}::uuid[])
+            and id = any(${rows.map((row) => row.id)}::uuid[])
+            and status in ('pending', 'checked', 'discarded')
         `;
       }
-      return deletable.length;
+      return rows;
     });
-    if (removed > 0) {
-      log({ event: "files.sweep", outcome: "ok", count: removed });
+
+    const deletable: string[] = [];
+    for (const row of marked) {
+      try {
+        await store.delete(uploadKey(scope, row.id));
+        if (row.status !== "pending") {
+          await store.delete(fileKey(scope, row.id));
+        }
+        deletable.push(row.id);
+      } catch (error) {
+        log({
+          event: "files.sweep.object_failed",
+          fileId: row.id,
+          outcome: "kept",
+          errorClass: errorClass(error),
+        });
+      }
     }
-    return removed;
+    if (deletable.length === 0) {
+      return 0;
+    }
+    await withAppTransaction(sql, scope, async (tx) => {
+      await tx`
+        delete from app.files
+        where org_id = ${scope.orgId}::uuid
+          and community_id = ${scope.communityId}::uuid
+          and status = 'discarded'
+          and id = any(${deletable}::uuid[])
+      `;
+    });
+    log({ event: "files.sweep", outcome: "ok", count: deletable.length });
+    return deletable.length;
+  }
+
+  /**
+   * Removes discarded files, checked files older than 24 hours and pending rows older than 24
+   * hours (strictly older), never a ready file. Without a limit it is unbounded; with one, the
+   * oldest rows go first. `now` defaults to the clock.
+   */
+  async function sweepStale(scope: Scope, options: SweepOptions = {}): Promise<number> {
+    assertScope(scope);
+    const cutoff = new Date((options.now ?? now()).getTime() - STALE_AFTER_MS);
+    const limit = options.limit ?? null;
+    return removeFiles(
+      scope,
+      (tx) => tx<Removal[]>`
+      select id, status
+      from app.files
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and (
+          status = 'discarded'
+          or (status in ('checked', 'pending') and created_at < ${cutoff})
+        )
+      order by created_at, id
+      limit ${limit}
+      for update skip locked
+    `,
+    );
+  }
+
+  /**
+   * Removes exactly the given files, unbounded, with the same steps as `sweepStale`. A staff
+   * delete calls it after it has marked the files, so every file it collected is gone before it
+   * answers. A ready file is left alone.
+   */
+  async function purgeDiscarded(scope: Scope, fileIds: readonly string[]): Promise<number> {
+    assertScope(scope);
+    if (!fileIds.every((id) => UUID_RE.test(id))) {
+      throw new FilesError("invalid_input");
+    }
+    if (fileIds.length === 0) {
+      return 0;
+    }
+    const ids = [...fileIds];
+    return removeFiles(
+      scope,
+      (tx) => tx<Removal[]>`
+      select id, status
+      from app.files
+      where org_id = ${scope.orgId}::uuid
+        and community_id = ${scope.communityId}::uuid
+        and id = any(${ids}::uuid[])
+        and status in ('pending', 'checked', 'discarded')
+      for update skip locked
+    `,
+    );
   }
 
   /** Makes a new, checked file from an existing one, for duplicating a bulletin. */
@@ -794,6 +879,7 @@ export function createFilesService(deps: FilesServiceDeps) {
     claimForAttach,
     discard,
     sweepStale,
+    purgeDiscarded,
     copyFile,
     openUrl,
     publishCopy,

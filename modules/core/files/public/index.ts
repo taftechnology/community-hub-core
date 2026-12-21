@@ -35,6 +35,7 @@ export {
   type FileActor,
   type FilesService,
   type OpenOptions,
+  type SweepOptions,
   type UserFileActor,
   type VisitorFileActor,
   type FilesServiceDeps,
