@@ -14,6 +14,8 @@ export const MINOR_RESEAL = {
       "phone",
       "gender",
       "address",
+      "birth_year",
+      "relationship",
     ],
     index: ["email_bidx", "phone_bidx"],
   },

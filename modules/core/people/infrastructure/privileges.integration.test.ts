@@ -170,8 +170,17 @@ describe("people table privileges", () => {
         "address",
         "given_name_restricted",
         "family_name_restricted",
+        "birth_year",
+        "relationship",
       ] as const;
-      const forbiddenColumns = ["id", "is_minor", "org_id", "community_id", "created_at"] as const;
+      const forbiddenColumns = [
+        "id",
+        "is_minor",
+        "org_id",
+        "community_id",
+        "created_at",
+        "added_by_person_id",
+      ] as const;
 
       for (const col of allowedColumns) {
         const [row] = await sql<{ granted: boolean }[]>`
