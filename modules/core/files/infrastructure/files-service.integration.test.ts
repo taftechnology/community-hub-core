@@ -12,10 +12,13 @@ import { withRequest } from "@community-hub/kernel";
 import {
   FileRejected,
   FilesError,
+  PURPOSES,
   createFilesService,
   fileKey,
+  purposeRule,
   uploadKey,
   type FileActor,
+  type FilePurpose,
   type UserFileActor,
 } from "../public/index.js";
 import { CapturingLogger, FakeObjectStore, FakePublicFileCdn } from "../test-support/fakes.js";
@@ -897,6 +900,33 @@ describe("form attachments: the visitor actor (Task 7)", () => {
     await expect(service.completeUpload(scope, visitor, staff)).rejects.toMatchObject({
       code: "forbidden",
     });
+  });
+
+  it("FU-52 completeUpload refuses a visitor for every purpose but form_attachment", async () => {
+    const purposes = Object.keys(PURPOSES) as FilePurpose[];
+    expect(purposes).toContain("form_attachment");
+    for (const purpose of purposes) {
+      const rule = purposeRule(purpose);
+      if (rule === null || rule.visitorUpload === true) {
+        continue;
+      }
+      // A staff actor holding the purpose's own permission creates the row, so the only thing
+      // under test is the visitor's completion.
+      const holder: UserFileActor = {
+        userId: randomUUID(),
+        permissions: rule.permission === null ? [] : [rule.permission],
+      };
+      const created = await service.createUpload(scope, holder, {
+        purpose,
+        contentType: rule.contentTypes[0] ?? "application/pdf",
+        size: 100,
+      });
+      await expect(
+        service.completeUpload(scope, visitor, created.uploadId),
+        purpose,
+      ).rejects.toMatchObject({ code: "forbidden" });
+      expect(await rowOf(created.uploadId), purpose).toMatchObject({ status: "pending" });
+    }
   });
 
   it("FU-55 no user actor creates or completes form_attachment: the purpose has no permission", async () => {

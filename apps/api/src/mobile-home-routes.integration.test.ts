@@ -644,12 +644,24 @@ describe("mobile home routes integration tests (real DB, in-memory file store)",
     const putsBefore = store.callsOf("putPublicCopy").length;
     const publicBefore = store.publicObjects.size;
     const invalidationsBefore = cdn.invalidations.length;
+    // The community may already have a home, so the save names its current version: the save then
+    // reaches the picture publish, and the refusal below is the purpose's, not a version conflict.
+    const current = (await (
+      await post(`${BASE}/get`, { communitySlug: slugA }, tokenA)
+    ).json()) as {
+      version: number | null;
+    };
     const saved = await post(
       `${BASE}/save`,
-      latestBody(slugA, { version: null, logoFileId: created.uploadId }),
+      latestBody(slugA, { version: current.version, logoFileId: created.uploadId }),
       tokenA,
     );
-    expect(saved.status).not.toBe(200);
+    // The route maps the service's invalid_input refusal of the purpose to a 400 validation_failed
+    // answer that names the picture field.
+    expect(saved.status).toBe(400);
+    const refused = (await saved.json()) as { error: string; fields: Record<string, string> };
+    expect(refused.error).toBe("validation_failed");
+    expect(Object.keys(refused.fields)).toEqual(["picture"]);
     expect(store.callsOf("putPublicCopy").length).toBe(putsBefore);
     expect(store.publicObjects.size).toBe(publicBefore);
     expect(cdn.invalidations.length).toBe(invalidationsBefore);

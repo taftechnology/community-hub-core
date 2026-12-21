@@ -518,8 +518,11 @@ describe("community info routes integration tests (real DB, in-memory file store
       saveBody(slugA2, { version: 2, logoFileId: created.uploadId }),
       tokenA,
     );
+    // The route maps the files service's invalid_input refusal to a 400 invalid answer on the logo.
     expect(res.status).toBe(400);
-    expect(communityInfoFieldErrors.parse(await res.json()).fields).toHaveProperty("logo");
+    const refused = communityInfoFieldErrors.parse(await res.json());
+    expect(refused.error).toBe("invalid");
+    expect(Object.keys(refused.fields)).toEqual(["logo"]);
     expect(store.callsOf("putPublicCopy").length).toBe(putsBefore);
     expect(store.publicObjects.size).toBe(publicBefore);
     expect(cdn.invalidations.length).toBe(invalidationsBefore);
