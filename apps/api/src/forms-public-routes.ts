@@ -20,7 +20,7 @@ import { FileRejected, FilesError, type FilesService } from "@community-hub/file
 import { getRequestContext } from "@community-hub/kernel";
 
 import type { Checkout } from "./checkout.js";
-import { withDeadline, type DeadlineRunner } from "./deadline.js";
+import { DeadlineExceeded, withDeadline, type DeadlineRunner } from "./deadline.js";
 import type { DeferredTracker } from "./deferred.js";
 import { createFormFilesFor } from "./forms-files-port.js";
 import type { EntitlementGuardDeps } from "./entitlement-guard.js";
@@ -516,6 +516,20 @@ function tokenFits(
   );
 }
 
+/**
+ * The class of a 10a failure, for the log: the deadline, a files error code, a forms error code, or
+ * `unknown`. Never the message, the stack, a file name or a key.
+ */
+function failureClass(error: unknown): string {
+  if (error instanceof DeadlineExceeded) {
+    return "deadline";
+  }
+  if (error instanceof FilesError || error instanceof FormsError) {
+    return error.code;
+  }
+  return "unknown";
+}
+
 /** Discards one refused file, in its own short transaction. A file already gone is nothing to discard. */
 async function discardRefused(
   deps: Pick<FormsPublicDeps, "checkout">,
@@ -544,7 +558,7 @@ async function discardRefused(
 async function checkSubmissionFiles(
   deps: Pick<
     FormsPublicDeps,
-    "checkout" | "now" | "ports" | "files" | "withDeadline" | "afterReplayCheck"
+    "checkout" | "now" | "ports" | "files" | "withDeadline" | "afterReplayCheck" | "log"
   >,
   input: {
     readonly scope: FormScope;
@@ -619,7 +633,9 @@ async function checkSubmissionFiles(
   };
   try {
     return await budget(FILES_BUDGET_MS, run);
-  } catch {
+  } catch (error) {
+    // The class only: a code or a fixed word. Never the message, the stack, a file name or a key.
+    deps.log("forms_files_failed", { errorClass: failureClass(error) });
     throw new FormsError("unavailable");
   }
 }

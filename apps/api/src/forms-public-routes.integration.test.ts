@@ -20,6 +20,8 @@ import {
 import { suspendCommunity } from "@community-hub/tenancy";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
+import { DeadlineExceeded } from "./deadline.js";
+
 import {
   CLOCK,
   IP_SENTINEL,
@@ -1138,5 +1140,151 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     const retry = await h.post(body);
     expect(retry.status).toBe(201);
     expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  // Review of Task 15 (amendment A18): the refusals of 10a, read from the rows and the store.
+  type Scope = World["scope"];
+
+  /** The link row of one upload token, read as the app role. */
+  async function linkOf(scope: Scope, token: string) {
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const [row] = await tx<
+        { file_id: string; claimed_at: Date | null; submission_id: string | null }[]
+      >`select file_id, claimed_at, submission_id from app.form_submission_files where id = ${token}::uuid`;
+      return row;
+    });
+  }
+
+  async function fileStatusOf(scope: Scope, fileId: string): Promise<string | undefined> {
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const [row] = await tx<{ status: string }[]>`
+        select status from app.files where id = ${fileId}::uuid`;
+      return row?.status;
+    });
+  }
+
+  async function setLink(
+    scope: Scope,
+    token: string,
+    change: { claimedAt?: Date; submissionId?: string },
+  ): Promise<void> {
+    await withAppTransaction(app as never, scope, async (tx) => {
+      if (change.claimedAt !== undefined) {
+        await tx`update app.form_submission_files set claimed_at = ${change.claimedAt} where id = ${token}::uuid`;
+      }
+      if (change.submissionId !== undefined) {
+        await tx`update app.form_submission_files set submission_id = ${change.submissionId}::uuid where id = ${token}::uuid`;
+      }
+    });
+  }
+
+  async function onlySubmissionId(scope: Scope): Promise<string> {
+    return withAppTransaction(app as never, scope, async (tx) => {
+      const [row] = await tx<{ id: string }[]>`
+        select id from app.form_submissions
+        where org_id = ${scope.orgId}::uuid and community_id = ${scope.communityId}::uuid`;
+      return row?.id ?? "";
+    });
+  }
+
+  it("FU-39 a refused file's upload rows are discarded", async () => {
+    reset();
+    const { w, form } = await fileWorld("discard");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const link = await linkOf(w.scope, up.token);
+    expect(await fileStatusOf(w.scope, link?.file_id ?? "")).toBe("pending");
+    // The files service refuses the file with not_found, a refusal the route discards.
+    h.store.before.set("head", () => {
+      throw new FilesError("not_found");
+    });
+    const refused = await h.post(h.fileBody(w.scope, form, up.token));
+    h.store.before.delete("head");
+    expect(refused.status).toBe(422);
+    expect(json(refused)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    // The refused file's row is discarded, and its link row is no use to a later submit.
+    expect(await fileStatusOf(w.scope, link?.file_id ?? "")).toBe("discarded");
+    const again = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(again.status).toBe(422);
+    expect(json(again)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-39 not_ready and invalid_input from the files service are refusals (422), not 503", async () => {
+    reset();
+    const { w, form } = await fileWorld("codes");
+    for (const code of ["not_ready", "invalid_input"] as const) {
+      const up = await h.uploadFile(w.scope, form, pdfBytes());
+      h.store.before.set("head", () => {
+        throw new FilesError(code);
+      });
+      const answer = await h.post(h.fileBody(w.scope, form, up.token));
+      h.store.before.delete("head");
+      expect(answer.status, code).toBe(422);
+      expect(json(answer), code).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    }
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-38 a claimed token and a token with a submission are refused at 10a", async () => {
+    reset();
+    const { w, form } = await fileWorld("claimed");
+    // A token already claimed, with no submission: refused on the token row, before the object.
+    const claimed = await h.uploadFile(w.scope, form, pdfBytes());
+    await setLink(w.scope, claimed.token, { claimedAt: CLOCK });
+    const heads = h.store.callsOf("head").length;
+    const taken = await h.post(h.fileBody(w.scope, form, claimed.token));
+    expect(taken.status).toBe(422);
+    expect(json(taken)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect(h.store.callsOf("head")).toHaveLength(heads);
+    // A token that names a saved submission (the table holds a submission only with a claim): the
+    // first token saves a submission, and the second token is set to name it, claimed.
+    const first = await h.uploadFile(w.scope, form, pdfBytes());
+    const saved = await h.post(h.fileBody(w.scope, form, first.token));
+    expect(saved.status).toBe(201);
+    const other = await h.uploadFile(w.scope, form, pdfBytes());
+    await setLink(w.scope, other.token, {
+      claimedAt: CLOCK,
+      submissionId: await onlySubmissionId(w.scope),
+    });
+    const headsAgain = h.store.callsOf("head").length;
+    const used = await h.post(h.fileBody(w.scope, form, other.token));
+    expect(used.status).toBe(422);
+    expect(json(used)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect(h.store.callsOf("head")).toHaveLength(headsAgain);
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-39 a 10a failure logs its class and nothing else", async () => {
+    reset();
+    const { w, form } = await fileWorld("log-class");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const start = h.logs.length;
+    // A store failure named by the files service.
+    h.store.before.set("head", () => {
+      throw new FilesError("store_failed");
+    });
+    expect((await h.post(h.fileBody(w.scope, form, up.token))).status).toBe(503);
+    h.store.before.delete("head");
+    // An unknown error: its message must never reach a log.
+    h.store.failOn.add("head");
+    expect((await h.post(h.fileBody(w.scope, form, up.token))).status).toBe(503);
+    h.store.failOn.delete("head");
+    // An overrun of the budget.
+    h.state.withDeadline = () => Promise.reject(new DeadlineExceeded(20_000));
+    expect((await h.post(h.fileBody(w.scope, form, up.token))).status).toBe(503);
+    h.state.withDeadline = undefined;
+    const logged = h.logs.slice(start);
+    const failures = logged.filter((entry) => entry.message === "forms_files_failed");
+    expect(failures.map((entry) => entry.fields)).toEqual([
+      { errorClass: "store_failed" },
+      { errorClass: "unknown" },
+      { errorClass: "deadline" },
+    ]);
+    const text = JSON.stringify(logged);
+    expect(text).not.toContain("fake_head_failed");
+    expect(text).not.toContain(up.key);
+    expect(text).not.toContain("tax.pdf");
+    expect((await rowsOf(w)).submissions).toBe(0);
   });
 });

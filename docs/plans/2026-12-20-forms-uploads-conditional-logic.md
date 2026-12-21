@@ -27,6 +27,7 @@ Sensitive: **yes** (AGENTS.md §2: tenancy through a signed-out public write and
 - A16 (2026-12-21, Tasks 12-13 review): tests for the release bound (exactly 50 a request), the upload route's createUpload sweep: false, a file field inside a section at the upload step, the expires_at <= now cutoff, skip locked on the release select, CORS on the 409 answer, the missing-files check, and a privileged-connection test that the release and cap statements carry their own organisation and community predicates.
 - A17 (2026-12-21, Task 14): the stand-in reuses the files module's FakeObjectStore through one re-export in apps/api/src/local-seams.ts (the local composition root), so tooling/local-stack gains no dependency; it is started inside startLocalStack.
 - A17b (2026-12-21, Task 14): the local stack's env sets the files variables and FORM_UPLOADS_ENABLED so the stand-in is reached in a local run (Gate B).
+- A18 (2026-12-21, Task 15 review): tests that a refused file's rows are discarded, that not_ready and invalid_input are refusals, and that a claimed token or one with a submission is refused at 10a; the 10a catch logs the error class only.
 
 ## Shape
 
