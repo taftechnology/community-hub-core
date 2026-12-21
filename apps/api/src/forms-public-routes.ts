@@ -114,6 +114,17 @@ class FileClaimRefused extends Error {
 /** The time budget of step 10a (spec: the 20 seconds apply to 10a only). Step 11 has 5 seconds of its own. */
 export const FILES_BUDGET_MS = 20_000;
 
+/** Postgres SQLSTATE 57014: the statement was cancelled (query_canceled, here by statement_timeout). */
+const QUERY_CANCELED = "57014";
+
+function isStatementTimeout(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    (error as { code?: unknown }).code === QUERY_CANCELED
+  );
+}
+
 /** The file errors that are a refusal of the visitor's file, not a failure of ours. */
 const REFUSED_FILE_CODES: ReadonlySet<string> = new Set([
   "not_found",
@@ -495,6 +506,11 @@ export async function submitPublicForm(
         if (error instanceof FileClaimRefused) {
           return { refused: true as const, fieldKey: error.fieldKey };
         }
+        // A statement cancelled by the 5-second statement timeout (SQLSTATE 57014) is a failure we
+        // can retry, not a bug: nothing was saved, so it answers 503 unavailable.
+        if (isStatementTimeout(error)) {
+          throw new FormsError("unavailable");
+        }
         throw error;
       },
     ),
@@ -585,7 +601,8 @@ async function claimFilesIn(
       versionId: input.form.version.id,
       fieldKey: claim.fieldKey,
     });
-    if (claimed === null) {
+    // The token must name the file that was checked at 10a. A file that changed since is refused.
+    if (claimed === null || claimed !== claim.fileId) {
       throw new FileClaimRefused(claim.fieldKey);
     }
   }

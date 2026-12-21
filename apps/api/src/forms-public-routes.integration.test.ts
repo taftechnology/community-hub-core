@@ -36,6 +36,7 @@ import {
   type Harness,
   type PlatformSql,
   pdfBytes,
+  type TwoFileForm,
   type World,
 } from "./test-support/forms-public-harness.js";
 
@@ -1172,6 +1173,7 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
       claimedAt?: Date;
       submissionId?: string;
       fieldKey?: string;
+      fileId?: string;
       formId?: string;
       versionId?: string;
     },
@@ -1185,6 +1187,9 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
       }
       if (change.fieldKey !== undefined) {
         await tx`update app.form_submission_files set field_key = ${change.fieldKey}::uuid where id = ${token}::uuid`;
+      }
+      if (change.fileId !== undefined) {
+        await tx`update app.form_submission_files set file_id = ${change.fileId}::uuid where id = ${token}::uuid`;
       }
       if (change.formId !== undefined && change.versionId !== undefined) {
         await tx`
@@ -1572,6 +1577,116 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect((await rowsOf(w)).submissions).toBe(0);
     expect(await fileStatusOf(w.scope, fileId)).toBe(statusBefore);
     expect((await linkOf(w.scope, up.token))?.submission_id ?? null).toBeNull();
+  });
+
+  /**
+   * Two uploads, one for each file field of `form`, the first field's file with the larger id, so the
+   * form's field order is the reverse of the id order. Ids are time-ordered (newId), so the second
+   * field's upload is made first; a same-millisecond draw is made again (A19).
+   */
+  async function reversedPair(scope: Scope, form: TwoFileForm) {
+    for (let attempt = 0; attempt < 50; attempt += 1) {
+      const second = await h.uploadFile(scope, form, pdfBytes(), { fieldKey: form.secondFileKey });
+      const first = await h.uploadFile(scope, form, pdfBytes(), { fieldKey: form.fileKey });
+      const firstId = (await linkOf(scope, first.token))?.file_id ?? "";
+      const secondId = (await linkOf(scope, second.token))?.file_id ?? "";
+      if (firstId.localeCompare(secondId) > 0) {
+        return { first, second, firstId, secondId };
+      }
+    }
+    throw new Error("no reversed pair in 50 draws");
+  }
+
+  it("FU-37 two submissions with two files each claim in file-id order", async () => {
+    reset();
+    const w = await aWorld("claim-order");
+    const form = await h.addTwoFileForm(w.scope, "Two files");
+    const claimed: string[] = [];
+    const restore = wrapFiles((service) => ({
+      ...service,
+      claimForAttach: (tx, scope, fileId, purpose) => {
+        claimed.push(fileId);
+        return service.claimForAttach(tx, scope, fileId, purpose);
+      },
+    }));
+    try {
+      for (let round = 0; round < 2; round += 1) {
+        const pair = await reversedPair(w.scope, form);
+        claimed.length = 0;
+        const answer = await h.post({
+          community: w.scope.communityId,
+          form: form.slug,
+          version: form.version,
+          token: newId(),
+          turnstile_token: "synthetic-token",
+          under_18: false,
+          answers: {
+            [form.nameKey]: { first: "Sentinel", last: "Alpha" },
+            [form.fileKey]: { upload: pair.first.token, name: "one.pdf" },
+            [form.secondFileKey]: { upload: pair.second.token, name: "two.pdf" },
+          },
+        });
+        expect(answer.status).toBe(201);
+        // Ascending file id, whatever the order of the fields: the second field's file is smaller.
+        expect(claimed).toEqual([pair.secondId, pair.firstId]);
+      }
+    } finally {
+      restore();
+    }
+    expect((await rowsOf(w)).submissions).toBe(2);
+  });
+
+  it("FU-36 a token whose file changed between 10a and step 11 is refused", async () => {
+    reset();
+    const { w, form } = await fileWorld("file-id");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const fileId = (await linkOf(w.scope, up.token))?.file_id ?? "";
+    const other = await h.pendingFile(w.scope);
+    let statusBefore: string | undefined;
+    h.state.afterFilesChecked = async () => {
+      statusBefore = await fileStatusOf(w.scope, fileId);
+      await setLink(w.scope, up.token, { fileId: other });
+    };
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    h.state.afterFilesChecked = undefined;
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    // The claim rolled back: the file 10a checked is still only checked, and the token is unused.
+    expect(statusBefore).toBe("checked");
+    expect(await fileStatusOf(w.scope, fileId)).toBe("checked");
+    expect((await linkOf(w.scope, up.token))?.submission_id ?? null).toBeNull();
+  });
+
+  it("FU-86 a step 11 statement timeout answers 503", async () => {
+    reset();
+    const { w, form } = await fileWorld("timeout-503");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(w.scope, form, up.token);
+    const restore = wrapFiles((service) => ({
+      ...service,
+      // A statement cancelled by statement_timeout (SQLSTATE 57014), raised inside step 11.
+      claimForAttach: () =>
+        Promise.reject(
+          Object.assign(new Error("canceling statement due to statement timeout"), {
+            code: "57014",
+          }),
+        ),
+    }));
+    let timedOut: Answer;
+    try {
+      timedOut = await h.post(body);
+    } finally {
+      restore();
+    }
+    expect(timedOut.status).toBe(503);
+    expect(json(timedOut)).toEqual({ error: "unavailable" });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect((await linkOf(w.scope, up.token))?.claimed_at ?? null).toBeNull();
+    // Safe to retry: the same body saves once step 11 runs to the end.
+    const retry = await h.post(body);
+    expect(retry.status).toBe(201);
+    expect((await rowsOf(w)).submissions).toBe(1);
   });
 
   it("FU-86 the first statement of step 11 sets a 5 second statement timeout, transaction-local", async () => {

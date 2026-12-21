@@ -595,6 +595,51 @@ export function createHarness(options: HarnessOptions) {
     };
   }
 
+  /** A published form with a name field and two optional file fields, in that order (A19). */
+  async function addTwoFileForm(scope: Scope, title: string): Promise<TwoFileForm> {
+    const forms = createFormsRepository({ sql: app as never, clock });
+    const nameKey = newId();
+    const firstFileKey = newId();
+    const secondFileKey = newId();
+    const created = await forms.createForm(scope, {
+      actorUserId: newId(),
+      title,
+      definition: {
+        confirmationMessage: "Thank you. We have received your message.",
+        fields: [
+          { key: nameKey, type: "name", label: "Your name", required: true, width: "full" },
+          { key: firstFileKey, type: "file", label: "First", required: false, width: "full" },
+          { key: secondFileKey, type: "file", label: "Second", required: false, width: "full" },
+        ] as never,
+      },
+      settings: { saveContacts: false, confirmationFieldKey: null },
+    });
+    const published = await forms.publish(scope, {
+      formId: created.id,
+      expectedRowVersion: created.rowVersion,
+    });
+    return {
+      slug: created.slug,
+      formId: created.id,
+      versionId: published.published?.id ?? "",
+      version: published.published?.number ?? 1,
+      nameKey,
+      fileKey: firstFileKey,
+      secondFileKey,
+    };
+  }
+
+  /** A file row with no token: a second file, for a test that changes a token's file (A19). */
+  async function pendingFile(scope: Scope): Promise<string> {
+    const files = createFilesService({ sql: app as never, store, cdn, logger: fileLogger, now });
+    const created = await files.createUpload(
+      scope,
+      { kind: "visitor" },
+      { purpose: "form_attachment", contentType: "application/pdf", size: 2048, sweep: false },
+    );
+    return created.uploadId;
+  }
+
   /**
    * The browser's side of one file: the bytes land in the bucket under the upload's key, and a
    * single-use token names them for one field. Returns the token the visitor sends and the key.
@@ -679,6 +724,8 @@ export function createHarness(options: HarnessOptions) {
     newWorld,
     addForm,
     addFileForm,
+    addTwoFileForm,
+    pendingFile,
     uploadFile,
     fileBody,
     store,
@@ -702,6 +749,9 @@ export type FileForm = {
   nameKey: string;
   fileKey: string;
 };
+
+/** A form with two file fields. `fileKey` is the first one, in form order; `secondFileKey` the other. */
+export type TwoFileForm = FileForm & { secondFileKey: string };
 
 /** Bytes that start with a PDF signature, padded to `size`. Synthetic: no real document. */
 export function pdfBytes(size = 2048): Uint8Array {
