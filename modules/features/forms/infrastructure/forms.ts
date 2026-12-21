@@ -285,8 +285,11 @@ export interface PublishedFormSummary {
 }
 
 /**
- * The community's active, non-system forms that have a published version, by title. Runs in the
- * caller's tenant transaction. Used to check and to resolve the form a Parish Hub screen links to.
+ * The community's active, non-system forms that have a published version, by title. A form whose
+ * published version has a file field, at any depth (inside a section too), is left out: the app
+ * cannot upload a file, so no screen may link to it. Only a field's `type` counts, never a label or
+ * help text. Runs in the caller's tenant transaction. Used to check and to resolve the form a Parish
+ * Hub screen links to.
  */
 export async function listPublishedFormsIn(tx: AppTransaction): Promise<PublishedFormSummary[]> {
   const rows = await tx<{ id: string; slug: string; title: string }[]>`
@@ -300,6 +303,12 @@ export async function listPublishedFormsIn(tx: AppTransaction): Promise<Publishe
         select 1 from app.form_versions v
         where v.org_id = f.org_id and v.community_id = f.community_id
           and v.form_id = f.id and v.state = 'published'
+      )
+      and not exists (
+        select 1 from app.form_versions v
+        where v.org_id = f.org_id and v.community_id = f.community_id
+          and v.form_id = f.id and v.state = 'published'
+          and jsonb_path_exists(v.definition, 'strict $.**.type ? (@ == "file")')
       )
     order by lower(f.title), f.id
   `;

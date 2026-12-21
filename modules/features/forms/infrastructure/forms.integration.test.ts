@@ -778,6 +778,53 @@ describe("the hidden system form (public event RSVP)", () => {
     expect(Object.keys(listed[0] ?? {}).sort()).toEqual(["id", "slug", "title"]);
   });
 
+  it("FU-24 the app's form list leaves out a form whose published version has a file field", async () => {
+    const own = await makeScope(direct);
+    const other = await makeScope(direct);
+    const plain = { saveContacts: false, confirmationFieldKey: null };
+    const publish = async (
+      scopeOf: Scope,
+      title: string,
+      fields: Parameters<typeof definition>[0],
+    ) => {
+      const created = await forms().createForm(scopeOf, {
+        actorUserId: ACTOR,
+        title,
+        definition: definition(fields),
+        settings: plain,
+      });
+      return forms().publish(scopeOf, {
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+      });
+    };
+    // Own community: a top-level file field, a file field inside a section, a draft-only file field
+    // on a form whose published version has none, and a field whose label and help say "file".
+    await publish(own, "Plain own", [field("text", 1)]);
+    await publish(own, "Top file", [field("text", 1), field("file", 2)]);
+    await publish(own, "Section file", [field("section", 3, { fields: [field("file", 4)] })]);
+    const draft = await publish(own, "Draft file", [field("text", 5)]);
+    const detail = await forms().getForm(own, draft.id);
+    await forms().saveDraft(own, {
+      formId: draft.id,
+      expectedRowVersion: detail.rowVersion,
+      title: "Draft file",
+      definition: definition([field("text", 5), field("file", 6)]),
+      settings: plain,
+    });
+    await publish(own, "Label file", [
+      field("text", 7, { label: "Your file reference", help: "Not an upload: a file number" }),
+    ]);
+    // Another organisation: its plain form is listed, its file form is not.
+    await publish(other, "Other plain", [field("text", 1)]);
+    await publish(other, "Other file", [field("file", 2)]);
+
+    const listedOwn = await withAppTransaction(app, own, (tx) => listPublishedFormsIn(tx));
+    expect(listedOwn.map((form) => form.title)).toEqual(["Draft file", "Label file", "Plain own"]);
+    const listedOther = await withAppTransaction(app, other, (tx) => listPublishedFormsIn(tx));
+    expect(listedOther.map((form) => form.title)).toEqual(["Other plain"]);
+  });
+
   it("pin 24: the system form is never served publicly, even when its status is active", async () => {
     const own = await makeScope(direct);
     const made = await ensure(own);
