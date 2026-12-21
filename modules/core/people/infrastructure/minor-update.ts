@@ -30,7 +30,7 @@ const EDITABLE_FIELDS = [
   "email",
   "phone",
 ] as const;
-// A name and a date of birth are never cleared.
+// A name and a date of birth are never cleared. A full date of birth replaces a held year of birth.
 const CLEARABLE_FIELDS = ["gender", "address", "email", "phone"] as const;
 
 export type MinorEditFields = {
@@ -242,7 +242,7 @@ export async function updateMinor(
         familyBytes !== undefined ? sp`, ${sp("family_name_restricted")} = ${familyBytes}` : sp``;
       const dobClause =
         dobBytes !== undefined
-          ? sp`, ${sp("date_of_birth")} = ${dobBytes}, birthday_md = ${monthDay ?? null}, age_basis = ${"date_of_birth"}`
+          ? sp`, ${sp("date_of_birth")} = ${dobBytes}, birthday_md = ${monthDay ?? null}, age_basis = ${"date_of_birth"}, birth_year = null`
           : sp``;
       const genderClause =
         genderBytes !== undefined ? sp`, ${sp("gender")} = ${genderBytes}` : sp``;

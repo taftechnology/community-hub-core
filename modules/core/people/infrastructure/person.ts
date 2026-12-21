@@ -43,6 +43,19 @@ type PersonInput = {
   source?: PersonSource;
 };
 
+// What only the family-member path may set (spec: Family members in the app). createPerson, the
+// door every other caller uses, refuses all four: a child's gender, and the three new columns.
+export type FamilyMemberExtras = {
+  /** A child's year of birth, when no full date is held. Never for an adult. */
+  birthYear: number | null;
+  /** One of the seven relationships. */
+  relationship: string;
+  /** The contact who added this person in the app. */
+  addedByPersonId: string;
+  /** A child's gender is kept for this path only. A child's address never is. */
+  allowChildGender: true;
+};
+
 type StoredAdult = {
   id: string;
   household_id: string | null;
@@ -74,7 +87,12 @@ function asCiphertext(bytes: Uint8Array): Ciphertext {
 }
 
 function ageBasisOf(value: string): AgeBasis {
-  if (value === "date_of_birth" || value === "declared_adult" || value === "unknown") {
+  if (
+    value === "date_of_birth" ||
+    value === "birth_year" ||
+    value === "declared_adult" ||
+    value === "unknown"
+  ) {
     return value;
   }
   throw new Error("age basis is missing");
@@ -182,21 +200,56 @@ export async function openField(
   return new TextDecoder().decode(plain);
 }
 
+const FAMILY_ONLY_KEYS = ["birthYear", "relationship", "addedByPersonId", "allowChildGender"];
+
 export async function createPerson(
   tx: AppTransaction,
   kms: KmsPort,
   keyArn: string,
   input: PersonInput,
 ): Promise<{ personId: string; isMinor: boolean }> {
-  const age = resolveAge(input.dateOfBirth, input.declaredAdult, input.now);
+  // The family-member path has its own door. A value for one of its fields here is a mistake.
+  if (FAMILY_ONLY_KEYS.some((key) => key in (input as object))) {
+    throw new PeopleError("invalid_input");
+  }
+  return insertPerson(tx, kms, keyArn, input, null);
+}
+
+// Reached only from addFamilyMemberIn (member-family.ts); not exported from public/.
+export async function createFamilyMemberPerson(
+  tx: AppTransaction,
+  kms: KmsPort,
+  keyArn: string,
+  input: PersonInput,
+  extras: FamilyMemberExtras,
+): Promise<{ personId: string; isMinor: boolean }> {
+  return insertPerson(tx, kms, keyArn, input, extras);
+}
+
+async function insertPerson(
+  tx: AppTransaction,
+  kms: KmsPort,
+  keyArn: string,
+  input: PersonInput,
+  extras: FamilyMemberExtras | null,
+): Promise<{ personId: string; isMinor: boolean }> {
+  const birthYear = extras === null ? null : extras.birthYear;
+  if (birthYear !== null && input.dateOfBirth !== null) {
+    throw new PeopleError("invalid_input");
+  }
+  const age =
+    birthYear !== null
+      ? { isMinor: true, ageBasis: "birth_year" as AgeBasis }
+      : resolveAge(input.dateOfBirth, input.declaredAdult, input.now);
   const minor = age.isMinor;
   const monthDay = birthdayMd(input.dateOfBirth);
   if (minor && input.householdId === null) {
     throw new PeopleError("household_required");
   }
+  const childGenderAllowed = extras !== null && extras.allowChildGender;
   if (
     minor &&
-    ((input.gender !== undefined && input.gender !== null) ||
+    ((input.gender !== undefined && input.gender !== null && !childGenderAllowed) ||
       (input.address !== undefined && input.address !== null))
   ) {
     throw new PeopleError("invalid_input");
@@ -278,6 +331,29 @@ export async function createPerson(
     "people.person_address",
     address,
   );
+  const birthYearBytes =
+    birthYear === null
+      ? null
+      : await seal(
+          keys.enc,
+          fieldKeyId,
+          personId,
+          communityId,
+          "people.birth_year",
+          String(birthYear),
+        );
+  const relationshipBytes =
+    extras === null
+      ? null
+      : await seal(
+          keys.enc,
+          fieldKeyId,
+          personId,
+          communityId,
+          "people.relationship",
+          extras.relationship,
+        );
+  const addedBy = extras === null ? null : extras.addedByPersonId;
   const emailBidx = await indexOf(keys.bidx, "people.email", email);
   const phoneBidx = await indexOf(keys.bidx, "people.phone", phone);
   const clearGiven = minor ? null : givenName;
@@ -291,6 +367,7 @@ export async function createPerson(
           given_name, family_name, given_name_restricted, family_name_restricted,
           date_of_birth, email, email_bidx, phone, phone_bidx,
           gender, address,
+          birth_year, relationship, added_by_person_id,
           source, created_at
         ) values (
           ${personId}::uuid,
@@ -311,6 +388,9 @@ export async function createPerson(
           ${phoneBidx},
           ${genderBytes},
           ${addressBytes},
+          ${birthYearBytes},
+          ${relationshipBytes},
+          ${addedBy}::uuid,
           ${source},
           ${input.now}
         )

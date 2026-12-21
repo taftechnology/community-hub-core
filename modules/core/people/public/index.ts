@@ -65,6 +65,8 @@ defineAuditAction("people.minor.deleted");
 defineAuditPurpose("people.minor.deleted");
 defineAuditAction("people.minor.restored");
 defineAuditPurpose("people.minor.restored");
+defineAuditAction("people.family.member_added");
+defineAuditPurpose("people.family.member_added");
 
 export { PeopleError } from "../domain/error.js";
 export type { ChildView } from "../domain/child-view.js";
@@ -157,6 +159,21 @@ export {
   lifeEventPersonIsMinor,
   personIsMinor,
 } from "../infrastructure/access-facts.js";
+export {
+  addFamilyMemberIn,
+  lockCallerFamilyIn,
+  type AddFamilyMemberInput,
+  type AddFamilyMemberResult,
+  type CallerFamily,
+} from "../infrastructure/member-family.js";
+export {
+  decideFamilyMember,
+  FAMILY_RELATIONSHIPS,
+  type FamilyMemberDecision,
+  type FamilyMemberFacts,
+  type FamilyMemberRefusal,
+  type FamilyRelationship,
+} from "../domain/family-member.js";
 export {
   moveAdult,
   addMinor,
