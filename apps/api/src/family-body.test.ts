@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { fieldErrorFor, initialsOf, parseFamilyAddBody } from "./family-body.js";
+import { displayName, fieldErrorFor, initialsOf, parseFamilyAddBody } from "./family-body.js";
 import { splitAtLastSpace } from "./member-routes.js";
 
 const NOW = new Date("2026-12-21T01:00:00Z");
@@ -101,5 +101,16 @@ describe("fieldErrorFor and initialsOf", () => {
   it("takes the first letters, and no letter for the dash of a one-word name", () => {
     expect(initialsOf("anna", "berg")).toBe("AB");
     expect(initialsOf("Cher", "-")).toBe("C");
+  });
+
+  it("takes the first letter of every word of the whole name, as Laravel does", () => {
+    expect(initialsOf("Mary Ann", "Smith")).toBe("MAS");
+    expect(initialsOf("anna", "van der Berg")).toBe("AVDB");
+    expect(initialsOf("  ", "-")).toBe("");
+  });
+
+  it("shows no dash for a one-word name", () => {
+    expect(displayName("Cher", "-")).toBe("Cher");
+    expect(displayName("Anna", "Berg")).toBe("Anna Berg");
   });
 });

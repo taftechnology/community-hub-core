@@ -289,7 +289,7 @@ describe("compat family routes, real database", { timeout: 240_000 }, () => {
     const alone = await list(w, lone);
     expect(alone.status).toBe(200);
     const data = (alone.json as { data: Record<string, unknown> }).data;
-    expect(data.family_id).toBeNull();
+    expect(data).not.toHaveProperty("family_id");
     expect(data.family_name).toBe("My Family");
     expect((data.members as unknown[]).length).toBe(1);
 
@@ -299,7 +299,7 @@ describe("compat family routes, real database", { timeout: 240_000 }, () => {
     await hideFamily(w, gone.householdId);
     const hidden = await list(w, gone);
     const hiddenData = (hidden.json as { data: Record<string, unknown> }).data;
-    expect(hiddenData.family_id).toBeNull();
+    expect(hiddenData).not.toHaveProperty("family_id");
     expect(hiddenData.family_name).toBe("My Family");
     expect((hiddenData.members as unknown[]).length).toBe(1);
   });
@@ -317,7 +317,7 @@ describe("compat family routes, real database", { timeout: 240_000 }, () => {
       data: { id: body.data.id, name: "Anna van der Berg", relationship: "Parent" },
     });
     const one = await addTo(w, m, { name: "Cher", relationship: "Other", is_child: false });
-    expect((one.json as unknown as Added).data.name).toBe("Cher -");
+    expect((one.json as unknown as Added).data.name).toBe("Cher");
     const stored = await people(w);
     const anna = stored.find((r) => r.id === body.data.id);
     expect(anna).toMatchObject({
@@ -331,8 +331,8 @@ describe("compat family routes, real database", { timeout: 240_000 }, () => {
     const listed = (await list(w, m)).json as { data: { members: Record<string, unknown>[] } };
     expect(listed.data.members.map((x) => [x.name, x.relationship, x.avatar_initials])).toEqual([
       ["Mary Quillfeather", "Head of Household", "MQ"],
-      ["Anna van der Berg", "Parent", "AB"],
-      ["Cher -", "Other", "C"],
+      ["Anna van der Berg", "Parent", "AVDB"],
+      ["Cher", "Other", "C"],
     ]);
   });
 

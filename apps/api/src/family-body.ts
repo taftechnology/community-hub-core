@@ -274,9 +274,17 @@ export function fieldErrorFor(code: string, namesFromParts: boolean): FieldError
   }
 }
 
-/** Up to two letters for the app's round picture; the "-" a one-word name carries is no initial. */
+/** The name shown in the family answers. The "-" a one-word name carries as its family name is no name. */
+export function displayName(givenName: string, familyName: string): string {
+  const family = familyName.trim() === "-" ? "" : familyName.trim();
+  return `${givenName.trim()} ${family}`.trim();
+}
+
+/** The first letter of every word of the whole name, upper case, as Laravel's `getInitialsAttribute` does. */
 export function initialsOf(givenName: string, familyName: string): string {
-  const first = Array.from(givenName.trim())[0] ?? "";
-  const family = familyName.trim() === "-" ? "" : (Array.from(familyName.trim())[0] ?? "");
-  return `${first}${family}`.toUpperCase();
+  return displayName(givenName, familyName)
+    .split(/\s+/)
+    .map((word) => Array.from(word)[0] ?? "")
+    .join("")
+    .toUpperCase();
 }

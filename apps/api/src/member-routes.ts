@@ -66,7 +66,7 @@ import {
 
 import { bearer } from "./auth-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
-import { fieldErrorFor, initialsOf, parseFamilyAddBody } from "./family-body.js";
+import { displayName, fieldErrorFor, initialsOf, parseFamilyAddBody } from "./family-body.js";
 import type { Checkout } from "./checkout.js";
 import type { DeferredTracker } from "./deferred.js";
 import { PUBLIC_RATE_LIMIT_KEY_MIN_BYTES } from "./env.js";
@@ -1393,7 +1393,7 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
         familyName: held.familyName,
         members: held.members.map((person) => ({
           id: person.personId,
-          name: `${person.givenName} ${person.familyName}`.trim(),
+          name: displayName(person.givenName, person.familyName),
           relationship: person.relationship,
           email: person.email,
           phone: person.phone,
@@ -1465,7 +1465,7 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
           return {
             kind: "added",
             id: outcome.added.personId,
-            name: `${outcome.added.givenName} ${outcome.added.familyName}`.trim(),
+            name: displayName(outcome.added.givenName, outcome.added.familyName),
             relationship: outcome.added.relationship,
           };
         }

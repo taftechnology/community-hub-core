@@ -55,7 +55,7 @@ export function familySpecs(handlers: MemberHandlers): CompatSpec[] {
         return legacyJson(200, {
           success: true,
           data: {
-            family_id: result.familyId,
+            ...(result.familyId === null ? {} : { family_id: result.familyId }),
             family_name: result.familyName,
             members: result.members.map((person) => ({
               id: person.id,
