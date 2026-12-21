@@ -144,9 +144,19 @@ export type {
   FormClock,
   FormContactPort,
   FormContactRequest,
+  FormFilesPort,
   FormMailPort,
   FormRecipientPort,
   FormSealer,
   FormSealSession,
   SubmissionSeal,
 } from "../infrastructure/ports.js";
+export {
+  FORM_TOKEN_LIFE_MS,
+  LIVE_UNCLAIMED_COUNT,
+  RELEASE_SELECT,
+  createFormFiles,
+  type FormFileToken,
+  type FormFiles,
+  type TokenInput,
+} from "../infrastructure/form-files.js";
