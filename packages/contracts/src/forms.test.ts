@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   FORM_FIELD_TYPES,
+  formDetailJson,
   formSubmitBody,
   formVisibleWhen,
   formSubmitResponse,
@@ -173,5 +174,29 @@ describe("formVisibleWhen", () => {
     ["a field that is not a key", { field: "not-a-uuid" }],
   ])("refuses %s", (_name, over) => {
     expect(formVisibleWhen.safeParse({ ...good, ...over }).success).toBe(false);
+  });
+});
+
+describe("formDetailJson", () => {
+  const detail = {
+    id: community,
+    slug: "contact",
+    title: "Sentinel Form",
+    description: null,
+    status: "draft",
+    rowVersion: 1,
+    createdAt: "2026-12-20T09:00:00.000Z",
+    updatedAt: "2026-12-20T09:00:00.000Z",
+    submissionCount: 0,
+    draft: null,
+    published: null,
+    recipientUserIds: [],
+  };
+
+  it("FU-23 requires uploads_available as a boolean on the builder's form read", () => {
+    expect(formDetailJson.safeParse({ ...detail, uploads_available: false }).success).toBe(true);
+    expect(formDetailJson.safeParse({ ...detail, uploads_available: true }).success).toBe(true);
+    expect(formDetailJson.safeParse(detail).success).toBe(false);
+    expect(formDetailJson.safeParse({ ...detail, uploads_available: "true" }).success).toBe(false);
   });
 });

@@ -95,6 +95,11 @@ export type ServiceEnv = {
    * either way.
    */
   FORM_MAIL_ENABLED: boolean;
+  /**
+   * Form file fields. Only the exact text `true` turns it on. Off, the builder offers no file field
+   * and publishing a version with one is refused (422 `uploads_unavailable`).
+   */
+  FORM_UPLOADS_ENABLED: boolean;
   FILES?: FilesEnv;
 };
 
@@ -365,6 +370,7 @@ export function readServiceEnv(
     PLATFORM_SECRET_ARN: values.PLATFORM_SECRET_ARN ?? "",
     SUPPORT_REQUESTS_ENABLED: text(source, "SUPPORT_REQUESTS_ENABLED") === "true",
     FORM_MAIL_ENABLED: text(source, "FORM_MAIL_ENABLED") === "true",
+    FORM_UPLOADS_ENABLED: text(source, "FORM_UPLOADS_ENABLED") === "true",
   };
 
   if (communityHostZone !== undefined) {

@@ -273,6 +273,7 @@ export const formDetailJson = z
     draft: formVersionJson.nullable(),
     published: formVersionJson.nullable(),
     recipientUserIds: z.array(uuid),
+    uploads_available: z.boolean(),
   })
   .strict();
 export type FormDetailJson = z.infer<typeof formDetailJson>;

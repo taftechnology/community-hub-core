@@ -89,6 +89,11 @@ export type FormsRouteDeps = {
   log: (message: string, fields?: Record<string, unknown>) => void;
   guardLog: (message: string, fields: BillingLogFields) => void;
   ports: (sql: FormsSql) => FormsPorts;
+  /**
+   * Form file fields (FORM_UPLOADS_ENABLED). Read at each request: only the exact value true is on.
+   * Off, the builder reads `uploads_available` as false and publishing a file field is refused.
+   */
+  uploadsEnabled?: boolean;
 };
 
 function presentedHostname(request: Request): string | undefined {
@@ -146,7 +151,30 @@ function versionJson(version: FormVersionRecord | null): FormDetailJson["draft"]
   };
 }
 
-function detailJson(detail: FormDetail, recipientUserIds: readonly string[]): FormDetailJson {
+/**
+ * True when a field of type `file` sits anywhere in a definition's fields: at the top, inside a
+ * section, or as a repeater column. Reads the saved shape only; no key, label or value is returned.
+ */
+function holdsFileField(fields: unknown): boolean {
+  if (!Array.isArray(fields)) {
+    return false;
+  }
+  return fields.some((field: unknown) => {
+    if (typeof field !== "object" || field === null) {
+      return false;
+    }
+    const node = field as Record<string, unknown>;
+    return (
+      node["type"] === "file" || holdsFileField(node["fields"]) || holdsFileField(node["columns"])
+    );
+  });
+}
+
+function detailJson(
+  detail: FormDetail,
+  recipientUserIds: readonly string[],
+  uploadsAvailable: boolean,
+): FormDetailJson {
   return {
     id: detail.id,
     slug: detail.slug,
@@ -160,6 +188,7 @@ function detailJson(detail: FormDetail, recipientUserIds: readonly string[]): Fo
     draft: versionJson(detail.draft),
     published: versionJson(detail.published),
     recipientUserIds: [...recipientUserIds],
+    uploads_available: uploadsAvailable,
   };
 }
 
@@ -185,6 +214,11 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
       return empty(401);
     }
     return { userId: session.userId };
+  }
+
+  /** The form's detail for a response, with the builder's upload capability read at this request. */
+  function detailBody(detail: FormDetail, recipientUserIds: readonly string[]): FormDetailJson {
+    return detailJson(detail, recipientUserIds, deps.uploadsEnabled === true);
   }
 
   function mapError(request: Request, error: unknown): Response {
@@ -375,7 +409,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
     handle(request, context, formsGetBody, async ({ body, scope, ports }) => {
       const detail = await ports.forms.getForm(scope, body.formId);
       const recipients = await ports.recipients.read(scope, body.formId);
-      return answer(detailJson(detail, recipients));
+      return answer(detailBody(detail, recipients));
     });
 
   const create = (request: Request, context: RouteContext): Promise<Response> =>
@@ -403,7 +437,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
           },
         },
       );
-      return answer(detailJson(detail, saved));
+      return answer(detailBody(detail, saved));
     });
 
   const saveDraft = (request: Request, context: RouteContext): Promise<Response> =>
@@ -433,7 +467,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
           },
         },
       );
-      return answer(detailJson(detail, saved));
+      return answer(detailBody(detail, saved));
     });
 
   const publish = (request: Request, context: RouteContext): Promise<Response> =>
@@ -441,9 +475,18 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
       const detail = await ports.forms.publish(
         scope,
         { formId: body.formId, expectedRowVersion: body.expectedRowVersion },
-        { onCommitting: (tx, made) => record(tx, userId, PUBLISHED, [made.id]) },
+        {
+          onCommitting: async (tx, made) => {
+            // Runs after the definition checks (so a definition code wins, by PRIORITY) and inside the
+            // publish transaction: a throw here rolls the publish back and the draft is unchanged.
+            if (deps.uploadsEnabled !== true && holdsFileField(made.published?.definition.fields)) {
+              throw new FormsError("uploads_unavailable");
+            }
+            await record(tx, userId, PUBLISHED, [made.id]);
+          },
+        },
       );
-      return answer(detailJson(detail, await ports.recipients.read(scope, detail.id)));
+      return answer(detailBody(detail, await ports.recipients.read(scope, detail.id)));
     });
 
   const setStatus = (request: Request, context: RouteContext): Promise<Response> =>
@@ -459,7 +502,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
         },
         { onCommitting: (tx, made) => record(tx, userId, STATUS_CHANGED, [made.id]) },
       );
-      return answer(detailJson(detail, await ports.recipients.read(scope, detail.id)));
+      return answer(detailBody(detail, await ports.recipients.read(scope, detail.id)));
     });
 
   const duplicate = (request: Request, context: RouteContext): Promise<Response> =>
@@ -470,7 +513,7 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
         { onCommitting: (tx, made) => record(tx, userId, DUPLICATED, [body.formId, made.id]) },
       );
       // A copy never carries the recipients.
-      return answer(detailJson(detail, []));
+      return answer(detailBody(detail, []));
     });
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>

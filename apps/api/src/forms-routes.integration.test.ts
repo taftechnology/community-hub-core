@@ -217,6 +217,8 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
   };
 
   let tick = 0;
+  // The flag the publish check and the builder read see. Read at each request through the getter below.
+  let uploadsOn = false;
   const now = () => new Date(CLOCK.getTime() + tick++);
 
   function portsFor(sql: unknown): FormsPorts {
@@ -241,6 +243,9 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
       capturedLogs.push({ message, fields });
     },
     ports: portsFor,
+    get uploadsEnabled() {
+      return uploadsOn;
+    },
   });
 
   async function signIn(email: string): Promise<Session> {
@@ -852,7 +857,7 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
       values,
     });
     // One save per code. Fresh keys each time. Every case is refused, so the draft row never changes.
-    // Task 11 adds uploads_unavailable: it is raised by the publish check, so it has no case here yet.
+    // uploads_unavailable is raised by publish, not by a save, so it has its own test below.
     const cases = (): { code: string; fields: unknown[]; want: string[] }[] => {
       const s = newId();
       const d = newId();
@@ -975,6 +980,90 @@ describe("forms staff routes real-database integration", { timeout: 180_000 }, (
       for (const secret of secrets) {
         expect(answer.text, `${code} must not echo ${secret}`).not.toContain(secret);
       }
+    }
+  });
+
+  it("FU-16 route: uploads_unavailable is a 422", async () => {
+    const { a } = world;
+    const created = await createForm(a.owner.accessToken, a.slug);
+    const field = { key: newId(), type: "file", label: "Sentinel Upload" };
+    const saved = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+        title: created.title,
+        definition: definitionOf([field]),
+      },
+      a.owner.accessToken,
+    );
+    expect(saved.status, saved.text).toBe(200);
+    const draft = formDetailJson.parse(json(saved));
+    const publish = await post(
+      `${BASE}/publish`,
+      { communitySlug: a.slug, formId: created.id, expectedRowVersion: draft.rowVersion },
+      a.owner.accessToken,
+    );
+    expect(publish.status).toBe(422);
+    expect(json<{ error: string; fields?: string[] }>(publish)).toEqual({
+      error: "uploads_unavailable",
+    });
+    expect(publish.text).not.toContain("Sentinel Upload");
+    const after = await post(
+      `${BASE}/get`,
+      { communitySlug: a.slug, formId: created.id },
+      a.owner.accessToken,
+    );
+    expect(formDetailJson.parse(json(after)).status).toBe("draft");
+  });
+
+  it("FU-23 route: uploads_available follows the flag, and a publish with a file field waits for it", async () => {
+    const { a } = world;
+    const created = await createForm(a.owner.accessToken, a.slug);
+    const flagRead = async (): Promise<boolean> => {
+      const answer = await post(
+        `${BASE}/get`,
+        { communitySlug: a.slug, formId: created.id },
+        a.owner.accessToken,
+      );
+      expect(answer.status, answer.text).toBe(200);
+      return json<{ uploads_available: boolean }>(answer).uploads_available;
+    };
+    const field = { key: newId(), type: "file", label: "Sentinel Upload" };
+    const save = await post(
+      `${BASE}/save-draft`,
+      {
+        communitySlug: a.slug,
+        formId: created.id,
+        expectedRowVersion: created.rowVersion,
+        title: created.title,
+        definition: definitionOf([field]),
+      },
+      a.owner.accessToken,
+    );
+    expect(save.status, save.text).toBe(200);
+    const draft = formDetailJson.parse(json(save));
+    const publish = () =>
+      post(
+        `${BASE}/publish`,
+        { communitySlug: a.slug, formId: created.id, expectedRowVersion: draft.rowVersion },
+        a.owner.accessToken,
+      );
+
+    expect(await flagRead()).toBe(false);
+    expect((await publish()).status).toBe(422);
+
+    uploadsOn = true;
+    try {
+      expect(await flagRead()).toBe(true);
+      const published = await publish();
+      expect(published.status, published.text).toBe(200);
+      const detail = formDetailJson.parse(json(published));
+      expect(detail.status).toBe("active");
+      expect(detail.published?.number).toBe(1);
+    } finally {
+      uploadsOn = false;
     }
   });
 

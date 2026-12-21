@@ -151,6 +151,7 @@ export function buildLocalEnv(options: LocalEnvOptions): {
     TURNSTILE_SECRET: `local-${randomBytes(16).toString("hex")}`,
     PUBLIC_RATE_LIMIT_KEY: new Uint8Array(randomBytes(32)),
     FORM_MAIL_ENABLED: false,
+    FORM_UPLOADS_ENABLED: false,
   };
   return { env, hostnames };
 }

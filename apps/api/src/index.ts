@@ -986,6 +986,7 @@ export function bindServices(
       keyArn: shared.keyArn,
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
+      uploadsEnabled: env.FORM_UPLOADS_ENABLED,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);

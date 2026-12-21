@@ -269,13 +269,12 @@ module "ingress" {
 module "files" {
   source = "../../modules/aws-files"
 
-  aws_region   = var.aws_region
-  name         = local.name
-  environment  = var.environment
-  project      = "community-hub"
-  zone_name    = local.zone_name
-  zone_id      = coalesce(module.ingress.public_zone_id, "ZUNUSED")
-  admin_origin = "https://admin.${local.zone_name}"
+  aws_region  = var.aws_region
+  name        = local.name
+  environment = var.environment
+  project     = "community-hub"
+  zone_name   = local.zone_name
+  zone_id     = coalesce(module.ingress.public_zone_id, "ZUNUSED")
 }
 
 resource "aws_iam_role_policy" "files" {
