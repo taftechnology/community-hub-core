@@ -180,6 +180,27 @@ async function auditText(w: W): Promise<string> {
   return JSON.stringify(rows);
 }
 
+// Machine-made values hold digits by chance (a hash can hold "2018"), so they are taken out of
+// the text before it is searched. Each is matched by its whole shape: a 64-character hex hash, a
+// full uuid, a full timestamp with a time. A midnight timestamp stays, because a date of birth
+// written that way is a leak. A bare date, a year, a phone and a name are never matched.
+const HEX = "[0-9a-f]";
+const HASH = new RegExp(`(?<!${HEX})${HEX}{64}(?!${HEX})`, "gi");
+const UUID = new RegExp(
+  `(?<!${HEX})${HEX}{8}-${HEX}{4}-${HEX}{4}-${HEX}{4}-${HEX}{12}(?!${HEX})`,
+  "gi",
+);
+const TZ_SUFFIX = String.raw`(?:Z|[+-]\d{2}(?::?\d{2})?)?`;
+const MIDNIGHT = String.raw`00:00:00(?:\.0+)?${TZ_SUFFIX}(?!\d)`;
+const TIMESTAMP = new RegExp(
+  String.raw`(?<!\d)\d{4}-\d{2}-\d{2}[T ](?!${MIDNIGHT})\d{2}:\d{2}:\d{2}(?:\.\d+)?${TZ_SUFFIX}(?!\d)`,
+  "g",
+);
+
+function withoutMachineValues(text: string): string {
+  return text.replace(HASH, "<hash>").replace(UUID, "<uuid>").replace(TIMESTAMP, "<time>");
+}
+
 type Added = {
   success: boolean;
   message: string;
@@ -958,6 +979,32 @@ describe("compat family routes, real database", { timeout: 240_000 }, () => {
     ]);
   });
 
+  it("takes only hashes, uuids and full timestamps out of the text the canary searches", () => {
+    // The hash that failed CI held "2018" by chance.
+    const hash = "e48d6bfa4ace4ec39f3e93cc8400d710237ca8201801d7c5875e80c73b9e7d53";
+    expect(hash).toContain("2018");
+    expect(withoutMachineValues(`{"hash":"\\\\x${hash}","prev_hash":"${hash}"}`)).not.toContain(
+      "2018",
+    );
+    const id = "01934a20-1801-7000-8000-000000002018";
+    expect(withoutMachineValues(`{"id":"${id}"}`)).toBe('{"id":"<uuid>"}');
+    expect(withoutMachineValues("2026-12-21T02:20:18.123456+00:00")).toBe("<time>");
+    expect(withoutMachineValues("2026-12-21 02:20:18+00")).toBe("<time>");
+    // What a leak would look like is kept.
+    for (const leak of [
+      "2018",
+      "2018-06-07",
+      "2018-06-07T00:00:00Z",
+      "2018-06-07 00:00:00+00",
+      "0477000111",
+      "Zelda",
+      "20180607",
+      "1234567890abcdef",
+    ]) {
+      expect(withoutMachineValues(`x ${leak} y`)).toContain(leak);
+    }
+  });
+
   it("leaves no name, email, phone, address, date or year in a log line, an audit row or an error answer", async () => {
     const w = await h.world("fm-canary");
     const m = await parishioner(w);
@@ -1004,7 +1051,7 @@ describe("compat family routes, real database", { timeout: 240_000 }, () => {
     answers.push(await removeFrom(w, m, target));
     answers.push(await removeFrom(w, m, newId()));
     expect(answers.map((a) => a.status)).toEqual([200, 200, 200, 422, 422, 200, 404]);
-    const everything = JSON.stringify([h.logs, await auditText(w)]);
+    const everything = withoutMachineValues(JSON.stringify([h.logs, await auditText(w)]));
     for (const secret of [
       "Zelda",
       "Yara",
@@ -1019,6 +1066,7 @@ describe("compat family routes, real database", { timeout: 240_000 }, () => {
       "Avenue",
       "Road",
       String(CHILD_YEAR),
+      String(CHILD_YEAR - 1),
       m.email,
     ]) {
       expect(everything, secret).not.toContain(secret);

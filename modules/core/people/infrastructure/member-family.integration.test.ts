@@ -1040,7 +1040,8 @@ describe("list a family", () => {
         dateOfBirth: null,
         address: null,
       });
-      const text = JSON.stringify(second);
+      // The person id is a uuid, which can hold "400" or "1980" by chance; it is not a field.
+      const text = JSON.stringify({ ...second, personId: undefined });
       for (const value of ["tom.quill", "400", "Sample", "1980"]) {
         expect(text).not.toContain(value);
       }
