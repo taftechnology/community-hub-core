@@ -517,6 +517,44 @@ describe("add a family member: what a child's request leaves behind", () => {
     });
   });
 
+  it("records that an adult added in the app joined the family, and nothing for a child", async () => {
+    await withTenant("fam-joined", async (tx, kms) => {
+      const who = await makeCaller(tx, kms, { family: true });
+      const adult = await add(tx, kms, who, { relationship: "Spouse", givenName: "Tom" });
+      const child = await add(tx, kms, who, {
+        relationship: "Son",
+        givenName: "Pip",
+        birthYear: 2015,
+      });
+      const joined = await tx<
+        { kind: string; actor_user_id: string | null; detail: { householdId: string } | null }[]
+      >`
+        select kind, actor_user_id::text as actor_user_id, detail
+        from app.person_activity
+        where person_id = ${adult.personId}::uuid and kind in ('household_joined', 'household_left')
+      `;
+      expect(joined).toEqual([
+        {
+          kind: "household_joined",
+          actor_user_id: who.accountId,
+          detail: { householdId: who.householdId },
+        },
+      ]);
+      const forChild = await tx<{ count: number }[]>`
+        select count(*)::int as count from app.person_activity
+        where person_id = ${child.personId}::uuid and kind in ('household_joined', 'household_left')
+      `;
+      expect(forChild[0]!.count).toBe(0);
+      // The household_moved audit row belongs to moving a person; people.family.member_added is the
+      // audit of this add.
+      const moved = await tx<{ count: number }[]>`
+        select count(*)::int as count from app.audit_events
+        where action = 'people.person.household_moved' and ${adult.personId} = any(target_ids::text[])
+      `;
+      expect(moved[0]!.count).toBe(0);
+    });
+  });
+
   it("writes one ids-only audit row for the add, with the account as actor", async () => {
     await withTenant("fam-audit", async (tx, kms) => {
       const who = await makeCaller(tx, kms, { family: true });

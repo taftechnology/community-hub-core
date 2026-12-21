@@ -11,6 +11,7 @@ import {
   normalisePhone,
   type PersonGender,
 } from "../domain/person.js";
+import { recordPersonActivity } from "./activity.js";
 import { findDuplicateHolder } from "./duplicate-holder.js";
 import { linkGuardian } from "./guardian.js";
 import { createHousehold } from "./household.js";
@@ -351,6 +352,15 @@ export async function addFamilyMemberIn(
         }
       }
     }
+    // moveAdult writes household_left when this person is removed, so the join is written here, as
+    // addAdult does. No household_moved audit row: people.family.member_added is the audit.
+    await recordPersonActivity(tx, {
+      personId,
+      kind: "household_joined",
+      actorUserId: input.actorUserId,
+      now,
+      detail: { householdId },
+    });
   } else {
     const created = await createFamilyMemberPerson(
       tx,
