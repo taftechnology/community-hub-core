@@ -142,6 +142,20 @@ describe("FU-41 content by signature, for each of the eleven types", () => {
     }
   });
 
+  it("FU-41 a docx and an xlsx without the PK\\x03\\x04 local header are refused", () => {
+    // Only the first four bytes change: the central directory after them is still a valid one.
+    for (const [type, kind] of [
+      [DOCX, "docx"],
+      [XLSX, "xlsx"],
+    ] as const) {
+      const genuine = officeZip(kind);
+      expect(check(type, genuine), type).toBe(true);
+      const headless = genuine.slice();
+      headless.set([0x00, 0x00, 0x00, 0x00], 0);
+      expect(check(type, headless), type).toBe(false);
+    }
+  });
+
   it("FU-41 a PDF marker lying within the first 1,024 bytes is accepted, and one past them is refused", () => {
     const at = (offset: number): Uint8Array => {
       const out = new Uint8Array(4096).fill(0x20);
@@ -256,6 +270,44 @@ describe("FU-42 Office packages: the central directory and macro indicators", ()
     expect(check(type, bytes)).toBe(false);
   });
 
+  it("FU-42 a macro part in any path part is refused, not only the last one", () => {
+    const cases: [string, Uint8Array][] = [
+      [DOCX, buildZip(ENTRIES([{ name: "word/vbaProject.bin/x" }]))],
+      [
+        XLSX,
+        buildZip([
+          { name: "xl/workbook.xml" },
+          { name: "xl/vbaProject.bin/x" },
+          { name: "[Content_Types].xml" },
+        ]),
+      ],
+      [DOCX, buildZip(ENTRIES([{ name: "word/vbaproject.BIN/x" }]))],
+    ];
+    for (const [type, bytes] of cases) {
+      expect(check(type, bytes), type).toBe(false);
+    }
+  });
+
+  it("FU-42 a macro part with a trailing slash, trailing space, NUL, percent-encoded dot or other case is refused in a docx and an xlsx", () => {
+    const names = [
+      "vbaProject.bin/",
+      "vbaProject.bin ",
+      "vbaProject.bin\0",
+      "vbaProject%2Ebin",
+      "vbaproject.BIN/x",
+    ];
+    for (const name of names) {
+      const docx = buildZip(ENTRIES([{ name: `word/${name}` }]));
+      const xlsx = buildZip([
+        { name: "xl/workbook.xml" },
+        { name: `xl/${name}` },
+        { name: "[Content_Types].xml" },
+      ]);
+      expect(check(DOCX, docx), `docx ${JSON.stringify(name)}`).toBe(false);
+      expect(check(XLSX, xlsx), `xlsx ${JSON.stringify(name)}`).toBe(false);
+    }
+  });
+
   it("FU-42 a genuine docx and xlsx pass, in either order and with ordinary extra parts", () => {
     expect(check(DOCX, officeZip("docx"))).toBe(true);
     expect(check(XLSX, officeZip("xlsx"))).toBe(true);
@@ -301,6 +353,32 @@ describe("FU-43 text and CSV: the first 64 KiB, no control bytes, valid UTF-8", 
     const whole = new Uint8Array(65_536).fill(0x61);
     whole[65_535] = 0xc3;
     expect(check("text/plain", whole)).toBe(false);
+  });
+
+  it("FU-43 a docx and an xlsx over 64 KiB pass, and a macro docx over 64 KiB is refused", () => {
+    // 200 KB of entry data pushes the central directory past the first 64 KiB of the object.
+    const big = new Uint8Array(200_000);
+    expect(check(DOCX, officeZip("docx", [{ name: "word/media/image.bin", data: big }]))).toBe(
+      true,
+    );
+    expect(check(XLSX, officeZip("xlsx", [{ name: "xl/media/blob.bin", data: big }]))).toBe(true);
+    expect(check(DOCX, officeZip("docx", [{ name: "word/vbaProject.bin", data: big }]))).toBe(
+      false,
+    );
+  });
+
+  it("FU-43 an end record whose comment does not reach the end of the file is skipped", () => {
+    // The comment holds a fake end record (its comment length is 0) followed by five more bytes,
+    // so the fake does not reach the end. The genuine record reaches it and its directory is clean.
+    const fake = new Uint8Array(22);
+    new DataView(fake.buffer).setUint32(0, 0x06054b50, true);
+    const comment = new Uint8Array([...fake, ...enc("synth")]);
+    expect(
+      check(
+        DOCX,
+        buildZip([{ name: "word/document.xml" }, { name: "[Content_Types].xml" }], { comment }),
+      ),
+    ).toBe(true);
   });
 
   it("FU-43 control bytes other than tab, line feed and carriage return are refused", () => {

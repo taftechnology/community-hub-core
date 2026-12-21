@@ -149,11 +149,35 @@ function foldName(raw: string): string {
   return out;
 }
 
-/** True for a macro part in any folder, or any part under an OLE or ActiveX folder. */
+/**
+ * Percent-decodes the escapes of unreserved characters (letters, digits, `-._~`) only: a `%2E` is
+ * a dot to the packaging layer, and so is a `.` it is compared with. Other escapes stay as written.
+ */
+function decodeUnreserved(raw: string): string {
+  return raw.replace(/%([0-9a-fA-F]{2})/g, (whole, hex: string) => {
+    const ch = String.fromCharCode(Number.parseInt(hex, 16));
+    return /[A-Za-z0-9\-._~]/.test(ch) ? ch : whole;
+  });
+}
+
+/**
+ * The name a macro check compares: a backslash is a separator, unreserved escapes are decoded,
+ * the name is lower-cased, and a trailing slash, space or NUL is dropped from the whole name and
+ * from each path part.
+ */
+function normaliseName(raw: string): string {
+  const folded = foldName(decodeUnreserved(raw.replace(/\\/g, "/")));
+  return folded
+    .replace(/[/ \0]+$/, "")
+    .split("/")
+    .map((part) => part.replace(/[ \0]+$/, ""))
+    .join("/");
+}
+
+/** True for a macro part at any path part, or any part under an OLE or ActiveX folder. */
 function isRefusedPart(raw: string): boolean {
-  const parts = foldName(raw).split("/");
-  const base = parts[parts.length - 1] ?? "";
-  if (MACRO_PARTS.has(base)) {
+  const parts = normaliseName(raw).split("/");
+  if (parts.some((part) => MACRO_PARTS.has(part))) {
     return true;
   }
   return parts.slice(0, -1).some((part) => REFUSED_FOLDERS.has(part));

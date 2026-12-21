@@ -88,6 +88,19 @@ export interface S3ObjectStoreOptions {
   readonly deadlineMs?: number;
 }
 
+/** A suffix is as given; an inclusive range needs safe integers, a start from 0, and an end at or after it. */
+function validRange(range: ByteRange): boolean {
+  if ("suffix" in range) {
+    return true;
+  }
+  return (
+    Number.isSafeInteger(range.start) &&
+    Number.isSafeInteger(range.end) &&
+    range.start >= 0 &&
+    range.end >= range.start
+  );
+}
+
 export function createS3ObjectStore(options: S3ObjectStoreOptions): ObjectStore {
   const { client, bucket, publicBucket } = options;
   const deadlineMs = options.deadlineMs ?? DEFAULT_DEADLINE_MS;
@@ -116,6 +129,11 @@ export function createS3ObjectStore(options: S3ObjectStoreOptions): ObjectStore 
   ): Promise<PrefixResult> {
     if (typeof options.ifMatchEtag !== "string" || options.ifMatchEtag === "") {
       throw new Error("readRange needs the checked ETag");
+    }
+    // A NaN, negative or backwards range makes an invalid Range header, which S3 answers with the
+    // whole object. Refused here, before any request.
+    if (!validRange(range)) {
+      throw new Error("readRange needs a valid byte range");
     }
     const header =
       "suffix" in range ? `bytes=-${range.suffix}` : `bytes=${range.start}-${range.end}`;

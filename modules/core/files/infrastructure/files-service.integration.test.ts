@@ -1756,4 +1756,30 @@ describe("form attachments: content checks, ranged reads and the ETag (Task 10)"
       store.readRange(uploadKey(scope, randomUUID()), { suffix: 10 }, { ifMatchEtag: '"x"' }),
     ).rejects.toThrow();
   });
+
+  it("FU-44 the fake refuses an empty or missing ETag on the guard's own error, and a bad range, before any read", async () => {
+    const id = await visitorFile(DOCX, officeZip("docx"));
+    const key = uploadKey(scope, id);
+    const unpinned: unknown[] = [{ ifMatchEtag: "" }, {}];
+    for (const options of unpinned) {
+      await expect(
+        store.readRange(key, { suffix: 10 }, options as never),
+        JSON.stringify(options),
+      ).rejects.toThrow("fake_range_without_etag");
+    }
+    const before = store.callsOf("readRange").length;
+    const etag = store.objects.get(key)?.etag ?? '"x"';
+    const bad: { start: number; end: number }[] = [
+      { start: Number.NaN, end: 10 },
+      { start: -1, end: 10 },
+      { start: 5, end: 4 },
+    ];
+    for (const range of bad) {
+      await expect(
+        store.readRange(key, range, { ifMatchEtag: etag }),
+        JSON.stringify(range),
+      ).rejects.toThrow("fake_range_invalid");
+    }
+    expect(store.callsOf("readRange")).toHaveLength(before);
+  });
 });

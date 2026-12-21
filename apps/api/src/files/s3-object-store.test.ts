@@ -177,6 +177,45 @@ describe("readRange", () => {
     await expect(store.readRange(KEY, { suffix: 1 }, undefined as never)).rejects.toThrow();
     expect(send).not.toHaveBeenCalled();
   });
+
+  it("FU-44 a read with an empty or missing ETag fails on the guard's own error, before any request", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({
+      Body: { transformToByteArray: () => Promise.resolve(new Uint8Array([7])) },
+    });
+    const unpinned: unknown[] = [{ ifMatchEtag: "" }, {}];
+    for (const options of unpinned) {
+      send.mockClear();
+      await expect(
+        store.readRange(KEY, { suffix: 1 }, options as never),
+        JSON.stringify(options),
+      ).rejects.toThrow("readRange needs the checked ETag");
+      expect(send, JSON.stringify(options)).not.toHaveBeenCalled();
+    }
+  });
+
+  it("FU-44 refuses a range that is not a safe integer, starts below zero, or ends before it starts, with no request sent", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({
+      Body: { transformToByteArray: () => Promise.resolve(new Uint8Array([7])) },
+    });
+    const bad: { start: number; end: number }[] = [
+      { start: Number.NaN, end: 10 },
+      { start: 0, end: Number.NaN },
+      { start: -1, end: 10 },
+      { start: 5, end: 4 },
+      { start: 0, end: Number.POSITIVE_INFINITY },
+      { start: 0.5, end: 10 },
+    ];
+    for (const range of bad) {
+      send.mockClear();
+      await expect(
+        store.readRange(KEY, range, { ifMatchEtag: '"abc"' }),
+        JSON.stringify(range),
+      ).rejects.toThrow("readRange needs a valid byte range");
+      expect(send, JSON.stringify(range)).not.toHaveBeenCalled();
+    }
+  });
 });
 
 describe("copy", () => {

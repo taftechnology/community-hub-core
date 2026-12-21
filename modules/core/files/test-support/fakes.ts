@@ -96,6 +96,17 @@ export class FakeObjectStore implements ObjectStore {
     range: ByteRange,
     options: { readonly ifMatchEtag: string },
   ): Promise<PrefixResult> {
+    // Refused before the call is recorded, like the adapter: an invalid range is no request.
+    if ("start" in range) {
+      const valid =
+        Number.isSafeInteger(range.start) &&
+        Number.isSafeInteger(range.end) &&
+        range.start >= 0 &&
+        range.end >= range.start;
+      if (!valid) {
+        throw new Error("fake_range_invalid");
+      }
+    }
     return this.run(
       "readRange",
       { key, range, ifMatchEtag: options.ifMatchEtag },
