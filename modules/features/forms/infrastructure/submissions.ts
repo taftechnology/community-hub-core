@@ -128,6 +128,12 @@ export interface SubmissionDeleteHooks {
   readonly onCommitting?: (tx: AppTransaction) => Promise<void>;
 }
 
+/** The first submission of a client token: its id and the reference it was given. */
+export interface ReplayRecord {
+  readonly id: string;
+  readonly reference: string;
+}
+
 export interface SubmissionsRepository {
   /**
    * Seals and inserts one submission in the transaction the caller opened for the public submit, then
@@ -147,6 +153,11 @@ export interface SubmissionsRepository {
     hooks?: SubmissionDeleteHooks,
   ): Promise<boolean>;
   readSubmissionKey(scope: FormScope, submissionId: string): Promise<SubmissionKeyRecord | null>;
+  /**
+   * The submission already made with this client token in this form, or null. Read before any file
+   * work, so a replay is answered first (step 10a (i)).
+   */
+  findReplay(scope: FormScope, formId: string, token: string): Promise<ReplayRecord | null>;
 }
 
 export function createSubmissionsRepository(deps: {
@@ -328,6 +339,21 @@ export function createSubmissionsRepository(deps: {
       requireScope(scope);
       requireUuid(submissionId);
       return withAppTransaction(deps.sql, scope, (tx) => readSubmissionKeyIn(tx, submissionId));
+    },
+    async findReplay(scope, formId, token) {
+      requireScope(scope);
+      requireUuid(formId);
+      requireUuid(token);
+      return withAppTransaction(deps.sql, scope, async (tx) => {
+        const rows = await tx<{ id: string; reference: string }[]>`
+          select id::text as id, reference from app.form_submissions
+          where org_id = current_setting('app.org_id')::uuid
+            and community_id = current_setting('app.community_id')::uuid
+            and form_id = ${formId}::uuid and token = ${token}::uuid
+        `;
+        const row = rows[0];
+        return row === undefined ? null : { id: row.id, reference: row.reference };
+      });
     },
   };
 }

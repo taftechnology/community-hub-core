@@ -11,6 +11,7 @@ import {
   createPlaintextDirectSql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
+import { FilesError } from "@community-hub/files";
 import {
   createEnquiriesRepository,
   createFormsRepository,
@@ -30,6 +31,7 @@ import {
   type AppSql,
   type Harness,
   type PlatformSql,
+  pdfBytes,
   type World,
 } from "./test-support/forms-public-harness.js";
 
@@ -118,6 +120,9 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     h.state.offsetMs = 0;
     h.state.contact = () => Promise.resolve();
     h.state.mail = () => Promise.resolve();
+    h.state.withDeadline = undefined;
+    h.state.afterReplayCheck = undefined;
+    h.state.afterFilesChecked = undefined;
   };
 
   async function aWorld(label: string, options: Parameters<Harness["newWorld"]>[1] = {}) {
@@ -947,5 +952,191 @@ describe("public forms routes real-database integration", { timeout: 120_000 }, 
     expect(row?.child_answers).not.toBeNull();
     expect(row?.answers).toBeNull();
     expect((await rowsOf(other)).submissions).toBe(0);
+  });
+
+  // Step 10a (Task 15): the files of a submission are checked before anything is saved. Synthetic
+  // bytes only; every object is put in the harness's fake bucket, the way the browser's POST would.
+  const TEN_MIB = 10 * 1024 * 1024;
+
+  async function fileWorld(label: string) {
+    const w = await aWorld(label);
+    const form = await h.addFileForm(w.scope, `Files ${label}`);
+    return { w, form };
+  }
+
+  it("FU-46 a replay returns the first reference before any file work", async () => {
+    reset();
+    const { w, form } = await fileWorld("replay");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(w.scope, form, up.token);
+    const first = await h.post(body);
+    expect(first.status).toBe(201);
+    // The first submit ran step 10a: it read the object (head, then the copy's source).
+    expect(h.store.callsOf("head").length).toBeGreaterThan(0);
+    const reference = json<{ reference: string }>(first).reference;
+    // The object is gone. A replay that looked at the file would now be refused.
+    h.store.objects.delete(up.key);
+    const before = h.store.calls.length;
+    const again = await h.post(body);
+    expect(again.status).toBe(201);
+    expect(json<{ reference: string }>(again).reference).toBe(reference);
+    expect(h.store.calls.slice(before)).toEqual([]);
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-46 the named hooks run in order: after the replay check, then after 10a, before the save", async () => {
+    reset();
+    const { w, form } = await fileWorld("hooks");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const order: string[] = [];
+    h.state.afterReplayCheck = () => {
+      order.push("replay");
+    };
+    h.state.afterFilesChecked = async () => {
+      const saved = await rowsOf(w);
+      order.push(`files:${saved.submissions}`);
+    };
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(answer.status).toBe(201);
+    expect(order).toEqual(["replay", "files:0"]);
+  });
+
+  it("FU-38 an expired token is refused at 10a with its field key, and nothing is saved", async () => {
+    reset();
+    const { w, form } = await fileWorld("expired");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    // The literal 3,600 second life of the token: expires_at <= now.
+    h.state.offsetMs = 3_600_000;
+    const heads = h.store.callsOf("head").length;
+    const answer = await h.post(h.fileBody(w.scope, form, up.token));
+    expect(answer.status).toBe(422);
+    expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    // Refused on the token row, before the object was looked at.
+    expect(h.store.callsOf("head")).toHaveLength(heads);
+  });
+
+  it("FU-15 a token of another form, another version, another field or another community is refused at 10a", async () => {
+    reset();
+    const { w, form } = await fileWorld("scope");
+    const other = await h.addFileForm(w.scope, "Another form in the same community");
+    const elsewhere = await aWorld("scope-elsewhere");
+    const elsewhereForm = await h.addFileForm(elsewhere.scope, "Form elsewhere");
+    const otherForm = await h.uploadFile(w.scope, other, pdfBytes());
+    // A real version of another form in this community: the foreign keys hold, the version differs.
+    const otherVersion = await h.uploadFile(
+      w.scope,
+      { ...form, versionId: other.versionId },
+      pdfBytes(),
+    );
+    const otherField = await h.uploadFile(w.scope, form, pdfBytes(), { fieldKey: newId() });
+    const otherCommunity = await h.uploadFile(elsewhere.scope, elsewhereForm, pdfBytes());
+    const heads = h.store.callsOf("head").length;
+    for (const up of [otherForm, otherVersion, otherField, otherCommunity]) {
+      const answer = await h.post(h.fileBody(w.scope, form, up.token));
+      expect(answer.status).toBe(422);
+      expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    }
+    expect((await rowsOf(w)).submissions).toBe(0);
+    expect(h.store.callsOf("head")).toHaveLength(heads);
+  });
+
+  it("FU-39 a missing, over-size, wrong-bytes or changed object is 422 with the field key, and nothing is saved", async () => {
+    reset();
+    const { w, form } = await fileWorld("refusals");
+    const missing = await h.uploadFile(w.scope, form, pdfBytes());
+    h.store.objects.delete(missing.key);
+    // The declared size is 2,048; the object is 11 MiB. The check is against the object.
+    const tooLarge = await h.uploadFile(w.scope, form, pdfBytes(TEN_MIB + 1024 * 1024), {
+      declaredSize: 2048,
+    });
+    const wrongBytes = await h.uploadFile(
+      w.scope,
+      form,
+      new TextEncoder().encode("plain text, not a PDF"),
+    );
+    for (const up of [missing, tooLarge, wrongBytes]) {
+      const answer = await h.post(h.fileBody(w.scope, form, up.token));
+      expect(answer.status).toBe(422);
+      expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    }
+    // The object is replaced after its head was read: the ranged read is pinned to the old ETag.
+    const changed = await h.uploadFile(w.scope, form, pdfBytes());
+    h.store.before.set("readPrefix", () => {
+      h.store.put(changed.key, pdfBytes(2048));
+    });
+    const replaced = await h.post(h.fileBody(w.scope, form, changed.token));
+    expect(replaced.status).toBe(422);
+    expect(json(replaced)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    expect((await rowsOf(w)).submissions).toBe(0);
+  });
+
+  it("FU-39 a store failure is 503, saves nothing, and a retry with the same body succeeds", async () => {
+    reset();
+    const { w, form } = await fileWorld("store-failure");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const body = h.fileBody(w.scope, form, up.token);
+    h.store.failOn.add("head");
+    const failed = await h.post(body);
+    h.store.failOn.delete("head");
+    expect(failed.status).toBe(503);
+    expect(json(failed)).toEqual({ error: "unavailable" });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    // The same failure, named by the files service as a store failure: still a 503, not a refusal.
+    h.store.before.set("head", () => {
+      throw new FilesError("store_failed");
+    });
+    const named = await h.post(body);
+    expect(named.status).toBe(503);
+    expect(json(named)).toEqual({ error: "unavailable" });
+    expect((await rowsOf(w)).submissions).toBe(0);
+    const retry = await h.post(body);
+    expect(retry.status).toBe(201);
+    expect((await rowsOf(w)).submissions).toBe(1);
+  });
+
+  it("FU-50 a child's file takes the same checks and the 10 MiB limit, and a valid one is accepted at 10a", async () => {
+    reset();
+    const { w, form } = await fileWorld("child");
+    const tooLarge = await h.uploadFile(w.scope, form, pdfBytes(TEN_MIB + 1024 * 1024), {
+      declaredSize: 2048,
+    });
+    const wrongBytes = await h.uploadFile(
+      w.scope,
+      form,
+      new TextEncoder().encode("plain text, not a PDF"),
+    );
+    for (const up of [tooLarge, wrongBytes]) {
+      const answer = await h.post(h.fileBody(w.scope, form, up.token, { under_18: true }));
+      expect(answer.status).toBe(422);
+      expect(json(answer)).toEqual({ error: "invalid_answers", fields: [form.fileKey] });
+    }
+    expect((await rowsOf(w)).submissions).toBe(0);
+    const valid = await h.uploadFile(w.scope, form, pdfBytes());
+    const accepted = await h.post(h.fileBody(w.scope, form, valid.token, { under_18: true }));
+    expect(accepted.status).toBe(201);
+    const row = (await h.submissionRows(w.scope))[0];
+    expect(row?.is_minor).toBe(true);
+  });
+
+  it("FU-86 an overrun of 10a answers 503, saves nothing, and a retry succeeds; the budget is 20 seconds", async () => {
+    reset();
+    const { w, form } = await fileWorld("budget");
+    const up = await h.uploadFile(w.scope, form, pdfBytes());
+    const budgets: number[] = [];
+    h.state.withDeadline = (ms) => {
+      budgets.push(ms);
+      return Promise.reject(new Error("deadline_exceeded"));
+    };
+    const body = h.fileBody(w.scope, form, up.token);
+    const overrun = await h.post(body);
+    expect(overrun.status).toBe(503);
+    expect(json(overrun)).toEqual({ error: "unavailable" });
+    expect(budgets).toEqual([20_000]);
+    expect((await rowsOf(w)).submissions).toBe(0);
+    h.state.withDeadline = undefined;
+    const retry = await h.post(body);
+    expect(retry.status).toBe(201);
+    expect((await rowsOf(w)).submissions).toBe(1);
   });
 });

@@ -1128,6 +1128,12 @@ export function bindServices(
       verifyTurnstile,
       deferred,
       sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      // Step 10a of the public submit reads and checks the uploaded files over the same service.
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql: unknown) =>
+              buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
       ports: (sql) => ({
         submissions: createSubmissionsRepository({
           sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],

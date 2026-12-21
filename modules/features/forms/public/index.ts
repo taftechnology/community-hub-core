@@ -120,6 +120,7 @@ export {
   validateSubmission,
   type MappedValues,
   type ValidatedSubmission,
+  type ValidatedUpload,
 } from "../domain/answers.js";
 export { projectPublicSchema, type PublicSchema } from "../domain/projection.js";
 export {

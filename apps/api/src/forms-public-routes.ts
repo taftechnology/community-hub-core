@@ -9,15 +9,20 @@ import {
   validateSubmission,
   type ActiveForm,
   type FormContactPort,
+  type FormFileToken,
   type FormScope,
   type FormSealer,
   type FormsRateLimiter,
   type SubmissionsRepository,
+  type ValidatedUpload,
 } from "@community-hub/forms";
+import { FileRejected, FilesError, type FilesService } from "@community-hub/files";
 import { getRequestContext } from "@community-hub/kernel";
 
 import type { Checkout } from "./checkout.js";
+import { withDeadline, type DeadlineRunner } from "./deadline.js";
 import type { DeferredTracker } from "./deferred.js";
+import { createFormFilesFor } from "./forms-files-port.js";
 import type { EntitlementGuardDeps } from "./entitlement-guard.js";
 import type { GateRoute } from "./gate.js";
 import { PUBLIC_FORMS_SCHEMA, PUBLIC_FORMS_SUBMIT } from "./gate.js";
@@ -79,7 +84,27 @@ export type FormsPublicDeps = {
   readonly tracer?: TargetTracer;
   /** The answer check. A test hands in one that throws, to show a failed decision is closed. */
   readonly validate?: typeof validateSubmission;
+  /**
+   * The files service over one connection, for step 10a. Absent: a submission with a file answer
+   * answers 503 and saves nothing (fail closed).
+   */
+  readonly files?: ((sql: unknown) => FilesService) | undefined;
+  /** The time budget of step 10a. Production uses the timer; a test injects a fake. */
+  readonly withDeadline?: DeadlineRunner | undefined;
+  /** Named hooks for the tests: told after the replay check, and after step 10a, before step 11. */
+  readonly afterReplayCheck?: (() => void | Promise<void>) | undefined;
+  readonly afterFilesChecked?: (() => void | Promise<void>) | undefined;
 };
+
+/** The time budget of step 10a (spec: the 20 seconds apply to 10a only). Step 11 has 5 seconds of its own. */
+export const FILES_BUDGET_MS = 20_000;
+
+/** The file errors that are a refusal of the visitor's file, not a failure of ours. */
+const REFUSED_FILE_CODES: ReadonlySet<string> = new Set([
+  "not_found",
+  "not_ready",
+  "invalid_input",
+]);
 
 function errorClassOf(error: unknown): string {
   if (typeof error === "object" && error !== null && "constructor" in error) {
@@ -326,6 +351,10 @@ export async function submitPublicForm(
     | "deferred"
     | "log"
     | "validate"
+    | "files"
+    | "withDeadline"
+    | "afterReplayCheck"
+    | "afterFilesChecked"
   >,
   input: PublicSubmitInput,
 ): Promise<PublicSubmitResult> {
@@ -385,6 +414,22 @@ export async function submitPublicForm(
     }
     throw error;
   }
+  // 10a: the files, before any connection is held for the save. A replay is answered first.
+  if (checked.uploads.length > 0) {
+    const files = await checkSubmissionFiles(deps, {
+      scope,
+      form,
+      token: input.token,
+      uploads: checked.uploads,
+    });
+    if (files.kind === "replay") {
+      return { kind: "created", reference: files.reference };
+    }
+    if (files.kind === "refused") {
+      return { kind: "invalid_answers", fields: files.fields };
+    }
+    await deps.afterFilesChecked?.();
+  }
   // 11: one transaction, one open of the community keys.
   const phone =
     checked.mapped.phone === undefined ? undefined : strippedPhone(checked.mapped.phone);
@@ -443,6 +488,140 @@ export async function submitPublicForm(
     });
   }
   return { kind: "created", reference: stored.inserted.reference };
+}
+
+type FilesStep =
+  | { readonly kind: "ok" }
+  | { readonly kind: "replay"; readonly reference: string }
+  | { readonly kind: "refused"; readonly fields: readonly string[] };
+
+/**
+ * Whether a token row is one this submit may use: this form, this version, this field, not claimed,
+ * not used by a submission, and not expired at `now`.
+ */
+function tokenFits(
+  row: FormFileToken | null,
+  upload: ValidatedUpload,
+  form: ActiveForm,
+  now: Date,
+): row is FormFileToken {
+  return (
+    row !== null &&
+    row.formId === form.formId &&
+    row.versionId === form.version.id &&
+    row.fieldKey === upload.fieldKey &&
+    row.claimedAt === null &&
+    row.submissionId === null &&
+    row.expiresAt.getTime() > now.getTime()
+  );
+}
+
+/** Discards one refused file, in its own short transaction. A file already gone is nothing to discard. */
+async function discardRefused(
+  deps: Pick<FormsPublicDeps, "checkout">,
+  scope: FormScope,
+  service: (sql: unknown) => FilesService,
+  fileId: string,
+): Promise<void> {
+  try {
+    await deps.checkout("app", (sql) =>
+      withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, (tx) =>
+        service(sql).discard(tx, scope, fileId),
+      ),
+    );
+  } catch {
+    // Nothing to discard: the 24-hour sweep removes what is left.
+  }
+}
+
+/**
+ * Step 10a (spec): a replay is answered first, before any file is looked at; then each token row is
+ * read in one short transaction and must fit this form, version and field; then each object is
+ * checked, in parallel, with no connection held across an S3 call. A refused file answers 422 with
+ * its field key and its own file is discarded. Any other failure, and an overrun of the budget,
+ * answers 503 and saves nothing: every step is idempotent, so a retry is safe.
+ */
+async function checkSubmissionFiles(
+  deps: Pick<
+    FormsPublicDeps,
+    "checkout" | "now" | "ports" | "files" | "withDeadline" | "afterReplayCheck"
+  >,
+  input: {
+    readonly scope: FormScope;
+    readonly form: ActiveForm;
+    readonly token: string;
+    readonly uploads: readonly ValidatedUpload[];
+  },
+): Promise<FilesStep> {
+  const budget: DeadlineRunner = deps.withDeadline ?? withDeadline;
+  const filesOf = deps.files;
+  const run = async (): Promise<FilesStep> => {
+    const first = await deps.checkout("app", (sql) =>
+      deps.ports(sql).submissions.findReplay(input.scope, input.form.formId, input.token),
+    );
+    if (first !== null) {
+      return { kind: "replay", reference: first.reference };
+    }
+    await deps.afterReplayCheck?.();
+    if (filesOf === undefined) {
+      throw new FormsError("unavailable");
+    }
+    const files: (sql: unknown) => FilesService = filesOf;
+    const checked: { upload: ValidatedUpload; row: FormFileToken }[] = [];
+    for (const upload of input.uploads) {
+      const row = await deps.checkout("app", (sql) =>
+        createFormFilesFor(sql as Parameters<typeof createFormFilesFor>[0], files(sql), {
+          now: deps.now,
+        }).readToken(input.scope, upload.token),
+      );
+      if (!tokenFits(row, upload, input.form, deps.now())) {
+        return { kind: "refused", fields: [upload.fieldKey] };
+      }
+      checked.push({ upload, row });
+    }
+    const settled = await Promise.allSettled(
+      checked.map(async ({ row }): Promise<"ok" | "refused"> => {
+        try {
+          await deps.checkout("app", async (sql) => {
+            const service = files(sql);
+            await service.completeUpload(input.scope, { kind: "visitor" }, row.fileId);
+            await service.prepareAttach(input.scope, row.fileId, "form_attachment");
+          });
+          return "ok";
+        } catch (error) {
+          if (error instanceof FileRejected) {
+            // The upload and its row are already gone (core/files).
+            return "refused";
+          }
+          if (error instanceof FilesError && REFUSED_FILE_CODES.has(error.code)) {
+            await discardRefused(deps, input.scope, files, row.fileId);
+            return "refused";
+          }
+          throw error;
+        }
+      }),
+    );
+    const refused = checked.flatMap(({ upload }, index) => {
+      const outcome = settled[index];
+      return outcome?.status === "fulfilled" && outcome.value === "refused"
+        ? [upload.fieldKey]
+        : [];
+    });
+    if (refused.length > 0) {
+      return { kind: "refused", fields: refused };
+    }
+    for (const outcome of settled) {
+      if (outcome.status === "rejected") {
+        throw outcome.reason;
+      }
+    }
+    return { kind: "ok" };
+  };
+  try {
+    return await budget(FILES_BUDGET_MS, run);
+  } catch {
+    throw new FormsError("unavailable");
+  }
 }
 
 /** The address typed in the form's chosen confirmation field, for an adult; otherwise nothing. */
