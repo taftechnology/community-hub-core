@@ -148,8 +148,39 @@ describe("readPrefix", () => {
   });
 });
 
+describe("readRange", () => {
+  it("FU-44 sends a byte range or a suffix, always with IfMatch set to the checked ETag", async () => {
+    const { store, send } = setup();
+    send.mockResolvedValue({
+      Body: { transformToByteArray: () => Promise.resolve(new Uint8Array([7])) },
+    });
+    expect(await store.readRange(KEY, { start: 0, end: 1023 }, { ifMatchEtag: '"abc"' })).toEqual({
+      status: "ok",
+      bytes: new Uint8Array([7]),
+    });
+    expect(await store.readRange(KEY, { suffix: 65536 }, { ifMatchEtag: '"abc"' })).toEqual({
+      status: "ok",
+      bytes: new Uint8Array([7]),
+    });
+    const [first, second] = send.mock.calls.map((call) => (call[0] as GetObjectCommand).input);
+    expect(first).toEqual({ Bucket: BUCKET, Key: KEY, Range: "bytes=0-1023", IfMatch: '"abc"' });
+    expect(second).toEqual({ Bucket: BUCKET, Key: KEY, Range: "bytes=-65536", IfMatch: '"abc"' });
+  });
+
+  it("FU-44 reports a changed object on 412, and fails without an ETag before any request", async () => {
+    const { store, send } = setup();
+    send.mockRejectedValue(awsError("PreconditionFailed", 412));
+    expect(await store.readRange(KEY, { suffix: 1024 }, { ifMatchEtag: '"abc"' })).toEqual({
+      status: "changed",
+    });
+    send.mockClear();
+    await expect(store.readRange(KEY, { suffix: 1 }, undefined as never)).rejects.toThrow();
+    expect(send).not.toHaveBeenCalled();
+  });
+});
+
 describe("copy", () => {
-  it("sends CopySourceIfMatch, no ACL, and nothing else that widens access", async () => {
+  it("FU-76 copy sends CopySourceIfMatch with the checked ETag, no ACL, and nothing else that widens access", async () => {
     const { store, send } = setup();
     send.mockResolvedValue({});
     await store.copy({ fromKey: "uploads/a", toKey: "files/a", ifMatchEtag: '"abc"' });

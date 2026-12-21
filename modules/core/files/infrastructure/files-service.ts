@@ -15,7 +15,7 @@ import {
   type KeyScope,
 } from "../domain/keys.js";
 import { allowsPublicCopy, purposeRule, type FilePurpose } from "../domain/purposes.js";
-import { SIGNATURE_WINDOW_BYTES, checkSignature } from "../domain/signature.js";
+import { checkContent, readPlan } from "../domain/signature.js";
 import type {
   FilesLogEvent,
   FilesLogger,
@@ -358,12 +358,29 @@ export function createFilesService(deps: FilesServiceDeps) {
       // No copy is ever made without IfMatch, so an object with no ETag is refused.
       throw new FilesError("store_failed");
     }
-    // Pinned to the ETag recorded below: the bytes checked are the bytes that are recorded.
-    const prefix = await store.readPrefix(key, SIGNATURE_WINDOW_BYTES, head.etag);
+    // Every read is pinned to the ETag recorded below: the bytes checked are the bytes that are
+    // recorded. What is read depends on the declared type (spec, C. Uploads), never on the name.
+    const plan = readPlan(row.content_type);
+    if (plan === null) {
+      return reject(scope, row, "wrong_type", true);
+    }
+    const prefix = await store.readPrefix(key, plan.head, head.etag);
     if (prefix.status === "changed") {
       return reject(scope, row, "changed", true);
     }
-    if (!checkSignature(prefix.bytes, row.content_type)) {
+    let tail: Uint8Array = new Uint8Array(0);
+    if (plan.tail > 0) {
+      const range = await store.readRange(
+        key,
+        { suffix: Math.min(head.size, plan.tail) },
+        { ifMatchEtag: head.etag },
+      );
+      if (range.status === "changed") {
+        return reject(scope, row, "changed", true);
+      }
+      tail = range.bytes;
+    }
+    if (!checkContent(row.content_type, { size: head.size, head: prefix.bytes, tail })) {
       return reject(scope, row, "wrong_type", true);
     }
 

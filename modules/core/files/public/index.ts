@@ -13,7 +13,7 @@ export {
   type FilePurpose,
   type PurposeRule,
 } from "../domain/purposes.js";
-export { checkSignature } from "../domain/signature.js";
+export { checkContent, readPlan, type ContentInput, type ReadPlan } from "../domain/signature.js";
 export {
   DOWNLOAD_EXTENSIONS,
   INLINE_CONTENT_TYPES,
@@ -41,6 +41,7 @@ export {
   type FilesServiceDeps,
 } from "../infrastructure/files-service.js";
 export type {
+  ByteRange,
   CopyInput,
   FilesLogEvent,
   FilesLogger,

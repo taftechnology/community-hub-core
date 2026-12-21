@@ -8,6 +8,7 @@ import {
 import { createPresignedPost } from "@aws-sdk/s3-presigned-post";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 import type {
+  ByteRange,
   FilesLogEvent,
   HeadResult,
   ObjectStore,
@@ -107,6 +108,42 @@ export function createS3ObjectStore(options: S3ObjectStoreOptions): ObjectStore 
     }
   }
 
+  /** A ranged GET pinned with IfMatch: the bytes read belong to the ETag given (spec, C. Uploads). */
+  async function readRange(
+    key: string,
+    range: ByteRange,
+    options: { readonly ifMatchEtag: string },
+  ): Promise<PrefixResult> {
+    if (typeof options.ifMatchEtag !== "string" || options.ifMatchEtag === "") {
+      throw new Error("readRange needs the checked ETag");
+    }
+    const header =
+      "suffix" in range ? `bytes=-${range.suffix}` : `bytes=${range.start}-${range.end}`;
+    try {
+      const result = await send<{ Body?: { transformToByteArray(): Promise<Uint8Array> } }>(
+        new GetObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          Range: header,
+          IfMatch: options.ifMatchEtag,
+        }),
+      );
+      if (result.Body === undefined) {
+        throw new FilesFailed("Error");
+      }
+      return { status: "ok", bytes: await result.Body.transformToByteArray() };
+    } catch (error) {
+      if (error instanceof FilesFailed) {
+        throw error;
+      }
+      // 412: the object is no longer the one whose ETag was recorded.
+      if (errorClassOf(error) === "PreconditionFailed" || statusOf(error) === 412) {
+        return { status: "changed" };
+      }
+      throw new FilesFailed(errorClassOf(error));
+    }
+  }
+
   return {
     presignPost(input: PresignPostInput): Promise<PresignedPost> {
       return run(async () => {
@@ -161,31 +198,11 @@ export function createS3ObjectStore(options: S3ObjectStoreOptions): ObjectStore 
       }
     },
 
-    async readPrefix(key: string, bytes: number, ifMatchEtag: string): Promise<PrefixResult> {
-      try {
-        const result = await send<{ Body?: { transformToByteArray(): Promise<Uint8Array> } }>(
-          new GetObjectCommand({
-            Bucket: bucket,
-            Key: key,
-            Range: `bytes=0-${bytes - 1}`,
-            IfMatch: ifMatchEtag,
-          }),
-        );
-        if (result.Body === undefined) {
-          throw new FilesFailed("Error");
-        }
-        return { status: "ok", bytes: await result.Body.transformToByteArray() };
-      } catch (error) {
-        if (error instanceof FilesFailed) {
-          throw error;
-        }
-        // 412: the object is no longer the one whose ETag was recorded.
-        if (errorClassOf(error) === "PreconditionFailed" || statusOf(error) === 412) {
-          return { status: "changed" };
-        }
-        throw new FilesFailed(errorClassOf(error));
-      }
+    readPrefix(key: string, bytes: number, ifMatchEtag: string): Promise<PrefixResult> {
+      return readRange(key, { start: 0, end: bytes - 1 }, { ifMatchEtag });
     },
+
+    readRange,
 
     copy(input: CopyInput): Promise<void> {
       return run(async () => {

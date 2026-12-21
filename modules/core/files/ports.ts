@@ -48,12 +48,25 @@ export interface PresignGetInput {
 export type PrefixResult =
   { readonly status: "ok"; readonly bytes: Uint8Array } | { readonly status: "changed" };
 
+/** A byte range: the last `suffix` bytes, or the inclusive range from `start` to `end`. */
+export type ByteRange =
+  { readonly suffix: number } | { readonly start: number; readonly end: number };
+
 /** The private bucket and the public bucket, in Sydney. */
 export interface ObjectStore {
   presignPost(input: PresignPostInput): Promise<PresignedPost>;
   head(key: string): Promise<HeadResult>;
   /** A ranged GET pinned with IfMatch, so the bytes read belong to the ETag that was recorded. */
   readPrefix(key: string, bytes: number, ifMatchEtag: string): Promise<PrefixResult>;
+  /**
+   * A ranged GET pinned with IfMatch, like readPrefix. A read without an ETag is refused by the
+   * adapter and the fake: the bytes must belong to the ETag that is recorded.
+   */
+  readRange(
+    key: string,
+    range: ByteRange,
+    options: { readonly ifMatchEtag: string },
+  ): Promise<PrefixResult>;
   copy(input: CopyInput): Promise<void>;
   delete(key: string): Promise<void>;
   presignGet(input: PresignGetInput): Promise<string>;

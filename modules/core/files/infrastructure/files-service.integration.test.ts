@@ -22,6 +22,7 @@ import {
   type UserFileActor,
 } from "../public/index.js";
 import { CapturingLogger, FakeObjectStore, FakePublicFileCdn } from "../test-support/fakes.js";
+import { buildZip, officeZip } from "../test-support/zip.js";
 import { cleanScope, createScope, loadRuntime, roleUrl } from "../test/fixtures/real-scope.js";
 
 const T0 = new Date("2026-06-01T10:00:00.000Z");
@@ -220,10 +221,12 @@ describe("completeUpload and attach", () => {
     expect(store.callsOf("delete")).toEqual([]);
   });
 
-  it("copies with CopySourceIfMatch set to the stored ETag", async () => {
+  it("FU-76 copies with CopySourceIfMatch set to the checked ETag", async () => {
     const id = await upload();
     await service.completeUpload(scope, manager, id);
     const etag = (await rowOf(id))?.etag;
+    // The ETag checked at completion is still the object's: prepareAttach passes that one.
+    expect(etag).toBe(store.objects.get(uploadKey(scope, id))?.etag);
     await service.prepareAttach(scope, id, "bulletin_pdf");
     expect(store.callsOf("copy")).toEqual([
       {
@@ -761,8 +764,11 @@ describe("sweepStale bounds, transactions and races, and purgeDiscarded", () => 
         return created.uploadId;
       }
 
-      const foreign: { target: { orgId: string; communityId: string }; id: string; status: string }[] =
-        [];
+      const foreign: {
+        target: { orgId: string; communityId: string };
+        id: string;
+        status: string;
+      }[] = [];
       for (const target of foreignScopes) {
         foreign.push({
           target,
@@ -780,7 +786,12 @@ describe("sweepStale bounds, transactions and races, and purgeDiscarded", () => 
 
       // Both foreign rows are now past the 24-hour mark for the sweep.
       clock = new Date(T0.getTime() + 25 * HOUR);
-      expect(await service.purgeDiscarded(scope, foreign.map((row) => row.id))).toBe(0);
+      expect(
+        await service.purgeDiscarded(
+          scope,
+          foreign.map((row) => row.id),
+        ),
+      ).toBe(0);
       expect(await service.sweepStale(scope)).toBe(1);
       expect(await rowOf(local)).toBeUndefined();
 
@@ -1560,19 +1571,9 @@ describe("form attachments: openUrl, presign and the cache header (Task 8)", () 
   });
 
   it("FU-66 a Word attachment is saved, not shown, even when the caller asks for inline", async () => {
-    // Task 10 adds the content check for Word files; until then the row is seeded as ready, which
-    // is the state the link needs. The inline list is the only thing under test here.
-    const id = newId();
+    // A genuine Word package, uploaded, checked by completeUpload and attached like any visitor file.
     const docx = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    await direct`
-      insert into app.files (
-        org_id, community_id, id, purpose, content_type, size_bytes,
-        status, etag, object_key, created_by, created_at, updated_at
-      ) values (
-        ${scope.orgId}::uuid, ${scope.communityId}::uuid, ${id}::uuid, 'form_attachment', ${docx},
-        2048, 'ready', ${'"synthetic-etag"'}, ${fileKey(scope, id)}, null, ${clock}, ${clock}
-      )
-    `;
+    const id = await readyForm(docx, officeZip("docx"));
     await service.openUrl(scope, id, "inline", {
       purpose: "form_attachment",
       filename: "REF-3.docx",
@@ -1604,5 +1605,155 @@ describe("form attachments: openUrl, presign and the cache header (Task 8)", () 
       disposition: "inline",
     });
     expect(call?.args).not.toHaveProperty("cacheControl");
+  });
+});
+
+describe("form attachments: content checks, ranged reads and the ETag (Task 10)", () => {
+  const visitor: FileActor = { kind: "visitor" };
+  const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+  const DOC = "application/msword";
+  const XLS = "application/vnd.ms-excel";
+  const enc = (text: string): Uint8Array => new TextEncoder().encode(text);
+  const OLE2 = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
+
+  /** A visitor's upload of these bytes under the declared type: created and put, not yet completed. */
+  async function visitorFile(contentType: string, bytes: Uint8Array): Promise<string> {
+    const created = await service.createUpload(scope, visitor, {
+      purpose: "form_attachment",
+      contentType,
+      size: bytes.length,
+    });
+    store.put(uploadKey(scope, created.uploadId), bytes);
+    return created.uploadId;
+  }
+
+  function sized(head: readonly number[] | Uint8Array, length = 2048): Uint8Array {
+    const out = new Uint8Array(length).fill(0x20);
+    out.set(head, 0);
+    return out;
+  }
+
+  const GENUINE: [string, Uint8Array][] = [
+    ["application/pdf", sized(enc("%PDF-1.7"))],
+    ["image/png", sized([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+    ["image/jpeg", sized([0xff, 0xd8, 0xff, 0xe0])],
+    ["image/webp", sized([...enc("RIFF"), 1, 2, 3, 4, ...enc("WEBPVP8 ")])],
+    ["image/gif", sized(enc("GIF87a"))],
+    [DOC, sized(OLE2)],
+    [XLS, sized(OLE2)],
+    [DOCX, officeZip("docx")],
+    [XLSX, officeZip("xlsx")],
+    ["text/plain", enc("Synthetic note, line one.\nLine two.\n")],
+    ["text/csv", enc("name,amount\r\nSentinel Alpha,12\r\n")],
+  ];
+
+  it("FU-41 completeUpload accepts a genuine sample of each of the eleven types", async () => {
+    for (const [type, bytes] of GENUINE) {
+      const id = await visitorFile(type, bytes);
+      await service.completeUpload(scope, visitor, id);
+      expect(await rowOf(id), type).toMatchObject({ status: "checked" });
+    }
+  });
+
+  it("FU-41 completeUpload refuses another type's bytes under each declared type, and keeps no row or object", async () => {
+    const wrong: [string, Uint8Array][] = [
+      ["application/pdf", sized([0x4d, 0x5a, 0x90, 0x00])],
+      ["image/png", sized([0xff, 0xd8, 0xff, 0xe0])],
+      ["image/jpeg", sized([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+      ["image/webp", sized(enc("GIF89a"))],
+      ["image/gif", sized(enc("GIF88a"))],
+      [DOC, sized(enc("%PDF-1.7"))],
+      [XLS, sized(enc("%PDF-1.7"))],
+      [DOCX, officeZip("xlsx")],
+      [XLSX, officeZip("docx")],
+      ["text/plain", new Uint8Array([0x41, 0x00, 0x42])],
+      ["text/csv", sized([0x89, 0x50, 0x4e, 0x47, 0x00])],
+    ];
+    for (const [type, bytes] of wrong) {
+      const id = await visitorFile(type, bytes);
+      await expect(service.completeUpload(scope, visitor, id), type).rejects.toMatchObject({
+        reason: "wrong_type",
+      });
+      expect(await rowOf(id), type).toBeUndefined();
+    }
+    expect(store.objects.size).toBe(0);
+  });
+
+  it("FU-42 completeUpload refuses a macro-enabled Word or Excel package, and keeps no row or object", async () => {
+    const parts = [{ name: "word/document.xml" }, { name: "[Content_Types].xml" }];
+    const macro: [string, Uint8Array][] = [
+      [DOCX, buildZip([...parts, { name: "word/vbaProject.bin" }])],
+      [DOCX, buildZip([...parts, { name: "WORD/VBAProject.BIN" }])],
+      [DOCX, buildZip([...parts, { name: "word/embeddings/oleObject1.bin" }])],
+      [
+        XLSX,
+        buildZip([
+          { name: "xl/workbook.xml" },
+          { name: "xl/macrosheets/sheet1.xml" },
+          { name: "[Content_Types].xml" },
+        ]),
+      ],
+    ];
+    for (const [type, bytes] of macro) {
+      const id = await visitorFile(type, bytes);
+      await expect(service.completeUpload(scope, visitor, id), type).rejects.toMatchObject({
+        reason: "wrong_type",
+      });
+      expect(await rowOf(id), type).toBeUndefined();
+    }
+    expect(store.objects.size).toBe(0);
+  });
+
+  it("FU-43 completeUpload reads text through the 64 KiB window: a NUL at byte 65,535 is refused, one at 65,536 is not checked", async () => {
+    const withNul = (at: number): Uint8Array => {
+      const bytes = new Uint8Array(70_000).fill(0x61);
+      bytes[at] = 0;
+      return bytes;
+    };
+    const refused = await visitorFile("text/csv", withNul(65_535));
+    await expect(service.completeUpload(scope, visitor, refused)).rejects.toMatchObject({
+      reason: "wrong_type",
+    });
+    const accepted = await visitorFile("text/csv", withNul(65_536));
+    await service.completeUpload(scope, visitor, accepted);
+    expect(await rowOf(accepted)).toMatchObject({ status: "checked" });
+    const reads = store.callsOf("readPrefix").map((call) => (call.args as { bytes: number }).bytes);
+    expect(reads).toEqual([65_536, 65_536]);
+  });
+
+  it("FU-44 completeUpload reads the directory by a suffix range pinned to the checked ETag", async () => {
+    const bytes = officeZip("docx");
+    const id = await visitorFile(DOCX, bytes);
+    await service.completeUpload(scope, visitor, id);
+    const reads = store.callsOf("readRange");
+    expect(reads).toHaveLength(1);
+    expect(reads[0]?.args).toEqual({
+      key: uploadKey(scope, id),
+      range: { suffix: bytes.length },
+      ifMatchEtag: store.objects.get(uploadKey(scope, id))?.etag,
+    });
+  });
+
+  it("FU-44 a directory read that finds the object changed refuses the upload and copies nothing", async () => {
+    const id = await visitorFile(DOCX, officeZip("docx"));
+    store.before.set("readRange", () =>
+      store.put(uploadKey(scope, id), officeZip("docx", [{ name: "synthetic/extra.bin" }])),
+    );
+    await expect(service.completeUpload(scope, visitor, id)).rejects.toMatchObject({
+      reason: "changed",
+    });
+    expect(store.callsOf("copy")).toEqual([]);
+    expect(await rowOf(id)).toBeUndefined();
+  });
+
+  it("FU-44 a ranged read without an ETag fails, and so does a read of a missing object", async () => {
+    const id = await visitorFile(DOCX, officeZip("docx"));
+    await expect(
+      store.readRange(uploadKey(scope, id), { suffix: 10 }, undefined as never),
+    ).rejects.toThrow();
+    await expect(
+      store.readRange(uploadKey(scope, randomUUID()), { suffix: 10 }, { ifMatchEtag: '"x"' }),
+    ).rejects.toThrow();
   });
 });
