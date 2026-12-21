@@ -54,15 +54,19 @@ import {
 } from "@community-hub/records";
 import {
   PeopleError,
+  addFamilyMemberIn,
   adultAddressInUse,
   createPerson,
   findVisibleAdultByEmail,
   findVisibleAdultById,
+  listFamilyIn,
   openCommunityKeySession,
+  removeFamilyMemberIn,
 } from "@community-hub/people";
 
 import { bearer } from "./auth-routes.js";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
+import { fieldErrorFor, initialsOf, parseFamilyAddBody } from "./family-body.js";
 import type { Checkout } from "./checkout.js";
 import type { DeferredTracker } from "./deferred.js";
 import { PUBLIC_RATE_LIMIT_KEY_MIN_BYTES } from "./env.js";
@@ -120,6 +124,12 @@ export const MEMBER_RSVP_LIMIT: RateLimitRule = {
 /** Certificate requests and cancels: per member account and community, a minute. */
 export const MEMBER_CERTIFICATE_LIMIT: RateLimitRule = {
   name: "member.certificate",
+  windowSeconds: 60,
+  limit: 10,
+};
+/** Adding and removing a family member: per member account and community, a minute, together. */
+export const MEMBER_FAMILY_LIMIT: RateLimitRule = {
+  name: "member.family",
   windowSeconds: 60,
   limit: 10,
 };
@@ -302,6 +312,54 @@ export type CertificateCancelResult =
   | { readonly kind: "not_cancellable" }
   | { readonly kind: "cancelled" };
 
+/** One person of the family list. Only the caller's own row carries more than name and relationship. */
+export type FamilyMemberAnswer = {
+  readonly id: string;
+  readonly name: string;
+  readonly relationship: string;
+  readonly email: string | null;
+  readonly phone: string | null;
+  /** Male, Female or Other, as the app offers them. */
+  readonly gender: string | null;
+  /** YYYY-MM-DD. */
+  readonly dob: string | null;
+  readonly address: string | null;
+  readonly avatarInitials: string;
+};
+export type FamilyListResult =
+  | MemberRefusal
+  | MemberUnauthenticated
+  | MemberUnauthorized
+  | {
+      readonly kind: "list";
+      readonly familyId: string | null;
+      readonly familyName: string;
+      readonly members: readonly FamilyMemberAnswer[];
+    };
+export type FamilyAddResult =
+  | MemberRefusal
+  | MemberUnauthenticated
+  | MemberUnauthorized
+  | { readonly kind: "invalid"; readonly errors: FieldErrors }
+  /** More than 20 people added by one parishioner in 24 hours. */
+  | { readonly kind: "limit_reached" }
+  | {
+      readonly kind: "added";
+      readonly id: string;
+      readonly name: string;
+      readonly relationship: string;
+    };
+export type FamilyRemoveResult =
+  | MemberRefusal
+  | MemberUnauthenticated
+  | MemberUnauthorized
+  /** An unknown or malformed id, another family, a hidden person and any child: one answer. */
+  | { readonly kind: "not_found" }
+  | { readonly kind: "family_not_found" }
+  | { readonly kind: "self" }
+  | { readonly kind: "guardian" }
+  | { readonly kind: "removed" };
+
 export type MemberHandlers = {
   start(input: { communityId: string; email: string } & MemberCaller): Promise<MemberStartResult>;
   verify(
@@ -355,6 +413,26 @@ export type MemberHandlers = {
       requestId: string;
     } & MemberCaller,
   ): Promise<CertificateCancelResult>;
+  /** The member's own family: themselves in full, the other adults by name and relationship. */
+  familyList(
+    input: { communityId: string; accessToken: string | undefined } & MemberCaller,
+  ): Promise<FamilyListResult>;
+  /** Adds one family member (ADR 0044). `body` is the parsed JSON, or undefined. */
+  familyAdd(
+    input: {
+      communityId: string;
+      accessToken: string | undefined;
+      body: unknown;
+    } & MemberCaller,
+  ): Promise<FamilyAddResult>;
+  /** Takes an adult out of the member's family. `memberId` is the id in the path. */
+  familyRemove(
+    input: {
+      communityId: string;
+      accessToken: string | undefined;
+      memberId: string;
+    } & MemberCaller,
+  ): Promise<FamilyRemoveResult>;
 };
 
 /**
@@ -1282,6 +1360,182 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
     }
   };
 
+  // ---- Family members (A10d3b, ADR 0044) -----------------------------------------------------
+
+  // Order of checks, every call: a malformed id (remove only), the member session and its
+  // community, the limit (add and remove), the community (mobile listing and household records),
+  // then memberAccess, then the people module. A refusal of a remove is a returned value, so its
+  // transaction commits and the denial row stays; a refusal of an add throws, so it rolls back.
+
+  const familyList: MemberHandlers["familyList"] = async (input) => {
+    try {
+      const userId = await memberUserOf(input.communityId, input.accessToken);
+      if (userId === null) {
+        return { kind: "unauthenticated" };
+      }
+      const target = await certificateTarget(input.communityId, "read");
+      if (!target.ok) {
+        return { kind: "not_available" };
+      }
+      const held = await inCommunity(target.scope, async (tx) => {
+        const access = await memberAccess(tx, userId);
+        if (access.kind !== "ok") {
+          return null;
+        }
+        return listFamilyIn(tx, deps.kms(), deps.keyArn, { callerPersonId: access.personId });
+      });
+      if (held === null) {
+        return { kind: "unauthorized" };
+      }
+      return {
+        kind: "list",
+        familyId: held.familyId,
+        familyName: held.familyName,
+        members: held.members.map((person) => ({
+          id: person.personId,
+          name: `${person.givenName} ${person.familyName}`.trim(),
+          relationship: person.relationship,
+          email: person.email,
+          phone: person.phone,
+          gender:
+            person.gender === null
+              ? null
+              : `${person.gender.slice(0, 1).toUpperCase()}${person.gender.slice(1)}`,
+          dob: person.dateOfBirth,
+          address: person.address,
+          avatarInitials: initialsOf(person.givenName, person.familyName),
+        })),
+      };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const familyAdd: MemberHandlers["familyAdd"] = async (input) => {
+    try {
+      const userId = await memberUserOf(input.communityId, input.accessToken);
+      if (userId === null) {
+        return { kind: "unauthenticated" };
+      }
+      const key = deps.config.limiterKey;
+      if (key === undefined || key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES) {
+        return { kind: "unavailable" };
+      }
+      const target = await certificateTarget(input.communityId, "write");
+      if (target.scope !== null) {
+        if (!(await within(target.scope, MEMBER_FAMILY_LIMIT, key, input.communityId, userId))) {
+          return { kind: "rate_limited" };
+        }
+      }
+      if (!target.ok) {
+        return { kind: "not_available" };
+      }
+      const scope = target.scope;
+      let namesFromParts = false;
+      try {
+        const outcome = await inCommunity(scope, async (tx) => {
+          const access = await memberAccess(tx, userId);
+          if (access.kind !== "ok") {
+            return { kind: "unauthorized" } as const;
+          }
+          const parsed = parseFamilyAddBody(input.body, deps.now(), splitAtLastSpace);
+          if (!parsed.ok) {
+            return { kind: "invalid", errors: parsed.errors } as const;
+          }
+          namesFromParts = parsed.value.namesFromParts;
+          const fields = parsed.value;
+          const added = await addFamilyMemberIn(tx, deps.kms(), deps.keyArn, {
+            now: deps.now(),
+            actorUserId: userId,
+            callerPersonId: access.personId,
+            relationship: fields.relationship,
+            givenName: fields.givenName,
+            familyName: fields.familyName,
+            dateOfBirth: fields.dateOfBirth,
+            birthYear: fields.birthYear,
+            isChild: fields.isChild,
+            gender: fields.gender,
+            email: fields.email,
+            phone: fields.phone,
+            address: fields.address,
+          });
+          return { kind: "added", added } as const;
+        });
+        if (outcome.kind === "added") {
+          return {
+            kind: "added",
+            id: outcome.added.personId,
+            name: `${outcome.added.givenName} ${outcome.added.familyName}`.trim(),
+            relationship: outcome.added.relationship,
+          };
+        }
+        return outcome;
+      } catch (error) {
+        // The people module's refusals carry a code and nothing else; the transaction rolled back.
+        if (error instanceof PeopleError) {
+          if (error.code === "add_limit_reached") {
+            return { kind: "limit_reached" };
+          }
+          const errors = fieldErrorFor(error.code, namesFromParts);
+          if (errors !== null) {
+            return { kind: "invalid", errors };
+          }
+        }
+        throw error;
+      }
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
+  const familyRemove: MemberHandlers["familyRemove"] = async (input) => {
+    try {
+      // A malformed id answers before anything is read, the session included.
+      if (!UUID_PATTERN.test(input.memberId)) {
+        return { kind: "not_found" };
+      }
+      const userId = await memberUserOf(input.communityId, input.accessToken);
+      if (userId === null) {
+        return { kind: "unauthenticated" };
+      }
+      const key = deps.config.limiterKey;
+      if (key === undefined || key.length < PUBLIC_RATE_LIMIT_KEY_MIN_BYTES) {
+        return { kind: "unavailable" };
+      }
+      const target = await certificateTarget(input.communityId, "write");
+      if (target.scope !== null) {
+        if (!(await within(target.scope, MEMBER_FAMILY_LIMIT, key, input.communityId, userId))) {
+          return { kind: "rate_limited" };
+        }
+      }
+      if (!target.ok) {
+        return { kind: "not_available" };
+      }
+      const outcome = await inCommunity(target.scope, async (tx) => {
+        const access = await memberAccess(tx, userId);
+        if (access.kind !== "ok") {
+          return { kind: "unauthorized" } as const;
+        }
+        // A refusal is a value: this transaction commits, and its denial row with it.
+        return removeFamilyMemberIn(tx, {
+          now: deps.now(),
+          actorUserId: userId,
+          callerPersonId: access.personId,
+          targetPersonId: input.memberId.toLowerCase(),
+        });
+      });
+      if (outcome.kind === "unauthorized") {
+        return outcome;
+      }
+      if (outcome.kind === "removed") {
+        return { kind: "removed" };
+      }
+      return { kind: outcome.code };
+    } catch {
+      return { kind: "unavailable" };
+    }
+  };
+
   return {
     start,
     verify,
@@ -1293,6 +1547,9 @@ export function memberHandlers(deps: MemberRouteDeps): MemberHandlers {
     certificateRequest,
     certificateHistory,
     certificateCancel,
+    familyList,
+    familyAdd,
+    familyRemove,
   };
 }
 

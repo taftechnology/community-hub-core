@@ -53,6 +53,7 @@ import { compatFormRoutes } from "./compat/form-routes.js";
 import { compatContentRoutes } from "./compat/content-routes.js";
 import { compatHomeRoutes } from "./compat/home-routes.js";
 import { compatCertificateRoutes } from "./compat/certificate-routes.js";
+import { compatFamilyRoutes } from "./compat/family-routes.js";
 import { compatRsvpRoutes } from "./compat/rsvp-routes.js";
 import type { CompatDeps } from "./compat/router.js";
 import { memberHandlers, memberRoutes, type MemberRouteDeps } from "./member-routes.js";
@@ -1480,6 +1481,7 @@ export function buildRoutes(
     ...compatFormRoutes(bound.compat, bound.mobileHomePublic, bound.formsPublic),
     ...compatRsvpRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatCertificateRoutes(bound.compat, memberHandlers(bound.member)),
+    ...compatFamilyRoutes(bound.compat, memberHandlers(bound.member)),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),
