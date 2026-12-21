@@ -135,6 +135,17 @@ function latin1(bytes: Uint8Array, start: number, length: number): string {
   return out;
 }
 
+/** A byte 0x00 to 0x1F or 0x7F, checked on the raw name before any folding or normalising (A12). */
+function hasControlByte(raw: string): boolean {
+  for (let i = 0; i < raw.length; i += 1) {
+    const code = raw.charCodeAt(i);
+    if (code <= 0x1f || code === 0x7f) {
+      return true;
+    }
+  }
+  return false;
+}
+
 /** ASCII lower case, and a backslash read as a separator. */
 function foldName(raw: string): string {
   let out = "";
@@ -232,6 +243,9 @@ function hasOfficeDirectory(tail: Uint8Array, size: number, contentType: string)
       return false;
     }
     const raw = latin1(tail, at + CENTRAL_HEADER_LENGTH, nameLength);
+    if (hasControlByte(raw)) {
+      return false;
+    }
     const name = foldName(raw);
     if (names.has(name) || isRefusedPart(raw)) {
       return false;

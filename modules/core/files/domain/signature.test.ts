@@ -328,6 +328,22 @@ describe("FU-42 Office packages: the central directory and macro indicators", ()
     expect(check(XLSX, officeZip("docx"))).toBe(false);
     expect(check(DOC, officeZip("docx"))).toBe(false);
   });
+
+  it("FU-42 an entry name with a NUL or control character anywhere is refused", () => {
+    const names = ["word/vbaProject.bin\0x", "word/a\tb.xml", "word/a\x7Fb.xml"];
+    for (const name of names) {
+      const docx = buildZip(ENTRIES([{ name }]));
+      const xlsx = buildZip([
+        { name: "xl/workbook.xml" },
+        { name: name.replace("word/", "xl/") },
+        { name: "[Content_Types].xml" },
+      ]);
+      expect(check(DOCX, docx), `docx ${JSON.stringify(name)}`).toBe(false);
+      expect(check(XLSX, xlsx), `xlsx ${JSON.stringify(name)}`).toBe(false);
+    }
+    expect(check(DOCX, officeZip("docx"))).toBe(true);
+    expect(check(XLSX, officeZip("xlsx"))).toBe(true);
+  });
 });
 
 describe("FU-43 text and CSV: the first 64 KiB, no control bytes, valid UTF-8", () => {
