@@ -19,6 +19,7 @@ import {
 import { withRequest } from "@community-hub/kernel";
 
 import {
+  addFamilyMemberIn,
   createHousehold,
   createLifeEvent,
   createPerson,
@@ -271,6 +272,39 @@ describe("openMinorField opens one field of one child", () => {
       ]) {
         expect(text).not.toContain(other);
       }
+    });
+  });
+
+  it("opens a year-only child's birth year as the date of birth, and a full date as before", async () => {
+    const scope = await newScope();
+    const family = await seedFamily(scope);
+
+    await inScope(scope, async (tx) => {
+      const added = await addFamilyMemberIn(tx, kms, KEY_ARN, {
+        now: NOW,
+        actorUserId: newId(),
+        callerPersonId: family.adultId,
+        relationship: "Son",
+        givenName: "Yarrow",
+        familyName: "Quillonwick",
+        birthYear: 2015,
+      });
+      const year = await openMinorField(tx, kms, KEY_ARN, {
+        personId: added.personId,
+        field: "dateOfBirth",
+      });
+      expect(year).toBe("2015");
+      // The year child's other fields are as for any child.
+      expect(
+        await openMinorField(tx, kms, KEY_ARN, { personId: added.personId, field: "name" }),
+      ).toEqual({ given: "Yarrow", family: "Quillonwick" });
+      // A child with a full date is unchanged.
+      expect(
+        await openMinorField(tx, kms, KEY_ARN, {
+          personId: family.childOneId,
+          field: "dateOfBirth",
+        }),
+      ).toBe("2018-05-05");
     });
   });
 

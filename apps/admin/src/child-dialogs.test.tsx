@@ -196,6 +196,32 @@ describe("Edit child dialog", () => {
     });
   });
 
+  it("never prefills or forces a date of birth, so a child held by year keeps it, and a full date replaces it", async () => {
+    const { callsTo } = install({
+      "/v1/households/members/minor/update": json(200, { version: 4 }),
+    });
+    const { onDone } = renderAction(edit());
+
+    const date = screen.getByLabelText("Date of birth") as HTMLInputElement;
+    expect(date.value).toBe("");
+    expect(date.required).toBe(false);
+    fireEvent.change(screen.getByLabelText("Family name"), { target: { value: "Quill" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save child" }));
+    await waitFor(() => expect(onDone).toHaveBeenCalledTimes(1));
+    expect(callsTo("/v1/households/members/minor/update")[0]?.body).not.toHaveProperty(
+      "dateOfBirth",
+    );
+
+    cleanup();
+    const second = renderAction(edit());
+    fireEvent.change(screen.getByLabelText("Date of birth"), { target: { value: "2015-06-01" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save child" }));
+    await waitFor(() => expect(second.onDone).toHaveBeenCalledTimes(1));
+    expect(callsTo("/v1/households/members/minor/update")[1]?.body).toMatchObject({
+      dateOfBirth: "2015-06-01",
+    });
+  });
+
   it("refuses a value and a clear on the same detail in the form", async () => {
     const { callsTo } = install({});
     renderAction(edit());

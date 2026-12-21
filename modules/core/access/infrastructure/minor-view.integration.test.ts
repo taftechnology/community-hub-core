@@ -17,7 +17,13 @@ import {
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
 import { withRequest } from "@community-hub/kernel";
-import { createHousehold, createLifeEvent, createPerson, updateMinor } from "@community-hub/people";
+import {
+  addFamilyMemberIn,
+  createHousehold,
+  createLifeEvent,
+  createPerson,
+  updateMinor,
+} from "@community-hub/people";
 
 import {
   bootstrapOwner,
@@ -420,6 +426,50 @@ describe("the Community Admin's View of one child field", () => {
       for (const value of SEEDED_VALUES) {
         expect(text).not.toContain(value);
       }
+    });
+  });
+
+  it("a child known by year alone opens the year, with one row and the date's purpose; refusals are as for a full date", async () => {
+    const parish = await seedParish((await newScopes()).a1);
+    await inScope(parish.scope, async (tx) => {
+      const added = await addFamilyMemberIn(tx, kms, KEY_ARN, {
+        now: NOW,
+        actorUserId: newId(),
+        callerPersonId: parish.adultId,
+        relationship: "Son",
+        givenName: "Yarrow",
+        familyName: "Quillonwick",
+        birthYear: 2015,
+      });
+
+      // Not a community admin: forbidden, one denial row, no value.
+      await expect(
+        prepareMinorView(tx, {
+          actorUserId: parish.staff,
+          personId: added.personId,
+          field: "dateOfBirth",
+        }),
+      ).rejects.toMatchObject({ code: "forbidden" });
+      expect((await auditRows(tx, DENIED)).map((row) => row.purpose)).toEqual([
+        "people.minor_view.date_of_birth",
+      ]);
+      expect(await auditRows(tx, VIEWED)).toEqual([]);
+
+      // The admin gets the four-digit year, and exactly one row.
+      expect(await view(tx, parish.owner, added.personId, "dateOfBirth")).toBe("2015");
+      const rows = await auditRows(tx, VIEWED);
+      expect(rows.map((row) => [row.purpose, row.target_ids, row.actor_id])).toEqual([
+        ["people.minor_view.date_of_birth", [added.personId], parish.owner],
+      ]);
+
+      // An adult and a missing id are still not found, for the same field.
+      await expect(
+        prepareMinorView(tx, {
+          actorUserId: parish.owner,
+          personId: parish.adultId,
+          field: "dateOfBirth",
+        }),
+      ).rejects.toMatchObject({ code: "not_found" });
     });
   });
 

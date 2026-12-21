@@ -49,6 +49,7 @@ const LIFE_EVENT_FIELDS: ReadonlySet<string> = new Set<MinorLifeEventField>([
 const LABEL_GIVEN = "people.given_name";
 const LABEL_FAMILY = "people.family_name";
 const LABEL_DATE_OF_BIRTH = "people.date_of_birth";
+const LABEL_BIRTH_YEAR = "people.birth_year";
 const LABEL_EMAIL = "people.email";
 const LABEL_PHONE = "people.phone";
 const LABEL_GENDER = "people.person_gender";
@@ -132,6 +133,8 @@ async function openPersonField(
       given_name_restricted: Uint8Array | null;
       family_name_restricted: Uint8Array | null;
       date_of_birth: Uint8Array | null;
+      age_basis: string;
+      birth_year: Uint8Array | null;
       email: Uint8Array | null;
       phone: Uint8Array | null;
       gender: Uint8Array | null;
@@ -145,6 +148,8 @@ async function openPersonField(
       given_name_restricted,
       family_name_restricted,
       date_of_birth,
+      age_basis,
+      birth_year,
       email,
       phone,
       gender,
@@ -183,6 +188,11 @@ async function openPersonField(
         ),
       };
     case "dateOfBirth":
+      // A child known by year alone has no date: the year is what this field holds, a four-digit
+      // string. The value, the audit row and every refusal are the same as for a full date.
+      if (row.age_basis === "birth_year") {
+        return openField(row.birth_year, enc, row.id, row.community_id, LABEL_BIRTH_YEAR);
+      }
       return openField(row.date_of_birth, enc, row.id, row.community_id, LABEL_DATE_OF_BIRTH);
     case "email":
       return openField(row.email, enc, row.id, row.community_id, LABEL_EMAIL);

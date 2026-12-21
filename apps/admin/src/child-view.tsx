@@ -287,6 +287,11 @@ export function ChildViewProvider({
   );
 }
 
+// A child known by year of birth alone has a four-digit value where a date would be.
+export function dateOfBirthText(value: string): string {
+  return /^[0-9]{4}$/.test(value) ? `${value} (year only)` : value;
+}
+
 // One field of a child, as the screen shows it: hidden, with a View button that names the field and
 // the child, or the one value that has been asked for, with a Hide button. `format` only changes
 // how a value is written, such as a life event's type.
