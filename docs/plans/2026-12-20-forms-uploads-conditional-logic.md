@@ -23,6 +23,7 @@ Sensitive: **yes** (AGENTS.md §2: tenancy through a signed-out public write and
 - A12 (2026-12-21, Task 10 review): an Office package whose central directory has an entry name containing a NUL or any other control character (0x00 to 0x1F, 0x7F) is refused.
 - A13 (2026-12-21, process): each task runs the touched packages' and dependants' tests, typecheck and lint instead of the full `pnpm gate`; the full gate runs after the final merge of `main`, before the pull request. Reviews may cover two tasks in one pass.
 - A14 (2026-12-21, Task 11 review): tests that a file field inside a section and as a repeater column are refused at publish with 422 `uploads_unavailable` while uploads are off; a test that the production wiring passes `FORM_UPLOADS_ENABLED` to the forms routes (unset gives `uploads_available: false`, `true` gives true); a `0x1F` case in the control-character test. Also: setting a form active (`setStatus`) while uploads are off is refused with 422 `uploads_unavailable` when its published version holds a file field anywhere, so a form cannot be switched back on with a file field that cannot be uploaded to.
+- A15 (2026-12-21, Task 12): the mobile-home migration test expects files_purpose_content_type for a gif mobile_home_picture after 0057 widened files_content_type, and checks an unlisted type against files_content_type.
 
 ## Shape
 
