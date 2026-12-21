@@ -731,6 +731,73 @@ describe("sweepStale bounds, transactions and races, and purgeDiscarded", () => 
     expect(await rowOf(kept)).toMatchObject({ status: "ready" });
     expect(await remainingIds()).toEqual([kept]);
   });
+
+  it("FU-74 purgeDiscarded and sweepStale never touch another community's or organisation's rows", async () => {
+    // The second community is in the same organisation; the second organisation is a new one.
+    const foreignOrg = await createScope(platform);
+    const foreignOrgScope = { orgId: foreignOrg.orgId, communityId: foreignOrg.communityId };
+    const foreignScopes = [otherCommunity, foreignOrgScope];
+    try {
+      /** An upload attached (checked, with its files/ copy), and optionally discarded. */
+      async function attachedIn(
+        target: { orgId: string; communityId: string },
+        discardIt: boolean,
+      ): Promise<string> {
+        // No sweep on setup: a later createUpload in the same scope would remove the discarded row.
+        const created = await service.createUpload(target, manager, {
+          purpose: "bulletin_pdf",
+          contentType: "application/pdf",
+          size: 4096,
+          sweep: false,
+        });
+        store.put(uploadKey(target, created.uploadId), pdfBytes());
+        await service.completeUpload(target, manager, created.uploadId);
+        await service.prepareAttach(target, created.uploadId, "bulletin_pdf");
+        if (discardIt) {
+          await inRequest(() =>
+            withAppTransaction(app, target, (tx) => service.discard(tx, target, created.uploadId)),
+          );
+        }
+        return created.uploadId;
+      }
+
+      const foreign: { target: { orgId: string; communityId: string }; id: string; status: string }[] =
+        [];
+      for (const target of foreignScopes) {
+        foreign.push({
+          target,
+          id: await attachedIn(target, true),
+          status: "discarded",
+        });
+        foreign.push({
+          target,
+          id: await attachedIn(target, false),
+          status: "checked",
+        });
+      }
+      // A control row in the first scope, so the sweep is seen to run.
+      const local = await attachedIn(scope, true);
+
+      // Both foreign rows are now past the 24-hour mark for the sweep.
+      clock = new Date(T0.getTime() + 25 * HOUR);
+      expect(await service.purgeDiscarded(scope, foreign.map((row) => row.id))).toBe(0);
+      expect(await service.sweepStale(scope)).toBe(1);
+      expect(await rowOf(local)).toBeUndefined();
+
+      for (const row of foreign) {
+        expect(await rowOf(row.id)).toMatchObject({ status: row.status });
+        expect(store.objects.has(uploadKey(row.target, row.id))).toBe(true);
+        expect(store.objects.has(fileKey(row.target, row.id))).toBe(true);
+      }
+      const foreignKeys = foreign.flatMap((row) => [
+        uploadKey(row.target, row.id),
+        fileKey(row.target, row.id),
+      ]);
+      expect(deletedKeys().filter((key) => foreignKeys.includes(key))).toEqual([]);
+    } finally {
+      await cleanScope(direct, foreignOrgScope);
+    }
+  });
 });
 
 describe("public copies", () => {
