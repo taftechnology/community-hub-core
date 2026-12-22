@@ -267,6 +267,8 @@ describe("member start, verify and register routes, real database", { timeout: 1
           deleted.push(message);
           return Promise.resolve();
         },
+        sendPasskeyAdded: () => Promise.resolve(),
+        sendPasskeyReset: () => Promise.resolve(),
       },
       now: () => new Date(),
       apiHostname: API_HOSTNAME,

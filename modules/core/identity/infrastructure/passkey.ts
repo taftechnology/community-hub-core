@@ -53,6 +53,8 @@ export async function beginPasskeyRegistration(
     userVerification?: "preferred" | "required" | undefined;
     excludeExisting?: boolean | undefined;
     requireUserVerified?: boolean | undefined;
+    // A parishioner's app passkeys, never staff ones (ADR 0045). Absent means staff and operators.
+    forMember?: boolean | undefined;
   },
 ): Promise<PasskeyRegistrationOptions> {
   const users = await sql<{ id: string }[]>`
@@ -88,6 +90,7 @@ export async function beginPasskeyRegistration(
       from identity.passkey_credentials
       where user_id = ${input.userId}
         and rp_id = ${input.rpId}
+        and for_member = ${input.forMember ?? false}
         and (not ${requireUserVerified} or user_verified)
     `;
     options.excludeCredentials = existing.map((c) => ({
@@ -110,11 +113,19 @@ export async function finishPasskeyRegistration(
     requireUvFlag?: boolean | undefined;
     onStored?: PasskeyOnStored | undefined;
     beforeStore?: PasskeyBeforeStore | undefined;
+    // Runs first in the transaction, before the challenge is used up: a lock the caller takes first.
+    beforeConsume?: ((tx: TransactionSql) => Promise<void>) | undefined;
+    // The only origins accepted, in place of `https://<rpId>`.
+    origins?: readonly string[] | undefined;
+    forMember?: boolean | undefined;
   },
 ): Promise<void> {
   const acceptLegacy = input.acceptLegacy ?? true;
   const client = readClientData(input.clientDataJSON);
-  if (client.type !== "webauthn.create" || !originMatches(client.origin, input.rpId)) {
+  if (
+    client.type !== "webauthn.create" ||
+    !originMatches(client.origin, input.rpId, input.origins)
+  ) {
     throw new IdentityError("invalid_ceremony");
   }
   const challenge = decodeBase64Url(client.challenge);
@@ -166,6 +177,9 @@ export async function finishPasskeyRegistration(
   }
   try {
     await sql.begin(async (tx) => {
+      if (input.beforeConsume !== undefined) {
+        await input.beforeConsume(tx);
+      }
       const consumed = await tx<{ id: string }[]>`
         update identity.passkey_challenges
         set consumed_at = ${now}::timestamptz
@@ -181,7 +195,8 @@ export async function finishPasskeyRegistration(
       }
       await tx`
         insert into identity.passkey_credentials (
-          id, user_id, credential_id, cose_key, sign_count, rp_id, user_verified, created_at
+          id, user_id, credential_id, cose_key, sign_count, rp_id, user_verified, created_at,
+          for_member
         )
         values (
           ${newId()},
@@ -191,7 +206,8 @@ export async function finishPasskeyRegistration(
           ${auth.signCount},
           ${input.rpId},
           ${(auth.flags & UV) !== 0},
-          ${now}::timestamptz
+          ${now}::timestamptz,
+          ${input.forMember ?? false}
         )
       `;
       if (input.onStored !== undefined) {
@@ -259,6 +275,10 @@ export type VerifyPasskeyAssertionInput = {
   // The organisation, community and ticket the challenge must have been issued for. Without it, a
   // challenge that was issued for a binding is refused.
   expectedBinding?: PasskeyBinding | undefined;
+  // The only origins accepted, in place of `https://<rpId>`.
+  origins?: readonly string[] | undefined;
+  // Look the credential up among app passkeys. Absent means staff and operator passkeys only.
+  forMember?: boolean | undefined;
 };
 
 type CredentialLookupRow = {
@@ -275,6 +295,7 @@ async function findPasskeyCredential(
     rpId: string;
     acceptLegacy: boolean;
     requireUserVerified: boolean;
+    forMember?: boolean | undefined;
   },
 ): Promise<CredentialLookupRow[]> {
   return db<CredentialLookupRow[]>`
@@ -282,6 +303,7 @@ async function findPasskeyCredential(
     from identity.passkey_credentials
     where credential_id = ${input.credentialId}
       and (rp_id = ${input.rpId} or (rp_id is null and ${input.acceptLegacy}))
+      and for_member = ${input.forMember ?? false}
       and (not ${input.requireUserVerified} or user_verified)
   `;
 }
@@ -309,13 +331,17 @@ async function checkPasskeyAssertion(
       rpId: input.rpId,
       acceptLegacy,
       requireUserVerified,
+      forMember: input.forMember,
     });
     const credential = credentials[0];
     if (credential === undefined) {
       return null;
     }
     const client = readClientData(input.clientDataJSON);
-    if (client.type !== "webauthn.get" || !originMatches(client.origin, input.rpId)) {
+    if (
+      client.type !== "webauthn.get" ||
+      !originMatches(client.origin, input.rpId, input.origins)
+    ) {
       return null;
     }
     const challenge = decodeBase64Url(client.challenge);
@@ -532,8 +558,8 @@ export async function finishPasskeyAuthentication(
   }
 }
 
-function originMatches(origin: string, rpId: string): boolean {
-  return origin === `https://${rpId}`;
+function originMatches(origin: string, rpId: string, origins?: readonly string[]): boolean {
+  return origins === undefined ? origin === `https://${rpId}` : origins.includes(origin);
 }
 
 function signCountAccepted(stored: number, next: number): boolean {

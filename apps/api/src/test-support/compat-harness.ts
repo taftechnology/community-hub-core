@@ -109,6 +109,8 @@ export function createCompatHarness(libs: CompatLibs) {
         deleted.push(message);
         return Promise.resolve();
       },
+      sendPasskeyAdded: () => Promise.resolve(),
+      sendPasskeyReset: () => Promise.resolve(),
     },
     now: () => new Date(),
     apiHostname: "au.api.example.test",

@@ -47,6 +47,8 @@ export type SecondFactorEvent =
   | "totp_removed"
   | "passkey_enrolled"
   | "passkey_removed"
+  | "member_passkey_added"
+  | "member_passkey_reset"
   | "backup_codes_generated"
   | "backup_code_used"
   | "verify_failed"

@@ -18,7 +18,7 @@ const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12
 const ACCESS_MS = 15 * 60 * 1000;
 const REFRESH_MS = 30 * 24 * 60 * 60 * 1000;
 // A member session lasts 30 days from sign-in and never refreshes (ADR 0039).
-const MEMBER_MS = 30 * 24 * 60 * 60 * 1000;
+export const MEMBER_SESSION_MS = 30 * 24 * 60 * 60 * 1000;
 
 export type SessionKind =
   "tenant" | "operator" | "enrolment" | "second_factor" | "support" | "member";
@@ -107,7 +107,7 @@ export function computeSessionExpiries(input: {
   } else if (kind === "member") {
     // A member session never refreshes: both expiries are the one 30-day lifetime, with no
     // absolute expiry, so `sessions_absolute_expiry` is unchanged.
-    accessExpiresAt = new Date(input.now.getTime() + MEMBER_MS);
+    accessExpiresAt = new Date(input.now.getTime() + MEMBER_SESSION_MS);
     refreshExpiresAt = accessExpiresAt;
   } else if (kind === "enrolment" || kind === "second_factor") {
     accessExpiresAt = new Date(input.now.getTime() + ACCESS_MS);
