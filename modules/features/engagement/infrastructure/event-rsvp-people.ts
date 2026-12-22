@@ -19,7 +19,7 @@ export interface EventRsvpActivityInput {
   readonly personId: string;
   readonly eventId: string;
   readonly action: "added" | "removed" | "changed";
-  readonly source: "staff" | "public" | "member";
+  readonly source: "staff" | "public" | "member" | "app_guest";
   /** The staff user, or null for a public or member RSVP. */
   readonly actorUserId: string | null;
   readonly now: Date;

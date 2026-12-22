@@ -521,6 +521,7 @@ resource "aws_ecs_task_definition" "this" {
         var.billing_secret_arn == null ? [] : [{ name = "BILLING_SECRET_ARN", value = var.billing_secret_arn }],
         var.giving_secret_arn == null ? [] : [{ name = "GIVING_SECRET_ARN", value = var.giving_secret_arn }],
         var.proof_inbox_domain == null ? [] : [{ name = "PROOF_INBOX_DOMAIN", value = var.proof_inbox_domain }],
+        var.turnstile_site_key == null ? [] : [{ name = "TURNSTILE_SITE_KEY", value = var.turnstile_site_key }],
       )
       secrets = concat(
         [

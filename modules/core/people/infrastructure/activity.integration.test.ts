@@ -369,7 +369,7 @@ describe("recordPersonActivity", () => {
     });
   });
 
-  it("pin 37b: event_rsvp accepts the changed action and the member source", async () => {
+  it("pin 37b: event_rsvp accepts the changed action and the member and app guest sources", async () => {
     const scope = await newScope();
     await inScope(scope, async (tx) => {
       const household = await createHousehold(tx, kms, KEY_ARN, {
@@ -383,6 +383,7 @@ describe("recordPersonActivity", () => {
         { eventId, action: "added", source: "member" },
         { eventId, action: "changed", source: "member" },
         { eventId, action: "removed", source: "member" },
+        { eventId, action: "added", source: "app_guest" },
       ] as const;
       for (const [index, detail] of lines.entries()) {
         const written = await recordPersonActivity(tx, {

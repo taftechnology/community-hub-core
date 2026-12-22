@@ -75,6 +75,13 @@ export type ServiceEnv = {
    * answers 503 and takes no gift (it never skips the check).
    */
   TURNSTILE_SECRET?: string;
+  /**
+   * Cloudflare Turnstile's site key, for the page the app opens to run the check. It is a public
+   * value (it is in every page that shows the widget), so it is a plain environment variable and
+   * not a secret. Only letters, digits, `_` and `-`, at most 64. Without it the check page and the
+   * app's guest RSVP answer 503 (the feature is off), and nothing else changes.
+   */
+  TURNSTILE_SITE_KEY?: string;
   ADMIN_ORIGIN?: string;
   OPS_STATIC_DIR?: string;
   /** Staging only: the domain whose mail the proof harness reads. */
@@ -144,6 +151,7 @@ export function decodePublicRateLimitKey(value: string | undefined): Uint8Array 
   return decoded.length >= PUBLIC_RATE_LIMIT_KEY_MIN_BYTES ? new Uint8Array(decoded) : undefined;
 }
 
+const TURNSTILE_SITE_KEY = /^[A-Za-z0-9_-]{1,64}$/;
 const PROOF_INBOX_DOMAIN = /^inbox\.[a-z0-9-]+(\.[a-z0-9-]+)+$/;
 
 /** True for a value the service accepts as `PROOF_INBOX_DOMAIN` (staging only, enforced elsewhere). */
@@ -276,6 +284,10 @@ export function readServiceEnv(
   }
 
   const turnstileSecret = text(source, "TURNSTILE_SECRET");
+  const turnstileSiteKey = text(source, "TURNSTILE_SITE_KEY");
+  if (turnstileSiteKey !== undefined && !TURNSTILE_SITE_KEY.test(turnstileSiteKey)) {
+    return { ok: false };
+  }
 
   const proofInboxDomain = text(source, "PROOF_INBOX_DOMAIN");
   if (proofInboxDomain !== undefined) {
@@ -401,6 +413,10 @@ export function readServiceEnv(
 
   if (turnstileSecret !== undefined) {
     env.TURNSTILE_SECRET = turnstileSecret;
+  }
+
+  if (turnstileSiteKey !== undefined) {
+    env.TURNSTILE_SITE_KEY = turnstileSiteKey;
   }
 
   const opsStaticDir = text(source, "OPS_STATIC_DIR");

@@ -152,7 +152,7 @@ const REQUEST_FIELD_OF_KEY = new Map<string, PublicRsvpFieldName>([
   ["under_18", "under_18"],
 ]);
 
-function invalidFieldsOf(error: FormsError): PublicRsvpFieldName[] {
+export function invalidFieldsOf(error: FormsError): PublicRsvpFieldName[] {
   const named = new Set<PublicRsvpFieldName>();
   for (const key of error.fields) {
     const field = REQUEST_FIELD_OF_KEY.get(key);
@@ -217,7 +217,7 @@ class Repeated extends Error {
   }
 }
 
-function errorClassOf(error: unknown): string {
+export function errorClassOf(error: unknown): string {
   if (typeof error === "object" && error !== null && "constructor" in error) {
     const name = (error as { constructor?: { name?: unknown } }).constructor?.name;
     if (typeof name === "string" && name.length > 0) {
@@ -227,25 +227,55 @@ function errorClassOf(error: unknown): string {
   return typeof error;
 }
 
-export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
-  /** One clock read per request: the whole target step, `find` included, judges one instant. */
-  const targetDepsAt = (at: Date) => ({
-    checkout: deps.checkout,
-    now: () => at,
-    ...(deps.guardLog === undefined ? {} : { guardLog: deps.guardLog }),
-    ...(deps.tracer === undefined ? {} : { tracer: deps.tracer }),
-  });
+/** What the shared write needs. Both the website route and the app's guest RSVP build it. */
+export type PublicRsvpWriterDeps = Pick<
+  EventsPublicDeps,
+  | "checkout"
+  | "ports"
+  | "sealer"
+  | "people"
+  | "kms"
+  | "keyArn"
+  | "limits"
+  | "validateAnswers"
+  | "log"
+> & {
+  readonly hooks?: Omit<EventsPublicHooks, "afterTarget">;
+};
 
-  function finish(response: Response): Response {
-    // The pattern, never the path or the body: no id, name, address or token reaches a log.
-    deps.log("request", {
-      path: PUBLIC_EVENT_RSVP,
-      status: response.status,
-      requestId: getRequestContext().requestId,
-    });
-    return response;
-  }
+/** What a caller gives the write: names and values, never the website's body or an answer. */
+export type PublicRsvpInput = {
+  readonly scope: { readonly orgId: string; readonly communityId: string };
+  readonly eventId: string;
+  readonly name: string;
+  readonly email: string;
+  readonly phone?: string | undefined;
+  readonly status: PublicEventRsvpRequest["status"];
+  readonly under18: boolean;
+  /** Where the RSVP came from: the website, or a guest in the app. */
+  readonly source: "public" | "app_guest";
+  readonly at: Date;
+  readonly directory: boolean;
+};
 
+/**
+ * How the write ended. It never carries an HTTP answer: each route turns an outcome into its own.
+ * `done` is the same for a new RSVP, a repeat, a child's enquiry and a visitor with no link.
+ */
+export type PublicRsvpOutcome =
+  | { readonly kind: "done" }
+  | { readonly kind: "full" }
+  | { readonly kind: "ceiling" }
+  | { readonly kind: "not_found" };
+
+/**
+ * The public RSVP write, shared by the website route and the app's guest RSVP. It opens the
+ * community's transaction itself and returns an outcome. A failure of the key service or the
+ * database, and a refused answer check, are thrown for the caller to answer in its own words.
+ */
+export function createPublicRsvpWriter(
+  deps: PublicRsvpWriterDeps,
+): (input: PublicRsvpInput) => Promise<PublicRsvpOutcome> {
   /**
    * The write, in one transaction with the event row locked. The order is the same for every
    * caller: key session (before the lock), the event under the lock, room, the daily ceiling, then
@@ -254,14 +284,9 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
   async function write(
     tx: AppTransaction,
     ports: EventsPublicPorts,
-    input: {
-      readonly scope: { orgId: string; communityId: string };
-      readonly body: PublicEventRsvpRequest;
-      readonly at: Date;
-      readonly directory: boolean;
-    },
+    input: PublicRsvpInput,
   ): Promise<void> {
-    const { scope, body, at, directory } = input;
+    const { scope, at, directory } = input;
     const hooks = deps.hooks;
     const rsvpLimit = deps.limits?.rsvpLimit ?? RSVP_LIMIT;
     const dailyCeiling = deps.limits?.dailyCeiling ?? PUBLIC_RSVP_DAILY_CEILING;
@@ -270,7 +295,7 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
     // keys are derived in `createPerson`); a known contact makes none.
     const session = await deps.sealer.openOrCreate(tx);
     const event = await readOpenEventIn(tx, scope, {
-      eventId: body.event,
+      eventId: input.eventId,
       now: at,
       timeZone: DEFAULT_TIME_ZONE,
       forUpdate: true,
@@ -279,7 +304,7 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
       throw new Refusal("not_found");
     }
     // Room first, for every caller, before anything personal is looked at.
-    if (!(await publicRsvpHasRoomIn(tx, scope, { event, status: body.status, rsvpLimit }))) {
+    if (!(await publicRsvpHasRoomIn(tx, scope, { event, status: input.status, rsvpLimit }))) {
       throw new Refusal("full");
     }
     const since = new Date(at.getTime() - DAY_MS);
@@ -288,17 +313,17 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
       throw new Refusal("ceiling");
     }
     const answers: Record<string, unknown> = {
-      [EVENT_RSVP_FIELD_KEYS.name]: body.name,
-      [EVENT_RSVP_FIELD_KEYS.email]: body.email,
-      ...(body.phone === undefined ? {} : { [EVENT_RSVP_FIELD_KEYS.phone]: body.phone }),
-      [EVENT_RSVP_FIELD_KEYS.status]: body.status,
+      [EVENT_RSVP_FIELD_KEYS.name]: input.name,
+      [EVENT_RSVP_FIELD_KEYS.email]: input.email,
+      ...(input.phone === undefined ? {} : { [EVENT_RSVP_FIELD_KEYS.phone]: input.phone }),
+      [EVENT_RSVP_FIELD_KEYS.status]: input.status,
       [EVENT_RSVP_FIELD_KEYS.eventId]: event.id,
       [EVENT_RSVP_FIELD_KEYS.eventTitle]: titleSnapshot(event.title),
       [EVENT_RSVP_FIELD_KEYS.eventDate]: event.startDate,
     };
     const checked = (deps.validateAnswers ?? validateSubmission)(
       EVENT_RSVP_DEFINITION,
-      { under18: body.under_18, answers },
+      { under18: input.under18, answers },
       at,
     );
     const phone =
@@ -393,8 +418,8 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
         };
         const added = await addPublicRsvpIn(sp, scope, {
           event,
-          source: "public",
-          status: body.status,
+          source: input.source,
+          status: input.status,
           rsvpLimit,
           now: at,
           people: deps.people,
@@ -435,6 +460,44 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
         throw error;
       }
     }
+  }
+
+  return async (input) => {
+    try {
+      await deps.checkout("app", (sql) =>
+        withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], input.scope, (tx) =>
+          write(tx, deps.ports(sql), input),
+        ),
+      );
+      return { kind: "done" };
+    } catch (error) {
+      if (error instanceof Refusal) {
+        return { kind: error.kind };
+      }
+      throw error;
+    }
+  };
+}
+
+export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
+  const writeRsvp = createPublicRsvpWriter(deps);
+
+  /** One clock read per request: the whole target step, `find` included, judges one instant. */
+  const targetDepsAt = (at: Date) => ({
+    checkout: deps.checkout,
+    now: () => at,
+    ...(deps.guardLog === undefined ? {} : { guardLog: deps.guardLog }),
+    ...(deps.tracer === undefined ? {} : { tracer: deps.tracer }),
+  });
+
+  function finish(response: Response): Response {
+    // The pattern, never the path or the body: no id, name, address or token reaches a log.
+    deps.log("request", {
+      path: PUBLIC_EVENT_RSVP,
+      status: response.status,
+      requestId: getRequestContext().requestId,
+    });
+    return response;
   }
 
   const submit: GateRoute["handle"] = async (request) => {
@@ -531,24 +594,32 @@ export function eventsPublicRoutes(deps: EventsPublicDeps): GateRoute[] {
           scope,
           DIRECTORY_ENTITLEMENT,
         );
-        await deps.checkout("app", (sql) =>
-          withAppTransaction(sql as Parameters<typeof withAppTransaction>[0], scope, (tx) =>
-            write(tx, deps.ports(sql), { scope, body, at, directory }),
-          ),
-        );
-        // One constant body: a new RSVP, a repeat, a child's enquiry and a visitor with no link.
-        return done(jsonAnswer(200, { ok: true }, cors));
-      } catch (error) {
-        if (error instanceof Refusal) {
-          if (error.kind === "not_found") {
+        const outcome = await writeRsvp({
+          scope,
+          eventId: body.event,
+          name: body.name,
+          email: body.email,
+          phone: body.phone,
+          status: body.status,
+          under18: body.under_18,
+          source: "public",
+          at,
+          directory,
+        });
+        switch (outcome.kind) {
+          case "not_found":
             return done(notFound());
-          }
-          return done(
-            error.kind === "full"
-              ? jsonAnswer(409, { error: "event_full", message: EVENT_FULL_MESSAGE }, cors)
-              : jsonAnswer(503, { error: "unavailable" }, cors),
-          );
+          case "full":
+            return done(
+              jsonAnswer(409, { error: "event_full", message: EVENT_FULL_MESSAGE }, cors),
+            );
+          case "ceiling":
+            return done(jsonAnswer(503, { error: "unavailable" }, cors));
+          default:
+            // One constant body: a new RSVP, a repeat, a child's enquiry and a visitor with no link.
+            return done(jsonAnswer(200, { ok: true }, cors));
         }
+      } catch (error) {
         if (error instanceof FormsError && error.code === "invalid_answers") {
           return done(jsonAnswer(400, { error: "invalid", fields: invalidFieldsOf(error) }, cors));
         }

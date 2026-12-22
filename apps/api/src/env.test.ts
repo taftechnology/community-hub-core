@@ -640,6 +640,56 @@ describe("readServiceEnv", () => {
     });
   });
 
+  describe("TURNSTILE_SITE_KEY", () => {
+    it("is read when set, and is a public value, not a secret", () => {
+      const read = readServiceEnv(
+        { ...complete(), TURNSTILE_SITE_KEY: "1x00000000000000000000AA" },
+        pem,
+      );
+      expect(read.ok).toBe(true);
+      if (read.ok) {
+        expect(read.env.TURNSTILE_SITE_KEY).toBe("1x00000000000000000000AA");
+      }
+    });
+
+    it("is left undefined when unset or empty", () => {
+      for (const value of [undefined, ""]) {
+        const read = readServiceEnv(
+          value === undefined ? complete() : { ...complete(), TURNSTILE_SITE_KEY: value },
+          pem,
+        );
+        expect(read.ok).toBe(true);
+        if (read.ok) {
+          expect("TURNSTILE_SITE_KEY" in read.env).toBe(false);
+        }
+      }
+    });
+
+    it("accepts letters, digits, underscore and hyphen up to 64 characters", () => {
+      for (const value of ["a", "0x4AAAAAAA_b-c", "k".repeat(64)]) {
+        const read = readServiceEnv({ ...complete(), TURNSTILE_SITE_KEY: value }, pem);
+        expect(read.ok, value).toBe(true);
+      }
+    });
+
+    it("is refused at start-up with any other character, or over 64 characters", () => {
+      for (const value of [
+        "bad key<script>",
+        "key with space",
+        "   ",
+        "key.dot",
+        "key/slash",
+        "key'quote",
+        'key"quote',
+        "k".repeat(65),
+      ]) {
+        expect(readServiceEnv({ ...complete(), TURNSTILE_SITE_KEY: value }, pem), value).toEqual({
+          ok: false,
+        });
+      }
+    });
+  });
+
   describe("PROOF_INBOX_DOMAIN", () => {
     const domain = "inbox.staging.example.test";
 

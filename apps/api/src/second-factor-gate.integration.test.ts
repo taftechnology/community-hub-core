@@ -267,6 +267,11 @@ const PUBLIC_ROUTES = new Set<string>([
   "POST /api/v1/mobile-app/family-members/add",
   "DELETE /api/mobile-app/family-members/{id}",
   "DELETE /api/v1/mobile-app/family-members/{id}",
+  // The guest RSVP and its check page: no sign-in, a Turnstile check instead (spec 2026-12-22-mobile-guest-rsvp).
+  "GET /api/mobile-app/guest-check",
+  "GET /api/v1/mobile-app/guest-check",
+  "POST /api/mobile-app/events/{id}/guest-rsvp",
+  "POST /api/v1/mobile-app/events/{id}/guest-rsvp",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([
