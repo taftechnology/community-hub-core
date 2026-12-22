@@ -273,6 +273,70 @@ describe("FormBuilder", () => {
     });
   });
 
+  describe("duplicate remaps rules (FU-21 fix)", () => {
+    it("FU-21 duplicating a section remaps a rule inside it to the copy's own source; a rule to a source outside stays", async () => {
+      const COLOUR = "00000000-0000-4000-8000-0000000000e1";
+      const SEC = "00000000-0000-4000-8000-0000000000e2";
+      const CONSENT = "00000000-0000-4000-8000-0000000000e3";
+      const NOTE = "00000000-0000-4000-8000-0000000000e4";
+      const OUTSIDE_NOTE = "00000000-0000-4000-8000-0000000000e5";
+      const plain = { required: false, width: "full", classification: "confidential" };
+      const { api } = await openEdit({
+        fields: [
+          {
+            key: COLOUR,
+            type: "dropdown",
+            label: "Colour",
+            ...plain,
+            options: [{ value: "red", label: "Red" }],
+          },
+          {
+            key: SEC,
+            type: "section",
+            label: "Terms",
+            layout: { columns: 1 },
+            fields: [
+              { key: CONSENT, type: "consent", label: "Agree", ...plain },
+              {
+                key: NOTE,
+                type: "text",
+                label: "Note",
+                ...plain,
+                visibleWhen: { field: CONSENT, operator: "equals", values: ["yes"] },
+              },
+              {
+                key: OUTSIDE_NOTE,
+                type: "text",
+                label: "Colour note",
+                ...plain,
+                visibleWhen: { field: COLOUR, operator: "equals", values: ["red"] },
+              },
+            ],
+          },
+        ],
+        confirmationMessage: "Thank you.",
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Edit Terms" }));
+      fireEvent.click(screen.getByRole("button", { name: "Duplicate field" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+      await waitFor(() => expect(api.bodies(SAVE_DRAFT)).toHaveLength(1));
+      const sent = lastBody(api, SAVE_DRAFT).definition as {
+        fields: { key: string; fields: { key: string; visibleWhen?: { field: string } }[] }[];
+      };
+      const copy = sent.fields[2]!;
+      expect(copy.key).not.toBe(SEC);
+      const [consent, note, colourNote] = copy.fields as [
+        { key: string },
+        { visibleWhen?: { field: string } },
+        { visibleWhen?: { field: string } },
+      ];
+      expect(consent.key).not.toBe(CONSENT);
+      expect(note.visibleWhen?.field).toBe(consent.key);
+      expect(colourNote.visibleWhen?.field).toBe(COLOUR);
+      expect(sent.fields[1]!.fields[1]!.visibleWhen?.field).toBe(CONSENT);
+    });
+  });
+
   describe("date kind (pin 107)", () => {
     it("pin 107: a new date field has no kind and Save draft shows the server's refusal against that field", async () => {
       const refusal = vi.fn((body: Record<string, unknown>) => {
@@ -505,6 +569,38 @@ describe("FormBuilder", () => {
         expect(within(preview).getAllByText(`Q ${type}`).length).toBeGreaterThan(0);
       }
       expect(preview.querySelectorAll("input, select, textarea").length).toBeGreaterThan(5);
+    });
+
+    it("FU-21 a required consent and an option-less checkbox show the required mark and their help line in the preview", async () => {
+      await openEdit({
+        fields: [
+          {
+            key: "00000000-0000-4000-8000-0000000000e6",
+            type: "consent",
+            label: "Agree to terms",
+            required: true,
+            help: "Tick to agree.",
+            width: "full",
+            classification: "confidential",
+          },
+          {
+            key: "00000000-0000-4000-8000-0000000000e7",
+            type: "checkbox",
+            label: "Subscribe",
+            required: true,
+            help: "Yes or no.",
+            width: "full",
+            classification: "confidential",
+            options: [],
+          },
+        ],
+        confirmationMessage: "Thank you.",
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+      const preview = screen.getByRole("region", { name: "Preview" });
+      expect(within(preview).queryAllByText("Tick to agree.")).toHaveLength(1);
+      expect(within(preview).queryAllByText("Yes or no.")).toHaveLength(1);
+      expect(within(preview).queryAllByText("*")).toHaveLength(2);
     });
   });
 
@@ -776,6 +872,221 @@ describe("FormBuilder", () => {
         ...(screen.getByLabelText("Show this only when") as HTMLSelectElement).options,
       ];
       expect(later.map((option) => option.textContent)).toEqual(["Always shown"]);
+    });
+
+    const SECTION_K = "00000000-0000-4000-8000-0000000000f4";
+    const orderIn = (list: HTMLElement) =>
+      within(list)
+        .getAllByRole("listitem")
+        .map((item) => item.querySelector("span")?.firstChild?.textContent);
+
+    it("FU-20 inside a section, a move that puts a dependant above its source is refused with the message, and the order does not change", async () => {
+      await openEdit({
+        fields: [
+          {
+            key: SECTION_K,
+            type: "section",
+            label: "Group",
+            layout: { columns: 1 },
+            fields: [ruled.fields[0]!, ruled.fields[1]!],
+          },
+        ],
+        confirmationMessage: "Thank you.",
+      });
+      const inside = screen.getByRole("list", { name: "Fields in Group" });
+      expect(orderIn(inside)).toEqual(["Colour", "Note"]);
+      fireEvent.click(screen.getByRole("button", { name: "Move up, Note" }));
+      expect(orderIn(screen.getByRole("list", { name: "Fields in Group" }))).toEqual([
+        "Colour",
+        "Note",
+      ]);
+      expect(
+        screen.getByRole("link", { name: /Note: "Note" is shown only when "Colour" is answered/ }),
+      ).toBeTruthy();
+    });
+
+    it("FU-21 a section with a title and a rule keeps its rule in the saved request body", async () => {
+      const { api } = await openEdit({
+        fields: [
+          ruled.fields[0]!,
+          {
+            key: SECTION_K,
+            type: "section",
+            label: "Group",
+            layout: { columns: 1 },
+            visibleWhen: { field: COLOUR_K, operator: "equals", values: ["red"] },
+            fields: [ruled.fields[1]!],
+          },
+        ],
+        confirmationMessage: "Thank you.",
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+      await waitFor(() => expect(api.bodies(SAVE_DRAFT)).toHaveLength(1));
+      const sent = lastBody(api, SAVE_DRAFT).definition as { fields: unknown[] };
+      expect(sent.fields[1]).toMatchObject({
+        key: SECTION_K,
+        type: "section",
+        label: "Group",
+        visibleWhen: { field: COLOUR_K, operator: "equals", values: ["red"] },
+      });
+    });
+
+    it("FU-20 a refusal leaves the summary once a later move succeeds", async () => {
+      await openEdit(ruled);
+      fireEvent.click(screen.getByRole("button", { name: "Move up, Note" }));
+      expect(
+        screen.getByRole("link", { name: /Note: "Note" is shown only when "Colour" is answered/ }),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Move up, Shape" }));
+      expect(orderOf()).toEqual(["Colour", "Shape", "Note"]);
+      expect(screen.queryByText("There is a problem")).toBeNull();
+      expect(screen.queryByRole("link", { name: /is shown only when/ })).toBeNull();
+    });
+
+    it("FU-20 a refusal to delete leaves the summary once a later delete succeeds", async () => {
+      await openEdit(ruled);
+      fireEvent.click(screen.getByRole("button", { name: "Edit Colour" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete field" }));
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name: "Delete field" }),
+      );
+      expect(
+        screen.getByRole("link", { name: /Remove its rule before deleting "Colour"/ }),
+      ).toBeTruthy();
+      fireEvent.click(screen.getByRole("button", { name: "Edit Shape" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete field" }));
+      fireEvent.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name: "Delete field" }),
+      );
+      expect(orderOf()).toEqual(["Colour", "Note"]);
+      expect(screen.queryByText("There is a problem")).toBeNull();
+    });
+
+    const answerKinds = {
+      fields: [
+        {
+          key: "00000000-0000-4000-8000-0000000000e8",
+          type: "radio",
+          label: "Pick one",
+          required: false,
+          width: "full",
+          classification: "confidential",
+          options: [
+            { value: "a", label: "Alpha" },
+            { value: "b", label: "Beta" },
+          ],
+        },
+        {
+          key: "00000000-0000-4000-8000-0000000000e9",
+          type: "checkbox",
+          label: "Pick many",
+          required: false,
+          width: "full",
+          classification: "confidential",
+          options: [{ value: "x", label: "Ex" }],
+        },
+        {
+          key: "00000000-0000-4000-8000-0000000000ea",
+          type: "consent",
+          label: "Agree",
+          required: false,
+          width: "full",
+          classification: "confidential",
+        },
+        {
+          key: "00000000-0000-4000-8000-0000000000eb",
+          type: "checkbox",
+          label: "Yes or no",
+          required: false,
+          width: "full",
+          classification: "confidential",
+          options: [],
+        },
+      ],
+      confirmationMessage: "Thank you.",
+    };
+
+    it("FU-21 the preview's radio, checkbox and consent answers are at least the touch height", async () => {
+      await openEdit(answerKinds);
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+      const preview = screen.getByRole("region", { name: "Preview" });
+      const answers = [
+        ...preview.querySelectorAll<HTMLInputElement>("input[type=radio], input[type=checkbox]"),
+      ];
+      expect(answers).toHaveLength(5);
+      for (const input of answers) {
+        expect(input.closest("label")?.className, input.value).toContain(
+          "touch:min-h-(--ch-size-touch)",
+        );
+      }
+    });
+
+    it("FU-21 the preview's answers have no axe violation, in light and dark", async () => {
+      await openEdit(answerKinds);
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+      for (const theme of ["light", "dark"]) {
+        document.documentElement.dataset.theme = theme;
+        const result = await axe.run(document.body, pageRules);
+        expect(result.violations, theme).toEqual([]);
+      }
+      await settle();
+    }, 60_000);
+
+    it("FU-21 keyboard: Tab reaches the rule panel's controls in order, then the preview's source inputs in order; Space toggles a checkbox and Enter on Preview switches the view", async () => {
+      const AGREE = "00000000-0000-4000-8000-0000000000ec";
+      const INTEREST = "00000000-0000-4000-8000-0000000000ed";
+      const plain2 = { required: false, width: "full", classification: "confidential" };
+      await openEdit({
+        fields: [
+          ruled.fields[0]!,
+          { key: AGREE, type: "consent", label: "Agree", ...plain2 },
+          {
+            key: INTEREST,
+            type: "checkbox",
+            label: "Interests",
+            ...plain2,
+            options: [
+              { value: "music", label: "Music" },
+              { value: "sport", label: "Sport" },
+            ],
+          },
+          ruled.fields[1]!,
+        ],
+        confirmationMessage: "Thank you.",
+      });
+      const stops = () =>
+        [...document.querySelectorAll<HTMLElement>("input, select, textarea, button")].filter(
+          (el) => !(el as HTMLButtonElement | HTMLInputElement).disabled,
+        );
+      fireEvent.click(screen.getByRole("button", { name: "Edit Note" }));
+      const ruleSource = screen.getByLabelText("Show this only when");
+      const red = screen.getByRole("checkbox", { name: "Red" });
+      const blue = screen.getByRole("checkbox", { name: "Blue" }) as HTMLInputElement;
+      const panel = stops();
+      expect(panel.indexOf(ruleSource)).toBeGreaterThanOrEqual(0);
+      expect(panel.indexOf(ruleSource)).toBeLessThan(panel.indexOf(red));
+      expect(panel.indexOf(red)).toBeLessThan(panel.indexOf(blue));
+      fireEvent.click(blue);
+      expect(blue.checked).toBe(true);
+
+      fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+      const preview = screen.getByRole("region", { name: "Preview" });
+      const sources = [
+        within(preview).getByLabelText("Colour"),
+        within(preview).getByRole("checkbox", { name: "Agree" }),
+        within(preview).getByRole("checkbox", { name: "Music" }),
+        within(preview).getByRole("checkbox", { name: "Sport" }),
+      ];
+      const inPreview = stops().filter((el) => preview.contains(el));
+      expect(inPreview).toHaveLength(sources.length);
+      sources.forEach((source, index) => {
+        expect(inPreview[index]).toBe(source);
+      });
+      const agree = sources[1] as HTMLInputElement;
+      fireEvent.click(agree);
+      expect(agree.checked).toBe(true);
+      fireEvent.click(screen.getByRole("button", { name: "Back to editing" }));
+      expect(screen.queryByRole("region", { name: "Preview" })).toBeNull();
     });
 
     it("the canvas marks a field with a rule as Conditional", async () => {

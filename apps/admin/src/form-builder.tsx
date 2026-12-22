@@ -98,12 +98,17 @@ export interface FormBuilderProps {
 
 type Fields = readonly BuilderField[];
 
-/** A copy of a field, and of everything inside it, with new keys. */
-function cloneField(field: BuilderField, top: boolean): BuilderField {
+/**
+ * A copy of a field, and of everything inside it, with new keys. `keys` collects old key -> new key
+ * for each field copied, so the rules can be pointed at the copies (see remapRules).
+ */
+function cloneField(field: BuilderField, top: boolean, keys: Map<string, string>): BuilderField {
   const label = top ? `${field.label} copy`.slice(0, FORM_LIMITS.label) : field.label;
+  const key = newKey();
+  keys.set(field.key, key);
   return {
     ...field,
-    key: newKey(),
+    key,
     label,
     options: field.options.map((option) => ({ ...option, id: newKey() })),
     columns: field.columns.map((column): BuilderColumn => ({
@@ -111,7 +116,23 @@ function cloneField(field: BuilderField, top: boolean): BuilderField {
       key: newKey(),
       options: column.options.map((option) => ({ ...option, id: newKey() })),
     })),
-    fields: field.fields.map((inner) => cloneField(inner, false)),
+    fields: field.fields.map((inner) => cloneField(inner, false, keys)),
+  };
+}
+
+/**
+ * Points a rule at the copy of its source when the source was copied too. A rule whose source is
+ * outside the copied subtree keeps that source.
+ */
+function remapRules(field: BuilderField, keys: ReadonlyMap<string, string>): BuilderField {
+  const rule = field.visibleWhen;
+  const copied = rule === undefined ? undefined : keys.get(rule.field);
+  return {
+    ...field,
+    ...(rule !== undefined && copied !== undefined
+      ? { visibleWhen: { ...rule, field: copied } }
+      : {}),
+    fields: field.fields.map((inner) => remapRules(inner, keys)),
   };
 }
 
@@ -356,6 +377,13 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     setErrorStamp((stamp) => stamp + 1);
   }
 
+  /** Takes the show-when refusals off the summary: a move or delete that went through has answered them. */
+  function clearRefusals() {
+    setFieldErrors((current) =>
+      Object.fromEntries(Object.entries(current).filter(([, error]) => error.code !== "rule")),
+    );
+  }
+
   /** Applies a whole new definition, unless a show-when rule would break. */
   function changeChecked(
     next: readonly BuilderField[],
@@ -366,6 +394,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       refuse(refusals);
       return;
     }
+    clearRefusals();
     changeDefinition(next);
   }
 
@@ -403,7 +432,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     if (selected === null) {
       return;
     }
-    const copy = cloneField(selected, true);
+    const keys = new Map<string, string>();
+    const copy = remapRules(cloneField(selected, true, keys), keys);
     changeDefinition(insertAfter(fields, selected.key, copy));
     setSelectedKey(copy.key);
   }
@@ -419,6 +449,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       refuse(refusals);
       return;
     }
+    clearRefusals();
     changeDefinition(after);
     if (selectedKey === deleteKey) {
       setSelectedKey(null);
@@ -560,17 +591,6 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       return;
     }
     onLeave();
-  }
-
-  /** The earlier fields the rule may name, and the one it names now even if it is no longer allowed. */
-  function sourceChoices(field: BuilderField): BuilderField[] {
-    const choices = sourcesFor(fields, field.key);
-    const named = field.visibleWhen?.field;
-    const current =
-      named === undefined ? undefined : everyField(fields).find((item) => item.key === named);
-    return current !== undefined && !choices.some((item) => item.key === current.key)
-      ? [...choices, current]
-      : choices;
   }
 
   const errorList = Object.entries(fieldErrors);
@@ -837,7 +857,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
               field={selected}
               usedMappings={usedBy(fields, selected.key)}
               errors={errorsByKey}
-              sources={sourceChoices(selected)}
+              sources={sourcesFor(fields, selected.key)}
               onChange={changeField}
               onDuplicate={duplicateSelected}
               onDelete={() => {

@@ -11,6 +11,9 @@ const SRC = path.dirname(fileURLToPath(import.meta.url));
 const SELF = path.basename(fileURLToPath(import.meta.url));
 const PREVIEW = "form-preview.tsx";
 const ALLOWED_OPERATOR_FILES = new Set(["forms-api.ts", "rule-labels.ts"]);
+// The only files that may name RULE_OPERATORS: the contract types, the labels, and the rule checks
+// (ruleOperatorFor). Any other file that reads it is a second place that decides a rule's operator.
+const OPERATOR_CONSUMERS = new Set(["forms-api.ts", "rule-labels.ts", "form-rules.ts"]);
 const VISIBILITY = "@community-hub/forms/visibility";
 
 function sourceFiles(dir: string): string[] {
@@ -57,6 +60,25 @@ describe("the admin imports one evaluator (pin 19)", () => {
           file: path.relative(SRC, file),
           literal: m[0],
         })),
+      );
+    expect(hits).toEqual([]);
+  });
+
+  it("FU-19 RULE_OPERATORS is read only in the files that hold the contract types, the labels and the rule checks", () => {
+    const hits = sourceFiles(SRC)
+      .filter((file) => !isTest(file) && !OPERATOR_CONSUMERS.has(path.basename(file)))
+      .filter((file) => /\bRULE_OPERATORS\b/.test(read(file)))
+      .map((file) => path.relative(SRC, file));
+    expect(hits).toEqual([]);
+  });
+
+  it("FU-19 no non-test source in apps/admin/src names the forms module by a path into modules/features/forms", () => {
+    const hits = sourceFiles(SRC)
+      .filter((file) => !isTest(file) && path.basename(file) !== SELF)
+      .flatMap((file) =>
+        [...read(file).matchAll(/["'`]([^"'`\n]*modules\/features\/forms[^"'`\n]*)["'`]/g)].map(
+          (m) => ({ file: path.relative(SRC, file), specifier: m[1]! }),
+        ),
       );
     expect(hits).toEqual([]);
   });

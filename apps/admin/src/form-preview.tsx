@@ -1,4 +1,4 @@
-import { Field, Input, Select, Textarea } from "@community-hub/ui";
+import { Checkbox, Field, Input, Select, Textarea } from "@community-hub/ui";
 import { visibleKeys } from "@community-hub/forms/visibility";
 import { useMemo } from "react";
 
@@ -40,19 +40,30 @@ interface PreviewFieldProps {
   readonly onAnswer: (key: string, value: unknown) => void;
 }
 
-/** A consent, or a checkbox with no options: one yes or no. */
+/** A consent, or a checkbox with no options: one yes or no. Carries the required mark and the help line. */
 function YesNo({ field, answers, onAnswer }: Omit<PreviewFieldProps, "visible">) {
+  const helpId = `${previewId(field.key)}-help`;
   return (
-    <label className="flex items-center gap-2 text-sm">
-      <input
-        type="checkbox"
+    <div className="grid gap-1">
+      <Checkbox
+        label={
+          <>
+            {labelOf(field)}
+            {field.required ? <span aria-hidden="true"> *</span> : null}
+          </>
+        }
+        aria-describedby={field.help === "" ? undefined : helpId}
         checked={answers[field.key] === true}
         onChange={(event) => {
           onAnswer(field.key, event.target.checked);
         }}
       />
-      <span>{labelOf(field)}</span>
-    </label>
+      {field.help === "" ? null : (
+        <p id={helpId} className="m-0 text-sm text-muted-foreground">
+          {field.help}
+        </p>
+      )}
+    </div>
   );
 }
 
@@ -142,7 +153,10 @@ function PreviewField({ field, visible, answers, onAnswer }: PreviewFieldProps) 
           <legend className="font-semibold">{label}</legend>
           {helpLine}
           {field.options.map((option) => (
-            <label key={option.id} className="flex items-center gap-2 text-sm">
+            <label
+              key={option.id}
+              className="flex items-center gap-2 text-sm touch:min-h-(--ch-size-touch)"
+            >
               <input
                 type="radio"
                 name={id}
@@ -166,22 +180,21 @@ function PreviewField({ field, visible, answers, onAnswer }: PreviewFieldProps) 
           <legend className="font-semibold">{label}</legend>
           {helpLine}
           {field.options.map((option) => (
-            <label key={option.id} className="flex items-center gap-2 text-sm">
-              <input
-                type="checkbox"
-                checked={Array.isArray(answer) && answer.includes(option.value)}
-                onChange={(event) => {
-                  const current = Array.isArray(answer)
-                    ? answer.filter((item): item is string => typeof item === "string")
-                    : [];
-                  const next = event.target.checked
-                    ? [...current, option.value]
-                    : current.filter((item) => item !== option.value);
-                  onAnswer(field.key, next);
-                }}
-              />
-              <span>{option.label}</span>
-            </label>
+            <Checkbox
+              key={option.id}
+              label={option.label}
+              value={option.value}
+              checked={Array.isArray(answer) && answer.includes(option.value)}
+              onChange={(event) => {
+                const current = Array.isArray(answer)
+                  ? answer.filter((item): item is string => typeof item === "string")
+                  : [];
+                const next = event.target.checked
+                  ? [...current, option.value]
+                  : current.filter((item) => item !== option.value);
+                onAnswer(field.key, next);
+              }}
+            />
           ))}
         </fieldset>
       );
