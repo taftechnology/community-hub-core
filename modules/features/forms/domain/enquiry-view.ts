@@ -91,7 +91,31 @@ export type ViewItem =
       readonly text?: string;
       /** The raw cleaned value, for a repeater table or a checkbox list. Absent unless answered. */
       readonly value?: unknown;
+      /**
+       * A file answer's name, type and size, from the sealed entry (A25). Only for an adult the
+       * shaping lets read the field; never the object's key, a link or a value.
+       */
+      readonly file?: FileDetails;
     };
+
+export interface FileDetails {
+  readonly name: string;
+  readonly type: string;
+  readonly size: number;
+}
+
+/** The sealed file entry's details, when its shape is right; anything else gives none. */
+function fileDetails(value: unknown): FileDetails | undefined {
+  if (typeof value !== "object" || value === null) {
+    return undefined;
+  }
+  const entry = value as Record<string, unknown>;
+  return typeof entry["name"] === "string" &&
+    typeof entry["type"] === "string" &&
+    typeof entry["size"] === "number"
+    ? { name: entry["name"], type: entry["type"], size: entry["size"] }
+    : undefined;
+}
 
 export type EnquiryView =
   | { readonly kind: "adult"; readonly items: readonly ViewItem[] }
@@ -134,8 +158,15 @@ function answerItem(
     return { ...base, state: "empty" };
   }
   if (field.type === "file") {
-    // A file answer holds no value for the view: the placeholder is the whole of what is shown.
-    return { ...base, state: "answered", text: answerText(field, value) };
+    // A file answer holds no value for the view: the placeholder text, and the name, type and size
+    // from the sealed entry when they are well formed (A25). Never the object's key or a link.
+    const file = fileDetails(value);
+    return {
+      ...base,
+      state: "answered",
+      text: answerText(field, value),
+      ...(file !== undefined ? { file } : {}),
+    };
   }
   return { ...base, state: "answered", text: answerText(field, value), value };
 }

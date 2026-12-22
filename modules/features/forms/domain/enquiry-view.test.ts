@@ -305,11 +305,32 @@ describe("Not asked, and file answers (Task 4)", () => {
     expect(adultItem(view, 82)).toMatchObject({ state: "empty" });
   });
 
-  it("shows a file answer as the placeholder, with no value, name or key", () => {
+  it("A25 an adult's file answer carries its name, type and size as file, with the placeholder text and no value", () => {
     const view = shapeEnquiry({
       definition: withFile,
       isMinor: false,
       confidential: { [key(80)]: "b", [key(84)]: attachment },
+      restricted: {},
+      viewer: staff,
+    });
+    const item = adultItem(view, 84);
+    expect(item).toEqual({
+      kind: "answer",
+      key: key(84),
+      type: "file",
+      label: "Invoice",
+      state: "answered",
+      text: ATTACHMENT_TEXT,
+      file: { name: "SentinelInvoice.pdf", type: "application/pdf", size: 1200 },
+    });
+    expect(item).not.toHaveProperty("value");
+  });
+
+  it("A25 a file answer whose stored details are malformed carries no file", () => {
+    const view = shapeEnquiry({
+      definition: withFile,
+      isMinor: false,
+      confidential: { [key(80)]: "b", [key(84)]: { name: 7, type: "application/pdf" } },
       restricted: {},
       viewer: staff,
     });
@@ -321,7 +342,34 @@ describe("Not asked, and file answers (Task 4)", () => {
       state: "answered",
       text: ATTACHMENT_TEXT,
     });
-    expect(JSON.stringify(view)).not.toContain("SentinelInvoice");
+  });
+
+  it("A25 a restricted file field gives no file details without people.restricted.read", () => {
+    const restrictedFile = definition([
+      field("file", 85, { label: "Passport", classification: "restricted" }),
+    ]);
+    const withheld = shapeEnquiry({
+      definition: restrictedFile,
+      isMinor: false,
+      confidential: {},
+      restricted: { [key(85)]: attachment },
+      viewer: staff,
+    });
+    expect(adultItem(withheld, 85)).toEqual({
+      kind: "answer",
+      key: key(85),
+      type: "file",
+      label: "Passport",
+      state: "restricted",
+    });
+    const allowed = shapeEnquiry({
+      definition: restrictedFile,
+      isMinor: false,
+      confidential: {},
+      restricted: { [key(85)]: attachment },
+      viewer: { canReadRestricted: true, isCommunityAdmin: false },
+    });
+    expect(adultItem(allowed, 85)).toMatchObject({ state: "answered", file: attachment });
   });
 
   it("shows a file field with no attachment as empty", () => {

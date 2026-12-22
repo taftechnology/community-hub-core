@@ -232,3 +232,27 @@ export function checkChange(
   }
   return refusalsOf(entries);
 }
+
+/**
+ * A rule whose source is no longer one the element may name: missing, later in form order, restricted,
+ * or of a type that cannot be a source. The rule stays saved; saving and publishing are refused until
+ * the editor picks a valid source or Always shown. The message names the element only, never the
+ * source, which may be restricted.
+ */
+export function staleRules(fields: readonly BuilderField[]): Refusal[] {
+  const entries: Refusal[] = [];
+  for (const field of everyField(fields)) {
+    const rule = field.visibleWhen;
+    if (rule === undefined) {
+      continue;
+    }
+    if (sourcesFor(fields, field.key).some((source) => source.key === rule.field)) {
+      continue;
+    }
+    entries.push({
+      key: field.key,
+      message: `"${labelOf(field)}" depends on a question that can no longer be a source. Choose another question or Always shown.`,
+    });
+  }
+  return refusalsOf(entries);
+}

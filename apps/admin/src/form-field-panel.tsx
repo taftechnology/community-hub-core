@@ -43,6 +43,10 @@ const TEXT = {
   mappedNotRestricted: "Remove the contact mapping to make this field restricted.",
   restrictedNotMapped: "A restricted field cannot be mapped to a contact.",
   nameMapping: "A name field fills the contact's given and family name when you save to contacts.",
+  fileHelp: "Large Word and Excel files with many parts may be refused; save as PDF.",
+  uploadsOff:
+    "Uploads are switched off on this server, so visitors cannot send this file and publishing is refused.",
+  unavailableSource: "Unavailable question (choose another or Always shown)",
 } as const;
 
 /** The id of a control in the panel; the builder uses it to move focus to a field in error. */
@@ -60,6 +64,8 @@ export interface FormFieldPanelProps {
   readonly errors: Readonly<Record<string, string>>;
   /** The earlier fields this one may name in its show-when rule (the builder decides which). */
   readonly sources?: readonly BuilderField[];
+  /** True when the server is known to take no uploads: a file field then shows a note. */
+  readonly uploadsOff?: boolean;
   readonly onChange: (next: BuilderField) => void;
   readonly onDuplicate: () => void;
   readonly onDelete: () => void;
@@ -361,6 +367,11 @@ function RuleEditor(props: {
           }}
         >
           <option value="">Always shown</option>
+          {rule !== undefined && source === undefined ? (
+            <option value={rule.field} disabled>
+              {TEXT.unavailableSource}
+            </option>
+          ) : null}
           {sources.map((item) => (
             <option key={item.key} value={item.key}>
               {labelOf(item)}
@@ -404,6 +415,7 @@ export function FormFieldPanel({
   usedMappings,
   errors,
   sources = [],
+  uploadsOff = false,
   onChange,
   onDuplicate,
   onDelete,
@@ -429,6 +441,12 @@ export function FormFieldPanel({
     <Panel title="Field settings" level={3}>
       <div className="grid gap-3" data-field-type={type}>
         <p className="m-0 text-sm text-muted-foreground">{FIELD_TYPE_LABELS[type]}</p>
+        {type === "file" ? (
+          <>
+            <p className="m-0 text-sm text-muted-foreground">{TEXT.fileHelp}</p>
+            {uploadsOff ? <p className="m-0 text-sm font-medium">{TEXT.uploadsOff}</p> : null}
+          </>
+        ) : null}
         <Field
           label="Label"
           {...(errors[field.key] !== undefined && type !== "date"

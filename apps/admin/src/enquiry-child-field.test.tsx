@@ -1,10 +1,11 @@
-import { act, fireEvent, screen, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { EnquiryRow } from "./enquiries-api";
 import {
   accessFor,
+  CHILD_OPEN,
   CHILD_VIEW,
   cleanup,
   communityAdmin,
@@ -292,5 +293,118 @@ describe("A child's field in an enquiry", () => {
     document.documentElement.dataset.theme = "dark";
     expect((await axe.run(container)).violations).toEqual([]);
     expect(within(container).getByText(VALUE)).toBeTruthy();
+  });
+});
+
+describe("A child's file in an enquiry (Task 22)", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    delete document.documentElement.dataset.theme;
+  });
+
+  const FILE_KEY = "00000000-0000-4000-8000-0000000000c3";
+  const FILE_NAME = "Sentinel Scan.pdf";
+  const FILE_VALUE = { name: FILE_NAME, type: "application/pdf", size: 20480 };
+  const FILE_LINK = "https://files.example.org/signed/sentinel-link-token";
+
+  function fileDetail(child: EnquiryRow) {
+    return {
+      [GET]: () =>
+        json(
+          200,
+          detailOf(child, {
+            view: {
+              kind: "child",
+              fields: [{ key: FILE_KEY, type: "file", label: "Birth certificate" }],
+            },
+          }),
+        ),
+    };
+  }
+
+  it("FU-78 a child's file is not requested or named until its View is pressed", async () => {
+    const child = makeChildRow();
+    const api = install(child, () => json(200, { value: FILE_VALUE }), fileDetail(child));
+    const { container } = await openChild(child);
+    await screen.findByText("Birth certificate");
+    expect(api.count(CHILD_VIEW)).toBe(0);
+    expect(container.textContent).not.toContain(FILE_NAME);
+    expect(screen.getByText("Hidden")).toBeTruthy();
+  });
+
+  it("a child's file shows its name, type and size after the View's fresh check", async () => {
+    const child = makeChildRow();
+    let views = 0;
+    install(
+      child,
+      () => {
+        views += 1;
+        return views === 1
+          ? json(403, { code: "fresh_required" })
+          : json(200, { value: FILE_VALUE });
+      },
+      fileDetail(child),
+    );
+    await openChild(child);
+    fireEvent.click(await screen.findByRole("button", { name: "View Birth certificate" }));
+    await confirmWithCode();
+    await screen.findByText(`${FILE_NAME} (PDF, 20 KB)`);
+  });
+
+  it("FU-78 a child's file is offered as Download, never Open", async () => {
+    const child = makeChildRow();
+    install(child, () => json(200, { value: FILE_VALUE }), fileDetail(child));
+    await openChild(child);
+    fireEvent.click(await screen.findByRole("button", { name: "View Birth certificate" }));
+    await screen.findByText(`${FILE_NAME} (PDF, 20 KB)`);
+    expect(screen.getByRole("button", { name: "Download Birth certificate" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Open Birth certificate" })).toBeNull();
+  });
+
+  it("FU-78 a child's file opens in a new tab with noopener, after a second fresh check", async () => {
+    const child = makeChildRow();
+    let views = 0;
+    let opens = 0;
+    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    const api = install(
+      child,
+      () => {
+        views += 1;
+        return views === 1
+          ? json(403, { code: "fresh_required" })
+          : json(200, { value: FILE_VALUE });
+      },
+      {
+        ...fileDetail(child),
+        [CHILD_OPEN]: () => {
+          opens += 1;
+          return opens === 1
+            ? json(403, { code: "fresh_required" })
+            : json(200, { url: FILE_LINK, disposition: "attachment", expires_in: 60 });
+        },
+      },
+    );
+    const { container } = await openChild(child);
+    fireEvent.click(await screen.findByRole("button", { name: "View Birth certificate" }));
+    await confirmWithCode();
+    await screen.findByText(`${FILE_NAME} (PDF, 20 KB)`);
+
+    fireEvent.click(screen.getByRole("button", { name: "Download Birth certificate" }));
+    await confirmWithCode();
+    await waitFor(() => {
+      expect(opened).toHaveBeenCalledWith(FILE_LINK, "_blank", "noopener");
+    });
+    expect(api.count(CHILD_OPEN)).toBe(2);
+    expect(api.bodies(CHILD_OPEN)[1]).toEqual({
+      communitySlug: "parish-test",
+      submissionId: child.id,
+      fieldKey: FILE_KEY,
+    });
+    expect(container.textContent).not.toContain(FILE_LINK);
   });
 });

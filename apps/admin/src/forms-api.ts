@@ -240,7 +240,17 @@ export const FIELD_TYPES = [
   "consent",
   "repeater",
 ] as const;
-export type FieldType = (typeof FIELD_TYPES)[number];
+
+/**
+ * The file type. It is not in FIELD_TYPES: the palette adds it only under module.forms while the
+ * server takes uploads. A saved file field is still read and shown.
+ */
+export const FILE_FIELD_TYPE = "file" as const;
+
+export type FieldType = (typeof FIELD_TYPES)[number] | typeof FILE_FIELD_TYPE;
+
+/** Every type a stored definition may carry. */
+export const KNOWN_FIELD_TYPES: readonly FieldType[] = [...FIELD_TYPES, FILE_FIELD_TYPE];
 
 export const FIELD_TYPE_LABELS: Readonly<Record<FieldType, string>> = {
   title: "Heading",
@@ -256,6 +266,7 @@ export const FIELD_TYPE_LABELS: Readonly<Record<FieldType, string>> = {
   checkbox: "Checkboxes",
   consent: "Consent",
   repeater: "Repeating group",
+  file: "File",
 };
 
 export const COLUMN_TYPES = ["text", "number", "dropdown", "date"] as const;
@@ -297,6 +308,7 @@ export const MAPPINGS_BY_TYPE: Readonly<Record<FieldType, readonly ContactMappin
   checkbox: [],
   consent: [],
   repeater: [],
+  file: [],
 };
 
 /** The classifications the builder may set on each type. */
@@ -314,6 +326,7 @@ export const CLASSES_BY_TYPE: Readonly<Record<FieldType, readonly Classification
   checkbox: ["confidential", "restricted"],
   consent: ["confidential"],
   repeater: ["confidential", "restricted"],
+  file: ["confidential", "restricted"],
 };
 
 export const FORM_LIMITS = {
@@ -523,7 +536,7 @@ function toRule(raw: unknown): BuilderRule | undefined {
 }
 
 function toField(raw: Record<string, unknown>): BuilderField {
-  const type = oneOf(FIELD_TYPES, raw.type) ?? "text";
+  const type = oneOf(KNOWN_FIELD_TYPES, raw.type) ?? "text";
   const mapping = oneOf(["full_name", "address", "email", "phone"] as const, raw.mapping);
   const dateKind = oneOf(["date_of_birth", "other"] as const, raw.dateKind);
   const visibleWhen = toRule(raw.visibleWhen);
@@ -692,6 +705,11 @@ export interface FormDetail {
   readonly published: FormVersionView | null;
   /** The staff who are emailed about a new enquiry: user ids only. */
   readonly recipientUserIds?: readonly string[];
+  /**
+   * The server takes uploads (the wire name). Absent or false: the builder does not offer the file
+   * type, and a file field already in the draft is shown with a note.
+   */
+  readonly uploads_available?: boolean;
 }
 
 function isVersion(value: unknown): value is FormVersionView {

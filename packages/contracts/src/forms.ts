@@ -491,6 +491,9 @@ export type EnquiryViewItemJson =
       readonly state: "answered" | "empty" | "restricted" | "not_asked";
       readonly text?: string | undefined;
       readonly value?: unknown;
+      /** A file answer's name, type and size (A25): an adult who may read the field only. */
+      readonly file?:
+        { readonly name: string; readonly type: string; readonly size: number } | undefined;
     };
 
 const enquiryViewItem: z.ZodType<EnquiryViewItemJson> = z.lazy(() =>
@@ -513,6 +516,10 @@ const enquiryViewItem: z.ZodType<EnquiryViewItemJson> = z.lazy(() =>
         state: z.enum(["answered", "empty", "restricted", "not_asked"]),
         text: z.string().optional(),
         value: z.unknown().optional(),
+        file: z
+          .object({ name: z.string(), type: z.string(), size: z.number().int().min(0) })
+          .strict()
+          .optional(),
       })
       .strict(),
   ]),

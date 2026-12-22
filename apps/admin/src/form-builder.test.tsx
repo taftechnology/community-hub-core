@@ -2,7 +2,13 @@ import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-libra
 import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { FIELD_TYPES, FIELD_TYPE_LABELS, newField, toWireDefinition } from "./forms-api";
+import {
+  FIELD_TYPES,
+  FIELD_TYPE_LABELS,
+  newField,
+  toWireDefinition,
+  type FormDetail,
+} from "./forms-api";
 import { communitiesLoaded } from "./test-support/communities-list";
 import {
   CANDIDATES,
@@ -12,9 +18,11 @@ import {
   installApi,
   json,
   makeDetail,
+  manager,
   PUBLISH,
   renderBuilder,
   SAVE_DRAFT,
+  unentitledManager,
 } from "./test-support/forms-harness";
 
 const K1 = "00000000-0000-4000-8000-0000000000a1";
@@ -1207,5 +1215,142 @@ describe("FormBuilder", () => {
       await openNew();
       expect(await screen.findByText(/No staff email will be sent/)).toBeTruthy();
     });
+  });
+});
+
+// ---- The file question, and a rule whose source is no longer allowed (Task 22) ----------------
+
+const K4 = "00000000-0000-4000-8000-0000000000a4";
+const K5 = "00000000-0000-4000-8000-0000000000a5";
+const K6 = "00000000-0000-4000-8000-0000000000a6";
+const FILE_HELP = "Large Word and Excel files with many parts may be refused; save as PDF.";
+
+const withFile = {
+  fields: [
+    {
+      key: K4,
+      type: "file",
+      label: "Passport scan",
+      required: false,
+      width: "full",
+      classification: "confidential",
+    },
+  ],
+  confirmationMessage: "Thank you.",
+};
+
+// "Reason" is shown only when "Contact by" is A, but "Contact by" is restricted, so it can no longer
+// be a source. The rule is still saved.
+const staleDefinition = {
+  fields: [
+    {
+      key: K5,
+      type: "dropdown",
+      label: "Contact by",
+      required: false,
+      width: "full",
+      classification: "restricted",
+      options: [{ value: "a", label: "A" }],
+    },
+    {
+      key: K6,
+      type: "text",
+      label: "Reason",
+      required: false,
+      width: "full",
+      classification: "confidential",
+      visibleWhen: { field: K5, operator: "equals", values: ["a"] },
+    },
+  ],
+  confirmationMessage: "Thank you.",
+};
+
+describe("FormBuilder: the file question and an unavailable rule source (Task 22)", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  async function openWith(over: Partial<FormDetail>, definition: unknown, access = manager) {
+    const detail = makeDetail({ title: "Contact Us", ...over }, definition);
+    const api = installApi({
+      [GET]: () => json(200, detail),
+      [CANDIDATES]: () => json(200, { candidates: STAFF }),
+      [SAVE_DRAFT]: () => json(200, detail),
+      [PUBLISH]: () => json(200, detail),
+    });
+    renderBuilder(access, { editingId: detail.id, onLeave: vi.fn() });
+    await communitiesLoaded();
+    await screen.findByDisplayValue("Contact Us");
+    return { api, detail };
+  }
+
+  it("FU-23 offers the file type when module.forms is on and uploads are available", async () => {
+    await openWith({ uploads_available: true }, stored);
+    expect(screen.getByRole("button", { name: "Add File" })).toBeTruthy();
+  });
+
+  it("FU-23 does not offer the file type while uploads are switched off", async () => {
+    await openWith({ uploads_available: false }, stored);
+    expect(screen.queryByRole("button", { name: "Add File" })).toBeNull();
+  });
+
+  it("FU-23 does not offer the file type without module.forms, even when uploads are on", async () => {
+    await openWith({ uploads_available: true }, stored, unentitledManager);
+    expect(screen.queryByRole("button", { name: "Add File" })).toBeNull();
+  });
+
+  it("a new form does not offer the file type until a save says whether uploads are on", async () => {
+    installApi({ [CANDIDATES]: () => json(200, { candidates: STAFF }) });
+    renderBuilder();
+    await communitiesLoaded();
+    await screen.findByRole("heading", { name: "New form" });
+    expect(screen.queryByRole("button", { name: "Add File" })).toBeNull();
+  });
+
+  it("FU-23 a file field in a draft stays editable, with its help text, and a note while uploads are off", async () => {
+    await openWith({ uploads_available: false }, withFile);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Passport scan" }));
+    expect(screen.getByText(FILE_HELP)).toBeTruthy();
+    expect(screen.getByText(/Uploads are switched off on this server/)).toBeTruthy();
+    typeInto("Label", "Passport");
+    expect(canvasLabels()).toEqual(["Passport"]);
+  });
+
+  it("FU-21 a stored rule whose source is no longer allowed shows the unavailable entry, never Always shown", async () => {
+    await openWith({}, staleDefinition);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Reason" }));
+    const select = screen.getByLabelText("Show this only when") as HTMLSelectElement;
+    expect(select.selectedOptions[0]?.textContent).toBe(
+      "Unavailable question (choose another or Always shown)",
+    );
+    // The rule stays on the canvas as a Conditional element.
+    expect(screen.getAllByText("Conditional").length).toBeGreaterThan(0);
+  });
+
+  it("FU-21 saving or publishing a stale rule is refused, names the element, and sends nothing", async () => {
+    const { api } = await openWith({}, staleDefinition);
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    expect(
+      await screen.findByRole("link", { name: /Reason:.*Choose another question or Always shown/ }),
+    ).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await settle();
+    expect(api.count(SAVE_DRAFT)).toBe(0);
+    expect(api.count(PUBLISH)).toBe(0);
+  });
+
+  it("FU-21 choosing Always shown clears the stale rule, and the draft saves", async () => {
+    const { api } = await openWith({}, staleDefinition);
+    fireEvent.click(screen.getByRole("button", { name: "Edit Reason" }));
+    fireEvent.change(screen.getByLabelText("Show this only when"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => {
+      expect(api.count(SAVE_DRAFT)).toBe(1);
+    });
+    expect(screen.queryByRole("link", { name: /Choose another question/ })).toBeNull();
   });
 });

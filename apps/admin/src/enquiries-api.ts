@@ -1,4 +1,6 @@
 import type {
+  EnquiriesAttachmentOpenResponse,
+  EnquiriesChildAttachmentOpenResponse,
   EnquiriesGetResponse,
   EnquiriesListResponse,
   EnquiriesSummaryResponse,
@@ -111,7 +113,10 @@ function isItem(value: unknown): value is EnquiryViewItem {
     value.kind === "answer" &&
     typeof value.type === "string" &&
     typeof value.label === "string" &&
-    (value.state === "answered" || value.state === "empty" || value.state === "restricted") &&
+    (value.state === "answered" ||
+      value.state === "empty" ||
+      value.state === "restricted" ||
+      value.state === "not_asked") &&
     (value.text === undefined || typeof value.text === "string")
   );
 }
@@ -273,4 +278,55 @@ export function viewEnquiryChildField(
   fieldKey: string,
 ): Promise<Response | "unavailable"> {
   return postNoStore("/v1/enquiries/child-field/view", { communitySlug, submissionId, fieldKey });
+}
+
+/**
+ * A child's file: one short link (60 seconds, always an attachment). It is a POST nothing may store;
+ * the caller opens the link in a new tab and keeps nothing of it.
+ */
+export function openChildAttachment(
+  communitySlug: string,
+  submissionId: string,
+  fieldKey: string,
+): Promise<Response | "unavailable"> {
+  return postNoStore("/v1/enquiries/child-attachment/open", {
+    communitySlug,
+    submissionId,
+    fieldKey,
+  });
+}
+
+/** An adult's file: one short link (300 seconds). It is a POST nothing may store. */
+export function openAttachment(
+  communitySlug: string,
+  submissionId: string,
+  fieldKey: string,
+): Promise<Response | "unavailable"> {
+  return postNoStore("/v1/enquiries/attachment/open", {
+    communitySlug,
+    submissionId,
+    fieldKey,
+  });
+}
+
+export function isAttachmentLink(value: unknown): value is EnquiriesAttachmentOpenResponse {
+  return (
+    isRecord(value) &&
+    typeof value.url === "string" &&
+    value.url !== "" &&
+    (value.disposition === "inline" || value.disposition === "attachment") &&
+    value.expires_in === 300
+  );
+}
+
+export function isChildAttachmentLink(
+  value: unknown,
+): value is EnquiriesChildAttachmentOpenResponse {
+  return (
+    isRecord(value) &&
+    typeof value.url === "string" &&
+    value.url !== "" &&
+    value.disposition === "attachment" &&
+    value.expires_in === 60
+  );
 }

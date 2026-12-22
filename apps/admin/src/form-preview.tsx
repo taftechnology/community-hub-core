@@ -235,6 +235,12 @@ function PreviewField({ field, visible, answers, onAnswer }: PreviewFieldProps) 
           <Input id={id} type="date" disabled />
         </Field>
       );
+    case "file":
+      return (
+        <Field label={labelOf(field)} {...help}>
+          <Input id={id} type="file" disabled />
+        </Field>
+      );
     default:
       return (
         <Field label={labelOf(field)} {...help}>

@@ -1020,6 +1020,23 @@ describe("enquiries staff routes real-database integration", { timeout: 300_000 
       expect(await auditInsertGranted()).toBe(true);
     });
 
+    it("A25 enquiries/get returns an adult's file name, type and size as file, with no value, key or link", async () => {
+      const got = await call("get", astaff.admin, { submissionId: adult.id }, aslug);
+      expect(got.status).toBe(200);
+      const parsed = enquiriesGetResponse.parse(JSON.parse(got.text));
+      expect(parsed.view.kind).toBe("adult");
+      const items = parsed.view.kind === "adult" ? parsed.view.items : [];
+      const item = items.find((entry) => entry.kind === "answer" && entry.key === adult.fieldKey);
+      expect(item).toMatchObject({
+        kind: "answer",
+        type: "file",
+        state: "answered",
+        file: { name: expect.any(String), type: "application/pdf", size: expect.any(Number) },
+      });
+      expect(item).not.toHaveProperty("value");
+      expect(got.text).not.toContain(SIGNED_URL);
+    });
+
     it("FU-66 the link lasts 300 seconds, is inline for a PDF, is named with the reference and the verified extension, and is no-store", async () => {
       resetSpies();
       const answer = await open(astaff.restrictedReader, adult.id, adult.fieldKey);

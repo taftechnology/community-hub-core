@@ -23,6 +23,7 @@ import {
   labelOf,
   mapField,
   sourcesFor,
+  staleRules,
   type Refusal,
 } from "./form-rules";
 import { FormSettings } from "./form-settings";
@@ -32,6 +33,7 @@ import {
   DEFAULT_SETTINGS,
   FIELD_TYPE_LABELS,
   FIELD_TYPES,
+  FILE_FIELD_TYPE,
   FORM_LIMITS,
   failureText,
   getForm,
@@ -49,6 +51,7 @@ import {
   type FormSettingsValue,
   type IsCurrent,
 } from "./forms-api";
+import { usePeopleAccess } from "./people-access";
 import { ScreenTitle } from "./screen-title";
 
 // Forms: the form builder. A palette adds fields, the canvas lists them in order with Move up and
@@ -202,6 +205,7 @@ type FieldError = { code: string; message: string };
 
 export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   const { slug } = useCommunity();
+  const { access } = usePeopleAccess();
 
   const [load, setLoad] = useState<Load>(
     editingId === null ? { kind: "ready" } : { kind: "loading" },
@@ -214,6 +218,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   });
   const [settings, setSettings] = useState<FormSettingsValue>(DEFAULT_SETTINGS);
   const [recipientUserIds, setRecipientUserIds] = useState<readonly string[]>([]);
+  // Whether this server takes uploads, from the last form the service answered. Null until one has.
+  const [uploadsAvailable, setUploadsAvailable] = useState<boolean | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [addTo, setAddTo] = useState("");
   const [previewing, setPreviewing] = useState(false);
@@ -292,6 +298,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     const loadedSettings = toSettingsValue(version?.settings);
     const loadedRecipients = detail.recipientUserIds ?? [];
     saved.current = { id: detail.id, rowVersion: detail.rowVersion };
+    setUploadsAvailable(detail.uploads_available === true);
     setTitle(detail.title);
     setDescription(loadedDescription);
     setDefinition(loaded);
@@ -354,6 +361,11 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   }, [dirty]);
 
   const fields = definition.fields;
+  // The file type is offered only under module.forms and only while the server takes uploads.
+  const fileOffered = access.entitlements["module.forms"] === true && uploadsAvailable === true;
+  const paletteTypes: readonly FieldType[] = fileOffered
+    ? [...FIELD_TYPES, FILE_FIELD_TYPE]
+    : FIELD_TYPES;
   const selected = useMemo(
     () => everyField(fields).find((field) => field.key === selectedKey) ?? null,
     [fields, selectedKey],
@@ -484,6 +496,11 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
       setErrorStamp((stamp) => stamp + 1);
       return null;
     }
+    const stale = staleRules(definition.fields);
+    if (stale.length > 0) {
+      refuse(stale);
+      return null;
+    }
     const sent = snapshotOf();
     const input = {
       title: title.trim(),
@@ -501,6 +518,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     }
     if (outcome.kind === "ok") {
       saved.current = { id: outcome.data.id, rowVersion: outcome.data.rowVersion };
+      setUploadsAvailable(outcome.data.uploads_available === true);
       setBaseline(sent);
       return saved.current;
     }
@@ -546,6 +564,13 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
   async function publish() {
     const isCurrent = begin();
     if (isCurrent === null) {
+      return;
+    }
+    // Checked even when nothing changed: a stored rule with no valid source must not be published.
+    const stale = staleRules(fields);
+    if (stale.length > 0) {
+      refuse(stale);
+      setBusy(false);
       return;
     }
     let where = saved.current;
@@ -795,8 +820,9 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
                 </Field>
               ) : null}
               <div role="group" aria-label="Field types" className="grid gap-2">
-                {FIELD_TYPES.filter((type) => !(type === "section" && target !== "")).map(
-                  (type) => (
+                {paletteTypes
+                  .filter((type) => !(type === "section" && target !== ""))
+                  .map((type) => (
                     <Button
                       key={type}
                       type="button"
@@ -808,8 +834,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
                     >
                       {`Add ${FIELD_TYPE_LABELS[type]}`}
                     </Button>
-                  ),
-                )}
+                  ))}
               </div>
             </div>
           </Panel>
@@ -858,6 +883,7 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
               usedMappings={usedBy(fields, selected.key)}
               errors={errorsByKey}
               sources={sourcesFor(fields, selected.key)}
+              uploadsOff={uploadsAvailable === false}
               onChange={changeField}
               onDuplicate={duplicateSelected}
               onDelete={() => {

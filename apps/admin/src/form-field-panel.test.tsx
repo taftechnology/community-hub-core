@@ -9,6 +9,7 @@ const HELP = "Choose Date of birth for any person's birthday.";
 const SOURCE = "00000000-0000-4000-8000-0000000000e1";
 const NOTE = "00000000-0000-4000-8000-0000000000e2";
 const CONSENT = "00000000-0000-4000-8000-0000000000e3";
+const FILE = "00000000-0000-4000-8000-0000000000e5";
 const HOBBIES = "00000000-0000-4000-8000-0000000000e4";
 const RED = { id: "r1", value: "red", label: "Red" };
 const BLUE = { id: "b1", value: "blue", label: "Blue" };
@@ -312,5 +313,37 @@ describe("FormFieldPanel", () => {
         }
       }
     }, 60_000);
+  });
+});
+
+describe("FormFieldPanel: the file question (Task 22)", () => {
+  afterEach(() => {
+    cleanup();
+    delete document.documentElement.dataset.theme;
+  });
+
+  const FILE_HELP = "Large Word and Excel files with many parts may be refused; save as PDF.";
+  const NOTE =
+    "Uploads are switched off on this server, so visitors cannot send this file and publishing is refused.";
+  const passport: BuilderField = { ...newField("file", "Passport scan"), key: FILE };
+
+  it("FU-23 a file field shows the help text exactly, and the note only while uploads are off", () => {
+    const first = setup(passport, { uploadsOff: false });
+    expect(screen.getByText(FILE_HELP)).toBeTruthy();
+    expect(screen.queryByText(NOTE)).toBeNull();
+    first.unmount();
+    setup(passport, { uploadsOff: true });
+    expect(screen.getByText(NOTE)).toBeTruthy();
+  });
+
+  it("FU-23 a file field stays editable while uploads are off", () => {
+    const { onChange } = setup(passport, { uploadsOff: true });
+    fireEvent.change(screen.getByLabelText("Label"), { target: { value: "Scan" } });
+    expect(lastChange(onChange).label).toBe("Scan");
+  });
+
+  it("axe finds nothing on a file field with the note showing", async () => {
+    const { container } = setup(passport, { uploadsOff: true });
+    expect((await axe.run(container)).violations).toEqual([]);
   });
 });
