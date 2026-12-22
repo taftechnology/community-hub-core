@@ -19,6 +19,7 @@ const ACTIONS = [
   "forms.submissions.exported",
   "forms.child_field.viewed",
   "forms.attachment.opened",
+  "forms.child_attachment.opened",
 ];
 
 describe("forms audit registrations", () => {

@@ -168,7 +168,7 @@ export async function createEnquiriesHarness(
           }),
         }),
         ...enquiriesRoutes({ ...staffDeps, ports: enquiriesPorts, files: h.deps.files }),
-        ...enquiriesChildViewRoutes({ ...staffDeps, sealer: h.sealer }),
+        ...enquiriesChildViewRoutes({ ...staffDeps, sealer: h.sealer, files: h.deps.files }),
         ...(extra === undefined ? [] : extra({ staffDeps })),
       ],
     });

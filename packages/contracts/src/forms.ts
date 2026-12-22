@@ -579,6 +579,26 @@ export const enquiriesAttachmentOpenResponse = z
   .strict();
 export type EnquiriesAttachmentOpenResponse = z.infer<typeof enquiriesAttachmentOpenResponse>;
 
+/** A child's attachment open: the submission and the file field of that submission (ADR 0017). */
+export const enquiriesChildAttachmentOpenRequest = z
+  .object({ communitySlug, submissionId: uuid, fieldKey: uuid })
+  .strict();
+export type EnquiriesChildAttachmentOpenRequest = z.infer<
+  typeof enquiriesChildAttachmentOpenRequest
+>;
+
+/** A child's link: always `attachment` (never inline), and it lasts 60 seconds. */
+export const enquiriesChildAttachmentOpenResponse = z
+  .object({
+    url: z.string().min(1),
+    disposition: z.literal("attachment"),
+    expires_in: z.literal(60),
+  })
+  .strict();
+export type EnquiriesChildAttachmentOpenResponse = z.infer<
+  typeof enquiriesChildAttachmentOpenResponse
+>;
+
 /** The refusal codes of the child View that a client can act on. */
 export const enquiriesChildFieldViewRefusal = z
   .object({ code: z.enum(["recovery_session", "fresh_required"]) })

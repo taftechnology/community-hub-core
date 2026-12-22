@@ -28,8 +28,12 @@ defineAuditAction("forms.child_field.viewed");
 defineAuditPurpose("forms.child_field.viewed");
 defineAuditAction("forms.attachment.opened");
 defineAuditPurpose("forms.attachment.opened");
+defineAuditAction("forms.child_attachment.opened");
+defineAuditPurpose("forms.child_attachment.opened");
 // The View's own purpose is named apart from its action, as the people View's is.
 defineAuditPurpose("forms.child_view.field");
+// A child's attachment open and its denial rows (Task 19) share one purpose.
+defineAuditPurpose("forms.child_view.attachment");
 
 export { FormsError, FORMS_ERROR_CODES, type FormsErrorCode } from "../domain/error.js";
 export type { FormScope } from "../infrastructure/scope.js";

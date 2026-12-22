@@ -1044,6 +1044,10 @@ export function bindServices(
         logger.info(message, fields);
       },
       sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+      files:
+        buildFilesService === undefined
+          ? undefined
+          : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
     },
     certifications: {
       checkout: shared.checkout,
