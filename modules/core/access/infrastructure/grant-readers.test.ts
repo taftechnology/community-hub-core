@@ -99,6 +99,11 @@ const ALLOW_LIST: Readonly<Record<string, AllowEntry>> = {
     classification: "display or data",
     reason: "Manages and reads guardian_links within a household for staff-gated endpoints.",
   },
+  "modules/core/people/infrastructure/guardian-children.ts": {
+    classification: "decision reader",
+    reason:
+      "A guardian sees and removes only the children their own guardian_links row with view names, read in the same transaction (ADR 0045).",
+  },
   "modules/core/people/infrastructure/household.ts": {
     classification: "display or data",
     reason: "Reads guardian_links to list household guardian relationships for staff-gated views.",
