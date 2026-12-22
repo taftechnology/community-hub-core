@@ -55,9 +55,16 @@ import { compatContentRoutes } from "./compat/content-routes.js";
 import { compatHomeRoutes } from "./compat/home-routes.js";
 import { compatCertificateRoutes } from "./compat/certificate-routes.js";
 import { compatFamilyRoutes } from "./compat/family-routes.js";
+import { compatMyChildrenRoutes } from "./compat/my-children-routes.js";
+import { compatSecondStepRoutes } from "./compat/second-step-routes.js";
 import { compatRsvpRoutes } from "./compat/rsvp-routes.js";
 import type { CompatDeps } from "./compat/router.js";
-import { memberHandlers, memberRoutes, type MemberRouteDeps } from "./member-routes.js";
+import {
+  memberHandlers,
+  memberPasskeyConfig,
+  memberRoutes,
+  type MemberRouteDeps,
+} from "./member-routes.js";
 import { mobileHomePublicRoutes, type MobileHomePublicDeps } from "./mobile-home-public-routes.js";
 import { noticeRoutes, type NoticeRouteDeps } from "./notice-routes.js";
 import { eventRoutes, type EventRouteDeps } from "./event-routes.js";
@@ -1246,6 +1253,7 @@ export function bindServices(
           now: shared.now,
         }),
       deferred,
+      passkey: memberPasskeyConfig(env.COMMUNITY_HOST_ZONE, env.APP_PASSKEY),
       records:
         buildFilesService === undefined
           ? undefined
@@ -1503,6 +1511,8 @@ export function buildRoutes(
     ...compatRsvpRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatCertificateRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatFamilyRoutes(bound.compat, memberHandlers(bound.member)),
+    ...compatSecondStepRoutes(bound.compat, memberHandlers(bound.member)),
+    ...compatMyChildrenRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatGuestRsvpRoutes(bound.compat, bound.guestRsvp),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),

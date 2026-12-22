@@ -991,7 +991,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(362);
+    expect(routes).toHaveLength(376);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1243,6 +1243,20 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /api/v1/mobile-app/family-members/add", "exempt"],
         ["DELETE /api/mobile-app/family-members/{id}", "exempt"],
         ["DELETE /api/v1/mobile-app/family-members/{id}", "exempt"],
+        ["GET /api/mobile-app/second-step", "exempt"],
+        ["GET /api/v1/mobile-app/second-step", "exempt"],
+        ["POST /api/mobile-app/second-step/set-up/options", "exempt"],
+        ["POST /api/v1/mobile-app/second-step/set-up/options", "exempt"],
+        ["POST /api/mobile-app/second-step/set-up", "exempt"],
+        ["POST /api/v1/mobile-app/second-step/set-up", "exempt"],
+        ["POST /api/mobile-app/second-step/confirm/options", "exempt"],
+        ["POST /api/v1/mobile-app/second-step/confirm/options", "exempt"],
+        ["POST /api/mobile-app/second-step/confirm", "exempt"],
+        ["POST /api/v1/mobile-app/second-step/confirm", "exempt"],
+        ["GET /api/mobile-app/my-children", "exempt"],
+        ["GET /api/v1/mobile-app/my-children", "exempt"],
+        ["DELETE /api/mobile-app/my-children/{id}", "exempt"],
+        ["DELETE /api/v1/mobile-app/my-children/{id}", "exempt"],
         ["GET /api/mobile-app/guest-check", "exempt"],
         ["GET /api/v1/mobile-app/guest-check", "exempt"],
         ["POST /api/mobile-app/events/{id}/guest-rsvp", "exempt"],

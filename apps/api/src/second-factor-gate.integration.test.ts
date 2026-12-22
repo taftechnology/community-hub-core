@@ -269,6 +269,22 @@ const PUBLIC_ROUTES = new Set<string>([
   "POST /api/v1/mobile-app/family-members/add",
   "DELETE /api/mobile-app/family-members/{id}",
   "DELETE /api/v1/mobile-app/family-members/{id}",
+  // The parent's second step and own children (ADR 0045): a member token and the handlers' own
+  // checks, pinned by my-children-routes.integration.test.ts.
+  "GET /api/mobile-app/second-step",
+  "GET /api/v1/mobile-app/second-step",
+  "POST /api/mobile-app/second-step/set-up/options",
+  "POST /api/v1/mobile-app/second-step/set-up/options",
+  "POST /api/mobile-app/second-step/set-up",
+  "POST /api/v1/mobile-app/second-step/set-up",
+  "POST /api/mobile-app/second-step/confirm/options",
+  "POST /api/v1/mobile-app/second-step/confirm/options",
+  "POST /api/mobile-app/second-step/confirm",
+  "POST /api/v1/mobile-app/second-step/confirm",
+  "GET /api/mobile-app/my-children",
+  "GET /api/v1/mobile-app/my-children",
+  "DELETE /api/mobile-app/my-children/{id}",
+  "DELETE /api/v1/mobile-app/my-children/{id}",
   // The guest RSVP and its check page: no sign-in, a Turnstile check instead (spec 2026-12-22-mobile-guest-rsvp).
   "GET /api/mobile-app/guest-check",
   "GET /api/v1/mobile-app/guest-check",

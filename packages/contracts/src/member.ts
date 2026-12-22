@@ -53,5 +53,31 @@ export type MemberDeleteBody = z.infer<typeof memberDeleteBody>;
 export const memberDeleteAnswer = z.object({ deleted: z.literal(true) }).strict();
 export type MemberDeleteAnswer = z.infer<typeof memberDeleteAnswer>;
 
+/**
+ * A parishioner's app passkey (ADR 0045): the authenticator's answers, each as base64url without
+ * padding. A field the app sends besides these is ignored.
+ */
+const base64url = (max: number) =>
+  z
+    .string()
+    .min(1)
+    .max(max)
+    .regex(/^[A-Za-z0-9_-]+$/);
+
+export const appPasskeySetUpBody = z.object({
+  clientDataJSON: base64url(4_096),
+  attestationObject: base64url(12_288),
+});
+export type AppPasskeySetUpBody = z.infer<typeof appPasskeySetUpBody>;
+
+export const appPasskeyConfirmBody = z.object({
+  // A credential id is at most 1,023 bytes.
+  credentialId: base64url(1_364),
+  clientDataJSON: base64url(4_096),
+  authenticatorData: base64url(2_048),
+  signature: base64url(512),
+});
+export type AppPasskeyConfirmBody = z.infer<typeof appPasskeyConfirmBody>;
+
 export const memberErrorAnswer = z.object({ error: z.enum(MEMBER_ERROR_CODES) }).strict();
 export type MemberErrorAnswer = z.infer<typeof memberErrorAnswer>;
