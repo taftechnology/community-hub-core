@@ -89,7 +89,7 @@ Limits: 10 set-up and confirm calls a minute for each account and community (`ap
 
 - The "Parish Hub app" panel in Contact Details shows "App passkey: set up" or "not set up", and a **Reset app passkey** button when one is set up. It is shown to the people who see the panel today: an organisation owner or admin.
 - Reset asks for a fresh second factor ("Confirm it's you"), then a dialog: "Reset this person's app passkey? They will be signed out of the Parish Hub app. They sign in again with an email code and set up a new passkey. Only do this after you have made sure who is asking."
-- It deletes every app passkey of that account and ends its app sessions in this organisation. It never touches a staff passkey, authenticator or session.
+- It deletes every app passkey of that account and ends its app sessions in this organisation. It also closes a second step open on the account's app sessions in other organisations, which stay signed in, so that a lost phone does not keep an open step (added while building, stricter than first approved; PR #159). It never touches a staff passkey, authenticator or session.
 - It writes one ids-only audit row, `access.member.app_passkey_reset`. The parent gets the reset email.
 - Panel and button are unchanged in billing read-only: the state shows, the button does not.
 
