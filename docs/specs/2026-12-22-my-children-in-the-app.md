@@ -1,7 +1,7 @@
 # Spec: My children in the app (A10d3e)
 
 Slug: my-children-in-the-app
-Status: draft
+Status: approved (2026-12-22, Abdus Salam)
 Architecture refs: §1 rules 1, 2, 4, 5 and 7; §11.1 (member sessions); §12.1 (classification); §12.3 points 1, 2 and 6 (children); §13.3 and §13.6 (the app, community hosts); ADR 0017 point 3, ADR 0022 (staff second factor, unchanged), ADR 0039 (member sessions), ADR 0040 (self-deletion), ADR 0041 (community and directory hosts), ADR 0044 points 2 to 4; new ADR 0045 (the parent's second step)
 
 ## Problem
@@ -67,7 +67,7 @@ Every answer carries `Cache-Control: no-store`, except the two public files. No 
 - `relationship` is the value chosen when the child was added in the app. When none is stored, as for a child staff added, it is `Child`. A second guardian sees the same stored word.
 - A child held with neither a date nor a year is listed, with both null.
 - When staff have deleted the family, the list is empty and a removal is 404, until the family is restored.
-- **From 18 the parent no longer sees them.** A child whose date says 18 or over today, in Sydney, is left out; one known by year is left out from 1 January after the year they turn 18 (ADR 0044 point 5). The record is unchanged, and a Community Admin still sees it. This rule is new: ADR 0044 decides when a child counts as 18, not what the parent sees then. **For the project owner to approve.**
+- **From 18 the parent no longer sees them.** A child whose date says 18 or over today, in Sydney, is left out; one known by year is left out from 1 January after the year they turn 18 (ADR 0044 point 5). The record is unchanged, and a Community Admin still sees it. This rule is new: ADR 0044 decides when a child counts as 18, not what the parent sees then. Approved by the project owner on 2026-12-22.
 - Each answer with at least one child writes one audit row, `people.minor.guardian_viewed`, with the ids of the children shown. If the row cannot be written, no child is shown.
 
 ### Removing a child
@@ -162,10 +162,10 @@ No event, website collection, island or block.
 
 - **A child shown to the wrong person.** The query joins the caller's own guardian link with `view`, under the community's row-level security. Must-fail tests: another adult of the family, a guardian without `view`, a guardian in another community, a hidden child, no second step, an expired one, and one opened on another session.
 - **A passkey accepted where it should not be.** Tests: a staff passkey here and an app passkey on every staff and operator check; another origin; a used, expired or other account's challenge; no user verification.
-- **Someone who can read the parent's email sets up the passkey first.** Before the parent has one, whoever reads their inbox can sign in and set one up on their own phone, then see and remove the children. The notice email is the only warning. ADR 0022 point 7 accepts the same window for staff with no factor. **For the project owner to accept.**
+- **Someone who can read the parent's email sets up the passkey first.** Before the parent has one, whoever reads their inbox can sign in and set one up on their own phone, then see and remove the children. The notice email is the only warning. ADR 0022 point 7 accepts the same window for staff with no factor. Accepted by the project owner on 2026-12-22.
 - **A script on the apex website** could ask a parent's phone for the passkey, but would still need the parent's app token. The runbook requires that the apex serves no content written by users before the settings are switched on.
 - **A reset by the wrong request.** Someone pretending to be the parent could ask for it, and would still need the parent's inbox. The dialog tells staff to make sure who is asking.
-- **A reset reaches the parent's other parish.** The passkey belongs to the account, so one organisation's reset removes it everywhere. The parent sets it up once more. No data crosses. **For the project owner to accept.**
+- **A reset reaches the parent's other parish.** The passkey belongs to the account, so one organisation's reset removes it everywhere. The parent sets it up once more. No data crosses. Accepted by the project owner on 2026-12-22.
 - **Someone who knows the phone's passcode** passes the step, as with a banking app.
 - **Old phones.** Passkeys need Android 9 or later and a screen lock. Without them the parent sees "Set a screen lock on your phone, or contact your parish", and a Community Admin helps them.
 - **A parent hides a record staff created,** sacraments included. Accepted in ADR 0044; the parish has 30 days to restore it.
@@ -196,7 +196,7 @@ None. No new AWS resource, vendor or billed service.
 
 ## Out-of-band
 
-- **ADR 0045** (privacy and authentication): needs the project owner's approval with this spec.
+- **ADR 0045** (privacy and authentication): approved by the project owner with this spec on 2026-12-22.
 - **Before the settings are switched on (project owner):** the Apple team id and the Android signing fingerprints; the two files must be reachable at the apex. The production apex is still served by the old site, so until the cutover the same two files must be put there. A runbook lists the steps.
 - **Proof on real phones.** The settings stay unset in every environment until the milestone proof has set up and used a passkey on one iPhone and one Android phone. Apple's and Google's rules for the two files are checked there too.
 - **Staging** stays parked. The next milestone proof covers this chunk with A10d3a to A10d3d.

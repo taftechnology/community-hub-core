@@ -1,7 +1,7 @@
 # Plan: My children in the app
 
 Spec: docs/specs/2026-12-22-my-children-in-the-app.md
-Status: draft
+Status: approved (2026-12-22, Abdus Salam)
 Branch: feat/2026-12-22-my-children-in-the-app
 
 Sensitive chunk (children's data, authentication): full plan, independent check at each gate, and a second fresh review when the pull request opens (AGENTS §2).

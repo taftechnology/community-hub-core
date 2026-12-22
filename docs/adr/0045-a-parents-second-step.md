@@ -1,6 +1,6 @@
 # ADR 0045: A parent's second step in the app
 
-- Status: proposed
+- Status: accepted (2026-12-22, Abdus Salam)
 - Date: 2026-12-22
 - Spec: docs/specs/2026-12-22-my-children-in-the-app.md
 - Plan: docs/plans/2026-12-22-my-children-in-the-app.md
