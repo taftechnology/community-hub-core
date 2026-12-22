@@ -173,6 +173,8 @@ export async function createEnquiriesHarness(
         ...formsPublicRoutes(h.deps),
         ...formsRoutes({
           ...staffDeps,
+          // The form delete releases its attachments through the same files service as the reads.
+          files: h.deps.files,
           ports: (sql) => ({
             forms: createFormsRepository({ sql: sql as typeof app, clock: h.clock }),
             recipients: createRecipientsRepository({ sql: sql as typeof app }),

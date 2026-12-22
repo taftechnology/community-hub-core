@@ -176,8 +176,19 @@ export async function readSubmissionKeyIn(
 }
 
 export interface SubmissionDeleteHooks {
+  /**
+   * Runs in the delete's transaction after the claimed file ids of the submission are collected and
+   * before the row is deleted (spec, Deleting). The route marks those files discarded here.
+   */
+  readonly onDeleting?: (tx: AppTransaction, fileIds: readonly string[]) => Promise<void>;
   /** Runs in the delete's own transaction when a row was deleted, so the audit row commits with it. */
   readonly onCommitting?: (tx: AppTransaction) => Promise<void>;
+}
+
+/** What a submission delete answers: whether a row was deleted, and the claimed file ids it collected. */
+export interface SubmissionDeleteResult {
+  readonly deleted: boolean;
+  readonly fileIds: readonly string[];
 }
 
 /** The first submission of a client token: its id and the reference it was given. */
@@ -198,12 +209,15 @@ export interface SubmissionsRepository {
   ): Promise<InsertSubmissionResult>;
   /** Links a contact to an adult's submission (see `linkContactIn`). */
   linkContact(scope: FormScope, submissionId: string, personId: string): Promise<boolean>;
-  /** Deletes the submission; its key row goes with it (cascade). True when a row was deleted. */
+  /**
+   * Deletes the submission; its key row goes with it (cascade). Its claimed files are collected first
+   * and handed to `onDeleting`; the caller releases them after the commit.
+   */
   deleteSubmission(
     scope: FormScope,
     submissionId: string,
     hooks?: SubmissionDeleteHooks,
-  ): Promise<boolean>;
+  ): Promise<SubmissionDeleteResult>;
   readSubmissionKey(scope: FormScope, submissionId: string): Promise<SubmissionKeyRecord | null>;
   /**
    * The submission already made with this client token in this form, or null. Read before any file
@@ -373,6 +387,16 @@ export function createSubmissionsRepository(deps: {
       requireScope(scope);
       requireUuid(submissionId);
       return withAppTransaction(deps.sql, scope, async (tx) => {
+        // Collected before the delete: the delete sets the link rows' submission to null.
+        const linked = await tx<{ file_id: string }[]>`
+          select file_id::text as file_id from app.form_submission_files
+          where org_id = current_setting('app.org_id')::uuid
+            and community_id = current_setting('app.community_id')::uuid
+            and submission_id = ${submissionId}::uuid
+          order by file_id
+        `;
+        const fileIds = linked.map((row) => row.file_id);
+        await hooks.onDeleting?.(tx, fileIds);
         const rows = await tx<{ id: string }[]>`
           delete from app.form_submissions
           where org_id = current_setting('app.org_id')::uuid
@@ -380,10 +404,11 @@ export function createSubmissionsRepository(deps: {
             and id = ${submissionId}::uuid
           returning id::text as id
         `;
-        if (rows.length === 1) {
+        const deleted = rows.length === 1;
+        if (deleted) {
           await hooks.onCommitting?.(tx);
         }
-        return rows.length === 1;
+        return { deleted, fileIds };
       });
     },
 

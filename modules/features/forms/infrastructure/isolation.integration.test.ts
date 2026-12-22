@@ -174,8 +174,12 @@ describe("isolation across two organisations and two communities of one", () => 
   it("pin 5: a delete by id in another scope removes nothing, with the same reference and token in both", async () => {
     for (const s of all) {
       for (const other of all.filter((o) => o !== s)) {
-        expect(await subsFor(adultRandom).deleteSubmission(s.scope, other.adultId)).toBe(false);
-        expect(await subsFor(adultRandom).deleteSubmission(s.scope, other.childId)).toBe(false);
+        expect((await subsFor(adultRandom).deleteSubmission(s.scope, other.adultId)).deleted).toBe(
+          false,
+        );
+        expect((await subsFor(adultRandom).deleteSubmission(s.scope, other.childId)).deleted).toBe(
+          false,
+        );
       }
     }
     const rows = await direct<{ n: string }[]>`

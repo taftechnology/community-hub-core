@@ -45,6 +45,7 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
+import { discardAttachments, purgeAttachments } from "./forms-files-port.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
@@ -485,13 +486,18 @@ export function enquiriesRoutes(deps: EnquiriesRouteDeps): GateRoute[] {
       context,
       enquiriesDeleteBody,
       [VIEW],
-      async ({ body, userId, scope, ports }) => {
-        const deleted = await ports.submissions.deleteSubmission(scope, body.submissionId, {
+      async ({ body, userId, scope, sql, ports }) => {
+        const files = deps.files?.(sql);
+        const removed = await ports.submissions.deleteSubmission(scope, body.submissionId, {
+          // The submission's attachments are marked discarded in the delete's transaction (spec, Deleting).
+          onDeleting: (tx, fileIds) => discardAttachments(files, tx, scope, fileIds),
           onCommitting: (tx) => record(tx, userId, DELETED, [body.submissionId]),
         });
-        if (!deleted) {
+        if (!removed.deleted) {
           return empty(404);
         }
+        // After the commit, before the answer: the objects and rows of those files go now.
+        await purgeAttachments(files, scope, removed.fileIds, deps.log);
         const response: EnquiriesDeleteResponse = { deleted: true };
         return answer(response);
       },

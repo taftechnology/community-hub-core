@@ -197,6 +197,22 @@ describe("bindServices overrides", () => {
     expect(spies.sesOtp).not.toHaveBeenCalled();
   });
 
+  it("FU-72 the people and household binds hand one forms release to the contact sweep, and the forms binds the files service", () => {
+    const bound = bindServices(fullEnv(), pem);
+    expect(bound.people.releaseFiles).toBeTypeOf("function");
+    expect(bound.households.releaseFiles).toBe(bound.people.releaseFiles);
+    expect(bound.forms.files).toBeTypeOf("function");
+    const release = bound.people.releaseFiles?.({} as never);
+    expect(release).toEqual(expect.objectContaining({ releaseFiles: expect.any(Function) }));
+  });
+
+  it("FU-72 without a bucket the contact sweep gets no forms release and the forms binds no files service", () => {
+    const bound = bindServices(baseEnv(), pem);
+    expect(bound.people.releaseFiles).toBeUndefined();
+    expect(bound.households.releaseFiles).toBeUndefined();
+    expect(bound.forms.files).toBeUndefined();
+  });
+
   it("uses each override instead of constructing the AWS adapter", () => {
     const overrides = {
       kms: sentinel("kms-override") as KmsPort,

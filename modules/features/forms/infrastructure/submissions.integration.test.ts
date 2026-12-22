@@ -287,13 +287,13 @@ describe("submissions repository", () => {
       select count(*)::text as n from app.form_submission_keys where submission_id = ${child.id}::uuid
     `;
     expect(before[0]!.n).toBe("1");
-    expect(await subs.deleteSubmission(scope, child.id)).toBe(true);
+    expect((await subs.deleteSubmission(scope, child.id)).deleted).toBe(true);
     const after = await direct<{ n: string }[]>`
       select count(*)::text as n from app.form_submission_keys where submission_id = ${child.id}::uuid
     `;
     expect(after[0]!.n).toBe("0");
     expect(await subs.readSubmissionKey(scope, child.id)).toBeNull();
-    expect(await subs.deleteSubmission(scope, child.id)).toBe(false);
+    expect((await subs.deleteSubmission(scope, child.id)).deleted).toBe(false);
   });
 
   it("pin 79: deleting a submission removes it and its key, and no other submission", async () => {
@@ -310,6 +310,75 @@ describe("submissions repository", () => {
       select count(*)::text as n from app.form_submission_keys where org_id = ${scope.orgId}::uuid
     `;
     expect(keys[0]!.n).toBe("1");
+  });
+
+  /** A ready file and its link row, claimed by the submission (the submission's own file). */
+  async function attachedFile(
+    scope: Scope,
+    form: { formId: string; versionId: string },
+    submissionId: string,
+  ): Promise<string> {
+    const fileId = newId();
+    await withAppTransaction(app, scope, async (tx) => {
+      await tx`
+        insert into app.files (
+          org_id, community_id, id, purpose, content_type, size_bytes, status, object_key,
+          created_by, created_at, updated_at
+        ) values (
+          current_setting('app.org_id')::uuid, current_setting('app.community_id')::uuid,
+          ${fileId}::uuid, 'form_attachment', 'application/pdf', 10, 'ready',
+          ${`files/${fileId}`}, null, ${NOW}, ${NOW}
+        )
+      `;
+      await tx`
+        insert into app.form_submission_files (
+          org_id, community_id, id, form_id, version_id, field_key, file_id, submission_id,
+          created_at, expires_at, claimed_at
+        ) values (
+          current_setting('app.org_id')::uuid, current_setting('app.community_id')::uuid,
+          ${newId()}::uuid, ${form.formId}::uuid, ${form.versionId}::uuid, ${newId()}::uuid,
+          ${fileId}::uuid, ${submissionId}::uuid, ${NOW}, ${NOW}, ${NOW}
+        )
+      `;
+    });
+    return fileId;
+  }
+
+  it("FU-69 deleting a submission calls onDeleting with its claimed file ids while the row still exists, and returns them", async () => {
+    const { scope, form, subs } = await setup();
+    const child = await submit(app, sealer, subs, scope, childInput(form, randomUUID()));
+    const fileId = await attachedFile(scope, form, child.id);
+    const seen: { fileIds: string[]; rows: number }[] = [];
+    const result = await subs.deleteSubmission(scope, child.id, {
+      onDeleting: async (tx, fileIds) => {
+        const rows = await tx<{ n: string }[]>`
+          select count(*)::text as n from app.form_submissions where id = ${child.id}::uuid
+        `;
+        seen.push({ fileIds: [...fileIds], rows: Number(rows[0]!.n) });
+      },
+    });
+    expect(seen).toEqual([{ fileIds: [fileId], rows: 1 }]);
+    expect(result).toEqual({ deleted: true, fileIds: [fileId] });
+  });
+
+  it("FU-69 deleting a submission with no file calls onDeleting with no id, and an unknown id collects nothing", async () => {
+    const { scope, form, subs } = await setup();
+    const plain = await submit(app, sealer, subs, scope, adultInput(form, randomUUID()));
+    const calls: string[][] = [];
+    const hooks = {
+      onDeleting: async (_tx: unknown, fileIds: readonly string[]) => {
+        calls.push([...fileIds]);
+      },
+    };
+    expect(await subs.deleteSubmission(scope, plain.id, hooks)).toEqual({
+      deleted: true,
+      fileIds: [],
+    });
+    expect(await subs.deleteSubmission(scope, randomUUID(), hooks)).toEqual({
+      deleted: false,
+      fileIds: [],
+    });
+    expect(calls).toEqual([[], []]);
   });
 
   it("pin 102: linkContact links only an adult person of the same community", async () => {

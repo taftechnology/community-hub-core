@@ -355,7 +355,8 @@ describe("forms repository hooks and the delete lock", () => {
     throw BOOM;
   };
 
-  async function rawSubmission(own: Scope, formId: string, versionId: string): Promise<void> {
+  async function rawSubmission(own: Scope, formId: string, versionId: string): Promise<string> {
+    const id = newId();
     await withAppTransaction(app, own, async (tx) => {
       await tx`set local lock_timeout = '1ms'`;
       await tx`
@@ -364,7 +365,7 @@ describe("forms repository hooks and the delete lock", () => {
           submitted_at, answers
         ) values (
           current_setting('app.org_id')::uuid, current_setting('app.community_id')::uuid,
-          ${newId()}::uuid, ${formId}::uuid, ${versionId}::uuid,
+          ${id}::uuid, ${formId}::uuid, ${versionId}::uuid,
           ${`20261215-${newId()
             .slice(-6)
             .toUpperCase()
@@ -373,6 +374,44 @@ describe("forms repository hooks and the delete lock", () => {
         )
       `;
     });
+    return id;
+  }
+
+  /**
+   * A ready file and its link row. A submission id makes the link claimed (the submission's file);
+   * null makes an unclaimed token, which a form delete does not collect.
+   */
+  async function attachedFile(
+    own: Scope,
+    formId: string,
+    versionId: string,
+    submissionId: string | null,
+  ): Promise<string> {
+    const fileId = newId();
+    await withAppTransaction(app, own, async (tx) => {
+      await tx`
+        insert into app.files (
+          org_id, community_id, id, purpose, content_type, size_bytes, status, object_key,
+          created_by, created_at, updated_at
+        ) values (
+          current_setting('app.org_id')::uuid, current_setting('app.community_id')::uuid,
+          ${fileId}::uuid, 'form_attachment', 'application/pdf', 10, 'ready',
+          ${`files/${fileId}`}, null, ${NOW}, ${NOW}
+        )
+      `;
+      await tx`
+        insert into app.form_submission_files (
+          org_id, community_id, id, form_id, version_id, field_key, file_id, submission_id,
+          created_at, expires_at, claimed_at
+        ) values (
+          current_setting('app.org_id')::uuid, current_setting('app.community_id')::uuid,
+          ${newId()}::uuid, ${formId}::uuid, ${versionId}::uuid, ${newId()}::uuid,
+          ${fileId}::uuid, ${submissionId}::uuid, ${NOW}, ${NOW},
+          ${submissionId === null ? null : NOW}
+        )
+      `;
+    });
+    return fileId;
   }
 
   async function formRows(own: Scope, formId: string): Promise<number> {
@@ -491,7 +530,7 @@ describe("forms repository hooks and the delete lock", () => {
     release();
     const result = await deleting;
     expect(counted).toBe(0);
-    expect(result).toEqual({ submissionsDeleted: 0, refused: false });
+    expect(result).toEqual({ submissionsDeleted: 0, refused: false, fileIds: [] });
     expect(await formRows(own, made.formId)).toBe(0);
   });
 
@@ -511,11 +550,78 @@ describe("forms repository hooks and the delete lock", () => {
         committed += 1;
       },
     });
-    expect(result).toEqual({ submissionsDeleted: 0, refused: true });
+    expect(result).toEqual({ submissionsDeleted: 0, refused: true, fileIds: [] });
     expect(refusals).toBe(1);
     expect(committed).toBe(0);
     expect(await formRows(own, made.formId)).toBe(1);
     expect((await forms().getForm(own, made.formId)).submissionCount).toBe(1);
+  });
+
+  it("FU-70 a form delete calls onDeleting after onLocked and before the first delete, with the claimed file ids of every submission", async () => {
+    const own = await makeScope(direct);
+    const made = await publishedForm(forms(), own, "Files first", ACTOR);
+    const versionId = (await forms().getForm(own, made.formId)).published!.id;
+    const first = await rawSubmission(own, made.formId, versionId);
+    const second = await rawSubmission(own, made.formId, versionId);
+    const fileA = await attachedFile(own, made.formId, versionId, first);
+    const fileB = await attachedFile(own, made.formId, versionId, second);
+    const order: string[] = [];
+    let seen: string[] = [];
+    let submissionsAtHook = -1;
+    const result = await forms().deleteForm(own, made.formId, {
+      onLocked: async () => {
+        order.push("locked");
+        return true;
+      },
+      onDeleting: async (tx, fileIds) => {
+        order.push("deleting");
+        seen = [...fileIds];
+        const rows = await tx<{ n: string }[]>`
+          select count(*)::text as n from app.form_submissions
+          where form_id = ${made.formId}::uuid
+        `;
+        submissionsAtHook = Number(rows[0]!.n);
+      },
+      onCommitting: async () => {
+        order.push("committed");
+      },
+    });
+    expect(order).toEqual(["locked", "deleting", "committed"]);
+    expect(submissionsAtHook).toBe(2);
+    expect([...seen].sort()).toEqual([fileA, fileB].sort());
+    expect(result.submissionsDeleted).toBe(2);
+    expect([...result.fileIds].sort()).toEqual([fileA, fileB].sort());
+    expect(await formRows(own, made.formId)).toBe(0);
+  });
+
+  it("FU-70 a refused form delete collects no file and calls no onDeleting", async () => {
+    const own = await makeScope(direct);
+    const made = await publishedForm(forms(), own, "Refused files", ACTOR);
+    const versionId = (await forms().getForm(own, made.formId)).published!.id;
+    const kept = await rawSubmission(own, made.formId, versionId);
+    await attachedFile(own, made.formId, versionId, kept);
+    let deleting = 0;
+    const result = await forms().deleteForm(own, made.formId, {
+      onLocked: async () => false,
+      onDeleting: async () => {
+        deleting += 1;
+      },
+    });
+    expect(result).toEqual({ submissionsDeleted: 0, refused: true, fileIds: [] });
+    expect(deleting).toBe(0);
+    expect(await formRows(own, made.formId)).toBe(1);
+  });
+
+  it("FU-70 an unclaimed upload token of the form is not a submission's file, so it is not collected", async () => {
+    const own = await makeScope(direct);
+    const made = await publishedForm(forms(), own, "Unclaimed token", ACTOR);
+    const versionId = (await forms().getForm(own, made.formId)).published!.id;
+    const claimed = await rawSubmission(own, made.formId, versionId);
+    const claimedFile = await attachedFile(own, made.formId, versionId, claimed);
+    const unclaimed = await attachedFile(own, made.formId, versionId, null);
+    const result = await forms().deleteForm(own, made.formId);
+    expect(result.fileIds).toEqual([claimedFile]);
+    expect(result.fileIds).not.toContain(unclaimed);
   });
 });
 

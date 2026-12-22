@@ -109,6 +109,16 @@ vi.mock("@community-hub/db", async () => {
   };
 });
 
+// The contact sweep runs after a 200 on the people routes. The spy runs the real sweep, so the other
+// tests see what they saw before; the wiring test reads the dependencies it was handed.
+const sweeps = vi.hoisted(() => ({ contacts: vi.fn() }));
+
+vi.mock("./contact-sweep.js", async () => {
+  const actual = await vi.importActual<typeof import("./contact-sweep.js")>("./contact-sweep.js");
+  sweeps.contacts.mockImplementation(actual.sweepDeletedContacts);
+  return { ...actual, sweepDeletedContacts: sweeps.contacts };
+});
+
 import { peopleRoutes, statusForPeople, type PeopleDeps } from "./people-routes.js";
 import { createGate, type RouteContext } from "./gate.js";
 
@@ -1957,6 +1967,26 @@ describe("people routes (list and read)", () => {
       });
       expect(res.status).toBe(200);
       expect(await res.json()).toEqual(mockPerson);
+    });
+  });
+
+  describe("contact sweep wiring (Task 20, FU-72)", () => {
+    it("FU-72 the people routes hand releaseFiles to the contact sweep, which runs after a 200", async () => {
+      people.listPersons.mockResolvedValueOnce({ items: [], nextCursor: null });
+      const releaseFiles = () => ({ releaseFiles: () => Promise.resolve(0) });
+      sweeps.contacts.mockClear();
+      const res = await call(
+        "/v1/people/list",
+        { communitySlug: "parish", kind: "adults" },
+        `Bearer ${TOKEN}`,
+        API_HOSTNAME,
+        makeDeps({ releaseFiles: releaseFiles as PeopleDeps["releaseFiles"] }),
+      );
+      expect(res.status).toBe(200);
+      expect(sweeps.contacts).toHaveBeenCalledTimes(1);
+      const sweepDeps = (sweeps.contacts.mock.calls as unknown[][])[0]?.[0] as
+        { releaseFiles?: unknown } | undefined;
+      expect(sweepDeps?.releaseFiles).toBe(releaseFiles);
     });
   });
 

@@ -32,6 +32,7 @@ import {
   type OriginsRepository,
   type RecipientsRepository,
 } from "@community-hub/forms";
+import type { FilesService } from "@community-hub/files";
 import { readSession } from "@community-hub/identity";
 import { getRequestContext } from "@community-hub/kernel";
 import { findCommunityBySlug } from "@community-hub/tenancy";
@@ -39,6 +40,7 @@ import { findCommunityBySlug } from "@community-hub/tenancy";
 import { authorNames, UNKNOWN_AUTHOR } from "./author-names.js";
 import { guardWrite } from "./billing-guard.js";
 import type { Checkout } from "./checkout.js";
+import { discardAttachments, purgeAttachments } from "./forms-files-port.js";
 import { guardEntitlement } from "./entitlement-guard.js";
 import type { GateRoute, RouteContext } from "./gate.js";
 import type { BillingLogFields } from "./index.js";
@@ -94,6 +96,11 @@ export type FormsRouteDeps = {
    * Off, the builder reads `uploads_available` as false and publishing a file field is refused.
    */
   uploadsEnabled?: boolean;
+  /**
+   * The files service for the delete's attachment release (spec, Deleting). Absent when no bucket is
+   * set up: a form that holds no attachment then deletes as before, and one that does is refused.
+   */
+  files?: ((sql: FormsSql) => FilesService) | undefined;
 };
 
 function presentedHostname(request: Request): string | undefined {
@@ -530,7 +537,8 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
     });
 
   const remove = (request: Request, context: RouteContext): Promise<Response> =>
-    handle(request, context, formsDeleteBody, async ({ body, userId, scope, ports }) => {
+    handle(request, context, formsDeleteBody, async ({ body, userId, scope, sql, ports }) => {
+      const files = deps.files?.(sql);
       // The form row is locked, its submissions counted, the permission checked and the delete
       // made in one transaction, so a submission cannot arrive between the check and the delete.
       const removed = await ports.forms.deleteForm(scope, body.formId, {
@@ -538,11 +546,15 @@ export function formsRoutes(deps: FormsRouteDeps): GateRoute[] {
         onLocked: async (tx, { submissionCount }) =>
           submissionCount === 0 || (await holdsPermission(tx, userId, ENQUIRIES_VIEW)),
         onRefused: (tx) => record(tx, userId, DENIED, [scope.orgId, scope.communityId]),
+        // Every attachment of the form's submissions is marked discarded in this transaction.
+        onDeleting: (tx, fileIds) => discardAttachments(files, tx, scope, fileIds),
         onCommitting: (tx, gone) => record(tx, userId, DELETED, [gone.formId]),
       });
       if (removed.refused) {
         return empty(403);
       }
+      // After the commit, in this request and before the answer: the objects and rows go now.
+      await purgeAttachments(files, scope, removed.fileIds, deps.log);
       const response: FormsDeleteResponse = { submissionsDeleted: removed.submissionsDeleted };
       return answer(response);
     });

@@ -100,6 +100,8 @@ import { appDirectoryRoutes, type AppDirectoryRouteDeps } from "./app-directory-
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
 import { formsUploadRoutes, type FormsUploadDeps } from "./forms-upload-routes.js";
 import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
+import { createFormFilesFor } from "./forms-files-port.js";
+import type { SweepDeps } from "./contact-sweep.js";
 import { enquiriesRoutes, type EnquiriesRouteDeps } from "./enquiries-routes.js";
 import { certificationsRoutes, type CertificationsRouteDeps } from "./certifications-routes.js";
 import {
@@ -628,6 +630,21 @@ export function bindServices(
     buildFilesService === undefined
       ? undefined
       : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]);
+  // The forms release after a contact purge (spec, Deleting): the same files service, under the forms
+  // module's port. Absent when no bucket is set up.
+  const releaseFilesFor: SweepDeps["releaseFiles"] =
+    buildFilesService === undefined
+      ? undefined
+      : (sql) =>
+          createFormFilesFor(
+            sql as unknown as Parameters<typeof createFormFilesFor>[0],
+            buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+            { now: shared.now },
+          );
+  const formFiles: FormsRouteDeps["files"] =
+    buildFilesService === undefined
+      ? undefined
+      : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]);
   const bulletinPorts: BulletinRouteDeps["ports"] =
     buildFilesService === undefined || filesEnv === undefined
       ? undefined
@@ -842,6 +859,7 @@ export function bindServices(
         buildFilesService === undefined
           ? undefined
           : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
+      releaseFiles: releaseFilesFor,
     },
     groups: {
       checkout: shared.checkout,
@@ -868,6 +886,7 @@ export function bindServices(
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);
       },
+      releaseFiles: releaseFilesFor,
     },
     lifeEvents: {
       checkout: shared.checkout,
@@ -1048,6 +1067,7 @@ export function bindServices(
       now: shared.now,
       apiHostname: env.API_HOSTNAME,
       uploadsEnabled: env.FORM_UPLOADS_ENABLED,
+      files: formFiles,
       log: shared.log,
       guardLog: (message: string, fields: BillingLogFields) => {
         logger.info(message, fields);

@@ -228,6 +228,11 @@ export interface FormDeleteHooks {
   readonly onLocked?: (tx: AppTransaction, info: { submissionCount: number }) => Promise<boolean>;
   /** Runs, in the same transaction, when onLocked refused. The transaction then commits with no delete. */
   readonly onRefused?: (tx: AppTransaction) => Promise<void>;
+  /**
+   * Runs after `onLocked` allowed the delete and before the first delete, with the claimed file ids of
+   * every submission of the form (spec, Deleting). The route marks those files discarded here.
+   */
+  readonly onDeleting?: (tx: AppTransaction, fileIds: readonly string[]) => Promise<void>;
   readonly onCommitting?: (
     tx: AppTransaction,
     removed: { formId: string; submissionsDeleted: number },
@@ -260,7 +265,7 @@ export interface FormsRepository {
     scope: FormScope,
     formId: string,
     hooks?: FormDeleteHooks,
-  ): Promise<{ submissionsDeleted: number; refused: boolean }>;
+  ): Promise<{ submissionsDeleted: number; refused: boolean; fileIds: readonly string[] }>;
   /**
    * `includeSystem` adds the hidden system forms to the rows, the status counts and the submission
    * count. Only the Enquiries filter passes it; the Forms builder never does.
@@ -1046,9 +1051,21 @@ export function createFormsRepository(deps: {
           });
           if (!allowed) {
             await hooks.onRefused?.(tx);
-            return { submissionsDeleted: 0, refused: true };
+            return { submissionsDeleted: 0, refused: true, fileIds: [] };
           }
         }
+        // The claimed files of the form's submissions, collected before any row goes (the link rows
+        // are cascaded or nulled by the deletes below).
+        const linked = await tx<{ file_id: string }[]>`
+          select file_id::text as file_id from app.form_submission_files
+          where org_id = current_setting('app.org_id')::uuid
+            and community_id = current_setting('app.community_id')::uuid
+            and form_id = ${formId}::uuid
+            and submission_id is not null
+          order by file_id
+        `;
+        const fileIds = linked.map((row) => row.file_id);
+        await hooks?.onDeleting?.(tx, fileIds);
         const removed = await tx<{ id: string }[]>`
           delete from app.form_submissions
           where org_id = current_setting('app.org_id')::uuid
@@ -1075,7 +1092,7 @@ export function createFormsRepository(deps: {
             and id = ${formId}::uuid
         `;
         await hooks?.onCommitting?.(tx, { formId, submissionsDeleted: removed.length });
-        return { submissionsDeleted: removed.length, refused: false };
+        return { submissionsDeleted: removed.length, refused: false, fileIds };
       });
     },
 

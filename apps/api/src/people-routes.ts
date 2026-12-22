@@ -85,6 +85,8 @@ export type PeopleDeps = {
   guardLog: (message: string, fields: BillingLogFields) => void;
   /** The files service, for the sweep after a contact purge. Absent when no bucket is set up. */
   files?: SweepDeps["files"];
+  /** The forms release after a contact purge (spec, Deleting). Absent when no bucket is set up. */
+  releaseFiles?: SweepDeps["releaseFiles"];
 };
 
 export function empty(status: number): Response {
