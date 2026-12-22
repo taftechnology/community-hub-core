@@ -300,10 +300,16 @@ describe("compat RSVP routes, real database", { timeout: 180_000 }, () => {
     expect(FULL_MESSAGE).toBe("Sorry, this event has reached full capacity.");
   });
 
-  it("answers 429 over 20 RSVPs a minute", async () => {
+  it("answers 429 over 20 RSVPs a minute", { timeout: 60_000 }, async () => {
     const w = await h.world("rs-rate");
     const m = await member(w);
     const ev = await event(w);
+    // The limiter counts in whole clock minutes. If the 21 calls crossed into the next minute, the
+    // count would start again and the last one would pass, so start them early in a minute.
+    const leftInMinute = 60_000 - (Date.now() % 60_000);
+    if (leftInMinute < 20_000) {
+      await new Promise((resolve) => setTimeout(resolve, leftInMinute + 50));
+    }
     for (let n = 0; n < 20; n += 1) {
       expect((await rsvp(w, ev, { status: "Attending" }, m.auth)).status).toBe(200);
     }

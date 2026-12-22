@@ -303,7 +303,9 @@ describe("Certifications screen", () => {
       await within(sheet).findByText("Certificate uploaded and the request marked Completed.");
       expect(attached).toBe(true);
       expect(api.bodies("/v1/files/uploads")[0]).toMatchObject({ purpose: "certificate_pdf" });
-      expect(api.count(LIST)).toBe(2);
+      await waitFor(() => {
+        expect(api.count(LIST)).toBe(2);
+      });
     });
 
     it("says when the PDF is already attached to another request", async () => {
