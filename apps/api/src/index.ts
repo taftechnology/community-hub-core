@@ -50,6 +50,7 @@ import { communityInfoRoutes, type CommunityInfoRouteDeps } from "./community-in
 import { mobileHomeRoutes, type MobileHomeRouteDeps } from "./mobile-home-routes.js";
 import { compatAuthRoutes } from "./compat/auth-routes.js";
 import { compatFormRoutes } from "./compat/form-routes.js";
+import { compatGuestRsvpRoutes, type GuestRsvpDeps } from "./compat/guest-rsvp-routes.js";
 import { compatContentRoutes } from "./compat/content-routes.js";
 import { compatHomeRoutes } from "./compat/home-routes.js";
 import { compatCertificateRoutes } from "./compat/certificate-routes.js";
@@ -89,7 +90,11 @@ import { givingWebhookRoutes, type GivingWebhookDeps } from "./giving-webhook.js
 import { createDonorSealer } from "./giving-donor-sealer.js";
 import { createFormSealer } from "./forms-sealer.js";
 import { createRecordsSealer } from "./records-sealer.js";
-import { eventsPublicRoutes, type EventsPublicDeps } from "./events-public-routes.js";
+import {
+  createPublicRsvpWriter,
+  eventsPublicRoutes,
+  type EventsPublicDeps,
+} from "./events-public-routes.js";
 import { createDirectoryReader } from "./app-directory.js";
 import { appDirectoryRoutes, type AppDirectoryRouteDeps } from "./app-directory-routes.js";
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
@@ -332,6 +337,8 @@ export type BoundServices = {
   publicSubmit: { config: PublicConfig; verifyTurnstile: TurnstileVerifier };
   formsPublic: FormsPublicDeps;
   mobileHomePublic: MobileHomePublicDeps;
+  /** The app's guest RSVP and its Turnstile check page (A10d3d). */
+  guestRsvp: GuestRsvpDeps;
   member: MemberRouteDeps;
   /** The mobile compatibility router (ADR 0041). */
   compat: CompatDeps;
@@ -718,6 +725,57 @@ export function bindServices(
       },
     });
 
+  const mobileHomePublic: MobileHomePublicDeps = {
+    checkout: shared.checkout as MobileHomePublicDeps["checkout"],
+    now: shared.now,
+    apiHostname: env.API_HOSTNAME,
+    log: shared.log,
+    guardLog: (message: string, fields: { errorClass: string }) => {
+      logger.info(message, fields);
+    },
+    config: { limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+    publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
+    limiter: (sql) =>
+      createFormsRateLimiter({
+        sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+        now: shared.now,
+      }),
+    note: (note) => {
+      logger.info("mobile_home_projection_note", { errorCode: note });
+    },
+  };
+
+  const eventsPublic: EventsPublicDeps = {
+    checkout: shared.checkout as EventsPublicDeps["checkout"],
+    now: shared.now,
+    apiHostname: env.API_HOSTNAME,
+    log: shared.log,
+    guardLog: (message: string, fields: { errorClass: string }) => {
+      logger.info(message, fields);
+    },
+    config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+    verifyTurnstile,
+    sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
+    people: createEventRsvpPeoplePort({
+      get kms() {
+        return shared.kms;
+      },
+      keyArn: shared.keyArn,
+    }),
+    kms: () => shared.kms,
+    keyArn: shared.keyArn,
+    ports: (sql) => ({
+      limiter: createFormsRateLimiter({
+        sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
+        now: shared.now,
+      }),
+      submissions: createSubmissionsRepository({
+        sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
+        clock: { now: shared.now },
+      }),
+    }),
+  };
+
   return {
     deferred,
     publicSubmit: {
@@ -1074,35 +1132,13 @@ export function bindServices(
           ? undefined
           : (sql) => buildFilesService(sql as unknown as Parameters<typeof buildFilesService>[0]),
     },
-    eventsPublic: {
-      checkout: shared.checkout as EventsPublicDeps["checkout"],
-      now: shared.now,
-      apiHostname: env.API_HOSTNAME,
-      log: shared.log,
-      guardLog: (message: string, fields: { errorClass: string }) => {
-        logger.info(message, fields);
-      },
-      config: { turnstileSecret: env.TURNSTILE_SECRET, limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
+    eventsPublic,
+    guestRsvp: {
+      home: mobileHomePublic,
+      siteKey: env.TURNSTILE_SITE_KEY,
       verifyTurnstile,
-      sealer: createFormSealer({ kms: () => shared.kms, keyArn: shared.keyArn }),
-      people: createEventRsvpPeoplePort({
-        get kms() {
-          return shared.kms;
-        },
-        keyArn: shared.keyArn,
-      }),
-      kms: () => shared.kms,
-      keyArn: shared.keyArn,
-      ports: (sql) => ({
-        limiter: createFormsRateLimiter({
-          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
-          now: shared.now,
-        }),
-        submissions: createSubmissionsRepository({
-          sql: sql as Parameters<typeof createSubmissionsRepository>[0]["sql"],
-          clock: { now: shared.now },
-        }),
-      }),
+      writer: createPublicRsvpWriter(eventsPublic),
+      log: shared.log,
     },
     appDirectory: {
       reader: createDirectoryReader({
@@ -1184,25 +1220,7 @@ export function bindServices(
         },
       }),
     },
-    mobileHomePublic: {
-      checkout: shared.checkout as MobileHomePublicDeps["checkout"],
-      now: shared.now,
-      apiHostname: env.API_HOSTNAME,
-      log: shared.log,
-      guardLog: (message: string, fields: { errorClass: string }) => {
-        logger.info(message, fields);
-      },
-      config: { limiterKey: env.PUBLIC_RATE_LIMIT_KEY },
-      publicBaseUrl: filesEnv?.publicBaseUrl ?? "",
-      limiter: (sql) =>
-        createFormsRateLimiter({
-          sql: sql as Parameters<typeof createFormsRateLimiter>[0]["sql"],
-          now: shared.now,
-        }),
-      note: (note) => {
-        logger.info("mobile_home_projection_note", { errorCode: note });
-      },
-    },
+    mobileHomePublic,
     member: {
       checkout: shared.checkout as MemberRouteDeps["checkout"],
       kms: () => shared.kms,
@@ -1482,6 +1500,7 @@ export function buildRoutes(
     ...compatRsvpRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatCertificateRoutes(bound.compat, memberHandlers(bound.member)),
     ...compatFamilyRoutes(bound.compat, memberHandlers(bound.member)),
+    ...compatGuestRsvpRoutes(bound.compat, bound.guestRsvp),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
     ...formsRoutes(bound.forms),

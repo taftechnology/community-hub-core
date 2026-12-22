@@ -64,7 +64,7 @@ export type PersonActivityDetail =
   | {
       eventId: string;
       action: "added" | "removed" | "changed";
-      source: "staff" | "public" | "member";
+      source: "staff" | "public" | "member" | "app_guest";
     };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -138,7 +138,10 @@ function detailFor(kind: PersonActivityKind, input: unknown): PersonActivityDeta
       return onlyKeys(input, ["eventId", "action", "source"]) &&
         isUuid(input.eventId) &&
         (input.action === "added" || input.action === "removed" || input.action === "changed") &&
-        (input.source === "staff" || input.source === "public" || input.source === "member")
+        (input.source === "staff" ||
+          input.source === "public" ||
+          input.source === "member" ||
+          input.source === "app_guest")
         ? { eventId: input.eventId, action: input.action, source: input.source }
         : "bad";
     default:

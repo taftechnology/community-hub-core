@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  APP_GUEST_RSVP_FIELD_NAMES,
+  APP_GUEST_RSVP_STATUSES,
   EVENT_FULL_MESSAGE,
   PUBLIC_RSVP_FIELD_NAMES,
+  appGuestRsvpRequest,
   publicEventRsvpFull,
   publicEventRsvpInvalid,
   publicEventRsvpRequest,
@@ -76,6 +79,88 @@ describe("public RSVP responses", () => {
     ).toBe(false);
     expect(
       publicEventRsvpFull.safeParse({ error: "event_full", message: EVENT_FULL_MESSAGE }).success,
+    ).toBe(true);
+  });
+});
+
+const guest = {
+  name: "Sentinel Alpha",
+  email: "sentinel.alpha@example.org",
+  phone: "0491 570 101",
+  status: "Attending",
+  under_18: false,
+  turnstile_token: "synthetic-token",
+};
+
+describe("appGuestRsvpRequest", () => {
+  it("accepts a well-formed body, with and without a phone, in each of the app's four labels", () => {
+    expect(appGuestRsvpRequest.parse(guest)).toEqual(guest);
+    expect(appGuestRsvpRequest.safeParse(omit(guest, "phone")).success).toBe(true);
+    expect(APP_GUEST_RSVP_STATUSES).toEqual(["Attending", "Maybe", "Pending", "Declined"]);
+    for (const status of APP_GUEST_RSVP_STATUSES) {
+      expect(appGuestRsvpRequest.safeParse({ ...guest, status }).success, status).toBe(true);
+    }
+  });
+
+  it.each([
+    ["Going", "Going"],
+    ["Not Going", "Not Going"],
+    ["lower case", "attending"],
+    ["upper case", "ATTENDING"],
+    ["padded", " Attending"],
+    ["empty", ""],
+    ["a number", 1],
+  ])("refuses the status %s", (_label, status) => {
+    const result = appGuestRsvpRequest.safeParse({ ...guest, status });
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.path[0])).toEqual(["status"]);
+  });
+
+  it("requires under_18 as a boolean and never defaults it", () => {
+    const result = appGuestRsvpRequest.safeParse(omit(guest, "under_18"));
+    expect(result.success).toBe(false);
+    expect(result.error?.issues.map((issue) => issue.path[0])).toEqual(["under_18"]);
+    for (const under_18 of ["false", 0, null, "yes"]) {
+      expect(appGuestRsvpRequest.safeParse({ ...guest, under_18 }).success).toBe(false);
+    }
+  });
+
+  it("takes no community or event from the body", () => {
+    expect(
+      appGuestRsvpRequest.safeParse({ ...guest, community: "00000000-0000-4000-8000-0000000000aa" })
+        .success,
+    ).toBe(false);
+    expect(
+      appGuestRsvpRequest.safeParse({ ...guest, event: "00000000-0000-4000-8000-0000000000bb" })
+        .success,
+    ).toBe(false);
+    expect(APP_GUEST_RSVP_FIELD_NAMES).toEqual([
+      "name",
+      "email",
+      "phone",
+      "status",
+      "under_18",
+      "turnstile_token",
+    ]);
+  });
+
+  it.each([
+    ["name blank", { name: "   " }],
+    ["name over 255", { name: "a".repeat(256) }],
+    ["name with a control character", { name: "Sentinel\u0000Alpha" }],
+    ["email missing the domain", { email: "sentinel@" }],
+    ["email missing", { email: undefined }],
+    ["phone with letters", { phone: "0491 abc 101" }],
+    ["token empty", { turnstile_token: "" }],
+    ["token over 2,048", { turnstile_token: "t".repeat(2_049) }],
+    ["token missing", { turnstile_token: undefined }],
+  ])("refuses %s, with the website's own rules", (_label, over) => {
+    expect(appGuestRsvpRequest.safeParse({ ...guest, ...over }).success).toBe(false);
+  });
+
+  it("accepts a token of exactly 2,048 characters", () => {
+    expect(
+      appGuestRsvpRequest.safeParse({ ...guest, turnstile_token: "t".repeat(2_048) }).success,
     ).toBe(true);
   });
 });

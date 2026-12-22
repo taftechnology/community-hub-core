@@ -230,7 +230,7 @@ export interface RsvpListRow {
   readonly source: RsvpSource;
 }
 
-export type RsvpSource = "staff" | "public" | "member";
+export type RsvpSource = "staff" | "public" | "member" | "app_guest";
 
 export interface RsvpStats {
   readonly total: number;
@@ -902,7 +902,7 @@ interface NewRsvpRow {
   readonly personId: string;
   readonly status: RsvpStatus;
   readonly source: RsvpSource;
-  /** Null exactly when `source` is "public" or "member" (the pair CHECK on the table). */
+  /** Null exactly when `source` is not "staff" (the pair CHECK on the table). */
   readonly addedByUserId: string | null;
   readonly at: Date;
 }
@@ -999,8 +999,8 @@ export type PublicRsvpContact =
 export interface AddPublicRsvpInput {
   /** Read with `forUpdate: true` in this transaction, so the lock is held. */
   readonly event: OpenEvent;
-  /** Who the RSVP came from: the website, or a signed-in member of the app. */
-  readonly source: "public" | "member";
+  /** Who the RSVP came from: the website, a signed-in member of the app, or a guest in the app. */
+  readonly source: "public" | "member" | "app_guest";
   readonly status: RsvpStatus;
   readonly rsvpLimit: number;
   readonly now: Date;

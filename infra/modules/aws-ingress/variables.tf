@@ -336,6 +336,17 @@ variable "proof_inbox_domain" {
   }
 }
 
+variable "turnstile_site_key" {
+  type        = string
+  default     = null
+  description = "Cloudflare Turnstile's site key, for the check page the app opens. A public value, not a secret: it is passed as a plain environment variable (TURNSTILE_SITE_KEY), never as a secret ARN. Null leaves the variable out, and the check page and the app's guest RSVP answer 503."
+
+  validation {
+    condition     = var.turnstile_site_key == null || can(regex("^[A-Za-z0-9_-]{1,64}$", var.turnstile_site_key))
+    error_message = "turnstile_site_key is null, or 1 to 64 letters, digits, underscores and hyphens."
+  }
+}
+
 variable "support_requests_enabled" {
   type        = bool
   default     = false

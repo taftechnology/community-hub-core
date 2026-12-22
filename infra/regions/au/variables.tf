@@ -74,6 +74,12 @@ variable "turnstile_secret_arn" {
   default     = null
 }
 
+variable "turnstile_site_key" {
+  type        = string
+  description = "Cloudflare Turnstile's site key (public, not a secret) for the app's check page. Null until the widget solves in the app's web views; then the page and the app's guest RSVP are on."
+  default     = null
+}
+
 variable "service_image" {
   type        = string
   description = "Service image digest. Null plans no task definition and no ECS service."

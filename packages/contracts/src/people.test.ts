@@ -1079,6 +1079,7 @@ describe("the activity contracts", () => {
   it("the response accepts an event_rsvp line with ids and the response-only title", () => {
     for (const detail of [
       { eventId: VALID_UUID, action: "added", source: "public" },
+      { eventId: VALID_UUID, action: "added", source: "app_guest" },
       { eventId: VALID_UUID, action: "removed", source: "staff", eventTitle: "Christmas Mass" },
     ]) {
       expect(

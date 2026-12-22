@@ -83,7 +83,7 @@ import { accessRoutes } from "./access-routes.js";
 import { entitlementRoutes } from "./entitlement-routes.js";
 import * as serverModule from "./server.js";
 import { rejectingStripeBilling } from "./billing/stripe-adapter.js";
-import type { GateRoute } from "./gate.js";
+import { createGate, type GateRoute } from "./gate.js";
 
 const pem = readFileSync(
   path.join(path.dirname(fileURLToPath(import.meta.url)), "../certs/rds-ap-southeast-2-bundle.pem"),
@@ -742,6 +742,63 @@ describe("api boot wiring of the billing adapter and logger", () => {
     expect(webhookRoute?.largeBody).toBe("webhooks");
   });
 
+  it("serves the app's guest RSVP and check page on community hosts only", async () => {
+    const env = { ...envWithBilling(), COMMUNITY_HOST_ZONE: "example.test" };
+    const routes = productionRoutes(env, pem);
+    const guest = routes.filter(
+      (r) => r.pattern.includes("/mobile-app/") && /guest-/.test(r.pattern),
+    );
+    expect(guest.map((r) => `${r.method} ${r.pattern}`).sort()).toEqual([
+      "GET /api/mobile-app/guest-check",
+      "GET /api/v1/mobile-app/guest-check",
+      "POST /api/mobile-app/events/{id}/guest-rsvp",
+      "POST /api/v1/mobile-app/events/{id}/guest-rsvp",
+    ]);
+    for (const route of guest) {
+      expect(route.compat).toBe(true);
+      expect(route.surface).toBe("tenant");
+      expect(route.billing).toBe("exempt");
+      expect(route.bodyMaxBytes).toBe(route.method === "POST" ? 8_192 : undefined);
+    }
+    const lines: unknown[] = [];
+    const gate = createGate({
+      hostnames: {
+        api: env.API_HOSTNAME,
+        auth: env.AUTH_HOSTNAME,
+        webhooks: env.WEBHOOKS_HOSTNAME,
+        ops: env.OPS_HOSTNAME,
+      },
+      routes,
+      communityHostZone: "example.test",
+      info: (message, fields) => {
+        lines.push([message, fields]);
+      },
+    });
+    for (const host of [
+      env.API_HOSTNAME,
+      env.AUTH_HOSTNAME,
+      env.WEBHOOKS_HOSTNAME,
+      env.OPS_HOSTNAME,
+    ]) {
+      for (const [method, path] of [
+        ["GET", "/api/mobile-app/guest-check"],
+        ["GET", "/api/v1/mobile-app/guest-check"],
+        ["POST", "/api/mobile-app/events/00000000-0000-4000-8000-000000000001/guest-rsvp"],
+        ["POST", "/api/v1/mobile-app/events/00000000-0000-4000-8000-000000000001/guest-rsvp"],
+      ] as const) {
+        const response = await gate({
+          request: new Request(`https://api.test${path}`, {
+            method,
+            headers: { "x-community-hub-hostname": host, "content-type": "application/json" },
+            ...(method === "POST" ? { body: "{}" } : {}),
+          }),
+          remoteAddress: "10.0.0.8",
+        });
+        expect(response.status, `${method} ${path} on ${host}`).toBe(404);
+      }
+    }
+  });
+
   it("registers the billing routes and the webhook route in productionRoutes and run", () => {
     const startServerSpy = vi.spyOn(serverModule, "startServer").mockReturnValue({} as never);
     try {
@@ -934,7 +991,7 @@ describe("api boot wiring of the billing adapter and logger", () => {
         (route as { billing?: string }).billing,
       ]),
     );
-    expect(routes).toHaveLength(356);
+    expect(routes).toHaveLength(360);
     expect(markings).toEqual(
       new Map([
         ["GET /health", "exempt"],
@@ -1186,6 +1243,10 @@ describe("api boot wiring of the billing adapter and logger", () => {
         ["POST /api/v1/mobile-app/family-members/add", "exempt"],
         ["DELETE /api/mobile-app/family-members/{id}", "exempt"],
         ["DELETE /api/v1/mobile-app/family-members/{id}", "exempt"],
+        ["GET /api/mobile-app/guest-check", "exempt"],
+        ["GET /api/v1/mobile-app/guest-check", "exempt"],
+        ["POST /api/mobile-app/events/{id}/guest-rsvp", "exempt"],
+        ["POST /api/v1/mobile-app/events/{id}/guest-rsvp", "exempt"],
         ["POST /v1/public/events/rsvps", "exempt"],
         ["GET /v1/apps/info", "exempt"],
         ["GET /v1/apps/communities", "exempt"],

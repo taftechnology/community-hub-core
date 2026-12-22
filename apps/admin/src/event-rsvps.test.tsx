@@ -831,6 +831,25 @@ describe("RSVP report", () => {
       expect(tag.className).toBe(neutral.className);
     });
 
+    it("an App guest tag shows on app_guest rows only, with real text and the neutral badge", async () => {
+      await loaded([
+        makeRsvp({ name: "Guest Row", source: "app_guest" }),
+        makeRsvp({ name: "App Guest", source: "member" }),
+        makeRsvp({ name: "Web Guest", source: "public" }),
+        makeRsvp({ name: "Staff Added", source: "staff" }),
+        makeRsvp({ name: "Quiet Guest", status: "declined" }),
+      ]);
+      expect(cell("Guest Row", "RSVP status")).toBe("AttendingApp guest");
+      expect(cell("App Guest", "RSVP status")).toBe("AttendingApp");
+      expect(cell("Web Guest", "RSVP status")).toBe("AttendingWebsite");
+      expect(cell("Staff Added", "RSVP status")).toBe("Attending");
+      expect(screen.getAllByText("App guest")).toHaveLength(1);
+      expect(screen.getAllByText("App")).toHaveLength(1);
+      const tag = within(rowOf("Guest Row")).getByText("App guest");
+      const neutral = within(rowOf("Quiet Guest")).getByText("Declined");
+      expect(tag.className).toBe(neutral.className);
+    });
+
     it("pin 142: axe finds nothing on the report with an app row, in both themes", async () => {
       const { container } = await loaded([
         makeRsvp({ name: "App Guest", source: "member" }),

@@ -37,6 +37,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createEventRsvpPeoplePort } from "./event-rsvp-people.js";
 import {
   PUBLIC_RSVP_DAILY_CEILING,
+  createPublicRsvpWriter,
   eventsPublicRoutes,
   type EventsPublicDeps,
   type EventsPublicHooks,
@@ -1371,6 +1372,166 @@ describe("public event RSVP: the write", { timeout: 180_000 }, () => {
   });
 
   // ---- The sweep ------------------------------------------------------------------------------
+
+  // ---- The shared writer (the website and the app's guest RSVP call it) -------------------------
+
+  /** What the writer takes: names, not the website's body. The writer answers an outcome. */
+  function writerInput(world: World, over: Record<string, unknown> = {}) {
+    return {
+      scope: world.scope,
+      eventId: world.event,
+      name: "Sentinel Alpha",
+      email: visitorEmail(),
+      status: "attending" as const,
+      under18: false,
+      source: "app_guest" as const,
+      at: clock(),
+      directory: true,
+      ...over,
+    };
+  }
+  /** The server gives every request a context; a direct call to the writer needs one too. */
+  const writer = () => {
+    const write = createPublicRsvpWriter(deps());
+    return (input: ReturnType<typeof writerInput>) =>
+      withRequest({ requestId: newId() }, () => write(input));
+  };
+
+  it("writer: an app guest RSVP writes the app_guest row, an app_guest activity line, the enquiry and the ids-only audit row, and returns done", async () => {
+    reset();
+    const world = await newWorld("writerapp");
+    const outcome = await writer()(writerInput(world, { status: "maybe" }));
+    expect(outcome).toEqual({ kind: "done" });
+    const persons = await personsOf(world.scope);
+    expect(persons).toHaveLength(1);
+    expect(persons[0]).toMatchObject({ source: "event_rsvp", is_minor: false });
+    const rsvps = await rsvpRows(world.scope);
+    expect(rsvps).toHaveLength(1);
+    expect(rsvps[0]).toMatchObject({
+      event_id: world.event,
+      person_id: persons[0]?.id,
+      status: "maybe",
+      source: "app_guest",
+      added_by_user_id: null,
+    });
+    const submissions = await submissionsOf(world.scope);
+    expect(submissions).toHaveLength(1);
+    expect(submissions[0]).toMatchObject({
+      person_id: persons[0]?.id,
+      is_minor: false,
+      has_answers: true,
+      has_child_answers: false,
+    });
+    expect(await rsvpActivity(world.scope)).toEqual([
+      {
+        person_id: persons[0]?.id,
+        actor_user_id: null,
+        detail: { eventId: world.event, action: "added", source: "app_guest" },
+      },
+    ]);
+    expect(await auditRows(world.scope)).toEqual([
+      {
+        action: "engagement.event.rsvp_added",
+        purpose: "engagement.event.rsvp_added",
+        actor_kind: "system",
+        actor_id: null,
+        target_ids: [world.event, rsvps[0]?.id],
+      },
+    ]);
+    // The same hidden system form the website writes.
+    const forms = await rows<{ slug: string }>(
+      `select slug from app.forms where org_id = $1::uuid and community_id = $2::uuid`,
+      [world.scope.orgId, world.scope.communityId],
+    );
+    expect(forms).toEqual([{ slug: "system-event-rsvp" }]);
+  });
+
+  it("writer: the website source still writes public, and a repeat from either source changes nothing", async () => {
+    reset();
+    const world = await newWorld("writerrepeat");
+    const typed = visitorEmail();
+    expect(await writer()(writerInput(world, { email: typed, source: "public" }))).toEqual({
+      kind: "done",
+    });
+    const before = await snap(world.scope);
+    expect(await writer()(writerInput(world, { email: typed, source: "app_guest" }))).toEqual({
+      kind: "done",
+    });
+    expect(await snap(world.scope)).toEqual(before);
+    expect((await rsvpRows(world.scope)).map((r) => r.source)).toEqual(["public"]);
+  });
+
+  it("writer: a full event returns full and writes nothing, before the contact is looked at", async () => {
+    reset();
+    const world = await newWorld("writerfull", { capacity: 1 });
+    expect(await writer()(writerInput(world))).toEqual({ kind: "done" });
+    const before = await snap(world.scope);
+    let looked = 0;
+    state.hooks = {
+      beforeContactCreate: () => {
+        looked += 1;
+        return Promise.resolve();
+      },
+    };
+    expect(await writer()(writerInput(world))).toEqual({ kind: "full" });
+    expect(await writer()(writerInput(world, { under18: true }))).toEqual({ kind: "full" });
+    state.hooks = {};
+    expect(looked).toBe(0);
+    expect(await snap(world.scope)).toEqual(before);
+  });
+
+  it("writer: website enquiries and an app guest enquiry share the daily ceiling, and a repeat at the ceiling is refused too", async () => {
+    reset();
+    const world = await newWorld("writerceiling");
+    state.limits = { dailyCeiling: 3 };
+    const typed = visitorEmail();
+    expect(await writer()(writerInput(world, { source: "public" }))).toEqual({ kind: "done" });
+    expect(await writer()(writerInput(world, { source: "public", under18: true }))).toEqual({
+      kind: "done",
+    });
+    expect(await writer()(writerInput(world, { email: typed, source: "app_guest" }))).toEqual({
+      kind: "done",
+    });
+    const before = await snap(world.scope);
+    expect(await writer()(writerInput(world, { source: "app_guest" }))).toEqual({
+      kind: "ceiling",
+    });
+    expect(await writer()(writerInput(world, { email: typed, source: "public" }))).toEqual({
+      kind: "ceiling",
+    });
+    expect(await snap(world.scope)).toEqual(before);
+  });
+
+  it("writer: under 18 returns done and writes only the child's sealed enquiry", async () => {
+    reset();
+    const world = await newWorld("writerchild");
+    const before = await snap(world.scope);
+    expect(await writer()(writerInput(world, { under18: true, email: SENTINEL.email }))).toEqual({
+      kind: "done",
+    });
+    const submissions = await submissionsOf(world.scope);
+    expect(submissions).toHaveLength(1);
+    expect(submissions[0]).toMatchObject({ is_minor: true, person_id: null, has_key: true });
+    const after = await snap(world.scope);
+    expect(after.persons).toBe(before.persons);
+    expect(after.rsvps).toBe(0);
+    expect(after.activity).toBe(before.activity);
+    expect(after.audit).toBe(0);
+  });
+
+  it("writer: an event that is not open, or of another community, returns not_found and writes nothing", async () => {
+    reset();
+    const world = await newWorld("writernf");
+    const other = await newWorld("writernfother");
+    const before = await snap(world.scope);
+    expect(await writer()(writerInput(world, { eventId: newId() }))).toEqual({
+      kind: "not_found",
+    });
+    expect(await writer()(writerInput(world, { eventId: other.event }))).toEqual({
+      kind: "not_found",
+    });
+    expect(await snap(world.scope)).toEqual(before);
+  });
 
   it("pin 35: no typed value reaches a log line, an audit row, an activity detail or a response other than the constant one", async () => {
     reset();

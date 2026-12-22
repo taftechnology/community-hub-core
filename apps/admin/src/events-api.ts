@@ -263,7 +263,7 @@ export interface RsvpRow {
   readonly phone: string | null;
   readonly status: RsvpStatus;
   /** Where the RSVP came from: `public` is the website's RSVP form, `member` the mobile app. */
-  readonly source: "staff" | "public" | "member";
+  readonly source: "staff" | "public" | "member" | "app_guest";
   /** The day in the viewer's zone. */
   readonly appliedAt: string;
 }
@@ -440,7 +440,10 @@ function isRsvp(value: unknown): value is RsvpRow {
     isText(value.email) &&
     isText(value.phone) &&
     isOneOf(RSVP_STATUSES, value.status) &&
-    (value.source === "staff" || value.source === "public" || value.source === "member") &&
+    (value.source === "staff" ||
+      value.source === "public" ||
+      value.source === "member" ||
+      value.source === "app_guest") &&
     typeof value.appliedAt === "string"
   );
 }
