@@ -14,9 +14,12 @@ import {
 } from "@community-hub/db/plaintext";
 import { assignPlan, upsertPlan } from "@community-hub/entitlements";
 import {
+  claimSupportHandoff,
   createMemberSession,
+  findOrCreateUserByEmail,
   MemberAccountMailUnavailable,
   rejectingSecondFactorNotice,
+  startSupportSession,
   type MemberAccountMail,
   type OtpMail,
 } from "@community-hub/identity";
@@ -25,6 +28,7 @@ import { createPerson, openCommunityKeySession } from "@community-hub/people";
 import { catalogue } from "@community-hub/policy";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { createSession as createIdentitySession } from "../../../modules/core/identity/infrastructure/session.js";
 import { accessRoutes } from "./access-routes.js";
 import { authRoutes } from "./auth-routes.js";
 import type { Role } from "./checkout.js";
@@ -642,6 +646,89 @@ describe("app passkey reset route (POST /v1/access/members/app-passkey/reset)", 
     });
 
     expect(await passkeys(second.userId, true)).toBe(1);
+  });
+
+  // An operator, its operator session, and an admin session it started for this community.
+  async function operatorWithSupport(
+    scope: Scope,
+  ): Promise<{ userId: string; operator: string; support: string }> {
+    const { userId } = await findOrCreateUserByEmail(identity, kms, KEY_ARN, {
+      email: `op-${newId().slice(-8)}@ops.example.test`,
+    });
+    const hourAgo = new Date(now.getTime() - 3_600_000).toISOString();
+    await direct`
+      insert into identity.operator_grants (
+        id, user_id, role_key, enrolment_code_hash, granted_at,
+        enrolment_expires_at, activated_at, revoked_at
+      ) values (
+        ${newId()}, ${userId}, 'platform_support', ${Buffer.from(newId())},
+        ${hourAgo}::timestamptz, ${hourAgo}::timestamptz, ${hourAgo}::timestamptz, ${null}
+      )
+    `;
+    const operator = await createIdentitySession(identity, kms, KEY_ARN, {
+      userId,
+      now,
+      kind: "operator",
+      absoluteExpiresAt: new Date(now.getTime() + 8 * 3_600_000),
+    });
+    const family = await direct<{ refresh_family: string }[]>`
+      select refresh_family::text as refresh_family from identity.sessions
+      where user_id = ${userId} and kind = 'operator'
+    `;
+    const started = await startSupportSession(identity, kms, KEY_ARN, {
+      operatorFamily: family[0]!.refresh_family,
+      operatorUserId: userId,
+      orgId: scope.orgId,
+      communityId: scope.communityId,
+      now,
+    });
+    const claimed = await claimSupportHandoff(identity, kms, KEY_ARN, {
+      code: started.handoffCode,
+      now,
+    });
+    if (claimed === null) {
+      throw new Error("claim failed");
+    }
+    return {
+      userId,
+      operator: `Bearer ${operator.accessToken}`,
+      support: `Bearer ${claimed.accessToken}`,
+    };
+  }
+
+  it("refuses a support session, an operator session and a parishioner's member session", async () => {
+    const { scopeA1, ownerA } = await setup();
+    const target = await appMember(scopeA1);
+    await addPasskey(target.userId, true);
+    const parishioner = await appMember(scopeA1);
+    const member = await createMemberSession(identity as never, kms, KEY_ARN, {
+      userId: parishioner.userId,
+      orgId: scopeA1.orgId,
+      communityId: scopeA1.communityId,
+      now,
+    });
+    const ops = await operatorWithSupport(scopeA1);
+    try {
+      // The operator's identity user is also an organisation admin here, so no role check refuses it.
+      await addMemberWithRole(scopeA1, ownerA.userId, ops.userId, "org_admin");
+      const before = await readAudits(scopeA1);
+      const body = { communitySlug: scopeA1.slug, userId: target.userId };
+
+      for (const bearer of [ops.support, ops.operator, `Bearer ${member.accessToken}`]) {
+        await expectAnswer(await post(API_HOSTNAME, RESET_PATH, body, bearer), 401);
+      }
+
+      expect(await passkeys(target.userId, true)).toBe(1);
+      expect(await liveMemberSessions(target.userId)).toBe(1);
+      expect(await readAudits(scopeA1)).toEqual(before);
+      expect(before.filter((row) => row.action === RESET)).toEqual([]);
+      expect(await freshAt(ownerA.userId)).not.toBeNull();
+      expect(resetMails).toEqual([]);
+    } finally {
+      await direct`delete from identity.support_handoffs`;
+      await direct`delete from identity.operator_events where user_id = ${ops.userId}`;
+      await direct`delete from identity.operator_grants where user_id = ${ops.userId}`;
+    }
   });
 
   it("billing read-only: the state shows and the reset is refused", async () => {
