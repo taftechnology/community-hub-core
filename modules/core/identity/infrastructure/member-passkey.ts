@@ -425,13 +425,15 @@ export async function finishMemberPasskeyConfirm(
  * wherever it was set up, and ends its app sessions in this organisation. Because the passkeys go
  * everywhere, it also closes a second step open on the account's other app sessions. Staff
  * passkeys, authenticator, backup codes and sessions are left alone. The caller authorises it.
+ * A caller that holds its own transaction open passes `notice_by_caller` and sends the email
+ * itself, with `sendMemberPasskeyResetNotice`, once that transaction has committed.
  */
 export async function resetMemberPasskeys(
   sql: Sql,
   kms: KmsPort,
   keyArn: string,
   input: ResetMemberPasskeysInput,
-  deps: MemberPasskeyDeps,
+  deps: MemberPasskeyDeps | "notice_by_caller",
 ): Promise<{ removed: number }> {
   if (![input.userId, input.orgId, input.actorUserId].every((id) => UUID_REGEX.test(id))) {
     throw new IdentityError("invalid_input");
@@ -464,6 +466,19 @@ export async function resetMemberPasskeys(
     });
     return deleted.length;
   });
-  await sendNotice(sql, kms, keyArn, input.userId, "member_passkey_reset", deps);
+  if (deps !== "notice_by_caller") {
+    await sendMemberPasskeyResetNotice(sql, kms, keyArn, input.userId, deps);
+  }
   return { removed };
+}
+
+/** The reset email, to the account's own address. A failure is logged by kind and nothing else. */
+export async function sendMemberPasskeyResetNotice(
+  sql: Sql,
+  kms: KmsPort,
+  keyArn: string,
+  userId: string,
+  deps: MemberPasskeyDeps,
+): Promise<void> {
+  await sendNotice(sql, kms, keyArn, userId, "member_passkey_reset", deps);
 }

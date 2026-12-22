@@ -818,6 +818,7 @@ export function bindServices(
         logger.info(message, fields);
       },
       notice,
+      memberAccountMail,
       adminOrigin: env.ADMIN_ORIGIN,
       supportRequestsEnabled: env.SUPPORT_REQUESTS_ENABLED,
     },

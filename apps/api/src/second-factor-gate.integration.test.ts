@@ -467,6 +467,10 @@ const SESSION_ROUTES = new Map<string, RouteSpec>([
     "POST /v1/access/members/remove",
     { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
   ],
+  [
+    "POST /v1/access/members/app-passkey/reset",
+    { hostname: API_HOSTNAME, body: { communitySlug: slug, userId: ZERO_UUID } },
+  ],
   ["POST /v1/access/invitations/list", { hostname: API_HOSTNAME, body: { communitySlug: slug } }],
   [
     "POST /v1/access/invitations/create",

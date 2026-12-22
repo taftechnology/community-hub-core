@@ -98,6 +98,7 @@ export {
   isMemberStepOpen,
   memberStepState,
   resetMemberPasskeys,
+  sendMemberPasskeyResetNotice,
   type BeginMemberPasskeyConfirmResult,
   type BeginMemberPasskeySetUpResult,
   type FinishMemberPasskeyConfirmInput,

@@ -1493,6 +1493,62 @@ describe("billing guard against a real database", () => {
       },
     ],
     [
+      "POST /v1/access/members/app-passkey/reset",
+      {
+        path: "/v1/access/members/app-passkey/reset",
+        prepare: async (setup) => {
+          const targetUserId = newId();
+          await withRequest({ requestId: REQUEST_ID }, () =>
+            withAppTransaction(
+              app,
+              { orgId: setup.orgId, communityId: setup.communityId },
+              async (tx) => {
+                await addMember(tx, targetUserId);
+              },
+            ),
+          );
+          // Only sign-in writes `source`, so the test sets it as the owner of the table.
+          const direct = createPlaintextDirectSql(runtime.productOnlyUrl);
+          try {
+            await direct`
+              update app.organisation_members set source = 'mobile_app'
+              where user_id = ${targetUserId}::uuid
+            `;
+          } finally {
+            await direct.end({ timeout: 1 });
+          }
+          await identity`
+            insert into identity.users (id, region, email, email_bidx)
+            values (${targetUserId}, 'au', ${Buffer.from(newId())}, ${Buffer.from(newId())})
+          `;
+          await identity`
+            insert into identity.passkey_credentials
+              (id, user_id, credential_id, cose_key, sign_count, rp_id, user_verified,
+               created_at, for_member)
+            values (
+              ${newId()}, ${targetUserId}, ${Buffer.from(newId())}, ${Buffer.from("synthetic")}, 0,
+              'example.test', true, ${setup.now.toISOString()}::timestamptz, true
+            )
+          `;
+          await identity`
+            update identity.sessions
+            set fresh_factor_at = ${setup.now.toISOString()}::timestamptz
+            where user_id = ${setup.ownerUserId}::uuid and kind = 'tenant'
+          `;
+          return {
+            body: { communitySlug: setup.slug, userId: targetUserId },
+            count: async () => {
+              const rows = await identity<{ n: number }[]>`
+                select count(*)::int as n from identity.passkey_credentials
+                where user_id = ${targetUserId} and for_member = true
+              `;
+              return rows[0]!.n;
+            },
+          };
+        },
+      },
+    ],
+    [
       "POST /v1/access/invitations/create",
       {
         path: "/v1/access/invitations/create",
@@ -2882,6 +2938,11 @@ describe("billing guard against a real database", () => {
         apiHostname: API_HOSTNAME,
         log: () => undefined,
         guardLog: () => undefined,
+        memberAccountMail: {
+          sendDeleted: () => Promise.resolve(),
+          sendPasskeyAdded: () => Promise.resolve(),
+          sendPasskeyReset: () => Promise.resolve(),
+        },
       }),
       ...invitationRoutes({
         checkout,

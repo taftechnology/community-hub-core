@@ -437,7 +437,9 @@ describe("blocking an app member from Contact Details", () => {
     const before = await status(scopeA1, ownerA.bearer, member.personId);
     expect(before.status).toBe(200);
     expect(before.headers.get("cache-control")).toBe("no-store");
-    expect(await before.json()).toEqual({ app: { userId: member.userId, state: "signed_in" } });
+    expect(await before.json()).toEqual({
+      app: { userId: member.userId, state: "signed_in", passkey: false },
+    });
 
     const block = await post(
       API_HOSTNAME,
@@ -448,7 +450,9 @@ describe("blocking an app member from Contact Details", () => {
     expect(block.status).toBe(200);
     expect(await statusOf(scopeA1, member.userId)).toBe("deactivated");
     const after = await status(scopeA1, ownerA.bearer, member.personId);
-    expect(await after.json()).toEqual({ app: { userId: member.userId, state: "blocked" } });
+    expect(await after.json()).toEqual({
+      app: { userId: member.userId, state: "blocked", passkey: false },
+    });
     expect(JSON.stringify(await readAudits(scopeA1))).not.toContain(member.email);
 
     const unblock = await post(

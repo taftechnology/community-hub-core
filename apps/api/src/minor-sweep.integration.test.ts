@@ -1105,6 +1105,11 @@ const ROUTES: Record<string, RouteSpec> = {
     schema: memberActionBody,
     nonAdmin: ({ memberUserId }) => [call("a member's removal", { userId: memberUserId })],
   },
+  "POST /v1/access/members/app-passkey/reset": {
+    file: ACCESS_FILE,
+    schema: memberActionBody,
+    nonAdmin: ({ memberUserId }) => [call("a member's app passkey", { userId: memberUserId })],
+  },
 
   // --- invitation-routes.ts (checkpoint 2, L5). Invitations are access routes by path. A child
   // cannot be invited, so no answer here may carry a child's data, and a child's id gets the answer

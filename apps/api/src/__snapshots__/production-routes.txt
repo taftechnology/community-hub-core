@@ -38,6 +38,7 @@ POST /v1/access/members/app-status tenant read
 POST /v1/access/members/deactivate tenant read
 POST /v1/access/members/reactivate tenant write
 POST /v1/access/members/remove tenant read
+POST /v1/access/members/app-passkey/reset tenant write
 POST /v1/account/profile/read tenant exempt
 POST /v1/account/profile/update tenant exempt
 POST /v1/account/email/start tenant exempt
