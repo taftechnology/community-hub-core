@@ -96,6 +96,7 @@ import {
   type EventsPublicDeps,
 } from "./events-public-routes.js";
 import { createDirectoryReader } from "./app-directory.js";
+import { appLinkRoutes, type AppLinkRouteDeps } from "./app-link-routes.js";
 import { appDirectoryRoutes, type AppDirectoryRouteDeps } from "./app-directory-routes.js";
 import { formsPublicRoutes, type FormsPublicDeps } from "./forms-public-routes.js";
 import { formsRoutes, type FormsRouteDeps } from "./forms-routes.js";
@@ -343,6 +344,7 @@ export type BoundServices = {
   /** The mobile compatibility router (ADR 0041). */
   compat: CompatDeps;
   appDirectory: AppDirectoryRouteDeps;
+  appLinks: AppLinkRouteDeps;
   eventsPublic: EventsPublicDeps;
   forms: FormsRouteDeps;
   enquiries: EnquiriesRouteDeps;
@@ -1140,6 +1142,7 @@ export function bindServices(
       writer: createPublicRsvpWriter(eventsPublic),
       log: shared.log,
     },
+    appLinks: { appPasskey: env.APP_PASSKEY },
     appDirectory: {
       reader: createDirectoryReader({
         checkout: shared.checkout,
@@ -1503,6 +1506,7 @@ export function buildRoutes(
     ...compatGuestRsvpRoutes(bound.compat, bound.guestRsvp),
     ...eventsPublicRoutes(bound.eventsPublic),
     ...appDirectoryRoutes(bound.appDirectory),
+    ...appLinkRoutes(bound.appLinks),
     ...formsRoutes(bound.forms),
     ...enquiriesRoutes(bound.enquiries),
     ...enquiriesChildViewRoutes(bound.enquiriesChildView),

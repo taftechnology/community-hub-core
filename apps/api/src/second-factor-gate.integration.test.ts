@@ -208,6 +208,9 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /v1/apps/info",
   "GET /v1/apps/communities",
   "GET /api/v1/communities",
+  // The two app link files on the directory host (ADR 0045): public identifiers, no session.
+  "GET /.well-known/apple-app-site-association",
+  "GET /.well-known/assetlinks.json",
   // The Parish Hub app's home reads: no sign-in, public content only (spec 2026-12-17-mobile-home).
   "GET /v1/public/app-home",
   "GET /v1/public/app-home/screen",

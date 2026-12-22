@@ -522,6 +522,11 @@ resource "aws_ecs_task_definition" "this" {
         var.giving_secret_arn == null ? [] : [{ name = "GIVING_SECRET_ARN", value = var.giving_secret_arn }],
         var.proof_inbox_domain == null ? [] : [{ name = "PROOF_INBOX_DOMAIN", value = var.proof_inbox_domain }],
         var.turnstile_site_key == null ? [] : [{ name = "TURNSTILE_SITE_KEY", value = var.turnstile_site_key }],
+        var.app_passkey == null ? [] : [
+          { name = "APP_PASSKEY_IOS_APP_ID", value = var.app_passkey.ios_app_id },
+          { name = "APP_PASSKEY_ANDROID_PACKAGE", value = var.app_passkey.android_package },
+          { name = "APP_PASSKEY_ANDROID_CERT_SHA256", value = join(",", var.app_passkey.android_cert_sha256) },
+        ],
       )
       secrets = concat(
         [
