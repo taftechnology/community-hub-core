@@ -66,6 +66,24 @@ async function openChild(child: EnquiryRow, access = communityAdmin) {
   return view;
 }
 
+/** The new tab a click opens: its opener, where it is sent, and whether it was closed. */
+function tabStub() {
+  return { opener: window as Window | null, location: { href: "" }, close: vi.fn() };
+}
+
+function openTab(tab: ReturnType<typeof tabStub> | null) {
+  return vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window | null);
+}
+
+/** A link the test answers when it chooses, so the wait between click and answer is held open. */
+function pendingLink() {
+  let respond: (response: Response) => void = () => {};
+  const response = new Promise<Response>((resolve) => {
+    respond = resolve;
+  });
+  return { response, respond };
+}
+
 async function confirmWithCode(): Promise<void> {
   await screen.findByRole("heading", { name: "Confirm it's you" });
   fireEvent.change(await screen.findByLabelText("Authenticator code"), {
@@ -366,11 +384,12 @@ describe("A child's file in an enquiry (Task 22)", () => {
     expect(screen.queryByRole("button", { name: "Open Birth certificate" })).toBeNull();
   });
 
-  it("FU-78 a child's file opens in a new tab with noopener, after a second fresh check", async () => {
+  it("FU-78 a child's file opens in a new tab with its opener cleared, after a second fresh check", async () => {
     const child = makeChildRow();
     let views = 0;
     let opens = 0;
-    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    const tab = tabStub();
+    const opened = openTab(tab);
     const api = install(
       child,
       () => {
@@ -397,8 +416,10 @@ describe("A child's file in an enquiry (Task 22)", () => {
     fireEvent.click(screen.getByRole("button", { name: "Download Birth certificate" }));
     await confirmWithCode();
     await waitFor(() => {
-      expect(opened).toHaveBeenCalledWith(FILE_LINK, "_blank", "noopener");
+      expect(tab.location.href).toBe(FILE_LINK);
     });
+    expect(opened).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
     expect(api.count(CHILD_OPEN)).toBe(2);
     expect(api.bodies(CHILD_OPEN)[1]).toEqual({
       communitySlug: "parish-test",
@@ -406,5 +427,137 @@ describe("A child's file in an enquiry (Task 22)", () => {
       fieldKey: FILE_KEY,
     });
     expect(container.textContent).not.toContain(FILE_LINK);
+  });
+});
+
+describe("A child's download: the new tab, the messages and the retry (Task 22 fix)", () => {
+  beforeEach(() => {
+    sessionStorage.clear();
+  });
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const FILE_KEY = "00000000-0000-4000-8000-0000000000c5";
+  const FILE_NAME = "Sentinel Scan.pdf";
+  const FILE_VALUE = { name: FILE_NAME, type: "application/pdf", size: 20480 };
+  const FILE_LINK = "https://files.example.org/signed/sentinel-child-link";
+  const BLOCKED = "Your browser blocked the new tab. Allow pop-ups for this site and try again.";
+  const RECOVERY =
+    "Sign in again with your authenticator app or passkey to view children's details";
+  const GONE = "This file is no longer available.";
+  const GENERIC = "Something went wrong. Try again.";
+
+  /** A child with one file question, whose View is answered with the file; the download answers as given. */
+  async function viewedFile(child: EnquiryRow, download: Handler) {
+    const api = install(child, () => json(200, { value: FILE_VALUE }), {
+      [GET]: () =>
+        json(
+          200,
+          detailOf(child, {
+            view: {
+              kind: "child",
+              fields: [{ key: FILE_KEY, type: "file", label: "Birth certificate" }],
+            },
+          }),
+        ),
+      [CHILD_OPEN]: download,
+    });
+    await openChild(child);
+    fireEvent.click(await screen.findByRole("button", { name: "View Birth certificate" }));
+    await screen.findByText(`${FILE_NAME} (PDF, 20 KB)`);
+    return api;
+  }
+
+  function download(): void {
+    fireEvent.click(screen.getByRole("button", { name: "Download Birth certificate" }));
+  }
+
+  it("the new tab opens in the click with its opener cleared, and the link is sent there", async () => {
+    const child = makeChildRow();
+    const tab = tabStub();
+    const opened = openTab(tab);
+    const pending = pendingLink();
+    const api = await viewedFile(child, () => pending.response);
+    download();
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(opened).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    await act(async () => {
+      pending.respond(json(200, { url: FILE_LINK, disposition: "attachment", expires_in: 60 }));
+    });
+    await waitFor(() => {
+      expect(tab.location.href).toBe(FILE_LINK);
+    });
+    expect(tab.close).not.toHaveBeenCalled();
+    expect(api.count(CHILD_OPEN)).toBe(1);
+  });
+
+  it("when the browser blocks the new tab, says so and asks for no link", async () => {
+    const child = makeChildRow();
+    openTab(null);
+    const api = await viewedFile(child, () => json(200, { url: FILE_LINK }));
+    download();
+    await waitFor(() => {
+      expect(screen.queryByText(BLOCKED)).not.toBeNull();
+    });
+    expect(api.count(CHILD_OPEN)).toBe(0);
+  });
+
+  it.each([
+    ["a 404", () => json(404, {}), GONE],
+    ["a 500", () => json(500, {}), GENERIC],
+    ["a recovery session", () => json(403, { code: "recovery_session" }), RECOVERY],
+  ])(
+    "a download refused with %s closes the new tab and shows its message, with no link",
+    async (_label, answer, message) => {
+      const child = makeChildRow();
+      const tab = tabStub();
+      openTab(tab);
+      await viewedFile(child, answer);
+      download();
+      await waitFor(() => {
+        expect(tab.close).toHaveBeenCalledTimes(1);
+      });
+      await waitFor(() => {
+        expect(screen.queryByText(message)).not.toBeNull();
+      });
+      expect(tab.location.href).toBe("");
+    },
+  );
+
+  it("a second fresh_required after a passed check says the message and does not ask again", async () => {
+    const child = makeChildRow();
+    const tab = tabStub();
+    openTab(tab);
+    const api = await viewedFile(child, () => json(403, { code: "fresh_required" }));
+    download();
+    await confirmWithCode();
+    await waitFor(() => {
+      expect(api.count(CHILD_OPEN)).toBe(2);
+      expect(screen.queryByRole("heading", { name: "Confirm it's you" })).toBeNull();
+      expect(screen.queryByText(GENERIC)).not.toBeNull();
+    });
+    expect(tab.location.href).toBe("");
+  });
+
+  it("leaving the enquiry while a download waits closes the new tab and navigates nothing", async () => {
+    const child = makeChildRow();
+    const tab = tabStub();
+    openTab(tab);
+    const pending = pendingLink();
+    await viewedFile(child, () => pending.response);
+    download();
+    fireEvent.click(screen.getByRole("button", { name: "Back to enquiries" }));
+    await screen.findByText(child.reference);
+    await act(async () => {
+      pending.respond(json(200, { url: FILE_LINK, disposition: "attachment", expires_in: 60 }));
+    });
+    await waitFor(() => {
+      expect(tab.close).toHaveBeenCalledTimes(1);
+    });
+    expect(tab.location.href).toBe("");
   });
 });

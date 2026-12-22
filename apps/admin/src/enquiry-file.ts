@@ -49,6 +49,13 @@ export function fileLine(file: FileDetails): string {
   return `${file.name} (${FILE_TYPE_NAMES[file.type] ?? file.type}, ${formatSize(file.size)})`;
 }
 
+/**
+ * Said when the browser refuses the new tab a file opens in. The tab is opened in the click itself
+ * (a pop-up blocker allows that), so a refusal here means the person has to allow pop-ups.
+ */
+export const TAB_BLOCKED =
+  "Your browser blocked the new tab. Allow pop-ups for this site and try again.";
+
 /** The label of an adult's button: Open for a type shown inline, Download for every other type. */
 export function openLabelFor(type: string): "Open" | "Download" {
   return INLINE_TYPES.includes(type) ? "Open" : "Download";

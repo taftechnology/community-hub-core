@@ -432,6 +432,27 @@ describe("Enquiry detail: an adult's file (A25, Task 22)", () => {
 
   const FILE_KEY = "00000000-0000-4000-8000-0000000000f7";
   const FILE_LINK = "https://files.example.org/signed/sentinel-adult-link";
+  const FORBIDDEN = "You do not have permission to do that.";
+  const FILE_FAILED_TEXT = "The file could not be opened. Try again.";
+  const BLOCKED = "Your browser blocked the new tab. Allow pop-ups for this site and try again.";
+
+  /** The new tab a click opens: its opener, where it is sent, and whether it was closed. */
+  function tabStub() {
+    return { opener: window as Window | null, location: { href: "" }, close: vi.fn() };
+  }
+
+  function openTab(tab: ReturnType<typeof tabStub> | null) {
+    return vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window | null);
+  }
+
+  /** A link the test answers when it chooses, so the wait between click and answer is held open. */
+  function pendingLink() {
+    let respond: (response: Response) => void = () => {};
+    const response = new Promise<Response>((resolve) => {
+      respond = resolve;
+    });
+    return { response, respond };
+  }
 
   function scan(type: string, state: "answered" | "restricted" = "answered") {
     return state === "restricted"
@@ -482,25 +503,115 @@ describe("Enquiry detail: an adult's file (A25, Task 22)", () => {
     expect(screen.queryByRole("button", { name: "Open Passport scan" })).toBeNull();
   });
 
-  it("FU-a25 Open takes a link from the route into a new tab with noopener, and never shows it", async () => {
+  it("FU-a25 Open opens the tab in the click with its opener cleared, sends the link there, and never shows it", async () => {
     const row = makeRow();
-    const opened = vi.spyOn(window, "open").mockReturnValue(null);
+    const tab = tabStub();
+    const opened = openTab(tab);
+    const pending = pendingLink();
     const api = installFile(row, [scan("image/png")], {
-      [ATTACHMENT_OPEN]: () =>
-        json(200, { url: FILE_LINK, disposition: "inline", expires_in: 300 }),
+      [ATTACHMENT_OPEN]: () => pending.response,
     });
     const { container } = renderEnquiries(reader);
     await openRow(row);
     fireEvent.click(await screen.findByRole("button", { name: "Open Passport scan" }));
-    await waitFor(() => {
-      expect(opened).toHaveBeenCalledWith(FILE_LINK, "_blank", "noopener");
+    // Synchronous: the tab exists before the link is asked for, so no pop-up blocker sees a delay.
+    expect(opened).toHaveBeenCalledTimes(1);
+    expect(opened).toHaveBeenCalledWith("", "_blank");
+    expect(tab.opener).toBeNull();
+    await act(async () => {
+      pending.respond(json(200, { url: FILE_LINK, disposition: "inline", expires_in: 300 }));
     });
+    await waitFor(() => {
+      expect(tab.location.href).toBe(FILE_LINK);
+    });
+    expect(tab.close).not.toHaveBeenCalled();
     expect(api.bodies(ATTACHMENT_OPEN)[0]).toEqual({
       communitySlug: "parish-test",
       submissionId: row.id,
       fieldKey: FILE_KEY,
     });
     expect(container.textContent).not.toContain(FILE_LINK);
+  });
+
+  it("FU-a25 when the browser blocks the new tab, says so and asks for no link", async () => {
+    const row = makeRow();
+    vi.spyOn(window, "open").mockReturnValue(null);
+    const api = installFile(row, [scan("image/png")]);
+    renderEnquiries(reader);
+    await openRow(row);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Passport scan" }));
+    await waitFor(() => {
+      expect(screen.queryByText(BLOCKED)).not.toBeNull();
+    });
+    expect(api.count(ATTACHMENT_OPEN)).toBe(0);
+  });
+
+  it.each([
+    ["a 403", () => json(403, {}), FORBIDDEN],
+    ["a 404", () => json(404, {}), "This enquiry no longer exists."],
+    ["a 500", () => json(500, {}), FILE_FAILED_TEXT],
+    ["an answer with no link", () => json(200, {}), FILE_FAILED_TEXT],
+  ])(
+    "FU-a25 %s on the link closes the new tab and shows the message, never the link",
+    async (_label, answer, message) => {
+      const row = makeRow();
+      const tab = tabStub();
+      openTab(tab);
+      installFile(row, [scan("image/png")], { [ATTACHMENT_OPEN]: answer });
+      const { container } = renderEnquiries(reader);
+      await openRow(row);
+      fireEvent.click(await screen.findByRole("button", { name: "Open Passport scan" }));
+      await waitFor(() => {
+        expect(tab.close).toHaveBeenCalledTimes(1);
+      });
+      await waitFor(() => {
+        expect(screen.queryByText(message)).not.toBeNull();
+      });
+      expect(tab.location.href).toBe("");
+      expect(container.textContent).not.toContain(FILE_LINK);
+    },
+  );
+
+  it("FU-a25 the Open button keeps the focus while the link is asked for", async () => {
+    const row = makeRow();
+    openTab(tabStub());
+    const pending = pendingLink();
+    installFile(row, [scan("image/png")], { [ATTACHMENT_OPEN]: () => pending.response });
+    renderEnquiries(reader);
+    await openRow(row);
+    const open = await screen.findByRole("button", { name: "Open Passport scan" });
+    open.focus();
+    fireEvent.click(open);
+    // Busy shows as aria-disabled and the button stays in the tab order: a native disabled button
+    // drops the focus to the page body.
+    await waitFor(() => {
+      expect(open.getAttribute("aria-disabled")).toBe("true");
+    });
+    expect(open.hasAttribute("disabled")).toBe(false);
+    expect(document.activeElement).toBe(open);
+    await act(async () => {
+      pending.respond(json(200, { url: FILE_LINK, disposition: "inline", expires_in: 300 }));
+    });
+  });
+
+  it("FU-a25 leaving the enquiry while Open waits for the link closes the new tab and navigates nothing", async () => {
+    const row = makeRow();
+    const tab = tabStub();
+    openTab(tab);
+    const pending = pendingLink();
+    installFile(row, [scan("image/png")], { [ATTACHMENT_OPEN]: () => pending.response });
+    renderEnquiries(reader);
+    await openRow(row);
+    fireEvent.click(await screen.findByRole("button", { name: "Open Passport scan" }));
+    fireEvent.click(screen.getByRole("button", { name: "Back to enquiries" }));
+    await screen.findByText(row.reference);
+    await act(async () => {
+      pending.respond(json(200, { url: FILE_LINK, disposition: "inline", expires_in: 300 }));
+    });
+    await waitFor(() => {
+      expect(tab.close).toHaveBeenCalledTimes(1);
+    });
+    expect(tab.location.href).toBe("");
   });
 
   it("FU-78 a restricted file gives no Open or Download button and no name, without people.restricted.read", async () => {

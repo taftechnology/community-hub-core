@@ -344,6 +344,35 @@ describe("Not asked, and file answers (Task 4)", () => {
     });
   });
 
+  it("A25 the file item carries ONLY name, type and size, even when the sealed entry has more keys", () => {
+    const sealed = {
+      ...attachment,
+      storageKey: "sentinel-storage-key",
+      url: "https://files.example.org/sentinel-link",
+      uploadedBy: "sentinel-uploader",
+    };
+    const view = shapeEnquiry({
+      definition: withFile,
+      isMinor: false,
+      confidential: { [key(80)]: "b", [key(84)]: sealed },
+      restricted: {},
+      viewer: staff,
+    });
+    expect(adultItem(view, 84)).toEqual({
+      kind: "answer",
+      key: key(84),
+      type: "file",
+      label: "Invoice",
+      state: "answered",
+      text: ATTACHMENT_TEXT,
+      file: { name: "SentinelInvoice.pdf", type: "application/pdf", size: 1200 },
+    });
+    const shown = JSON.stringify(view);
+    expect(shown).not.toContain("sentinel-storage-key");
+    expect(shown).not.toContain("files.example.org");
+    expect(shown).not.toContain("sentinel-uploader");
+  });
+
   it("A25 a restricted file field gives no file details without people.restricted.read", () => {
     const restrictedFile = definition([
       field("file", 85, { label: "Passport", classification: "restricted" }),

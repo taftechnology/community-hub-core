@@ -4,7 +4,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from "re
 import { useCommunity } from "./community";
 import { readErrorCode } from "./duplicate-deleted";
 import { isChildAttachmentLink, openChildAttachment, viewEnquiryChildField } from "./enquiries-api";
-import { fileLine, type FileDetails } from "./enquiry-file";
+import { fileLine, TAB_BLOCKED, type FileDetails } from "./enquiry-file";
 import { FreshCheck, useFreshCheckCalls } from "./fresh-check";
 import { usePeopleAccess } from "./people-access";
 import { MESSAGES, NoticeAlert, readJson, useAttempt } from "./second-factor";
@@ -19,8 +19,8 @@ import { MESSAGES, NoticeAlert, readJson, useAttempt } from "./second-factor";
 // field hides the first. Leaving the enquiry unmounts the section and drops the value with it.
 //
 // A child's file is two steps. The View shows its name, type and size (one fresh check). Download
-// asks for a second fresh check and opens a link of 60 seconds in a new tab, with noopener. The
-// link is never rendered, logged or kept.
+// asks for a second fresh check and opens a link of 60 seconds in a new tab, whose opener is cleared;
+// the tab is opened in the click and closed on any refusal. The link is never rendered, logged or kept.
 
 const TEXT = {
   recovery: "Sign in again with your authenticator app or passkey to view children's details",
@@ -312,29 +312,45 @@ export function EnquiryChildFields({
     attempt.showNotice(response.status === 401 ? TEXT.signedOut : MESSAGES.generic);
   }
 
-  /** The second factor of a download: its own fresh check, then one link in a new tab. */
+  /**
+   * The second factor of a download: its own fresh check, then one link in a new tab. The tab opens
+   * inside the click, before anything waits, so a pop-up blocker allows it; every answer that is not
+   * a link closes it again, and so does leaving the enquiry.
+   */
   async function open(fieldKey: string, retried: boolean): Promise<void> {
+    const tab = window.open("", "_blank");
+    if (tab === null) {
+      attempt.showNotice(TAB_BLOCKED);
+      return;
+    }
+    // The new page must not be able to reach this one.
+    tab.opener = null;
     const response = await openChildAttachment(slug, submissionId, fieldKey);
     if (!alive.current) {
+      tab.close();
       return;
     }
     if (response === "unavailable") {
+      tab.close();
       attempt.showNotice(MESSAGES.generic);
       return;
     }
     if (response.status === 200) {
       const body = await readJson(response);
       if (!alive.current) {
+        tab.close();
         return;
       }
       if (!isChildAttachmentLink(body)) {
+        tab.close();
         attempt.showNotice(MESSAGES.generic);
         return;
       }
       // The link is opened and not kept: never rendered, logged or stored.
-      window.open(body.url, "_blank", "noopener");
+      tab.location.href = body.url;
       return;
     }
+    tab.close();
     if (response.status === 404) {
       attempt.showNotice(TEXT.gone);
       return;

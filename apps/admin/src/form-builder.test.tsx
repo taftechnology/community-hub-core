@@ -1320,6 +1320,90 @@ describe("FormBuilder: the file question and an unavailable rule source (Task 22
     expect(canvasLabels()).toEqual(["Passport"]);
   });
 
+  it("FU-23 a save decides whether the file type is offered: on when it says uploads are on, off when it says they are not", async () => {
+    let uploads = true;
+    const detail = makeDetail({ title: "Contact Us", uploads_available: false }, stored);
+    const api = installApi({
+      [GET]: () => json(200, detail),
+      [CANDIDATES]: () => json(200, { candidates: STAFF }),
+      [SAVE_DRAFT]: () => json(200, { ...detail, uploads_available: uploads }),
+    });
+    renderBuilder(manager, { editingId: detail.id, onLeave: vi.fn() });
+    await communitiesLoaded();
+    await screen.findByDisplayValue("Contact Us");
+    expect(screen.queryByRole("button", { name: "Add File" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Add File" })).not.toBeNull();
+    });
+    uploads = false;
+    fireEvent.click(screen.getByRole("button", { name: "Save draft" }));
+    await waitFor(() => {
+      expect(api.count(SAVE_DRAFT)).toBe(2);
+    });
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: "Add File" })).toBeNull();
+    });
+  });
+
+  it("FU-23 publishing with uploads off says that a file question blocks it, and names no field", async () => {
+    const detail = makeDetail({ title: "Contact Us", uploads_available: false }, withFile);
+    installApi({
+      [GET]: () => json(200, detail),
+      [CANDIDATES]: () => json(200, { candidates: STAFF }),
+      [PUBLISH]: () => json(422, { error: "uploads_unavailable" }),
+    });
+    renderBuilder(manager, { editingId: detail.id, onLeave: vi.fn() });
+    await communitiesLoaded();
+    await screen.findByDisplayValue("Contact Us");
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    await waitFor(() => {
+      expect(
+        screen.queryByText(
+          "File uploads are not available yet, so a form with a file question cannot be published.",
+        ),
+      ).not.toBeNull();
+    });
+    expect(screen.queryByText("The form could not be saved. Check it and try again.")).toBeNull();
+  });
+
+  it("FU-23 a fourth file question is refused with the file message, not the options and columns one", async () => {
+    const fileKeys = [
+      "00000000-0000-4000-8000-0000000000f1",
+      "00000000-0000-4000-8000-0000000000f2",
+      "00000000-0000-4000-8000-0000000000f3",
+      "00000000-0000-4000-8000-0000000000f4",
+    ];
+    const definition = {
+      fields: fileKeys.map((key, index) => ({
+        key,
+        type: "file",
+        label: `Scan ${String(index + 1)}`,
+        required: false,
+        width: "full",
+        classification: "confidential",
+      })),
+      confirmationMessage: "Thank you.",
+    };
+    const detail = makeDetail({ title: "Contact Us", uploads_available: true }, definition);
+    installApi({
+      [GET]: () => json(200, detail),
+      [CANDIDATES]: () => json(200, { candidates: STAFF }),
+      [PUBLISH]: () => json(422, { error: "form_limit", fields: [fileKeys[3]] }),
+    });
+    renderBuilder(manager, { editingId: detail.id, onLeave: vi.fn() });
+    await communitiesLoaded();
+    await screen.findByDisplayValue("Contact Us");
+    fireEvent.click(screen.getByRole("button", { name: "Publish" }));
+    // The summary reads "<field name>: <message>" as one line.
+    await waitFor(() => {
+      expect(
+        screen.queryAllByText(/^Scan 4: A form has too many file questions\./).length,
+      ).toBeGreaterThan(0);
+    });
+    expect(screen.queryAllByText(/too many options or columns/)).toHaveLength(0);
+  });
+
   it("FU-21 a stored rule whose source is no longer allowed shows the unavailable entry, never Always shown", async () => {
     await openWith({}, staleDefinition);
     fireEvent.click(screen.getByRole("button", { name: "Edit Reason" }));

@@ -73,6 +73,9 @@ const TEXT = {
   duplicateTitle: "Another form already uses that title. Change the title and try again.",
   checkForm: "The form could not be saved. Check it and try again.",
   tooMany: "The form has too many fields. Remove some and try again.",
+  tooManyFiles: "A form has too many file questions. Remove some and try again.",
+  uploadsUnavailable:
+    "File uploads are not available yet, so a form with a file question cannot be published.",
   empty: "Add a field from the list to start your form.",
   nothingSelected: "Choose a field to change its settings.",
   leaveTitle: "Leave without saving?",
@@ -167,6 +170,15 @@ function ownerOf(fields: Fields, key: string): string | null {
     }
   }
   return null;
+}
+
+/** The keys of the file questions in the draft, at any depth. */
+function fileKeys(fields: Fields): ReadonlySet<string> {
+  return new Set(
+    everyField(fields)
+      .filter((field) => field.type === "file")
+      .map((field) => field.key),
+  );
 }
 
 function nameOf(fields: Fields, key: string): string {
@@ -470,10 +482,14 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
 
   function showFieldErrors(code: string, keys: readonly string[]) {
     const next: Record<string, FieldError> = {};
-    const message =
+    const files = fileKeys(fields);
+    const general =
       FIELD_ERRORS[code] ??
       (code.startsWith("rule_") ? RULE_ERROR : FIELD_ERRORS.invalid_definition!);
     for (const key of keys) {
+      // The service's form_limit is the same code for too many options, columns and file questions;
+      // a file question's key tells them apart.
+      const message = code === "form_limit" && files.has(key) ? TEXT.tooManyFiles : general;
       next[key] = { code, message };
     }
     setFieldErrors(next);
@@ -484,6 +500,8 @@ export function FormBuilder({ editingId, onLeave }: FormBuilderProps) {
     const code = error ?? "invalid_definition";
     if (keys.length > 0) {
       showFieldErrors(code, keys);
+    } else if (code === "uploads_unavailable") {
+      setProblem(TEXT.uploadsUnavailable);
     } else {
       setProblem(code === "form_limit" ? TEXT.tooMany : TEXT.checkForm);
     }
