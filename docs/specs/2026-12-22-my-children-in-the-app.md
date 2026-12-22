@@ -64,8 +64,10 @@ Every answer carries `Cache-Control: no-store`, except the two public files. No 
 - Needs the second step open. Otherwise 403 `second_step_required`, the same whether or not the parent has children.
 - Lists each child of whom the caller is a guardian with the `view` right, whoever added the child, oldest record first, at most 50. A deleted child is not listed.
 - Each child has `id`, `name`, `relationship`, `date_of_birth` (`YYYY-MM-DD` or null), `birth_year` (four digits, only when there is no date, otherwise null) and `gender` (`Male`, `Female`, `Other` or null). Nothing else: no email, phone, address, life event, group or other guardian.
-- `relationship` is the value chosen when the child was added in the app. A child staff added has `Child`.
-- **From 18 the parent no longer sees them.** A child whose date says 18 or over today, in Sydney, is left out; one known by year is left out from 1 January after the year they turn 18 (ADR 0044 point 5). The record is unchanged, and a Community Admin still sees it.
+- `relationship` is the value chosen when the child was added in the app. When none is stored, as for a child staff added, it is `Child`. A second guardian sees the same stored word.
+- A child held with neither a date nor a year is listed, with both null.
+- When staff have deleted the family, the list is empty and a removal is 404, until the family is restored.
+- **From 18 the parent no longer sees them.** A child whose date says 18 or over today, in Sydney, is left out; one known by year is left out from 1 January after the year they turn 18 (ADR 0044 point 5). The record is unchanged, and a Community Admin still sees it. This rule is new: ADR 0044 decides when a child counts as 18, not what the parent sees then. **For the project owner to approve.**
 - Each answer with at least one child writes one audit row, `people.minor.guardian_viewed`, with the ids of the children shown. If the row cannot be written, no child is shown.
 
 ### Removing a child
@@ -73,7 +75,8 @@ Every answer carries `Cache-Control: no-store`, except the two public files. No 
 - Needs the second step open, and the child must be one the list would show.
 - It is the staff Delete: hidden for 720 hours, restorable by a Community Admin in Family Records, then erased. A second guardian does not block it.
 - Success: `{success: true, message: "Your child's record was removed. Your parish can restore it for 30 days."}`
-- Any other id gets one answer, 404 "Child not found": unknown, another family's, an adult, a child already removed, a guardian without `view`. Each writes one ids-only denial row.
+- Any other id gets one answer, 404 "Child not found": unknown, another family's, an adult, a child already removed, a guardian without `view`. Each writes one ids-only denial row, `people.permission.denied` with the purpose `people.minor.guardian_removed`.
+- In billing read-only the list still answers, and a removal answers the not-available 404, as removing an adult does.
 - Two removals at once: the first succeeds and the second answers 404.
 
 ### Order of checks, every call
@@ -105,11 +108,11 @@ Sent by SES in Sydney, like the staff notices. No child, parish or device is nam
 
 Migration `0060_member_passkeys` (the next free number when task 1 starts). Expand only.
 
-| Column or check                             | Class    | Notes                                                                                      |
-| ------------------------------------------- | -------- | ------------------------------------------------------------------------------------------ |
-| `identity.passkey_credentials.for_member`   | internal | boolean, not null, default false. True only for a parishioner's app passkey.               |
-| check `passkey_credentials_member_verified` |          | a `for_member` row is `user_verified` and has an `rp_id`                                   |
-| `identity.second_factor_events_event`       |          | gains `member_passkey_added` and `member_passkey_reset`; the actor check covers the second |
+| Column or check                             | Class    | Notes                                                                                             |
+| ------------------------------------------- | -------- | ------------------------------------------------------------------------------------------------- |
+| `identity.passkey_credentials.for_member`   | internal | boolean, not null, default false. True only for a parishioner's app passkey.                      |
+| check `passkey_credentials_member_verified` |          | a `for_member` row is `user_verified` and has an `rp_id`                                          |
+| `identity.second_factor_events_event`       |          | gains `member_passkey_added`, which has no actor, and `member_passkey_reset`, which must have one |
 
 - The open second step is the existing `identity.sessions.fresh_factor_at`, always null on a member session today. The time of sign-in is the session's expiry less its fixed 30 days. No session column is added.
 - Identity tables have no `org_id` (§6.3). No `app` table changes.
@@ -120,7 +123,7 @@ Migration `0060_member_passkeys` (the next free number when task 1 starts). Expa
 
 ## Rules touched
 
-- **Rule 4 (children).** A guardian reading their own child is what the rule allows. This is the first path that does it. No other reader gains anything; operators and support sessions are refused by session kind.
+- **Rule 4 (children).** A guardian reading their own child is what the rule allows. This is the first path that does it, through one new opener for a guardian (ADR 0045 point 9). The Community Admin's View opener is not changed or shared. No other reader gains anything; operators and support sessions are refused by session kind.
 - **Rule 1.** The parishioner opens their own family's data, signed in. Passkeys are checked in Sydney. Apple or Google may sync the passkey itself between the parent's own devices; it holds no parish data. Its label on the phone is the account's own email address, so the parent can recognise it.
 - **Rule 5.** Ids in paths are opaque. No name, date, passkey id or email in a URL, log or audit row.
 - **Entitlements:** `mobile.listing` and `people.households`, as today. **Permissions:** none new.
@@ -151,7 +154,7 @@ Staff, on the API host: `POST /v1/access/members/app-passkey/reset` with `{commu
 
 **Settings,** all public values, unset by default: `APP_PASSKEY_IOS_APP_ID`, `APP_PASSKEY_ANDROID_PACKAGE` and `APP_PASSKEY_ANDROID_CERT_SHA256` (one or more fingerprints). Service start fails when one is malformed or only some are set. While they are unset, the seven app calls and the two files answer 404, and the app shows no children entry.
 
-**The passkey's domain** is the apex, `COMMUNITY_HOST_ZONE`, because the app has to name its domains when it is built and cannot list every parish. Core accepts a passkey only from `https://<apex>` (iOS) or `android:apk-key-hash:<hash>` of a listed signing certificate (Android). A web page on a parish's subdomain is therefore refused.
+**The passkey's domain** is the apex, `COMMUNITY_HOST_ZONE`, because the app has to name its domains when it is built and cannot list every parish. Core never accepts an older passkey stored without a domain, and always requires the person to be checked. It accepts a passkey only from `https://<apex>` (iOS) or `android:apk-key-hash:<hash>` of a listed signing certificate (Android). A web page on a parish's subdomain is therefore refused.
 
 No event, website collection, island or block.
 
@@ -160,6 +163,7 @@ No event, website collection, island or block.
 - **A child shown to the wrong person.** The query joins the caller's own guardian link with `view`, under the community's row-level security. Must-fail tests: another adult of the family, a guardian without `view`, a guardian in another community, a hidden child, no second step, an expired one, and one opened on another session.
 - **A passkey accepted where it should not be.** Tests: a staff passkey here and an app passkey on every staff and operator check; another origin; a used, expired or other account's challenge; no user verification.
 - **Someone who can read the parent's email sets up the passkey first.** Before the parent has one, whoever reads their inbox can sign in and set one up on their own phone, then see and remove the children. The notice email is the only warning. ADR 0022 point 7 accepts the same window for staff with no factor. **For the project owner to accept.**
+- **A script on the apex website** could ask a parent's phone for the passkey, but would still need the parent's app token. The runbook requires that the apex serves no content written by users before the settings are switched on.
 - **A reset by the wrong request.** Someone pretending to be the parent could ask for it, and would still need the parent's inbox. The dialog tells staff to make sure who is asking.
 - **A reset reaches the parent's other parish.** The passkey belongs to the account, so one organisation's reset removes it everywhere. The parent sets it up once more. No data crosses. **For the project owner to accept.**
 - **Someone who knows the phone's passcode** passes the step, as with a banking app.
@@ -168,12 +172,13 @@ No event, website collection, island or block.
 
 ## Laravel parity
 
-| Laravel                                                          | Core                                                           | Why                          |
-| ---------------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------- |
-| My Family shows every child, every field, to every family member | changed: only the guardian, five fields, after the second step | rule 4; ADR 0044 point 2     |
-| Any family member removes a child                                | changed: only a guardian, after the second step                | ADR 0044 point 4             |
-| Removing leaves the child's contact behind                       | changed: hidden, restorable for 30 days, then erased           | owner decision 2026-12-20    |
-| A child who turns 18 stays in the list                           | changed: no longer shown to the parent                         | an adult's data is their own |
+| Laravel                                                          | Core                                                                           | Why                          |
+| ---------------------------------------------------------------- | ------------------------------------------------------------------------------ | ---------------------------- |
+| My Family shows every child, every field, to every family member | changed: only the guardian, five fields, after the second step                 | rule 4; ADR 0044 point 2     |
+| Each child's email, phone, address and initials                  | changed: not sent (ADR 0044 point 2). The app makes the initials from the name | rule 4                       |
+| Any family member removes a child                                | changed: only a guardian, after the second step                                | ADR 0044 point 4             |
+| Removing leaves the child's contact behind                       | changed: hidden, restorable for 30 days, then erased                           | owner decision 2026-12-20    |
+| A child who turns 18 stays in the list                           | changed: no longer shown to the parent                                         | an adult's data is their own |
 
 Nothing is dropped.
 

@@ -28,13 +28,16 @@ Migration wave: one expand-only migration, `0060_member_passkeys`. Lane B's open
 
 Every write that changes an account's app passkeys takes the existing `lockSecondFactor` lock for the user first, and checks the rule (no passkey yet and signed in within 10 minutes, or the step open; at most five) again under it. Set-up and confirm set `fresh_factor_at` on that one session row, in the transaction that uses up the challenge.
 
+The shared code is lenient unless told otherwise, so every member call passes `acceptLegacy: false`, `userVerification: "required"` when it begins, `requireUvFlag: true` when it finishes, and `forMember: true` on store and lookup.
+
 **Tests first (real database, a software authenticator in the test):**
 
 - Set-up: right within 10 minutes; at 10 minutes and 1 second `sign_in_again`; with a passkey already there, refused unless the step is open; the sixth `too_many_passkeys`; two first set-ups at once store one.
 - Confirm: opens this session for 5 minutes and no other session of the account; closed at 5 minutes and 1 second; `not_set_up` with none.
-- Refused, all `not_confirmed`: no user verification; a wrong origin (`https://<slug>.<apex>`, `https://<admin host>`, an unlisted Android hash); a wrong domain; a used, expired or other account's challenge; another account's passkey; a staff passkey.
+- Refused, all `not_confirmed`: no user verification; a wrong origin (`https://<slug>.<apex>`, `https://<admin host>`, an unlisted Android hash); a wrong domain; a used, expired or other account's challenge; another account's passkey; a staff passkey; a user-verified passkey of the same account with a null `rp_id`.
+- The challenge row a member call stores says `required`, for set-up and for confirm.
 - Accepted: `https://<apex>`, and `android:apk-key-hash:<base64url of the fingerprint's bytes, no padding>` for each listed certificate.
-- The other direction: an app passkey is refused by staff sign-in, the staff second step, the staff fresh check, the operator sign-in and the operator fresh check.
+- The other direction: an app passkey is refused by staff sign-in, the staff second step, the staff fresh check, the operator sign-in and the operator fresh check. A member session with its step open is refused by `consumeFreshFactor` and `readSessionFreshness`.
 - Reset: deletes only `for_member` rows, ends the account's member sessions in that organisation only, writes `member_passkey_reset` with the actor, leaves staff passkeys, authenticator, backup codes and sessions.
 - Closing an account deletes its app passkeys.
 - The notice goes to the account's address after commit; a send failure is logged by kind and undoes nothing. The two email texts are the spec's, exactly.
@@ -43,26 +46,27 @@ Every write that changes an account's app passkeys takes the existing `lockSecon
 
 ## Task 3: a guardian's children in the people module
 
-**Files:** new `modules/core/people/infrastructure/guardian-children.ts` (`listOwnChildrenIn`, `removeOwnChildIn`); `modules/core/people/public/index.ts`; `minor-column-readers.test.ts` (one allow-list entry with its reason) and `minor-field-imports.test.ts` (a new pin: only `apps/api/src/member-routes.ts` may import these two); the people manifest and activity list if an action has to be declared there.
+**Files:** new `modules/core/people/infrastructure/guardian-children.ts` (`listOwnChildrenIn`, `removeOwnChildIn`); `modules/core/people/public/index.ts`; with `defineAuditAction` and `defineAuditPurpose` for `people.minor.guardian_viewed`, and `defineAuditPurpose` for `people.minor.guardian_removed`; `minor-column-readers.test.ts` (one allow-list entry with its reason); `minor-field-imports.test.ts` (pin 41 stays as it is, and one more pin: only `apps/api/src/member-routes.ts` may import these two); `function-sweep.integration.test.ts` (both functions classified, the list as a new class "guardian field opener" with its own reason).
 
-`listOwnChildrenIn` selects the caller's children through `guardian_links` (`guardian_person_id` the caller, `view` true) joined to visible children, opens only the five fields under each family's key, leaves out those who are 18, and writes the audit row in the same transaction. `removeOwnChildIn` takes the family lock then the caller (`lockCallerFamilyIn`, "update"), then reads the child with the same join and the same age rule, then calls `hideMinor` with the version it just read. A refusal is a returned value, so its denial row commits.
+`listOwnChildrenIn` selects the caller's children through `guardian_links` (`guardian_person_id` the caller, `view` true) joined to visible children, joins the link's family to the child's family (`household_id` equal on both, and the family visible), opens only the name, relationship, date or year, and gender with `derivePersonFieldKeys` and `openField` under each family's key, leaves out those who are 18, and writes the audit row in the same transaction. `removeOwnChildIn` takes the family lock then the caller (`lockCallerFamilyIn`, "update"), then reads the child with the same join and the same age rule, then calls `hideMinor` with the version it just read. A refusal is a returned value, so its denial row commits.
 
 **Tests first:**
 
 - Listed: a child the caller added by date, one by year, one staff added and linked, a child whose guardian link another person made. Order, the limit of 50, and `Child` for no relationship.
+- A child with neither date nor year is listed with both null.
 - **Not listed (must fail if broken):** a child of the caller's family with no link; a link with `view` false; a hidden child; another community's child; an adult of the family; the caller's own link to a child in a hidden family.
 - Age, Sydney date: 18 today is left out, 18 tomorrow is listed; by year, listed on 31 December of the year they turn 18 and left out on 1 January.
 - The answer's keys are exactly the six; canary values for the child's email, phone, address and a life event never appear.
 - Audit: one row for each list with the ids shown; none for an empty list; no list if the audit write fails.
 - Remove: hidden with `deleted_by` the caller's account and one `people.minor.deleted` row; a Community Admin restores it; a second guardian does not block; two at once give one success and one `not_found`; every case not listed above is `not_found` with one ids-only denial row.
 
-**Must not break:** pin 41 (only the Community Admin's View uses `openMinorField`), the family lock order (ADR 0044 point 7).
+**Must not break:** pin 41 (only the Community Admin's View uses `openMinorField`, which this task neither calls nor changes), the family lock order (ADR 0044 point 7).
 
 ## Task 4: settings, Terraform and the two public files
 
-**Files:** `apps/api/src/env.ts`; `infra/modules/aws-ingress/variables.tf`, `main.tf`, `tests/ingress.tftest.hcl`; `infra/regions/au/variables.tf`, `main.tf`; new `apps/api/src/app-link-routes.ts`; `apps/api/src/gate.ts` (the directory host serves the legacy directory path and these two, by exact path); `apps/api/src/index.ts`. No var file sets the values.
+**Files:** `apps/api/src/env.ts`; `infra/modules/aws-ingress/variables.tf`, `main.tf`, `tests/ingress.tftest.hcl`; `infra/regions/au/variables.tf`, `main.tf`; new `apps/api/src/app-link-routes.ts`; `apps/api/src/gate.ts` (a new route flag `directoryOnly`, checked by `assertRoutes`: exact GET path, no parameters, and served on the directory host alone; `compat` and `apiOnly` do not fit); `apps/api/src/index.ts`. No var file sets the values.
 
-One Terraform variable, `app_passkey`: null, or an object with `ios_app_id`, `android_package` and `android_cert_sha256` (one to five).
+One Terraform variable, `app_passkey`: null, or an object with `ios_app_id`, `android_package` and `android_cert_sha256` (one to five). They reach the task as `APP_PASSKEY_IOS_APP_ID`, `APP_PASSKEY_ANDROID_PACKAGE` and `APP_PASSKEY_ANDROID_CERT_SHA256`, the last as colon-separated upper-case fingerprints joined with commas.
 
 **Tests first:**
 
@@ -76,7 +80,12 @@ One Terraform variable, `app_passkey`: null, or an object with `ios_app_id`, `an
 
 **Files:** new `apps/api/src/compat/second-step-routes.ts` and `apps/api/src/compat/my-children-routes.ts`; `apps/api/src/member-routes.ts` (handlers); `packages/contracts/src/member.ts`; `apps/api/src/index.ts`; `apps/api/src/__snapshots__/production-routes.txt` (14 routes).
 
+The set-up and confirm calls set `bodyMaxBytes` to 16 KiB, because the default of 4 KiB can be too small for a set-up answer.
+
 **Tests first (integration):**
+
+- Every answer, refusals included, carries `Cache-Control: no-store`.
+- A set-up body of 8 KiB is accepted and one over 16 KiB is 413.
 
 - Every row of the spec's contracts and refusals, exact status and body, at `/api` and `/api/v1`.
 - The spec's order of checks, each step before the next, with spies: no people read runs before the second step passes.
@@ -91,7 +100,7 @@ One Terraform variable, `app_passkey`: null, or an object with `ios_app_id`, `an
 
 ## Task 6: reset in the admin
 
-**Files:** `apps/api/src/access-routes.ts` (the reset route, `passkey` in `app-status`); `modules/core/access` (authorise and audit `access.member.app_passkey_reset`); `packages/contracts/src`; `apps/admin/src/parish-hub-app-line.tsx` with its tests; `apps/admin/src/fresh-check.tsx` reused as it is.
+**Files:** `apps/api/src/access-routes.ts` (the reset route, `passkey` in `app-status`); `modules/core/access` (authorise as today's second-factor reset does, but with its own action and purpose, `access.member.app_passkey_reset`); `packages/contracts/src`; `apps/admin/src/parish-hub-app-line.tsx` with its tests; `apps/admin/src/fresh-check.tsx` reused as it is.
 
 It follows "Remove from organisation": authorise, read the fresh check, spend it, authorise again, act.
 
@@ -101,7 +110,7 @@ It follows "Remove from organisation": authorise, read the fresh check, spend it
 
 ## Task 7: documents and the catalogue
 
-**Files:** `docs/adr/0045-a-parents-second-step.md` (accepted); status notes on ADR 0017 point 3, ADR 0039, ADR 0041 point 3 and ADR 0044 points 2 to 4; `architecture.md` §11.1, §12.3, §13.3 and §13.6; new `docs/runbooks/app-passkey-setup.md` (what the owner collects, the two files on the old site's apex until the cutover, the proof on one iPhone and one Android phone, switching on, rollback); `docs/roadmap.md` (A10d3e done, snapshot, and a new row for the app release that carries it); `docs/work-split.md`.
+**Files:** `docs/adr/0045-a-parents-second-step.md` (accepted); status notes on ADR 0017 point 3, ADR 0039, ADR 0041 point 3 and ADR 0044 points 2 to 4; `architecture.md` §11.1, §12.3 (point 6 names the guardian's opener), §13.3 and §13.6; new `docs/runbooks/app-passkey-setup.md` (what the owner collects, the two files on the old site's apex until the cutover, the proof on one iPhone and one Android phone, no user-written content on the apex, switching on, rollback); `docs/roadmap.md` (A10d3e done, snapshot, and a new row for the app release that carries it); `docs/work-split.md`.
 
 **Tests:** `pnpm gate`; the traceability check finds this spec and plan.
 
@@ -116,6 +125,7 @@ The implementer makes each change once, sees the named test fail, restores the s
 | Five minutes                      | "closed at 5 minutes and 1 second"       | Make the window an hour                                    |
 | One session only                  | "no other session of the account"        | Set `fresh_factor_at` by user id                           |
 | Set-up needs a recent sign-in     | "at 10 minutes and 1 second"             | Drop the sign-in time check                                |
+| Old passkeys with no domain       | "a null `rp_id`"                         | Leave `acceptLegacy` at its default                        |
 | User verification                 | "no user verification is refused"        | Do not require the flag                                    |
 | The app's own origins only        | "wrong origin"                           | Accept any origin that ends with the apex                  |
 | App and staff passkeys apart      | both directions in tasks 1 and 2         | Remove `for_member` from one staff read, then one app read |

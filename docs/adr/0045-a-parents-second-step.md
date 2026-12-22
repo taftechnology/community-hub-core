@@ -22,6 +22,7 @@ A parishioner signs in to the app with an email code and keeps a token for 30 da
 6. **Recovery is a reset by an organisation owner or admin,** with a fresh second factor of their own. It deletes the account's app passkeys and ends its app sessions in that organisation. There is no self-service reset, because it would rest on the inbox alone.
 7. **A child who is 18 is no longer shown to the parent.** A date decides on the day; a year decides from 1 January after the year they turn 18. The record itself does not change.
 8. **The directory host serves two public files,** the ones iOS and Android read to link the app to the domain. They hold public app identifiers only.
+9. **One new opener for a guardian.** `people` gains a reader that opens a child's name, relationship, date or year of birth, and gender under the family's key, for a guardian whose `view` link it checks in the same transaction. Only the app's children list uses it. The Community Admin's View keeps its own opener, one field at a time.
 
 ## Consequences
 
