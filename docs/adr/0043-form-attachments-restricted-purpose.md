@@ -1,6 +1,6 @@
 # ADR 0043: Form attachments are a restricted file purpose
 
-- Status: Accepted (O4 and O5, project owner, 2026-12-20)
+- Status: accepted (O4 and O5, project owner, 2026-12-20)
 - Date: 2026-12-22
 - Spec: docs/specs/2026-12-20-forms-uploads-conditional-logic.md
 - Plan: docs/plans/2026-12-20-forms-uploads-conditional-logic.md
@@ -43,10 +43,11 @@ no-store`. A download name is never the visitor's own.
 6. Who opens:
    - An adult's attachment: a holder of `enquiries.view` (and `people.restricted.read` for a restricted
      field). Each open is audited with ids only, and the link is a presigned GET that expires after
-     300 seconds. A refused open writes one ids-only `forms.permission.denied` row where there is
-     something of ours to refuse (a missing permission, or a file of ours that is not ready); an
-     unknown id, a field with no attachment and another community's id write nothing. The response is
-     the same 404 in every refused case, so the answer does not reveal whether a file exists.
+     300 seconds. A missing permission answers 403 and writes one ids-only `forms.permission.denied`
+     row. A child's submission on this route, or a file of ours that is not ready, writes one row and
+     answers 404. An unknown id, a field with no attachment and another community's id answer 404 and
+     write nothing. A restricted field is checked before the file is looked up, so the 403 does not
+     reveal whether a file exists.
    - A child's attachment: a `community_admin` only, with a fresh second factor for each open (ADR
      0035 item 3). The link is a presigned GET that expires after 60 seconds, for `attachment` only.
      Every refused child attachment open writes one ids-only `forms.permission.denied` row, including
@@ -57,10 +58,11 @@ no-store`. A download name is never the visitor's own.
 8. Deletion: the file goes with its submission, with a form (a form delete collects and locks every
    claimed link row of the form, including rows whose submission is gone but whose file is not yet
    released), or with a purged contact. A staff delete or a contact purge removes the live object keys
-   (`files/` and `uploads/`) at delete time. The bucket is versioned: a deleted object stays as a
+   (`files/` and `uploads/`) at delete time. A contact purge releases at most 50 files per call; the
+   rest go on later triggers, and the release does not depend on the forms entitlement. The bucket is versioned: a deleted object stays as a
    noncurrent version for 30 days under `files/` (about one to two days under `uploads/`), then S3
    expires it. The product cannot read a noncurrent version, but the bytes exist for that time, as
-   backups hold deleted rows until they expire (ADR 0035). Unused uploads are removed after 24 hours.
+   backups hold deleted rows until they expire (ADR 0035). Unused uploads older than 24 hours are removed by the next sweep in the community.
 9. Residency is unchanged: the bucket and its key are in ap-southeast-2. The purpose never uses the
    public bucket or the CDN; a must-fail test pins this.
 10. A child's attachment (O5, decided option A by the project owner, 2026-12-20). A minor's form
@@ -78,7 +80,7 @@ no-store`. A download name is never the visitor's own.
     answers 503, the builder does not offer a file field, publishing a form with a file field is
     refused with 422 `uploads_unavailable`, and a form with a file field cannot be set active. The
     switch stays off until the project owner applies the bucket CORS change (POST from any origin,
-    the minimum headers) in the Terraform for `infra/modules/aws-files`, and then turns it on.
+    allowed headers unchanged at `*`) in the Terraform for `infra/modules/aws-files`, and then turns it on.
 
 ## Consequences
 
