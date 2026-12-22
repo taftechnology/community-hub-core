@@ -26,6 +26,8 @@ const SEALED_LABEL: Record<SealedColumn, string> = {
   phone: "people.phone",
   gender: "people.person_gender",
   address: "people.person_address",
+  birth_year: "people.birth_year",
+  relationship: "people.relationship",
 };
 
 // Each blind index is computed from the clear value of one sealed column, with the family's index key.
@@ -167,6 +169,8 @@ export async function moveMinor(
       phone: Uint8Array | null;
       gender: Uint8Array | null;
       address: Uint8Array | null;
+      birth_year: Uint8Array | null;
+      relationship: Uint8Array | null;
     }[]
   >`
     select
@@ -178,7 +182,9 @@ export async function moveMinor(
       email,
       phone,
       gender,
-      address
+      address,
+      birth_year,
+      relationship
     from app.persons
     where id = ${personId}::uuid
       and org_id = current_setting('app.org_id')::uuid

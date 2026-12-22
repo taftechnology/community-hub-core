@@ -5,6 +5,7 @@
 - Spec: docs/specs/2026-12-17-member-sign-in.md
 - Plan: docs/plans/2026-12-17-member-sign-in.md
 - Amends: [ADR 0020](0020-contact-deletion-definer-purge.md) (a contact linked to an account is never deleted) and [ADR 0029](0029-member-status-and-removal.md) (one caller removes a membership)
+- Amended by: [ADR 0044](0044-guardians-in-the-app.md) point 7 (points 1, 6 and 9 below: family members added in the app)
 - Definer precedent: [ADR 0026](0026-community-memberships-and-session-record.md) point 2
 - Related: [ADR 0021](0021-family-deletion-household-key-purge.md) (household purge), [ADR 0039](0039-member-sessions.md) (member sessions)
 
@@ -44,6 +45,7 @@ The project owner decided on 2026-12-17 that self-deletion is immediate, as in L
 7. **Kept:** donations, for 7 years, with the donor's name, email address and address index on them, encrypted as today. They are not linked to the contact.
 8. **The confirmation email** is sent after the commit, to the address read before it. A failed email or a failed close is logged and does not undo the deletion. A failed close leaves the account with nothing to reach, and a runbook step closes it.
 9. **Audit:** `access.member.self_deleted`, actor `user`, with the account id and the deleted contact's id only.
+   - Status note (2026-12-21, [ADR 0044](0044-guardians-in-the-app.md) point 7): the deletion also deletes the children the parishioner added in the app whom no other visible guardian guards, and the adults they added there who are still in the family, have no sign-in and guard nobody. The row carries those ids too. `sole_guardian` still refuses for every other child. The function locks the family before the contact (migration 0058).
 
 ## Consequences
 

@@ -28,7 +28,19 @@ export type PeopleErrorCode =
   | "label_contains_child_name"
   | "same_household"
   | "duplicate_contact"
-  | "version_conflict";
+  | "version_conflict"
+  | "invalid_relationship"
+  | "invalid_gender"
+  | "invalid_address"
+  | "invalid_birth_year"
+  | "birth_year_in_future"
+  | "birth_year_not_a_child"
+  | "date_in_future"
+  | "child_date_conflict"
+  | "year_needed"
+  | "family_deleted"
+  | "family_changed"
+  | "add_limit_reached";
 
 export class PeopleError extends Error {
   readonly code: PeopleErrorCode;

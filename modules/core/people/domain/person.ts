@@ -71,7 +71,7 @@ function completedYears(dob: CivilDate, today: CivilDate): number {
   return age;
 }
 
-export type AgeBasis = "date_of_birth" | "declared_adult" | "unknown";
+export type AgeBasis = "date_of_birth" | "birth_year" | "declared_adult" | "unknown";
 
 export function resolveAge(
   dateOfBirth: string | null,
@@ -90,6 +90,28 @@ export function resolveAge(
     return { isMinor: false, ageBasis: "declared_adult" };
   }
   return { isMinor: true, ageBasis: "unknown" };
+}
+
+/** The calendar year on the Sydney date. A year of birth is compared with this, never the UTC year. */
+export function sydneyYear(now: Date): number {
+  return sydneyCivilDate(now).year;
+}
+
+export type CivilAge = { kind: "invalid" } | { kind: "future" } | { kind: "age"; years: number };
+
+/** The completed years on the Sydney date, or why there are none: not a date, or not born yet. */
+export function civilAgeOn(dateOfBirth: string, now: Date): CivilAge {
+  let dob: CivilDate;
+  try {
+    dob = parseDate(dateOfBirth);
+  } catch {
+    return { kind: "invalid" };
+  }
+  const today = sydneyCivilDate(now);
+  if (isAfter(dob, today)) {
+    return { kind: "future" };
+  }
+  return { kind: "age", years: completedYears(dob, today) };
 }
 
 export function isMinor(dateOfBirth: string | null, now: Date): boolean {

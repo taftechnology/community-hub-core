@@ -188,6 +188,9 @@ export function peopleTables(
         phoneBidx: blindIndexColumn("phone_bidx", { purpose: "people.phone" }),
         gender: encryptedColumn("gender", { label: "people.person_gender" }),
         address: encryptedColumn("address", { label: "people.person_address" }),
+        birthYear: encryptedColumn("birth_year", { label: "people.birth_year" }),
+        relationship: encryptedColumn("relationship", { label: "people.relationship" }),
+        addedByPersonId: uuid("added_by_person_id"),
       },
       (t) => [
         primaryKey({ columns: [t.orgId, t.id] }),
@@ -213,7 +216,7 @@ export function peopleTables(
           .where(sql`${t.deletedAt} is not null`),
         check(
           "persons_age_basis",
-          sql`${t.ageBasis} in ('date_of_birth', 'declared_adult', 'unknown')`,
+          sql`${t.ageBasis} in ('date_of_birth', 'birth_year', 'declared_adult', 'unknown')`,
         ),
         check("persons_status_check", sql`${t.status} in ('active', 'inactive')`),
         check(
@@ -223,6 +226,10 @@ export function peopleTables(
         check(
           "persons_age_basis_dob",
           sql`(${t.ageBasis} = 'date_of_birth') = (${t.dateOfBirth} is not null)`,
+        ),
+        check(
+          "persons_age_basis_birth_year",
+          sql`(${t.ageBasis} = 'birth_year') = (${t.birthYear} is not null) and (${t.birthYear} is null or ${t.isMinor} = true)`,
         ),
         check(
           "persons_age_basis_declared",

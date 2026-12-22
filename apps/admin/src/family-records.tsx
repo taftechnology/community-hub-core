@@ -31,7 +31,7 @@ import {
   LABEL_REFUSED,
   parseDeletedChildren,
 } from "./child-dialogs";
-import { ChildValue, ChildViewProvider, type StaleReason } from "./child-view";
+import { ChildValue, ChildViewProvider, dateOfBirthText, type StaleReason } from "./child-view";
 import { useCommunity } from "./community";
 import { readAccessToken } from "./directory";
 import { type ContactFormData, ContactFields, initialFormData } from "./contact-fields";
@@ -604,6 +604,7 @@ export function MinorsSection({
                           target={{ personId: child.personId, field: "dateOfBirth" }}
                           fieldName="date of birth"
                           subject={child.label}
+                          format={dateOfBirthText}
                         />
                       ),
                     },

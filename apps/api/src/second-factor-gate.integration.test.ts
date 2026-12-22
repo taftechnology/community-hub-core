@@ -260,6 +260,12 @@ const PUBLIC_ROUTES = new Set<string>([
   "GET /api/v1/mobile-app/certificate-history",
   "DELETE /api/mobile-app/certificate-requests/{id}",
   "DELETE /api/v1/mobile-app/certificate-requests/{id}",
+  "GET /api/mobile-app/family-members",
+  "GET /api/v1/mobile-app/family-members",
+  "POST /api/mobile-app/family-members/add",
+  "POST /api/v1/mobile-app/family-members/add",
+  "DELETE /api/mobile-app/family-members/{id}",
+  "DELETE /api/v1/mobile-app/family-members/{id}",
 ]);
 
 const PRE_2FA_ROUTES = new Set<string>([

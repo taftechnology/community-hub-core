@@ -110,6 +110,24 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
   updateMinor: ["writer", "returns a version only; edits a child's own fields"],
   moveMinor: ["writer", "returns a version, a household id and a link id only; moves a child"],
   addAdult: ["adult-only", "adds an adult; returns an id"],
+  addFamilyMemberIn: [
+    "writer",
+    "adds one person for a signed-in parishioner; returns the id and the names and relationship that parishioner sent",
+  ],
+  listFamilyIn: [
+    "adult-only",
+    "the caller's own fields and other adults' name and relationship; the queries name is_minor = false, so no child is read",
+  ],
+  removeFamilyMemberIn: [
+    "minor-refused",
+    "takes a person id; a child, the caller's own included, gets the same not_found as an unknown id",
+  ],
+  lockCallerFamilyIn: [
+    "adult-only",
+    "locks the caller's family and reads the caller's own adult row; no child field",
+  ],
+  decideFamilyMember: ["type-or-constant", "a pure function of what was sent; reads no person"],
+  FAMILY_RELATIONSHIPS: ["type-or-constant", "the seven relationships the app offers"],
   linkGuardian: ["writer", "returns a link id only"],
   unlinkGuardian: ["writer", "returns nothing"],
   listPersonActivity: ["minor-refused", "a minor answers as a person that does not exist"],
@@ -902,6 +920,39 @@ add("addAdult", false, "", (x) =>
     actorUserId: x.actor,
   }),
 );
+add("addFamilyMemberIn", false, "adult", (x) =>
+  people.addFamilyMemberIn(x.tx, x.kms, KEY_ARN, {
+    now: NOW,
+    actorUserId: x.actor,
+    callerPersonId: x.t.adultId,
+    relationship: "Spouse",
+    givenName: "Sweepspouse",
+    familyName: "Tester",
+  }),
+);
+add("addFamilyMemberIn", false, "child", (x) =>
+  people.addFamilyMemberIn(x.tx, x.kms, KEY_ARN, {
+    now: NOW,
+    actorUserId: x.actor,
+    callerPersonId: x.t.adultId,
+    relationship: "Son",
+    givenName: "Sweepson",
+    familyName: "Tester",
+    birthYear: 2017,
+  }),
+);
+add("listFamilyIn", false, "", (x) =>
+  people.listFamilyIn(x.tx, x.kms, KEY_ARN, { callerPersonId: x.t.adultId }),
+);
+addForEachChild("removeFamilyMemberIn", false, (x, child) =>
+  people.removeFamilyMemberIn(x.tx, {
+    now: NOW,
+    actorUserId: x.actor,
+    callerPersonId: x.t.adultId,
+    targetPersonId: child.id,
+  }),
+);
+add("lockCallerFamilyIn", false, "", (x) => people.lockCallerFamilyIn(x.tx, x.t.adultId, "share"));
 add("addMinor", false, "", (x) =>
   people.addMinor(x.tx, x.kms, KEY_ARN, {
     now: NOW,
