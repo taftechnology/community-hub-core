@@ -1054,15 +1054,19 @@ export function createFormsRepository(deps: {
             return { submissionsDeleted: 0, refused: true, fileIds: [] };
           }
         }
-        // The claimed files of the form's submissions, collected before any row goes (the link rows
-        // are cascaded or nulled by the deletes below).
+        // Every claimed file of the form, collected before any row goes (the link rows are cascaded or
+        // nulled by the deletes below). A claimed row whose submission is already gone (a released row
+        // not yet swept) counts too: its file is still live until its release runs. The rows are locked
+        // FOR UPDATE, so a concurrent release (skip locked) cannot remove a files row between this
+        // select and the discard.
         const linked = await tx<{ file_id: string }[]>`
           select file_id::text as file_id from app.form_submission_files
           where org_id = current_setting('app.org_id')::uuid
             and community_id = current_setting('app.community_id')::uuid
             and form_id = ${formId}::uuid
-            and submission_id is not null
+            and claimed_at is not null
           order by file_id
+          for update
         `;
         const fileIds = linked.map((row) => row.file_id);
         await hooks?.onDeleting?.(tx, fileIds);

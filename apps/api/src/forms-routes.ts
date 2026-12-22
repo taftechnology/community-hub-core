@@ -98,7 +98,8 @@ export type FormsRouteDeps = {
   uploadsEnabled?: boolean;
   /**
    * The files service for the delete's attachment release (spec, Deleting). Absent when no bucket is
-   * set up: a form that holds no attachment then deletes as before, and one that does is refused.
+   * set up: a form that holds no attachment then deletes as before, and one that does fails with 500
+   * and deletes nothing.
    */
   files?: ((sql: FormsSql) => FilesService) | undefined;
 };

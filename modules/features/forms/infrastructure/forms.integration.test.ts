@@ -33,8 +33,10 @@ import {
   listPublishedFormsIn,
   remapKeys,
 } from "./forms.js";
+import { createFormFiles } from "./form-files.js";
 import { createOriginsRepository } from "./origins.js";
 import { createRecipientsRepository } from "./recipients.js";
+import type { FormFilesPort } from "./ports.js";
 import { createSubmissionsRepository } from "./submissions.js";
 import { newId, withAppTransaction, type AppTransaction } from "@community-hub/db";
 
@@ -622,6 +624,41 @@ describe("forms repository hooks and the delete lock", () => {
     const result = await forms().deleteForm(own, made.formId);
     expect(result.fileIds).toEqual([claimedFile]);
     expect(result.fileIds).not.toContain(unclaimed);
+  });
+
+  it("FU-70 a released row (claimed, no submission) is collected by a form delete, and the delete holds it: a release run inside the delete frees none", async () => {
+    const own = await makeScope(direct);
+    const made = await publishedForm(forms(), own, "Released and locked", ACTOR);
+    const versionId = (await forms().getForm(own, made.formId)).published!.id;
+    const released = await attachedFile(own, made.formId, versionId, null);
+    await direct`update app.form_submission_files set claimed_at = ${NOW.toISOString()}::timestamptz where file_id = ${released}::uuid`;
+    // A release on its own connection, with a port that only records what it would have marked.
+    const marked: string[] = [];
+    const recordingPort = {
+      discard: async (_tx: unknown, _scope: unknown, fileId: string) => {
+        marked.push(fileId);
+      },
+      sweepStale: async () => 0,
+      purgeDiscarded: async () => 0,
+      prepareAttach: async () => {
+        throw new Error("not used");
+      },
+      deleteUploadSource: async () => {
+        throw new Error("not used");
+      },
+    } as unknown as FormFilesPort;
+    const release = createFormFiles({ sql: app, port: recordingPort, clock });
+    let freedInside = -1;
+    const result = await forms().deleteForm(own, made.formId, {
+      onDeleting: async () => {
+        freedInside = await release.releaseFiles(own, { limit: 50 });
+      },
+    });
+    expect(result.fileIds).toEqual([released]);
+    // The delete locked the released row, so the concurrent release skips it (skip locked).
+    expect(freedInside).toBe(0);
+    expect(marked).toEqual([]);
+    expect(await formRows(own, made.formId)).toBe(0);
   });
 });
 

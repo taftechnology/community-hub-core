@@ -164,6 +164,18 @@ export async function createEnquiriesHarness(
     files: h.deps.files,
   };
 
+  // The form routes' deps, built once like the two above, so a test can unset `files` and restore it.
+  const formsRouteDeps = {
+    ...staffDeps,
+    // The form delete releases its attachments through the same files service as the reads.
+    files: h.deps.files,
+    ports: (sql: unknown) => ({
+      forms: createFormsRepository({ sql: sql as typeof app, clock: h.clock }),
+      recipients: createRecipientsRepository({ sql: sql as typeof app }),
+      origins: createOriginsRepository({ sql: sql as typeof app }),
+    }),
+  };
+
   let server: Server | undefined;
 
   async function start(): Promise<void> {
@@ -171,16 +183,7 @@ export async function createEnquiriesHarness(
       env: envFor(port),
       routes: [
         ...formsPublicRoutes(h.deps),
-        ...formsRoutes({
-          ...staffDeps,
-          // The form delete releases its attachments through the same files service as the reads.
-          files: h.deps.files,
-          ports: (sql) => ({
-            forms: createFormsRepository({ sql: sql as typeof app, clock: h.clock }),
-            recipients: createRecipientsRepository({ sql: sql as typeof app }),
-            origins: createOriginsRepository({ sql: sql as typeof app }),
-          }),
-        }),
+        ...formsRoutes(formsRouteDeps),
         ...enquiriesRoutes(adultRouteDeps),
         ...enquiriesChildViewRoutes(childRouteDeps),
         ...(extra === undefined ? [] : extra({ staffDeps })),
@@ -414,7 +417,7 @@ export async function createEnquiriesHarness(
     log,
     start,
     stop,
-    routes: { adult: adultRouteDeps, child: childRouteDeps },
+    routes: { adult: adultRouteDeps, child: childRouteDeps, forms: formsRouteDeps },
     post,
     inScope,
     slugOf,

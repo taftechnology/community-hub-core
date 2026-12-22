@@ -378,5 +378,37 @@ describe(
       expect(liveKeys(w.scope, [only!.fileId])).toEqual([]);
       expect(await countWhere("files", [only!.fileId])).toBe(0);
     });
+
+    it("FU-72 a store failure in the release is logged by class and path only: the purge still happens and the sweep completes", async () => {
+      const failure = Object.assign(new Error("store unavailable"), { name: "StoreError" });
+      const gone = await adultWithFiles(w.scope, form, 1, "Release fails", owner);
+      await hideAndAge(w.scope, gone.personId, owner);
+      logs.length = 0;
+      const outcome = await runSweep(
+        sweepDeps({
+          releaseFiles: () => ({
+            releaseFiles: async () => {
+              throw failure;
+            },
+          }),
+        }),
+        w.scope,
+        owner,
+      ).then(
+        () => "completed",
+        () => "threw",
+      );
+      expect(outcome).toBe("completed");
+      expect(logs.filter((line) => line.message === "contact_release_failed")).toEqual([
+        {
+          message: "contact_release_failed",
+          fields: { errorClass: "StoreError", path: "/v1/people/list" },
+        },
+      ]);
+      const people = await t.direct<{ n: string }[]>`
+        select count(*)::text as n from app.persons where id = ${gone.personId}::uuid
+      `;
+      expect(Number(people[0]?.n ?? 0)).toBe(0);
+    });
   },
 );

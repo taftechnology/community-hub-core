@@ -1,5 +1,5 @@
 import type { AppTransaction } from "@community-hub/db";
-import type { FilesService } from "@community-hub/files";
+import { FilesError, type FilesService } from "@community-hub/files";
 import {
   createFormFiles,
   type FormClock,
@@ -16,8 +16,18 @@ import { errorClassFor } from "./contact-sweep.js";
  */
 export function createFormFilesPort(files: FilesService): FormFilesPort {
   return {
-    discard: (tx, scope, fileId) =>
-      files.discard(tx, { orgId: scope.orgId, communityId: scope.communityId }, fileId),
+    // A files row that is already gone has nothing left to mark: the delete goes on, and the link
+    // row that named it goes with the cascade. Any other failure still fails the delete.
+    discard: async (tx, scope, fileId) => {
+      try {
+        await files.discard(tx, { orgId: scope.orgId, communityId: scope.communityId }, fileId);
+      } catch (error) {
+        if (error instanceof FilesError && error.code === "not_found") {
+          return;
+        }
+        throw error;
+      }
+    },
     sweepStale: (scope, options) =>
       files.sweepStale(
         { orgId: scope.orgId, communityId: scope.communityId },
@@ -56,8 +66,9 @@ export type AttachmentReleaseLog = (message: string, fields?: Record<string, unk
 
 /**
  * Marks the attachments of a delete `discarded`, inside the delete's own transaction (spec, Deleting).
- * No store call is made here. Without a files service a delete that holds attachments is refused, so
- * no link row goes while its file is still live.
+ * No store call is made here. Without a files service a delete that holds attachments fails: it throws,
+ * the transaction rolls back and the request answers 500, so no link row goes while its file is still
+ * live.
  */
 export async function discardAttachments(
   files: FilesService | undefined,

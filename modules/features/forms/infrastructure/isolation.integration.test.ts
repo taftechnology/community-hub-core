@@ -371,3 +371,49 @@ describe("pin 59: the upload link table is invisible across organisations and co
     ).rejects.toMatchObject({ code: "42501" });
   });
 });
+
+describe("pin 20: a submission delete collects only the caller's files", () => {
+  // The delete's collect select is scoped like its delete. A form delete is refused earlier by
+  // lockForm, which runs on the caller's own form row, so only the submission delete is pinned here.
+  it("FU-20 a submission delete in another organisation or a sibling community collects none of the owner's files", async () => {
+    const attacker = o1c1.scope;
+    const victims = [o2c1, o1c2];
+    const victimFiles: string[] = [];
+    for (const victim of victims) {
+      const fileId = randomUUID();
+      victimFiles.push(fileId);
+      await withAppTransaction(direct, victim.scope, async (tx) => {
+        await tx`
+          insert into app.files (org_id, community_id, id, purpose, content_type, size_bytes, status, object_key, created_by, created_at, updated_at)
+          values (${victim.scope.orgId}, ${victim.scope.communityId}, ${fileId}, 'form_attachment', 'application/pdf', 10, 'ready', ${`files/${fileId}`}, null, ${NOW.toISOString()}::timestamptz, ${NOW.toISOString()}::timestamptz)
+        `;
+        await tx`
+          insert into app.form_submission_files
+            (org_id, community_id, id, form_id, version_id, field_key, file_id, submission_id, created_at, expires_at, claimed_at)
+          values
+            (${victim.scope.orgId}, ${victim.scope.communityId}, ${randomUUID()}, ${victim.formId}, ${victim.versionId}, ${randomUUID()},
+             ${fileId}, ${victim.adultId}, ${NOW.toISOString()}::timestamptz, ${NOW.toISOString()}::timestamptz, ${NOW.toISOString()}::timestamptz)
+        `;
+      });
+    }
+    const seen: (readonly string[])[] = [];
+    for (const [index, victim] of victims.entries()) {
+      const repo = createSubmissionsRepository({ sql: direct, clock });
+      const result = await repo.deleteSubmission(attacker, victim.adultId, {
+        onDeleting: async (_tx, fileIds) => {
+          seen.push(fileIds);
+        },
+      });
+      expect(result).toEqual({ deleted: false, fileIds: [] });
+      expect(seen[index]).toEqual([]);
+      const rows = await direct<{ status: string; n: string }[]>`
+        select f.status, count(l.id)::text as n
+        from app.files f
+        join app.form_submission_files l on l.file_id = f.id and l.org_id = f.org_id
+        where f.id = ${victimFiles[index]!}::uuid and f.org_id = ${victim.scope.orgId}::uuid
+        group by f.status
+      `;
+      expect(rows).toEqual([{ status: "ready", n: "1" }]);
+    }
+  });
+});

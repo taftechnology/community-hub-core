@@ -7,7 +7,7 @@ import {
   createPlaintextIdentitySql,
   createPlaintextPlatformSql,
 } from "@community-hub/db/plaintext";
-import { fileKey, uploadKey } from "@community-hub/files";
+import { type FilesService, fileKey, uploadKey } from "@community-hub/files";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import {
@@ -325,6 +325,119 @@ describe(
       await t.h.deps.files!(t.app as never).sweepStale(w.scope);
       expect(liveKeys([adult.fileId])).toEqual([]);
       expect(await countRows("app.files", [adult.fileId])).toBe(0);
+    });
+
+    it("FU-70 a form delete of a released row (claimed, its submission gone) releases its file: both keys and both rows gone", async () => {
+      const form = await t.h.addFileForm(w.scope, "Delete released row");
+      const adult = await submitFile(form);
+      // The submission goes without its file: the state a contact purge past its bound leaves behind.
+      await t.direct`delete from app.form_submissions where id = ${adult.id}::uuid`;
+      expect(await countRows("app.form_submission_files", [adult.fileId])).toBe(1);
+      expect(liveKeys([adult.fileId])).toHaveLength(2);
+      const removed = await t.post(
+        `${FORMS}/delete`,
+        { communitySlug: slug, formId: form.formId },
+        owner.accessToken,
+      );
+      expect(removed.status).toBe(200);
+      expect(liveKeys([adult.fileId])).toEqual([]);
+      expect(await countRows("app.files", [adult.fileId])).toBe(0);
+      expect(await countRows("app.form_submission_files", [adult.fileId])).toBe(0);
+    });
+
+    it("FU-20 a submission delete and a form delete that hold a file, with routes built without files, answer 500 and delete nothing", async () => {
+      const form = await t.h.addFileForm(w.scope, "No files service");
+      const adult = await submitFile(form);
+      const adultDeps = t.routes.adult;
+      const formDeps = t.routes.forms;
+      const savedAdult = adultDeps.files;
+      const savedForm = formDeps.files;
+      const answers: { status: number; text: string }[] = [];
+      adultDeps.files = undefined;
+      formDeps.files = undefined;
+      try {
+        answers.push(
+          await t.post(
+            `${BASE}/delete`,
+            { communitySlug: slug, submissionId: adult.id },
+            owner.accessToken,
+          ),
+        );
+        answers.push(
+          await t.post(
+            `${FORMS}/delete`,
+            { communitySlug: slug, formId: form.formId },
+            owner.accessToken,
+          ),
+        );
+      } finally {
+        adultDeps.files = savedAdult;
+        formDeps.files = savedForm;
+      }
+      expect(answers.map((answer) => answer.status)).toEqual([500, 500]);
+      expect((await t.h.submissionRows(w.scope)).map((row) => row.id)).toContain(adult.id);
+      expect(await countRows("app.form_submission_files", [adult.fileId])).toBe(1);
+      expect(await countRows("app.files", [adult.fileId])).toBe(1);
+      expect(liveKeys([adult.fileId])).toHaveLength(2);
+    });
+
+    it("FU-20 a store failure while the purge runs still answers 200 and logs its class and count only", async () => {
+      const failure = Object.assign(new Error("store unavailable"), { name: "StoreError" });
+      // The purge fails with a named error after the delete has marked the file, as a broken store would.
+      const failingPurge =
+        <S>(real: (sql: S) => FilesService) =>
+        (sql: S): FilesService => ({
+          ...real(sql),
+          purgeDiscarded: async () => {
+            throw failure;
+          },
+        });
+      // Seeded rather than submitted: the public submit route is rate limited across this file.
+      const submittedForm = await t.h.addFileForm(w.scope, "Purge fails, submission");
+      const seededFile = await seedFileSubmission(submittedForm, 900);
+      const [linked] = await t.direct<{ id: string }[]>`
+        select submission_id::text as id from app.form_submission_files
+        where file_id = ${seededFile}::uuid
+      `;
+      const submitted = { id: linked!.id };
+      const formWithFile = await t.h.addFileForm(w.scope, "Purge fails, form");
+      await seedFileSubmission(formWithFile, 901);
+      const realAdult = t.routes.adult.files!;
+      const realForm = t.routes.forms.files!;
+      const logsBefore = t.log.length;
+      const answers: { status: number; text: string }[] = [];
+      t.routes.adult.files = failingPurge(realAdult);
+      t.routes.forms.files = failingPurge(realForm);
+      try {
+        answers.push(
+          await t.post(
+            `${BASE}/delete`,
+            { communitySlug: slug, submissionId: submitted.id },
+            owner.accessToken,
+          ),
+        );
+        answers.push(
+          await t.post(
+            `${FORMS}/delete`,
+            { communitySlug: slug, formId: formWithFile.formId },
+            owner.accessToken,
+          ),
+        );
+      } finally {
+        t.routes.adult.files = realAdult;
+        t.routes.forms.files = realForm;
+      }
+      expect(answers.map((answer) => answer.status)).toEqual([200, 200]);
+      expect(JSON.parse(answers[0]!.text)).toEqual({ deleted: true });
+      const released = t.log
+        .slice(logsBefore)
+        .filter((line) => line.message.startsWith("form_attachment_release"));
+      const expected = {
+        message: "form_attachment_release_failed",
+        fields: { errorClass: "StoreError", expected: 1 },
+      };
+      expect(released).toEqual([expected, expected]);
+      expect(JSON.stringify(released)).not.toMatch(UUID_IN_TEXT);
     });
   },
 );

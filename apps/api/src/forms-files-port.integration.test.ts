@@ -239,3 +239,13 @@ describe("forms files port: the real files service, the fake object store", () =
     expect(await fileRowIds(scope)).toEqual([]);
   });
 });
+
+describe("forms files port: discard of a file whose row is already gone", () => {
+  it("FU-20 discarding an id with no files row does nothing and throws nothing, so a delete is not failed by it", async () => {
+    const scope = await newScope();
+    const port = createFormFilesPort(service(new FakeObjectStore()));
+    await expect(
+      withAppTransaction(app, scope, (tx) => port.discard(tx, scope, randomUUID())),
+    ).resolves.toBeUndefined();
+  });
+});
