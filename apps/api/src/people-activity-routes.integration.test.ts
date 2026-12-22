@@ -599,14 +599,20 @@ describe("POST /v1/people/activity", () => {
       expect(answer.response.status).toBe(200);
       const items = answer.items ?? [];
       // Newest first.
-      expect(items.map((item) => item.kind)).toEqual([
+      expect(items).toHaveLength(6);
+      expect(items.slice(0, 4).map((item) => item.kind)).toEqual([
         "group_removed",
         "group_role_changed",
         "group_added",
         "updated",
-        "household_joined",
-        "created",
       ]);
+      // addAdult writes these two at one instant, so the id tie-break leaves their order random.
+      expect(
+        items
+          .slice(4)
+          .map((item) => item.kind)
+          .sort(),
+      ).toEqual(["created", "household_joined"]);
 
       const byKind = (kind: string): Entry => {
         const found = items.find((item) => item.kind === kind);
