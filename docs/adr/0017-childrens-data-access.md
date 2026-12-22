@@ -4,6 +4,7 @@
 - Date: 2026-11-04
 - Spec: `docs/specs/2026-11-04-owner-decisions.md`
 - Implemented: 2026-11-28 by `Children's data access` (spec `docs/specs/2026-11-28-childrens-data-access.md`, plan `docs/plans/2026-11-28-childrens-data-access.md`)
+- Point 3's guardian read is built, since 2026-12-22: the app lists a guardian's own children after a passkey, through its own opener ([ADR 0045](0045-a-parents-second-step.md))
 - Amends: architecture §7.6 (check-in polling example), §11.1, §11.3, §11.4, §12.3, and the safeguarding feature scope in §8.1
 
 ## Context

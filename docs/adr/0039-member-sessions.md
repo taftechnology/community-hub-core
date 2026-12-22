@@ -5,6 +5,7 @@
 - Spec: docs/specs/2026-12-17-member-sign-in.md
 - Plan: docs/plans/2026-12-17-member-sign-in.md
 - Related: [ADR 0022](0022-second-factor-for-staff.md) (the second factor for staff, unchanged), [ADR 0034](0034-admin-sessions.md) (support sessions, the allow-list pattern)
+- Amended by: [ADR 0045](0045-a-parents-second-step.md) (2026-12-22): a member session can hold an open second step for 5 minutes, which opens the parent's own children and nothing else
 - Amends: architecture §11.1 (sessions and sign-in) and §13.3 (the member flow)
 
 ## Context
