@@ -17,6 +17,7 @@ import {
   beginMemberPasskeySetUp,
   finishMemberPasskeyConfirm,
   finishMemberPasskeySetUp,
+  hasMemberPasskey,
   isMemberStepOpen,
   memberStepState,
   resetMemberPasskeys,
@@ -977,6 +978,59 @@ describe("resetting app passkeys", () => {
       `;
       expect(events).toEqual([{ actor_user_id: actorUserId }]);
       expect(mail.sent).toEqual([{ kind: "reset", to: member.email }]);
+    });
+  });
+
+  it("closes a step open in another organisation and leaves its session and staff checks", async () => {
+    await withSql(async (sql) => {
+      const member = await newMember(sql);
+      const elsewhere = await signInAs(sql, member.userId, member.email);
+      const { key } = await setUp(sql, member, SIGNED_IN);
+      await confirm(sql, elsewhere, key, SIGNED_IN);
+      await expect(open(sql, elsewhere, after(MINUTE))).resolves.toBe(true);
+      await createSessionWithoutRecord(sql, kms, KEY_ARN, {
+        userId: member.userId,
+        now: SIGNED_IN,
+        factor: "otp_totp",
+      });
+      await sql`
+        update identity.sessions set fresh_factor_at = ${SIGNED_IN} where kind <> 'member'
+      `;
+
+      await resetMemberPasskeys(
+        sql,
+        kms,
+        KEY_ARN,
+        { userId: member.userId, orgId: member.orgId, actorUserId: newId(), now: after(MINUTE) },
+        new Mail().deps,
+      );
+
+      await expect(open(sql, elsewhere, after(MINUTE))).resolves.toBe(false);
+      const sessions = await sql<
+        { member: boolean; org: string | null; ended: boolean; fresh: Date | null }[]
+      >`
+        select kind = 'member' as member, member_org_id::text as org,
+               revoked_at is not null as ended, fresh_factor_at as fresh
+        from identity.sessions
+      `;
+      expect(sessions.find((s) => s.org === elsewhere.orgId)).toMatchObject({
+        ended: false,
+        fresh: null,
+      });
+      expect(sessions.find((s) => !s.member)).toMatchObject({ ended: false, fresh: SIGNED_IN });
+    });
+  });
+
+  it("says whether an account has an app passkey, never counting a staff one", async () => {
+    await withSql(async (sql) => {
+      const member = await newMember(sql);
+      await insertPasskey(sql, member.userId, authenticator(), {
+        rpId: "admin.example.test",
+        forMember: false,
+      });
+      await expect(hasMemberPasskey(sql, member.userId)).resolves.toBe(false);
+      await insertPasskey(sql, member.userId, authenticator(), { rpId: APEX, forMember: true });
+      await expect(hasMemberPasskey(sql, member.userId)).resolves.toBe(true);
     });
   });
 

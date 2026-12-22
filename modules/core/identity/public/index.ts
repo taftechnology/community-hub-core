@@ -94,6 +94,7 @@ export {
   beginMemberPasskeySetUp,
   finishMemberPasskeyConfirm,
   finishMemberPasskeySetUp,
+  hasMemberPasskey,
   isMemberStepOpen,
   memberStepState,
   resetMemberPasskeys,

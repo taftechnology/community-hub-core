@@ -220,6 +220,11 @@ export async function memberStepState(
   };
 }
 
+/** Whether the account has an app passkey. A staff passkey never counts. */
+export async function hasMemberPasskey(sql: Sql, userId: string): Promise<boolean> {
+  return (await countMemberPasskeys(sql, userId)) > 0;
+}
+
 export async function isMemberStepOpen(
   sql: Sql,
   kms: KmsPort,
@@ -417,8 +422,9 @@ export async function finishMemberPasskeyConfirm(
 
 /**
  * The admin's "Reset app passkey" (ADR 0045 point 6): deletes every app passkey of the account,
- * wherever it was set up, and ends its app sessions in this organisation. Staff passkeys,
- * authenticator, backup codes and sessions are left alone. The caller authorises it.
+ * wherever it was set up, and ends its app sessions in this organisation. Because the passkeys go
+ * everywhere, it also closes a second step open on the account's other app sessions. Staff
+ * passkeys, authenticator, backup codes and sessions are left alone. The caller authorises it.
  */
 export async function resetMemberPasskeys(
   sql: Sql,
@@ -445,6 +451,13 @@ export async function resetMemberPasskeys(
         and kind = 'member'
         and member_org_id = ${input.orgId}::uuid
         and revoked_at is null
+    `;
+    await tx`
+      update identity.sessions
+      set fresh_factor_at = null
+      where user_id = ${input.userId}
+        and kind = 'member'
+        and fresh_factor_at is not null
     `;
     await appendSecondFactorEvent(tx, input.userId, "member_passkey_reset", input.now, {
       actorUserId: input.actorUserId,
