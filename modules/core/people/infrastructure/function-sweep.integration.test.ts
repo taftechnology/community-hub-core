@@ -67,6 +67,10 @@ const NOW = new Date("2026-10-15T00:00:00+11:00");
 // adult-only        works on adults or the household as a whole; called, and no minor value may come back.
 // writer            writes; its answer carries ids and versions only; called, and its answer is searched.
 // field-opener      opens one minor field; the only one, tested in minor-field.integration.test.ts.
+// guardian-field-opener
+//                   opens a child's name, relationship, date or year and gender for that child's
+//                   guardian (ADR 0045 point 9); the only one, tested in
+//                   guardian-children.integration.test.ts.
 // type-or-constant  not a function that touches a person.
 // covered-by-GS    a groups export. The groups package depends on this one, so this file cannot
 //                   call it: modules/features/groups/infrastructure/function-sweep.integration.test.ts
@@ -77,6 +81,7 @@ type ExportClass =
   | "adult-only"
   | "writer"
   | "field-opener"
+  | "guardian-field-opener"
   | "type-or-constant"
   | "covered-by-GS";
 
@@ -183,6 +188,11 @@ const PEOPLE_EXPORTS: Record<string, Entry> = {
     "field-opener",
     "the one reader of a child's field; see minor-field.integration",
   ],
+  listOwnChildrenIn: [
+    "guardian-field-opener",
+    "opens a child's name and four fields, only through the caller's own guardian link with view (ADR 0045); see guardian-children.integration",
+  ],
+  removeOwnChildIn: ["writer", "returns an id only; hides the caller's own child"],
   purgeDeletedPersons: ["writer", "returns ids of purged persons"],
   purgeDeletedHouseholds: ["writer", "returns ids of purged households"],
   hidePerson: ["minor-refused", "a minor is not found"],
@@ -307,7 +317,7 @@ describe("function sweep: the export table", () => {
     ]) {
       expect(reason.length, `${name} needs a reason`).toBeGreaterThan(5);
       expect(exportClass).toMatch(
-        /^(checked|minor-refused|adult-only|writer|field-opener|type-or-constant|covered-by-GS)$/,
+        /^(checked|minor-refused|adult-only|writer|field-opener|guardian-field-opener|type-or-constant|covered-by-GS)$/,
       );
     }
     // openMinorField is the one field opener.
@@ -315,6 +325,11 @@ describe("function sweep: the export table", () => {
       .filter(([, [exportClass]]) => exportClass === "field-opener")
       .map(([name]) => name);
     expect(openers).toEqual(["openMinorField"]);
+    // listOwnChildrenIn is the one opener for a guardian.
+    const guardianOpeners = Object.entries({ ...PEOPLE_EXPORTS, ...GROUPS_EXPORTS })
+      .filter(([, [exportClass]]) => exportClass === "guardian-field-opener")
+      .map(([name]) => name);
+    expect(guardianOpeners).toEqual(["listOwnChildrenIn"]);
   });
 
   describe("the check itself (must-fail fixtures)", () => {
@@ -950,6 +965,14 @@ addForEachChild("removeFamilyMemberIn", false, (x, child) =>
     actorUserId: x.actor,
     callerPersonId: x.t.adultId,
     targetPersonId: child.id,
+  }),
+);
+addForEachChild("removeOwnChildIn", false, (x, child) =>
+  people.removeOwnChildIn(x.tx, x.kms, KEY_ARN, {
+    now: NOW,
+    actorUserId: x.actor,
+    callerPersonId: x.t.adultId,
+    childPersonId: child.id,
   }),
 );
 add("lockCallerFamilyIn", false, "", (x) => people.lockCallerFamilyIn(x.tx, x.t.adultId, "share"));
