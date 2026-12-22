@@ -24,6 +24,7 @@ import {
   EVENT_TITLE_MAX,
   RSVP_PAGE_SIZE,
   RSVP_ROW_KINDS,
+  RSVP_SOURCES,
   RSVP_STATUSES,
   eventDetail,
   eventRow,
@@ -345,6 +346,7 @@ describe("event contracts constants", () => {
     expect(EVENT_LOCATION_TYPES).toEqual(["physical", "online", "hybrid"]);
     expect(EVENT_ACTIONS).toEqual(["draft", "publish"]);
     expect(RSVP_STATUSES).toEqual(["attending", "maybe", "pending", "declined"]);
+    expect(RSVP_SOURCES).toEqual(["staff", "public", "member", "app_guest"]);
     expect(RSVP_ROW_KINDS).toEqual(["contact", "removed"]);
     expect(EVENT_CONFLICT_CODES).toEqual([
       "stale",
@@ -713,6 +715,7 @@ describe("event responses", () => {
     expect(rsvpRow.safeParse(sampleRsvp).success).toBe(true);
     expect(rsvpRow.safeParse({ ...sampleRsvp, source: "public" }).success).toBe(true);
     expect(rsvpRow.safeParse({ ...sampleRsvp, source: "member" }).success).toBe(true);
+    expect(rsvpRow.safeParse({ ...sampleRsvp, source: "app_guest" }).success).toBe(true);
     expect(rsvpRow.safeParse({ ...sampleRsvp, source: "app" }).success).toBe(false);
     expect(rsvpRow.safeParse({ ...sampleRsvp, source: "other" }).success).toBe(false);
     expect(rsvpRow.safeParse({ ...sampleRsvp, source: undefined }).success).toBe(false);

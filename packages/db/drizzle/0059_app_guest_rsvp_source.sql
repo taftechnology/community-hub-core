@@ -1,0 +1,3 @@
+ALTER TABLE "app"."event_rsvps" DROP CONSTRAINT "event_rsvps_source";--> statement-breakpoint
+ALTER TABLE "app"."event_rsvps" ADD CONSTRAINT "event_rsvps_source" CHECK ("app"."event_rsvps"."source" in ('staff', 'public', 'member', 'app_guest'));--> statement-breakpoint
+-- Recovery note: expand only. The deployed service never writes source = 'app_guest', so the wider check changes nothing it does. To undo it, first confirm with the project owner: the rows are real RSVPs, and deleting them is permanent. Then delete the app guest rows (DELETE FROM app.event_rsvps WHERE source = 'app_guest'), and drop and re-add event_rsvps_source with ('staff', 'public', 'member'). Setting them to 'public' instead would hide where they came from. event_rsvps_source_actor is unchanged.

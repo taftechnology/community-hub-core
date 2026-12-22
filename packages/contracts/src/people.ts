@@ -188,7 +188,7 @@ const personActivityDetail = z
     status: personStatus.optional(),
     eventId: uuid.optional(),
     action: z.enum(["added", "removed", "changed"]).optional(),
-    source: z.enum(["staff", "public", "member"]).optional(),
+    source: z.enum(["staff", "public", "member", "app_guest"]).optional(),
     // Response-only: joined live from the event, never stored in `detail`.
     eventTitle: z.string().min(1).optional(),
   })
