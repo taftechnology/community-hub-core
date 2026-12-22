@@ -34,6 +34,7 @@ export default defineModule({
     "passkey_credentials.rp_id": "internal",
     "passkey_credentials.user_verified": "internal",
     "passkey_credentials.created_at": "internal",
+    "passkey_credentials.for_member": "internal",
     "passkey_challenges.id": "internal",
     "passkey_challenges.user_id": "internal",
     "passkey_challenges.kind": "internal",
